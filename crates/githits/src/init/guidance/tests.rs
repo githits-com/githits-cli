@@ -464,3 +464,51 @@ fn dangling_reference_refuses_before_changing_entrypoint() {
     assert!(!skill.join("SKILL.md").exists());
     assert!(out.changes.is_empty());
 }
+
+#[test]
+fn vscode_header_is_seeded_for_whitespace_only_files() {
+    let source = "\u{feff} \r\n";
+    let installed = block::install(source, true).unwrap();
+    assert!(installed.starts_with("\u{feff}---\r\n"));
+    assert!(installed.contains("applyTo:"));
+    assert_eq!(block::remove(&installed, true).unwrap(), "");
+}
+
+#[test]
+fn retain_reference_removal_when_entrypoint_cannot_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let skill = base.join(".agents/skills/githits-code");
+    let reference = skill.join("references/code-and-docs.md");
+    write(&reference, "owned");
+    fs::create_dir_all(skill.join("SKILL.md")).unwrap();
+    let result = Plan::uninstall(&["cursor"], &[], User, base);
+    assert!(!reference.exists());
+    assert_eq!(result.failures.len(), 1);
+    assert!(
+        result
+            .changes
+            .iter()
+            .any(|change| change.path == reference && change.effect == Effect::Removed)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn historical_cleanup_keeps_intermediate_links_needed_by_active_skill() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let historical = base.join(".junie/skills/githits-mcp");
+    let active = base.join(".agents/skills/githits-mcp/SKILL.md");
+    let intermediate = base.join("intermediate");
+    write(&base.join("dotfiles/SKILL.md"), "old");
+    link_dir(&base.join("dotfiles"), &historical);
+    fs::create_dir_all(active.parent().unwrap()).unwrap();
+    symlink(historical.join("SKILL.md"), &intermediate).unwrap();
+    symlink(&intermediate, &active).unwrap();
+    let plan = Plan::new(&[("junie", Remote)], User, base, false);
+    success(plan.install());
+    assert!(active.exists());
+    assert_eq!(status("junie", User, Remote, base), "already_configured");
+}

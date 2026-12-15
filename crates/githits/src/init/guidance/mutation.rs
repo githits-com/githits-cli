@@ -44,17 +44,25 @@ impl Outcome {
     }
 
     fn clean(&mut self, targets: &[Target], protected: &[Target]) {
+        let protected = links::Protected::new(protected);
         for target in targets {
-            if links::protected(target, protected) {
+            if protected.contains(target) {
                 self.protected += 1;
                 continue;
             }
-            match target.remove() {
+            let mut removed = Vec::new();
+            match target.remove(&mut removed) {
                 Ok(true) => self.record(target, Effect::Removed),
                 Ok(false) => self.record(target, Effect::Unchanged),
-                Err(error) => self
-                    .failures
-                    .push(Failure::Cleanup(target.path.clone(), error)),
+                Err(error) => {
+                    self.changes.extend(removed.into_iter().map(|path| Change {
+                        path,
+                        skill: true,
+                        effect: Effect::Removed,
+                    }));
+                    self.failures
+                        .push(Failure::Cleanup(target.path.clone(), error));
+                }
             }
         }
     }
@@ -185,9 +193,11 @@ impl Target {
         })
     }
 
-    fn remove(&self) -> Result<bool, file::Error> {
+    fn remove(&self, removed: &mut Vec<PathBuf>) -> Result<bool, file::Error> {
         match self.kind {
-            Kind::Skill(_, files) => remove_skill(&self.path, files).map_err(file::Error::Write),
+            Kind::Skill(_, files) => {
+                remove_skill(&self.path, files, removed).map_err(file::Error::Write)
+            }
             Kind::Block { vscode } => {
                 let Some(bytes) = read(&self.path)? else {
                     return Ok(false);
@@ -229,7 +239,7 @@ fn prune(dir: &Path) -> io::Result<()> {
     }
 }
 
-fn remove_skill(path: &Path, files: super::Files) -> io::Result<bool> {
+fn remove_skill(path: &Path, files: super::Files, removed: &mut Vec<PathBuf>) -> io::Result<bool> {
     let dir = path.parent().unwrap();
     if links::linked(dir) {
         if dir.exists()
@@ -242,12 +252,11 @@ fn remove_skill(path: &Path, files: super::Files) -> io::Result<bool> {
         links::unlink(dir)?;
         return Ok(true);
     }
-    let mut removed = false;
     for &(relative, _) in files.iter().rev() {
         let file = dir.join(relative);
         let parent = file.parent().unwrap();
         match links::unlink(&file) {
-            Ok(()) => removed = true,
+            Ok(()) => removed.push(file.clone()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err),
         }
@@ -255,8 +264,8 @@ fn remove_skill(path: &Path, files: super::Files) -> io::Result<bool> {
             prune(parent)?;
         }
     }
-    if removed {
+    if !removed.is_empty() {
         prune(dir)?;
     }
-    Ok(removed)
+    Ok(!removed.is_empty())
 }

@@ -180,10 +180,9 @@ pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &
     if plan.active.is_empty() {
         "not_supported"
     } else if plan.active.iter().all(Target::current)
-        && plan
-            .historical
-            .iter()
-            .all(|target| !links::present(&target.path) || links::protected(target, &plan.active))
+        && plan.historical.iter().all(|target| {
+            !links::present(&target.path) || links::Protected::new(&plan.active).contains(target)
+        })
     {
         "already_configured"
     } else {

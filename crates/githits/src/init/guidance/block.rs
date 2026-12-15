@@ -97,10 +97,11 @@ pub(super) fn install(source: &str, vscode: bool) -> Option<String> {
     if let Some(at) = marks.orphan {
         return Some(format!("{bom}{}{content}{eol}{}", &text[..at], &text[at..]));
     }
-    let mut result = source.to_owned();
-    if text.is_empty() && vscode {
-        result.push_str(GUIDANCE.vscode_header.trim());
-    }
+    let mut result = if vscode && text.trim().is_empty() {
+        format!("{bom}{}", GUIDANCE.vscode_header.trim().replace('\n', eol))
+    } else {
+        source.to_owned()
+    };
     if result.len() > bom.len() {
         if !result.ends_with('\n') {
             result.push_str(eol);

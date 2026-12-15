@@ -1,5 +1,6 @@
-//! Protect the entry we would unlink, not just its spelled path.
+//! Protect each file and directory needed to reach retained guidance.
 use super::{Kind, Target};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,8 @@ pub(super) fn present(path: &Path) -> bool {
     path.symlink_metadata().is_ok() || (linked(dir) && !dir.exists())
 }
 
+// Resolve the parent only. A selected skill link is unlinked at its own
+// name, even if the physical copy it points to is retained.
 fn entry(path: &Path) -> PathBuf {
     let dir = path.parent().unwrap();
     dir.canonicalize()
@@ -20,61 +23,58 @@ fn entry(path: &Path) -> PathBuf {
         .join(path.file_name().unwrap())
 }
 
-// Canonicalization loses intermediate links. A retained file may be
-// linked through the very directory alias selected for removal.
-fn depends_on(link: &Path, candidate: &Path) -> bool {
-    let Ok(target) = fs::read_link(link) else {
-        return false;
-    };
-    let path = link.parent().unwrap().join(target);
-    path.ancestors()
-        .take_while(|path| path.file_name().is_some())
-        .any(|part| entry(part) == entry(candidate))
-}
+#[derive(Default)]
+pub(super) struct Protected(HashSet<PathBuf>);
 
-// A directory link owned by the selected agent can be unlinked even
-// when its destination is shared. A link higher up aliases the entry.
-pub(super) fn protected(target: &Target, kept: &[Target]) -> bool {
-    if kept.is_empty() {
-        return false;
-    }
-    if kept.iter().any(|other| other.path == target.path) {
-        return true;
-    }
-    let path = &target.path;
-    let check = |candidate: &Path, other: &Path| {
-        let name = entry(candidate);
-        name == entry(other) || other.canonicalize().is_ok_and(|full| full == name)
-    };
-    kept.iter().any(|other| match (target.kind, other.kind) {
-        (Kind::Block { .. }, Kind::Block { .. }) => {
-            check(path, &other.path)
-                || path
-                    .canonicalize()
-                    .is_ok_and(|resolved| check(&resolved, &other.path))
-        }
-        (Kind::Skill(_, files), Kind::Skill(_, other_files)) => {
-            let dir = path.parent().unwrap();
-            let other_dir = other.path.parent().unwrap();
-            if check(dir, other_dir) {
-                return true;
+impl Protected {
+    pub(super) fn new(targets: &[Target]) -> Self {
+        let mut paths = Self::default();
+        for target in targets {
+            match target.kind {
+                Kind::Skill(_, files) => {
+                    for (name, _) in files {
+                        paths.keep(&target.path.with_file_name(name));
+                    }
+                }
+                Kind::Block { .. } => paths.keep(&target.path),
             }
-            if linked(dir) {
-                return depends_on(other_dir, dir)
-                    || other_files
-                        .iter()
-                        .any(|(relative, _)| depends_on(&other_dir.join(relative), dir));
-            }
-            files.iter().any(|(relative, _)| {
-                let file = dir.join(relative);
-                other_files.iter().any(|(kept, _)| {
-                    let retained = other_dir.join(kept);
-                    check(&file, &retained) || (linked(&file) && depends_on(&retained, &file))
-                })
-            })
         }
-        _ => false,
-    })
+        paths
+    }
+
+    // Canonicalization alone loses intermediate aliases. Follow each link
+    // from its physical parent and stop at already visited entries.
+    fn keep(&mut self, path: &Path) {
+        for part in path.ancestors().take_while(|p| p.file_name().is_some()) {
+            let name = entry(part);
+            if self.0.insert(name.clone())
+                && let Ok(dest) = fs::read_link(&name)
+            {
+                self.keep(&name.parent().unwrap().join(dest));
+            }
+        }
+    }
+
+    pub(super) fn contains(&self, target: &Target) -> bool {
+        if self.0.is_empty() {
+            return false;
+        }
+        let path = &target.path;
+        match target.kind {
+            Kind::Block { .. } => {
+                self.0.contains(&entry(path))
+                    || path.canonicalize().is_ok_and(|full| self.0.contains(&full))
+            }
+            Kind::Skill(_, files) => {
+                let dir = path.parent().unwrap();
+                self.0.contains(&entry(dir))
+                    || (!linked(dir)
+                        && files
+                            .iter()
+                            .any(|(name, _)| self.0.contains(&entry(&dir.join(name)))))
+            }
+        }
+    }
 }
 
 pub(super) fn unlink(path: &Path) -> io::Result<()> {
