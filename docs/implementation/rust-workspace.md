@@ -545,7 +545,9 @@ caller can explain the result without losing completed steps.
 The CLI host's `init::config` owns the file transaction. It accepts a
 resolved file route or the file step of a composite. It refuses to install
 legacy Claude Desktop files. Read the current file as strict UTF-8 before
-classifying it, including on reruns. Never report file contents in errors.
+classifying it, including on reruns. If decoding fails during removal,
+a lossy view may confirm the absence of a GitHits entry. Never use that
+view to produce an edit. Never report file contents in errors.
 Equivalent setup and absent removal leave the file alone. Explicit removal
 may delete a disabled entry. A failed configuration check prevents edits.
 

@@ -180,6 +180,38 @@ fn file_steps_cannot_replace_commands_or_install_directory_hosts() {
 // Interim differences from the TypeScript file handlers: strict UTF-8,
 // preserved modes, and actionable refusal for dangling file and ancestor links.
 #[test]
+fn removal_ignores_invalid_text_only_when_githits_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings");
+    for (format, absent, present) in [
+        (
+            ConfigFormat::Json,
+            &b"{\"keep\":\"\xff\",\"mcpServers\":{\"other\":{}}}"[..],
+            &b"{\"keep\":\"\xff\",\"mcpServers\":{\"githits\":{}}}"[..],
+        ),
+        (
+            ConfigFormat::Toml,
+            &b"# \xff\n[mcpServers.other]\n"[..],
+            &b"# \xff\n[mcpServers.GitHits]\n"[..],
+        ),
+    ] {
+        let route = Route {
+            format,
+            ..fixture(&path)
+        };
+        fs::write(&path, absent).unwrap();
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+        assert!(matches!(execute(&route, Install), Err(Error::InvalidUtf8)));
+        assert_eq!(fs::read(&path).unwrap(), absent);
+        for source in [present, &b"[invalid\xff"[..]] {
+            fs::write(&path, source).unwrap();
+            assert!(matches!(execute(&route, Remove), Err(Error::InvalidUtf8)));
+            assert_eq!(fs::read(&path).unwrap(), source);
+        }
+    }
+}
+
+#[test]
 fn invalid_bytes_are_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
     let route = fixture(&dir.path().join("settings"));

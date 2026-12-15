@@ -91,9 +91,24 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         ConfigFormat::Toml => toml_edit::edit,
         ConfigFormat::Yaml => return Err(Error::Unsupported),
     };
-    let (source, existed) = match fs::read_to_string(&route.path) {
-        Ok(text) => (text, true),
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Error::InvalidUtf8),
+    let (source, existed) = match fs::read(&route.path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => (text, true),
+            Err(error) => {
+                // Replacement characters may establish absence. Never pass
+                // the lossy view to an editor or write it back.
+                if !installing
+                    && let Some(Value::Object(root)) =
+                        parse(route.format, &String::from_utf8_lossy(error.as_bytes()))
+                    && ((route.format != ConfigFormat::Toml
+                        && root.get(route.key) == Some(&Value::Null))
+                        || classify_root(&root, route) == Check::NotConfigured)
+                {
+                    return Ok(Change::Unchanged);
+                }
+                return Err(Error::InvalidUtf8);
+            }
+        },
         Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(Error::Read(e)),
     };
