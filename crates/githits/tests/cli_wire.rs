@@ -5336,6 +5336,25 @@ mod vulnerability_batch {
     }
 }
 #[test]
+fn advisory_startup_configuration_errors_use_stderr_before_lookup() {
+    for (key, value) in [("GITHITS_ENV", "invalid"), ("HTTPS_PROXY", "://invalid")] {
+        let output = without_npm_update_check()
+            .env(key, value)
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+            .args(["vulns", "CVE-one", "bad id", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty(), "{key}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+            "INVALID_ARGUMENT"
+        );
+    }
+}
+
+#[test]
 fn advisory_input_order_and_session_validation_precede_credentials() {
     let output = without_npm_update_check()
         .env("GITHITS_SESSION_ID", "invalid session")
@@ -5434,6 +5453,33 @@ fn advisory_rejected_token_explains_recovery_and_stops_admission() {
 }
 
 #[test]
+fn advisory_http_errors_keep_status_and_retryability_without_a_problem_body() {
+    for (status, code) in [
+        ("429 Too Many Requests", "RATE_LIMITED"),
+        ("500 Internal Server Error", "UPSTREAM_ERROR"),
+        ("502 Bad Gateway", "UPSTREAM_ERROR"),
+    ] {
+        let (api, server) = api_fixture_server(status, "{}");
+        let output = without_npm_update_check()
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", api)
+            .args(["vulns", "CVE-one", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let reports = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        let error = &reports["results"][0]["diagnostics"][0];
+        assert_eq!(error["code"], code);
+        assert_eq!(error["retryable"], true);
+        assert_eq!(
+            error["message"],
+            format!("Advisory service returned HTTP {}.", &status[..3])
+        );
+        server.join().unwrap();
+    }
+}
+
+#[test]
 fn advisory_help_describes_ids_and_coverage() {
     let help = without_npm_update_check()
         .args(["vulns", "--help"])
@@ -5467,14 +5513,16 @@ fn advisory_continuations_keep_the_first_source_and_rebase_display_diagnostics()
             second["affected_packages"]["page_info"]["total_count"] = 2.into();
             second["diagnostics"] = serde_json::json!([{"code":"DISPLAY_ERROR","message":"Unavailable","retryable":true,"section":"affected_packages","path":"/affected_packages/entries/0/advisories/0/affected_version_display","candidate_ids":null,"candidate_ids_truncated":null}]);
             if failed {
-                second = serde_json::json!({"code":"VALIDATION_ERROR","detail":"Stale cursor.","retryable":false});
+                first["diagnostics"] = serde_json::json!([{"code":"UPSTREAM_ERROR","message":"Display failed.","candidate_ids":null,"candidate_ids_truncated":null,"retryable":false,"section":"affected_packages","path":"/affected_packages/entries/0/advisories/0/affected_version_display"}]);
+                second = serde_json::json!({"code":"UPSTREAM_ERROR","detail":"Continuation failed.","retryable":true,
+                    "diagnostics":[{"code":"UPSTREAM_ERROR","message":"Continuation failed.","path":null,"candidate_ids":null,"candidate_ids_truncated":null,"retryable":false,"section":"affected_packages"}]});
             }
             for (page, query, status) in [
                 (first, "?fields=advisory.source_metadata", "200 OK"),
                 (
                     second,
                     "?after=p%2B%2F%3D",
-                    if failed { "400 Bad Request" } else { "200 OK" },
+                    if failed { "502 Bad Gateway" } else { "200 OK" },
                 ),
             ] {
                 let mut stream = accept_fixture_client(&listener);
@@ -5503,7 +5551,11 @@ fn advisory_continuations_keep_the_first_source_and_rebase_display_diagnostics()
         assert_eq!(report["coverage"]["returned"], if failed { 1 } else { 2 });
         let diagnostic = &report["diagnostics"][0];
         if failed {
-            assert_eq!(diagnostic["code"], "VALIDATION_ERROR");
+            assert_eq!(diagnostic["message"], "Continuation failed.");
+            assert_eq!(diagnostic["retryable"], true);
+            assert_eq!(diagnostic["section"], "AFFECTED_PACKAGES");
+            assert_eq!(report["diagnostics"][1]["message"], "Display failed.");
+            assert_eq!(report["diagnostics"].as_array().unwrap().len(), 2);
         } else {
             assert_eq!(diagnostic["packageIndex"], 1);
         }

@@ -53,17 +53,29 @@ impl Args {
                     },
                     None => None,
                 };
-                api = Some(
-                    async {
-                        let environment = Environment::from_env()?;
-                        let credential = match credential {
-                            Some(c) => c,
-                            None => environment.credential().await?,
-                        };
-                        client(environment, credential)
+                let prepared = async {
+                    let environment = Environment::from_env()?;
+                    let credential = match credential {
+                        Some(c) => c,
+                        None => environment.credential().await?,
+                    };
+                    client(environment, credential)
+                }
+                .await;
+                if let Err(error) = &prepared
+                    && error.code == "INVALID_ARGUMENT"
+                {
+                    if self.json {
+                        eprintln!("{}", error.json());
+                    } else {
+                        eprintln!(
+                            "{}",
+                            crate::error_text(error, crate::terminal::stderr_width(80))
+                        );
                     }
-                    .await,
-                );
+                    return ExitCode::FAILURE;
+                }
+                api = Some(prepared);
             }
         }
         for (input, request) in self.ids.iter().zip(requests) {
@@ -155,6 +167,24 @@ impl Lookup {
     fn fail(&mut self, err: AdvisoryError) {
         let primary = match err {
             AdvisoryError::Transport(error) => transport(error),
+            AdvisoryError::Http {
+                status,
+                retry_after_seconds,
+            } => {
+                let mut item = diagnostic(
+                    if status == 429 {
+                        "RATE_LIMITED"
+                    } else {
+                        "UPSTREAM_ERROR"
+                    },
+                    &err.to_string(),
+                    status == 429 || status >= 500,
+                );
+                if let Some(wait) = retry_after_seconds {
+                    item["retryAfterSeconds"] = json!(wait);
+                }
+                item
+            }
             AdvisoryError::Problem(problem) => {
                 let p = problem.common;
                 let offset = self.packages.as_ref().map_or(0, |p| p.entries.len());
@@ -188,9 +218,14 @@ impl Lookup {
                 if let Some(index) = self
                     .diagnostics
                     .iter()
-                    .position(|v| v["code"] == item["code"])
+                    .position(|v| v["code"] == item["code"] && v["message"] == item["message"])
                 {
-                    item = self.diagnostics.remove(index);
+                    let mut detail = self.diagnostics.remove(index);
+                    detail
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(item.as_object().unwrap().clone());
+                    item = detail;
                 }
                 item
             }
