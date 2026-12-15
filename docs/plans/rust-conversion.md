@@ -518,21 +518,27 @@ out of the transport-neutral tool library.
      persisted file. Preserve the observed change on a verification failure.
      Resolve existing links and replace their targets via a temporary file
      in the same directory, retaining existing Unix permissions and using
-     mode 0600 for new files. Match the TypeScript missing-path behavior.
+     mode 0600 for new files. Reject invalid UTF-8 before parsing. On a
+     missing setup path distinguish a new file from a dangling final or
+     parent link before creating directories. Refuse either dangling link,
+     reporting the link and missing target. Removal with no target is an
+     unchanged result that creates neither a file nor a directory.
      Use `jsonc-parser` property and punctuation spans for inline and
      multiline insertion, replacement of the first matching key and value,
      and removal of variants, gaps and commas. Follow the documented rules
      in `init-guidance-and-expanded-agent-support.md`. Render fresh JSON
      only for missing or whitespace-only files.
-   - **Paired dangling link correction immediately after JSON.** The current
-     TypeScript missing-path branch replaces a dangling symlink on setup,
-     breaking managed dotfiles. In both hosts refuse that write, leave the
-     link and target untouched and report both paths and how to restore the
-     target or remove the link. Verify text and JSON in isolated homes.
-     Removal already leaves the link alone when no target exists. Keep that
-     no-op and verify it creates neither a file nor a directory.
+   - **Paired TypeScript correction immediately after JSON.** Record four
+     interim differences in the file comparison tests. TypeScript setup can
+     replace a dangling file link, emits a generic error for a dangling
+     directory link, decodes invalid bytes as replacement characters, and
+     applies the umask to existing modes (0664 becomes 0644 under 022).
+     Match native refusal and mode preservation in TypeScript. Keep 0600
+     private. Verify both operations, including text and JSON for setup.
+     Describe the config and missing target, confirm nothing changed and
+     explain how to restore the target or remove the link.
    - **Codex TOML.** Declare the locked `toml_parser` version directly.
-     Use lexer spans for quoted and dotted paths, tables, descendants and
+     Use parser event spans for quoted and dotted paths, tables, descendants and
      inline members. Match statement deletion, retained comments, empty
      parent and appended table behavior in `toml-server-edit.ts`.
    - **Hermes YAML.** Declare the locked `granit-parser` version directly.
@@ -540,7 +546,9 @@ out of the transport-neutral tool library.
      Match explicit keys, implicit nulls, footer comments and empty sections
      in `yaml-server-edit.ts`. Reject edits that change unrelated aliases.
 
-   For each format compare every captured TypeScript editor operation
+   Check the captured inputs into Rust test data. Exercise the current
+   TypeScript handlers from the Rust comparison tests under isolated homes
+   so changes on either side fail CI. Compare every captured operation
    byte-for-byte, covering compact and commented files, CRLF, BOM, trailing
    separators and last removal. Exercise add, migration, rerun, removal,
    malformed input, links, modes and failed writes with isolated fixtures.
