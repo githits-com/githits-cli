@@ -91,7 +91,7 @@ def check_shutdown(entry):
         if windows:
             child = json.loads((home / "child-status.json").read_bytes())
             launcher = json.loads((home / "launcher-status.json").read_bytes())
-            assert child["code"] == launcher["code"], (child, launcher)
+            assert child["code"] == (launcher["code"] & 0xffffffff), (child, launcher)
             (home / "child-status.json").unlink()
             (home / "launcher-status.json").unlink()
 
