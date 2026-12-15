@@ -1,3 +1,4 @@
+import { ServiceUrlConfigError } from "@githits/core-internal";
 import {
   colorize,
   colorizeBrand,
@@ -2828,7 +2829,11 @@ async function runInitAuthentication(
         createInitLoginOutput(),
       );
     } catch (error) {
-      if (error instanceof KeychainReadTimeoutError) throw error;
+      if (
+        error instanceof KeychainReadTimeoutError ||
+        error instanceof ServiceUrlConfigError
+      )
+        throw error;
       const msg = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message: msg };
     }
@@ -2857,9 +2862,13 @@ async function runInitAuthentication(
     }
 
     const loginError = loginResult.message.replaceAll("\n", "\n    ");
-    printTask("warning", `Login failed: ${loginError}`, undefined, useColors);
+    const warning = /^Could not (?:start|finish) sign-in: /.test(loginError)
+      ? loginError
+      : `Login failed: ${loginError}`;
+    printTask("warning", warning, undefined, useColors);
     console.log();
-    printAuthRecoveryHint(useColors);
+    if (loginResult.action) printInitProse(`    ${loginResult.action}\n`);
+    else printAuthRecoveryHint(useColors);
 
     if (options.yes) {
       console.log("    Continuing without authentication...\n");
@@ -2871,7 +2880,7 @@ async function runInitAuthentication(
       choice = await promptService.select(
         "  Authentication failed. What would you like to do?",
         AUTH_RECOVERY_CHOICES,
-        "retry",
+        loginResult.action ? "continue_without_auth" : "retry",
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {

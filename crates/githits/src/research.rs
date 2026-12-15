@@ -262,7 +262,11 @@ fn cli_diagnostic(error: &Failure) -> String {
     let auth = matches!(
         error.code,
         "AUTH_REQUIRED" | "REAUTH_REQUIRED" | "TERMS_ACCEPTANCE_REQUIRED"
-    );
+    ) || (error.code == "PROTOCOL_ERROR"
+        && error
+            .details
+            .as_ref()
+            .is_some_and(|d| d["action"].is_string()));
     let mut text = if auth {
         crate::error_text(error, width)
     } else {

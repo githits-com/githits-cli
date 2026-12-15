@@ -10,9 +10,11 @@ import {
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { ServiceUrlConfigError } from "@githits/core-internal";
 import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
 import { version } from "../../../package.json";
+import { OAuthResponseError } from "../../services/auth-service.js";
 import type {
   ExecOptions,
   ExecResult,
@@ -6099,6 +6101,73 @@ describe("initAction", () => {
       );
     });
 
+    it("reports invalid environment configuration without prompting for another login", async () => {
+      const error = new ServiceUrlConfigError(
+        "Invalid GITHITS_ENV: use prod or dev.",
+      );
+      await expect(
+        initAction(
+          {},
+          {
+            fileSystemService: createFsWithDetection([
+              "/home/test/.cursor",
+              "/home/test/.codeium/windsurf",
+            ]),
+            promptService: createLocalFirstPromptService({
+              confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+            }),
+            execService: createMockExecService(),
+            createLoginDeps: async () => {
+              throw error;
+            },
+          },
+        ),
+      ).rejects.toBe(error);
+      expect(normalizeHumanOutput()).not.toContain("githits login --force");
+    });
+
+    it("defaults to continuing setup after a sign-in service response error", async () => {
+      const fs = createFsWithDetection([
+        "/home/test/.cursor",
+        "/home/test/.codeium/windsurf",
+      ]);
+      const promptService = createLocalFirstPromptService({
+        confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+        select: mock((message, choices, defaultValue) => {
+          if (String(message).includes("Authentication failed")) {
+            expect(defaultValue).toBe("continue_without_auth");
+            return Promise.resolve("continue_without_auth");
+          }
+          return Promise.resolve(defaultValue ?? choices[0]?.value);
+        }),
+      });
+      const discoverEndpoints = mock(() =>
+        Promise.reject(
+          new OAuthResponseError(
+            "The GitHits sign-in service returned an incomplete response.",
+          ),
+        ),
+      );
+      await initAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService,
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            authService: createMockAuthService({ discoverEndpoints }),
+            authStorage: createMockAuthStorage(),
+            browserService: createMockBrowserService(),
+            mcpUrl: "https://mcp.githits.com",
+          }),
+        },
+      );
+      expect(discoverEndpoints).toHaveBeenCalledTimes(1);
+      expect(normalizeHumanOutput()).toContain(
+        "Continuing without authentication",
+      );
+    });
+
     it("reaches browser login again when retrying after an OAuth failure", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6410,46 +6479,61 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("--yes mode continues on login failure without prompting", async () => {
-      const fs = createFsWithDetection([
-        "/home/test/.cursor",
-        "/home/test/.codeium/windsurf",
-      ]);
-      const promptService = createLocalFirstPromptService();
-      const createLoginDeps = mock(() =>
-        Promise.resolve({
-          authService: createMockAuthService({
-            discoverEndpoints: mock(() =>
-              Promise.reject(new Error("Network error")),
-            ),
+    it.each([
+      new Error("Network error"),
+      new OAuthResponseError(
+        "The GitHits sign-in service returned an incomplete response.",
+      ),
+    ])(
+      "--yes mode continues on login failure without prompting: %s",
+      async (failure) => {
+        const fs = createFsWithDetection([
+          "/home/test/.cursor",
+          "/home/test/.codeium/windsurf",
+        ]);
+        const promptService = createLocalFirstPromptService();
+        const createLoginDeps = mock(() =>
+          Promise.resolve({
+            authService: createMockAuthService({
+              discoverEndpoints: mock(() => Promise.reject(failure)),
+            }),
+            authStorage: createMockAuthStorage(),
+            browserService: createMockBrowserService(),
+            mcpUrl: "https://mcp.githits.com",
           }),
-          authStorage: createMockAuthStorage(),
-          browserService: createMockBrowserService(),
-          mcpUrl: "https://mcp.githits.com",
-        }),
-      );
+        );
 
-      await initAction(
-        { yes: true },
-        {
-          fileSystemService: fs,
-          promptService,
-          execService: createMockExecService(),
-          createLoginDeps,
-        },
-      );
+        await initAction(
+          { yes: true },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps,
+          },
+        );
 
-      expect(promptService.confirm3).not.toHaveBeenCalled();
-      expect(createLoginDeps).toHaveBeenCalledWith({
-        refreshFailureMode: "return-undefined",
-      });
-      expect(
-        getLogOutput().some((msg) =>
-          msg.includes("Continuing without authentication"),
-        ),
-      ).toBe(true);
-      expect(fs.atomicWriteFile).toHaveBeenCalled();
-    });
+        expect(promptService.confirm3).not.toHaveBeenCalled();
+        expect(createLoginDeps).toHaveBeenCalledWith({
+          refreshFailureMode: "return-undefined",
+        });
+        expect(
+          getLogOutput().some((msg) =>
+            msg.includes("Continuing without authentication"),
+          ),
+        ).toBe(true);
+        expect(normalizeHumanOutput()).toContain("Could not start sign-in:");
+        expect(normalizeHumanOutput()).not.toContain(
+          "Login failed: Could not start sign-in:",
+        );
+        if (failure instanceof OAuthResponseError) {
+          expect(getLogOutput().join("\n")).toContain(
+            "If this keeps happening, contact support@githits.com.",
+          );
+        }
+        expect(fs.atomicWriteFile).toHaveBeenCalled();
+      },
+    );
 
     it("skips login when createLoginDeps is not provided", async () => {
       const configFiles: Record<string, string> = {};

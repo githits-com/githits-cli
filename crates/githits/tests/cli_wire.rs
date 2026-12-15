@@ -2342,6 +2342,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
             "forced-rejection",
             "forced-gateway",
             "forced-network",
+            "forced-malformed",
             "generation",
         ] {
             let home = tempfile::tempdir().unwrap();
@@ -2349,7 +2350,8 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                 let refresh_timeout = (GATEWAY_TIMEOUT, "{}".into());
                 match stage {
                     "proactive" => vec![oauth_metadata(url), refresh_timeout],
-                    "forced-rejection" | "forced-gateway" | "forced-network" => {
+                    "forced-rejection" | "forced-gateway" | "forced-network"
+                    | "forced-malformed" => {
                         let mut responses = vec![
                             (
                                 "401 Unauthorized",
@@ -2361,6 +2363,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                             "forced-rejection" => responses
                                 .push(("400 Bad Request", r#"{"error":"invalid_grant"}"#.into())),
                             "forced-gateway" => responses.push(refresh_timeout),
+                            "forced-malformed" => responses.push(("200 OK", "{".into())),
                             // Closing the listener after discovery makes /token unreachable.
                             _ => {}
                         }
@@ -2417,7 +2420,7 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         "The GitHits sign-in service did not respond in time."
                     );
                 }
-                "forced-rejection" | "forced-gateway" | "forced-network" => {
+                "forced-rejection" | "forced-gateway" | "forced-network" | "forced-malformed" => {
                     let mut expected_routes = vec![
                         "POST /v1/examples/search HTTP/1.1",
                         "GET /.well-known/oauth-authorization-server HTTP/1.1",
@@ -2426,7 +2429,18 @@ fn example_hosts_distinguish_oauth_and_generation_timeouts() {
                         expected_routes.push("POST /token HTTP/1.1");
                     }
                     assert_eq!(routes, expected_routes);
-                    if stage == "forced-rejection" {
+                    if stage == "forced-malformed" {
+                        assert_eq!(error["code"], "PROTOCOL_ERROR");
+                        assert_eq!(error["retryable"], false);
+                        assert_eq!(
+                            error["details"]["action"],
+                            "If this keeps happening, contact support@githits.com."
+                        );
+                        assert_eq!(
+                            message,
+                            "The GitHits sign-in service returned an incomplete response."
+                        );
+                    } else if stage == "forced-rejection" {
                         assert_eq!(error["code"], "AUTH_REQUIRED");
                         assert_eq!(error["details"]["authSource"], "server");
                         assert!(!message.contains("may already have been saved"));
@@ -2526,12 +2540,10 @@ fn login_explains_invalid_service_urls_without_echoing_them() {
         assert!(result.stdout.is_empty(), "unexpected login recovery");
         assert_eq!(result.status.code(), Some(1));
         let text = String::from_utf8(result.stderr).unwrap();
-        assert!(!text.ends_with("\n\n"));
-        assert!(text.lines().all(|line| line.len() <= 80));
         assert_eq!(
-            text.lines().collect::<Vec<_>>().join(" "),
+            text,
             format!(
-                "Could not start sign-in: the sign-in service returned {reason}. Contact support@githits.com."
+                "Could not start sign-in: The GitHits sign-in service returned {reason}.\n\nIf this keeps happening, contact support@githits.com.\n"
             )
         );
         assert_eq!(server.join().unwrap().len(), 1);
@@ -2552,13 +2564,10 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        result.stdout,
-        b"Recovery steps:\n  githits auth status\n  githits login --force\n"
-    );
+    assert!(result.stdout.is_empty());
     assert_eq!(
         result.stderr,
-        b"Could not start sign-in: Client registration response missing required fields\n\n"
+        b"Could not start sign-in: The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n"
     );
     let requests = server.join().unwrap();
     assert_eq!(requests.len(), 2);

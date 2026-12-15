@@ -5,6 +5,7 @@ import {
   ApiRateLimitError,
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal";
 import { mapAgenticAskError } from "./agentic-ask-error-map.js";
@@ -112,6 +113,19 @@ it("uses Research wording for an unexpected failure", () => {
     code: "UNKNOWN",
     message: "Research failed unexpectedly.",
     retryable: false,
+  });
+});
+
+it("preserves the sign-in action after a rejected Research credential", () => {
+  const message =
+    "The GitHits sign-in service returned an incomplete response.";
+  expect(mapAgenticAskError(new OAuthResponseError(message)).mapped).toEqual({
+    code: "PROTOCOL_ERROR",
+    message,
+    retryable: false,
+    details: {
+      action: "If this keeps happening, contact support@githits.com.",
+    },
   });
 });
 

@@ -11,6 +11,7 @@ import {
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal/browser";
 import { mapGitHitsServiceError } from "./githits-service-error-map.js";
@@ -51,6 +52,7 @@ export function mapAgenticAskError(
       toolCallId: error.toolCallId,
     };
   if (
+    (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR") ||
     error instanceof OAuthTimeoutError ||
     error instanceof OAuthNetworkError ||
     error instanceof ApiRateLimitError ||

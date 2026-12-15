@@ -8,6 +8,7 @@ import {
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal/browser";
 import type { MappedError } from "./mapped-error.js";
@@ -20,6 +21,13 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
  * by CLI and MCP callers.
  */
 export function mapCredentialError(error: unknown): MappedError | undefined {
+  if (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR")
+    return {
+      code: error.code,
+      message: error.message,
+      retryable: false,
+      details: error.details,
+    };
   if (error instanceof KeychainReadTimeoutError) {
     return {
       code: "KEYCHAIN_TIMEOUT",
