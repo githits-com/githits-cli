@@ -237,13 +237,34 @@ pub(super) fn pi_command(command: &Path) -> Command {
     }
 }
 
+const GLOBAL_SETTINGS_WARNING: &str = "Warning (package command, global settings):";
+
+pub(super) enum PiListFailure {
+    Command,
+    Settings,
+}
+
 pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
+    inspect_pi(command, scope)
+        .await
+        .unwrap_or(Check::ProbeFailed)
+}
+
+pub(super) async fn inspect_pi(command: &Path, scope: Scope) -> Result<Check, PiListFailure> {
     let mut cmd = pi_command(command);
     cmd.arg("list");
-    let Some(output) = super::output("pi", "check", cmd, 5_000).await else {
-        return Check::ProbeFailed;
-    };
-    pi_status(&output, cfg!(windows), scope)
+    let output = super::output("pi", "check", cmd, 5_000)
+        .await
+        .ok_or(PiListFailure::Command)?;
+    match pi_status(&output, cfg!(windows), scope) {
+        Check::ProbeFailed
+            if String::from_utf8_lossy(&output.stderr).contains(GLOBAL_SETTINGS_WARNING) =>
+        {
+            Err(PiListFailure::Settings)
+        }
+        Check::ProbeFailed => Err(PiListFailure::Command),
+        status => Ok(status),
+    }
 }
 
 pub(super) fn windows_command_missing(output: &Output) -> bool {
@@ -271,7 +292,7 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
         .lines()
         .take_while(|line| scope == Scope::Project || *line != "Project packages:")
         .any(|line| ADAPTER.is_match(line));
-    let global_error = stderr.contains("Warning (package command, global settings):");
+    let global_error = stderr.contains(GLOBAL_SETTINGS_WARNING);
     let project_error = stderr.contains("Warning (package command, project settings):");
     if listed {
         Check::Configured

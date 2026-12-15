@@ -251,7 +251,7 @@ fn frontmatter_end(content: &str) -> Option<usize> {
     None
 }
 
-fn render_managed(content: &str, version: &str) -> Option<String> {
+pub(crate) fn render_managed(content: &str, version: &str) -> Option<String> {
     if content.contains(MARKER) {
         return None;
     }

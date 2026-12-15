@@ -1009,6 +1009,19 @@ export async function getConfigSetupCheckStatus(
   return classifyConfigSetupContent(config, content);
 }
 
+/** File and Claude user probes check enablement before comparing transports. */
+export function entryBlocker(
+  entry: Record<string, unknown>,
+): "disabled" | "probe_failed" | undefined {
+  for (const field of ["enabled", "disabled"]) {
+    if (entry[field] !== undefined && typeof entry[field] !== "boolean")
+      return "probe_failed";
+  }
+  return entry.enabled === false || entry.disabled === true
+    ? "disabled"
+    : undefined;
+}
+
 /** Shared pure probe for config-file installs and native CLI configuration checks. */
 export function classifyConfigSetupContent(
   config: ConfigFileSetup,
@@ -1024,14 +1037,8 @@ export function classifyConfigSetupContent(
   for (const key of keys) {
     const entry = servers[key];
     if (!isPlainObject(entry)) return "probe_failed";
-    if (
-      ["enabled", "disabled"].some(
-        (field) =>
-          entry[field] !== undefined && typeof entry[field] !== "boolean",
-      )
-    )
-      return "probe_failed";
-    if (entry.enabled === false || entry.disabled === true) return "disabled";
+    const blocked = entryBlocker(entry);
+    if (blocked) return blocked;
     for (const field of ["url", "httpUrl", "serverUrl", "type"])
       if (entry[field] !== undefined && typeof entry[field] !== "string")
         return "probe_failed";
@@ -2209,7 +2216,22 @@ export async function executeCompositeSetup(
   const changes: SetupChange[] = [];
 
   for (const step of setup.steps) {
-    if (await isSetupAlreadyConfigured(step, fs, execService)) {
+    const status = await getSetupCheckStatus(step, fs, execService);
+    if (status === "probe_failed" || status === "disabled") {
+      const detail =
+        step.method === "cli" && step.check?.kind === "command"
+          ? `Run \`${formatCliCommand(step.check)}\` to see the error, then retry.`
+          : "Check permissions and syntax before retrying.";
+      return {
+        status: "failed",
+        message:
+          status === "disabled"
+            ? "The GitHits entry is disabled."
+            : `Could not read the settings. ${detail}`,
+        changes,
+      };
+    }
+    if (status === "configured") {
       // Skipped steps still contribute an "unchanged" row so a partially
       // configured composite (e.g. Pi) shows all of its sub-steps.
       changes.push(...describeConfigAsUnchanged(step));

@@ -70,9 +70,10 @@ missing entry as absent. These targets keep their independent guidance status bu
 both ID lists and suggested commands, even when guidance needs repair.
 A scan with only blocked or manual targets gives the recovery or handoff
 without a configured claim or authentication review. Mixed scans name only
-configured tools in that claim. Explicit install requests and terminal
-selection still report a scoped failure for blocked targets. Unknown init
-actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
+configured tools in that claim. Guided setup leaves disabled tools and tools
+with failed probes unchecked and shows the reason and recovery. Explicit
+selection, staged install requests and `--yes` report a failure for each
+blocked target. Unknown init actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
 
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
@@ -201,11 +202,11 @@ verification.
 
 ## Partial failures
 
-The interactive picker shows disabled entries unchecked. Terminal `--yes`
-explicitly selects all detected targets, including disabled ones. Skipped entries get a
-recovery hint after selection. Explicitly selecting one warns before confirmation
-and reports recovery in its failure row. Both use the resolved config path
-when available. Disabled targets alone cannot trigger CLI sign-in. Staged
+The interactive picker leaves disabled entries and failed probes unchecked.
+Skipped entries get a recovery hint after selection. Explicit selection and
+terminal `--yes` report recovery in the affected tool's failure row. These
+messages use the resolved config path when available. Blocked targets alone
+cannot trigger CLI sign-in. Staged
 install failures for disabled or unreadable entries include a retry command
 for the affected ID with the original scope, profile, guidance and JSON
 choices. The final counts do not repeat per-target errors.

@@ -7,7 +7,7 @@ use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
 
-mod text;
+pub(super) mod text;
 pub(super) use text::{plain, text};
 
 const REVIEW: [&str; 3] = [

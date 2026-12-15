@@ -9,6 +9,7 @@ import {
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
 import { inspectCompositeRemoval } from "../src/commands/init/init.js";
+import { formatPiInspectionSummary } from "../src/commands/init/setup-format.js";
 import {
   executeCliSetup,
   executeCliUninstall,
@@ -16,7 +17,6 @@ import {
   executeCompositeUninstall,
   executeConfigFileSetup,
   executeConfigFileUninstall,
-  getSetupCheckStatus,
   type SetupCheckStatus,
   type SetupResult,
   type UninstallResult,
@@ -60,7 +60,6 @@ async function run(): Promise<unknown> {
     (action === "remove" && id === "pi" && !agent.resolvedSetupConfig);
   const steps = setup.method === "composite" ? setup.steps : [setup];
   const file = steps.find((step) => step.method === "config-file");
-  const adapter = steps.find((step) => step.method === "cli");
   const removal =
     fileOnly || setup.method === "config-file"
       ? file
@@ -97,15 +96,36 @@ async function run(): Promise<unknown> {
         commands = removal.commands;
         result = await executeCliUninstall(removal, fs, exec);
         break;
-      case "composite":
-        if (!adapter) throw new Error("Missing adapter");
-        if ((await getSetupCheckStatus(adapter, fs, exec)) === "probe_failed")
-          return null;
+      case "composite": {
+        if (setup.method !== "composite") throw new Error("Missing adapter");
+        const inspection = await inspectCompositeRemoval(
+          agent,
+          setup,
+          fs,
+          exec,
+        );
+        if (inspection.status === "probe_failed" && inspection.piFailure) {
+          if (!inspection.verifiedFile) return null;
+          const partial = await executeConfigFileUninstall(
+            inspection.verifiedFile,
+            fs,
+          );
+          result = {
+            ...partial,
+            status: "failed",
+            message: formatPiInspectionSummary(
+              inspection.piFailure,
+              "githits uninstall --yes",
+            ),
+          };
+          break;
+        }
         commands = removal.steps.flatMap(({ step }) =>
           step.method === "cli" ? step.commands : [],
         );
         result = await executeCompositeUninstall(removal, fs, exec);
         break;
+      }
       case "config-file":
         result = await executeConfigFileUninstall(removal, fs);
         break;

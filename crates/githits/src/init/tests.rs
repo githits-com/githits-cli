@@ -213,8 +213,10 @@ async fn isolated_factory_comparison() {
         hosts: expected,
         skills,
     } = serde_json::from_slice(&output.stdout).unwrap();
-    let mut embedded = vec!["githits-mcp/SKILL.md"];
-    embedded.extend(guidance::LOCAL_FILES.iter().map(|(path, _)| *path));
+    let mut embedded: Vec<_> = guidance::CATALOG
+        .iter()
+        .flat_map(|(name, files)| files.iter().map(move |(path, _)| format!("{name}/{path}")))
+        .collect();
     embedded.sort_unstable();
     assert_eq!(embedded, skills, "packaged guidance files");
     assert_eq!(catalog.hosts.len(), expected.len());
@@ -336,6 +338,37 @@ fn seed_scan(catalog: &Catalog, paths: &Paths<'_>, variant: &str, root: &Path) {
                 bytes.splice(1..1, b"\"other\":\"\xff\",".iter().copied());
             }
             fs::write(route.path, bytes).unwrap();
+        }
+    }
+}
+
+#[test]
+fn claude_user_jsonc_and_disabled_entries() {
+    let catalog = Catalog::load();
+    let paths = Paths {
+        home: Path::new("home"),
+        cwd: Path::new("project"),
+        variable: &|_| None,
+    };
+    for profile in [Profile::Local, Profile::Remote] {
+        let route = catalog
+            .route(&catalog.hosts["claude-code"], &paths, Scope::User, profile)
+            .unwrap();
+        for (fields, expected) in [
+            (json!({}), Check::Configured),
+            (json!({"disabled":true}), Check::Disabled),
+            (json!({"enabled":false}), Check::Disabled),
+            (json!({"enabled":null}), Check::ProbeFailed),
+            (json!({"enabled":false,"args":42}), Check::ProbeFailed),
+            (json!({"disabled":"true"}), Check::ProbeFailed),
+        ] {
+            let mut entry = route.shape.entry();
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let text = format!("\u{feff}{{// user\n \"mcpServers\":{{\"githits\":{entry},}}}}");
+            assert_eq!(config::classify("claude-code", &route, &text), expected);
         }
     }
 }

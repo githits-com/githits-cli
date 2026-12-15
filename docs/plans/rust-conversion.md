@@ -604,13 +604,13 @@ out of the transport-neutral tool library.
      Desktop files. A failed command probe blocks command removal. Check
      Pi's adapter separately for removal since a failed composite scan
      cannot distinguish a malformed entry from an adapter probe failure.
-     With Pi present, a failed adapter probe blocks the entire user
-     removal before any file edit. Test this separately from missing Pi.
+     With Pi present, a failed adapter probe permits removal of a
+     verified file entry only. Report failure with the file change and
+     skipped adapter. Test this separately from missing Pi.
    - Pi uses the discovered executable, including absolute paths. On setup
      check the adapter immediately before installation, skip an installed
-     adapter and check the file independently. As in TypeScript only a
-     positive just-in-time check skips installation, even if the second
-     probe fails. Initial failed setup checks still block. Match user Pi
+     adapter and check the file independently. Install only on confirmed
+     absence. A failed initial or second check blocks setup. Match user Pi
      fields and standard project shapes. Stop at a failed step, retaining
      earlier changes. A rerun repairs the remaining step.
    - User Pi removal edits the file first, then removes the adapter as a
@@ -629,9 +629,6 @@ out of the transport-neutral tool library.
      User checks exclude Pi's trailing project package list and project
      warnings. A warning for a relevant scope cannot prove absence. Pair
      setup and removal probes in TypeScript with colored no-match output.
-     Record interim differences until the paired TypeScript fix. When
-     integrating the pending probe recovery change, align the failed
-     second setup probe and partial file cleanup with its new policy.
    - Compare both profiles and scopes with TypeScript factories and real
      handlers under isolated homes and stubs. Check ordered calls, file
      bytes, unchanged rows, stale scans, missing executables, adapter-only
@@ -689,11 +686,9 @@ out of the transport-neutral tool library.
    completed rows on failure. Name a retained pi-mcp-adapter and tell
    the user to check pi list in the rendered failure. Keep the missing
    executable and project paths file-only. This assumes Pi is the only composite MCP host,
-   verified against the catalog. Keep the pending recovery policy for a
-   failed inspection or second setup check separate. Until it lands,
-   failed list checks and global settings warnings block user removal
-   before either edit. Keep the scope-aware evaluator on integration
-   with partial file cleanup.
+   verified against the catalog. A failed list check or a relevant settings
+   warning prevents adapter changes. Remove a verified file entry and
+   report the skipped adapter as a failure.
 
    Replace the comparison exceptions with exact agreement. Exercise the
    public uninstall flow including an already-absent adapter, a retained

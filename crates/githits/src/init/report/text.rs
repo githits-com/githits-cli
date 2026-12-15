@@ -37,6 +37,12 @@ impl Printer {
     }
 
     fn prose(&self, text: &str) {
+        for line in self.wrap(text) {
+            println!("{line}");
+        }
+    }
+    fn wrap(&self, text: &str) -> Vec<String> {
+        let mut lines = Vec::new();
         let body = text.trim_start();
         let marker = ["• ", "- ", "1. ", "2. ", "3. ", "4. ", "5. ", "6. "]
             .into_iter()
@@ -49,15 +55,16 @@ impl Printer {
         for token in self.tokens.find_iter(&body[marker.len()..]) {
             let word = token.as_str();
             if started && line.chars().count() + 1 + word.chars().count() > self.width {
-                println!("{line}");
-                line.clone_from(&indent);
+                lines.push(line);
+                line = indent.clone();
             } else if started {
                 line.push(' ');
             }
             line.push_str(word);
             started = true;
         }
-        println!("{line}");
+        lines.push(line);
+        lines
     }
 
     fn paint(&self, text: &str, color: usize, bold: bool) -> String {
@@ -413,4 +420,45 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         p.prose("  Before running it, tell the user this writes project-local MCP files into the current repo and only configures tools with verified project support.");
     }
     println!("\n  {WARNING}\n  {}", verify(options));
+}
+
+// The uninstall presenter supplies the retry command, including the user's original flags.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "native uninstall will consume this summary")
+)]
+pub(in crate::init) fn pi_unchecked(
+    catalog: &Catalog,
+    binary: &str,
+    settings: Option<&str>,
+    retry: &str,
+) -> (&'static str, String) {
+    let printer = Printer::new(catalog, true);
+    let command = if binary == "pi" {
+        binary.to_owned()
+    } else if cfg!(windows) {
+        format!("& '{}'", binary.replace('\'', "''"))
+    } else {
+        format!("'{}'", binary.replace('\'', "'\"'\"'"))
+    };
+    let (reason, recovery) = if let Some(path) = settings {
+        (
+            format!(
+                "Pi could not read `{path}`. GitHits left the pi-mcp-adapter package unchanged."
+            ),
+            format!("Fix the file and run `{command} list` to check it, then run this again:"),
+        )
+    } else {
+        (
+            format!(
+                "Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
+            ),
+            format!("Run `{command} list` to see the error, then run this again:"),
+        )
+    };
+    let mut lines = printer.wrap(&format!("    - Pi: {reason}"));
+    lines.push(String::new());
+    lines.extend(printer.wrap(&recovery));
+    lines.push(format!("\n  {retry}"));
+    ("pi-mcp-adapter left unchanged", lines.join("\n"))
 }

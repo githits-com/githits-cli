@@ -71,7 +71,7 @@ pub(in crate::init) fn destination(path: &Path) -> Result<PathBuf, Error> {
     Ok(path.to_owned())
 }
 
-pub(super) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
+pub(in crate::init) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
     replace(&destination(path)?, content, existed).map_err(Error::Write)
 }
 
@@ -103,6 +103,23 @@ fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
         temporary.persist_noclobber(target).map_err(|e| e.error)?;
     }
     Ok(())
+}
+
+/// Partial uninstall may offer a file step only for a verified matching key.
+/// The entry itself may be malformed. Execution reads the file again.
+pub fn has_entry(route: &Route<'_>) -> bool {
+    fs::read_to_string(&route.path)
+        .ok()
+        .and_then(|text| parse_document(route.format, &text))
+        .is_some_and(|root| {
+            root.get(route.key)
+                .and_then(Value::as_object)
+                .is_some_and(|servers| {
+                    servers
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case(route.server_name))
+                })
+        })
 }
 
 pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
