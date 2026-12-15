@@ -17,7 +17,7 @@ import { appendCliArgs, type CliLaunchTarget } from "./smoke-launch-target.ts";
 
 // The reader treats existence as readiness. Publish the complete URL in one rename.
 export const FAKE_BROWSER_SCRIPT = `#!/bin/sh
-printf "%s" "$1" > "$FAKE_BROWSER_LOG.tmp" && mv "$FAKE_BROWSER_LOG.tmp" "$FAKE_BROWSER_LOG"
+printf "%s" "$1" > "$FAKE_BROWSER_LOG.tmp" && command -p mv "$FAKE_BROWSER_LOG.tmp" "$FAKE_BROWSER_LOG"
 `;
 
 const TIMEOUT = 8_000;

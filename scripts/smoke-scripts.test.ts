@@ -68,7 +68,7 @@ it.skipIf(process.platform === "win32")(
         "/bin/sh",
         ["-c", `${probe}\n${FAKE_BROWSER_SCRIPT}`, "browser", url],
         {
-          env: { PATH: process.env.PATH, FAKE_BROWSER_LOG: log },
+          env: { PATH: dir, FAKE_BROWSER_LOG: log },
         },
       );
       expect(readFileSync(log, "utf8")).toBe(url);
