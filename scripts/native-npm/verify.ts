@@ -157,6 +157,7 @@ export async function verify(
       ]),
     );
   }
+  const failures: unknown[] = [];
   try {
     for (const kind of ["global", "npx"] as const) {
       for (const [label, sequence] of [
@@ -210,6 +211,13 @@ export async function verify(
             };
             await probe(direct, version);
             if (process.platform === "win32") {
+              const shimPath = join(install.cwd, "prefix/githits.ps1");
+              console.log(
+                JSON.stringify({
+                  phase: "shim",
+                  shim: await Bun.file(shimPath).exists(),
+                }),
+              );
               const ps = await install.invoke([
                 "powershell.exe",
                 "-NoProfile",
@@ -219,6 +227,80 @@ export async function verify(
                 join(install.cwd, "prefix/githits.ps1"),
                 "--version",
               ]);
+              const summarize = (r: typeof ps) => ({
+                code: r.code,
+                stdout: r.stdout.length,
+                expected: r.stdout.trim() === result.stdout.trim(),
+                stderr: r.stderr.length,
+                errors: r.stderr.match(
+                  /(?:FullyQualifiedErrorId|CategoryInfo)\s*:\s*[A-Za-z0-9.]+/g,
+                ),
+              });
+              console.log(
+                JSON.stringify({ phase: "ps-result", ...summarize(ps) }),
+              );
+              if (ps.stdout.trim() !== result.stdout.trim()) {
+                const base = [
+                  "powershell.exe",
+                  "-NoProfile",
+                  "-ExecutionPolicy",
+                  "Bypass",
+                ];
+                const inherited = {
+                  SYSTEMROOT: process.env.SYSTEMROOT,
+                  ComSpec: process.env.ComSpec,
+                  PATHEXT: process.env.PATHEXT,
+                  WINDIR: process.env.WINDIR,
+                  SystemDrive: process.env.SystemDrive,
+                  ProgramFiles: process.env.ProgramFiles,
+                  PSModulePath: process.env.PSModulePath,
+                };
+                for (const [name, argv, extra] of [
+                  [
+                    "command",
+                    [
+                      ...base,
+                      "-NonInteractive",
+                      "-Command",
+                      "Write-Output 'probe'; node.exe --version",
+                    ],
+                    {},
+                  ],
+                  [
+                    "noninteractive",
+                    [
+                      ...base,
+                      "-NonInteractive",
+                      "-File",
+                      shimPath,
+                      "--version",
+                    ],
+                    {},
+                  ],
+                  [
+                    "systemvars",
+                    [...base, "-File", shimPath, "--version"],
+                    inherited,
+                  ],
+                  [
+                    "node-host",
+                    [
+                      "node",
+                      "-e",
+                      "const r=require('child_process').spawnSync('powershell.exe',process.argv.slice(1),{encoding:'utf8',timeout:55000}); process.stdout.write(r.stdout||'');process.stderr.write(r.stderr||'');process.exitCode=r.status??99",
+                      "--",
+                      ...base.slice(1),
+                      "-File",
+                      shimPath,
+                      "--version",
+                    ],
+                    {},
+                  ],
+                ] as const) {
+                  const r = await install.invoke([...argv], extra);
+                  console.log(JSON.stringify({ phase: name, ...summarize(r) }));
+                }
+              }
               assert.equal(ps.code, 0, ps.stderr);
               assert.equal(ps.stdout.trim(), result.stdout.trim());
             }
@@ -412,10 +494,26 @@ export async function verify(
       }
     }
     assert.equal(external, 0, "unexpected outbound connection");
+  } catch (error) {
+    failures.push(error);
   } finally {
     registry.stop();
     api.stop(true);
     deny.close();
-    await rm(home, { recursive: true, force: true });
+    try {
+      await rm(home, { recursive: true, force: true });
+    } catch (cleanup) {
+      const remaining = await readdir(home, { recursive: true });
+      console.error(
+        JSON.stringify({
+          remaining: remaining.length,
+          executables: remaining.filter((p) => p.endsWith(".exe")).length,
+          levels: [...new Set(remaining.map((p) => p.split(/[\\/]/)[0]))],
+        }),
+      );
+      failures.push(cleanup);
+    }
   }
+  if (failures.length)
+    throw new AggregateError(failures, "Rehearsal failures in order");
 }
