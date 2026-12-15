@@ -314,7 +314,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
     if result.requested() && result.auth == Auth::NotApplicable {
         p.remote(result.remote().map(|a| (a.id, a.name)));
     } else {
-        match result.auth {
+        match &result.auth {
             Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {
                 let (login, no_browser) = login_commands(status);
                 p.prose("  Authentication is still required before agents can use GitHits.");
@@ -328,6 +328,10 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
             }
             Auth::Local(StagedStatus::InvalidOverride(reason)) => {
                 p.prose(&format!("  {}", invalid_override(reason)))
+            }
+            Auth::Local(StagedStatus::Configuration(reason)) => {
+                p.prose(&format!("  {}", configuration_advice(reason)));
+                println!("\n    {}\n", p.command(CHECK_SIGN_IN));
             }
             Auth::Local(StagedStatus::Unknown) => {
                 p.prose("  GitHits MCP is installed. Sign-in status was not checked.");

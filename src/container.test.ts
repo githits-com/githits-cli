@@ -297,14 +297,14 @@ describe("container auth dependencies", () => {
                   Promise.resolve(defaultClientRegistration),
                 ),
               });
-              expect(
-                await refreshExpiredToken(
+              await expect(
+                refreshExpiredToken(
                   deps.authService,
                   storage,
                   deps.mcpUrl,
                   deps.authDiagnostics,
                 ),
-              ).toBeUndefined();
+              ).rejects.toThrow("GITHITS_ENV");
               expect(storage.loadClient).toHaveBeenCalled();
               expect(
                 storage.clearActiveTokensIfUnchanged,

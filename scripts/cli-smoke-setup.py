@@ -709,6 +709,34 @@ echo '{"name":"githits","transport":{"type":"streamable_http"}}'
                 env["GITHITS_API_TOKEN"] = b"\xff"
             if scenario == "proxy":
                 env["HTTPS_PROXY"] = "invalid"
+            if scenario == "auth-file":
+                del env["GITHITS_AUTH_STORAGE"]
+                (home / "githits").mkdir()
+                (home / "githits/config.toml").write_text("=private-sentinel")
+            if scenario.startswith("refresh-"):
+                url = "http://127.0.0.1:1"
+                if scenario == "refresh-invalid-url":
+                    url = "private-sentinel"
+                elif scenario == "refresh-url":
+                    url = "http://private-sentinel@127.0.0.1:1"
+                else:
+                    env["HTTPS_PROXY"] = "private-sentinel"
+                env["GITHITS_MCP_URL"] = url
+                directory = home / "githits/auth"
+                directory.mkdir(parents=True)
+                when = "2025-01-01T00:00:00.000Z"
+                expires = None if scenario == "refresh-fresh" else "2025-01-02T00:00:00.000Z"
+                token = dict(accessToken="fixture", refreshToken="fixture", createdAt=when, expiresAt=expires)
+                client = dict(clientId="fixture", clientSecret="fixture", registeredAt=when,
+                              redirectUri="http://127.0.0.1:1/callback")
+                for name, key, record in [("auth", "tokens", token), ("client", "clients", client)]:
+                    (directory / (name + ".json")).write_text(json.dumps({"version": 1, key: {url: record}}))
+                if structured and scenario != "refresh-fresh":
+                    status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
+                                            stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                    assert status.returncode == 1 and not status.stdout
+                    assert b"private-sentinel" not in status.stderr and b"login" not in status.stderr
+                    assert (b"GITHITS_MCP_URL" if scenario.endswith("-url") else b"HTTPS_PROXY") in status.stderr
             if scenario == "public-url":
                 env["GITHITS_PUBLIC_API_URL"] = "invalid"
             if scenario == "dangling":
@@ -855,6 +883,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         return text.replace(json.dumps(str(base))[1:-1], "<root>")
                     return text.replace(str(base), "<root>")
                 after = snapshot()
+                if scenario.startswith("refresh-"):
+                    # Each status read records its own wall-clock time.
+                    path = str(directory.relative_to(base) / "metadata.json")
+                    metadata = json.loads(after[path])
+                    assert metadata["sessions"][url].pop("updatedAt")
+                    after[path] = metadata
                 if scenario.startswith("alias-"):
                     calls = (home / "calls").read_text().splitlines() if (home / "calls").exists() else []
                     servers = ({} if scenario.startswith("alias-post-") or not config.is_file() or not config.read_text().strip()
@@ -1068,7 +1102,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
         ("kiro,cline,cursor", "--remote", ""), ("claude-desktop", "", "manual"), ("claude-desktop,cursor", "--remote", "manual"),
     ]
     if os.name != "nt":
-        cases.extend([("claude-code,pi", "--project --no-guidance", "adapter"),
+        cases.extend([("cline", "--no-guidance", "auth-file"),
+                      ("cline", "--no-guidance", "refresh-url"),
+                      ("cline", "--no-guidance", "refresh-invalid-url"),
+                      ("cline,cursor", "--no-guidance", "refresh-proxy"),
+                      ("cline", "--no-guidance", "refresh-fresh"),
+                      ("claude-code,pi", "--project --no-guidance", "adapter"),
                       ("pi,claude-code", "--project --no-guidance", "adapter"),
                       ("pi", "--no-guidance", "adapter"),
                       ("claude-code,pi", "--project --no-guidance", "adapter-key"),
@@ -1153,6 +1192,21 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     if structured:
                         auth = json.loads(left[1])["auth"]
                         assert auth["status"] == "not_checked" and "command" not in auth
+                if scenario in ("environment", "malformed", "auth-file", "refresh-url", "refresh-invalid-url", "refresh-proxy") and ids != "cursor":
+                    command = "npx -y githits@latest auth status"
+                    assert left[0] == 0 and "githits@latest login" not in left[1]
+                    if structured:
+                        report = json.loads(left[1])
+                        reason = report["auth"]["reason"]
+                        assert report["auth"] == {"required": None, "status": "not_checked", "reason": reason}
+                        assert reason.endswith("\n" + command) and reason in report["instructions"]
+                        assert "run the command again" not in reason
+                        if "cursor" in ids:
+                            assert "agent mcp login GitHits" in left[1]
+                    else:
+                        assert "\n\n    " + command + "\n" in left[1]
+                if scenario == "refresh-fresh" and structured:
+                    assert json.loads(left[1])["auth"]["status"] == "authenticated"
                 if scenario == "proxy" and structured:
                     assert json.loads(left[1])["auth"]["status"] == "required"
                 for a, b in zip(left[1:3], right[1:3]):

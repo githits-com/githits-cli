@@ -106,13 +106,14 @@ impl Environment {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum StagedStatus {
     Authenticated,
     Required,
     Unsaved,
     Unknown,
     InvalidOverride(&'static str),
+    Configuration(String),
 }
 
 fn supplied_bearer(token: &str) -> Result<BearerToken, &'static str> {
@@ -167,6 +168,9 @@ fn staged_result(result: Result<StagedStatus, Failure>) -> Result<StagedStatus, 
     match result {
         Ok(status) => Ok(status),
         Err(error) if error.code == keychain::READ_TIMEOUT_CODE => Err(error),
+        Err(error) if error.code == "INVALID_ARGUMENT" => {
+            Ok(StagedStatus::Configuration(error.message))
+        }
         Err(_) => Ok(StagedStatus::Unknown),
     }
 }
@@ -621,7 +625,7 @@ mod tests {
             StagedStatus::Required,
             StagedStatus::InvalidOverride("invalid"),
         ] {
-            assert_eq!(staged_result(Ok(status)).unwrap(), status);
+            assert_eq!(staged_result(Ok(status.clone())).unwrap(), status);
         }
         let offline = Failure::new("NETWORK", "fixture offline", true);
         let missing_registration = oauth_failure("fixture missing client");

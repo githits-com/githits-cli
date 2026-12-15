@@ -15,6 +15,7 @@ import {
   parseHttpErrorDetail,
   parseOAuthErrorBody,
   parseRetryAfterSeconds,
+  ServiceUrlConfigError,
   TokenRefreshError,
   validateServiceUrl,
 } from "@githits/core-internal";
@@ -202,7 +203,7 @@ export class AuthServiceImpl implements AuthService {
   ) {}
 
   async discoverEndpoints(mcpBaseUrl: string): Promise<OAuthMetadata> {
-    const url = new URL(validateServiceUrl(mcpBaseUrl, "GITHITS_MCP_URL"));
+    const url = discoveryBase(mcpBaseUrl);
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/.well-known/oauth-authorization-server`;
     url.search = "";
     url.hash = "";
@@ -473,6 +474,27 @@ export class AuthServiceImpl implements AuthService {
       throw error;
     }
   }
+}
+
+/** Explain how to restore the default without echoing the configured URL. */
+function discoveryBase(value: string): URL {
+  const fix = "To use the default GitHits service, unset GITHITS_MCP_URL.";
+  let url: URL;
+  try {
+    url = new URL(validateServiceUrl(value, "GITHITS_MCP_URL"));
+  } catch (error) {
+    if (!(error instanceof ServiceUrlConfigError)) throw error;
+    const reason = URL.canParse(value)
+      ? error.message
+      : "Invalid GITHITS_MCP_URL: enter a full https:// URL.";
+    throw new ServiceUrlConfigError(`${reason} ${fix}`);
+  }
+  if (url.username || url.password) {
+    throw new ServiceUrlConfigError(
+      `Invalid GITHITS_MCP_URL: remove the user name and password. ${fix}`,
+    );
+  }
+  return url;
 }
 
 /**

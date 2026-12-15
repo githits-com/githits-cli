@@ -7,6 +7,7 @@ import {
   FetchTimeoutError,
   OAuthTimeoutError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
+  ServiceUrlConfigError,
   SessionIdConfigError,
   TokenRefreshError,
 } from "@githits/core-internal";
@@ -45,6 +46,20 @@ describe("handleCliError", () => {
     if (originalDebug === undefined) delete process.env.GITHITS_DEBUG;
     else process.env.GITHITS_DEBUG = originalDebug;
   });
+
+  it.each([AuthConfigError, ServiceUrlConfigError])(
+    "wraps configuration recovery on stderr and keeps JSON intact",
+    (ConfigError) => {
+      const message = "Fix this setting, then check your sign-in.";
+      const error = new ConfigError(message);
+      expect(captureCliError(error, false, 24).output.trim()).toBe(
+        "Fix this setting, then\ncheck your sign-in.",
+      );
+      expect(JSON.parse(captureCliError(error, true, 24).output).error).toBe(
+        message,
+      );
+    },
+  );
 
   it("wraps blank argument guidance but preserves copyable refs", () => {
     const blank = new BlankArgumentError(
