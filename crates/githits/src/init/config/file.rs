@@ -149,7 +149,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
                         parse(route.format, &String::from_utf8_lossy(error.as_bytes()))
                     && ((route.format != ConfigFormat::Toml
                         && root.get(route.key) == Some(&Value::Null))
-                        || classify_root(&root, route) == Check::NotConfigured)
+                        || classify_root(&root, route).check() == Check::NotConfigured)
                 {
                     return Ok(Change::Unchanged);
                 }
@@ -172,7 +172,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         root.remove(route.key);
     }
     if installing {
-        match classify_root(&root, route) {
+        match classify_root(&root, route).check() {
             Check::ProbeFailed => return Err(Error::InvalidConfig(None)),
             Check::Disabled => return Err(Error::Disabled),
             Check::Configured => return Ok(Change::Unchanged),
@@ -221,7 +221,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
 pub(super) fn verify(route: &Route<'_>, change: Change, expected: Check) -> Result<Change, Error> {
     let (observed, detail) = match fs::read_to_string(&route.path) {
         Ok(text) => match super::inspect(false, route, &text) {
-            Ok(status) => (status, None),
+            Ok(result) => (result.check(), None),
             Err(reason) => (Check::ProbeFailed, Some(Diagnostic::Syntax(reason))),
         },
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {

@@ -168,3 +168,49 @@ fn parses_non_json_formats_and_preserves_distinct_failure_states() {
         assert_eq!(check(id, Profile::Remote, text), status, "{id} {text}");
     }
 }
+
+#[test]
+fn only_single_exact_hosted_values_qualify_for_key_repair() {
+    use config::Inspection::{KeyRepair, Status};
+    let catalog = Catalog::load();
+    let paths = Paths {
+        home: Path::new("home"),
+        cwd: Path::new("project"),
+        variable: &|_| None,
+    };
+    for (id, host) in &catalog.hosts {
+        for scope in [Scope::User, Scope::Project] {
+            let Some(route) = catalog.route(host, &paths, scope, Profile::Remote) else {
+                continue;
+            };
+            if route.method == Method::Cli || route.directory_url.is_some() {
+                continue;
+            }
+            let alias = route.server_name.to_uppercase();
+            let entry = route.shape.entry();
+            let inspect = |servers| {
+                let root = json!({(route.key):servers});
+                let text = match route.format {
+                    ConfigFormat::Toml => toml::to_string(&root).unwrap(),
+                    _ => root.to_string(),
+                };
+                config::inspect(false, &route, &text).unwrap()
+            };
+            assert_eq!(inspect(json!({(alias.clone()):entry})), KeyRepair, "{id}");
+            assert_eq!(
+                inspect(json!({(alias.clone()):entry, (route.server_name):entry})),
+                Status(NonCanonical),
+                "{id}"
+            );
+            let mut custom = entry;
+            custom["headers"] = json!({});
+            assert_eq!(
+                inspect(json!({(alias.clone()):custom})),
+                Status(NonCanonical),
+                "{id}"
+            );
+            custom["disabled"] = json!(true);
+            assert_eq!(inspect(json!({(alias):custom})), Status(Disabled), "{id}");
+        }
+    }
+}

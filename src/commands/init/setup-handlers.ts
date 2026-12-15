@@ -1007,13 +1007,24 @@ export async function isAlreadyConfigured(
 
 export function configFileCheck(
   config: ConfigFileSetup,
-  alternate?: Record<string, unknown>,
+  {
+    alternate,
+    onKeyRepair,
+  }: {
+    alternate?: Record<string, unknown>;
+    onKeyRepair?: () => void;
+  } = {},
 ): FileSetupCheck {
   return {
     kind: "file",
     path: config.configPath,
     evaluateContent: (content, onInvalid) => {
-      const status = classifyConfigSetupContent(config, content, onInvalid);
+      const status = classifyConfigSetupContent(
+        config,
+        content,
+        onInvalid,
+        onKeyRepair,
+      );
       return status === "non_canonical" && alternate
         ? classifyConfigSetupContent(
             { ...config, serverConfig: alternate },
@@ -1042,6 +1053,7 @@ export function classifyConfigSetupContent(
   config: ConfigFileSetup,
   content: string,
   onInvalid?: (detail: string) => void,
+  onKeyRepair?: () => void,
 ): SetupCheckStatus {
   const parsed = parseConfigObjectForFormat(content, config.format);
   if ("error" in parsed) {
@@ -1075,9 +1087,15 @@ export function classifyConfigSetupContent(
     if (entry.args !== undefined && !isStringArray(entry.args))
       return "probe_failed";
   }
-  return keys.length === 1 &&
-    keys[0] === config.serverName &&
-    isEquivalentConfiguredValue(servers[config.serverName], config.serverConfig)
+  const [key] = keys;
+  if (keys.length !== 1 || !key) return "non_canonical";
+  if (key !== config.serverName) {
+    // Only an exact value permits inferring transport from a case variant.
+    if (onKeyRepair && deepEqual(servers[key], config.serverConfig))
+      onKeyRepair();
+    return "non_canonical";
+  }
+  return isEquivalentConfiguredValue(servers[key], config.serverConfig)
     ? "configured"
     : "non_canonical";
 }
@@ -1220,10 +1238,11 @@ export async function getSetupCheckStatus(
   execService: ExecService,
   trace?: { agentId: string; phase: string },
   onProblem?: ReportProblem,
+  onKeyRepair?: () => void,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
     return dispatchSetupCheck(
-      configFileCheck(config),
+      configFileCheck(config, { onKeyRepair }),
       fs,
       execService,
       trace,
@@ -1251,7 +1270,14 @@ export async function getSetupCheckStatus(
   const statuses: SetupCheckStatus[] = [];
   for (const step of config.steps) {
     statuses.push(
-      await getSetupCheckStatus(step, fs, execService, trace, onProblem),
+      await getSetupCheckStatus(
+        step,
+        fs,
+        execService,
+        trace,
+        onProblem,
+        onKeyRepair,
+      ),
     );
   }
   return combineSetupStatuses(statuses);

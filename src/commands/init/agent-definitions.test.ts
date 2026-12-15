@@ -2378,6 +2378,127 @@ describe("scanAgents", () => {
     return { fs, execService };
   }
 
+  for (const scope of ["user", "project"] as const) {
+    it(`preserves exact hosted values with differently cased keys for every ${scope} file route`, async () => {
+      for (const remote of getInitAgentDefinitions("remote")) {
+        const files: Record<string, string> = {};
+        const { fs, execService } = createScanMocks({ configFiles: files });
+        const [file] = getConfigFileSteps(
+          getAgentSetupConfig(remote, fs, scope),
+        );
+        if (!file || remote.directoryUrl) continue;
+        fs.isDirectory = mock(async () => true);
+        execService.exec = mock(async (_command: string, args: string[]) =>
+          args[1] === "get"
+            ? {
+                exitCode: 1,
+                stdout: "",
+                stderr: "Error: No MCP server named 'githits' found.",
+              }
+            : { exitCode: 0, stdout: "ok", stderr: "" },
+        );
+        const alias = file.serverName === "GitHits" ? "githits" : "GitHits";
+        files[file.configPath] =
+          file.format === "toml"
+            ? `[${file.serversKey}.${alias}]\nurl = "${REMOTE_MCP_URL}"\n`
+            : JSON.stringify({
+                [file.serversKey]: { [alias]: file.serverConfig },
+              });
+        const result = await scanAgents(
+          [getAgentDefinition(getInitAgentDefinitions("preserve"), remote.id)],
+          fs,
+          execService,
+          { scope },
+        );
+        expect(result.needsSetup[0]).toMatchObject({
+          id: remote.id,
+          setupProfile: remote.id === "cursor" ? "local" : "remote",
+          mcpTransport: "http",
+          resolvedSetupCheckStatus: "non_canonical",
+        });
+      }
+    });
+  }
+
+  it("keeps Codex command failure and clean absence independent of unrelated file errors", async () => {
+    for (const missing of [true, false]) {
+      const { fs, execService } = createScanMocks({
+        execResults: {
+          [`${lookupCommandFor()} codex`]: {
+            exitCode: 0,
+            stdout: "codex",
+            stderr: "",
+          },
+          "codex mcp get githits --json": {
+            exitCode: 1,
+            stdout: "",
+            stderr: missing
+              ? "Error: No MCP server named 'githits' found."
+              : "failed",
+          },
+        },
+      });
+      fs.danglingLink = mock(async (link: string) => ({
+        link,
+        target: "missing",
+      }));
+      const result = await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("preserve"), "codex-cli")],
+        fs,
+        execService,
+      );
+      const agent = result.needsSetup[0]!;
+      expect(agent.resolvedFileError).toBeUndefined();
+      expect(agent.resolvedSetupCheckStatus).toBe(
+        missing ? "not_configured" : "probe_failed",
+      );
+      expect(fs.readFile).toHaveBeenCalledTimes(missing ? 1 : 0);
+    }
+  });
+
+  it("does not infer hosted Q from extra defaults, duplicates or disabled entries", async () => {
+    const exact = { type: "http", url: REMOTE_MCP_URL };
+    for (const [entries, expected] of [
+      [
+        {
+          GitHits: {
+            ...exact,
+            command: "",
+            args: [],
+            headers: {},
+            oauthScopes: [],
+            timeout: 60000,
+          },
+        },
+        "non_canonical",
+      ],
+      [{ GitHits: exact, GITHITS: exact }, "non_canonical"],
+      [{ GitHits: { ...exact, disabled: true } }, "disabled"],
+      [{ GitHits: { ...exact, url: 42 } }, "probe_failed"],
+    ] as const) {
+      const { fs, execService } = createScanMocks({
+        execResults: {
+          [`${lookupCommandFor()} q`]: { exitCode: 0, stdout: "q", stderr: "" },
+        },
+      });
+      fs.readFile = mock(async () => JSON.stringify({ mcpServers: entries }));
+      const result = await scanAgents(
+        [
+          getAgentDefinition(
+            getInitAgentDefinitions("preserve"),
+            "amazon-q-cli",
+          ),
+        ],
+        fs,
+        execService,
+      );
+      expect(result.needsSetup[0]).toMatchObject({
+        setupProfile: "local",
+        resolvedSetupCheckStatus: expected,
+      });
+    }
+  });
+
   it("scans agents in parallel and reports progress", async () => {
     let activeChecks = 0;
     let maxActiveChecks = 0;

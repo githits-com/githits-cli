@@ -198,9 +198,27 @@ fn entry_blocker(entry: &Value) -> Option<Check> {
     None
 }
 
-fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
+/// A key-only mismatch selects the hosted route but still needs a write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Inspection {
+    Status(Check),
+    KeyRepair,
+}
+
+impl Inspection {
+    pub(super) fn check(self) -> Check {
+        match self {
+            Self::Status(check) => check,
+            Self::KeyRepair => Check::NonCanonical,
+        }
+    }
+}
+
+use Inspection::{KeyRepair, Status};
+
+fn classify_servers(servers: &Value, route: &Route<'_>) -> Inspection {
     let Some(servers) = servers.as_object() else {
-        return Check::ProbeFailed;
+        return Status(Check::ProbeFailed);
     };
     let mut matched = None;
     for (key, entry) in servers
@@ -208,7 +226,7 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
         .filter(|(k, _)| k.eq_ignore_ascii_case(route.server_name))
     {
         if let Some(blocked) = entry_blocker(entry) {
-            return blocked;
+            return Status(blocked);
         }
         if ["url", "serverUrl", "httpUrl", "type"]
             .iter()
@@ -216,23 +234,29 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
             || entry.get("command").is_some_and(|v| !valid_command(v))
             || entry.get("args").is_some_and(|v| !strings(v))
         {
-            return Check::ProbeFailed;
+            return Status(Check::ProbeFailed);
         }
-        matched = Some(
-            if matched.is_none()
-                && key == route.server_name
-                && (equivalent(entry, route.shape)
-                    || (route.method == Method::Cli
-                        && route.shape == Shape::HttpUrl
-                        && equivalent(entry, Shape::Http)))
-            {
-                Check::Configured
+        matched = Some(if matched.is_some() {
+            Status(Check::NonCanonical)
+        } else if key != route.server_name {
+            // Alias repair requires an exact value, not the broader
+            // equivalence accepted for an already canonical key.
+            if route.http && route.method != Method::Cli && *entry == route.shape.entry() {
+                KeyRepair
             } else {
-                Check::NonCanonical
-            },
-        );
+                Status(Check::NonCanonical)
+            }
+        } else if equivalent(entry, route.shape)
+            || (route.method == Method::Cli
+                && route.shape == Shape::HttpUrl
+                && equivalent(entry, Shape::Http))
+        {
+            Status(Check::Configured)
+        } else {
+            Status(Check::NonCanonical)
+        });
     }
-    matched.unwrap_or(Check::NotConfigured)
+    matched.unwrap_or(Status(Check::NotConfigured))
 }
 
 // Claude's user CLI probe checks a case-sensitive key and exact invocation.
@@ -282,18 +306,22 @@ pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
         route,
         text,
     )
-    .unwrap_or(Check::ProbeFailed)
+    .map_or(Check::ProbeFailed, Inspection::check)
 }
 
-pub(super) fn inspect(user_claude: bool, route: &Route<'_>, text: &str) -> Result<Check, String> {
+pub(super) fn inspect(
+    user_claude: bool,
+    route: &Route<'_>,
+    text: &str,
+) -> Result<Inspection, String> {
     if user_claude && text.trim_start_matches('\u{feff}').trim().is_empty() {
-        return Ok(Check::ProbeFailed);
+        return Ok(Status(Check::ProbeFailed));
     }
     let value = parse_checked(route.format, text)?;
     match value {
-        Value::Object(root) if user_claude => Ok(claude_user(&root, route)),
+        Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
         Value::Object(root) => Ok(classify_root(&root, route)),
-        Value::Null if route.format == ConfigFormat::Yaml => Ok(Check::NotConfigured),
+        Value::Null if route.format == ConfigFormat::Yaml => Ok(Status(Check::NotConfigured)),
         _ => Err(invalid_root(route.format)),
     }
 }
@@ -307,8 +335,9 @@ fn invalid_root(format: ConfigFormat) -> String {
     .into()
 }
 
-fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Check {
-    root.get(route.key).map_or(Check::NotConfigured, |servers| {
-        classify_servers(servers, route)
-    })
+fn classify_root(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Inspection {
+    root.get(route.key)
+        .map_or(Status(Check::NotConfigured), |servers| {
+            classify_servers(servers, route)
+        })
 }

@@ -1,5 +1,6 @@
 //! Read-only MCP probes and per-host transport selection.
 
+use super::config::Inspection::{self, Status};
 use super::config::file::Error as FileError;
 use super::{Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
 use regex::Regex;
@@ -46,6 +47,12 @@ pub struct Scan {
     pub config_path: Option<std::path::PathBuf>,
 }
 
+struct ProbeResult {
+    inspection: Inspection,
+    issue: Option<FileError>,
+    failure: Option<FailedCheck>,
+}
+
 impl Catalog {
     /// An omitted profile preserves canonical hosted entries and otherwise starts local.
     pub async fn scan_host(
@@ -89,66 +96,73 @@ impl Catalog {
         } else {
             None
         };
-        let (mut check, mut issue, mut failure) = probe(id, host, paths, &route).await;
+        let mut result = probe(id, host, paths, &route).await;
+        let initial = result.inspection.check();
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(
-                    check,
+                    initial,
                     Check::Configured | Check::NonCanonical | Check::Disabled
                 ),
             };
             return scan;
         }
-        if requested.is_none() && check == Check::NonCanonical {
+        // A missing exact Codex user key may hide a differently cased
+        // TOML entry. Ignore the extra file probe unless it proves a repair.
+        let codex_miss =
+            id == "codex-cli" && scope == Scope::User && initial == Check::NotConfigured;
+        if requested.is_none() && !route.http && (initial == Check::NonCanonical || codex_miss) {
             let remote = self
                 .route(host, paths, scope, Profile::Remote)
                 .expect("same scope as local route");
-            let (alternate, alternate_issue, alternate_failure) =
-                probe(id, host, paths, &remote).await;
-            if alternate == Check::Configured {
+            let alternate = probe(id, host, paths, &remote).await;
+            if alternate.inspection == Inspection::KeyRepair
+                || (!codex_miss && alternate.inspection == Status(Check::Configured))
+            {
                 scan.profile = Profile::Remote;
-            }
-            if matches!(
-                alternate,
-                Check::Configured | Check::Disabled | Check::ProbeFailed
-            ) {
-                check = alternate;
-                issue = alternate_issue;
-                failure = alternate_failure;
+                result = alternate;
+            } else if !codex_miss
+                && matches!(
+                    alternate.inspection.check(),
+                    Check::Disabled | Check::ProbeFailed
+                )
+            {
+                result = alternate;
             }
         }
+
         scan.failed_check = if adapter == Some(Check::ProbeFailed) {
             Some(FailedCheck::Pi(
                 available.command.clone().expect("detected Pi command"),
                 scope,
             ))
         } else {
-            failure
+            result.failure
         };
-        scan.file_error = issue;
+        scan.file_error = result.issue;
         scan.config_path = Some(route.path);
-        scan.state = State::Checked(match (adapter, check) {
+        scan.state = State::Checked(match (adapter, result.inspection.check()) {
             (Some(Check::ProbeFailed), _) => Check::ProbeFailed,
             (Some(Check::NotConfigured), Check::Configured) => Check::NotConfigured,
-            _ => check,
+            (_, check) => check,
         });
         scan
     }
 }
 
 pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
-    inspect_file(id, route).0
+    inspect_file(id, route).inspection.check()
 }
 
 // A dangling link has no entry to remove, but setup cannot write through it.
-fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>, Option<FailedCheck>) {
+fn inspect_file(id: &str, route: &Route<'_>) -> ProbeResult {
     let start = std::time::Instant::now();
     trace!(
         "probe:start agent={id} phase=check path={}",
         serde_json::json!(route.path.to_string_lossy())
     );
     let mut detail = None;
-    let (result, issue) = match std::fs::read_to_string(&route.path) {
+    let (inspection, issue) = match std::fs::read_to_string(&route.path) {
         Ok(text) => (
             config::inspect(
                 id == "claude-code" && route.method == Method::Cli,
@@ -157,23 +171,24 @@ fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>, Optio
             )
             .unwrap_or_else(|error| {
                 detail = Some(config::file::Diagnostic::Syntax(error));
-                Check::ProbeFailed
+                Status(Check::ProbeFailed)
             }),
             None,
         ),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             match config::file::destination(&route.path) {
-                Ok(_) => (Check::NotConfigured, None),
-                Err(e @ FileError::Dangling { .. }) => (Check::NotConfigured, Some(e)),
-                Err(_) => (Check::ProbeFailed, None),
+                Ok(_) => (Status(Check::NotConfigured), None),
+                Err(e @ FileError::Dangling { .. }) => (Status(Check::NotConfigured), Some(e)),
+                Err(_) => (Status(Check::ProbeFailed), None),
             }
         }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             detail = Some(config::file::Diagnostic::Encoding);
-            (Check::ProbeFailed, Some(FileError::InvalidUtf8))
+            (Status(Check::ProbeFailed), Some(FileError::InvalidUtf8))
         }
-        Err(_) => (Check::ProbeFailed, None),
+        Err(_) => (Status(Check::ProbeFailed), None),
     };
+    let result = inspection.check();
     trace!(
         "probe:end agent={id} phase=check elapsedMs={} result={}",
         start.elapsed().as_millis(),
@@ -189,24 +204,23 @@ fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>, Optio
         path: route.path.clone(),
         detail,
     });
-    (result, issue, failure)
+    ProbeResult {
+        inspection,
+        issue,
+        failure,
+    }
 }
 
-async fn probe(
-    id: &str,
-    host: &Host,
-    paths: &Paths<'_>,
-    route: &Route<'_>,
-) -> (Check, Option<FileError>, Option<FailedCheck>) {
+async fn probe(id: &str, host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> ProbeResult {
     if id == "codex-cli" && route.method == Method::Cli {
         let check = codex(host, paths, route)
             .await
             .unwrap_or(Check::ProbeFailed);
-        return (
-            check,
-            None,
-            (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
-        );
+        return ProbeResult {
+            inspection: Status(check),
+            issue: None,
+            failure: (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
+        };
     }
     inspect_file(id, route)
 }

@@ -1267,31 +1267,46 @@ async function scanSingleAgent(
     trace,
     onProblem,
   );
-  if (agent.preserveTransport && checkStatus === "non_canonical") {
+  // Codex looks up the exact user key. A miss can still hide a case
+  // variant in TOML. Only a verified key repair overrides that absence.
+  const codexMiss =
+    agent.id === "codex-cli" &&
+    scope === "user" &&
+    checkStatus === "not_configured";
+  if (
+    agent.preserveTransport &&
+    agent.mcpTransport !== "http" &&
+    (checkStatus === "non_canonical" || codexMiss)
+  ) {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
       "remote",
     );
     const remoteConfig = getAgentSetupConfig(remote, fs, scope, setupContext);
     if (remoteConfig) {
+      let repairKey = false;
       const remoteStatus = await getSetupCheckStatus(
         transport(remoteConfig),
         fs,
         execService,
         trace,
-        onProblem,
+        codexMiss ? undefined : onProblem,
+        () => {
+          repairKey = true;
+        },
       );
-      if (remoteStatus === "configured")
+      if (repairKey || (!codexMiss && remoteStatus === "configured")) {
         Object.assign(scannedAgent, remote, {
           resolvedSetupConfig: remoteConfig,
           resolvedSetupContext: setupContext,
         });
-      if (
-        remoteStatus === "configured" ||
-        remoteStatus === "disabled" ||
-        remoteStatus === "probe_failed"
-      )
         checkStatus = remoteStatus;
+      } else if (
+        !codexMiss &&
+        (remoteStatus === "disabled" || remoteStatus === "probe_failed")
+      ) {
+        checkStatus = remoteStatus;
+      }
     }
   }
   if (adapterStatus)
@@ -1463,8 +1478,7 @@ function remoteSetup(
             ).status,
         }
       : configFileCheck(getGeminiConfig(fs, true), {
-          type: "http",
-          url: DEFAULT_MCP_URL,
+          alternate: { type: "http", url: DEFAULT_MCP_URL },
         });
   return { ...local, commands, check };
 }

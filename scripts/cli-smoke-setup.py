@@ -412,6 +412,11 @@ def compare_init(commands):
         result = detect("--project --no-guidance")
         entry = next(agent for agent in result["agents"] if agent["id"] == "pi")
         assert entry["status"] == "needs_setup" and entry["setupProfile"] == "remote", entry
+        write(shared, '{"mcpServers":{"githits":{"type":"http","url":"https://mcp.githits.com"}}}')
+        result = detect("--project --no-guidance")
+        for agent_id in ("pi", "claude-code"):
+            entry = next(agent for agent in result["agents"] if agent["id"] == agent_id)
+            assert entry["status"] == "needs_setup" and entry["setupProfile"] == "remote", entry
         shared.unlink()
         # A failed settings read omits one scope from an otherwise successful list.
         pi = binaries / ("pi.cmd" if os.name == "nt" else "pi")
@@ -552,12 +557,42 @@ exit 0
                 if scenario == "pi-late-encoding":
                     stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
                 stub.chmod(0o755)
-            if scenario == "adapter":
+            if scenario == "key":
+                if ids == "cursor":
+                    config = home / ".cursor/mcp.json"
+                    config.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
+                if ids == "kiro":
+                    config = cwd / ".kiro/settings/mcp.json"
+                    config.parent.mkdir(parents=True)
+                    config.write_text('// keep me\n{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
+                if ids == "hermes-agent":
+                    config = home / ".hermes/config.yaml"
+                    config.parent.mkdir()
+                    config.write_text("mcp_servers:\n  githits:\n    auth: oauth\n    url: https://mcp.githits.com\n")
+                if ids == "codex-cli":
+                    config = home / ".codex/config.toml"
+                    config.parent.mkdir()
+                    config.write_text('[mcp_servers.GitHits]\nurl = "https://mcp.githits.com"\n')
+                    stub = binaries / "codex"
+                    stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then exit 0; fi
+if [ "$2" != get ]; then echo unexpected > "$HOME/added"; exit 1; fi
+read -r table < "$HOME/.codex/config.toml"
+if [ "$table" = '[mcp_servers.githits]' ]; then
+    echo '{"name":"githits","transport":{"type":"streamable_http"}}'
+else
+    echo "Error: No MCP server named 'githits' found." >&2
+    exit 1
+fi
+""")
+                    stub.chmod(0o755)
+            if scenario in ("adapter", "adapter-key"):
                 config = cwd / ".mcp.json" if selected == cwd else home / ".pi/agent/mcp.json"
                 config.parent.mkdir(parents=True, exist_ok=True)
                 entry = {"type": "http"} if selected == cwd else {"lifecycle": "eager", "directTools": True}
                 entry["url"] = "https://mcp.githits.com"
-                config.write_text(json.dumps({"mcpServers": {"GitHits": entry}}))
+                name = "githits" if scenario == "adapter-key" else "GitHits"
+                config.write_text(json.dumps({"mcpServers": {name: entry}}))
                 for name in ("pi", "claude"):
                     path = binaries / name
                     path.write_text("""#!/bin/sh
@@ -649,7 +684,7 @@ exit 0
                         p.read_bytes() if p.is_file() else None
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
-            runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2}
+            runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2}
             for run in range(runs.get(scenario, 1)):
                 if run == 2 and scenario == "guidance":
                     (selected / "AGENTS.md").write_bytes(b"Keep this\n")
@@ -689,11 +724,25 @@ exit 0
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
-                if scenario == "adapter":
+                if scenario in ("key", "adapter-key"):
+                    assert proc.returncode == 0 and not (home / "added").exists(), (ids, run)
+                    data = config.read_text()
+                    assert ("https://mcp.githits.com" in data) == ("--local" not in flags)
+                    name = "githits" if ids == "codex-cli" else "GitHits"
+                    assert name in data and data.lower().count("githits") == 2, (ids, run)
+                    if ids == "kiro":
+                        assert data.startswith("// keep me")
+                    if ids == "cursor":
+                        assert len(list((home / ".agents/skills").glob("*/SKILL.md"))) == 4
+                    if run:
+                        assert before == after
+                        if structured:
+                            assert all(o["status"] == "already_configured" for o in json.loads(proc.stdout)["outcomes"])
+                if scenario in ("adapter", "adapter-key"):
                     assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install npm:pi-mcp-adapter"]
                     assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
                     path = str(config.relative_to(base))
-                    assert before[path] == after[path]
+                    assert (before[path] == after[path]) == (scenario == "adapter" or run == 1)
                 if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):
                     assert before == after and proc.returncode == 1
                 elif structured:
@@ -737,6 +786,10 @@ exit 0
         (" , ", "", "empty"), (" , ", "", "invalid"),
         ("cursor,bogus,other", "", "invalid"), ("cline,cursor", "--project", "invalid"),
         ("cursor,junie", "", "invalid"), ("cursor", "--no-guidance", ""),
+        ("cursor", "--guidance", "key"), ("hermes-agent", "--no-guidance", "key"),
+        ("kiro", "--project --no-guidance", "key"),
+        ("kiro", "--project --local --no-guidance", "key"),
+        ("kiro", "--project --remote --no-guidance", "key"),
         ("cursor", "--project --guidance", "guidance"),
         ("cursor", "--no-guidance --remote", "encoding"),
         ("cursor", "--remote", ""), ("cline", "--skip-login", ""),
@@ -757,6 +810,10 @@ exit 0
         cases.extend([("claude-code,pi", "--project --no-guidance", "adapter"),
                       ("pi,claude-code", "--project --no-guidance", "adapter"),
                       ("pi", "--no-guidance", "adapter"),
+                      ("claude-code,pi", "--project --no-guidance", "adapter-key"),
+                      ("pi,claude-code", "--project --no-guidance", "adapter-key"),
+                      ("pi", "--no-guidance", "adapter-key"),
+                      ("codex-cli", "--no-guidance", "key"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
