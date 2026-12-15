@@ -451,7 +451,9 @@ fn failed_reads_and_writes_do_not_replace_existing_files() {
         matches!(execute(&fixture(&path),Install),Err(Error::Read(e)) if e.kind()!=std::io::ErrorKind::NotFound)
     );
     fs::write(path.join("keep"), "keep").unwrap();
-    assert!(file::replace(&path, "updated", true).is_err());
+    assert!(
+        matches!(file::write(&path, "updated", true), Err(Error::Write(error)) if error.kind() != std::io::ErrorKind::NotFound)
+    );
     assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "keep");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }

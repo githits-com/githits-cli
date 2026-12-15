@@ -54,7 +54,11 @@ fn destination(path: &Path) -> Result<PathBuf, Error> {
     Ok(path.to_owned())
 }
 
-pub(super) fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
+pub(super) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
+    replace(&destination(path)?, content, existed).map_err(Error::Write)
+}
+
+fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
     let parent = target
         .parent()
         .expect("catalog config has parent directory");
@@ -156,8 +160,7 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         return Err(Error::Preservation);
     }
 
-    let target = destination(&route.path)?;
-    replace(&target, &content, existed).map_err(Error::Write)?;
+    write(&route.path, &content, existed)?;
     let change = if existed {
         Change::Updated
     } else {
