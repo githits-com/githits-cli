@@ -324,7 +324,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         }
         p.remote(result.remote().map(|a| (a.id, a.name)));
         if !result.requested() {
-            println!("{NO_CHANGES}");
+            p.prose(NO_CHANGES);
         }
         p.prose("  Verify the setup without running init again:");
         println!("    {} --json", result.options.command(None));

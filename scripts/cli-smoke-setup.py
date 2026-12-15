@@ -343,6 +343,10 @@ def compare_init(commands):
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
         cursor = home / ".cursor/mcp.json"
+        if os.name != "nt":
+            write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+            unchanged = compare("--install-agents cursor --no-guidance", tty=True)
+            assert b"No MCP changes were needed" in unchanged
         write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--no-guidance")

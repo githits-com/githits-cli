@@ -86,6 +86,19 @@ recorded four-cell baseline. Preserve exact locators, truthful coverage and
 version attribution, and avoid an unnecessary prerequisite search/read step.
 Single-run token changes and self-reported confidence are not quality scores.
 
+## Staged sign-in guidance at the next CLI release
+
+On the release branch that includes the staged sign-in fixes in #769,
+update step 6 of `skills/githits-onboarding/SKILL.md` before packaging
+`githits`. Follow the [public skill lifecycle](../implementation/release-process.md#public-agent-skill-lifecycle).
+The staged result takes precedence over a stale authenticated status when
+a refresh could not be saved. Ask before running the returned forced login
+command once storage is writable. If an invalid override gives
+`not_checked` with a reason and no command, relay the fix without asking
+for the value or launching login. Verify both cases and ordinary sign-in,
+regenerate plugin copies with `bun run plugins:generate` and check them
+with `bun run plugins:check`.
+
 ## Upgrade-review skill guidance after release
 
 The API deprecated the keyword heuristic in favour of classified changelog
