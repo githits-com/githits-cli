@@ -232,7 +232,7 @@ fn decide(installed: &str, bundled: &str, version: &Version, legacy_hashes: &[St
     }
 }
 
-fn hash(content: &str) -> String {
+pub(crate) fn hash(content: &str) -> String {
     hex::encode(Sha256::digest(content))
 }
 

@@ -1,6 +1,15 @@
 {
   "marker": "<!-- githits -->",
   "block": "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.",
+  "historicalBlockHashes": [
+    "565ee9d6520cd9bd21e86b53c5060602896f346b99638a5c856d25337ede9323",
+    "8fe6cbe187559c2c8b5c10e04eba8ce3239db071ef4a317688f7f6972ddcbe14",
+    "c8c2243f185d79781132281ce29af22ae6059d4ab6939c24f15d05392d276c7c",
+    "604f50a2020725cb54a86fea3b90b33a1fb0ea0c65e501551033a7e81055c19c",
+    "4261a4b61428bb4952ceb55a33dae573ed92ca3db2265711a15e8cb4a0d42f44",
+    "fd5ab7578f1636913839e0909abb063184ba964f0a3b2b0d68f913a599a69822",
+    "4c05f6b18beb8ed96905f50180beb7d63f3704bbe8c09aa678f33b185eae49c5"
+  ],
   "vscodeHeader": "---\nname: GitHits\ndescription: Prefer GitHits MCP and the installed githits-mcp skill for OSS and package context.\napplyTo: \"**\"\n---",
   "historical": {
     "cline": {
