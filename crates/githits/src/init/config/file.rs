@@ -1,0 +1,151 @@
+//! One file step. Callers own selection, command sequencing and user-facing errors.
+
+use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse};
+use crate::init::Action;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Change {
+    Created,
+    Updated,
+    Unchanged,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Unsupported,
+    Read(io::Error),
+    InvalidUtf8,
+    InvalidConfig,
+    Disabled,
+    Dangling { link: PathBuf, target: PathBuf },
+    Preservation,
+    Write(io::Error),
+    Verification(Change),
+}
+
+/// Resolve only existing targets. Before creating a new file, distinguish a
+/// missing component from a dangling link anywhere along the missing path.
+fn destination(path: &Path) -> Result<PathBuf, Error> {
+    match fs::canonicalize(path) {
+        Ok(target) => return Ok(target),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::Write(e)),
+    }
+    for component in path.ancestors() {
+        match fs::symlink_metadata(component) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::Write(e)),
+            Ok(meta) if meta.is_symlink() && !component.try_exists().map_err(Error::Write)? => {
+                let target = fs::read_link(component).map_err(Error::Write)?;
+                return Err(Error::Dangling {
+                    link: component.to_owned(),
+                    target: component.parent().unwrap_or(Path::new("")).join(target),
+                });
+            }
+            Ok(_) => break,
+        }
+    }
+    Ok(path.to_owned())
+}
+
+pub(super) fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .expect("catalog config has parent directory");
+    if !existed {
+        fs::create_dir_all(parent)?;
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(content.as_bytes())?;
+    temporary.flush()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if existed {
+            fs::metadata(target)?.permissions().mode() & 0o777
+        } else {
+            0o600
+        };
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(mode))?;
+    }
+    if existed {
+        temporary.persist(target).map_err(|e| e.error)?;
+    } else {
+        temporary.persist_noclobber(target).map_err(|e| e.error)?;
+    }
+    Ok(())
+}
+
+pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
+    let installing = action == Action::Install;
+    if route.method == Method::Cli
+        || (installing && route.directory_url.is_some())
+        || route.format != ConfigFormat::Json
+    {
+        return Err(Error::Unsupported);
+    }
+    let (source, existed) = match fs::read_to_string(&route.path) {
+        Ok(text) => (text, true),
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Error::InvalidUtf8),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
+        Err(e) => return Err(Error::Read(e)),
+    };
+    let Some(Value::Object(mut root)) = parse(route.format, &source) else {
+        return Err(Error::InvalidConfig);
+    };
+    match classify_root(&root, route) {
+        Check::ProbeFailed => return Err(Error::InvalidConfig),
+        Check::Disabled if installing => return Err(Error::Disabled),
+        Check::Configured if installing => return Ok(Change::Unchanged),
+        Check::NotConfigured if !installing => return Ok(Change::Unchanged),
+        _ => {}
+    }
+    let servers = root
+        .entry(route.key)
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or(Error::InvalidConfig)?;
+    servers.retain(|name, _| !name.eq_ignore_ascii_case(route.server_name));
+    if installing {
+        servers.insert(route.server_name.to_owned(), route.shape.entry());
+    }
+    let content = json::edit(
+        &source,
+        route.key,
+        route.server_name,
+        servers.get(route.server_name),
+    )
+    .ok_or(Error::Preservation)?;
+    if parse(route.format, &content) != Some(Value::Object(root)) {
+        return Err(Error::Preservation);
+    }
+
+    let target = destination(&route.path)?;
+    replace(&target, &content, existed).map_err(Error::Write)?;
+    let change = if existed {
+        Change::Updated
+    } else {
+        Change::Created
+    };
+    let expected = if installing {
+        Check::Configured
+    } else {
+        Check::NotConfigured
+    };
+    let verified = fs::read_to_string(&route.path)
+        .ok()
+        .and_then(|text| parse(route.format, &text))
+        .is_some_and(|doc| {
+            doc.as_object()
+                .is_some_and(|root| classify_root(root, route) == expected)
+        });
+    if !verified {
+        return Err(Error::Verification(change));
+    }
+    Ok(change)
+}

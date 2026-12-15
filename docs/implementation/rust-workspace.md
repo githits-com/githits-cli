@@ -540,11 +540,33 @@ A fresh scan verifies successful and unchanged setup and actual removal.
 The executor returns the observed state on a verification failure so the
 caller can explain the result without losing completed steps.
 
+### Native setup file changes
+
+The CLI host's `init::config` owns the file transaction. It accepts a
+resolved file route or the file step of a composite. It refuses to install
+legacy Claude Desktop files. Read the current file as strict UTF-8 before
+classifying it, including on reruns. Never report file contents in errors.
+Equivalent setup and absent removal leave the file alone. Explicit removal
+may delete a disabled entry. A failed configuration check prevents edits.
+
+For JSON and JSONC the editor applies the [same insertion and removal
+rules](init-guidance-and-expanded-agent-support.md#json-and-jsonc-configuration-edits)
+to source ranges from `jsonc-parser`. Only missing or whitespace-only
+files start with a fresh document. Reparse and compare the entire intended
+object before writing, then verify the persisted entry with the classifier.
+A verification failure retains the change already made.
+
+Follow existing symlinks to their targets. A dangling file or ancestor
+link blocks creation and carries both paths for the caller. Missing targets
+are already absent for removal. A same-directory temporary file preserves
+Unix permission bits on replacement and uses 0600 for new files. The
+rename is atomic for one file. It provides no coordination across writers.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
-to compare discovery and command execution against TypeScript. The
+to compare discovery, command execution and JSON file edits against TypeScript. The
 command comparisons launch both implementations with separate temporary
 homes and stub-only agent paths. They check argument order, Windows shell
 quoting, file contents, verification, warnings and repeated operations.

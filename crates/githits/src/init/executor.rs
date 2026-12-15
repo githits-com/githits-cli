@@ -2,19 +2,13 @@
 
 use super::config::INVOCATION;
 use super::status::{self, Check, Scan, State};
-use super::{Catalog, Method, Paths, Profile, Route, Scope};
+use super::{Action, Catalog, Method, Paths, Profile, Route, Scope};
 use crate::auth::DEFAULT_MCP_URL;
 use regex::Regex;
 use std::io;
 use std::process::Stdio;
 use std::sync::LazyLock;
 use tokio::process::Command;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Action {
-    Install,
-    Remove,
-}
 
 pub(super) enum Outcome {
     Success,
