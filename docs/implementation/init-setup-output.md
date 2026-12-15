@@ -234,10 +234,9 @@ sign-in actions for successfully configured hosted targets even
 when another tool fails. Selected already-configured hosted targets retain those
 steps during a rerun or guidance-only failure; configuration status does not
 prove OAuth readiness. Supported hosted targets can use the separately confirmed
-sign-in flow; unresolved targets retain instructions. Probe failures name known
-configuration paths and
-explain that permissions, syntax and the GitHits entry need checking; they
-leave existing config untouched and never echo config contents.
+sign-in flow; unresolved targets retain instructions. Failed checks use the
+recovery guidance described above. A failed preflight leaves the existing
+configuration untouched. Diagnostics never echo configuration contents.
 
 Interactive next steps follow the selected tools. A configured but unselected
 host receives no sign-in or tool-discovery instructions. When no tool selector
