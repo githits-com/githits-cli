@@ -213,8 +213,10 @@ async fn isolated_factory_comparison() {
         hosts: expected,
         skills,
     } = serde_json::from_slice(&output.stdout).unwrap();
-    let mut embedded = vec!["githits-mcp/SKILL.md"];
-    embedded.extend(guidance::LOCAL_FILES.iter().map(|(path, _)| *path));
+    let mut embedded: Vec<_> = guidance::CATALOG
+        .iter()
+        .flat_map(|(name, files)| files.iter().map(move |(path, _)| format!("{name}/{path}")))
+        .collect();
     embedded.sort_unstable();
     assert_eq!(embedded, skills, "packaged guidance files");
     assert_eq!(catalog.hosts.len(), expected.len());

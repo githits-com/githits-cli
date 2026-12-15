@@ -71,7 +71,7 @@ pub(in crate::init) fn destination(path: &Path) -> Result<PathBuf, Error> {
     Ok(path.to_owned())
 }
 
-pub(super) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
+pub(in crate::init) fn write(path: &Path, content: &str, existed: bool) -> Result<(), Error> {
     replace(&destination(path)?, content, existed).map_err(Error::Write)
 }
 

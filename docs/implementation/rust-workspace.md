@@ -649,12 +649,41 @@ checksums match the published skills. Detection
 checks only the MCP skill for a hosted profile and all packaged skills and
 references for a local profile. Neither check enrolls or refreshes files.
 
+Native init guidance owns the ordered union of selected targets. Explicit
+enrollment can replace an unmanaged copy. It uses the startup updater's
+marker format and checksum without changing the startup policy. Direct CLI
+skills include only code and package with their references. Verify active
+files before deleting historical Cline and Junie skills. For removal and
+protection consider every skill regardless of profile. Remove references
+before the entrypoint and prune only empty directories. Unlink a selected
+skill file or skill directory link itself, including a Windows junction.
+Protect retained paths and resolved destinations, including historical
+paths that run through a shared parent folder.
+
+Instruction edits use the same atomic replacement as configuration edits.
+Keep valid links, refuse dangling destinations on write and preserve a
+linked instruction file even when removal leaves it empty. Keep empty
+targets of all catalogued instruction links in the same scope, even when
+the linking agent was omitted. A reference-only repair or removal reports
+the changed reference. Full installs report the entrypoint once. Use strict
+UTF-8 for setup. Removal may establish absence from a lossy read but must
+never write those decoded bytes. Match whole marker lines with LF or CRLF.
+A standalone marker is reserved even inside a code fence.
+Insert before a single orphan marker. With exactly three markers an older
+installer may have appended a complete block after an orphan. Prefer
+the last pair only if its body is a shipped block and the first is not.
+Otherwise use the first pair. When changing the canonical block, add the
+SHA-256 of the outgoing UTF-8 body without marker lines or a final newline
+to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
+bytes. On removal drop at most one preceding blank separator at EOF or
+before another blank line. Keep the paragraph break before following text.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
-to compare discovery, command execution and JSON, JSONC, TOML and YAML file edits
-against TypeScript. The
+to compare discovery, command execution, guidance changes and JSON, JSONC,
+TOML and YAML file edits against TypeScript. The
 command comparisons launch both implementations with separate temporary
 homes and stub-only agent paths. They check argument order, Windows shell
 quoting, file contents, verification, warnings and repeated operations.
