@@ -978,6 +978,12 @@ out of the transport-neutral tool library.
        custom, explicit local and remote controls, plus terminal
        TypeScript `--yes --skip-login`. Render before and after, update
        the durable setup contract and include a CLI patch fragment.
+   - **Paired command-backed user key repair.** Immediately after the
+     file routes, prevent Claude Code and Gemini user setup from adding
+     a second server when an exact hosted value has a different key
+     spelling. Keep host-owned writes and legacy cleanup. Verify the
+     single entry, actual command order, failure recovery and repeat
+     setup with isolated stubs in both hosts.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.

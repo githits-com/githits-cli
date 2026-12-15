@@ -242,17 +242,6 @@ removing backend admission. Exact artifact and future deployed state remain
 unknown. No merge, release, publication, deployment or other repository edit is
 authorized by this client handoff.
 
-## Verify server key repair for command-backed user setup
-
-Claude Code and Gemini user setup use commands addressing the exact
-name `githits`. A hosted `GitHits` entry can survive beside a new local
-entry. The Claude user probe only checks the exact name. Gemini can
-then see duplicate keys and fail verification. Verify each command's
-case handling and removal semantics before choosing how to repair the
-name without losing a working connection. Cover disabled entries,
-custom values, duplicate keys, command failure and retry in both CLIs.
-Project setup uses the file editor and can repair the name directly.
-
 ## Verify Gemini custom-home guidance discovery
 
 Observed while reviewing remote init: Gemini CLI `76e4d7c0` computes global
