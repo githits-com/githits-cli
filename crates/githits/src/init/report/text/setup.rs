@@ -554,13 +554,13 @@ impl<'a> Terminal<'a> {
         ));
         println!();
         p.prose("  1. Unlock or fix your system keychain, then sign in:");
-        println!("\n     {}\n", p.command("npx -y githits@latest login"));
+        println!("\n       {}\n", p.command("npx -y githits@latest login"));
         p.prose("  2. For CI or automation, set GITHITS_API_TOKEN.");
         println!();
         p.prose(&format!(
             "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
         ));
-        println!("\n     [auth]\n     storage = \"file\"\n");
+        println!("\n       [auth]\n       storage = \"file\"\n");
         p.prose("     File storage is plaintext; use it only where local file access is trusted.");
     }
 
