@@ -78,6 +78,7 @@ describe("MCP smoke-test helpers", () => {
     const caller = createCaller(async (name, args) => {
       if (
         name === "pkg_vulns" &&
+        !args.targets &&
         args.format === "json" &&
         !args.include_transitive
       )
@@ -727,7 +728,12 @@ describe("runMcpSmoke", () => {
       compactPackageNames,
     );
     for (const { name, args } of compactPackageCalls) {
-      expect(typeof args.target, `${name} target`).toBe("string");
+      if (name === "pkg_vulns" && args.targets)
+        expect(args.targets).toEqual([
+          "npm:form-data@4.0.6",
+          "npm:form-data@4.0.7",
+        ]);
+      else expect(typeof args.target, `${name} target`).toBe("string");
       expect(args, `${name} registry`).not.toHaveProperty("registry");
       expect(args, `${name} package_name`).not.toHaveProperty("package_name");
       expect(args, `${name} version`).not.toHaveProperty("version");
@@ -1936,6 +1942,13 @@ function smokeJsonResponse(
       }
       return jsonResult({ runtime: {} });
     case "pkg_vulns":
+      if (Array.isArray(args.targets))
+        return jsonResult({
+          results: args.targets.map((target) => ({
+            target,
+            assessment: { assessmentComplete: true },
+          })),
+        });
       if (args.include_transitive === true) {
         return jsonResult({
           summary: { total: 0 },

@@ -560,7 +560,16 @@ async fn isolated_commands() {
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
-            Outcome::VerificationFailed(_) => ("verification_failed", None),
+            Outcome::VerificationFailed(_) | Outcome::CheckFailed { after: true, .. } => {
+                ("verification_failed", None)
+            }
+            Outcome::CheckFailed {
+                source,
+                after: false,
+            } => {
+                summary = report::check_failure(&catalog.hosts[&id].name, &paths, source, None);
+                ("failed", Some(summary.as_str()))
+            }
             Outcome::PiUnchecked { binary, settings } => {
                 let row;
                 (row, summary) = report::text::pi_unchecked(
@@ -573,7 +582,9 @@ async fn isolated_commands() {
                 ("failed", Some(summary.as_str()))
             }
             Outcome::Failed(message) => ("failed", Some(message.as_str())),
-            Outcome::FileFailed(file::Error::InvalidConfig) => ("failed", Some("invalid_config")),
+            Outcome::FileFailed(file::Error::InvalidConfig(_)) => {
+                ("failed", Some("invalid_config"))
+            }
             Outcome::FileFailed(error) => panic!("{error:?}"),
         };
         let changes: Vec<_> = result
@@ -593,7 +604,9 @@ async fn isolated_commands() {
                 }
             })
             .collect();
-        let verification = if let Outcome::VerificationFailed(state) = result.outcome {
+        let verification = if matches!(result.outcome, Outcome::CheckFailed { after: true, .. }) {
+            Some("probe_failed")
+        } else if let Outcome::VerificationFailed(state) = result.outcome {
             Some(match state {
                 State::Checked(Check::Configured) => "configured",
                 State::Checked(Check::NotConfigured) => "not_configured",
@@ -634,6 +647,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        failed_check: None,
                         file_error: None,
                         config_path: route.as_ref().map(|route| route.path.clone()),
                         profile,

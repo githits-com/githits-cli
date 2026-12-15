@@ -75,6 +75,15 @@ with failed probes unchecked and shows the reason and recovery. Explicit
 selection, staged install requests and `--yes` report a failure for each
 blocked target. Unknown init actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
 
+Recovery names the failed command or file, including the format and safe
+parser position when available. It never includes probe output or config
+contents. Codex checks use JSON internally, but recovery recommends the
+masked `codex mcp get githits` from the home folder. Retry commands follow
+a blank line two spaces deeper than the message in text and a single
+newline in JSON. When verification fails after a change, staged setup
+keeps the recorded changes and asks the user to check the result before
+signing in. The JSON `auth.reason` uses the same advice.
+
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
 suggested install/verification command. Cursor-only staged auth keeps its
@@ -225,10 +234,9 @@ sign-in actions for successfully configured hosted targets even
 when another tool fails. Selected already-configured hosted targets retain those
 steps during a rerun or guidance-only failure; configuration status does not
 prove OAuth readiness. Supported hosted targets can use the separately confirmed
-sign-in flow; unresolved targets retain instructions. Probe failures name known
-configuration paths and
-explain that permissions, syntax and the GitHits entry need checking; they
-leave existing config untouched and never echo config contents.
+sign-in flow; unresolved targets retain instructions. Failed checks use the
+recovery guidance described above. A failed preflight leaves the existing
+configuration untouched. Diagnostics never echo configuration contents.
 
 Interactive next steps follow the selected tools. A configured but unselected
 host receives no sign-in or tool-discovery instructions. When no tool selector

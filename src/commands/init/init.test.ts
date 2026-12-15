@@ -1825,7 +1825,7 @@ describe("initAction", () => {
     const outcome = JSON.parse(getLogOutput()[0]!).outcomes[0];
     expect(outcome.status).toBe("failed");
     expect(outcome.message).toContain(
-      "Run `pi list` to see the error, then retry.",
+      "Run `pi list` to see the error, then run setup again:",
     );
   });
   it("marks a broken link unreadable in both the scan and picker", async () => {
@@ -1876,7 +1876,7 @@ describe("initAction", () => {
           checked: false,
           name: "Pi (settings unreadable)",
           description: expect.stringContaining(
-            "Could not read Pi's settings. Run `pi list` to see the error",
+            "Could not check Pi. Run `pi list` to see the error",
           ),
         }),
       ]),
@@ -2432,9 +2432,9 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("completed with errors"))).toBe(
       true,
     );
-    expect(
-      logCalls.some((msg) => msg.includes("Fix installation errors")),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Cursor was not set up."))).toBe(
+      true,
+    );
     expect(logCalls.some((msg) => msg.includes("githits@latest login"))).toBe(
       false,
     );
@@ -2462,7 +2462,7 @@ describe("initAction", () => {
     expect(payload.auth.required).toBe(false);
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
     expect(payload.instructions).toContain(
-      "Fix installation errors before asking the user to sign in.",
+      "Cursor was not set up. Fix the error above and retry, then sign in.",
     );
     expect(
       payload.instructions.some((instruction: string) =>
@@ -2510,7 +2510,7 @@ describe("initAction", () => {
         const command =
           "npx -y githits@latest init --install-agents cursor --remote --no-guidance";
         expect(message).toContain(
-          json ? `:\n${command} --json` : `:\n\n  ${command}`,
+          json ? `:\n${command} --json` : `:\n\n        ${command}`,
         );
         expect(message.replace(/\s+/g, " ")).toContain(
           reason === "link"
@@ -2561,7 +2561,7 @@ describe("initAction", () => {
             instruction.includes("Open a new coding agent session"),
         );
         const fixIndex = payload.instructions.indexOf(
-          "Fix installation errors before asking the user to sign in.",
+          "Cursor was not set up. Fix the error above and retry, then sign in.",
         );
         expect(reloadIndex).toBeGreaterThanOrEqual(0);
         expect(fixIndex).toBeGreaterThan(reloadIndex);
@@ -2574,9 +2574,7 @@ describe("initAction", () => {
 
       const output = getLogOutput().join("\n");
       const reloadIndex = output.indexOf("Open a new coding agent session");
-      const fixIndex = output.indexOf(
-        "Fix installation errors before starting sign-in",
-      );
+      const fixIndex = output.indexOf("Cursor was not set up.");
       expect(reloadIndex).toBeGreaterThanOrEqual(0);
       expect(fixIndex).toBeGreaterThan(reloadIndex);
       expect(output).not.toContain("githits@latest login");
@@ -2831,7 +2829,13 @@ describe("initAction", () => {
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
     expect(payload.outcomes[0].message).toContain(
-      "Could not read the Codex CLI settings.",
+      "From your home folder, run `codex mcp get githits`",
+    );
+    expect(payload.outcomes[0].message).not.toContain(
+      "codex mcp get githits --json",
+    );
+    expect(payload.outcomes[0].message).toContain(
+      "\nnpx -y githits@latest init --install-agents codex-cli --no-guidance --json",
     );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
@@ -2890,7 +2894,9 @@ describe("initAction", () => {
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("verification inconclusive");
+    expect(payload.outcomes[0].message).toContain(
+      "Could not confirm GitHits setup in Codex CLI",
+    );
     expect(payload.outcomes[0].message).not.toContain("not configured");
     expect(checkCalls).toBe(2);
   });
@@ -8784,7 +8790,7 @@ describe("initUninstallAction", () => {
       ),
     ).toBe(false);
     expect(
-      getLogOutput().some((msg) => msg.includes("Cannot inspect Claude Code")),
+      getLogOutput().some((msg) => msg.includes("Could not check Claude Code")),
     ).toBe(false);
   });
 
@@ -8933,8 +8939,12 @@ describe("initUninstallAction", () => {
         expect(output).toContain("pi list");
         expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
       }
-      if (scenario === "failed verification")
-        expect(output).toContain("after uninstall");
+      if (scenario === "failed verification") {
+        expect(output).toContain("Could not confirm GitHits removal from Pi");
+        expect(output.replace(/\s+/g, " ")).toContain(
+          "listed under User packages. If it is still listed",
+        );
+      }
       if (scenario === "failed list" || scenario === "global warning") {
         expect(output).toContain("pi-mcp-adapter left unchanged");
         const lines = output.slice(output.indexOf("    - Pi:")).split("\n");
@@ -9491,9 +9501,8 @@ describe("initUninstallAction", () => {
     expect(
       logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
     ).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("- Codex CLI:"))).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("Cannot inspect Codex CLI")),
+      logCalls.some((msg) => msg.includes("- Could not check Codex CLI")),
     ).toBe(true);
   });
 
@@ -9544,7 +9553,9 @@ describe("initUninstallAction", () => {
 
     const logCalls = getLogOutput();
     expect(
-      logCalls.some((msg) => msg.includes("verification inconclusive")),
+      logCalls.some((msg) =>
+        msg.includes("Could not confirm GitHits removal from Codex CLI"),
+      ),
     ).toBe(true);
     expect(
       logCalls.some((msg) => msg.includes("still configured after uninstall")),
@@ -9601,7 +9612,7 @@ describe("initUninstallAction", () => {
     ]);
     const logCalls = getLogOutput();
     expect(
-      logCalls.some((msg) => msg.includes("Cannot inspect Gemini CLI")),
+      logCalls.some((msg) => msg.includes("Could not check Gemini CLI")),
     ).toBe(true);
   });
 
@@ -9637,9 +9648,8 @@ describe("initUninstallAction", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(logCalls.some((msg) => msg.includes("- Gemini CLI:"))).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("Cannot inspect Gemini CLI")),
+      logCalls.some((msg) => msg.includes("- Could not check Gemini CLI")),
     ).toBe(true);
   });
 
@@ -9690,7 +9700,7 @@ describe("initUninstallAction", () => {
       ),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("Cannot inspect Gemini CLI")),
+      logCalls.some((msg) => msg.includes("Could not check Gemini CLI")),
     ).toBe(false);
   });
 

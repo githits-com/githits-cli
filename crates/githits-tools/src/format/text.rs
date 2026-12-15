@@ -474,10 +474,11 @@ pub(crate) fn wrap_words(text: &str, width: usize, break_long_words: bool) -> St
     )
 }
 
-/// Wrap diagnostic prose while keeping JSON-quoted operands and standalone commands intact.
+/// Wrap diagnostic prose while keeping quoted operands and commands intact.
 pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
     static WORD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#""(?:[^"\\]|\\.)*"[^ ]*|[^ ]+"#).expect("quoted diagnostic operands")
+        Regex::new(r#"`[^`]+`[^ ]*|"(?:[^"\\]|\\.)*"[^ ]*|[^ ]+"#)
+            .expect("quoted diagnostic operands")
     });
     text.split('\n')
         .map(|line| {

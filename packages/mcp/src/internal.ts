@@ -59,6 +59,7 @@ export * from "./shared/package-summary-request.js";
 export * from "./shared/package-summary-response.js";
 export * from "./shared/package-upgrade-review-request.js";
 export * from "./shared/package-upgrade-review-response.js";
+export * from "./shared/package-vulnerabilities-batch.js";
 export type {
   AdvisoryScopeLabel,
   PackageVulnerabilitiesFilterEcho,

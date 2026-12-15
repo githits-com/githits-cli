@@ -129,10 +129,21 @@ impl VulnerabilityArgs {
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(crate) struct McpInput {
+    #[serde(default)]
+    targets: Vec<String>,
+    #[serde(flatten)]
+    pub(crate) single: VulnerabilityInput,
+}
+
 pub(crate) async fn execute(
-    input: VulnerabilityInput,
+    McpInput {
+        targets,
+        single: input,
+    }: McpInput,
     progress: Option<&crate::mcp::RequestProgress>,
-) -> Result<String, Failure> {
+) -> Result<(String, bool), Failure> {
     let options = VulnerabilityTextOptions {
         syntax: VulnerabilitySyntax::Mcp,
         verbose: input.verbose == Some(true),
@@ -140,6 +151,61 @@ pub(crate) async fn execute(
         color: false,
     };
     let format = input.format;
+    if !targets.is_empty() {
+        if !input.target.trim().is_empty() {
+            return Err(crate::configuration(
+                "Pass either target or targets, not both.",
+            ));
+        }
+        if [
+            input.min_severity.as_deref(),
+            input.advisory_scope.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| !value.trim().is_empty())
+            || input.include_withdrawn == Some(true)
+            || input.include_transitive == Some(true)
+            || input.details == Some(true)
+        {
+            return Err(crate::configuration(
+                "Only verbose and JSON output apply to vulnerability batches. Use one target for filters, details or dependency checks.",
+            ));
+        }
+        let query = VulnerabilityBatchQuery::prepare(&targets)?;
+        let environment = Environment::from_env()?;
+        let credential = environment.credential().await?;
+        let report = query
+            .run(&client(environment, credential)?)
+            .await?
+            .for_mcp();
+        let retry = |target: &str| {
+            let verbose = if options.verbose {
+                ", verbose=true"
+            } else {
+                ""
+            };
+            let json = if format == Format::Json {
+                r#", format="json""#
+            } else {
+                ""
+            };
+            format!(
+                "Retry pkg_vulns with target={}{verbose}{json}.",
+                serde_json::json!(target)
+            )
+        };
+        let output = match format {
+            Format::Json => report.json(retry).to_string(),
+            Format::Text => report.text(options, retry),
+        };
+        return Ok((output, report.failed() == targets.len()));
+    }
+    if input.target.trim().is_empty() {
+        return Err(crate::configuration(
+            "Pass a target or a nonempty targets array.",
+        ));
+    }
     let transitive = input.include_transitive == Some(true);
     let query = input.prepare_for(VulnerabilitySyntax::Mcp)?;
     let environment = Environment::from_env()?;
@@ -153,7 +219,7 @@ pub(crate) async fn execute(
             .await;
     }
     let result = query.run(&client(environment, credential)?).await?;
-    Ok(render(&result, format, options))
+    Ok((render(&result, format, options), false))
 }
 
 fn render(

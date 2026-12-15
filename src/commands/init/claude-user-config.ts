@@ -51,9 +51,14 @@ export function resolveClaudeUserConfigPath(
 export function parseClaudeUserMcpState(
   contents: string,
   expected: ClaudeUserMcpExpectation,
+  onInvalid?: (detail: string) => void,
 ): ClaudeUserMcpParseResult {
   const parsed = parseConfigObjectForFormat(contents);
-  if ("error" in parsed || !contents.trim()) return { status: "probe_failed" };
+  if ("error" in parsed) {
+    onInvalid?.(parsed.error);
+    return { status: "probe_failed" };
+  }
+  if (!contents.trim()) return { status: "probe_failed" };
   const document = parsed.value;
 
   if (!("mcpServers" in document)) {

@@ -508,11 +508,25 @@ where
                 .into());
             }
             "pkg_vulns" => {
-                return Ok(call_package_report(
+                return Ok(call_report_result(
                     &request.name,
                     Value::Object(request.arguments.unwrap_or_default()),
-                    async |input| crate::vulnerabilities::execute(input, progress).await,
-                    |input| input.format,
+                    async |input| {
+                        let (text, all_failed) =
+                            crate::vulnerabilities::execute(input, progress).await?;
+                        let content = vec![ContentBlock::text(text.trim_end())];
+                        Ok(if all_failed {
+                            CallToolResult::error(content)
+                        } else {
+                            CallToolResult::success(content)
+                        })
+                    },
+                    |input| input.single.format,
+                    |error| {
+                        error.with_version_retry(|target| {
+                            format!("Retry pkg_vulns with target={}.", json!(target))
+                        })
+                    },
                 )
                 .await
                 .into());
@@ -792,8 +806,28 @@ async fn call_package_report<T: DeserializeOwned>(
 
 async fn call_report<T: DeserializeOwned>(
     name: &str,
-    mut arguments: Value,
+    arguments: Value,
     run: impl AsyncFnOnce(T) -> Result<String, Failure>,
+    output_format: impl FnOnce(&T) -> Format,
+    recover: impl FnOnce(Failure) -> Failure,
+) -> CallToolResult {
+    call_report_result(
+        name,
+        arguments,
+        async |input| {
+            let output = run(input).await?;
+            Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
+        },
+        output_format,
+        recover,
+    )
+    .await
+}
+
+async fn call_report_result<T: DeserializeOwned>(
+    name: &str,
+    mut arguments: Value,
+    run: impl AsyncFnOnce(T) -> Result<CallToolResult, Failure>,
     output_format: impl FnOnce(&T) -> Format,
     recover: impl FnOnce(Failure) -> Failure,
 ) -> CallToolResult {
@@ -809,7 +843,7 @@ async fn call_report<T: DeserializeOwned>(
     };
     let format = output_format(&input);
     match run(input).await {
-        Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
+        Ok(output) => output,
         Err(error) => {
             let mut error = recover(error);
             add_access_recovery(&mut error);

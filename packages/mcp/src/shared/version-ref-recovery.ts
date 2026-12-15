@@ -133,7 +133,14 @@ function replaceTarget(
 ): string {
   const d = mapped.details ?? {};
   const normalized = value.trim();
-  const hash = normalized.indexOf("#");
+  const firstHash = normalized.indexOf("#");
+  const hasVcpkgRevision =
+    mapped.code === "VERSION_NOT_FOUND" &&
+    d.package?.toLowerCase().startsWith("vcpkg:") === true &&
+    /^#\d+(?:#|$)/.test(normalized.slice(firstHash));
+  const hash = hasVcpkgRevision
+    ? normalized.indexOf("#", firstHash + 1)
+    : firstHash;
   const base = hash < 0 ? normalized : normalized.slice(0, hash);
   const canonicalBase = canonicalPackageOperand(base);
   const fragment = hash < 0 ? "" : normalized.slice(hash);
@@ -361,7 +368,24 @@ function mcpAction(
           visit(pkg as Record<string, unknown>, `${prefix}packages[${i}].`);
       });
   };
-  visit(args as Record<string, unknown>, "");
+  const input = args as Record<string, unknown>;
+  if (
+    tool === "pkg_vulns" &&
+    Array.isArray(input.targets) &&
+    input.targets.length === 1 &&
+    typeof input.targets[0] === "string"
+  ) {
+    const target = input.targets[0];
+    const next = replaceTarget(target, mapped, suggestion);
+    if (next !== target) {
+      changes.push(`target=${JSON.stringify(next)}`);
+      if (input.verbose === true) changes.push("verbose=true");
+      if (input.format === "json")
+        changes.push(`format=${JSON.stringify(input.format)}`);
+    }
+  } else {
+    visit(input, "");
+  }
   if (tool === "code_diff" && (d.side === "from" || d.side === "to"))
     changes.push(`${d.side}=${JSON.stringify(suggestion)}`);
   return changes.length

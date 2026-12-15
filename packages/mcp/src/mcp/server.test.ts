@@ -607,6 +607,7 @@ describe("MCP compact target schemas", () => {
         "include_withdrawn",
         "min_severity",
         "target",
+        "targets",
         "verbose",
       ],
     ],
@@ -646,7 +647,7 @@ describe("MCP compact target schemas", () => {
     expect(Object.keys(schema.properties ?? {}).sort(), name).toEqual([
       ...properties,
     ]);
-    if (name === "pkg_info") {
+    if (name === "pkg_info" || name === "pkg_vulns") {
       expect(schema.required, name).toBeUndefined();
       expect(schema.properties?.targets).toMatchObject({
         type: "array",

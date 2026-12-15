@@ -8,7 +8,10 @@ import {
   getInitAgentDefinitions,
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
-import { inspectCompositeRemoval } from "../src/commands/init/init.js";
+import {
+  checkFailure,
+  inspectCompositeRemoval,
+} from "../src/commands/init/init.js";
 import { formatPiInspectionSummary } from "../src/commands/init/setup-format.js";
 import {
   executeCliSetup,
@@ -162,8 +165,8 @@ async function run(): Promise<unknown> {
     ),
     error:
       outcome === "failed"
-        ? process.env.INIT_FIXTURE === "file-failure"
-          ? "invalid_config"
+        ? "failedCheck" in result && result.failedCheck
+          ? checkFailure(agent, fs, "before", result.failedCheck)
           : result.message
         : null,
     warnings: ("warnings" in result && result.warnings) || [],

@@ -506,6 +506,9 @@ def compare_install(commands):
                     (home / ".kiro/settings/mcp.json").write_text("{")
             if scenario in ("blocked", "unchanged-cursor"):
                 (home / ".cline/data/settings/cline_mcp_settings.json").write_text("{")
+            if scenario == "yaml-location":
+                (home / ".hermes").mkdir()
+                (home / ".hermes/config.yaml").write_text("value: [bad\nother: private-sentinel")
             if scenario == "disabled":
                 (home / ".cline/data/settings/cline_mcp_settings.json").write_text(
                     '{"mcpServers":{"GitHits":{"disabled":true,"command":"custom"}}}')
@@ -525,6 +528,19 @@ echo checked > "$HOME/listed"
                 path.chmod(0o755)
                 if scenario == "pi-warning":
                     (home / "listed").touch()
+            if scenario in ("pi-file", "pi-late-file", "pi-late-encoding"):
+                config = home / ".pi/agent/mcp.json"
+                config.parent.mkdir(parents=True)
+                if scenario == "pi-file":
+                    config.write_text("{private-sentinel")
+                stub = binaries / "pi"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = install ]; then echo '{private-sentinel' > "$HOME/.pi/agent/mcp.json"; fi
+exit 0
+""")
+                if scenario == "pi-late-encoding":
+                    stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
+                stub.chmod(0o755)
             if scenario == "adapter":
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
                 for name in ("pi", "claude"):
@@ -535,7 +551,9 @@ if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  
 exit 0
 """)
                     path.chmod(0o755)
-            if scenario in ("probe", "codex", "verify-codex"):
+            if scenario == "probe":
+                env["CODEX_HOME"] = ".codex-dev"
+            if scenario in ("probe", "codex", "verify-codex", "late-cursor"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
 if [ "$1" = --version ]; then echo "codex fixture"; exit 0; fi
@@ -548,8 +566,18 @@ else
     exit 1
 fi
 """ if scenario != "probe" else '#!/bin/sh\n[ "$1" = --version ] && exit 0\nexit 1\n')
+                if scenario == "late-cursor":
+                    stub.write_text(stub.read_text().replace("then echo configured", """then echo '{private-sentinel' > "$HOME/.cursor/mcp.json"; echo configured"""))
                 if scenario == "verify-codex":
                     stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if [ -f "$HOME/installed" ]; then exit 2;'))
+                stub.chmod(0o755)
+            if scenario == "alternate-codex":
+                (home / ".codex").mkdir()
+                (home / ".codex/config.toml").write_text("{private-sentinel")
+                stub = binaries / "codex"
+                stub.write_text("""#!/bin/sh
+echo '{"name":"githits","transport":{"type":"streamable_http"}}'
+""")
                 stub.chmod(0o755)
             if scenario == "environment":
                 env["GITHITS_ENV"] = "invalid"
@@ -579,6 +607,16 @@ fi
             if scenario == "symlink":
                 (home / "shared.json").write_text('{"other":true}')
                 (home / ".cursor/mcp.json").symlink_to("../shared.json")
+            if scenario in ("post-encoding", "post-encoding-existing"):
+                if scenario == "post-encoding-existing":
+                    (home / ".claude.json").write_text('{"mcpServers":{"githits":{"command":"abc"}}}')
+                stub = binaries / "claude"
+                stub.write_text("""#!/bin/sh
+echo "$@" >> "$HOME/calls"
+if [ "$2" = add ]; then printf '\\377' > "$HOME/.claude.json"; fi
+exit 0
+""")
+                stub.chmod(0o755)
             if scenario in ("verify", "command", "multiline"):
                 for agent in ("gemini", "claude"):
                     path = binaries / agent
@@ -607,13 +645,29 @@ fi
                 before = snapshot()
                 proc = subprocess.run([*cli, *args], env=env, cwd=cwd,
                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                assert b"private-sentinel" not in proc.stdout + proc.stderr
                 def normalize(data):
                     text = data.decode()
+                    if scenario == "yaml-location" and data == proc.stdout:
+                        # The YAML parsers flag the new key (TS) or its colon (Rust).
+                        # Require both real locations and compare everything else verbatim.
+                        location = "line 2, column 1" if cli == commands[0] else "line 2, column 6"
+                        assert proc.returncode == 1 and location in text
+                        text = text.replace(location, "line 2, column 1")
                     if structured and text:
                         text = json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False)
                         return text.replace(json.dumps(str(base))[1:-1], "<root>")
                     return text.replace(str(base), "<root>")
                 after = snapshot()
+                if scenario.startswith("post-encoding"):
+                    removed = "mcp remove" in (home / "calls").read_text()
+                    assert removed == (scenario == "post-encoding-existing")
+                    assert proc.returncode == 1 and b"Save it as UTF-8" in proc.stdout.replace(b"\n      ", b" ")
+                    if not structured:
+                        assert (b"mcp remove" in proc.stdout) == removed
+                    else:
+                        changes = json.loads(proc.stdout)["outcomes"][0]["changes"]
+                        assert changes[2]["change"] == ("ran" if removed else "unchanged")
                 if scenario in ("pi-warning", "pi-recheck"):
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
@@ -635,6 +689,31 @@ fi
                         assert proc.returncode == 1 and value["guidance"]["status"] == "failed"
                     if scenario == "codex":
                         assert value["outcomes"][0]["status"] == ("success" if run == 0 else "already_configured")
+                    if scenario in ("probe", "verify-codex"):
+                        message = value["outcomes"][-1]["message"]
+                        assert "from your home folder" in message.lower() and "`codex mcp get githits`" in message
+                        assert "codex mcp get githits --json" not in message
+                        if scenario == "probe":
+                            assert str(cwd / ".codex-dev") in message
+                            assert value["auth"]["reason"] == "Codex CLI was not set up. Fix the error above and retry, then sign in."
+                        else:
+                            advice = "Could not confirm setup in Codex CLI. Check the result above before signing in."
+                            assert advice in value["instructions"]
+                            if "cursor" in ids:
+                                assert value["auth"]["status"] == "managed_by_cursor"
+                            else:
+                                assert value["auth"]["reason"] == advice
+                    if scenario == "late-cursor":
+                        assert "is not valid JSON or JSONC (line 1, column 2)" in value["outcomes"][-1]["message"]
+                        assert (home / ".cursor/mcp.json").read_text() == "{private-sentinel\n"
+                    if scenario == "pi-late-encoding":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 1 and outcome["changes"][0]["change"] == "ran"
+                        assert "not valid UTF-8 text. The MCP configuration was left unchanged." in outcome["message"]
+                    if scenario in ("pi-file", "pi-late-file", "alternate-codex"):
+                        message = value["outcomes"][0]["message"]
+                        assert proc.returncode == 1 and "line 1, column" in message, message
+                        assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
                     if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
@@ -648,6 +727,7 @@ fi
         ("cursor", "--no-guidance --remote", "encoding"),
         ("cursor", "--remote", ""), ("cline", "--skip-login", ""),
         ("kiro", "--project", "migrate"), ("cline", "--no-guidance", "blocked"),
+        ("hermes-agent", "--no-guidance", "yaml-location"),
         ("cline", "--skip-login", "disabled"), ("cline", "--no-guidance", "public-url"),
         (" kiro, cursor,kiro ", "--project --local", "guidance"),
         ("cursor,cline", "--no-guidance --skip-login", "blocked"),
@@ -665,6 +745,14 @@ fi
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
                       ("codex-cli", "--no-guidance --local", "verify-codex"),
+                      ("cursor,codex-cli", "--no-guidance", "verify-codex"),
+                      ("codex-cli,cursor", "--no-guidance", "late-cursor"),
+                      ("claude-code", "--no-guidance", "post-encoding"),
+                      ("claude-code", "--no-guidance", "post-encoding-existing"),
+                      ("codex-cli", "--no-guidance", "alternate-codex"),
+                      ("pi", "--no-guidance", "pi-file"),
+                      ("pi", "--no-guidance", "pi-late-file"),
+                      ("pi", "--no-guidance", "pi-late-encoding"),
                       ("pi", "--local --no-guidance", "pi-warning"),
                       ("pi", "--local --no-guidance", "pi-recheck"),
                       ("cursor", "--no-guidance", "symlink"),

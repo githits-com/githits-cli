@@ -56,14 +56,18 @@ impl<'a> VulnerabilityBatchQuery<'a> {
         self,
         api: &impl VulnerabilityBatchApi,
     ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
-        let results = api
+        let mut results = api
             .package_vulnerabilities_batch(&self.targets)
             .await
             .map_err(ToolError::from_batch_api)?;
         if results.len() != self.specs.len() {
             return Err(malformed());
         }
-        for assessment in results.iter().flatten() {
+        for assessment in results.iter_mut().flatten() {
+            // The REST response retains uppercase GraphQL reason names.
+            for reason in &mut assessment.assessment_reasons {
+                reason.make_ascii_lowercase();
+            }
             let mut affected = 0;
             let mut unknown = 0;
             for finding in &assessment.findings {
@@ -86,6 +90,27 @@ impl<'a> VulnerabilityBatchQuery<'a> {
 }
 
 impl VulnerabilityBatchOutcome<'_> {
+    /// MCP exposes the same lookup codes as the TypeScript service mapper.
+    pub fn for_mcp(mut self) -> Self {
+        for (_, result) in &mut self.items {
+            if let Err(problem) = result {
+                let code = match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND" | "NOT_FOUND" => "NOT_FOUND",
+                    "VALIDATION_ERROR" | "UNSUPPORTED_REGISTRY" => "INVALID_ARGUMENT",
+                    "VERSION_NOT_FOUND" | "TIMEOUT" | "RATE_LIMITED" => continue,
+                    _ => "BACKEND_ERROR",
+                };
+                if code != problem.code {
+                    problem
+                        .details
+                        .insert("apiCode".into(), json!(problem.code));
+                    problem.code = code.into();
+                }
+            }
+        }
+        self
+    }
+
     pub fn failed(&self) -> usize {
         self.items.iter().filter(|(_, r)| r.is_err()).count()
     }

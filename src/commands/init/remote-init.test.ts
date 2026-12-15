@@ -213,7 +213,7 @@ describe("disabled project setup", () => {
 
   for (const [status, contents, recovery] of [
     ["disabled", seed, "disabled `githits` entry"],
-    ["probe_failed", "[invalid", "Could not read the Codex CLI settings."],
+    ["probe_failed", "[invalid", "is not valid TOML"],
   ] as const) {
     it(`excludes ${status} tools even when guidance needs repair`, async () => {
       const f = fixture(["codex-cli"], { [path]: contents });
@@ -283,7 +283,7 @@ describe("disabled project setup", () => {
   it("separates a blocked project from an unsupported project tool", async () => {
     const f = fixture(["codex-cli", "claude-desktop"], { [path]: "[invalid" });
     const text = await f.run({ ...options, detectAgents: true });
-    expect(text).toMatch(/permissions,\s+syntax/);
+    expect(text.replace(/\s+/g, " ")).toContain("is not valid TOML");
     expect(text).toContain("unsupported project config");
     expect(text).not.toContain("No detected tools can be installed");
     expect(text).not.toContain("--install-agents");
@@ -510,7 +510,7 @@ describe("remote init profile", () => {
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
-    expect(output.replace(/\s+/g, " ")).toContain("Check permissions, syntax");
+    expect(output.replace(/\s+/g, " ")).toContain("is not valid JSON or JSONC");
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();

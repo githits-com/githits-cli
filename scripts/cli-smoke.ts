@@ -6401,6 +6401,27 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns filtered terminal missing filter echo",
   );
 
+  const pins = ["npm:form-data@4.0.6", "npm:form-data@4.0.7"];
+  const batchVulns = assertJsonOutput(
+    await runCli(["pkg", "vulns", ...pins, "--json"]),
+    "pkg vulns batch",
+  );
+  assertRecord(batchVulns, "vulnerability batch");
+  assert(
+    Array.isArray(batchVulns.results) &&
+      batchVulns.results.length === pins.length,
+    "missing batch results",
+  );
+  for (const [index, row] of batchVulns.results.entries()) {
+    assertRecord(row, "batch result");
+    assertRecord(row.assessment, "batch assessment");
+    assert(
+      row.target === pins[index] &&
+        typeof row.assessment.assessmentComplete === "boolean",
+      "missing ordered vulnerability assessment",
+    );
+  }
+
   const vulnsJson = assertJsonOutput(
     await runCli(["pkg", "vulns", "npm:express", "--json"]),
     "pkg vulns json",

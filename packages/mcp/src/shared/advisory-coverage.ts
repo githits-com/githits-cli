@@ -1,6 +1,8 @@
 import type { VulnerabilityCoverageGap } from "@githits/core-internal";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
+type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
+
 export const COMPACT_ADVISORY_ID_LIMIT = 3;
 export function formatAdvisoryIds(ids: readonly string[]): string {
   const list = ids
@@ -69,9 +71,9 @@ const COMPACT_GAP_WORDING = new Map<string, GapWording>([
 ]);
 
 export function formatCompactCoverageGaps(
-  gaps: readonly VulnerabilityCoverageGap[],
+  gaps: readonly GapGuidance[],
 ): string[] {
-  const byAdvisory = new Map<string, VulnerabilityCoverageGap[]>();
+  const byAdvisory = new Map<string, GapGuidance[]>();
   const reportWide = new Set<string>();
   let advisoryChecks = 0;
   for (const gap of gaps) {
@@ -109,7 +111,7 @@ export function formatCompactCoverageGaps(
   return lines.concat([...reportWide].sort());
 }
 
-function compactGapMessage(gap: VulnerabilityCoverageGap): string {
+function compactGapMessage(gap: GapGuidance): string {
   const { advisoryId, message } = gap;
   if (!advisoryId) return message;
   // Bundled Git checks share a reason code but carry the specific causes in prose.
@@ -138,7 +140,7 @@ function compactRetryTime(value: string): string | undefined {
   return new Date(retry).toISOString().slice(0, 16).replace("T", " ");
 }
 
-function formatGapGuidance(gaps: readonly VulnerabilityCoverageGap[]): string {
+function formatGapGuidance(gaps: readonly GapGuidance[]): string {
   const conditions = new Set<string>();
   const checks = new Set<string>();
   const steps = new Set<string>();

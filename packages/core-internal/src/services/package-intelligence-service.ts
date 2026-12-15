@@ -87,6 +87,12 @@ import {
   type VersionRefRecovery,
 } from "./version-ref-recovery.js";
 import {
+  VULNERABILITY_BATCH_LIMIT,
+  type VulnerabilityBatchItem,
+  type VulnerabilityBatchParams,
+  vulnerabilityBatchProjection,
+} from "./vulnerability-batch.js";
+import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   type VulnerabilityCoverageGap,
@@ -1171,6 +1177,11 @@ export interface PackageIntelligenceService {
     params: PackageSummaryBatchParams,
     options?: ServiceRequestOptions,
   ): Promise<PackageSummaryBatchItem[]>;
+  /** Optional for hosts built before exact-release batches. */
+  packageVulnerabilitiesBatch?(
+    params: VulnerabilityBatchParams,
+    options?: ServiceRequestOptions,
+  ): Promise<VulnerabilityBatchItem[]>;
   packageVulnerabilities(
     params: PackageVulnerabilitiesParams,
     options?: ServiceRequestOptions,
@@ -3529,7 +3540,7 @@ export class PackageIntelligenceServiceImpl
     params: PackageSummaryParams,
     options?: ServiceRequestOptions,
   ): Promise<PackageSummary> {
-    return this.requestPackageOverview(
+    return this.requestPackageQuery(
       "pkg-intel.summary.request",
       packageInfoOverviewQuery(
         params.version !== undefined,
@@ -3556,7 +3567,7 @@ export class PackageIntelligenceServiceImpl
       throw new PackageIntelligenceValidationError(
         `Package info batches accept 1 to ${PACKAGE_SUMMARY_MAX_TARGETS} targets.`,
       );
-    return this.requestPackageOverview(
+    return this.requestPackageQuery(
       "pkg-intel.summary-batch.request",
       packageInfoBatchQuery(params),
       {
@@ -3572,7 +3583,71 @@ export class PackageIntelligenceServiceImpl
     );
   }
 
-  private async requestPackageOverview<T>(
+  async packageVulnerabilitiesBatch(
+    params: VulnerabilityBatchParams,
+    options?: ServiceRequestOptions,
+  ): Promise<VulnerabilityBatchItem[]> {
+    const { targets } = params;
+    if (!targets.length || targets.length > VULNERABILITY_BATCH_LIMIT)
+      throw new PackageIntelligenceValidationError(
+        `Vulnerability batches accept 1 to ${VULNERABILITY_BATCH_LIMIT} targets.`,
+      );
+    const { query, assessment } = vulnerabilityBatchProjection(params);
+    const envelope = z.object({
+      data: z
+        .object({
+          packageVulnerabilitiesBatch: z
+            .array(z.object({ assessment: assessment.nullable() }))
+            .nullish(),
+        })
+        .nullish(),
+      errors: z.array(graphQLErrorSchema).optional(),
+    });
+    return this.requestPackageQuery(
+      "pkg-intel.vulnerabilities-batch.request",
+      query,
+      { targets },
+      options?.signal,
+      (body) => {
+        const parsed = envelope.safeParse(body);
+        if (!parsed.success) throw malformedPackageBatch();
+        const rows = parsed.data.data?.packageVulnerabilitiesBatch;
+        const errors = parsed.data.errors ?? [];
+        if (!rows && errors.length) throw this.createGraphQLError(errors);
+        if (!rows || rows.length !== targets.length)
+          throw malformedPackageBatch();
+        const failures = new Map<number, Error>();
+        for (const error of errors) {
+          const mapped = this.createGraphQLError([error]);
+          const [root, index, field] = error.path ?? [];
+          if (
+            isPackageAdmissionError(mapped) ||
+            !error.path ||
+            error.path.length <= 1
+          )
+            throw mapped;
+          if (
+            root !== "packageVulnerabilitiesBatch" ||
+            typeof index !== "number" ||
+            field !== "assessment" ||
+            error.path.length !== 3 ||
+            rows[index]?.assessment !== null ||
+            failures.has(index)
+          )
+            throw malformedPackageBatch();
+          failures.set(index, mapped);
+        }
+        return rows.map(({ assessment }, i) => {
+          if (assessment) return { assessment };
+          const error = failures.get(i);
+          if (!error) throw malformedPackageBatch();
+          return { error };
+        });
+      },
+    );
+  }
+
+  private async requestPackageQuery<T>(
     operation: string,
     query: string,
     variables: Record<string, unknown>,
@@ -3642,12 +3717,11 @@ export class PackageIntelligenceServiceImpl
     targets: readonly PackageSummaryTarget[],
   ): PackageSummaryBatchItem[] {
     const parsed = packageInfoBatchGraphQLResponseSchema.safeParse(body);
-    if (!parsed.success) throw malformedPackageOverviewBatch();
+    if (!parsed.success) throw malformedPackageBatch();
     const data = parsed.data.data?.packageInfoBatch;
     const errors = parsed.data.errors ?? [];
     if (!data && errors.length) throw this.createGraphQLError(errors);
-    if (!data || data.length !== targets.length)
-      throw malformedPackageOverviewBatch();
+    if (!data || data.length !== targets.length) throw malformedPackageBatch();
 
     const itemErrors = data.map(
       (): PackageIntelligenceGraphQLResponseError[] => [],
@@ -3670,17 +3744,17 @@ export class PackageIntelligenceServiceImpl
       for (const error of errors) {
         const mapped = this.createGraphQLError([error]);
         // Bad selectors are reported at the rejected position; admission is global.
-        if (isOverviewAdmissionError(mapped)) throw mapped;
+        if (isPackageAdmissionError(mapped)) throw mapped;
       }
       if (!item || errors.some(({ path }) => path?.length === 3)) {
         return {
           error: errors.length
             ? this.createGraphQLError(errors)
-            : malformedPackageOverviewBatch(),
+            : malformedPackageBatch(),
         };
       }
       const target = targets[index];
-      if (!target) throw malformedPackageOverviewBatch();
+      if (!target) throw malformedPackageBatch();
       const info = {
         ...item,
         package: { ...item.package, registry: target.registry },
@@ -3737,7 +3811,7 @@ export class PackageIntelligenceServiceImpl
       // Optional metadata must never mask an admission or client protocol error.
       const mapped = this.createGraphQLError([error]);
       if (
-        isOverviewAdmissionError(mapped) ||
+        isPackageAdmissionError(mapped) ||
         mapped instanceof PackageIntelligenceValidationError
       )
         throw mapped;
@@ -5588,7 +5662,7 @@ function isGraphQLRateLimit(
   return error.extensions?.code === "RATE_LIMITED";
 }
 
-function isOverviewAdmissionError(error: Error): boolean {
+function isPackageAdmissionError(error: Error): boolean {
   return (
     error instanceof AuthenticationError ||
     error instanceof PackageIntelligenceAccessError ||
@@ -5597,7 +5671,7 @@ function isOverviewAdmissionError(error: Error): boolean {
   );
 }
 
-function malformedPackageOverviewBatch(): MalformedPackageIntelligenceResponseError {
+function malformedPackageBatch(): MalformedPackageIntelligenceResponseError {
   return new MalformedPackageIntelligenceResponseError(
     "Malformed batch response from the package-intelligence service.",
   );

@@ -36,6 +36,12 @@ export * from "./services/runtime-diagnostics.js";
 export * from "./services/service-request-options.js";
 export * from "./services/token-provider.js";
 export * from "./services/version-ref-recovery.js";
+export {
+  VULNERABILITY_BATCH_LIMIT,
+  type VulnerabilityBatchAssessment,
+  type VulnerabilityBatchItem,
+  type VulnerabilityBatchParams,
+} from "./services/vulnerability-batch.js";
 export * from "./shared/fetch-timeout.js";
 export * from "./shared/http-error-detail.js";
 export * from "./shared/pkgseer-error-details.js";
