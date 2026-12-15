@@ -499,7 +499,7 @@ impl Environment {
             env_probe("GITHITS_AUTH_STORAGE")
         };
         let ssl_cert_dir = match env::var_os("SSL_CERT_DIR") {
-            Some(paths) if env::split_paths(&paths).all(|path| path.as_os_str().is_empty()) => {
+            Some(paths) if !crate::proxy::has_certificate_directory(&paths) => {
                 Probe::new("ignored", Some("env"))
             }
             value => Probe::presence(value.is_some()),

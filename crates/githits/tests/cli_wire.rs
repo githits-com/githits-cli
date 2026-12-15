@@ -36,6 +36,62 @@ fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_trusted_roots_explain_how_to_configure_tls() {
+    let home = tempfile::tempdir().unwrap();
+    for (args, file, dir) in [
+        (&["pkg", "info", "npm:express"][..], true, false),
+        (&["settings"][..], false, true),
+        (&["login", "--no-browser"][..], true, true),
+    ] {
+        for json in [false, true] {
+            if json && args[0] == "login" {
+                continue;
+            }
+            let output = Command::new(CLI)
+                .env_clear()
+                .env("HOME", home.path())
+                .env("npm_lifecycle_event", "npx")
+                .env("GITHITS_AUTH_STORAGE", "file")
+                .env("GITHITS_MCP_URL", "http://127.0.0.1:1")
+                .envs((args[0] != "login").then_some(("GITHITS_API_TOKEN", "synthetic-token")))
+                .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+                .env("GITHITS_ACCOUNTS_URL", "http://127.0.0.1:1")
+                .envs(file.then_some(("SSL_CERT_FILE", home.path().join("missing.pem"))))
+                .env(
+                    "SSL_CERT_DIR",
+                    if dir {
+                        home.path()
+                    } else {
+                        std::path::Path::new(":")
+                    },
+                )
+                .args(args)
+                .args(json.then_some("--json"))
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let mut message = String::from_utf8(output.stderr).unwrap();
+            if json {
+                let error: Value = serde_json::from_str(&message).unwrap();
+                assert_eq!(error["code"], "INVALID_ARGUMENT");
+                assert_eq!(error["retryable"], false);
+                message = error["error"].as_str().unwrap().to_owned();
+            } else if args[0] != "login" {
+                assert!(message.lines().all(|line| line.len() <= 80), "{message}");
+            }
+            let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(text.contains("no trusted certificates"), "{text}");
+            assert_eq!(text.contains("SSL_CERT_FILE"), file);
+            assert_eq!(text.contains("SSL_CERT_DIR"), dir);
+            assert!(text.contains("unset"));
+            assert!(!text.contains(home.path().to_str().unwrap()));
+            assert!(!text.contains("GITHITS_PUBLIC_API_URL"));
+        }
+    }
+}
+
 fn without_npm_update_check() -> Command {
     let mut command = Command::new(CLI);
     command.env("npm_lifecycle_event", "npx");

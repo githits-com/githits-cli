@@ -155,13 +155,19 @@ impl SettingsArgs {
             Err(error) => {
                 if self.json {
                     eprintln!("{}", error.json());
-                } else if !matches!(error.code, "UNKNOWN" | "INVALID_ARGUMENT") {
+                } else if error.code == "INVALID_ARGUMENT" {
+                    eprintln!(
+                        "{}",
+                        githits_tools::wrap_terminal_prose(
+                            &error.message,
+                            crate::terminal::stderr_width(80)
+                        )
+                    );
+                } else if error.code != "UNKNOWN" {
                     eprintln!(
                         "{}",
                         crate::error_text(&error, crate::terminal::stderr_width(80))
                     );
-                } else if error.code == "INVALID_ARGUMENT" {
-                    eprintln!("{error}\n");
                 } else {
                     eprintln!(
                         "{}\nRun 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues",
@@ -463,7 +469,7 @@ impl<'a> Accounts<'a> {
             .timeout(Duration::from_secs(120))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(|_| configuration(CONNECTION_ERROR))?;
+            .map_err(|error| crate::proxy::client_error(&error, CONNECTION_ERROR))?;
         Ok(Self {
             client,
             base,

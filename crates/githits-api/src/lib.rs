@@ -86,6 +86,8 @@ pub struct ClientAttribution<'a> {
 pub enum ApiError {
     #[error("Invalid public API configuration.")]
     InvalidConfiguration,
+    #[error("Could not configure the connection to the GitHits public API.")]
+    ClientBuild(#[source] reqwest::Error),
     #[error("No local GitHits authentication token found.")]
     MissingCredential,
     #[error("The supplied authentication credential is invalid.")]
@@ -289,7 +291,7 @@ impl ApiClient {
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)
             .build()
-            .map_err(|_| ApiError::InvalidConfiguration)?;
+            .map_err(ApiError::ClientBuild)?;
         Ok(Self {
             http,
             base_url,

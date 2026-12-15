@@ -296,6 +296,16 @@ fn local_settings_failures_keep_public_arguments_and_skip_network() {
         json_stderr(&bad_value),
         json!({"error":"Expected a UUID.","code":"INVALID_ARGUMENT","retryable":false})
     );
+    let reminder = command(home.path())
+        .args(["terms", "accept"])
+        .env("GITHITS_ACCOUNTS_URL", &base)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(reminder.stderr).unwrap();
+    assert!(
+        text.contains("githits settings terms accept --yes"),
+        "{text}"
+    );
     let needs_confirmation = command(home.path())
         .args(["terms", "accept", "--json"])
         .env("GITHITS_ACCOUNTS_URL", "http://remote.invalid")

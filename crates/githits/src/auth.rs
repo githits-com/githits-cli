@@ -242,7 +242,12 @@ impl Credential {
     ) -> Result<ApiClient, Failure> {
         let refresh_enabled = !self.is_environment_override();
         let Self { bearer, refresh } = self;
-        let configuration_error = |_| configuration("Invalid GITHITS_PUBLIC_API_URL.");
+        let configuration_error = |error: ApiError| match error {
+            ApiError::ClientBuild(ref source) => {
+                crate::proxy::client_error(source, &error.to_string())
+            }
+            _ => configuration("Invalid GITHITS_PUBLIC_API_URL."),
+        };
         let builder = crate::proxy::client_builder()?;
         if !refresh_enabled {
             return ApiClient::with_http_builder(

@@ -35,6 +35,46 @@ fn fallback() -> Option<Url> {
     }
 }
 
+/// Empty directory entries do not override automatic trust store discovery.
+pub(crate) fn has_certificate_directory(paths: &std::ffi::OsStr) -> bool {
+    std::env::split_paths(paths).any(|path| !path.as_os_str().is_empty())
+}
+
+pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
+    // The Linux platform verifier reports an empty trust store through
+    // rustls's General error. reqwest has no typed predicate for this cause.
+    if cfg!(target_os = "linux")
+        && std::error::Error::source(error).is_some_and(|cause| {
+            cause
+                .to_string()
+                .ends_with("No CA certificates were loaded from the system")
+        })
+    {
+        return configuration(
+            match (
+                std::env::var_os("SSL_CERT_FILE").is_some(),
+                std::env::var_os("SSL_CERT_DIR")
+                    .as_deref()
+                    .is_some_and(has_certificate_directory),
+            ) {
+                (false, false) => {
+                    "GitHits cannot make secure connections because this system has no trusted certificates. Install the ca-certificates package, or set SSL_CERT_FILE to a trusted PEM certificate bundle."
+                }
+                (true, false) => {
+                    "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
+                }
+                (false, true) => {
+                    "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
+                }
+                (true, true) => {
+                    "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
+                }
+            },
+        );
+    }
+    configuration(context)
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let builder = Client::builder().no_proxy();
     let (http, https) = scheme_proxies()?;
