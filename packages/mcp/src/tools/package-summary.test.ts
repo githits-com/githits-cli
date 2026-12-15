@@ -30,6 +30,9 @@ describe("createPackageSummaryTool — metadata", () => {
     expect(tool.schema.verbose?.description).toContain(
       "published-version count",
     );
+    expect(tool.schema.verbose?.description).toContain(
+      "May request missing NuGet originals",
+    );
     expect(tool.schema.format?.description).toContain("downloads.refreshedAt");
     expect(tool.schema.format?.description).toContain("advisoryHistory");
     expect(tool.description).toContain(
@@ -110,13 +113,21 @@ describe("createPackageSummaryTool — happy path", () => {
     await tool.handler({ target: "npm:express", verbose: true }, {});
     await tool.handler({ target: "npm:express", format: "json" }, {});
 
-    const calls = packageSummary.mock.calls as unknown as Array<
-      [{ includeVerboseFields: boolean }]
-    >;
-    expect(calls.map(([params]) => params.includeVerboseFields)).toEqual([
-      true,
-      true,
-    ]);
+    await tool.handler(
+      { target: "npm:express", format: "json", verbose: true },
+      {},
+    );
+    const detailed = {
+      registry: "NPM",
+      packageName: "express",
+      includeVerboseFields: true,
+    };
+    expect(packageSummary).toHaveBeenNthCalledWith(1, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(2, {
+      ...detailed,
+      compactJson: true,
+    });
+    expect(packageSummary).toHaveBeenNthCalledWith(3, detailed);
   });
 
   it("returns compact text in content[0].text by default", async () => {

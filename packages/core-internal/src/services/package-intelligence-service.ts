@@ -201,8 +201,9 @@ export interface PackageIdentity {
   registryRepositoryError?: PackageSummaryMetadataError;
 }
 
-/** Provenance for the license displayed with the selected release. */
-export interface PackageOverviewLicenseInfo {
+/** Evidence belongs to the selected release. A null expression is an explicit non-conclusion. */
+export interface PackageOverviewLicenseInfo
+  extends z.infer<typeof licenseEvidenceSchema> {
   displayValue?: string;
   releaseValue?: string;
   kind?: string;
@@ -1427,6 +1428,96 @@ const registryRepositorySchema = z.object({
   url: z.string(),
 });
 
+const licenseEvidenceSchema = z
+  .object({
+    identifiedExpression: z.string().nullable(),
+    limitations: z.array(
+      z.object({ code: z.string(), source: z.string(), message: z.string() }),
+    ),
+    publisherEvidence: z.object({
+      observations: z.array(
+        z.object({
+          observation: z.object({
+            scope: z.string(),
+            field: z.string(),
+            statements: z.array(z.string()),
+          }),
+        }),
+      ),
+    }),
+    repositoryInspectionAttempt: z
+      .object({
+        state: z.string(),
+        cause: z.array(z.string()),
+      })
+      .nullable(),
+    repositoryEvidence: z
+      .object({
+        repositoryUrl: z.string(),
+        commitSha: z.string(),
+        status: z.string(),
+        files: z.array(
+          z.object({
+            readTarget: z.object({
+              target: z.string(),
+              path: z.string().nullable(),
+            }),
+          }),
+        ),
+      })
+      .nullable(),
+    publishedArtifacts: z.array(
+      z.object({
+        archiveUrl: z.string(),
+        files: z.array(
+          z.object({
+            originalAvailable: z.boolean(),
+            retrieval: z.object({
+              registry: z.string(),
+              name: z.string(),
+              version: z.string(),
+              path: z.string().nullable(),
+              archiveSha256: z.string(),
+              readerRevision: z.number(),
+            }),
+          }),
+        ),
+      }),
+    ),
+  })
+  .partial();
+
+// Selecting publishedArtifacts explicitly admits missing NuGet originals.
+// Only an explicit verbose request opts in, including for injected single-target clients.
+function licenseEvidenceFields(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): string {
+  if (params.includeVerboseFields === false) return "";
+  const originals = params.includeVerboseFields === true && !params.compactJson;
+  return `
+    identifiedExpression
+    limitations { code source message }
+    publisherEvidence { observations { observation { scope field statements } } }
+    repositoryInspectionAttempt { state cause }
+    repositoryEvidence {
+      repositoryUrl commitSha status
+      files { readTarget { target path } }
+    }
+    ${
+      originals
+        ? `
+    publishedArtifacts {
+      archiveUrl
+      files {
+        originalAvailable
+        retrieval { registry name version path archiveSha256 readerRevision }
+      }
+    }`
+        : ""
+    }
+  `;
+}
+
 const packageInfoOverviewSchema = z.object({
   package: packageInfoIdentitySchema,
   advisoryHistory: z
@@ -1446,8 +1537,8 @@ const packageInfoOverviewSchema = z.object({
       .nullable()
       .optional(),
     recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
-    licenseInfo: z
-      .object({
+    licenseInfo: licenseEvidenceSchema
+      .extend({
         displayValue: z.string().nullable().optional(),
         releaseValue: z.string().nullable().optional(),
         kind: z.string().optional(),
@@ -1483,11 +1574,9 @@ function overviewCorpusFields(
     : CORPUS_FIELDS;
 }
 
-function packageInfoOverviewQuery(
-  explicitSelection: boolean,
-  corpusFields: string,
-  fullSupport: boolean,
-): string {
+function packageInfoOverviewQuery(params: PackageSummaryParams): string {
+  const explicitSelection = params.version !== undefined;
+  const fullSupport = params.includeVerboseFields !== false;
   return `
 query PackageInfoOverview(
   $registry: Registry!
@@ -1527,6 +1616,7 @@ query PackageInfoOverview(
         kind @include(if: $includeVerboseFields)
         scope @include(if: $includeVerboseFields)
         status @include(if: $includeVerboseFields)
+        ${licenseEvidenceFields(params)}
       }
       lifecycle {
         ${supportSelection(fullSupport)}
@@ -1545,7 +1635,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1620,6 +1710,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           kind @include(if: $includeVerboseFields)
           scope @include(if: $includeVerboseFields)
           status @include(if: $includeVerboseFields)
+          ${licenseEvidenceFields(params)}
         }
         lifecycle {
           ${supportSelection(params.includeVerboseFields !== false)}
@@ -3568,11 +3659,7 @@ export class PackageIntelligenceServiceImpl
   ): Promise<PackageSummary> {
     return this.requestPackageQuery(
       "pkg-intel.summary.request",
-      packageInfoOverviewQuery(
-        params.version !== undefined,
-        overviewCorpusFields(params),
-        params.includeVerboseFields !== false,
-      ),
+      packageInfoOverviewQuery(params),
       {
         registry: params.registry,
         name: params.packageName,
@@ -3895,11 +3982,10 @@ export class PackageIntelligenceServiceImpl
         license: license?.displayValue ?? undefined,
         licenseInfo: license
           ? {
+              ...license,
               displayValue: license.displayValue ?? undefined,
               releaseValue: license.releaseValue ?? undefined,
-              kind: license.kind,
               scope: license.scope ?? undefined,
-              status: license.status,
             }
           : undefined,
         registryLatestDifference:

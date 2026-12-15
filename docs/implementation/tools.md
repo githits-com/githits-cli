@@ -464,6 +464,21 @@ repository. Unpinned JSON `license` carries the display label. Pinned JSON
 object preserves display, attribution and release applicability, including
 publisher, repository and provider evidence classes.
 
+For CLI `pkg info` and MCP `pkg_info`, JSON and verbose text distinguish
+`licenseInfo.identifiedExpression` from display labels. A null expression leaves
+the release unresolved. Inspect `limitations`, scoped publisher statements
+(including license URLs), recorded checkout attempts and repository files'
+commit-pinned `readTarget` values. A publisher link can be mutable or unread.
+A repository no-match does not override an identified publisher expression.
+
+Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
+This can request missing NuGet originals for every applicable target, even
+with a known license. Use verbose JSON for the archive URL, original availability
+and exact `files[].retrieval` coordinates including the raw member path, archive
+SHA-256 and reader revision. Neither query selects license file bodies.
+The shared selection must fit one 30-target operation. Verify changes with the
+maximum mixed batch in the CLI smoke suite.
+
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed
 native and retained repository findings. The backend decides package

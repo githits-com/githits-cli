@@ -13,7 +13,9 @@
  *   reasons retain their array, including an empty array. Agent
  *   callers receive present data only, not a skeleton. Publisher/source details
  *   expand only when verbose output is explicitly requested. Failure facts retain
- *   an explicit null gitRef when source selection has not completed.
+ *   an explicit null gitRef when source selection has not completed. License
+ *   evidence preserves null identifiedExpression for an unresolved release
+ *   and nullable checkout evidence when no record exists.
  * - **Stable.** Two identical queries produce byte-identical output
  *   (no clock-dependent fields, no iteration-order tricks), so the
  *   parity test can deep-equal across surfaces.
@@ -48,8 +50,13 @@ import {
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import { SUPPORTED_VULN_REGISTRY_ARGS } from "./pkgseer-capabilities.js";
+import { renderReadTarget } from "./read-target-text.js";
 import { shellQuoteExact } from "./shell-quote.js";
-import { sanitizeTerminalText, wrapText } from "./terminal-text.js";
+import {
+  sanitizeTerminalText,
+  wrapTerminalProse,
+  wrapText,
+} from "./terminal-text.js";
 
 export type {
   LeanLifecycleFinding,
@@ -557,6 +564,10 @@ export function formatPackageSummaryTerminal(
     );
   }
 
+  if (options.verbose && lean.licenseInfo?.identifiedExpression !== undefined)
+    sections.push(
+      formatLicenseEvidence(lean.licenseInfo, width, options.surface ?? "cli"),
+    );
   if (options.verbose) {
     const verbose = buildVerboseSections(lean, useColors);
     if (verbose.length > 0) sections.push(verbose);
@@ -871,6 +882,60 @@ function formatVulnerabilityStatus(
         : `Native history: ${history.total} known ${noun} across all versions`,
     );
   } else lines.push("Native history: unavailable");
+  return lines.join("\n");
+}
+
+/** Keep publisher statements, archive members and checkout diagnostics independent. */
+function formatLicenseEvidence(
+  info: NonNullable<LeanPackageSummary["licenseInfo"]>,
+  width: number,
+  surface: "cli" | "mcp",
+): string {
+  const lines = ["License evidence"];
+  const add = (value: string): void => {
+    lines.push(
+      ...wrapTerminalProse(`  ${sanitizeTerminalText(value)}`, width, "    "),
+    );
+  };
+  add(`Identified expression: ${info.identifiedExpression ?? "unresolved"}`);
+  if (info.kind)
+    add(
+      `Source: ${[info.kind, info.scope, info.status].filter(Boolean).join(" / ")}`,
+    );
+  for (const { observation } of info.publisherEvidence?.observations ?? []) {
+    for (const value of observation.statements)
+      add(`Publisher ${observation.field} (${observation.scope}): ${value}`);
+  }
+  for (const archive of info.publishedArtifacts ?? []) {
+    add(`Published archive: ${archive.archiveUrl}`);
+    for (const { retrieval, originalAvailable } of archive.files) {
+      add(
+        `Member: ${retrieval.path ?? "path unavailable"} (original ${originalAvailable ? "available" : "unavailable"})`,
+      );
+      add(
+        `Archive SHA-256: ${retrieval.archiveSha256} (reader revision ${retrieval.readerRevision})`,
+      );
+    }
+  }
+  const repo = info.repositoryEvidence;
+  if (repo) {
+    add(
+      `Repository (${repo.status}): ${repo.repositoryUrl} at ${repo.commitSha}`,
+    );
+    for (const {
+      readTarget: { target, path },
+    } of repo.files) {
+      if (path !== null)
+        lines.push(
+          `  ${sanitizeTerminalText(renderReadTarget({ target, path }, surface))}`,
+        );
+    }
+  }
+  const attempt = info.repositoryInspectionAttempt;
+  if (attempt)
+    add(`Recorded checkout: ${[attempt.state, ...attempt.cause].join(" / ")}`);
+  for (const limit of info.limitations ?? [])
+    add(`${limit.source}: ${limit.message}`);
   return lines.join("\n");
 }
 

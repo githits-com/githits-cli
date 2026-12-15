@@ -51,7 +51,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Full publisher explanations and source evidence in text or JSON. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
+      "Full publisher explanations and source evidence in text or JSON. Includes license evidence and archive retrieval pointers. May request missing NuGet originals. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
     ),
   format: z
     .enum(["text", "json"])

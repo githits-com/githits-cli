@@ -6079,6 +6079,15 @@ async function assertPkgInfoCli(
       Array.isArray(batch.results) && batch.results.length === 30,
       "expected all 30 package positions",
     );
+    for (const result of batch.results) {
+      const license = result.info?.licenseInfo;
+      assert(
+        license &&
+          "identifiedExpression" in license &&
+          Array.isArray(license.publishedArtifacts),
+        "verbose pkg info must retain license conclusions and archive metadata",
+      );
+    }
   }
   const pkgInfoText = assertTerminalOutput(
     await runCli(["pkg", "info", "npm:express"]),
@@ -6117,6 +6126,14 @@ async function assertPkgInfoCli(
     "npm:express",
     "pkg info json",
   );
+  if (!publicApi) {
+    assertRecord(pkgInfoJson.licenseInfo, "pkg info license evidence");
+    assert(
+      "identifiedExpression" in pkgInfoJson.licenseInfo &&
+        !("publishedArtifacts" in pkgInfoJson.licenseInfo),
+      "pkg info JSON must show the conclusion without requesting originals",
+    );
+  }
   let rustVersion: string | undefined;
   for (const target of ["crates:serde", "cargo:serde"]) {
     const context = `pkg info ${target}`;
