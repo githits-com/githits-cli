@@ -1067,7 +1067,11 @@ out of the transport-neutral tool library.
        `ServiceUrlConfigError` and `AuthConfigError`). Audit their
        producers for safe messages and actionable fixes. Never pass on
        raw exceptions, setting values or server responses. Use the same
-       report path as an invalid token override. Preserve ordinary
+       report path as an invalid token override. Replace settings advice
+       to repeat setup. Say to fix the setting, then check sign-in with
+       `npx -y githits@latest auth status` on its own indented line.
+       Include a next step even if the native connection or directory
+       diagnostic cannot identify a specific setting. Preserve ordinary
        unknown failures, keychain timeout, missing and unsaved sessions.
      - Keep validation lazy. Only check the namespace and applicable
        local settings before refresh. No network checks for empty
@@ -1077,6 +1081,17 @@ out of the transport-neutral tool library.
        request behavior but propagate configuration failures for saved
        sign-in status even then, as native already does. Preserve
        concurrent replacement sessions. No extra reads or retries.
+       An invalid MCP URL usually selects an empty namespace. Even
+       then, validate on the first network operation, never to decide
+       whether to suggest login.
+     - In TypeScript preserve service configuration errors through the
+       expired-session refresh used by `auth status`. Otherwise it
+       suggests forced login on a bad proxy where native identifies
+       the setting. Keep ordinary offline failures unchanged. Check
+       interactive setup, which also uses this policy and already
+       propagates configuration errors. Reject a user name or password
+       at MCP discovery before Fetch turns it into a generic network
+       error. Match native recovery without echoing the URL.
      - Verify with isolated file stores, stub agents and synthetic
        sessions. Compare invalid environment, storage, settings, proxy
        and MCP URL in text and JSON, including expired and proactive
@@ -1084,7 +1099,7 @@ out of the transport-neutral tool library.
        Pin native Linux trust-store recovery where supported. Assume
        only typed configuration failures have a safe diagnostic.
        Exercise generic failure, no-refresh and override controls.
-       Render for audit, update the setup contract and add a CLI patch
+       Render both commands for audit, update the setup contract and add a CLI patch
        fragment. No browser, real credentials or live services.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
