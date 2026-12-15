@@ -168,7 +168,7 @@ impl Target {
     }
 }
 
-pub(crate) fn parse_registry(prefix: &str) -> Result<&'static str, ToolError> {
+pub fn parse_registry(prefix: &str) -> Result<&'static str, ToolError> {
     let prefix = prefix.trim().to_ascii_lowercase();
     if prefix == "cargo" {
         return Ok("crates");

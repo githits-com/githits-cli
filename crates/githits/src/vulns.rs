@@ -1,0 +1,340 @@
+//! CLI-only advisory admission, paging and error routing.
+mod report;
+mod text;
+
+use crate::{AutoLogin, Environment, Failure, client};
+use githits_tools::{ApiClient, ApiError, advisory::*};
+use serde_json::{Value, json};
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+#[derive(clap::Args)]
+#[command(
+    override_usage = "githits vulns [OPTIONS] <ids...>",
+    after_help = "Reads all available package pages. Input order and duplicates are preserved.
+Partial results retain earlier evidence and exit nonzero. Coverage records
+what was checked. Source fixes are unverified and ranges and fixes are
+independent lists. To assess an installed version, use
+  githits pkg vulns <registry>:<name>@<version>
+
+Examples:
+  githits vulns CVE-2026-26996 GHSA-3ppc-4f35-3m26
+  githits vulns CVE-2026-26996 --verbose --json
+
+Compact reports show up to ten spans. Verbose JSON uses zero-based
+advisoryAffectedIndexes into advisory.originalAffected for shared evidence."
+)]
+pub(crate) struct Args {
+    /// Case-sensitive advisory IDs or recorded aliases.
+    #[arg(required = true)]
+    ids: Vec<String>,
+    /// Include full source text, credits, vectors, dates, references and original affected entries.
+    #[arg(short, long)]
+    verbose: bool,
+    /// Emit ordered package evidence, coverage and recovery actions as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+impl Args {
+    pub(crate) async fn run(self, login: Option<AutoLogin>) -> ExitCode {
+        let requests: Vec<_> = self.ids.iter().map(|id| AdvisoryRequest::new(id)).collect();
+        let mut results = Vec::new();
+        let mut api = None;
+        let mut stopped: Option<Value> = None;
+        if requests.iter().any(Result::is_ok) {
+            if let Err(failure) = crate::attribution::validate_session_override() {
+                api = Some(Err(failure));
+            } else {
+                let credential = match login {
+                    Some(login) => match login.run().await {
+                        Ok(c) => c,
+                        Err(exit) => return exit,
+                    },
+                    None => None,
+                };
+                api = Some(
+                    async {
+                        let environment = Environment::from_env()?;
+                        let credential = match credential {
+                            Some(c) => c,
+                            None => environment.credential().await?,
+                        };
+                        client(environment, credential)
+                    }
+                    .await,
+                );
+            }
+        }
+        for (input, request) in self.ids.iter().zip(requests) {
+            let lookup = match (request, &stopped) {
+                (Err(error), _) => Lookup::failed(transport(error)),
+                (Ok(_), Some(error)) => Lookup::failed(error.clone()),
+                (Ok(mut request), None) => {
+                    match api.as_ref().expect("valid ID prepared a client") {
+                        Err(failure) => Lookup::failed(failure_detail(failure.clone())),
+                        Ok(api) => {
+                            request.detailed = self.verbose;
+                            lookup(api, request).await
+                        }
+                    }
+                }
+            };
+            if let Some(first) = lookup.diagnostics.first()
+                && stopped.is_none()
+                && matches!(
+                    first["code"].as_str(),
+                    Some(
+                        "AUTH_REQUIRED"
+                            | "FORBIDDEN"
+                            | "TERMS_ACCEPTANCE_REQUIRED"
+                            | "ACCESS_DENIED"
+                            | "UPDATE_REQUIRED"
+                    )
+                )
+            {
+                let mut skipped = first.clone();
+                skipped["notAttempted"] = json!(true);
+                stopped = Some(skipped);
+            }
+            results.push(report::project(input, lookup, self.verbose));
+        }
+        let failed = results.iter().any(|r| r["status"] != "success");
+        let output = if self.json {
+            format!("{}\n", json!({"results":results}))
+        } else {
+            text::render(&results, self.verbose, crate::terminal::stdout_width(80))
+        };
+        if io::stdout().lock().write_all(output.as_bytes()).is_err() || failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+#[derive(Default)]
+struct Lookup {
+    source: Option<SourceAdvisory>,
+    projects: Vec<ProjectRecord>,
+    packages: Option<Connection>,
+    diagnostics: Vec<Value>,
+}
+impl Lookup {
+    fn failed(error: Value) -> Self {
+        Self {
+            diagnostics: vec![error],
+            ..Self::default()
+        }
+    }
+    fn append(&mut self, diagnostics: Vec<Diagnostic>, offset: usize) {
+        for d in diagnostics {
+            let mut item = diagnostic(&d.code, &d.message, d.retryable);
+            item["section"] = json!(match d.section.as_str() {
+                "advisory" => "ADVISORY",
+                "affected_packages" => "AFFECTED_PACKAGES",
+                "github_project" => "GITHUB_PROJECT",
+                other => other,
+            });
+            if let Some(index) = d
+                .path
+                .as_deref()
+                .and_then(|path| path.strip_prefix("/affected_packages/entries/"))
+                .and_then(|tail| tail.split('/').next()?.parse::<usize>().ok())
+                .and_then(|n| n.checked_add(offset))
+            {
+                item["packageIndex"] = json!(index);
+            }
+            candidates(&mut item, d.candidate_ids, d.candidate_ids_truncated);
+            if !self.diagnostics.contains(&item) {
+                self.diagnostics.push(item);
+            }
+        }
+    }
+
+    fn fail(&mut self, err: AdvisoryError) {
+        let primary = match err {
+            AdvisoryError::Transport(error) => transport(error),
+            AdvisoryError::Problem(problem) => {
+                let p = problem.common;
+                let offset = self.packages.as_ref().map_or(0, |p| p.entries.len());
+                if self.packages.is_none() {
+                    self.packages = problem.affected_packages;
+                }
+                self.append(problem.diagnostics, offset);
+                let mut item = match p.status {
+                    401 => transport(ApiError::Unauthenticated),
+                    403 if p.code == "TERMS_ACCEPTANCE_REQUIRED" => {
+                        transport(ApiError::TermsAcceptanceRequired(Box::new(p)))
+                    }
+                    403 => transport(ApiError::Forbidden),
+                    _ => {
+                        let mut item = diagnostic(
+                            &p.code,
+                            &p.detail,
+                            p.retryable.unwrap_or(p.status >= 500 || p.status == 429),
+                        );
+                        if let Some(wait) = p.retry_after_seconds {
+                            item["retryAfterSeconds"] = json!(wait);
+                        }
+                        item
+                    }
+                };
+                candidates(
+                    &mut item,
+                    problem.candidate_ids,
+                    problem.candidate_ids_truncated,
+                );
+                if let Some(index) = self
+                    .diagnostics
+                    .iter()
+                    .position(|v| v["code"] == item["code"])
+                {
+                    item = self.diagnostics.remove(index);
+                }
+                item
+            }
+        };
+        self.diagnostics.insert(0, primary);
+    }
+}
+
+async fn lookup(api: &ApiClient, request: AdvisoryRequest<'_>) -> Lookup {
+    let id = request.id();
+    let mut result = Lookup::default();
+    let report = match api.advisory(request).await {
+        Ok(report) => report,
+        Err(err) => {
+            result.fail(err);
+            return result;
+        }
+    };
+    result.source = report.advisory;
+    result.projects = report.github_project_records.unwrap_or_default();
+    result.packages = report.affected_packages;
+    result.append(report.diagnostics, 0);
+    while let Some(connection) = result
+        .packages
+        .as_ref()
+        .filter(|c| c.page_info.has_next_page)
+    {
+        let Some(cursor) = connection
+            .page_info
+            .end_cursor
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        else {
+            result.diagnostics.insert(
+                0,
+                diagnostic(
+                    "UPSTREAM_ERROR",
+                    "Package continuation has no cursor.",
+                    false,
+                ),
+            );
+            return result;
+        };
+        let mut next = AdvisoryRequest::new(id).expect("validated advisory ID");
+        next.after = Some(cursor);
+        let mut page = match api.advisory(next).await {
+            Ok(page) => page,
+            Err(err) => {
+                result.fail(err);
+                return result;
+            }
+        };
+        let offset = connection.entries.len();
+        let Some(packages) = page.affected_packages else {
+            let before = result.diagnostics.len();
+            result.append(page.diagnostics, offset);
+            let failure = if before == result.diagnostics.len() {
+                diagnostic(
+                    "INCOMPLETE_PACKAGES",
+                    "Package continuation failed; earlier evidence is retained.",
+                    false,
+                )
+            } else {
+                let i = result.diagnostics[before..]
+                    .iter()
+                    .position(|d| d["section"] == "AFFECTED_PACKAGES")
+                    .unwrap_or(0);
+                result.diagnostics.remove(before + i)
+            };
+            result.diagnostics.insert(0, failure);
+            return result;
+        };
+        page.diagnostics.retain(|d| d.path.is_some());
+        result.append(page.diagnostics, offset);
+        let connection = result.packages.as_mut().unwrap();
+        connection.entries.extend(packages.entries);
+        connection.page_info = packages.page_info;
+    }
+    if let Some(i) = result
+        .diagnostics
+        .iter()
+        .position(|d| d["code"] != "NOT_FOUND")
+    {
+        result.diagnostics[..=i].rotate_right(1);
+    }
+    result
+}
+
+fn diagnostic(code: &str, message: &str, retryable: bool) -> Value {
+    json!({"code":code,"message":message,"retryable":retryable})
+}
+fn candidates(item: &mut Value, ids: Option<Vec<String>>, truncated: Option<bool>) {
+    if let Some(ids) = ids {
+        item["candidateIds"] = json!(ids);
+    }
+    if truncated == Some(true) {
+        item["candidateIdsTruncated"] = json!(true);
+    }
+}
+fn transport(error: ApiError) -> Value {
+    match error {
+        ApiError::InvalidRequest {
+            detail: Some(reason),
+            ..
+        } => diagnostic("VALIDATION_ERROR", &reason, false),
+        ApiError::Forbidden => diagnostic("FORBIDDEN", "Access denied.", false),
+        ApiError::Network | ApiError::Connect => {
+            diagnostic("NETWORK", "Could not reach the advisory service.", true)
+        }
+        ApiError::Timeout => diagnostic("TIMEOUT", "Advisory request timed out.", true),
+        ApiError::MalformedResponse => diagnostic(
+            "UPSTREAM_ERROR",
+            "Malformed advisory lookup response.",
+            false,
+        ),
+        other => failure_detail(Failure::from_batch_api(other)),
+    }
+}
+fn failure_detail(mut failure: Failure) -> Value {
+    crate::auth::add_terms_action(&mut failure);
+    let mut item = diagnostic(failure.code, &failure.message, failure.retryable);
+    if let Some(details) = &failure.details {
+        for key in ["action", "hint", "retryAfterSeconds"] {
+            if let Some(value) = details.get(key) {
+                item[key] = value.clone();
+            }
+        }
+    }
+    if failure.code == "AUTH_REQUIRED" && item.get("action").is_none() {
+        item["action"] = json!("githits login");
+        if failure
+            .details
+            .as_ref()
+            .is_some_and(|d| d["authSource"] == "server")
+        {
+            item["message"] = json!(format!(
+                "{} Re-authenticate with `githits login` or update GITHITS_API_TOKEN if set. If this persists, contact support@githits.com.",
+                failure.message
+            ));
+        } else if failure.message == "No local GitHits authentication token found." {
+            item["message"] = json!(
+                "No local GitHits authentication token found. Run `githits login` to authenticate or set GITHITS_API_TOKEN."
+            );
+        }
+    }
+    item
+}

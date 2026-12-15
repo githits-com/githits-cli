@@ -17,6 +17,7 @@ hex = "0.4"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["client-proxy", "tokio"] }
+icu_collator = "2.2"
 icu_datetime = "2.4"
 icu_locale = "2.4"
 indexmap = { version = "2", features = ["serde"] }
@@ -38,6 +39,7 @@ time = { workspace = true, features = ["formatting", "macros"] }
 tokio = { workspace = true, features = ["net", "process", "signal", "sync", "time"] }
 toml = "1"
 toml_parser = "1.1.7"
+unicode-width = "0.2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]

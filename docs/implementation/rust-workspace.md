@@ -477,7 +477,8 @@ comes from session status.
 
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `pkg deps` for a release's
-dependency inventory, `pkg vulns` for direct and bundled advisory evidence,
+dependency inventory, [`vulns`](advisory-lookup.md#native-command) for advisory IDs,
+`pkg vulns` for direct and bundled advisory evidence,
 `pkg changelog` for release history and publisher notes, `grep` for mixed-source
 matching, `list` for inventory, `read` to follow an indexed file or page locator,
 and `search` to discover code, symbols, and documentation across repeated

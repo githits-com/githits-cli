@@ -1,8 +1,8 @@
 pub(crate) mod source;
 mod text;
 
-pub use text::{TextOptions, format_text, wrap_terminal_prose};
-pub(crate) use text::{compact_number, sanitize, wrap, wrap_words};
+pub use text::{TextOptions, format_text, sanitize, wrap_terminal_prose};
+pub(crate) use text::{compact_number, wrap, wrap_words};
 
 use crate::{Format, PackageResult, ToolError};
 use githits_api::{Changelog, LifecycleFinding, LifecycleWarning, Url};

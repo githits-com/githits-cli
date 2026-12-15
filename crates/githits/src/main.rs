@@ -24,6 +24,7 @@ mod terminal;
 mod update_check;
 mod upgrade_review;
 mod vulnerabilities;
+mod vulns;
 
 use auth::{AutoLogin, Credential, Environment};
 use clap::error::ErrorKind;
@@ -76,6 +77,8 @@ storage and older local files. Tokens already issued stay valid until they expir
     List(Box<list::ListArgs>),
     /// Read an indexed file, code symbol, or docs section.
     Read(Box<read::ReadArgs>),
+    /// Look up CVE/OSV IDs and their known affected packages.
+    Vulns(vulns::Args),
     Resolve(resolve::ResolveArgs),
     Research(research::ResearchArgs),
     /// Explore code, documentation and symbols across known public targets.
@@ -167,6 +170,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Grep(args) => args.run(auto_login).await,
         Command::List(args) => args.run(auto_login).await,
         Command::Read(args) => args.run(auto_login).await,
+        Command::Vulns(args) => args.run(auto_login).await,
         Command::Resolve(args) => args.run(auto_login).await,
         Command::Research(args) => args.run(auto_login).await,
         Command::Search(args) => args.run(auto_login).await,
@@ -304,7 +308,7 @@ fn auto_login_continuation(path: &[&str]) -> Option<&'static str> {
         ["list"] => "Authentication complete. Listing target inventory...",
         ["resolve"] => "Authentication complete. Resolving target...",
         ["research"] => "Authentication complete. Running research...",
-        ["grep" | "read" | "search" | "search-status"]
+        ["grep" | "read" | "search" | "search-status" | "vulns"]
         | ["code", "diff"]
         | [
             "pkg",

@@ -1,0 +1,108 @@
+{
+  "requested_id": "CVE-valid",
+  "advisory": {
+    "osv_id": "GHSA-aaaa-bbbb-cccc",
+    "aliases": ["CVE-valid"],
+    "summary": "Résumé for library with a very long title and a quoted Unicode word",
+    "source_url": "https://example.test/record",
+    "details": "line 1\r\n\r\n\tline 2\u001b[31m",
+    "modified_at": "2026-01-01",
+    "published_at": null,
+    "withdrawn_at": null,
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AB",
+        "source": null
+      }
+    ],
+    "references": [
+      {
+        "type": "WEB",
+        "url": ""
+      }
+    ],
+    "affected": [
+      {
+        "package": null,
+        "severity": [],
+        "versions": ["v10", "v2"],
+        "ranges": [
+          {
+            "type": "GIT",
+            "repo": "https://example.test/repo",
+            "events": [
+              {
+                "introduced": "start",
+                "fixed": null,
+                "last_affected": null,
+                "limit": null
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "content_safety": {
+      "filtered": false,
+      "modifications": []
+    },
+    "source_metadata": {
+      "schema_version": "1.7.0",
+      "upstream_ids": ["OSV-other"],
+      "related_ids": ["OSV-related"],
+      "credits": [
+        {
+          "name": "Contributor",
+          "type": null,
+          "contact": ["https://example.test/contact"]
+        }
+      ]
+    }
+  },
+  "affected_packages": {
+    "entries": [
+      {
+        "package": {
+          "name": "lib",
+          "registry": "npm",
+          "ecosystem": "npm"
+        },
+        "source_evidence": null,
+        "advisories": [
+          {
+            "osv_id": "OSV-local",
+            "summary": "Local evidence",
+            "registry": "npm",
+            "package_name": "lib",
+            "source_url": "https://example.test/local",
+            "severity_score": 7.5,
+            "severity_type": "CVSS_V3",
+            "published_at": null,
+            "modified_at": null,
+            "withdrawn_at": null,
+            "aliases": ["GHSA-aaaa-bbbb-cccc"],
+            "is_malicious": true,
+            "content_safety": {
+              "filtered": false,
+              "modifications": []
+            },
+            "affected_version_ranges": [">=1.0.0 <2.0.0", "10.0.0"],
+            "fixed_in_versions": ["10.2.0", "2.1.0"],
+            "affected_version_display": null
+          }
+        ]
+      }
+    ],
+    "page_info": {
+      "total_count": 1,
+      "has_next_page": false,
+      "end_cursor": null
+    },
+    "coverage": {
+      "source_status": "available",
+      "imported_status": "available"
+    }
+  },
+  "diagnostics": []
+}

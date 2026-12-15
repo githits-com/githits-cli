@@ -5335,3 +5335,217 @@ mod vulnerability_batch {
         }
     }
 }
+#[test]
+fn advisory_input_order_and_session_validation_precede_credentials() {
+    let output = without_npm_update_check()
+        .env("GITHITS_SESSION_ID", "invalid session")
+        .args(["vulns", "CVE-example", "bad id", "CVE-example", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let results = response["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0], results[2]);
+    assert_eq!(results[0]["diagnostics"][0]["code"], "INVALID_ARGUMENT");
+    assert_eq!(results[1]["diagnostics"][0]["code"], "VALIDATION_ERROR");
+}
+
+#[test]
+fn advisory_project_only_result_preserves_the_original_and_stops_on_denial() {
+    let (api, server) = api_fixture_server(
+        "200 OK",
+        r#"{"requested_id":"GHSA-one","advisory":null,"affected_packages":null,
+      "github_project_records":[{"osv_id":"GHSA-one","source_url":"https://example.test/one","summary":"Summary","withdrawn_at":null,
+       "affected":[{"package":{"ecosystem":"npm","name":"lib"},"vulnerable_version_range":"<2","patched_versions":""}]}],
+      "diagnostics":[{"code":"NOT_FOUND","message":"Missing","section":"advisory","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}"#,
+    );
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", api)
+        .args(["vulns", "GHSA-one", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let report = &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+    assert_eq!(report["status"], "partial");
+    assert_eq!(
+        report["githubProjectRecords"][0]["affected"][0]["patchedVersions"],
+        ""
+    );
+    assert!(report["diagnostics"][0].get("hint").is_none());
+    assert!(
+        server
+            .join()
+            .unwrap()
+            .starts_with("GET /v1/vulnerabilities/GHSA-one?fields=github_project_records ")
+    );
+    let (api, server) = api_fixture_server(
+        "403 Forbidden",
+        r#"{"code":"FORBIDDEN","detail":"Access denied."}"#,
+    );
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", api)
+        .args(["vulns", "CVE-one", "bad id", "CVE-two", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let reports = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    assert_eq!(reports["results"][0]["diagnostics"][0]["code"], "FORBIDDEN");
+    assert_eq!(
+        reports["results"][1]["diagnostics"][0]["code"],
+        "VALIDATION_ERROR"
+    );
+    assert_eq!(
+        reports["results"][2]["diagnostics"][0]["notAttempted"],
+        true
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn advisory_rejected_token_explains_recovery_and_stops_admission() {
+    let (api, server) = api_fixture_server("401 Unauthorized", "{}");
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", api)
+        .args(["vulns", "CVE-one", "CVE-two", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let reports = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+    let first = &reports["results"][0]["diagnostics"][0];
+    assert_eq!(first["code"], "AUTH_REQUIRED");
+    assert_eq!(first["action"], "githits login");
+    assert!(
+        first["message"]
+            .as_str()
+            .unwrap()
+            .contains("or update GITHITS_API_TOKEN")
+    );
+    assert_eq!(
+        reports["results"][1]["diagnostics"][0]["notAttempted"],
+        true
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn advisory_help_describes_ids_and_coverage() {
+    let help = without_npm_update_check()
+        .args(["vulns", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(text.contains("<ids...>") && text.contains("--verbose") && text.contains("coverage"));
+    let root = without_npm_update_check().arg("--help").output().unwrap();
+    assert!(
+        String::from_utf8(root.stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line.split_whitespace().next() == Some("vulns"))
+    );
+}
+
+const ADVISORY: &str = include_str!("data/advisory.json");
+
+#[test]
+fn advisory_continuations_keep_the_first_source_and_rebase_display_diagnostics() {
+    for failed in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut first: Value = serde_json::from_str(ADVISORY).unwrap();
+            first["affected_packages"]["page_info"] =
+                serde_json::json!({"total_count":2,"has_next_page":true,"end_cursor":"p+/="});
+            let mut second: Value = serde_json::from_str(ADVISORY).unwrap();
+            second["advisory"]["summary"] = "Changed source".into();
+            second["affected_packages"]["page_info"]["total_count"] = 2.into();
+            second["diagnostics"] = serde_json::json!([{"code":"DISPLAY_ERROR","message":"Unavailable","retryable":true,"section":"affected_packages","path":"/affected_packages/entries/0/advisories/0/affected_version_display","candidate_ids":null,"candidate_ids_truncated":null}]);
+            if failed {
+                second = serde_json::json!({"code":"VALIDATION_ERROR","detail":"Stale cursor.","retryable":false});
+            }
+            for (page, query, status) in [
+                (first, "?fields=advisory.source_metadata", "200 OK"),
+                (
+                    second,
+                    "?after=p%2B%2F%3D",
+                    if failed { "400 Bad Request" } else { "200 OK" },
+                ),
+            ] {
+                let mut stream = accept_fixture_client(&listener);
+                let request = read_request(&mut stream);
+                assert!(request.starts_with(&format!("GET /v1/vulnerabilities/CVE-valid{query} ")));
+                respond(&mut stream, status, &page.to_string());
+            }
+        });
+        let output = without_npm_update_check()
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", base)
+            .args(["vulns", "CVE-valid", "--verbose", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        let report = &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+        assert_eq!(report["status"], "partial");
+        assert!(
+            report["advisory"]["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("Résumé")
+        );
+        assert_eq!(report["coverage"]["complete"], !failed);
+        assert_eq!(report["coverage"]["returned"], if failed { 1 } else { 2 });
+        let diagnostic = &report["diagnostics"][0];
+        if failed {
+            assert_eq!(diagnostic["code"], "VALIDATION_ERROR");
+        } else {
+            assert_eq!(diagnostic["packageIndex"], 1);
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn verbose_advisory_keeps_projected_source_and_sanitizes_only_terminal_text() {
+    for json in [true, false] {
+        let (api, server) = api_fixture_server("200 OK", ADVISORY);
+        let mut cmd = without_npm_update_check();
+        cmd.env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", api)
+            .args(["vulns", "CVE-valid", "--verbose"]);
+        if json {
+            cmd.arg("--json");
+        }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        if json {
+            let report = &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+            assert_eq!(report["advisory"]["schemaVersion"], "1.7.0");
+            assert!(
+                report["advisory"]["explanation"]
+                    .as_str()
+                    .unwrap()
+                    .contains('\x1b')
+            );
+            assert_eq!(report["sources"][0]["relationship"], "alias");
+            assert_eq!(
+                report["packages"][0]["evidence"][0]["sourceFixVersions"][0],
+                "10.2.0"
+            );
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("Source fixes: 2.1.0, 10.2.0"));
+            assert!(text.contains("Original affected: Repository evidence"));
+            assert!(text.contains("  line 1\n\n      line 2\n"));
+            assert!(!text.contains('\x1b'));
+        }
+        server.join().unwrap();
+    }
+}

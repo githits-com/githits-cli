@@ -1,11 +1,33 @@
 # CLI advisory lookup
 
 `githits vulns <ids...>` looks up advisory IDs across packages. It is CLI-only;
-`pkg vulns` and MCP are separate surfaces. Private core owns transport, schemas,
+`pkg vulns` and MCP are separate surfaces. In TypeScript, private core owns transport, schemas,
 authentication and backend decoding. Root CLI owns admission, page drains,
 `vulns-response.ts` (the public CLI projection) and `vulns-format.ts` (text).
 PkgSeer owns package identity, alias relationships, grouping and range derivation.
 The CLI never evaluates version ranges, guesses parent modules or joins other APIs.
+
+## Native command
+
+The native CLI owns admission, paging, projection and rendering in
+`crates/githits/src/vulns.rs` and its `report` and `text` modules. Both
+output modes use the same projected results. The
+[typed API client](rust-workspace.md#embedding) owns ID validation,
+selection and decoding. The host checks for a valid ID before sign-in.
+An invalid explicit session ID fails each valid input without opening a
+browser. Native rejects the path segments `.` and `..` locally because
+they cannot be represented as advisory IDs in the public route.
+
+The public API always returns the standard report. Only the initial page
+requests the optional GitHub project records for `GHSA-` IDs or source
+metadata for verbose reports. Retain the first source and coverage when
+draining later pages. Map known registry, acquisition and section names
+to the CLI vocabulary and leave unknown values intact. Convert package
+diagnostic pointers to zero-based indexes across accumulated pages.
+On lookup problems, keep the checked counts and coverage when supplied.
+Keep the five-group page size aligned with TypeScript so a failure
+retains the same number of earlier groups. Verbose text uses numeric
+English collation for presentation only. JSON retains the source order.
 
 ## Text
 
@@ -218,7 +240,7 @@ full alias arrays remain verbose-only output. Compact local rows also select
 `isMalicious`; compact source rows omit unused
 `modifiedAt`. Detailed source revision is required by the detailed decoder.
 Display fields provide backend-owned normalization and fallback evidence for nullable raw ranges.
-`fixedVersionDetails` and `relatedAdvisories` are not acquired. Continuations omit
+`fixedVersionDetails` and `relatedAdvisories` are not acquired. TypeScript continuations omit
 the already-read advisory body. Initial source/coverage remain authoritative.
 
 IDs are trimmed, case-preserving, 1–512 UTF-8 bytes, with no embedded whitespace,
@@ -232,7 +254,7 @@ Each retained original carries its ID, link, summary, withdrawal time and affect
 package declarations. Only nonempty `patchedVersions` declares a patch.
 An OSV miss still appears as `ADVISORY / NOT_FOUND`. A retained project original
 keeps the result partial with usable evidence even if the package connection is
-empty. A project field failure preserves independent OSV evidence. Older schemas
+empty. A project field failure preserves independent OSV evidence. In TypeScript, older schemas
 that reject the field receive the original query once. Without an original or
 casing correction the diagnostic points back to the package report.
 Producer enum strings and timestamps remain open/verbatim in JSON.
