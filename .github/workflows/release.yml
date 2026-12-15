@@ -6,6 +6,15 @@ on:
 permissions: {}
 
 jobs:
+    reject_ref:
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - run: |
+                  echo "::error::Dispatch Release from the approved vX.Y.Z tag"
+                  exit 1
+
     release:
         if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
         runs-on: ubuntu-latest

@@ -117,6 +117,17 @@ describe("GitHub Actions supply-chain pins", () => {
 
       for (const [jobName, job] of Object.entries(jobs)) {
         if (jobName === privilegedJob) continue;
+        if (workflowName === "release.yml" && jobName === "reject_ref") {
+          expect(job.permissions).toEqual({});
+          continue;
+        }
+        if (workflowName === "mcp-release.yml" && jobName === "validate") {
+          expect(job.permissions).toEqual({
+            actions: "read",
+            contents: "read",
+          });
+          continue;
+        }
         if (job.permissions === undefined) {
           expect(job.uses).toBeUndefined();
           continue;

@@ -179,19 +179,34 @@ changed the release, reconcile it through a PR and verify the resulting SHA
 before asking to tag it. Never substitute the newest green commit.
 
 Obtain explicit tagging approval naming the SHA and applicable packages.
-Derive each tag from its own manifest. Run only the approved lines, and
-verify the remote tag points to the same commit before requesting publication.
+Use the full 40-character merge SHA. Fetch first and stop if fetching fails.
+Check for existing tags before creating any. The read-only preparation command
+verifies ancestry, the successful Main run and the package manifest at that
+SHA. It prints a tag name only if the npm version lookup returns HTTP 404.
+A 404 alone cannot rule out a staged upload. Resolve any prior publication
+attempt before tagging.
 
 ```sh
 git fetch origin main --tags
-git merge-base --is-ancestor "$SHA" origin/main
-CLI_TAG="v$(git show "$SHA:package.json" | jq -r .version)"
-MCP_TAG="mcp-v$(git show "$SHA:packages/mcp/package.json" | jq -r .version)"
-git push origin "$SHA:refs/tags/$CLI_TAG"
-git push origin "$SHA:refs/tags/$MCP_TAG"
-git ls-remote origin "refs/tags/$CLI_TAG" "refs/tags/$MCP_TAG"
 ```
 
+For an approved CLI tag only, run the push conditionally on verification.
+
+```sh
+CLI_TAG=$(bash scripts/verify-release-tag.sh githits --prepare "$SHA") &&
+  git push origin "$SHA:refs/tags/$CLI_TAG" &&
+  git ls-remote --exit-code origin "refs/tags/$CLI_TAG"
+```
+
+For an approved MCP tag only, use its own manifest and tag.
+
+```sh
+MCP_TAG=$(bash scripts/verify-release-tag.sh @githits/mcp --prepare "$SHA") &&
+  git push origin "$SHA:refs/tags/$MCP_TAG" &&
+  git ls-remote --exit-code origin "refs/tags/$MCP_TAG"
+```
+
+Compare the returned remote SHA to the approved SHA before publication.
 If a tag exists, verify it instead of creating it again. Never force, move
 or delete a release tag. Stop on any mismatch. Obtain separate publication
 approval per package after verifying the tag. CLI publication includes npm,
@@ -214,7 +229,8 @@ release PR merge supplies the changelog change that starts the run.
 
 CI and package-release workflows default to `permissions: {}`. Agent evals
 grant `contents: read` at workflow scope. CI jobs explicitly grant
-`contents: read`. Publishing jobs grant `actions: read` to verify the Main run,
+`contents: read`. MCP validation also gets `actions: read` to check Main before
+building on a publish dispatch. Publishing jobs grant `actions: read` to verify the Main run,
 `contents: write` for GitHub releases and `id-token: write` for npm trusted
 publishing and Azure login.
 Third-party actions are pinned to full commit SHAs with version comments, and

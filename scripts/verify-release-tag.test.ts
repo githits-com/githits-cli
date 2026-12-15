@@ -43,15 +43,24 @@ echo "$RUNS"
 `,
         { mode: 0o755 },
       );
+      await writeFile(join(cwd, "curl"), '#!/bin/bash\necho "$HTTP_CODE"\n', {
+        mode: 0o755,
+      });
       const verify = async (
         name: string,
         dispatch = sha,
         run = sha,
         ref = name === "githits" ? "refs/tags/v1.2.3" : "refs/tags/mcp-v1.2.3",
         conclusion = "success",
+        httpCode?: string,
       ): Promise<number> => {
         const proc = Bun.spawn(
-          ["bash", join(import.meta.dir, "verify-release-tag.sh"), name],
+          [
+            "bash",
+            join(import.meta.dir, "verify-release-tag.sh"),
+            name,
+            ...(httpCode ? ["--prepare", dispatch] : []),
+          ],
           {
             cwd,
             stdout: "ignore",
@@ -61,6 +70,7 @@ echo "$RUNS"
               GITHUB_SHA: dispatch,
               GITHUB_REF: ref,
               GITHUB_REPOSITORY: "test/fixture",
+              HTTP_CODE: httpCode,
               RUN_SHA: sha,
               RUNS: JSON.stringify({
                 workflow_runs: [
@@ -77,7 +87,13 @@ echo "$RUNS"
         );
         return proc.exited;
       };
+      const prepare = (code: string): Promise<number> =>
+        verify("githits", sha, sha, undefined, "success", code);
+      expect(await prepare("404")).not.toBe(0);
       git("update-ref", "refs/remotes/origin/main", sha);
+      expect(await prepare("404")).toBe(0);
+      expect(await prepare("200")).not.toBe(0);
+      expect(await prepare("503")).not.toBe(0);
       expect(await verify("githits")).not.toBe(0);
       git("update-ref", "refs/tags/v1.2.3", sha);
       expect(await verify("githits")).toBe(0);

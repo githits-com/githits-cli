@@ -35,10 +35,19 @@ jobs:
     name: MCP package validation
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == false && '0' || '1' }}
+
+      - name: Verify the release before package validation
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/verify-release-tag.sh @githits/mcp
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -68,12 +77,6 @@ jobs:
 
       - name: Validate public package artifacts and MCP publish dry-run
         run: bun run validate:packages:mcp-publish
-
-      - name: Reject a publish dispatch outside MCP release tags
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == false && !startsWith(github.ref, 'refs/tags/mcp-v')
-        run: |
-          echo "::error::Publish dispatches require an mcp-vX.Y.Z tag"
-          exit 1
 
   publish:
     name: Publish MCP package

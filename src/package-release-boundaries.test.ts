@@ -210,6 +210,18 @@ describe("package release boundaries", () => {
         expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
         expect(publish.if).toContain("inputs.dry_run == false");
         expect(publish.needs).toBe("validate");
+        const check = workflow.jobs.validate.steps[1];
+        expect(check.run).toBe(
+          "bash scripts/verify-release-tag.sh @githits/mcp",
+        );
+        expect(check.if).toBe(
+          "github.event_name == 'workflow_dispatch' && inputs.dry_run == false",
+        );
+      } else {
+        expect(workflow.jobs.reject_ref.if).toContain(
+          "!startsWith(github.ref, 'refs/tags/v')",
+        );
+        expect(workflow.jobs.reject_ref.steps[0].run).toContain("exit 1");
       }
     });
   }
