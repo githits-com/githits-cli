@@ -51,6 +51,10 @@ nix = { version = "0.31", features = ["poll", "signal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"
+rustls-native-certs = "0.8"
+rustls-pki-types = "1"
+rustls-webpki = { version = "0.103", default-features = false }
+webpki-root-certs = "1"
 secret-service = { version = "6", default-features = false, features = ["rt-tokio", "crypto-rust"] }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 

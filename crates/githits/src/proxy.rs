@@ -75,9 +75,39 @@ pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
     configuration(context)
 }
 
+// Linux's platform verifier uses the same native loader and discards malformed
+// anchors. Select exactly one trust source, even if only one local root works.
+#[cfg(target_os = "linux")]
+fn select_roots(
+    system: &mut rustls_native_certs::CertificateResult,
+) -> &[rustls_pki_types::CertificateDer<'static>] {
+    system
+        .certs
+        .retain(|der| webpki::anchor_from_trusted_cert(der).is_ok());
+    if system.certs.is_empty() {
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+    } else {
+        &system.certs
+    }
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
-    let builder = Client::builder().no_proxy();
     let (http, https) = scheme_proxies()?;
+    let builder = Client::builder().no_proxy();
+    #[cfg(target_os = "linux")]
+    let builder = if std::env::var_os("SSL_CERT_FILE").is_none()
+        && std::env::var_os("SSL_CERT_DIR").is_none()
+    {
+        let mut system = rustls_native_certs::load_native_certs();
+        let roots = select_roots(&mut system)
+            .iter()
+            .map(|der| reqwest::Certificate::from_der(der))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| configuration("GitHits could not load trusted certificates."))?;
+        builder.tls_certs_only(roots)
+    } else {
+        builder
+    };
     let https = https.or_else(|| http.clone());
     let bypass = select("no_proxy", "NO_PROXY", read)
         .map(|(_, value)| value.to_ascii_lowercase())
@@ -182,6 +212,19 @@ fn bypasses(target: &Url, entries: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_an_empty_system_store_uses_bundled_roots() {
+        let bundled = webpki_root_certs::TLS_SERVER_ROOT_CERTS;
+        let mut system = rustls_native_certs::CertificateResult::default();
+        assert_eq!(select_roots(&mut system), bundled);
+        system.certs.push(vec![1, 2, 3].into());
+        assert_eq!(select_roots(&mut system), bundled);
+        system.certs.push(vec![1, 2, 3].into());
+        system.certs.push(bundled[0].clone());
+        assert_eq!(select_roots(&mut system), &bundled[..1]);
+    }
 
     #[test]
     fn lowercase_including_empty_shadows_uppercase() {

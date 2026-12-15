@@ -102,6 +102,13 @@ MCP tool calls, the public API, account settings, OAuth, and the npm update
 check. Certificates and server hostnames are verified. The published
 TypeScript CLI uses Node's TLS settings.
 
+On Linux, if the system supplies no usable roots and neither `SSL_CERT_FILE`
+nor `SSL_CERT_DIR` is set, the native CLI uses the Mozilla roots bundled with
+the binary. This supports minimal containers without a CA package. Even one
+usable system root keeps the bundled set out of the trust store. A rejected
+certificate or hostname never triggers a second attempt with different roots.
+Update the CLI to refresh its bundled roots.
+
 Use your organization's trusted root CA in the platform store.
 
 - On Linux, follow your distribution's CA installation procedure. On Ubuntu
@@ -122,7 +129,9 @@ location configured, GitHits loads the specified locations in place of
 automatic system CA discovery. When both are configured, it loads the file
 and the directories. Include every root your GitHits requests need. An empty
 `SSL_CERT_FILE` still replaces system discovery. `SSL_CERT_DIR` ignores empty
-directory entries.
+directory entries. Setting either variable, even to an empty value, disables
+the Mozilla fallback. An empty directory list still permits system discovery
+when no file override is set.
 
 Set the variables in the environment that starts the native CLI or stdio MCP
 server. Native macOS and Windows builds use their OS stores and ignore these
