@@ -106,6 +106,39 @@ impl Environment {
     }
 }
 
+/// A staged install may refresh an existing session, but must never start login.
+/// Keep absence distinct from a failed refresh, even for AUTH_REQUIRED errors.
+pub(crate) async fn staged_status() -> Result<Option<bool>, Failure> {
+    async fn check() -> Result<bool, Failure> {
+        let env = Environment::from_env()?;
+        crate::proxy::scheme_proxies()?;
+        if env_api_token()?.is_some() {
+            return Ok(true);
+        }
+        let store =
+            session::blocking(move || LocalAuth::configured(env.mcp_namespace).map(Arc::new))
+                .await?;
+        session::resolve(store)
+            .await
+            .map(|session| staged_session_active(session.as_ref()))
+    }
+    staged_result(check().await)
+}
+
+fn staged_session_active(session: Option<&Credential>) -> bool {
+    // A replacement session held only by this invocation is unusable by
+    // the MCP process the agent will start after setup.
+    session.is_some_and(|session| !matches!(session.refresh, RefreshSource::Unsaved(_)))
+}
+
+fn staged_result(result: Result<bool, Failure>) -> Result<Option<bool>, Failure> {
+    match result {
+        Ok(valid) => Ok(Some(valid)),
+        Err(error) if error.code == keychain::READ_TIMEOUT_CODE => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Failure> {
     crate::proxy::scheme_proxies()?;
     if let Some(token) = env_api_token()? {
@@ -557,6 +590,23 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn staged_status_distinguishes_absence_from_a_failed_refresh() {
+        for valid in [true, false] {
+            assert_eq!(staged_result(Ok(valid)).unwrap(), Some(valid));
+        }
+        let offline = Failure::new("NETWORK", "fixture offline", true);
+        let missing_registration = oauth_failure("fixture missing client");
+        for failure in [offline, missing_registration] {
+            assert_eq!(staged_result(Err(failure)).unwrap(), None);
+        }
+        let timeout = Failure::new(keychain::READ_TIMEOUT_CODE, "fixture timeout", true);
+        assert_eq!(
+            staged_result(Err(timeout)).unwrap_err().code,
+            keychain::READ_TIMEOUT_CODE
+        );
+    }
+
     #[tokio::test]
     async fn an_unsaved_proactive_refresh_cannot_refresh_the_stored_session_again() {
         let credential = Credential {
@@ -567,6 +617,7 @@ mod tests {
             credential.refresh_after_terms().await,
             Some(Err(StorageMode::File))
         );
+        assert!(!staged_session_active(Some(&credential)));
     }
 
     #[tokio::test]

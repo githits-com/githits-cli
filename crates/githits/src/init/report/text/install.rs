@@ -1,0 +1,320 @@
+use super::*;
+use crate::init::{config::INVOCATION, install::Agent};
+
+struct Row<'a> {
+    label: String,
+    verb: &'a str,
+    detail: String,
+}
+
+impl Printer {
+    fn style(&self, text: &str, code: u8) -> String {
+        if self.depth == 0 {
+            text.into()
+        } else {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        }
+    }
+
+    fn section(&self, title: &str, rows: &[Row<'_>]) {
+        let Some(width) = rows.iter().map(|r| r.label.chars().count()).max() else {
+            return;
+        };
+        println!("  {}", self.style(title, 1));
+        let offset = width + 19;
+        let overflows = |row: &Row<'_>| offset + row.detail.encode_utf16().count() > self.width;
+        let command = |row: &Row<'_>| matches!(row.verb, "ran" | "");
+        let stack = rows.iter().any(|r| command(r) && overflows(r));
+        for row in rows {
+            if row.verb.is_empty() {
+                println!(
+                    "{}{}",
+                    " ".repeat(if stack { 6 } else { offset }),
+                    row.detail
+                );
+                continue;
+            }
+            let glyph = match row.verb {
+                "failed" => self.style("✗", 31),
+                "skipped" => self.style("⚠", 33),
+                _ => self.style("✓", 32),
+            };
+            let verb = self.style(&format!("{:<9}", row.verb), 2);
+            let heading = format!("    {glyph} {:width$}  {verb}", row.label);
+            if if command(row) {
+                stack
+            } else {
+                overflows(row) || row.detail.contains('\n')
+            } {
+                println!("{}", heading.trim_end());
+                if row.verb == "failed" {
+                    for (n, line) in row.detail.split('\n').enumerate() {
+                        if n == 0 {
+                            self.prose(&format!("      {line}"));
+                        } else {
+                            println!("{line}");
+                        }
+                    }
+                } else {
+                    println!("      {}", row.detail);
+                }
+            } else {
+                println!("{}", format!("{heading}  {}", row.detail).trim_end());
+            }
+        }
+        println!();
+    }
+}
+
+fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
+    let mut rows = Vec::new();
+    let changes = agent.changes.as_deref().unwrap_or_default();
+    if agent.usable()
+        && let Some(detail) = &agent.checked
+        && !changes
+            .iter()
+            .any(|c| matches!(c, Change::Command { change: "ran", .. }))
+    {
+        rows.push(Row {
+            label: agent.name.into(),
+            verb: "unchanged",
+            detail: detail.clone(),
+        });
+    }
+    let mut ran = false;
+    for change in changes {
+        match change {
+            Change::File { path, change, .. } => rows.push(Row {
+                label: agent.name.into(),
+                verb: change,
+                detail: paths.display(path),
+            }),
+            Change::Command {
+                command,
+                change: "ran",
+                ..
+            } => {
+                let (label, verb) = if ran { ("", "") } else { (agent.name, "ran") };
+                rows.push(Row {
+                    label: label.into(),
+                    verb,
+                    detail: command.clone(),
+                });
+                ran = true;
+            }
+            _ => {}
+        }
+    }
+    if let Some(message) = &agent.message {
+        rows.push(Row {
+            label: agent.name.into(),
+            verb: "failed",
+            detail: message.clone(),
+        });
+    } else if rows.is_empty() {
+        rows.push(Row {
+            label: agent.name.into(),
+            verb: "configured",
+            detail: String::new(),
+        });
+    }
+    rows
+}
+
+pub(in crate::init) fn sections(
+    catalog: &Catalog,
+    paths: &Paths<'_>,
+    result: &Install<'_>,
+    targets: &[(&str, Profile)],
+) {
+    let p = Printer::new(catalog, result.options.no_color);
+    let rows: Vec<_> = result
+        .agents
+        .iter()
+        .flat_map(|a| agent_rows(a, paths))
+        .collect();
+    p.section("MCP", &rows);
+    let Some(g) = &result.guidance else { return };
+    let owners = guidance::owners(targets, result.options.scope, result.base(paths));
+    let mut skills = Vec::new();
+    let mut blocks = Vec::new();
+    for change in g.changes.iter().flatten() {
+        if let Change::File { kind, path, change } = change {
+            let skill = *kind == "skill";
+            let label = match owners.get(path).map(Vec::as_slice) {
+                Some([id]) => format!(
+                    "{} {}",
+                    catalog.hosts[*id].name,
+                    if skill { "skill" } else { "guidance" }
+                ),
+                Some(_) if skill => "Shared Agent Skill".into(),
+                Some(_) => "Shared agent guidance".into(),
+                None => "GitHits guidance".into(),
+            };
+            let rows = if skill { &mut skills } else { &mut blocks };
+            rows.push(Row {
+                label,
+                verb: change,
+                detail: paths.display(path),
+            });
+        }
+    }
+    p.section("Skills", &skills);
+    p.section("Agent guidance files", &blocks);
+    if matches!(g.status, Status::Skipped | Status::Failed) {
+        p.section(
+            "Guidance",
+            &[Row {
+                label: "GitHits guidance".into(),
+                verb: if g.status == Status::Skipped {
+                    "skipped"
+                } else {
+                    "failed"
+                },
+                detail: g.message.clone(),
+            }],
+        );
+    }
+}
+
+fn names(agents: Vec<&str>) -> String {
+    match agents.as_slice() {
+        [name] => name.to_string(),
+        [a, b] => format!("{a} and {b}"),
+        [others @ .., last] => format!("{}, and {last}", others.join(", ")),
+        [] => String::new(),
+    }
+}
+
+fn summary(p: &Printer, result: &Install<'_>, installed: bool) {
+    let mut local = Vec::new();
+    let mut remote = Vec::new();
+    let requested = result.requested();
+    for a in result
+        .agents
+        .iter()
+        .filter(|a| a.usable() && a.requested == requested)
+    {
+        if a.hosted {
+            remote.push(a.name);
+        } else {
+            local.push(a.name);
+        }
+    }
+    let mut parts = Vec::new();
+    if !local.is_empty() {
+        parts.push(format!(
+            "local stdio MCP command `{}` for {}",
+            INVOCATION.join(" "),
+            names(local)
+        ));
+    }
+    if !remote.is_empty() {
+        parts.push(format!(
+            "remote MCP at {DEFAULT_MCP_URL} for {}",
+            names(remote)
+        ));
+    }
+    if parts.is_empty() {
+        return;
+    }
+    let verb = if installed {
+        "Configured MCP server \"githits\""
+    } else {
+        "MCP server \"githits\" already configured"
+    };
+    for (n, line) in p
+        .wrap(&format!("    {verb}: {}", parts.join("; ")))
+        .iter()
+        .enumerate()
+    {
+        if n == 0 {
+            println!("{} {}", p.style("✓", 32), &line[2..]);
+        } else {
+            println!("{line}");
+        }
+    }
+    println!();
+}
+
+pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: &Install<'_>) {
+    let p = Printer::new(catalog, result.options.no_color);
+    for manual in result
+        .agents
+        .iter()
+        .filter_map(|a| a.manual_action.as_ref())
+    {
+        println!("\n  External action required:");
+        for line in &manual.instructions {
+            p.prose(&format!("  {line}"));
+        }
+        println!();
+    }
+    if result.agents.iter().all(|a| a.manual_action.is_some()) {
+        return;
+    }
+    println!();
+    if result.failed() {
+        println!("GitHits MCP installation completed with errors.");
+    } else {
+        let installed = result.agents.iter().any(|a| a.status == Status::Success);
+        println!(
+            "{}\n",
+            if installed {
+                "GitHits MCP installation complete."
+            } else {
+                "GitHits MCP was already configured."
+            }
+        );
+        summary(&p, result, installed);
+    }
+    println!();
+    let project = result.options.scope == Scope::Project;
+    let shared = result.base(paths).join(".agents/skills");
+    if result.guidance.as_ref().is_some_and(|g| {
+        g.status != Status::Failed
+            && g.changes.iter().flatten().any(
+                |c| matches!(c,Change::File{kind:"skill",path,..} if path.starts_with(&shared)),
+            )
+    }) {
+        p.prose(&format!("  GitHits skills in {}.agents/skills/ are discovered by every compatible agent that reads that directory.",if project{""}else{"~/"}));
+        println!();
+    }
+    if result.changed() {
+        println!("  {}\n", reload(result.options.scope));
+    }
+    if result.requested() && result.auth == Auth::NotApplicable {
+        println!("{FIX}");
+    } else {
+        match result.auth {
+            Auth::Required => {
+                p.prose("  Authentication is still required before agents can use GitHits.");
+                println!("\n  Agent instruction:\n\n  Ask the user:");
+                p.prose(&format!("    \"GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run `{LOGIN}` now?\""));
+                println!("\n  If the user approves, run:\n    {}", p.command(LOGIN));
+                println!(
+                    "\n  If the browser cannot open, run:\n    {}",
+                    p.command(NO_BROWSER)
+                );
+            }
+            Auth::Unknown => {
+                p.prose("  GitHits MCP is installed. Sign-in status was not checked.");
+                println!();
+                p.prose("  If the user is not already signed in, ask before running:");
+                println!("    {}", p.command(LOGIN));
+            }
+            Auth::Authenticated => println!(
+                "  GitHits MCP is installed{}. Local GitHits CLI authentication is active.",
+                if project { " for this project" } else { "" }
+            ),
+            _ => {}
+        }
+        p.remote(result.remote().map(|a| (a.id, a.name)));
+        if !result.requested() {
+            println!("{NO_CHANGES}");
+        }
+        println!("  {}", verify(result.options));
+    }
+    p.troubleshooting();
+    println!();
+}

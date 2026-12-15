@@ -466,6 +466,198 @@ def compare_init(commands):
         print(f"PASS native init comparisons ({count} cases)")
 
 
+    compare_install(commands)
+
+
+def compare_install(commands):
+    """Run each side from its own empty agent home, including repeated calls."""
+    import difflib
+
+    def run_install(cli, ids, flags, scenario, structured):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root).resolve()
+            home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
+            for folder in (home, cwd, binaries):
+                folder.mkdir()
+            env = dict(HOME=str(home), USERPROFILE=str(home), PATH=str(binaries),
+                       APPDATA=str(home), LOCALAPPDATA=str(home), NO_COLOR="1",
+                       XDG_CONFIG_HOME=str(home), GITHITS_AUTH_STORAGE="file",
+                       npm_lifecycle_event="npx", TMP=root, TEMP=root, TMPDIR=root)
+            if os.name == "nt":
+                env.update(SystemRoot=os.environ["SystemRoot"], PATHEXT=".EXE;.CMD")
+                env["PATH"] += os.pathsep + str(Path(env["SystemRoot"]) / "System32")
+            else:
+                (binaries / "which").symlink_to("/usr/bin/which")
+            if scenario != "empty":
+                for rel in (".cursor", ".cline/data/settings", ".kiro"):
+                    (home / rel).mkdir(parents=True)
+            selected = cwd if "--project" in flags else home
+            if scenario == "manual":
+                for rel in ("Claude", "Library/Application Support/Claude", ".config/Claude"):
+                    (home / rel).mkdir(parents=True)
+            if scenario == "blocked":
+                (home / ".cline/data/settings/cline_mcp_settings.json").write_text("{")
+            if scenario == "disabled":
+                (home / ".cline/data/settings/cline_mcp_settings.json").write_text(
+                    '{"mcpServers":{"GitHits":{"disabled":true,"command":"custom"}}}')
+            if scenario == "guidance":
+                (selected / "AGENTS.md").write_bytes(b"Keep this\n")
+            if scenario == "adapter":
+                (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
+                for name in ("pi", "claude"):
+                    path = binaries / name
+                    path.write_text("""#!/bin/sh
+if [ "$1" = install ]; then echo "$@" > "$HOME/installed"; fi
+if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
+exit 0
+""")
+                    path.chmod(0o755)
+            if scenario in ("probe", "codex"):
+                stub = binaries / "codex"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo "codex fixture"; exit 0; fi
+echo "$@" >> "$HOME/codex.log"
+if [ "$2" = add ]; then echo configured > "$HOME/installed"; exit 0; fi
+if [ -f "$HOME/installed" ]; then
+    echo '{"name":"githits","transport":{"type":"stdio"}}'
+else
+    echo "Error: No MCP server named 'githits' found." >&2
+    exit 1
+fi
+""" if scenario == "codex" else '#!/bin/sh\n[ "$1" = --version ] && exit 0\nexit 1\n')
+                stub.chmod(0o755)
+            if scenario == "environment":
+                env["GITHITS_ENV"] = "invalid"
+            if scenario == "malformed":
+                env["GITHITS_AUTH_STORAGE"] = "invalid"
+            if scenario == "encoding":
+                (home / ".cursor/mcp.json").write_bytes(b'{"keep":"\xff"}')
+            if scenario == "dangling":
+                (home / ".cursor/mcp.json").symlink_to("../dotfiles/cursor.json")
+            if scenario == "symlink":
+                (home / "shared.json").write_text('{"other":true}')
+                (home / ".cursor/mcp.json").symlink_to("../shared.json")
+            if scenario in ("verify", "command"):
+                for agent in ("gemini", "claude"):
+                    path = binaries / agent
+                    path.write_text('#!/bin/sh\necho "$@" >> "$HOME/' + agent + '.log"\n')
+                    if scenario == "command":
+                        with path.open("a") as stream:
+                            stream.write('if [ "$2" = add ]; then echo "stub failed" >&2; exit 1; fi\n')
+                    path.chmod(0o755)
+            def snapshot():
+                return {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
+                        p.read_bytes() if p.is_file() else None
+                        for tree in (home, cwd) for p in tree.rglob("*")}
+            results = []
+            for run in range(3 if scenario in ("guidance", "migrate", "codex") else 1):
+                if run == 2 and scenario == "guidance":
+                    (selected / "AGENTS.md").write_bytes(b"Keep this\n")
+                args = ["init", "--install-agents", ids, *flags.split()]
+                if scenario == "migrate" and run != 1:
+                    args.append("--remote" if run == 0 else "--local")
+                if structured:
+                    args.append("--json")
+                before = snapshot()
+                proc = subprocess.run([*cli, *args], env=env, cwd=cwd,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                def normalize(data):
+                    text = data.decode()
+                    if structured and text:
+                        text = json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False)
+                        return text.replace(json.dumps(str(base))[1:-1], "<root>")
+                    return text.replace(str(base), "<root>")
+                after = snapshot()
+                if scenario == "adapter":
+                    config = str(Path("project/.mcp.json"))
+                    assert proc.returncode == 0 and (home / "installed").read_text().strip() == "install npm:pi-mcp-adapter"
+                    # The paired Pi fix removes this transport flip in TypeScript.
+                    if cli == commands[0] and "--remote" not in flags:
+                        assert b'"command"' in after[config] and before[config] != after[config]
+                    else:
+                        assert before[config] == after[config]
+                if scenario in ("invalid", "empty", "encoding", "dangling"):
+                    assert before == after and proc.returncode == 1
+                elif structured:
+                    value = json.loads(proc.stdout)
+                    assert value["mode"] == "install-agents" and value["outcomes"]
+                    if scenario == "codex":
+                        assert value["outcomes"][0]["status"] == ("success" if run == 0 else "already_configured")
+                    if scenario in ("blocked", "disabled", "verify", "probe", "command"):
+                        assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
+                results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
+            return results
+
+    cases = [
+        (" , ", "", "empty"), (" , ", "", "invalid"),
+        ("cursor,bogus,other", "", "invalid"), ("cline,cursor", "--project", "invalid"),
+        ("cursor,junie", "", "invalid"), ("cursor", "--no-guidance", ""),
+        ("cursor", "--project --guidance", "guidance"),
+        ("cursor", "--no-guidance --remote", "encoding"),
+        ("cursor", "--remote", ""), ("cline", "--skip-login", ""),
+        ("kiro", "--project", "migrate"), ("cline", "--no-guidance", "blocked"),
+        ("cline", "--skip-login", "disabled"),
+        (" kiro, cursor,kiro ", "--project --local", "guidance"),
+        ("cursor,cline", "--no-guidance --skip-login", "blocked"),
+        ("cursor,cline", "--no-guidance --remote", "blocked"),
+        ("cline", "--no-guidance", "environment"), ("cline", "--no-guidance", "malformed"), ("cursor", "--no-guidance", "malformed"),
+        ("kiro,cline,cursor", "--remote", ""), ("claude-desktop", "", "manual"), ("claude-desktop,cursor", "--remote", "manual"),
+    ]
+    if os.name != "nt":
+        cases.extend([("claude-code,pi", "--project --no-guidance", "adapter"),
+                      ("gemini-cli,claude-code", "--no-guidance", "verify"),
+                      ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
+                      ("cursor", "--no-guidance", "symlink"),
+                      ("cursor", "--no-guidance", "dangling"),
+                      ("codex-cli", "--no-guidance --local", "probe"),
+                      ("codex-cli", "--no-guidance --local", "codex")])
+    # Until the paired TypeScript fix, a failed target still participates in
+    # sign-in selection. Pin both old states, then compare with Cursor alone.
+    cursor = json.loads(run_install(commands[0], "cursor", "--no-guidance", "", True)[0][1])
+    login_text = run_install(commands[0], "cline", "--skip-login", "", False)[0][1]
+    login_text = login_text[login_text.index("  Authentication is still required"):login_text.index("  After a successful")]
+    def corrected(text, flags, structured):
+        hosted = "--remote" in flags
+        if not structured:
+            if hosted:
+                return text
+            assert text.count(login_text) == 1
+            return text.replace(login_text, "")
+        value = json.loads(text)
+        assert value["auth"]["status"] == ("managed_by_host" if hosted else "required")
+        value["auth"] = cursor["auth"]
+        value["instructions"] = [*cursor["instructions"][:-1], value["instructions"][-1]]
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+    for ids, flags, scenario in cases:
+        for structured in (False, True):
+            expected, actual = [run_install(cli, ids, flags, scenario, structured) for cli in commands]
+            if scenario == "adapter":
+                # Preserve should now behave exactly like explicitly choosing hosted,
+                # except the verification command keeps the original selector.
+                expected = run_install(commands[0], ids, flags + " --remote", scenario, structured)
+                expected = [(code, out.replace('"setupProfile": "remote"', '"setupProfile": "preserve"')
+                             .replace("--detect-agents --remote", "--detect-agents"), err, files)
+                            for code, out, err, files in expected]
+            for i, (left, right) in enumerate(zip(expected, actual)):
+                label = (ids, flags, scenario, structured, i)
+                assert left[0] == right[0], (label, left[0], right[0])
+                if scenario == "blocked" and ids == "cursor,cline":
+                    assert left[0] == 1
+                    left = (left[0], corrected(left[1], flags, structured), *left[2:])
+                    if "--remote" not in flags:
+                        # Only the old CLI opens the empty local auth store.
+                        assert left[3].pop(str(Path("home/.githits"))) is None
+                for a, b in zip(left[1:3], right[1:3]):
+                    if a != b:
+                        raise AssertionError((label, "".join(difflib.unified_diff(
+                            a.splitlines(True), b.splitlines(True), n=1))[:1200]))
+                changes = [p for p in left[3].keys() | right[3].keys()
+                           if left[3].get(p, False) != right[3].get(p, False)]
+                assert not changes, (label, changes)
+    print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")

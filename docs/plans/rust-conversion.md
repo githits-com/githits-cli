@@ -824,7 +824,8 @@ out of the transport-neutral tool library.
      keychain read timeout. Keep the status-only interface in auth.
      An environment override means authenticated. Otherwise use
      `session::resolve`, which can refresh and save a session. A resolved
-     session means authenticated, absence means required and other errors
+     saved session means authenticated. Absence or an unsaved refresh
+     means required. Other errors
      mean not checked. Test with fakes, including offline expiry, missing
      client registration and timeout.
    - Interim difference until the paired TypeScript fix immediately
@@ -837,7 +838,14 @@ out of the transport-neutral tool library.
      failure exit. Assert both versions with Cursor and failed Cline,
      including the --remote case where TypeScript counts failed hosted
      targets and reports managed_by_host instead of managed_by_cursor.
-     Render both text and JSON for the paired fix.
+     Render both text and JSON for the paired fix. In that PR omit the
+     manual Desktop success row, retain hosted actions for unchanged
+     tools on partial failure, distinguish unsaved refreshes in TypeScript
+     and wrap staged prose with the verification command on its own line.
+   - Choose Pi transport from the file independently of adapter presence.
+     The current TypeScript probe can replace a working hosted Claude
+     project entry while installing Pi's missing adapter. Compare against
+     the explicit hosted result until the separate paired probe fix.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.

@@ -1,0 +1,716 @@
+//! Staged setup: validate the entire selection, then run each accepted host once.
+use super::command::{Manual, Options};
+use super::config::file;
+use super::executor::{self, Outcome, Preview};
+use super::guidance::{self, mutation};
+use super::status::{Check, Scan, State};
+use super::{Action, Catalog, Method, Paths, Profile, Scope, report};
+use indexmap::{IndexMap, IndexSet};
+use serde::Serialize;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+type Scans<'a> = IndexMap<&'a str, Scan>;
+
+fn validate<'a>(
+    catalog: &Catalog,
+    scans: &Scans<'_>,
+    raw: &'a str,
+    json: bool,
+) -> Result<Vec<&'a str>, ExitCode> {
+    let ids: IndexSet<_> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut detected = Vec::new();
+    for group in 0..3 {
+        for (&id, scan) in scans {
+            let category = match scan.state {
+                State::Checked(Check::Configured) => 1,
+                State::Checked(_) => 0,
+                State::Manual { .. } => 2,
+                _ => continue,
+            };
+            if category == group {
+                detected.push(id);
+            }
+        }
+    }
+    let reject = |message: String| {
+        if json {
+            eprintln!(
+                "{}",
+                json!({"error":message,"code":"INVALID_ARGUMENT","detectedIds":detected})
+            );
+        } else {
+            eprintln!("{message}");
+        }
+        Err(ExitCode::FAILURE)
+    };
+    if ids.is_empty() {
+        let detail = if detected.is_empty() {
+            "No supported agents are currently detected.".to_string()
+        } else {
+            format!("Detected IDs: {}.", detected.join(", "))
+        };
+        return reject(format!("Provide at least one agent ID. {detail}"));
+    }
+    let mut missing = Vec::new();
+    let mut unknown = Vec::new();
+    let mut unsupported = Vec::new();
+    for &id in &ids {
+        match scans.get(id).map(|scan| scan.state) {
+            None => unknown.push(id),
+            Some(State::NotDetected) => missing.push(id),
+            Some(State::Unsupported) => unsupported.push(format!(
+                "{id}: {}",
+                catalog.hosts[id]
+                    .unsupported
+                    .as_deref()
+                    .expect("project reason")
+            )),
+            _ => {}
+        }
+    }
+    let plural = |count| if count == 1 { "" } else { "s" };
+    if !unknown.is_empty() {
+        return reject(format!(
+            "Unsupported agent ID{}: {}.",
+            plural(unknown.len()),
+            unknown.join(", ")
+        ));
+    }
+    if !unsupported.is_empty() {
+        return reject(format!(
+            "Agent ID{} cannot use project-level install: {}.",
+            plural(unsupported.len()),
+            unsupported.join("; ")
+        ));
+    }
+    if !missing.is_empty() {
+        let list = if detected.is_empty() {
+            "none".into()
+        } else {
+            detected.join(", ")
+        };
+        return reject(format!(
+            "Agent ID{} not detected: {}. Detected IDs: {list}.",
+            plural(missing.len()),
+            missing.join(", ")
+        ));
+    }
+    Ok(ids.into_iter().collect())
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Status {
+    Success,
+    AlreadyConfigured,
+    Failed,
+    ManualActionRequired,
+    Skipped,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Change {
+    File {
+        kind: &'static str,
+        #[serde(serialize_with = "report_path")]
+        path: PathBuf,
+        change: &'static str,
+    },
+    Command {
+        kind: &'static str,
+        command: String,
+        change: &'static str,
+    },
+}
+
+// Filesystem paths need not be UTF-8. Match terminal display at the JSON
+// boundary without changing the native path used to edit or compare files.
+fn report_path<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&path.display())
+}
+
+impl Change {
+    fn command(command: String, ran: bool) -> Self {
+        Self::Command {
+            kind: "command",
+            command,
+            change: if ran { "ran" } else { "unchanged" },
+        }
+    }
+    fn config(path: PathBuf, change: file::Change) -> Self {
+        Self::File {
+            kind: "config-file",
+            path,
+            change: match change {
+                file::Change::Created => "created",
+                file::Change::Updated => "updated",
+                file::Change::Unchanged => "unchanged",
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Agent<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<Change>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_action: Option<Manual<'a>>,
+    #[serde(skip)]
+    pub hosted: bool,
+    #[serde(skip)]
+    pub requested: bool,
+    #[serde(skip)]
+    pub checked: Option<String>,
+}
+
+impl Agent<'_> {
+    pub fn usable(&self) -> bool {
+        matches!(self.status, Status::Success | Status::AlreadyConfigured)
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Guidance {
+    pub status: Status,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<Change>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Auth {
+    Cursor,
+    Hosted,
+    Authenticated,
+    Required,
+    Unknown,
+    NotApplicable,
+}
+
+pub(super) struct Install<'a> {
+    pub options: Options,
+    pub agents: Vec<Agent<'a>>,
+    pub guidance: Option<Guidance>,
+    pub auth: Auth,
+}
+
+impl Install<'_> {
+    pub fn requested(&self) -> bool {
+        self.agents.iter().any(|a| a.requested)
+    }
+    pub fn failed(&self) -> bool {
+        self.agents.iter().any(|a| a.status == Status::Failed)
+            || self
+                .guidance
+                .as_ref()
+                .is_some_and(|g| g.status == Status::Failed)
+    }
+    pub fn changed(&self) -> bool {
+        self.agents.iter().any(|a| a.status == Status::Success)
+            || self
+                .guidance
+                .as_ref()
+                .is_some_and(|g| g.status == Status::Success)
+    }
+    pub fn remote(&self) -> impl Iterator<Item = &Agent<'_>> {
+        self.agents.iter().filter(|a| a.usable() && a.hosted)
+    }
+    pub fn base<'a>(&self, paths: &'a Paths<'_>) -> &'a Path {
+        if self.options.scope == Scope::Project {
+            paths.cwd
+        } else {
+            paths.home
+        }
+    }
+
+    // Failed local changes must not turn a hosted success into a CLI login prompt.
+    async fn authentication(
+        &self,
+        check: impl Future<Output = Result<Option<bool>, crate::Failure>>,
+    ) -> Result<Auth, crate::Failure> {
+        let requested = self.requested();
+        let mut hosted = None;
+        for agent in self
+            .agents
+            .iter()
+            .filter(|a| a.usable() && a.requested == requested)
+        {
+            if !agent.hosted {
+                if !requested {
+                    return Ok(Auth::NotApplicable);
+                }
+                return Ok(match check.await? {
+                    Some(true) => Auth::Authenticated,
+                    Some(false) => Auth::Required,
+                    None => Auth::Unknown,
+                });
+            }
+            hosted = Some(if agent.id == "cursor" && hosted.is_none() {
+                Auth::Cursor
+            } else {
+                Auth::Hosted
+            });
+        }
+        Ok(hosted.unwrap_or(Auth::NotApplicable))
+    }
+}
+
+fn verification(name: &str, state: State) -> String {
+    let reason = match state {
+        State::Checked(Check::Disabled) => {
+            "the githits entry is disabled. Re-enable or remove it, then run init again."
+        }
+        State::Checked(Check::NonCanonical) => {
+            "the githits entry is present but does not match the expected setup."
+        }
+        State::Checked(Check::NotConfigured) => "not configured after setup.",
+        State::Checked(Check::ProbeFailed) => {
+            return format!(
+                "{name} verification inconclusive: the configuration probe failed after setup."
+            );
+        }
+        _ => "agent not detected after setup.",
+    };
+    format!("{name} verification failed: {reason}")
+}
+
+fn file_failure(
+    path: &Path,
+    error: &file::Error,
+    paths: &Paths<'_>,
+    retry: &str,
+    unchanged: &str,
+    json: bool,
+) -> String {
+    let name = paths.display(path);
+    let Some(issue) = report::file_issue(path, error, paths, Some(unchanged)) else {
+        match error {
+            file::Error::Read(err) => return format!("Cannot read {name}: {err}"),
+            file::Error::Write(err) => return format!("Failed to configure {name}: {err}"),
+            file::Error::Verification(_) => {
+                return format!("Verification failed after writing {name}.");
+            }
+            _ => return format!("Cannot update {name}. File left unchanged."),
+        }
+    };
+    let suffix = if json {
+        format!("\n{retry} --json")
+    } else {
+        format!("\n\n  {retry}")
+    };
+    format!("{issue}, then run setup again:{suffix}")
+}
+
+async fn install_agent<'a>(
+    catalog: &'a Catalog,
+    paths: &Paths<'_>,
+    options: Options,
+    id: &'a str,
+    scan: &Scan,
+    multiple: bool,
+    json: bool,
+) -> Agent<'a> {
+    let host = &catalog.hosts[id];
+    let mut agent = Agent {
+        id,
+        name: &host.name,
+        hosted: host.http(scan.profile),
+        requested: false,
+        status: Status::AlreadyConfigured,
+        message: None,
+        changes: None,
+        manual_action: None,
+        checked: None,
+    };
+    if let State::Manual { legacy_configured } = scan.state {
+        agent.status = Status::ManualActionRequired;
+        agent.manual_action = Some(report::manual(
+            host.directory_url.as_deref().unwrap(),
+            &host.name,
+            legacy_configured,
+        ));
+        return agent;
+    }
+    let route = catalog
+        .route(host, paths, options.scope, scan.profile)
+        .expect("validated scope");
+    agent.requested = scan.state != State::Checked(Check::Configured);
+    let retry = options.command(Some(id));
+    let path = paths.display(&route.path);
+    let unchanged = if options.guidance || multiple {
+        "The MCP configuration was left unchanged."
+    } else {
+        "Nothing was changed."
+    };
+    if let Some(error) = &scan.file_error {
+        agent.status = Status::Failed;
+        if scan.state == State::Checked(Check::ProbeFailed) {
+            agent.changes = Some(vec![]);
+        }
+        agent.message = Some(file_failure(
+            &route.path,
+            error,
+            paths,
+            &retry,
+            unchanged,
+            json,
+        ));
+        return agent;
+    }
+    let Some(plan) = catalog
+        .plan(id, paths, options.scope, scan, Action::Install)
+        .await
+    else {
+        let disabled = scan.state == State::Checked(Check::Disabled);
+        let mut problem = report::check_issue(id, agent.name, &path, scan);
+        if !disabled {
+            problem.push_str(" The existing configuration was left unchanged.");
+        }
+        let suffix = if json { " --json" } else { "" };
+        agent.status = Status::Failed;
+        agent.changes = Some(vec![]);
+        agent.message = Some(format!("{problem} Retry with `{retry}{suffix}`."));
+        return agent;
+    };
+    if route.method != Method::ConfigFile {
+        let detail = match id {
+            "codex-cli" => "codex mcp get githits --json".into(),
+            "pi" => format!(
+                "{} list",
+                scan.available
+                    .as_ref()
+                    .unwrap()
+                    .command
+                    .as_ref()
+                    .unwrap()
+                    .display()
+            ),
+            _ => path,
+        };
+        agent.checked = Some(format!("checked via {detail}"));
+    }
+    if !agent.requested {
+        agent.changes = Some(
+            plan.preview()
+                .map(|step| match step {
+                    Preview::File(path) => Change::config(path.into(), file::Change::Unchanged),
+                    Preview::Command(command) => Change::command(command, false),
+                })
+                .collect(),
+        );
+        return agent;
+    }
+    let result = plan.execute().await;
+    agent.changes = Some(
+        result
+            .changes
+            .into_iter()
+            .map(|change| match change {
+                executor::Change::File { path, change } => Change::config(path, change),
+                executor::Change::Command { command, ran } => Change::command(command, ran),
+            })
+            .collect(),
+    );
+    agent.message = match result.outcome {
+        Outcome::Success => {
+            agent.status = Status::Success;
+            None
+        }
+        Outcome::Unchanged => None,
+        Outcome::Failed(message) => Some(message),
+        Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
+        Outcome::FileFailed(error) => {
+            if route.method == Method::ConfigFile
+                && agent.changes.as_ref().is_some_and(Vec::is_empty)
+            {
+                agent.changes = None;
+            }
+            Some(file_failure(
+                &route.path,
+                &error,
+                paths,
+                &retry,
+                unchanged,
+                json,
+            ))
+        }
+        Outcome::Absent | Outcome::Removed | Outcome::PiUnchecked { .. } => unreachable!("install"),
+    };
+    if agent.message.is_some() {
+        agent.status = Status::Failed;
+    }
+    agent
+}
+
+fn guidance(
+    agents: &[(&str, Profile)],
+    paths: &Paths<'_>,
+    options: Options,
+    base: &Path,
+    json: bool,
+) -> Guidance {
+    let result = guidance::Plan::new(agents, options.scope, base, false).install();
+    if result.changes.is_empty() && result.failures.is_empty() {
+        return Guidance {
+            status: Status::Skipped,
+            message: "no selected tools need guidance".into(),
+            changes: None,
+        };
+    }
+    let changes: Vec<_> = result
+        .changes
+        .into_iter()
+        .map(|item| Change::File {
+            kind: if item.skill { "skill" } else { "managed-block" },
+            path: item.path,
+            change: match item.effect {
+                mutation::Effect::Created => "created",
+                mutation::Effect::Updated => "updated",
+                mutation::Effect::Removed => "removed",
+                mutation::Effect::Unchanged => "unchanged",
+            },
+        })
+        .collect();
+    let mut failures = result.failures.into_iter();
+    let (status, message) = match failures.next() {
+        Some(mutation::Failure::Install(path, err)) => {
+            let ids = agents
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>()
+                .join(",");
+            (
+                Status::Failed,
+                file_failure(
+                    &path,
+                    &err,
+                    paths,
+                    &options.command(Some(&ids)),
+                    "This file was left unchanged.",
+                    json,
+                ),
+            )
+        }
+        Some(mutation::Failure::Verification) => (
+            Status::Failed,
+            "Guidance verification failed; historical skill files were left unchanged.".into(),
+        ),
+        Some(first) => {
+            let errors = std::iter::once(first)
+                .chain(failures)
+                .filter_map(|failure| match failure {
+                    mutation::Failure::Cleanup(path, _) => {
+                        Some(format!("{}: guidance cleanup failed", path.display()))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                Status::Failed,
+                format!("Active guidance is ready, but historical skill cleanup failed: {errors}"),
+            )
+        }
+        None if changes.iter().any(|change| {
+            !matches!(
+                change,
+                Change::File {
+                    change: "unchanged",
+                    ..
+                }
+            )
+        }) =>
+        {
+            (Status::Success, "Guidance installed successfully".into())
+        }
+        None => (
+            Status::AlreadyConfigured,
+            "GitHits guidance already configured".into(),
+        ),
+    };
+    Guidance {
+        status,
+        message,
+        changes: Some(changes),
+    }
+}
+
+pub(super) async fn run(
+    catalog: &Catalog,
+    paths: &Paths<'_>,
+    options: Options,
+    scans: &Scans<'_>,
+    raw: &str,
+    json: bool,
+) -> ExitCode {
+    let Ok(ids) = validate(catalog, scans, raw, json) else {
+        return ExitCode::FAILURE;
+    };
+    if !json {
+        println!("Installing GitHits MCP:\n");
+    }
+    let mut result = Install {
+        options,
+        agents: Vec::new(),
+        guidance: None,
+        auth: Auth::NotApplicable,
+    };
+    let (automatic, manual): (Vec<_>, Vec<_>) = ids
+        .into_iter()
+        .partition(|id| !matches!(scans[id].state, State::Manual { .. }));
+    let targets: Vec<_> = automatic
+        .iter()
+        .map(|&id| (id, scans[id].profile))
+        .collect();
+    for id in automatic.into_iter().chain(manual) {
+        result.agents.push(
+            install_agent(
+                catalog,
+                paths,
+                options,
+                id,
+                &scans[id],
+                targets.len() > 1,
+                json,
+            )
+            .await,
+        );
+    }
+    if options.guidance {
+        result.guidance = Some(guidance(&targets, paths, options, result.base(paths), json));
+    }
+    if !json {
+        report::sections(catalog, paths, &result, &targets);
+    }
+    let auth = result.authentication(crate::auth::staged_status()).await;
+    result.auth = auth.as_ref().copied().unwrap_or(Auth::Unknown);
+    if json {
+        report::install_json(&result);
+    } else {
+        report::completion(catalog, paths, &result);
+    }
+    if let Err(error) = auth {
+        if json {
+            eprintln!("{}", error.json());
+        } else {
+            eprintln!(
+                "{}",
+                crate::error_text(&error, crate::terminal::stderr_width(80))
+            );
+        }
+        return ExitCode::FAILURE;
+    }
+    if result.failed() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn agent(id: &'static str, hosted: bool, status: Status) -> Agent<'static> {
+        Agent {
+            id,
+            name: id,
+            hosted,
+            requested: status != Status::AlreadyConfigured,
+            status,
+            message: None,
+            changes: None,
+            manual_action: None,
+            checked: None,
+        }
+    }
+
+    fn result(agents: Vec<Agent<'static>>) -> Install<'static> {
+        Install {
+            options: Options {
+                scope: Scope::User,
+                profile: None,
+                guidance: true,
+                no_color: true,
+            },
+            agents,
+            guidance: None,
+            auth: Auth::NotApplicable,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_usable_local_changes_check_cli_auth() {
+        use Status::*;
+        for (agents, auth) in [
+            (vec![agent("cline", false, Failed)], Auth::NotApplicable),
+            (
+                vec![agent("cline", false, AlreadyConfigured)],
+                Auth::NotApplicable,
+            ),
+            (
+                vec![
+                    agent("cursor", true, Success),
+                    agent("cline", false, Failed),
+                ],
+                Auth::Cursor,
+            ),
+            (
+                vec![agent("cursor", true, Success), agent("cline", true, Failed)],
+                Auth::Cursor,
+            ),
+            (
+                vec![
+                    agent("cursor", true, Success),
+                    agent("cline", false, AlreadyConfigured),
+                ],
+                Auth::Cursor,
+            ),
+            (vec![agent("kiro", true, Success)], Auth::Hosted),
+            (vec![agent("cursor", true, AlreadyConfigured)], Auth::Cursor),
+            (
+                vec![agent("claude-desktop", false, ManualActionRequired)],
+                Auth::NotApplicable,
+            ),
+        ] {
+            let never = async { panic!("unexpected sign-in check") };
+            assert_eq!(result(agents).authentication(never).await.unwrap(), auth);
+        }
+        for (valid, expected) in [
+            (Some(true), Auth::Authenticated),
+            (Some(false), Auth::Required),
+            (None, Auth::Unknown),
+        ] {
+            let report = result(vec![
+                agent("cursor", true, Success),
+                agent("cline", false, Success),
+            ]);
+            assert_eq!(
+                report.authentication(async { Ok(valid) }).await.unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn report_non_utf8_project_path_after_a_write() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"project\xff/mcp.json"));
+    let change = Change::config(path.to_owned(), file::Change::Created);
+    assert_eq!(json!(change)["path"], "project\u{fffd}/mcp.json");
+}

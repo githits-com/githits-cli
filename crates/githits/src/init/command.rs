@@ -1,9 +1,9 @@
-use super::config::file::Error as FileError;
-use super::status::{Check, State};
+use super::status::{Check, Scan, State};
 use super::{Catalog, Paths, Profile, Scope, guidance, report};
 use crate::auth;
 use clap::Args;
 use futures_util::future::join_all;
+use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::json;
 use std::{env, process::ExitCode};
@@ -42,9 +42,10 @@ pub(crate) struct InitArgs {
     /// Scan supported agents without installing.
     #[arg(long)]
     detect_agents: bool,
-    #[arg(long, value_name = "ids", hide = true, allow_hyphen_values = true)]
+    /// Install MCP server for comma-separated agent IDs from --detect-agents.
+    #[arg(long, value_name = "ids", allow_hyphen_values = true)]
     install_agents: Option<String>,
-    /// Emit JSON for agent detection.
+    /// Emit JSON for --detect-agents or --install-agents.
     #[arg(long)]
     json: bool,
 }
@@ -147,27 +148,44 @@ impl Entry<'_> {
     }
 }
 
-async fn detect<'a>(catalog: &'a Catalog, paths: &Paths<'_>, options: Options) -> Vec<Entry<'a>> {
+async fn scan<'a>(
+    catalog: &'a Catalog,
+    paths: &Paths<'_>,
+    options: Options,
+) -> IndexMap<&'a str, Scan> {
     let started = std::time::Instant::now();
     let scope = options.scope.label();
     trace!("scan:start scope={scope} total={}", catalog.hosts.len());
-    let checks = catalog.hosts.iter().map(|(id, host)| async move {
+    let checks = catalog.hosts.keys().map(|id| async move {
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
         let scan = catalog
             .scan_host(id, paths, options.scope, options.profile)
             .await;
-        let result = entry(id, host, scan, options, paths);
+        let status = status(&scan);
         trace!(
             "agent:end agent={id} status={} elapsedMs={}",
-            result.status,
+            status,
             start.elapsed().as_millis()
         );
-        result
+        (id.as_str(), scan)
     });
     let entries = join_all(checks).await;
     trace!("scan:end elapsedMs={}", started.elapsed().as_millis());
-    entries
+    entries.into_iter().collect()
+}
+
+fn status(scan: &Scan) -> &'static str {
+    match scan.state {
+        State::NotDetected => "not_detected",
+        State::Unsupported => "unsupported_project_config",
+        State::Manual { .. } => "manual_action_required",
+        State::Checked(_) if scan.file_error.is_some() => "probe_failed",
+        State::Checked(Check::Configured) => "already_configured",
+        State::Checked(Check::Disabled) => "disabled",
+        State::Checked(Check::ProbeFailed) => "probe_failed",
+        State::Checked(_) => "needs_setup",
+    }
 }
 
 fn entry<'a>(
@@ -182,16 +200,7 @@ fn entry<'a>(
     } else {
         paths.home
     };
-    let status = match scan.state {
-        State::NotDetected => "not_detected",
-        State::Unsupported => "unsupported_project_config",
-        State::Manual { .. } => "manual_action_required",
-        State::Checked(_) if scan.file_error.is_some() => "probe_failed",
-        State::Checked(Check::Configured) => "already_configured",
-        State::Checked(Check::Disabled) => "disabled",
-        State::Checked(Check::ProbeFailed) => "probe_failed",
-        State::Checked(_) => "needs_setup",
-    };
+    let status = status(&scan);
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
             guidance::status(id, options.scope, scan.profile, base)
@@ -234,50 +243,14 @@ fn entry<'a>(
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);
-                let recovery = match scan.file_error {
-                    Some(FileError::InvalidUtf8) => {
-                        format!("`{name}` is not valid UTF-8 text. Save it as UTF-8.")
-                    }
-                    Some(FileError::Dangling { link, target }) => {
-                        let folder = link != path;
-                        let link = paths.display(&link);
-                        let target = paths.display(&target);
-                        let context = if folder {
-                            format!("Cannot check `{name}`. ")
-                        } else {
-                            String::new()
-                        };
-                        let restore = if folder {
-                            format!("the `{target}` folder")
-                        } else {
-                            format!("`{target}`")
-                        };
-                        format!(
-                            "{context}The link `{link}` points to `{target}`, which is missing. Restore {restore} or remove the link."
-                        )
-                    }
-                    _ if status == "disabled" => {
-                        format!("Re-enable or remove the disabled `githits` entry in `{name}`.")
-                    }
-                    _ if id == "pi" => {
-                        let command = scan
-                            .available
-                            .as_ref()
-                            .and_then(|a| a.command.as_deref())
-                            .expect("Pi discovery resolves its command");
-                        let executable = if command == std::path::Path::new("pi") {
-                            String::new()
-                        } else {
-                            format!(" using `{}`", command.display())
-                        };
-                        format!(
-                            "Could not read Pi's settings. Run `pi list`{executable} to see the error, then check permissions, syntax and the GitHits entry in `{name}`."
-                        )
-                    }
-                    _ => format!(
-                        "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{name}`.",
-                        host.name
-                    ),
+                let recovery = if let Some(issue) = scan
+                    .file_error
+                    .as_ref()
+                    .and_then(|error| report::file_issue(path, error, paths, None))
+                {
+                    format!("{issue}.")
+                } else {
+                    report::check_issue(id, &host.name, &name, &scan)
                 };
                 Some(format!("{recovery} Rerun detection after resolving it."))
             }
@@ -322,13 +295,6 @@ impl InitArgs {
         if let Some(message) = error {
             return invalid(message, self.json, false);
         }
-        if self.install_agents.is_some() {
-            return invalid(
-                "Agent installation is unavailable in this native build.",
-                self.json,
-                false,
-            );
-        }
         let options = Options {
             scope: if self.project {
                 Scope::Project
@@ -346,7 +312,7 @@ impl InitArgs {
             no_color: self.no_color,
         };
         let catalog = Catalog::load();
-        if !self.detect_agents {
+        if !staged {
             use std::io::IsTerminal;
             if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
                 eprintln!(
@@ -376,7 +342,14 @@ impl InitArgs {
             cwd: &cwd,
             variable: &|key| env::var(key).ok(),
         };
-        let entries = detect(&catalog, &paths, options).await;
+        let scans = scan(&catalog, &paths, options).await;
+        if let Some(ids) = self.install_agents {
+            return super::install::run(&catalog, &paths, options, &scans, &ids, self.json).await;
+        }
+        let entries: Vec<_> = scans
+            .into_iter()
+            .map(|(id, scan)| entry(id, &catalog.hosts[id], scan, options, &paths))
+            .collect();
         if self.json {
             report::json(&entries, options);
         } else {

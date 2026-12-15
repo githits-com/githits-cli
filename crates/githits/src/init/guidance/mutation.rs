@@ -25,7 +25,10 @@ pub(crate) struct Change {
 pub(crate) enum Failure {
     Install(PathBuf, file::Error),
     Verification,
-    Cleanup(PathBuf, file::Error),
+    Cleanup(
+        PathBuf,
+        #[cfg_attr(not(test), expect(dead_code, reason = "uninstall diagnostics"))] file::Error,
+    ),
 }
 
 #[derive(Default, Debug)]
@@ -99,6 +102,7 @@ impl Plan {
         }
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
     fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
         let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
         let mut plan = Self::new(&agents, scope, base, false);
@@ -106,6 +110,7 @@ impl Plan {
         plan.active
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
     pub(crate) fn uninstall(
         ids: &[&str],
         protected: &[&str],

@@ -162,6 +162,10 @@ impl Catalog {
     }
 
     /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "project uninstall is wired separately")
+    )]
     pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
         let mut seen = HashSet::new();
         self.hosts

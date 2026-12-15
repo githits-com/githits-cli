@@ -21,33 +21,16 @@ pub(crate) use command::InitArgs;
 mod config;
 #[cfg(test)]
 mod config_tests;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "staged and terminal setup will consume command plans"
-    )
-)]
 mod executor;
 #[cfg(test)]
 mod executor_tests;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "staged setup and uninstall consume guidance outcomes"
-    )
-)]
 mod guidance;
+mod install;
 mod report;
 mod status;
 #[cfg(test)]
 mod tests;
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "shared by the staged command and file executors")
-)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Install,
