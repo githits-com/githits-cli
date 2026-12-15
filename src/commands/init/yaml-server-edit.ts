@@ -81,7 +81,16 @@ function valueEnd(node: Member["key"]): number {
   while (token?.type === "block-map" || token?.type === "block-seq") {
     const last: CST.CollectionItem | undefined = token.items.at(-1);
     if (!last?.value) {
-      const newline = last?.sep?.find((part) => part.type === "newline");
+      // An explicit key may span lines before its colon. Empty sequence
+      // items store the dash and line ending together in the start tokens.
+      const parts = token.type === "block-map" ? last?.sep : last?.start;
+      if (!parts) break;
+      const marker = parts.findIndex(
+        (part) => part.type === "map-value-ind" || part.type === "seq-item-ind",
+      );
+      const newline = parts.find(
+        (part, index) => index > marker && part.type === "newline",
+      );
       if (newline) return newline.offset + newline.source.length;
       break;
     }

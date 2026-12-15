@@ -105,6 +105,24 @@ describe("Hermes YAML source edits", () => {
       });
     });
   }
+  for (const field of [
+    "    ? env\n    : # old\n",
+    "    notes:\n      - # old\n",
+  ]) {
+    it(`keeps comments after ${JSON.stringify(field)}`, () => {
+      const prefix = "mcp_servers:\n";
+      const tail = "  # keep\n  other: {}\n";
+      const source = prefix + "  GitHits:\n" + field + tail;
+      expect(add(source)).toEqual({
+        status: "updated",
+        content: prefix + "  GitHits:\n    url: fixture\n" + tail,
+      });
+      expect(remove(source)).toEqual({
+        status: "removed",
+        content: prefix + tail,
+      });
+    });
+  }
   it("appends before a footer after an empty field in a neighboring server", () => {
     const prefix = "mcp_servers:\n  other:\n    key:\n";
     expect(add(prefix + "# footer\n")).toEqual({
