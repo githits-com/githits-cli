@@ -1132,10 +1132,14 @@ out of the transport-neutral tool library.
        for guided and `--yes` setup. Keep the existing sign-in eligibility,
        skip and fatal preflight rules. Share staged override validation
        in the container. Let init capture a failed refresh save from the
-       token manager instead of printing the standalone warning. Do not
-       read or exchange tokens twice. Carry typed outcomes for an unavailable
+       token manager instead of printing the standalone warning. Add no
+       token reads. Keep the lock and login rechecks. Refresh at most once
+       per attempt. Carry typed outcomes for an unavailable
        keychain, expired callback and unsaved browser sign-in from storage
-       and login. Keep ordinary failures retryable in guided setup.
+       and login. For these three and ordinary failures keep guided Retry,
+       Continue and Cancel. Show recovery only after Continue and discard
+       it on a successful retry. An invalid override or unsaved refresh
+       goes straight to installation without retry or browser login.
        Preserve standalone login and staged output.
        - Show one warning in Sign in and one action in Next Steps, including
          mixed, failed and CLI skills installs. Never claim readiness on
@@ -1144,12 +1148,23 @@ out of the transport-neutral tool library.
          login with the original browser and port choices after expiry.
          For keychain reads show unlock, automation and plaintext choices,
          respecting shell overrides and the active settings path.
-       - Verify with injected auth outcomes, terminal text at two widths,
+         Show CLI skills recovery under Next Steps after any reload
+         reminder, without claiming MCP was configured. Give the OS
+         reason for file errors without a Node error code or file path.
+       - Test early and expired refresh with a real token manager and
+         fake store and service. Check one exchange and one warning
+         (standalone stderr only outside init). Exercise unavailable
+         reads through migrating storage and expiry and save failures
+         through the login flow. Verify injected outcomes, text at two widths,
          staged JSON, and isolated first and repeat PTY runs. Remove the
          invalid override comparison exception. In the failing Codex
          fixture verify each host reached one add and returned failure
          on each run, reporting only the command phases and detection
          outcome if the fixture missed the two-second probe deadline.
+         Fail even if both hosts miss it. Render both hosts for review,
+         including mixed and failed setup and TypeScript guided and
+         CLI skills success and failure. Update the setup output contract
+         and add a CLI patch fragment with no MCP package change.
      - **Two small TypeScript corrections after sign-in.** Exclude
        guidance failures from the number of failed MCP tools while
        retaining failure status and the guidance row. Compose only
