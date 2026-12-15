@@ -188,6 +188,10 @@ describe("package release boundaries", () => {
         "utf8",
       );
       const workflow = parseYaml(source);
+      expect(workflow.concurrency).toEqual({
+        group: "${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": false,
+      });
       expect(Object.keys(workflow.on).sort()).toEqual(
         job === "publish"
           ? ["pull_request", "workflow_dispatch"]

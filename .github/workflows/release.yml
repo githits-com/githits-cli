@@ -5,6 +5,10 @@ on:
 
 permissions: {}
 
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: false
+
 jobs:
     reject_ref:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}

@@ -254,6 +254,10 @@ gh workflow run release.yml --ref "$CLI_TAG"
 gh workflow run mcp-release.yml --ref "$MCP_TAG" -f dry_run=false
 ```
 
+Each workflow runs one dispatch at a time per tag. A repeat dispatch waits
+for the active run to finish. GitHub keeps only the newest pending run for
+that workflow and tag.
+
 Check the run's `headSha` against the approved SHA. Follow publication through
 the public npm version and its `gitHead`, GitHub release and, for the CLI,
 the versioned MCP Registry entry. Record the links and verification on the PR.
