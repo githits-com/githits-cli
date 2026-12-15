@@ -993,6 +993,9 @@ out of the transport-neutral tool library.
        second server, even temporarily. Verify one canonical entry.
      - If add fails after removal, say the hosted entry was removed,
        show the exact command to restore it and give the scoped retry.
+       Pin that retry to the selected transport (`--remote` for a
+       preserved hosted entry). Run it without first restoring and
+       check for one canonical entry in text and JSON in both hosts.
        Test failed removal, failed add, misleading already-exists
        responses, both Gemini forms, all profiles, custom homes, repeat
        setup and command order in both hosts. Render for audit, update
