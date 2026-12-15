@@ -172,7 +172,12 @@ head is the reviewed commit and compare its merge base with current main.
 If main advanced, inspect the intervening commits and fragments, including
 changes without fragments. Reconcile the release from the last published
 versions, update the PR and rerun affected checks. Do not bump the prepared
-versions a second time. Verify the actual merge against the reviewed delta.
+versions a second time.
+
+If reconciliation changes what ships or any release version, summarize the
+changes, report the revised PR head SHA and obtain fresh merge approval
+before merging. Unrelated changes on main do not invalidate approval.
+Verify the actual merge against the reviewed delta.
 
 ## Tag the tested release
 

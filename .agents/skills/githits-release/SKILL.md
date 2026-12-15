@@ -29,6 +29,9 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
   intervening change and reconcile new fragments against the last published
   versions. Update the PR and recheck affected surfaces before merging. Never
   apply the bump a second time to an already prepared version.
+- If reconciliation changes what ships or any release version, summarize
+  the changes, report the revised PR head SHA and obtain fresh merge approval.
+  Unrelated changes on main do not invalidate approval.
 - After approval, merge only the approved PR. Record its merge SHA. Wait for
   the `Main` push run on that exact SHA to pass and verify that the merged
   tree contains the reviewed release. A green run on a different commit
