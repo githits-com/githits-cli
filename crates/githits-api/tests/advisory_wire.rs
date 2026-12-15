@@ -134,7 +134,7 @@ async fn validates_page_parameters_before_loading_credentials() {
 #[tokio::test]
 async fn continuation_diagnostics_and_opaque_cursor_survive_a_stale_page() {
     let (url, wire) = server(400, r#"{"code":"VALIDATION_ERROR","detail":"Stale page","retryable":false,"diagnostics":[{"section":"affected_packages","code":"STALE","message":"Restart","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}"#).await;
-    let mut request = AdvisoryRequest::new("id").unwrap();
+    let mut request = AdvisoryRequest::new("GHSA-id").unwrap();
     request.after = Some(" +/=?& ");
     request.limit = Some(8);
     let Err(AdvisoryError::Problem(problem)) = client(url).advisory(request).await else {
