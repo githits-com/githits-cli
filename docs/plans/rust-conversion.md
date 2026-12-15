@@ -596,8 +596,42 @@ out of the transport-neutral tool library.
    Use the existing compare_init_hosts CI step including Windows shims.
    Confirm that file routes cannot execute commands. This assumes only the
    four current CLI adapters and user scope, checked against the shared
-   catalog. Pi's adapter and shared project file follow the file editors,
-   as do hosted Q and Codex and the project file routes.
+   catalog.
+
+   **Complete selected MCP routes after the file editors.** Extend the
+   existing init executor's ordered plan to represent a command or a file
+   step. Resolve the profile and scope from the scan and catalog. Use the
+   same steps for preview, execution, changes and partial failure. The
+   executor owns order and overall verification. The file transaction owns
+   preflight, exact bytes and persisted-file verification. Preserve typed
+   file errors for later recovery output. No second catalog or public
+   command wiring in this increment.
+
+   - Hosted Amazon Q and Codex use their user files. Project routes use
+     project files, never user command replacements. Check unsupported,
+     manual and blocked installs without mutating. Uninstall still selects
+     legacy user definitions independently of the requested setup profile.
+   - Pi uses the discovered executable, including absolute paths. On setup
+     check the adapter immediately before installation, skip an installed
+     adapter and check the file independently. Match the user-only Pi
+     fields and standard project shapes. Stop at a failed step, retaining
+     earlier changes. A rerun repairs the remaining step.
+   - User Pi removal edits the file first, then removes the adapter as a
+     required step. A missing Pi executable permits stale user file cleanup
+     only. Project removal deduplicates by path, server map and folded server
+     name across the catalog, including Claude Code and Pi. It needs no
+     installed agent and never removes the global adapter. Selection,
+     reporting and obsolete project marker cleanup belong to uninstall.
+   - Compare both profiles and scopes with TypeScript factories and real
+     handlers under isolated homes and stubs. Check ordered calls, file
+     bytes, unchanged rows, stale scans, missing executables, adapter-only
+     and file-only states, disabled and failed checks, failed second steps
+     and reruns. Exercise both orders of Claude and Pi setup on the same
+     project and a single removal. Verify installed state and document any
+     inherited TypeScript verification gaps before correcting them in a
+     paired change. Keep the existing Linux and Windows comparison entry
+     points.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker
