@@ -5601,3 +5601,131 @@ fn verbose_advisory_keeps_projected_source_and_sanitizes_only_terminal_text() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn advisory_missing_token_keeps_both_recovery_options() {
+    let home = tempfile::tempdir().unwrap();
+    let output = without_npm_update_check()
+        .env_remove("GITHITS_API_TOKEN")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("GITHITS_AUTH_STORAGE", "file")
+        .env("GITHITS_MCP_URL", "http://127.0.0.1:1")
+        .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
+        .args(["vulns", "CVE-valid", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let d =
+        &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0]["diagnostics"][0];
+    assert_eq!(d["code"], "AUTH_REQUIRED");
+    assert_eq!(d["action"], "githits login");
+    assert!(
+        d["message"]
+            .as_str()
+            .unwrap()
+            .contains("set GITHITS_API_TOKEN")
+    );
+}
+
+#[test]
+fn advisory_ambiguity_keeps_candidates_and_truncation() {
+    let (api, server) = api_fixture_server(
+        "409 Conflict",
+        r#"{"code":"AMBIGUOUS_VULNERABILITY_ID","detail":"Choose an ID.","candidate_ids":["OSV-a","OSV-b"],"candidate_ids_truncated":true}"#,
+    );
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", api)
+        .args(["vulns", "CVE-valid", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let d =
+        &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0]["diagnostics"][0];
+    assert_eq!(d["candidateIds"], serde_json::json!(["OSV-a", "OSV-b"]));
+    assert_eq!(d["candidateIdsTruncated"], true);
+    server.join().unwrap();
+}
+
+#[test]
+fn advisory_evidence_keeps_withdrawals_partial_displays_and_raw_ranges_distinct() {
+    use serde_json::json;
+    let mut fixture: Value = serde_json::from_str(ADVISORY).unwrap();
+    let mut local = fixture["affected_packages"]["entries"][0]["advisories"][0].clone();
+    local["aliases"] = json!([]);
+    local["withdrawn_at"] = json!("2026-03-01");
+    local["affected_version_ranges"] = Value::Null;
+    local["affected_version_display"] = json!({"ranges":["<3"],"total_count":2,"truncated":true});
+    local["content_safety"] = json!({"filtered":true,"modifications":["removed controls"]});
+    let live = json!({
+        "osv_id":"GHSA-aaaa-bbbb-cccc","source_url":"https://example.test/record",
+        "modified_at":"2026-01-01","withdrawn_at":null,"affected":fixture["advisory"]["affected"],
+        "content_safety":fixture["advisory"]["content_safety"],"fixed_in_versions":[],
+        "affected_version_ranges":["osv-invalid:broken","1","2","3","4","5","6","7","8","9","10"],
+        "affected_version_display":null
+    });
+    fixture["affected_packages"]["entries"] = json!([
+        {"package":{"name":"example.test/lib","registry":"go","ecosystem":"Go"},"source_evidence":live,"advisories":[]},
+        {"package":{"name":"lib2","registry":"other","ecosystem":"Other"},"source_evidence":null,"advisories":[local]}
+    ]);
+    fixture["affected_packages"]["page_info"]["total_count"] = json!(2);
+    for verbose in [false, true] {
+        for machine in [false, true] {
+            let (api, server) = api_fixture_server("200 OK", fixture.to_string());
+            let mut cmd = without_npm_update_check();
+            cmd.env("GITHITS_API_TOKEN", "fixture")
+                .env("GITHITS_PUBLIC_API_URL", api)
+                .args(["vulns", "CVE-valid"]);
+            if verbose {
+                cmd.arg("--verbose");
+            }
+            if machine {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            server.join().unwrap();
+            assert!(output.status.success());
+            if machine {
+                let report =
+                    &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+                assert_eq!(report["sources"][1]["relationship"], "related");
+                assert_eq!(report["sources"][1]["withdrawnAt"], "2026-03-01");
+                let packages = &report["packages"];
+                assert_eq!(packages[0]["assessment"], "module_or_toolchain");
+                assert_eq!(packages[1]["assessment"], "unsupported_registry");
+                let live = &packages[0]["evidence"][0];
+                assert_eq!(live["affectedTruncated"], true);
+                assert_eq!(live["affectedTotal"], 11);
+                assert_eq!(live["affectedRanges"].as_array().unwrap().len(), 10);
+                let local = &packages[1]["evidence"][0];
+                assert_eq!(local["affectedRanges"], Value::Null);
+                assert_eq!(local["affectedDisplay"]["ranges"], json!(["<3"]));
+                assert_eq!(live.get("details").is_some(), verbose);
+                if verbose {
+                    assert_eq!(live["details"][0]["rawAffected"][10], "10");
+                    assert_eq!(live["details"][0]["advisoryAffectedIndexes"], json!([0]));
+                    assert_eq!(local["details"][0]["reportedPackage"]["name"], "lib");
+                    assert_eq!(local["details"][0]["normalization"]["filtered"], true);
+                }
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                for label in [
+                    "WITHDRAWN",
+                    "unevaluable source range",
+                    "Showing 10 of 11 spans",
+                    "Display: 1 of 2 spans",
+                ] {
+                    assert!(text.contains(label), "{text}");
+                }
+                for label in [
+                    "Source package: NPM:lib",
+                    "Raw affected:",
+                    "Content normalization:",
+                ] {
+                    assert_eq!(text.contains(label), verbose, "{text}");
+                }
+            }
+        }
+    }
+}
