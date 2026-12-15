@@ -1,4 +1,4 @@
-use super::executor::{Action, Outcome};
+use super::executor::Outcome;
 use super::status::{Check, Scan, State};
 use super::*;
 use serde_json::{Value, json};
