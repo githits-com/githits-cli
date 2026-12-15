@@ -115,6 +115,26 @@ The new aggregate `changelog.statements` contract exposes per-version coverage
 membership and complete pages beyond the legacy risk-item cap. Client adoption
 is documented in [upgrade review](../implementation/pkg-upgrade-review.md).
 
+Structured supersession/revert relationships remain unavailable. That requires
+backend API design, not client heuristics, and stays outside this migration.
+Preserve the concrete requirements in the
+[upgrade review limitations](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules).
+Consumer applicability remains the calling agent's job.
+
+Concrete remaining case: Express 5.2.0 describes a security fix for
+CVE-2024-51999; 5.2.1 says the prior change was erroneous, reverted, and the CVE
+rejected. Separate versioned quotes are available, but no field links the earlier
+claim to its correction. A reader must reconcile them manually; tier counts do
+not describe the effective state at the target version.
+
+Outcome: backend-provided supersession/revert relationships that retain the
+original statements and cite the correcting statement's version/source evidence.
+Acceptance: fixtures for that Express range expose the relationship with locators
+and provenance; clients can display it without keyword-based guessing or a
+package verdict. This needs backend/domain design and remains outside the
+completed statement migration. Private-code applicability still requires local
+usage inspection and before/after checks by the caller.
+
 ### Single-call statement evidence
 
 Detailed TypeScript reviews currently fetch statement pages with sequential
@@ -143,32 +163,32 @@ Client adoption replaces the `changelog.statements` page loop and the per-packag
 continuations in TypeScript and in the public API. Rust already makes one public
 aggregate request. Statement evidence reaches it when the public API adds its
 planned statement selection on top of this field.
-Acceptance: one request per review batch in every host, measured against the
-7-request Django baseline, and a 30-review payload under `all` that completes
-inside the existing timeout chain. Detailed development sizes so far are
-Django 4.2.1 to 5.2.1 with 630 items (489 KB) under `all` and 244 (198 KB) under
-`focused`, and Biome 2.4.2 to 2.4.15 with 875 items (820 KB) under `all` and
-8 under `focused`. Start once the field exists in the development backend.
+Measured development envelope for detailed JSON (statement items only):
 
-Structured supersession/revert relationships remain unavailable. That requires
-backend API design, not client heuristics, and stays outside this migration.
-Preserve the concrete requirements in the
-[upgrade review limitations](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules).
-Consumer applicability remains the calling agent's job.
+| Range | `all` | `focused` |
+| --- | --- | --- |
+| Django 3.2 to 5.2.1 | 1,376 items, 1.06 MB | 600 items, 485 KB |
+| Biome 2.4.2 to 2.4.15 | 875 items, 820 KB | 8 items, 6 KB |
 
-Concrete remaining case: Express 5.2.0 describes a security fix for
-CVE-2024-51999; 5.2.1 says the prior change was erroneous, reverted, and the CVE
-rejected. Separate versioned quotes are available, but no field links the earlier
-claim to its correction. A reader must reconcile them manually; tier counts do
-not describe the effective state at the target version.
+With full item arrays, security and dependency issues, the estimated full
+response for 30 identical Django reviews is 38.6 MB under `all` and 21.2 MB
+under `focused` (Biome: 31.4 MB and 7.0 MB). One Django review is about 1.3 MB.
+No fixed byte maximum applies while statements carry full text.
 
-Outcome: backend-provided supersession/revert relationships that retain the
-original statements and cite the correcting statement's version/source evidence.
-Acceptance: fixtures for that Express range expose the relationship with locators
-and provenance; clients can display it without keyword-based guessing or a
-package verdict. This needs backend/domain design and remains outside the
-completed statement migration. Private-code applicability still requires local
-usage inspection and before/after checks by the caller.
+Acceptance:
+
+- One request per review batch in every host, compared with the 7-request
+  Django baseline.
+- A rich 30-review response under `all` completes inside the existing timeout
+  chain, with backend memory verified by the backend plan.
+- Consumers decode it: the TypeScript CLI and local MCP, the public API relay,
+  and the Rust CLI and MCP each complete a 30-review `all` request within the
+  timeout chain, with peak memory measured. The hosted MCP server's result
+  handling is verified with the same request.
+- Compact and text views stay small because they never select full text or
+  items beyond their view.
+
+Start once the field exists in the development backend.
 
 ## MCP upgrade-review package coordinates
 
