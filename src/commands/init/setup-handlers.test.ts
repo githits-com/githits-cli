@@ -68,11 +68,13 @@ it("limits host command repair to one exact hosted alias", () => {
     '"GitHits":42',
   ]) {
     for (const gemini of [true, false])
-      expect(commandEntry(`{"mcpServers":{${members}}}`, gemini)).toBe("other");
+      expect(commandEntry(`{"mcpServers":{${members}}}`, gemini)).toEqual({
+        nonExact: "GitHits",
+      });
   }
   const legacy =
     '{"mcpServers":{"GitHits":{"httpUrl":"https://mcp.githits.com"}}}';
-  expect(commandEntry(legacy, false)).toBe("other");
+  expect(commandEntry(legacy, false)).toEqual({ nonExact: "GitHits" });
   expect(commandEntry(legacy, true)).toEqual({
     key: "GitHits",
     shape: "httpUrl",

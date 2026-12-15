@@ -401,7 +401,10 @@ async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
-        conflict: matches!(scan.file_error, Some(file::Error::Duplicates(_))),
+        conflict: matches!(
+            scan.file_error,
+            Some(file::Error::Duplicates(_) | file::Error::NonExactAlias(_))
+        ),
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,

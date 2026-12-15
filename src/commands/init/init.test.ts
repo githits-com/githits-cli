@@ -5780,7 +5780,7 @@ describe("initAction", () => {
     const text = getLogOutput().join(" ").replace(/\s+/g, " ");
     expect(text).toContain("contains both `GitHits` and `githits`");
     expect(text).toContain(
-      "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.",
+      "Skipped until the GitHits entry above is fixed. Running setup again installs it.",
     );
     expect(text).toContain("Nothing was changed.");
   });

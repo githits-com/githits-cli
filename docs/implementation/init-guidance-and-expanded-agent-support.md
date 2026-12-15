@@ -120,7 +120,11 @@ longer tells setup to preserve hosted access. If the original entry
 changed or remains installed, the retry keeps the original flags.
 User setup for these two hosts blocks competing names in every mode
 before cleanup. Their exact-name commands cannot collapse case variants
-during a migration. After confirmed removal, the retry pins the chosen
+during a migration. A single differently capitalized entry without an
+exact hosted value also blocks setup. The user can rename or remove it.
+This protects local, custom, disabled and malformed entries from a
+second server. These checks do not apply to uninstall.
+After confirmed removal, the retry pins the chosen
 transport even if the new entry cannot be verified. Gemini has no
 conditional remove or add. An edit saved between the final check and
 Gemini reading the file can be lost.

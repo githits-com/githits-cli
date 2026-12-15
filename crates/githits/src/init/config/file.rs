@@ -28,6 +28,7 @@ pub enum Error {
     Read(io::Error),
     InvalidUtf8,
     Duplicates(Vec<String>),
+    NonExactAlias(String),
     InvalidConfig(Option<String>),
     Disabled,
     Dangling { link: PathBuf, target: PathBuf },

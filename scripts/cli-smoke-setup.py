@@ -748,6 +748,14 @@ exit 0
                 url = "https://mcp.githits.com"
                 hosted = {"type": "http", "url": url}
                 entry = {"httpUrl": url} if scenario == "alias-legacy" else hosted
+                if scenario == "alias-custom":
+                    entry = {**hosted, "timeout": 5}
+                elif scenario == "alias-local":
+                    entry = {"command":"npx", "args":["-y","githits@latest","mcp","start"]}
+                elif scenario == "alias-disabled":
+                    entry = {**hosted, "disabled": True}
+                elif scenario == "alias-malformed":
+                    entry = 1
                 config.write_text(json.dumps({"mcpServers": {"GitHits": entry}}))
                 if scenario in ("alias-duplicate", "alias-conflict"):
                     second = "GitHits" if scenario == "alias-duplicate" else "githits"
@@ -862,7 +870,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
                         retry_line = f"npx -y githits@latest init --install-agents {ids} {flags}" + (" --json" if structured else "")
                         assert retry_line in [line.strip() for line in message.splitlines()], message
-                    if scenario in ("alias-duplicate", "alias-conflict"):
+                    if scenario in ("alias-custom","alias-local","alias-disabled","alias-malformed"):
+                        assert not calls and before == after and proc.returncode == 1, (scenario,calls)
+                        message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
+                        assert f"`~/custom home/{config.relative_to(root)}`" in message
+                        assert "Rename `GitHits` to `githits` or remove it" in " ".join(message.split()), message
+                    elif scenario in ("alias-duplicate", "alias-conflict"):
                         assert proc.returncode == 1 and before == after and not calls and b"GitHits" in proc.stdout
                     elif scenario.startswith("alias-post-"):
                         assert proc.returncode == 1 and calls[-1].startswith("mcp add")
@@ -1097,8 +1110,10 @@ path.write_text(json.dumps({"mcpServers":servers}))
             cases.extend((agent, "--no-guidance", case) for case in (
                 "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
                 "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
-                "alias-vanished", "alias-duplicate", "alias-conflict"))
-            cases.extend([(agent, "--remote --no-guidance", "alias-conflict"),
+                "alias-vanished", "alias-duplicate", "alias-conflict",
+                "alias-custom", "alias-local", "alias-disabled", "alias-malformed"))
+            cases.extend([(agent, "--remote", "alias-custom"), (agent, "--local", "alias-local"),
+                          (agent, "--remote --no-guidance", "alias-conflict"),
                           (agent, "--local --no-guidance", "alias-conflict"),
                           (agent, "--remote --no-guidance", "alias-duplicate"),
                           (agent, "--remote --no-guidance", "alias-repair"),

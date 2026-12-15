@@ -252,7 +252,9 @@ async fn isolated_factory_comparison() {
         let mut scans = vec![];
         for requested in [Some(Profile::Local), Some(Profile::Remote), None] {
             for scope in [Scope::User, Scope::Project] {
-                let scan = catalog.scan_host(id, &paths, scope, requested).await;
+                let scan = catalog
+                    .scan_host(id, &paths, scope, requested, Action::Install)
+                    .await;
                 let state = match scan.state {
                     State::NotDetected => "not_detected",
                     State::Unsupported => "unsupported",

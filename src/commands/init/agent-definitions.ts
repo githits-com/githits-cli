@@ -1312,6 +1312,10 @@ async function scanSingleAgent(
             });
             return "probe_failed";
           }
+          if (typeof entry === "object" && "nonExact" in entry) {
+            onProblem({ kind: "alias", path: check.path, key: entry.nonExact });
+            return "probe_failed";
+          }
           if (typeof entry === "object" && "key" in entry)
             repair = {
               path: check.path,

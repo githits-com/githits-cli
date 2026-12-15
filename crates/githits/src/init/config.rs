@@ -122,6 +122,7 @@ pub(super) struct HostedAlias {
 pub(super) enum CommandEntry {
     Alias(HostedAlias),
     Competing(Vec<String>),
+    NonExact(String),
     Missing,
     Canonical,
     Unreadable,
@@ -162,7 +163,7 @@ pub(super) fn command_entry(text: &str, gemini: bool) -> CommandEntry {
             } else if gemini && servers[key] == Shape::HttpUrl.entry() {
                 Shape::HttpUrl
             } else {
-                return Other;
+                return NonExact(key.clone());
             };
             Alias(HostedAlias {
                 key: key.clone(),

@@ -1035,7 +1035,9 @@ out of the transport-neutral tool library.
      remote replaces the old key with the requested transport. Apply
      the duplicate checks on the existing user probe. Block competing
      names even on migration because exact-name commands cannot combine
-     them. Keep disabled, malformed and custom entry handling unchanged.
+     them. Block a single differently capitalized key that lacks the
+     exact hosted value before cleanup. Ask the user to rename it or
+     remove it. Exclude these setup decisions from uninstall scans.
      Assume host commands address exact names. Verify this with stubs
      without relying on command exit alone.
      - Keep legacy cleanup, then recheck the original key and value.

@@ -1812,6 +1812,7 @@ export interface HostedAlias {
 type CommandEntry =
   | HostedAlias
   | { keys: string[] }
+  | { nonExact: string }
   | { syntax: string }
   | { issue: string }
   | "missing"
@@ -1840,7 +1841,7 @@ export function commandEntry(content: string, gemini: boolean): CommandEntry {
     return { key, shape: "http" };
   if (gemini && deepEqual(servers[key], { httpUrl: DEFAULT_MCP_URL }))
     return { key, shape: "httpUrl" };
-  return "other";
+  return { nonExact: key };
 }
 
 async function currentEntry(
@@ -2126,6 +2127,7 @@ async function executeUninstallStep(
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
   | { path: string; kind: "duplicates"; keys: string[] }
+  | { path: string; kind: "alias"; key: string }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
 
@@ -2138,6 +2140,8 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "alias")
+    return `\`${config}\` already contains an entry named \`${problem.key}\`. ${detail}Rename \`${problem.key}\` to \`githits\` or remove it`;
   if (problem.kind === "duplicates") {
     const [first, second] = problem.keys;
     if (problem.keys.length > 2)

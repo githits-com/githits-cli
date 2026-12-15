@@ -63,7 +63,7 @@ if (binary === "pi") {
   if (scenario === "break-presence") writeFileSync(target, "{");
   if (scenario === "cleanup-failure" && op === "uninstall")
     fail("legacy cleanup failed");
-  if (scenario !== "cleaned")
+  if (scenario !== "cleaned" && scenario !== "alias-plugin")
     fail(
       op === "marketplace"
         ? "Marketplace githits-plugins was not found"
@@ -79,7 +79,11 @@ if (binary === "pi") {
     console.log("No MCP server named 'githits' found.");
     process.exit(0);
   }
-  if (scenario !== "stale") unlinkSync(target);
+  if (scenario === "alias-both") {
+    const state = JSON.parse(readFileSync(target, "utf8"));
+    delete state.mcpServers.githits;
+    writeFileSync(target, JSON.stringify(state));
+  } else if (scenario !== "stale") unlinkSync(target);
 } else if (op === "add") {
   if (scenario === "add-failure") fail("cannot add");
   if (scenario === "unchanged") fail("GitHits already exists");

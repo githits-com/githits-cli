@@ -599,7 +599,9 @@ commands change these user files. Staged recovery pins the transport
 when the old entry is gone. Local Codex and
 Amazon Q use their CLI commands, including the detected Q alias. Hosted
 Codex and Q write user files. Project setup writes project files. User
-removal always uses the local catalog definitions. Project removal walks
+removal always uses the local catalog definitions. Its discovery and
+verification scans skip setup-only checks for aliases and competing names.
+Project removal walks
 the catalog without discovery, deduplicating by path, server map and
 case-insensitive server name so Pi and Claude Code share one removal.
 

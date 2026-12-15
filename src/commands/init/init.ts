@@ -1425,7 +1425,7 @@ function buildInitAgentChoices(
         const label =
           blocked?.resolvedSetupCheckStatus === "disabled"
             ? "disabled"
-            : blocked?.resolvedFileError?.kind === "duplicates"
+            : blocked && hasServerConflict(blocked)
               ? "conflict"
               : "settings unreadable";
         return {
@@ -1494,7 +1494,7 @@ function getInteractiveInitSelection(
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
     ? getGuidanceTargetAgents(
-        selectedAgents.filter((agent) => !hasDuplicateServers(agent)),
+        selectedAgents.filter((agent) => !hasServerConflict(agent)),
         fileSystemService,
         scope,
       )
@@ -1542,7 +1542,7 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : hasDuplicateServers(agent)
+        : hasServerConflict(agent)
           ? "conflict"
           : agent.resolvedSetupCheckStatus === "probe_failed" ||
               agent.resolvedFileError
@@ -1634,7 +1634,7 @@ async function buildStagedDetection(
         reason:
           purpose !== "detect"
             ? recovery
-            : hasDuplicateServers(agent)
+            : hasServerConflict(agent)
               ? `${recovery.slice(0, -1)}, then run detection again.`
               : `${recovery} Rerun detection after resolving it.`,
       });
@@ -1883,7 +1883,7 @@ function printAgenticDetectSummary(
       const status =
         entry.status === "probe_failed"
           ? scan.needsSetup.some(
-              (agent) => agent.id === entry.id && hasDuplicateServers(agent),
+              (agent) => agent.id === entry.id && hasServerConflict(agent),
             )
             ? "conflict"
             : "unreadable"
@@ -2424,7 +2424,7 @@ function getAgenticReloadInstruction(scope: InitSetupScope): string {
 }
 
 const CONFLICT_GUIDANCE =
-  "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.";
+  "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
 function buildAgenticGuidanceInstruction(
   guidanceRequested: boolean,
@@ -2693,7 +2693,7 @@ async function runInstallAgentsMode(
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents.filter((agent) => !hasDuplicateServers(agent)),
+        agents.filter((agent) => !hasServerConflict(agent)),
         fileSystemService,
         execService,
         scope,
@@ -2703,7 +2703,7 @@ async function runInstallAgentsMode(
   if (
     guidance?.status === "skipped" &&
     getGuidanceTargetAgents(
-      agents.filter(hasDuplicateServers),
+      agents.filter(hasServerConflict),
       fileSystemService,
       scope,
     ).length > 0
@@ -4687,7 +4687,7 @@ async function installSelectedAgents(
     } else if (result.retrySetup) {
       if (
         result.changes?.some((change) => change.change === "ran") ||
-        (commandOptions.guidanceRequested && !hasDuplicateServers(agent)) ||
+        (commandOptions.guidanceRequested && !hasServerConflict(agent)) ||
         agents.length > 1
       ) {
         outcome.message = result.message.replace(
@@ -4920,8 +4920,11 @@ function printGuidanceUninstallOutcome(
   }
 }
 
-function hasDuplicateServers(agent: AgentDefinition): boolean {
-  return agent.resolvedFileError?.kind === "duplicates";
+function hasServerConflict(agent: AgentDefinition): boolean {
+  return (
+    agent.resolvedFileError?.kind === "duplicates" ||
+    agent.resolvedFileError?.kind === "alias"
+  );
 }
 
 async function installGuidance(
@@ -5939,9 +5942,7 @@ export async function initAction(
   const guidanceOutcome =
     !noActions && installSupportingGuidance
       ? await installGuidance(
-          selection.guidanceAgents.filter(
-            (agent) => !hasDuplicateServers(agent),
-          ),
+          selection.guidanceAgents.filter((agent) => !hasServerConflict(agent)),
           fileSystemService,
           execService,
           setupScope,
@@ -5951,7 +5952,7 @@ export async function initAction(
   if (
     guidanceOutcome?.status === "skipped" &&
     getGuidanceTargetAgents(
-      selection.mcpAgents.filter(hasDuplicateServers),
+      selection.mcpAgents.filter(hasServerConflict),
       fileSystemService,
       setupScope,
     ).length > 0

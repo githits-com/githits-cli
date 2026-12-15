@@ -511,7 +511,13 @@ impl Plan<'_> {
             } else {
                 let scan = self
                     .catalog
-                    .scan_host(self.id, self.paths, self.scope, Some(self.profile))
+                    .scan_host(
+                        self.id,
+                        self.paths,
+                        self.scope,
+                        Some(self.profile),
+                        self.action,
+                    )
                     .await;
                 if let Some(source) = scan.failed_check {
                     result.outcome = Outcome::CheckFailed {
