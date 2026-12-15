@@ -4870,6 +4870,68 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn version_recovery_preserves_alternatives_and_only_retries_the_failed_target() {
+        let alternatives = json!([
+            "7.20.0",
+            "6.19.2",
+            "5.16.0",
+            "4.0.0-rc.8",
+            "6.21.3",
+            "6.19.5"
+        ]);
+        let body = json!({"results":[result(0,"affected",Some("4.0.6")),
+            {"index":1,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"No release found.","package":"npm:undici","requested_version":"9999.0.0",
+                "available_package_versions":alternatives}},
+            {"index":2,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Missing revision.","package":"vcpkg:openssl","requested_version":"1.1.1n#2",
+                "available_package_versions":[]}}]});
+        for json in [true, false] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args([
+                SPECS[0],
+                "npm:undici@9999.0.0",
+                "vcpkg:openssl@1.1.1n#2",
+                "--verbose",
+            ]);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            server.join().unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let rows = &report["results"];
+                assert_eq!(rows[1]["error"], "No release found.");
+                let details = &rows[1]["details"];
+                assert_eq!(details["status"], 404);
+                assert_eq!(details["requestedVersion"], "9999.0.0");
+                assert_eq!(details["availablePackageVersions"], alternatives);
+                assert!(details.get("requested_version").is_none());
+                assert!(details.get("available_package_versions").is_none());
+                assert_eq!(
+                    details["action"],
+                    "githits pkg vulns npm:undici@7.20.0 --verbose --json"
+                );
+                let empty = &rows[2]["details"];
+                assert_eq!(empty["requestedVersion"], "1.1.1n#2");
+                assert!(empty.get("availablePackageVersions").is_none());
+                assert!(empty.get("action").is_none());
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(text.contains("6.21.3 (+1 more)"), "{text}");
+                assert!(
+                    text.lines()
+                        .any(|line| line == "githits pkg vulns npm:undici@7.20.0 --verbose")
+                );
+                assert!(text.contains("Missing revision."));
+            }
+        }
+    }
+
+    #[test]
     fn all_failed_is_explicit_and_never_looks_clean() {
         let rows: Vec<_> = (0..2)
             .map(|index| {

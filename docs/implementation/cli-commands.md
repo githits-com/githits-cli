@@ -847,6 +847,9 @@ the inspected release, including any port revision. A null version means
 the release is unconfirmed. An incomplete assessment with zero findings
 does not establish that the release is unaffected. A failed lookup returns
 an error in its position and sets exit status 1. Other results stay on stdout.
+When a missing version has published alternatives, `details.availablePackageVersions`
+lists them in service order. The suggested command retries only that package
+so you avoid paying for successful lookups again.
 
 #### Check a single package with the published npm CLI
 

@@ -1,7 +1,8 @@
 use super::{VulnerabilityTextOptions, malformed};
 use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
-    VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityResult, VulnerabilityTarget,
+    VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityProblem, VulnerabilityResult,
+    VulnerabilityTarget,
 };
 use serde_json::{Value, json};
 
@@ -89,25 +90,34 @@ impl VulnerabilityBatchOutcome<'_> {
         self.items.iter().filter(|(_, r)| r.is_err()).count()
     }
 
-    pub fn json(&self) -> Value {
+    pub fn json(&self, retry: impl Fn(&str) -> String) -> Value {
         let results: Vec<_> = self
             .items
             .iter()
             .map(|(target, result)| match result {
                 Ok(assessment) => json!({"target": target, "assessment": assessment}),
-                Err(error) => json!({
-                    "target": target,
-                    "error": error.detail,
-                    "code": error.code,
-                    "retryable": error.retryable.unwrap_or(false),
-                    "details": error.details,
-                }),
+                Err(error) => {
+                    let details = version_error(error, &retry)
+                        .and_then(|error| error.details)
+                        .unwrap_or_else(|| Value::Object(error.details.clone()));
+                    json!({
+                        "target": target,
+                        "error": error.detail,
+                        "code": error.code,
+                        "retryable": error.retryable.unwrap_or(false),
+                        "details": details,
+                    })
+                }
             })
             .collect();
         json!({"results":results})
     }
 
-    pub fn text(&self, options: VulnerabilityTextOptions) -> String {
+    pub fn text(
+        &self,
+        options: VulnerabilityTextOptions,
+        retry: impl Fn(&str) -> String,
+    ) -> String {
         let total = self.items.len();
         let complete = self
             .items
@@ -128,6 +138,10 @@ impl VulnerabilityBatchOutcome<'_> {
             lines.push(format!("[{}] {target}", index + 1));
             let assessment = match result {
                 Err(error) => {
+                    if let Some(recovery) = version_error(error, &retry) {
+                        lines.push(recovery.text(options.width, None));
+                        continue;
+                    }
                     lines.push(format!("Error ({}): {}", error.code, error.detail));
                     if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
                         lines.push("Try again.".into());
@@ -203,6 +217,37 @@ impl VulnerabilityBatchOutcome<'_> {
             .map(|line| format!("{}\n", wrap_terminal_prose(line, options.width)))
             .collect()
     }
+}
+
+/// Keep the indexed problem's metadata while using the single-report recovery contract.
+fn version_error(
+    problem: &VulnerabilityProblem,
+    retry: impl Fn(&str) -> String,
+) -> Option<ToolError> {
+    if problem.code != "VERSION_NOT_FOUND" {
+        return None;
+    }
+    let mut details = problem.details.clone();
+    if let Some(requested) = details.remove("requested_version") {
+        details.insert("requestedVersion".into(), requested);
+    }
+    if let Some(versions) = details.remove("available_package_versions")
+        && versions.as_array().is_some_and(|items| !items.is_empty())
+    {
+        details.insert("availablePackageVersions".into(), versions);
+    }
+    if let Some(latest) = details.remove("latest_version") {
+        details.insert("latestVersion".into(), latest);
+    }
+    let error = ToolError {
+        details: Some(Value::Object(details)),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            format!("Error ({}): {}", problem.code, problem.detail),
+            problem.retryable.unwrap_or(false),
+        )
+    };
+    Some(error.with_version_retry(retry))
 }
 
 fn is_complete(assessment: &VulnerabilityAssessment) -> bool {

@@ -105,9 +105,20 @@ impl VulnerabilityArgs {
                     Query::Batch(query) => {
                         let report = query.run(&api).await?;
                         failed = report.failed() > 0;
+                        // Retrying the whole batch would charge successful positions again.
+                        let retry = |target: &str| {
+                            let operand = crate::quote_cli_arg(target);
+                            let verbose = if options.verbose { " --verbose" } else { "" };
+                            let json = if format == Format::Json {
+                                " --json"
+                            } else {
+                                ""
+                            };
+                            format!("githits pkg vulns {operand}{verbose}{json}")
+                        };
                         Ok(match format {
-                            Format::Json => report.json().to_string(),
-                            Format::Text => report.text(options),
+                            Format::Json => report.json(retry).to_string(),
+                            Format::Text => report.text(options, retry),
                         })
                     }
                 }
