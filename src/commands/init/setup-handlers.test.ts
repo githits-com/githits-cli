@@ -57,9 +57,12 @@ import {
 
 it("limits host command repair to one exact hosted alias", () => {
   const entry = '{"type":"http","url":"https://mcp.githits.com"}';
+  for (const name of ["GitHits", "githits"]) {
+    const text = `{"mcpServers":{"GitHits":${entry},"${name}":${entry}}}`;
+    for (const gemini of [true, false])
+      expect(commandEntry(text, gemini)).toEqual({ keys: ["GitHits", name] });
+  }
   for (const members of [
-    `"GitHits":${entry},"GitHits":${entry}`,
-    `"GitHits":${entry},"githits":${entry}`,
     '"GitHits":{"type":"http","url":"https://mcp.githits.com","disabled":true}',
     '"GitHits":{"type":"http","url":"https://mcp.githits.com","timeout":5}',
     '"GitHits":42',

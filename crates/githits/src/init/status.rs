@@ -463,7 +463,7 @@ mod tests {
         ] {
             let text = format!(r#"{{"mcpServers":{{{entry}}}}}"#);
             for gemini in [false, true] {
-                assert_eq!(command_entry(&text, gemini), Other);
+                assert!(matches!(command_entry(&text, gemini), Other | Competing(_)));
             }
         }
         let legacy = r#"{"mcpServers":{"GitHits":{"httpUrl":"https://mcp.githits.com"}}}"#;

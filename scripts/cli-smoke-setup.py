@@ -881,6 +881,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     elif scenario == "alias-extra":
                         assert proc.returncode == 1 and len(servers) == 2
                         assert b"Could not confirm setup in" in proc.stdout
+                        text = " ".join(proc.stdout.decode().split())
+                        assert f"`~/custom home/{config.relative_to(root)}` now lists more than one GitHits entry (`githits`, `GitHits`). Remove the extra one" in text
                     elif not run and scenario in ("alias-add-failure", "alias-exists", "alias-vanished"):
                         assert proc.returncode == 1 and not servers
                         if scenario == "alias-vanished":

@@ -1811,6 +1811,7 @@ export interface HostedAlias {
 
 type CommandEntry =
   | HostedAlias
+  | { keys: string[] }
   | { syntax: string }
   | { issue: string }
   | "missing"
@@ -1819,17 +1820,13 @@ type CommandEntry =
   | "unreadable";
 
 /** The host addresses exact keys. Only replace a single, unmodified hosted entry. */
-export function commandEntry(
-  content: string,
-  gemini: boolean,
-  onConflict?: (keys: string[]) => void,
-): CommandEntry {
+export function commandEntry(content: string, gemini: boolean): CommandEntry {
   const parsed = parseConfigObject(content);
   if (parsed.format === "invalid") return { syntax: parsed.error };
   if (!gemini && !content.trim()) return "unreadable";
   const servers = parsed.value.mcpServers;
   const keys = jsonServerNames(content, "mcpServers", "githits");
-  if (keys.length > 1) onConflict?.(keys.sort());
+  if (keys.length > 1) return { keys };
   if (servers === undefined && !keys.length) return "missing";
   if (!isPlainObject(servers)) return "other";
   if (!keys.length)
@@ -1837,7 +1834,7 @@ export function commandEntry(
       ? "other"
       : "missing";
   const [key] = keys;
-  if (keys.length !== 1 || !key || !(key in servers)) return "other";
+  if (!key || !(key in servers)) return "other";
   if (key === "githits") return "canonical";
   if (deepEqual(servers[key], { type: "http", url: DEFAULT_MCP_URL }))
     return { key, shape: "http" };
@@ -1897,6 +1894,13 @@ function repairFailure(
     failure.message += `\`${formatConfigPath(repair.path, fs)}\` ${current.syntax}. Fix the file, then run setup again:`;
   } else if (typeof current === "object" && "issue" in current) {
     failure.message += `${current.issue}, then run setup again:`;
+  } else if (typeof current === "object" && "keys" in current) {
+    const names = current.keys.map((name) => `\`${name}\``).join(", ");
+    const action =
+      current.keys.length === 2
+        ? "Remove the extra one"
+        : "Keep only one GitHits entry";
+    failure.message += `\`${formatConfigPath(repair.path, fs)}\` now lists more than one GitHits entry (${names}). ${action}, then run setup again:`;
   } else if (!result) {
     failure.message += `The \`${key}\` entry changed while setup was running, so it was left as it is. Run setup again:`;
   } else if (cmd.args[1] === "remove" && deepEqual(current, repair.alias)) {

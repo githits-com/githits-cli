@@ -567,6 +567,21 @@ impl Plan<'_> {
             format!(
                 "Could not read `{path}`. Make sure the file is readable, then run setup again:"
             )
+        } else if let CommandEntry::Competing(keys) = &current {
+            let path = self.paths.display(&self.route.path);
+            let names = keys
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let action = if keys.len() == 2 {
+                "Remove the extra one"
+            } else {
+                "Keep only one GitHits entry"
+            };
+            format!(
+                "`{path}` now lists more than one GitHits entry ({names}). {action}, then run setup again:"
+            )
         } else if executed.is_none() {
             format!(
                 "The `{key}` entry changed while setup was running, so it was left as it is. Run setup again:"

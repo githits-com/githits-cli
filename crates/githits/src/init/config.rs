@@ -121,6 +121,7 @@ pub(super) struct HostedAlias {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum CommandEntry {
     Alias(HostedAlias),
+    Competing(Vec<String>),
     Missing,
     Canonical,
     Unreadable,
@@ -141,6 +142,9 @@ pub(super) fn command_entry(text: &str, gemini: bool) -> CommandEntry {
         return Unreadable;
     }
     let keys = json::server_names(text, "mcpServers", "githits");
+    if keys.len() > 1 {
+        return Competing(keys);
+    }
     let Some(servers) = root.get("mcpServers") else {
         return if keys.is_empty() { Missing } else { Other };
     };

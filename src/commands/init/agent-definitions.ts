@@ -1303,11 +1303,15 @@ async function scanSingleAgent(
       check: {
         ...check,
         evaluateContent(content, onInvalid) {
-          const entry = commandEntry(content, gemini, (keys) =>
-            onProblem({ kind: "duplicates", path: check.path, keys }),
-          );
-          if (scannedAgent.resolvedFileError?.kind === "duplicates")
+          const entry = commandEntry(content, gemini);
+          if (typeof entry === "object" && "keys" in entry) {
+            onProblem({
+              kind: "duplicates",
+              path: check.path,
+              keys: entry.keys.sort(),
+            });
             return "probe_failed";
+          }
           if (typeof entry === "object" && "key" in entry)
             repair = {
               path: check.path,
