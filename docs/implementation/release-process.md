@@ -156,6 +156,11 @@ For each artifact being released:
 6. Run the release skill checklist, package validation, tests, build, and the
    smoke or agent evaluations required by the changed surfaces.
 
+The release-boundary tests validate fragment names, front matter, and body
+shape during development, and require release sections for the versions
+currently declared in both public package manifests. A version bump without a
+matching changelog section must fail before release.
+
 After validation, commit and push the preparation and open the release PR.
 Report its URL and check status, then stop. Merge only after receiving separate,
 explicit human approval given after the release PR exists and identifying that
@@ -214,10 +219,34 @@ approval per package after verifying the tag. CLI publication includes npm,
 the MCP Registry and a GitHub release. MCP publication includes npm and its
 own GitHub release. Hosted MCP adoption and deployment remain separate.
 
-The release-boundary tests validate fragment names, front matter, and body
-shape during development, and require release sections for the versions
-currently declared in both public package manifests. A version bump without a
-matching changelog section must fail before release.
+## Publish the approved tag
+
+Use the exact tag from the publication approval. Replace `X.Y.Z` with that
+package's approved version, even if you are resuming in a new shell.
+Dispatch from the tag so npm provenance identifies the approved commit
+even if main has advanced. Tags predating these workflows cannot use this
+procedure.
+
+For CLI publication only, run the following command.
+
+```sh
+gh workflow run release.yml --ref vX.Y.Z
+```
+
+For MCP publication only, explicitly disable the default dry run.
+MCP PR validation cannot publish.
+
+```sh
+gh workflow run mcp-release.yml --ref mcp-vX.Y.Z -f dry_run=false
+```
+
+Each workflow runs one dispatch at a time per tag. A repeat dispatch waits
+for the active run to finish. GitHub keeps only the newest pending run for
+that workflow and tag.
+
+Check the run's `headSha` against the approved SHA. Follow publication through
+the public npm version and its `gitHead`, GitHub release and, for the CLI,
+the versioned MCP Registry entry. Record the links and verification on the PR.
 
 ## Documentation Changelog
 
@@ -243,26 +272,6 @@ cover `v*` and `mcp-v*`. Only repository admins may create these tags. No
 actor has a bypass for updates or deletions. Keep both rules active. The
 `production` environment permits the `main` branch and CLI tags matching
 `v[0-9]*.[0-9]*.[0-9]*`. MCP package publication does not use this environment.
-
-Dispatch from the approved tag so the workflow SHA in npm provenance names
-the source being published, even if main has advanced. Run only the command
-for the approved package. The CLI command publishes immediately. MCP
-dispatches default to validation only. MCP PR validation cannot publish.
-
-```sh
-gh workflow run release.yml --ref "$CLI_TAG"
-gh workflow run mcp-release.yml --ref "$MCP_TAG" -f dry_run=false
-```
-
-Each workflow runs one dispatch at a time per tag. A repeat dispatch waits
-for the active run to finish. GitHub keeps only the newest pending run for
-that workflow and tag.
-
-Check the run's `headSha` against the approved SHA. Follow publication through
-the public npm version and its `gitHead`, GitHub release and, for the CLI,
-the versioned MCP Registry entry. Record the links and verification on the PR.
-A workflow dispatch loads the workflow from that ref. Do not use this process
-for tags predating the manual release workflows.
 
 Both release workflows use `scripts/publish-npm.ts` from the package's working
 directory. It runs `npm publish --access public` with the existing trusted
