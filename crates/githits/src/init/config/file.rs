@@ -48,7 +48,7 @@ pub(in crate::init) fn destination(path: &Path) -> Result<PathBuf, Error> {
                     // Resolve leading parent steps through the existing directory,
                     // but do not collapse missing/../file across a missing component.
                     let mut base = target.parent().unwrap_or(Path::new("")).to_owned();
-                    let mut rest = next.as_path();
+                    let mut rest = next.strip_prefix(".").unwrap_or(&next);
                     if rest.starts_with("..") {
                         base = fs::canonicalize(&base).map_err(Error::Write)?;
                         while let Ok(tail) = rest.strip_prefix("..") {

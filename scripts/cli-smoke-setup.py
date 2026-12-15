@@ -349,9 +349,10 @@ def compare_init(commands):
         detect("--remote")
         if os.name != "nt":
             cursor.unlink()
-            cursor.symlink_to("../dotfiles/cursor.json")
-            detect("--remote")
-            cursor.unlink()
+            for target in ("../dotfiles/cursor.json", "./shared.json"):
+                cursor.symlink_to(target)
+                detect("--remote")
+                cursor.unlink()
             folder = home / ".cline/data"
             folder.parent.mkdir()
             folder.symlink_to("../dotfiles/cline")
