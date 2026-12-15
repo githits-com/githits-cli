@@ -277,11 +277,15 @@ fn claude_user(root: &serde_json::Map<String, Value>, route: &Route<'_>) -> Chec
 
 #[cfg(test)]
 pub(super) fn classify(id: &str, route: &Route<'_>, text: &str) -> Check {
-    inspect(id, route, text).unwrap_or(Check::ProbeFailed)
+    inspect(
+        id == "claude-code" && route.method == Method::Cli,
+        route,
+        text,
+    )
+    .unwrap_or(Check::ProbeFailed)
 }
 
-pub(super) fn inspect(id: &str, route: &Route<'_>, text: &str) -> Result<Check, String> {
-    let user_claude = id == "claude-code" && route.method == Method::Cli;
+pub(super) fn inspect(user_claude: bool, route: &Route<'_>, text: &str) -> Result<Check, String> {
     if user_claude && text.trim_start_matches('\u{feff}').trim().is_empty() {
         return Ok(Check::ProbeFailed);
     }

@@ -243,7 +243,7 @@ fn failed_sign_in_advice(result: &Install<'_>) -> String {
     for agent in result.agents.iter().filter(|a| a.status == Status::Failed) {
         if agent.unconfirmed {
             uncertain.push(agent.name);
-        } else {
+        } else if result.auth == Auth::NotApplicable {
             blocked.push(agent.name);
         }
     }
@@ -323,7 +323,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     let options = result.options;
     let requested = result.requested();
     let blocked = requested && result.auth == Auth::NotApplicable;
-    let advice = blocked.then(|| failed_sign_in_advice(result));
+    let advice = failed_sign_in_advice(result);
     let auth = match result.auth {
         Auth::Cursor => {
             json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
@@ -343,7 +343,7 @@ pub(super) fn install_json(result: &Install<'_>) {
             json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
         }
         Auth::NotApplicable => {
-            json!({"required":false,"status":"not_applicable","reason":advice.as_deref().unwrap_or(NO_CHANGES)})
+            json!({"required":false,"status":"not_applicable","reason":if blocked {advice.as_str()} else {NO_CHANGES}})
         }
     };
     let verify = format!(
@@ -351,6 +351,9 @@ pub(super) fn install_json(result: &Install<'_>) {
         options.command(None)
     );
     let mut lines = IndexSet::new();
+    if !blocked && !advice.is_empty() {
+        lines.insert(advice.clone());
+    }
     if result.changed() {
         lines.insert(reload(options.scope).to_owned());
     }
@@ -375,7 +378,7 @@ pub(super) fn install_json(result: &Install<'_>) {
         ));
     }
     lines.insert(guidance_instruction(result));
-    if let Some(advice) = advice {
+    if blocked {
         lines.insert(advice);
     }
     if local {
@@ -465,20 +468,42 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
-        FailedCheck::Codex => (
-            "From your home folder, run `codex mcp get githits`".into(),
-            "to check the GitHits entry",
-        ),
-        FailedCheck::Pi(binary) => (
+        FailedCheck::Codex => {
+            let location = (paths.variable)("CODEX_HOME")
+                .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
+                .map(|home| {
+                    format!(
+                        " with `CODEX_HOME` set to `{}`,",
+                        super::join(paths.cwd, &home).display()
+                    )
+                })
+                .unwrap_or_default();
+            (
+                format!("From your home folder,{location} run `codex mcp get githits`"),
+                "to check the GitHits entry",
+            )
+        }
+        FailedCheck::Pi(binary, scope) => (
             format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
-            "to check whether pi-mcp-adapter is listed",
+            if *scope == Scope::User {
+                "to check whether pi-mcp-adapter is listed under User packages"
+            } else {
+                "to check whether pi-mcp-adapter is listed"
+            },
         ),
         FailedCheck::File { path, detail } => {
-            let path = paths.display(path);
+            use super::config::file::{Diagnostic, Error};
+            let name = paths.display(path);
             return match detail {
-                Some(reason) => format!("{lead} `{path}` {reason}. Fix the file"),
+                Some(Diagnostic::Encoding) => format!(
+                    "{lead} {}",
+                    file_issue(path, &Error::InvalidUtf8, paths, None).unwrap()
+                ),
+                Some(Diagnostic::Syntax(reason)) => {
+                    format!("{lead} `{name}` {reason}. Fix the file")
+                }
                 None => {
-                    format!("{lead} Check permissions, syntax and the GitHits entry in `{path}`")
+                    format!("{lead} Check permissions, syntax and the GitHits entry in `{name}`")
                 }
             };
         }

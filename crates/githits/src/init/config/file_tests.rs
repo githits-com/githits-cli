@@ -624,3 +624,30 @@ for (const [id, profile, scope, rows] of JSON.parse(
   unlinkSync(path);
 }
 "#;
+
+#[test]
+fn post_write_check_preserves_the_change_and_safe_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = fixture(&dir.path().join("mcp.json"));
+    for bytes in [
+        b"{private-sentinel".as_slice(),
+        b"\xff",
+        b"{}",
+        br#"{"mcpServers":false}"#,
+    ] {
+        fs::write(&route.path, bytes).unwrap();
+        let Err(Error::Verification(Change::Updated, observed, detail)) =
+            file::verify(&route, Change::Updated, Check::Configured)
+        else {
+            panic!("expected failed verification")
+        };
+        match bytes {
+            b"{private-sentinel" => assert!(
+                matches!(detail, Some(file::Diagnostic::Syntax(reason)) if reason=="is not valid JSON or JSONC (line 1, column 2)")
+            ),
+            b"\xff" => assert!(matches!(detail, Some(file::Diagnostic::Encoding))),
+            b"{}" => assert_eq!(observed, Check::NotConfigured),
+            _ => assert_eq!(observed, Check::ProbeFailed),
+        }
+    }
+}

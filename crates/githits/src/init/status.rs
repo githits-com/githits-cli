@@ -30,10 +30,10 @@ pub enum State {
 #[derive(Debug)]
 pub enum FailedCheck {
     Codex,
-    Pi(PathBuf),
+    Pi(PathBuf, Scope),
     File {
         path: PathBuf,
-        detail: Option<String>,
+        detail: Option<config::file::Diagnostic>,
     },
 }
 
@@ -120,6 +120,7 @@ impl Catalog {
         scan.failed_check = if adapter == Some(Check::ProbeFailed) {
             Some(FailedCheck::Pi(
                 available.command.clone().expect("detected Pi command"),
+                scope,
             ))
         } else {
             failure
@@ -149,8 +150,13 @@ fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>, Optio
     let mut detail = None;
     let (result, issue) = match std::fs::read_to_string(&route.path) {
         Ok(text) => (
-            config::inspect(id, route, &text).unwrap_or_else(|error| {
-                detail = Some(error);
+            config::inspect(
+                id == "claude-code" && route.method == Method::Cli,
+                route,
+                &text,
+            )
+            .unwrap_or_else(|error| {
+                detail = Some(config::file::Diagnostic::Syntax(error));
                 Check::ProbeFailed
             }),
             None,
@@ -163,6 +169,7 @@ fn inspect_file(id: &str, route: &Route<'_>) -> (Check, Option<FileError>, Optio
             }
         }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            detail = Some(config::file::Diagnostic::Encoding);
             (Check::ProbeFailed, Some(FileError::InvalidUtf8))
         }
         Err(_) => (Check::ProbeFailed, None),

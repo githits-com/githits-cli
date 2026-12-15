@@ -133,7 +133,7 @@ pub enum Shape {
     PiHttp,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Scope {
     User,
     Project,

@@ -318,38 +318,38 @@ impl Plan<'_> {
                     let change = match file::execute(&self.route, self.action) {
                         Ok(change) => change,
                         Err(err) => {
-                            if let file::Error::Verification(ref change) = err {
-                                result.changes.push(Change::File {
+                            let failure = |detail, after| Outcome::CheckFailed {
+                                source: status::FailedCheck::File {
                                     path: path.to_owned(),
-                                    change: *change,
-                                });
-                            }
-                            // Pi's package step can change the file between scan and write.
-                            // The transaction's strict read is also the preflight for this step.
+                                    detail,
+                                },
+                                after,
+                            };
                             result.outcome = match err {
+                                file::Error::Verification(change, observed, detail) => {
+                                    result.changes.push(Change::File {
+                                        path: path.to_owned(),
+                                        change,
+                                    });
+                                    if observed == Check::ProbeFailed {
+                                        failure(detail, true)
+                                    } else {
+                                        Outcome::VerificationFailed(State::Checked(observed))
+                                    }
+                                }
+                                // Pi checks the file between steps. Its transaction already
+                                // has the result of that read, including any parse location.
                                 file::Error::InvalidConfig(detail)
                                     if self.action == Action::Install
                                         && self.route.method == Method::Composite =>
                                 {
-                                    Outcome::CheckFailed {
-                                        source: status::FailedCheck::File {
-                                            path: path.to_owned(),
-                                            detail,
-                                        },
-                                        after: false,
-                                    }
+                                    failure(detail.map(file::Diagnostic::Syntax), false)
                                 }
                                 file::Error::Read(_)
                                     if self.action == Action::Install
                                         && self.route.method == Method::Composite =>
                                 {
-                                    Outcome::CheckFailed {
-                                        source: status::FailedCheck::File {
-                                            path: path.to_owned(),
-                                            detail: None,
-                                        },
-                                        after: false,
-                                    }
+                                    failure(None, false)
                                 }
                                 err => Outcome::FileFailed(err),
                             };
@@ -384,7 +384,10 @@ impl Plan<'_> {
                             Check::NotConfigured => (),
                             _ => {
                                 result.outcome = Outcome::CheckFailed {
-                                    source: status::FailedCheck::Pi(PathBuf::from(binary)),
+                                    source: status::FailedCheck::Pi(
+                                        PathBuf::from(binary),
+                                        self.scope,
+                                    ),
                                     after: false,
                                 };
                                 return result;
@@ -434,7 +437,7 @@ impl Plan<'_> {
                 let check = status::pi_adapter(Path::new(binary), self.scope).await;
                 if check == Check::ProbeFailed {
                     result.outcome = Outcome::CheckFailed {
-                        source: status::FailedCheck::Pi(PathBuf::from(binary)),
+                        source: status::FailedCheck::Pi(PathBuf::from(binary), self.scope),
                         after: true,
                     };
                     return result;

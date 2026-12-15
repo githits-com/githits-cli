@@ -8939,8 +8939,12 @@ describe("initUninstallAction", () => {
         expect(output).toContain("pi list");
         expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
       }
-      if (scenario === "failed verification")
+      if (scenario === "failed verification") {
         expect(output).toContain("Could not confirm GitHits removal from Pi");
+        expect(output.replace(/\s+/g, " ")).toContain(
+          "listed under User packages. If it is still listed",
+        );
+      }
       if (scenario === "failed list" || scenario === "global warning") {
         expect(output).toContain("pi-mcp-adapter left unchanged");
         const lines = output.slice(output.indexOf("    - Pi:")).split("\n");

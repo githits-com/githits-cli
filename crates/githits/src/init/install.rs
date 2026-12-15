@@ -363,7 +363,9 @@ fn file_failure(
     let detail = match error {
         file::Error::Read(err) => format!("Cannot read {name}: {err}"),
         file::Error::Write(err) => format!("Failed to configure {name}: {err}"),
-        file::Error::Verification(_) => format!("Verification failed after writing {name}."),
+        file::Error::InvalidConfig(Some(detail)) => {
+            format!("`{name}` {detail}. It was left unchanged. Fix the file, then run setup again.")
+        }
         _ => format!("Cannot update {name}. File left unchanged."),
     };
     (detail, None)

@@ -287,8 +287,11 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         p.prose(&format!("  {}", reload(result.options.scope)));
         println!();
     }
+    let advice = failed_sign_in_advice(result);
+    if !advice.is_empty() {
+        p.prose(&advice);
+    }
     if result.requested() && result.auth == Auth::NotApplicable {
-        p.prose(&failed_sign_in_advice(result));
         p.remote(result.remote().map(|a| (a.id, a.name)));
     } else {
         match result.auth {

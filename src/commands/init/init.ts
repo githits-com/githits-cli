@@ -61,6 +61,7 @@ import {
   PI_GLOBAL_SETTINGS_WARNING,
   type PiInspectionFailure,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
+  relativeCodexHome,
   type ScanProgress,
   type ScanResult,
   type SetupConfig,
@@ -2513,6 +2514,10 @@ function printAgenticInstallJson(
             ? [failedSignInAdvice(outcomes)]
             : []),
         ];
+  if (canAuthenticate && outcomes.some((o) => o.unconfirmed))
+    instructions.unshift(
+      failedSignInAdvice(outcomes.filter((o) => o.unconfirmed)),
+    );
   instructions.push(
     ...remoteInstructions(usableRemoteAgents),
     ...outcomes.flatMap((outcome) => outcome.manualAction?.instructions ?? []),
@@ -2763,6 +2768,8 @@ async function runInstallAgentsMode(
     printInitProse(failedSignInAdvice(outcomes));
     printRemoteInstructions(usableAgents);
   } else {
+    if (outcomes.some((o) => o.unconfirmed))
+      printInitProse(failedSignInAdvice(outcomes.filter((o) => o.unconfirmed)));
     if (mcpSetupRequested && !hostManagedOnly) {
       const reason = overrideProblem(authStatus);
       if (reason) printInitProse(`  ${reason}`);
@@ -4187,7 +4194,13 @@ async function verifyAgentConfigured(
   if (checkedAgent?.resolvedSetupCheckStatus === "probe_failed") {
     return {
       ok: false,
-      message: checkFailure(checkedAgent, fileSystemService, "setup"),
+      message: checkFailure(
+        checkedAgent,
+        fileSystemService,
+        "setup",
+        checkedAgent.failedCheck,
+        scope,
+      ),
       retrySetup:
         checkedAgent.failedCheck?.kind === "command" ? "if_missing" : true,
     };
@@ -4246,6 +4259,7 @@ export function checkFailure(
   fs: FileSystemService,
   phase: "before" | "setup" | "uninstall" = "before",
   check: FailedCheck | undefined = agent.failedCheck,
+  scope: InitSetupScope = "user",
 ): string {
   const lead =
     phase === "setup"
@@ -4255,15 +4269,18 @@ export function checkFailure(
         : `Could not check ${agent.name}.`;
   if (check?.kind === "command") {
     // The JSON form can print private headers and environment values.
+    const home = agent.id === "codex-cli" ? relativeCodexHome(fs) : undefined;
     const action =
       agent.id === "codex-cli"
-        ? "From your home folder, run `codex mcp get githits`"
+        ? `From your home folder,${home ? ` with \`CODEX_HOME\` set to \`${home}\`,` : ""} run \`codex mcp get githits\``
         : `Run \`${formatPiExecutable(check.command, process.platform)} list\``;
     const purpose =
       phase === "before"
         ? "to see the error"
         : agent.id === "pi"
-          ? "to check whether pi-mcp-adapter is listed"
+          ? scope === "user"
+            ? "to check whether pi-mcp-adapter is listed under User packages"
+            : "to check whether pi-mcp-adapter is listed"
           : "to check the GitHits entry";
     return `${lead} ${action} ${purpose}`;
   }

@@ -1545,12 +1545,17 @@ export function getInitAgentDefinitions(
   return agentDefinitions.map((agent) => resolveInitAgent(agent, mode));
 }
 
-function getCodexHome(fs: FileSystemService): string {
+export function relativeCodexHome(fs: FileSystemService): string | undefined {
   const override = process.env.CODEX_HOME;
   const paths = process.platform === "win32" ? win32 : posix;
-  return override
-    ? paths.isAbsolute(override)
-      ? override
-      : paths.resolve(fs.getCwd(), override)
-    : fs.joinPath(fs.getHomeDir(), ".codex");
+  return override && !paths.isAbsolute(override)
+    ? paths.resolve(fs.getCwd(), override)
+    : undefined;
+}
+
+function getCodexHome(fs: FileSystemService): string {
+  return (
+    relativeCodexHome(fs) ??
+    (process.env.CODEX_HOME || fs.joinPath(fs.getHomeDir(), ".codex"))
+  );
 }
