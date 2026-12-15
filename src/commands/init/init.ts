@@ -14,11 +14,14 @@ import type { Command } from "commander";
 import {
   type CreateContainerOptions,
   createContainer,
-  overrideStatus,
   readStagedSignIn,
   type StagedSignIn,
 } from "../../container.js";
-import { AuthConfigError } from "../../services/auth-config.js";
+import {
+  AuthConfigError,
+  overrideProblem,
+  overrideStatus,
+} from "../../services/auth-config.js";
 import { formatSettingsPath } from "../../services/config-diagnostics.js";
 import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
@@ -608,11 +611,7 @@ function signInProblem(status: StagedInstallAuthStatus): string | undefined {
   if (typeof status === "object")
     return `${configurationAdvice(status.configuration)}\n${CHECK_SIGN_IN}`;
   if (status !== "empty_override" && status !== "invalid_override") return;
-  const reason =
-    status === "empty_override"
-      ? "GITHITS_API_TOKEN is set but empty."
-      : "GITHITS_API_TOKEN contains a line break or another character that a token cannot contain.";
-  return `${reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in.`;
+  return overrideProblem(status);
 }
 
 function printAgenticLoginInstructions(
@@ -3222,56 +3221,61 @@ function printSignInRecovery(
   recovery: InitRecovery,
   useColors: boolean,
   prefix = "",
+  hosted = false,
 ): void {
+  if (hosted)
+    console.log(
+      `  ${colorize("GitHits CLI (local integrations)", "bold", useColors)}`,
+    );
+  const indent = hosted ? "    " : "  ";
+  const prose = (text: string) => printInitProse(indent + text);
   const command = (cmd: string) => formatCommand(cmd, useColors);
   switch (recovery.kind) {
     case "unsaved":
-      printInitProse("  Once credential storage works, sign in again:");
-      console.log(`\n    ${command(loginCommands("unsaved").command)}`);
+      prose("Once credential storage works, sign in again:");
+      console.log(`\n${indent}  ${command(loginCommands("unsaved").command)}`);
       return;
     case "override":
-      printInitProse(
-        `  ${prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:`,
+      prose(
+        `${prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:`,
       );
-      console.log(`\n    ${command(CHECK_SIGN_IN)}`);
+      console.log(`\n${indent}  ${command(CHECK_SIGN_IN)}`);
       return;
     case "expired": {
       const port =
         recovery.port === undefined ? "" : ` --port ${recovery.port}`;
-      printInitProse(`  ${prefix}To get a new sign-in link, run:`);
+      prose(`${prefix}To get a new sign-in link, run:`);
       if (recovery.browser !== false) {
-        console.log(`\n    ${command(AGENT_LOGIN_COMMAND + port)}\n`);
-        printInitProse(
-          "  If the browser did not open or you are using SSH, run:",
-        );
+        console.log(`\n${indent}  ${command(AGENT_LOGIN_COMMAND + port)}\n`);
+        prose("If the browser did not open or you are using SSH, run:");
       }
       console.log(
-        `\n    ${command(`${AGENT_LOGIN_COMMAND} --no-browser${port}`)}`,
+        `\n${indent}  ${command(`${AGENT_LOGIN_COMMAND} --no-browser${port}`)}`,
       );
       return;
     }
     case "keychain":
-      printInitProse(
-        `  ${prefix}GitHits can sign in once it can store your sign-in. Choose one:`,
+      prose(
+        `${prefix}GitHits can sign in once it can store your sign-in. Choose one:`,
       );
       console.log();
-      printInitProse("  1. Unlock or fix your system keychain, then sign in:");
-      console.log(`\n       ${command(AGENT_LOGIN_COMMAND)}\n`);
-      printInitProse("  2. For CI or automation, set GITHITS_API_TOKEN.");
+      prose("1. Unlock or fix your system keychain, then sign in:");
+      console.log(`\n${indent}     ${command(AGENT_LOGIN_COMMAND)}\n`);
+      prose("2. For CI or automation, set GITHITS_API_TOKEN.");
       console.log();
       if (recovery.path) {
-        printInitProse(
-          `  3. To store your sign-in unencrypted on disk, add this to \`${recovery.path}\`, then sign in:`,
+        prose(
+          `3. To store your sign-in unencrypted on disk, set \`storage\` in the \`[auth]\` section of \`${recovery.path}\` as shown below, then sign in. If the section already exists, update it.`,
         );
-        console.log('\n       [auth]\n       storage = "file"\n');
+        console.log(`\n${indent}     [auth]\n${indent}     storage = "file"\n`);
       } else {
-        printInitProse(
-          "  3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.",
+        prose(
+          "3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.",
         );
         console.log();
       }
-      printInitProse(
-        "     File storage is plaintext; use it only where local file access is trusted.",
+      prose(
+        "   File storage is plaintext; use it only where local file access is trusted.",
       );
   }
 }
@@ -3306,6 +3310,7 @@ function printScopedNextSteps(
         : scope === "project"
           ? "GitHits MCP is configured for this project. "
           : "GitHits MCP is configured. ",
+      hosted,
     );
     if (hosted) {
       console.log();
@@ -6243,7 +6248,7 @@ export async function initAction(
     const hosted = printRemoteInstructions(hostedAuth.remaining);
     if (correction) {
       if (changesMade && !hosted) console.log();
-      printSignInRecovery(correction, useColors);
+      printSignInRecovery(correction, useColors, "", hosted);
       if (hosted) console.log();
     }
     if (hosted) printTroubleshootingLink();

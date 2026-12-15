@@ -3096,6 +3096,24 @@ fn auth_token_recovery_ignores_invalid_public_api_url() {
 }
 
 #[test]
+fn auth_status_rejects_malformed_overrides_without_reading_config() {
+    let home = tempfile::tempdir().unwrap();
+    for token in ["   ", "fixture\nline"] {
+        let result = file_auth_cli(home.path(), "invalid-env")
+            .env("GITHITS_AUTH_STORAGE", "invalid-env")
+            .env("GITHITS_API_TOKEN", token)
+            .args(["auth", "status"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(!error.contains("fixture"));
+        assert!(error.split_whitespace().collect::<Vec<_>>().join(" ").contains("Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."));
+    }
+}
+
+#[test]
 fn auth_status_reports_environment_without_reading_config_or_printing_the_token() {
     let home = tempfile::tempdir().unwrap();
     let result = file_auth_cli(home.path(), "invalid-env")

@@ -124,6 +124,12 @@ fn supplied_bearer(token: &str) -> Result<BearerToken, &'static str> {
     })
 }
 
+pub(crate) fn invalid_override(reason: &str) -> String {
+    format!(
+        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
+    )
+}
+
 fn override_status() -> Option<StagedStatus> {
     match env_api_token() {
         Err(_) => Some(StagedStatus::InvalidOverride(

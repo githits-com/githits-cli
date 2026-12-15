@@ -23,6 +23,7 @@ import type {
 } from "../../services/exec-service.js";
 import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
+import { AuthStorageLockTimeoutError } from "../../services/locked-auth-storage.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import { AuthStoragePolicyError } from "../../services/mode-aware-file-auth-storage.js";
 import type {
@@ -6211,6 +6212,10 @@ describe("initAction", () => {
           expect(output).not.toContain(
             shell ? "[auth]" : "GITHITS_AUTH_STORAGE=file",
           );
+          if (!shell)
+            expect(output).toContain(
+              "If the section already exists, update it.",
+            );
           expect(output).not.toMatch(
             /Login failed|private-path|Ready|Continuing without/,
           );
@@ -6328,6 +6333,71 @@ describe("initAction", () => {
       expect(normalizeHumanOutput()).not.toMatch(
         /Ready|MCP is configured|fixture|login/,
       );
+    });
+    it("reports an unavailable client during early refresh instead of Ready", async () => {
+      const deps = await createUnauthLoginDeps()();
+      const tokens = createValidTokenData({
+        createdAt: new Date(Date.now() - 7200_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () => tokens),
+        loadClient: mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        }),
+      });
+      const manager = new TokenManager({
+        ...deps,
+        authStorage,
+        refreshFailureMode: "return-undefined",
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            ...deps,
+            hasValidToken: !!(await manager.getToken()),
+          }),
+        },
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "Could not read your saved GitHits sign-in",
+      );
+      expect(normalizeHumanOutput()).not.toContain("Ready");
+      expect(deps.authService.refreshAccessToken).not.toHaveBeenCalled();
+      const requestManager = new TokenManager({ ...deps, authStorage });
+      expect(await requestManager.getToken()).toBeDefined();
+    });
+
+    it("preserves lock timeout recovery when the final save fails", async () => {
+      const deps = await createUnauthLoginDeps()();
+      deps.authStorage.saveAuthSession = mock(async (baseUrl: string) => {
+        if (!baseUrl.includes("__githits_storage_probe__"))
+          throw new AuthStorageLockTimeoutError(
+            "Timed out waiting for GitHits auth storage lock at ~/.githits/auth.lock. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
+          );
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => deps,
+        },
+      );
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        "Timed out waiting for GitHits auth storage lock",
+      );
+      expect(output).toContain("remove this directory and retry.");
+      expect(output).toContain("npx -y githits@latest login --force");
     });
     it("runs login flow and proceeds when already authenticated", async () => {
       const fs = createFsWithDetection([
@@ -6775,6 +6845,9 @@ describe("initAction", () => {
       expect(output).not.toContain("private-path");
       expect(output).not.toContain("Continuing without authentication");
       expect(output).toContain("Complete sign-in in each tool");
+      expect(output).toContain(
+        "GitHits CLI (local integrations) Once credential storage works",
+      );
       expect(output.match(/npx -y githits@latest login --force/g)).toHaveLength(
         1,
       );

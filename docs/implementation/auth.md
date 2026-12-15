@@ -282,7 +282,11 @@ TypeScript. Both processes can take turns using one credential directory.
 The host owns storage and passes a bearer token into the public API client.
 
 `githits auth status` reports the existing token source, MCP environment,
-storage location and expiry. It attempts OAuth refresh only for an expired
+storage location and expiry. An environment override gets the same local
+header check as setup, using each host's request normalization described
+above. Whitespace-only values or embedded line breaks exit 1 without
+trying stored credentials. Status does not verify acceptance by the server.
+It attempts OAuth refresh only for an expired
 stored token. `githits logout` clears the selected MCP URL from the keychain,
 canonical and legacy files, and session metadata. Both clients use the
 configured mode and fall back to keychain mode if auth configuration is

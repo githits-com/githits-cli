@@ -212,6 +212,13 @@ export class TokenManager implements TokenProvider {
         // explain why the next session cannot refresh it.
         if (use === "status" && error instanceof ServiceUrlConfigError)
           throw error;
+        // During terminal setup the next process needs a readable keychain.
+        if (
+          this.refreshFailureMode === "return-undefined" &&
+          error instanceof AuthStoragePolicyError &&
+          error.keychainSettingsPath
+        )
+          throw error;
         const bearer = this.validCachedBearer();
         if (bearer) return bearer;
         throw error;

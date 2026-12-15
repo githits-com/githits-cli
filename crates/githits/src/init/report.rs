@@ -5,7 +5,7 @@ use super::{
     Catalog, Paths, Profile, Scope, guidance,
     install::{Auth, Change, Install, Status},
 };
-use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus, invalid_override};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
@@ -315,12 +315,6 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         ),
         Status::ManualActionRequired => unreachable!(),
     }
-}
-
-fn invalid_override(reason: &str) -> String {
-    format!(
-        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
-    )
 }
 
 const CHECK_SIGN_IN: &str = "npx -y githits@latest auth status";

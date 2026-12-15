@@ -710,6 +710,12 @@ echo '{"name":"githits","transport":{"type":"streamable_http"}}'
                 env["GITHITS_API_TOKEN"] = "   "
             if scenario == "line-break":
                 env["GITHITS_API_TOKEN"] = "x\ny"
+            if scenario in ("blank", "line-break") and structured:
+                status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                assert status.returncode == 1 and not status.stdout, scenario
+                reason = "is set but empty" if scenario == "blank" else "contains a line break"
+                assert f"GITHITS_API_TOKEN {reason}" in " ".join(status.stderr.decode().split()), scenario
             if scenario == "invalid-utf8":
                 env["GITHITS_API_TOKEN"] = b"\xff"
             if scenario == "proxy":
@@ -1261,11 +1267,11 @@ def compare_terminal_yes(commands):
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
             if case in ("manual", "manual-mixed"):
                 folder("Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude")
-            if case in ("mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
+            if case in ("mixed", "invalid-mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
                 cursor = folder(".cursor") / "mcp.json"
                 if case == "alias":
                     cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
-            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+            if case in ("mixed", "invalid-mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
                 cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
                 if case == "color":
                     del env["NO_COLOR"]
@@ -1301,7 +1307,7 @@ fi
                 stub.chmod(0o755)
                 env["CASE"] = case
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
-            if case in ("token", "invalid-token"):
+            if case in ("token", "invalid-token", "invalid-mixed"):
                 env["GITHITS_API_TOKEN"] = "fixture" if case == "token" else "   "
             elif case == "invalid-storage":
                 env["GITHITS_AUTH_STORAGE"] = "private-sentinel"
@@ -1361,7 +1367,7 @@ fi
         ("command", 80, "--no-guidance"), ("failed", 80, "--no-guidance"),
         ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
         ("guidance-failure", 80, "--no-guidance"),
-        ("invalid-token", 80, "--no-guidance"),
+        ("invalid-token", 80, "--no-guidance"), ("invalid-mixed", 48, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
     ]
@@ -1384,6 +1390,9 @@ fi
                 assert left[0] == 1 and "Setup completed with errors." in right[1], label
                 assert "tool failed to configure" not in right[1], label
                 left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
+            if case == "invalid-mixed" and not i:
+                assert "GitHits CLI (local integrations)\n    Fix GITHITS_API_TOKEN" in right[1], label
+                assert "\n      npx -y githits@latest auth status" in right[1], label
             if case == "invalid-token" and not i:
                 assert "Ready" not in right[1], label
                 assert "GITHITS_API_TOKEN is set but empty." in right[1], label

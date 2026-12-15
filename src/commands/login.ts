@@ -24,6 +24,7 @@ import {
 import type { BrowserService } from "../services/browser-service.js";
 import { rethrowKeychainReadTimeout } from "../services/keyring-service.js";
 import {
+  AuthStorageLockTimeoutError,
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "../services/locked-auth-storage.js";
@@ -424,7 +425,11 @@ function storageFailure(error: unknown): LoginFlowResult {
 function saveReason(error: unknown): string {
   if (error instanceof AuthStoragePolicyError)
     return "The system keychain is unavailable.";
-  if (error instanceof KeychainReadTimeoutError) return errorMessage(error);
+  if (
+    error instanceof KeychainReadTimeoutError ||
+    error instanceof AuthStorageLockTimeoutError
+  )
+    return errorMessage(error);
   const errno = (error as NodeJS.ErrnoException | undefined)?.errno;
   const reason =
     typeof errno === "number" && getSystemErrorMap().get(errno)?.[1];

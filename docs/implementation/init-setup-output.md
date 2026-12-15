@@ -167,7 +167,9 @@ terminal setup reports the read failure in Sign in. Next Steps
 lists the keychain, automation and plaintext file options once. The
 settings path reflects the active configuration directory. When the
 shell selects keychain storage, the file option explains how to change
-that override. A failed file save retains the bounded OS reason.
+that override. The TOML example updates an existing auth section in
+place. A failed file save retains the OS reason and a lock timeout
+retains its recovery instructions.
 An expired callback offers a fresh login with the original browser and
 port choices. Repeating setup may skip sign-in after the files were written.
 

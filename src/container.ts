@@ -1,4 +1,3 @@
-import { validateHeaderValue } from "node:http";
 import {
   type AdvisoryService,
   AdvisoryServiceImpl,
@@ -50,6 +49,7 @@ import {
   AuthConfigError,
   type AuthStorageMode,
   loadAuthConfig,
+  overrideStatus,
 } from "./services/auth-config.js";
 import {
   AuthDiagnosticsStorage,
@@ -316,20 +316,6 @@ export type StagedSignIn =
   | "unsaved"
   | "empty_override"
   | "invalid_override";
-
-export function overrideStatus(
-  token: string,
-): "authenticated" | "empty_override" | "invalid_override" {
-  // Fetch strips trailing HTTP whitespace from the complete header value.
-  const value = token.replace(/[ \t\r\n]+$/, "");
-  if (!value) return "empty_override";
-  try {
-    validateHeaderValue("Authorization", `Bearer ${value}`);
-    return "authenticated";
-  } catch {
-    return "invalid_override";
-  }
-}
 
 /** Local status only. The existing auth fetch binds network settings on refresh. */
 export async function readStagedSignIn(): Promise<StagedSignIn> {
