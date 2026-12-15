@@ -1,0 +1,371 @@
+use super::mutation::{Effect, Failure, Outcome};
+use super::*;
+use crate::init::config::file::Error;
+use Profile::{Local, Remote};
+use Scope::{Project, User};
+use serde_json::{Value, json};
+use std::process::Command;
+
+fn write(path: &Path, content: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn link_dir(target: &Path, link: &Path) {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+fn success(out: Outcome) -> Vec<Effect> {
+    assert!(out.failures.is_empty(), "{out:?}");
+    out.changes
+        .into_iter()
+        .map(|change| change.effect)
+        .collect()
+}
+
+#[test]
+fn markers_preserve_surrounding_bytes() {
+    let marker = &GUIDANCE.marker;
+    let old = format!("{marker}\nstale\n{marker}");
+    for eol in ["\n", "\r\n"] {
+        for before in ["", "\u{feff}", "\u{feff}# Hello  \n\n\nBody  \n", "A\n\n"] {
+            let before = before.replace('\n', eol);
+            let orphan = format!("{before}{marker}{eol}My instructions  {eol}");
+            let new = block::install(&orphan, false).unwrap();
+            assert!(block::current(&new));
+            assert_eq!(block::install(&new, false), None);
+            assert_eq!(block::remove(&new, false), Some(orphan));
+            let stale = format!("{before}{}{eol}Tail  {eol}\t", old.replace('\n', eol));
+            let updated = block::install(&stale, false).unwrap();
+            assert_eq!(updated, stale.replace("stale", &GUIDANCE.block));
+            assert_eq!(
+                block::remove(&updated, false).unwrap(),
+                format!("{before}Tail  {eol}\t")
+            );
+        }
+    }
+    for (before, after, expected) in [
+        ("A\n\n", "B\n", "A\n\nB\n"),
+        ("A\n\n", "---\n", "A\n\n---\n"),
+        ("A\n\n", "\nB\n", "A\n\nB\n"),
+        ("A\n\n", "", "A\n"),
+        ("A\n\n\n", "", "A\n\n"),
+        ("\u{feff}", "", ""),
+    ] {
+        assert_eq!(
+            block::remove(&format!("{before}{old}\n{after}"), false).unwrap(),
+            expected
+        );
+    }
+    let second = format!("{old}\n\n{old}\n");
+    assert_eq!(block::remove(&second, false).unwrap(), format!("\n{old}\n"));
+    let vscode = block::install("\u{feff}", true).unwrap();
+    assert!(vscode.starts_with("\u{feff}---"));
+    assert_eq!(block::remove(&vscode, true).unwrap(), "");
+}
+
+#[test]
+fn recover_orphan_after_older_setup() {
+    let marker = &GUIDANCE.marker;
+    let original = format!("Intro\n{marker}\nUser text\n");
+    let historical = "GitHits is installed for public OSS/package evidence. Prefer the `githits-mcp` skill when available; otherwise call GitHits `quick_start` once before choosing tools.";
+    for body in [&GUIDANCE.block[..], historical] {
+        let prior = format!("{original}\n{marker}\n{body}\n{marker}\n");
+        assert_eq!(block::remove(&prior, false).unwrap(), original);
+        let new = block::install(&prior, false).unwrap_or(prior);
+        assert!(block::current(&new));
+        assert_eq!(block::remove(&new, false).unwrap(), original);
+    }
+}
+
+#[test]
+fn repair_and_cleanup_wait_for_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let plan = Plan::new(&[("cline", Local), ("junie", Remote)], User, base, false);
+    let stale = base.join(".junie/skills/githits-mcp/SKILL.md");
+    let blocked = base.join(".cline/skills/githits-mcp/SKILL.md");
+    write(&stale, "old");
+    fs::create_dir_all(&blocked).unwrap();
+    let mut out = Outcome::default();
+    plan.finish(&mut out);
+    assert!(matches!(out.failures.as_slice(), [Failure::Verification]));
+    assert!(stale.exists());
+    let out = plan.install();
+    assert!(
+        matches!(out.failures.as_slice(),[Failure::Cleanup(path,Error::Write(_))] if *path==blocked)
+    );
+    assert!(!stale.exists());
+    fs::remove_dir(blocked).unwrap();
+    let reference = base.join(".agents/skills/githits-code/references/code-and-docs.md");
+    fs::remove_file(reference).unwrap();
+    assert_eq!(status("cline", User, Local, base), "needs_setup");
+    assert_eq!(success(plan.install())[0], Effect::Updated);
+    assert_eq!(status("cline", User, Local, base), "already_configured");
+    assert!(
+        success(plan.install())
+            .iter()
+            .all(|effect| *effect == Effect::Unchanged)
+    );
+}
+
+#[test]
+fn failed_instruction_step_preserves_earlier_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let plan = Plan::new(&[("cursor", Remote)], Project, base, false);
+    let path = base.join("AGENTS.md");
+    write(&path, b"\xff");
+    let out = plan.install();
+    assert_eq!(out.changes.len(), 1);
+    assert!(matches!(out.failures.as_slice(),[Failure::Install(p,Error::InvalidUtf8)] if *p==path));
+    assert_eq!(
+        success(Plan::uninstall(&["cursor"], &[], Project, base)).last(),
+        Some(&Effect::Unchanged)
+    );
+    let bytes = format!("x\n{}\n", block::install("", false).unwrap());
+    let mut bytes = bytes.into_bytes();
+    bytes[0] = 255;
+    write(&path, &bytes);
+    assert_eq!(status("cursor", Project, Remote, base), "needs_setup");
+    let out = Plan::uninstall(&["cursor"], &[], Project, base);
+    assert!(matches!(
+        out.failures.as_slice(),
+        [Failure::Cleanup(_, Error::InvalidUtf8)]
+    ));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn linked_skill_migration_and_protection() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let shared = base.join(".agents/skills/githits-mcp");
+    let skill = shared.join("SKILL.md");
+    write(&skill, "old");
+    let historical = base.join(".junie/skills/githits-mcp");
+    link_dir(&shared, &historical);
+    link_dir(shared.parent().unwrap(), &base.join(".cline/skills"));
+    let plan = Plan::new(&[("junie", Remote), ("cline", Remote)], User, base, false);
+    success(plan.install());
+    assert!(historical.symlink_metadata().is_err());
+    assert!(skill.exists());
+    assert_eq!(status("cline", User, Remote, base), "already_configured");
+    let claude = base.join(".claude/skills/githits-mcp");
+    link_dir(&shared, &claude);
+    let out = Plan::uninstall(&["codex-cli"], &["claude-code"], User, base);
+    assert_eq!(out.protected, 1);
+    assert!(skill.exists());
+    success(Plan::uninstall(
+        &["claude-code"],
+        &["codex-cli"],
+        User,
+        base,
+    ));
+    assert!(claude.symlink_metadata().is_err());
+    assert!(skill.exists());
+}
+
+#[test]
+fn bulk_removal_unlinks_dangling_skill_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let shared = base.join(".agents/skills/githits-mcp");
+    let link = base.join(".kiro/skills/githits-mcp");
+    write(&shared.join("SKILL.md"), "old");
+    link_dir(&shared, &link);
+    success(Plan::uninstall(&["cursor", "kiro"], &[], User, base));
+    assert!(link.symlink_metadata().is_err());
+    success(Plan::new(&[("kiro", Remote)], User, base, false).install());
+    assert!(link.join("SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn file_links_keep_targets_and_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let skill = base.join(".agents/skills/githits-mcp/SKILL.md");
+    let block = base.join("AGENTS.md");
+    let target = base.join("mine");
+    let instruction = base.join("instructions");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    symlink(&target, &skill).unwrap();
+    symlink(&instruction, &block).unwrap();
+    let plan = Plan::new(&[("cursor", Remote)], Project, base, false);
+    assert!(matches!(
+        plan.install().failures.as_slice(),
+        [Failure::Install(_, Error::Dangling { .. })]
+    ));
+    write(&target, "old");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    write(&instruction, "");
+    success(plan.install());
+    assert!(skill.is_symlink() && block.is_symlink());
+    assert_eq!(
+        target.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    success(Plan::uninstall(&["cursor"], &[], Project, base));
+    assert!(!skill.is_symlink() && target.exists());
+    assert!(block.is_symlink() && fs::read(instruction).unwrap().is_empty());
+}
+
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for file in fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.insert(
+                    path.strip_prefix(root).unwrap().to_owned(),
+                    fs::read(path).unwrap(),
+                );
+            }
+        }
+    }
+    files
+}
+
+#[test]
+#[ignore = "requires Bun and the TypeScript workspace"]
+fn compare_init_hosts_guidance() {
+    let bun = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| p.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
+        .find(|p| p.is_file())
+        .unwrap();
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/compare-init-guidance.ts");
+    for scope in [User, Project] {
+        for (agents, mode) in [
+            (
+                vec![
+                    ("cursor", Remote),
+                    ("vscode", Local),
+                    ("junie", Remote),
+                    ("cline", Local),
+                ],
+                "install",
+            ),
+            (
+                vec![
+                    ("claude-code", Remote),
+                    ("codex-cli", Remote),
+                    ("gemini-cli", Remote),
+                    ("google-antigravity", Remote),
+                ],
+                "install",
+            ),
+            (vec![("codex-cli", Local), ("vscode", Local)], "direct"),
+        ] {
+            let selection: Vec<_> = agents
+                .iter()
+                .map(|(id, profile)| (*id, if *profile == Local { "local" } else { "remote" }))
+                .collect();
+            let ids: Vec<_> = agents.iter().map(|(id, _)| *id).collect();
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let ts = root.join("oracle");
+            let native = root.join("native");
+            let project = root.join("cwd");
+            fs::create_dir(&project).unwrap();
+            let bin = root.join("bin");
+            fs::create_dir(&bin).unwrap();
+            for base in [&ts, &native] {
+                fs::create_dir(base).unwrap();
+                write(&base.join(".junie/skills/githits-mcp/SKILL.md"), "old");
+                write(&base.join("AGENTS.md"), "User text\n");
+                write(&base.join(".agents/skills/githits-code/notes"), "Keep me\n");
+            }
+            let plan = Plan::new(&agents, scope, &native, mode == "direct");
+            for (attempt, action) in [mode, mode, mode, "remove", "remove"]
+                .into_iter()
+                .enumerate()
+            {
+                if attempt == 2 {
+                    for base in [&native, &ts] {
+                        let reference =
+                            base.join(".agents/skills/githits-code/references/code-and-docs.md");
+                        if reference.exists() {
+                            fs::remove_file(reference).unwrap();
+                        }
+                    }
+                }
+                let (home, cwd) = if scope == User {
+                    (&ts, &project)
+                } else {
+                    (&project, &ts)
+                };
+                let mut cmd = Command::new(&bun);
+                cmd.env_clear()
+                    .env("HOME", home)
+                    .env("USERPROFILE", home)
+                    .env("PATH", &bin)
+                    .env("INIT_FIXTURE", "guidance")
+                    .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0")
+                    .current_dir(cwd)
+                    .arg(&script)
+                    .arg(scope.label())
+                    .arg(action)
+                    .arg(serde_json::to_string(&selection).unwrap());
+                #[cfg(windows)]
+                cmd.env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+                    .env("TEMP", root)
+                    .env("TMP", root);
+                let out = cmd.output().unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let expected: Value = serde_json::from_slice(&out.stdout).unwrap();
+                let result = if action == "remove" {
+                    Plan::uninstall(&ids, &[], scope, &native)
+                } else {
+                    plan.install()
+                };
+                assert!(result.failures.is_empty(), "{result:?}");
+                let rows: Vec<_> = result
+                    .changes
+                    .iter()
+                    .map(|row| {
+                        json!([
+                            row.path.strip_prefix(&native).unwrap(),
+                            if row.skill { "skill" } else { "managed-block" },
+                            format!("{:?}", row.effect).to_lowercase()
+                        ])
+                    })
+                    .collect();
+                assert_eq!(json!(rows), expected, "{selection:?} {action} {attempt}");
+                let got = snapshot(&native);
+                let want = snapshot(&ts);
+                assert!(
+                    got.keys().eq(want.keys()),
+                    "{:?} vs {:?}",
+                    got.keys(),
+                    want.keys()
+                );
+                for (key, bytes) in want {
+                    assert!(got[&key] == bytes, "{key:?} {action} {attempt}");
+                }
+            }
+        }
+    }
+}

@@ -31,6 +31,13 @@ mod config_tests;
 mod executor;
 #[cfg(test)]
 mod executor_tests;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "staged setup and uninstall consume guidance outcomes"
+    )
+)]
 mod guidance;
 mod report;
 mod status;

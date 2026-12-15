@@ -1,14 +1,18 @@
-//! Read-only checks for the same packaged skills and instruction blocks as guided setup.
+//! Shared target selection for guidance detection, enrollment and removal.
 
 use super::{Profile, Scope};
 use crate::mcp_skill::{self, SkillRoots};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod block;
+mod links;
+pub(super) mod mutation;
+#[cfg(test)]
+mod tests;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +20,7 @@ struct Guidance {
     marker: String,
     block: String,
     historical_block_hashes: Vec<String>,
+    vscode_header: String,
     historical: BTreeMap<String, SkillRoots>,
     instructions: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -26,35 +31,72 @@ static GUIDANCE: LazyLock<Guidance> = LazyLock::new(|| {
 });
 static SKILLS: LazyLock<mcp_skill::SkillData> = LazyLock::new(mcp_skill::data);
 
-macro_rules! skill_files {
-    ($($path:literal),*) => {&[$(($path, include_bytes!(concat!("../../../../skills/", $path)).as_slice())),*]};
-}
-pub(super) const LOCAL_FILES: &[(&str, &[u8])] = skill_files!(
-    "githits-code/SKILL.md",
-    "githits-code/references/code-and-docs.md",
-    "githits-onboarding/SKILL.md",
-    "githits-onboarding/references/troubleshooting.md",
-    "githits-package/SKILL.md",
-    "githits-package/references/package.md"
-);
-
-fn skill_current(root: &Path, profile: Profile) -> bool {
-    let Ok(installed) = fs::read(root.join("githits-mcp/SKILL.md")) else {
-        return false;
+pub(super) type Files = &'static [(&'static str, &'static str)];
+macro_rules! skill {
+    ($name:literal,$reference:literal) => {
+        &[
+            (
+                "SKILL.md",
+                include_str!(concat!("../../../../skills/", $name, "/SKILL.md")),
+            ),
+            (
+                $reference,
+                include_str!(concat!("../../../../skills/", $name, "/", $reference)),
+            ),
+        ]
     };
-    mcp_skill::inspect_managed(&String::from_utf8_lossy(&installed))
-        .is_some_and(|(_, body)| body == mcp_skill::BUNDLED)
-        && (profile == Profile::Remote
-            || LOCAL_FILES.iter().all(|(path, bytes)| {
-                fs::read(root.join(path)).is_ok_and(|content| content == *bytes)
-            }))
+}
+const MCP: &str = "githits-mcp";
+const MCP_FILES: Files = &[("SKILL.md", mcp_skill::BUNDLED)];
+pub(super) const CATALOG: &[(&str, Files)] = &[
+    (
+        "githits-code",
+        skill!("githits-code", "references/code-and-docs.md"),
+    ),
+    (MCP, MCP_FILES),
+    (
+        "githits-onboarding",
+        skill!("githits-onboarding", "references/troubleshooting.md"),
+    ),
+    (
+        "githits-package",
+        skill!("githits-package", "references/package.md"),
+    ),
+];
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Skill(&'static str, Files),
+    Block { vscode: bool },
 }
 
-fn instruction_current(path: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(path) else {
-        return false;
-    };
-    block::current(&text)
+struct Target {
+    path: PathBuf,
+    kind: Kind,
+}
+
+fn skill_matches(name: &str, installed: &str, content: &str) -> bool {
+    if name == MCP {
+        mcp_skill::inspect_managed(installed).is_some_and(|(_, body)| body == content)
+    } else {
+        installed == content
+    }
+}
+
+impl Target {
+    fn current(&self) -> bool {
+        match self.kind {
+            Kind::Skill(name, files) => files.iter().all(|(relative, content)| {
+                let Ok(installed) = fs::read_to_string(self.path.with_file_name(relative)) else {
+                    return false;
+                };
+                skill_matches(name, &installed, content)
+            }),
+            Kind::Block { .. } => {
+                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text))
+            }
+        }
+    }
 }
 
 fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &'a [Vec<String>] {
@@ -65,27 +107,83 @@ fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &
     }
 }
 
-pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &'static str {
-    let active = roots(&SKILLS.roots, id, scope);
-    let instruction = GUIDANCE
-        .instructions
-        .get(id)
-        .and_then(|paths| paths.get(scope.label()));
-    if active.is_empty() && instruction.is_none() {
-        return "not_supported";
+pub(super) struct Plan {
+    active: Vec<Target>,
+    historical: Vec<Target>,
+}
+
+impl Plan {
+    pub(super) fn new(agents: &[(&str, Profile)], scope: Scope, base: &Path, direct: bool) -> Self {
+        let mut active = vec![];
+        let mut blocks = vec![];
+        let mut historical = vec![];
+        let mut seen = HashSet::new();
+        for &(id, profile) in agents {
+            for root in roots(&SKILLS.roots, id, scope) {
+                let root = base.join(root.iter().collect::<PathBuf>());
+                for &(name, files) in CATALOG {
+                    let include = if direct {
+                        matches!(name, "githits-code" | "githits-package")
+                    } else {
+                        profile == Profile::Local || name == MCP
+                    };
+                    if !include {
+                        continue;
+                    }
+                    let path = root.join(name).join("SKILL.md");
+                    if seen.insert(path.clone()) {
+                        active.push(Target {
+                            path,
+                            kind: Kind::Skill(name, files),
+                        });
+                    }
+                }
+            }
+            if direct {
+                continue;
+            }
+            if let Some(relative) = GUIDANCE
+                .instructions
+                .get(id)
+                .and_then(|paths| paths.get(scope.label()))
+            {
+                let path = base.join(relative);
+                if seen.insert(path.clone()) {
+                    blocks.push(Target {
+                        path,
+                        kind: Kind::Block {
+                            vscode: id == "vscode" && scope == Scope::User,
+                        },
+                    });
+                }
+            }
+            for root in roots(&GUIDANCE.historical, id, scope) {
+                let path = base
+                    .join(root.iter().collect::<PathBuf>())
+                    .join(MCP)
+                    .join("SKILL.md");
+                if seen.insert(path.clone()) {
+                    historical.push(Target {
+                        path,
+                        kind: Kind::Skill(MCP, MCP_FILES),
+                    });
+                }
+            }
+        }
+        active.extend(blocks);
+        Self { active, historical }
     }
-    if active.iter().all(|path| {
-        skill_current(
-            &base.join(path.iter().collect::<std::path::PathBuf>()),
-            profile,
-        )
-    }) && instruction.is_none_or(|path| instruction_current(&base.join(path)))
-        && roots(&GUIDANCE.historical, id, scope).iter().all(|path| {
-            !base
-                .join(path.iter().collect::<std::path::PathBuf>())
-                .join("githits-mcp/SKILL.md")
-                .exists()
-        })
+}
+
+pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &'static str {
+    let plan = Plan::new(&[(id, profile)], scope, base, false);
+    if plan.active.is_empty() {
+        "not_supported"
+    } else if plan.active.iter().all(Target::current)
+        && plan
+            .historical
+            .iter()
+            .all(|target| !links::present(&target.path) || links::protected(target, &plan.active))
     {
         "already_configured"
     } else {
