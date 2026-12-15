@@ -9,7 +9,7 @@ struct Row<'a> {
 }
 
 impl Printer {
-    fn style(&self, text: &str, code: u8) -> String {
+    pub(super) fn style(&self, text: &str, code: u8) -> String {
         if self.depth == 0 {
             text.into()
         } else {
@@ -201,7 +201,25 @@ pub(in crate::init) fn sections(
     }
 }
 
-fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, installed: bool) {
+pub(super) fn transport(local: Vec<&str>, remote: Vec<&str>) -> String {
+    let mut parts = Vec::new();
+    if !local.is_empty() {
+        parts.push(format!(
+            "local stdio MCP command `{}` for {}",
+            INVOCATION.join(" "),
+            names(local)
+        ));
+    }
+    if !remote.is_empty() {
+        parts.push(format!(
+            "remote MCP at {DEFAULT_MCP_URL} for {}",
+            names(remote)
+        ));
+    }
+    parts.join("; ")
+}
+
+pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, installed: bool) {
     let mut groups = indexmap::IndexMap::new();
     let requested = result.requested();
     for a in result
@@ -223,27 +241,13 @@ fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, installed: bool
         return;
     }
     for (key, (local, remote)) in groups {
-        let mut parts = Vec::new();
-        if !local.is_empty() {
-            parts.push(format!(
-                "local stdio MCP command `{}` for {}",
-                INVOCATION.join(" "),
-                names(local)
-            ));
-        }
-        if !remote.is_empty() {
-            parts.push(format!(
-                "remote MCP at {DEFAULT_MCP_URL} for {}",
-                names(remote)
-            ));
-        }
         let verb = if installed {
             format!("Configured MCP server \"{key}\"")
         } else {
             format!("MCP server \"{key}\" already configured")
         };
         for (n, line) in p
-            .wrap(&format!("    {verb}: {}", parts.join("; ")))
+            .wrap(&format!("    {verb}: {}", transport(local, remote)))
             .iter()
             .enumerate()
         {
@@ -293,15 +297,8 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
     }
     println!();
     let project = result.options.scope == Scope::Project;
-    let shared = result.base(paths).join(".agents/skills");
-    if result.guidance.as_ref().is_some_and(|g| {
-        g.status != Status::Failed
-            && g.changes.iter().flatten().any(
-                |c| matches!(c,Change::File{kind:"skill",path,..} if path.starts_with(&shared)),
-            )
-    }) {
-        p.prose(&format!("  GitHits skills in {}.agents/skills/ are discovered by every compatible agent that reads that directory.",if project{""}else{"~/"}));
-        println!();
+    if result.shared_skills(paths) {
+        p.shared_skills(project);
     }
     if result.changed() {
         p.prose(&format!("  {}", reload(result.options.scope)));
@@ -315,7 +312,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         p.remote(result.remote().map(|a| (a.id, a.name)));
     } else {
         match &result.auth {
-            Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {
+            Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) => {
                 let (login, no_browser) = login_commands(status);
                 p.prose("  Authentication is still required before agents can use GitHits.");
                 println!("\n  Agent instruction:\n\n  Ask the user:");

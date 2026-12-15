@@ -255,6 +255,17 @@ def doctor(cli):
         assert not any("githits login" in line for line in recommendations())
 
 
+def stub_pi_project(binaries):
+    for name in ("pi", "claude"):
+        path = binaries / name
+        path.write_text("""#!/bin/sh
+if [ "$1" = install ]; then echo "$@" >> "$HOME/installed"; fi
+if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
+exit 0
+""")
+        path.chmod(0o755)
+
+
 def compare_init(commands):
     """Compare exact bytes and exit codes, including rejection before discovery."""
     from hashlib import sha256
@@ -653,14 +664,7 @@ fi
                 entry["url"] = "https://mcp.githits.com"
                 name = "githits" if scenario == "adapter-key" else "GitHits"
                 config.write_text(json.dumps({"mcpServers": {name: entry}}))
-                for name in ("pi", "claude"):
-                    path = binaries / name
-                    path.write_text("""#!/bin/sh
-if [ "$1" = install ]; then echo "$@" >> "$HOME/installed"; fi
-if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
-exit 0
-""")
-                    path.chmod(0o755)
+                stub_pi_project(binaries)
             if scenario == "probe":
                 env["CODEX_HOME"] = ".codex-dev"
             if scenario in ("probe", "codex", "verify-codex", "late-cursor"):
@@ -1230,6 +1234,155 @@ path.write_text(json.dumps({"mcpServers":servers}))
     print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
 
 
+def compare_terminal_yes(commands):
+    """Only isolated homes and stubs. Never let a test open a browser."""
+    import difflib
+    import re
+    import termios
+
+    def execute(cli, case, width, flags):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root).resolve()
+            home, cwd, binaries = (base / name for name in ("home", "work", "bin"))
+            for folder in (home, cwd, binaries):
+                folder.mkdir()
+            (binaries / "which").symlink_to("/usr/bin/which")
+            env = dict(HOME=str(home), PATH=str(binaries), TMPDIR=root,
+                       GITHITS_AUTH_STORAGE="file", XDG_CONFIG_HOME=str(home / ".config"),
+                       GITHITS_MCP_URL="http://127.0.0.1:1", npm_lifecycle_event="npx",
+                       NO_COLOR="1", TERM="xterm")
+            def folder(name):
+                path = home / name
+                path.mkdir(parents=True, exist_ok=True)
+                return path
+
+            if case == "shared":
+                stub_pi_project(binaries)
+                (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
+            if case in ("manual", "manual-mixed"):
+                folder("Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude")
+            if case in ("mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
+                cursor = folder(".cursor") / "mcp.json"
+                if case == "alias":
+                    cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
+            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+                cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
+                if case == "color":
+                    del env["NO_COLOR"]
+                    env["FORCE_COLOR"] = "1"
+                if case == "migrate":
+                    cline.write_text('{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+                if case == "partial":
+                    cline.write_text("{private-sentinel")
+                if case == "disabled":
+                    cline.write_text('{"mcpServers":{"GitHits":{"disabled":true}}}')
+            if case in ("project", "conflict"):
+                folder(".kiro")
+                if case == "conflict":
+                    path = cwd / ".kiro/settings/mcp.json"
+                    path.parent.mkdir(parents=True)
+                    path.write_text('{"mcpServers":{"GitHits":{},"githits":{}}}')
+            if case in ("command", "probe", "verify", "failed"):
+                stub = binaries / "codex"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo fixture; exit 0; fi
+echo "$@" >> "$HOME/commands"
+if [ "$2" = add ]; then
+    if [ "$CASE" = failed ]; then echo failure >&2; exit 1; fi
+    echo installed > "$HOME/installed"; exit 0
+fi
+if [ "$CASE" = probe ]; then exit 2; fi
+if [ -f "$HOME/installed" ] && [ "$CASE" != verify ]; then
+    echo '{"name":"githits","transport":{"type":"stdio"}}'
+else
+    echo "Error: No MCP server named 'githits' found." >&2; exit 1
+fi
+""")
+                stub.chmod(0o755)
+                env["CASE"] = case
+            args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
+            if case in ("token", "invalid-token"):
+                env["GITHITS_API_TOKEN"] = "fixture" if case == "token" else "   "
+            elif case == "invalid-storage":
+                env["GITHITS_AUTH_STORAGE"] = "private-sentinel"
+            elif case == "invalid-env":
+                env["GITHITS_ENV"] = "private-sentinel"
+            elif case == "proxy":
+                env["HTTPS_PROXY"] = "private-sentinel"
+            elif case != "hosted":
+                args.append("--skip-login")
+            if case in ("hosted", "mixed"):
+                env.update(GITHITS_ENV="private-sentinel", HTTPS_PROXY="private-sentinel")
+
+            results = []
+            for run_number in range(2):
+                if case == "guidance" and run_number:
+                    (home / ".agents/skills/githits-mcp/SKILL.md").unlink()
+                with ExitStack() as stack:
+                    master, slave = terminal(stack)
+                    termios.tcsetwinsize(slave, (24, width))
+                    with subprocess.Popen([*cli, *args], env=env, cwd=cwd,
+                                          stdin=slave, stdout=slave, stderr=subprocess.PIPE) as child:
+                        slave.close()
+                        text = drain(master).decode()
+                        status = child.wait(timeout=20)
+                        error = child.stderr.read().decode()
+                assert "private-sentinel" not in text + error
+                # Progress is erased, and scan completions arrive in arbitrary order.
+                assert "Scanning " in text, (case, run_number, status, error[:240])
+                text = re.sub(r"[^\n]*\r\x1b\[2K", "", text)
+                snapshot = {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
+                            p.read_bytes() if p.is_file() else None
+                            for tree in (home, cwd) for p in tree.rglob("*")}
+                results.append((status, text.replace(str(base), "<root>"), error.replace(str(base), "<root>"), snapshot))
+            return results
+
+    cases = [
+        ("shared", 80, "--project --no-guidance"), ("color", 80, "--no-guidance"),
+        ("migrate", 80, "--local --no-guidance"), ("migrate", 80, "--no-guidance"),
+        ("none", 80, ""), ("manual", 80, ""), ("manual-mixed", 80, "--no-guidance"),
+        ("mixed", 80, "--no-guidance"), ("mixed", 48, "--remote"),
+        ("project", 48, "--project --local --guidance"), ("project", 80, "--project --remote"),
+        ("conflict", 80, "--project"), ("alias", 80, "--no-guidance"),
+        ("guidance", 80, ""), ("hosted", 80, "--remote"), ("local", 48, "--local"),
+        ("partial", 80, "--no-guidance"), ("disabled", 80, "--no-guidance"),
+        ("command", 80, "--no-guidance"), ("failed", 80, "--no-guidance"),
+        ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
+        ("invalid-token", 80, "--no-guidance"),
+        ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
+        ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
+    ]
+    for case, width, flags in cases:
+        expected, actual = [execute(cli, case, width, flags) for cli in commands]
+        for i, (left, right) in enumerate(zip(expected, actual)):
+            label = (case, width, flags, i)
+            assert left[0] == right[0], (label, left[0], right[0])
+            if case in ("proxy", "invalid-env"):
+                assert left[0] == 1 and not any(p.endswith(".json") for p in left[3]), label
+            if case == "shared":
+                assert left[3].get("home/installed") == b"install npm:pi-mcp-adapter\n", label
+                assert b"https://mcp.githits.com" in left[3]["work/.mcp.json"], label
+            if case == "token" and not i:
+                assert "Already signed in" in left[1] and "Ready" in left[1], label
+            if case == "manual-mixed" and i:
+                assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
+            if case == "invalid-token" and not i:
+                # Interim until the paired TS correction. TS treats an invalid
+                # override and a refresh held only in memory as ready. The latter
+                # is exercised with a refused storage write in native tests.
+                assert "Ready" in left[1] and "Ready" not in right[1], label
+                assert "GITHITS_API_TOKEN is set but empty." in right[1], label
+                assert "npx -y githits@latest auth status" in right[1] and "login" not in right[1], label
+                left = (left[0], right[1], *left[2:])
+            for a, b in zip(left[1:3], right[1:3]):
+                assert a == b, (label, "".join(difflib.unified_diff(
+                    a.splitlines(True), b.splitlines(True), n=1))[:1200])
+            changes = [p for p in left[3].keys() | right[3].keys()
+                       if left[3].get(p, False) != right[3].get(p, False)]
+            assert not changes, (label, changes)
+    print(f"PASS terminal --yes first and repeat runs ({len(cases)} scenarios)")
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
@@ -1289,6 +1442,7 @@ def main():
 
     commands = (typescript, native)
     if os.name != "nt":
+        compare_terminal_yes(commands)
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")

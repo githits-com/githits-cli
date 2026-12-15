@@ -286,6 +286,15 @@ impl Install<'_> {
     pub fn remote(&self) -> impl Iterator<Item = &Agent<'_>> {
         self.agents.iter().filter(|a| a.usable() && a.hosted)
     }
+    pub fn shared_skills(&self, paths: &Paths<'_>) -> bool {
+        let shared = self.base(paths).join(".agents/skills");
+        self.guidance.as_ref().is_some_and(|g| {
+            g.status != Status::Failed && g.changes.iter().flatten().any(|change| {
+                matches!(change, Change::File { kind: "skill", path, .. } if path.starts_with(&shared))
+            })
+        })
+    }
+
     pub fn base<'a>(&self, paths: &'a Paths<'_>) -> &'a Path {
         if self.options.scope == Scope::Project {
             paths.cwd
@@ -388,15 +397,23 @@ fn file_failure(
     (detail, None)
 }
 
-async fn install_agent<'a>(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Output {
+    Terminal,
+    StagedText,
+    StagedJson,
+}
+
+pub(super) async fn install_agent<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
     id: &'a str,
     scan: &Scan,
     multiple: bool,
-    json: bool,
+    output: Output,
 ) -> Agent<'a> {
+    let json = output == Output::StagedJson;
     let host = &catalog.hosts[id];
     let mut agent = Agent {
         id,
@@ -467,7 +484,11 @@ async fn install_agent<'a>(
         let suffix = if json { " --json" } else { "" };
         agent.status = Status::Failed;
         agent.changes = Some(vec![]);
-        agent.message = Some(format!("{problem} Retry with `{retry}{suffix}`."));
+        agent.message = Some(if output == Output::Terminal {
+            problem
+        } else {
+            format!("{problem} Retry with `{retry}{suffix}`.")
+        });
         return agent;
     };
     if route.method != Method::ConfigFile && scan.local_alias.is_none() {
@@ -685,6 +706,32 @@ fn guidance(
     }
 }
 
+pub(super) fn apply_guidance(
+    result: &mut Install<'_>,
+    targets: &[(&str, Profile)],
+    paths: &Paths<'_>,
+    scans: &Scans<'_>,
+    json: bool,
+) {
+    let options = result.options;
+    let mut guidance = guidance(targets, paths, options, result.base(paths), json);
+    if guidance.status == Status::Skipped
+        && result.agents.iter().any(|a| {
+            a.conflict
+                && guidance::Plan::new(
+                    &[(a.id, scans[a.id].profile)],
+                    options.scope,
+                    result.base(paths),
+                    false,
+                )
+                .has_targets()
+        })
+    {
+        guidance.message = report::CONFLICT_GUIDANCE.into();
+    }
+    result.guidance = Some(guidance);
+}
+
 pub(super) async fn run(
     catalog: &Catalog,
     paths: &Paths<'_>,
@@ -709,10 +756,15 @@ pub(super) async fn run(
         println!("Installing GitHits MCP:\n");
     }
     let multiple = automatic.len() > 1;
+    let output = if json {
+        Output::StagedJson
+    } else {
+        Output::StagedText
+    };
     for id in automatic.into_iter().chain(manual) {
         result
             .agents
-            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, json).await);
+            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, output).await);
     }
     let targets: Vec<_> = result
         .agents
@@ -721,22 +773,7 @@ pub(super) async fn run(
         .map(|a| (a.id, scans[a.id].profile))
         .collect();
     if options.guidance {
-        let mut guidance = guidance(&targets, paths, options, result.base(paths), json);
-        if guidance.status == Status::Skipped
-            && result.agents.iter().any(|a| {
-                a.conflict
-                    && guidance::Plan::new(
-                        &[(a.id, scans[a.id].profile)],
-                        options.scope,
-                        result.base(paths),
-                        false,
-                    )
-                    .has_targets()
-            })
-        {
-            guidance.message = report::CONFLICT_GUIDANCE.into();
-        }
-        result.guidance = Some(guidance);
+        apply_guidance(&mut result, &targets, paths, scans, json);
     }
     if !json {
         report::sections(catalog, paths, &result, &targets);
@@ -843,7 +880,7 @@ mod tests {
         for valid in [
             StagedStatus::Authenticated,
             StagedStatus::Required,
-            StagedStatus::Unsaved,
+            StagedStatus::Unsaved(crate::auth::StorageMode::File),
             StagedStatus::Unknown,
             StagedStatus::InvalidOverride("invalid"),
         ] {

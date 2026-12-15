@@ -1,0 +1,178 @@
+//! Terminal setup checks the saved session before deciding whether to start login.
+//! Only the auth module sees the store or a bearer.
+use super::login::{LoginArgs, LoginOutcome};
+use super::{
+    LocalAuth, StagedStatus, auth_scope, keychain, override_status, session, staged_session_status,
+};
+use crate::Failure;
+use std::sync::Arc;
+
+pub(crate) enum Outcome {
+    AlreadySignedIn,
+    SignedIn,
+    Failed(Failure),
+    Unsaved(&'static str),
+    InvalidOverride(&'static str),
+}
+
+pub(crate) struct Pending(Arc<LocalAuth>);
+
+pub(crate) enum Check {
+    Done(Outcome),
+    Login(Pending),
+}
+
+fn recover(error: Failure) -> Result<Check, Failure> {
+    if error.code == keychain::READ_TIMEOUT_CODE {
+        Err(error)
+    } else {
+        Ok(Check::Done(Outcome::Failed(error)))
+    }
+}
+
+pub(crate) async fn check() -> Result<Check, Failure> {
+    // Storage settings are local and recoverable. The service settings below
+    // are validated only after setup has selected a local sign-in target.
+    let token = override_status();
+    let store = if token.is_none() {
+        match session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+            Ok(store) => Some(store),
+            Err(error) => return recover(error),
+        }
+    } else {
+        None
+    };
+    crate::proxy::scheme_proxies()?;
+    super::is_development()?;
+    crate::service_url::parse(&auth_scope(), "GITHITS_MCP_URL")
+        .map_err(|message| crate::configuration(&message))?;
+    let Some(store) = store else {
+        return Ok(Check::Done(match token {
+            Some(StagedStatus::InvalidOverride(reason)) => Outcome::InvalidOverride(reason),
+            _ => Outcome::AlreadySignedIn,
+        }));
+    };
+    let status = session::resolve_session(store.clone(), session::SaveWarning::InSetupSummary)
+        .await
+        .and_then(staged_session_status);
+    classify(status, store)
+}
+
+fn classify(
+    status: Result<StagedStatus, Failure>,
+    store: Arc<LocalAuth>,
+) -> Result<Check, Failure> {
+    match status {
+        Ok(StagedStatus::Authenticated) => Ok(Check::Done(Outcome::AlreadySignedIn)),
+        Ok(StagedStatus::Unsaved(mode)) => Ok(Check::Done(Outcome::Unsaved(mode.save_failure()))),
+        Err(error) if error.code == "INVALID_ARGUMENT" => Err(error),
+        Err(error)
+            if !matches!(
+                error.code,
+                "AUTH_REQUIRED"
+                    | "NETWORK"
+                    | "BACKEND_ERROR"
+                    | "TIMEOUT"
+                    | "PROTOCOL_ERROR"
+                    | "RATE_LIMITED"
+            ) =>
+        {
+            recover(error)
+        }
+        // Login re-reads the session and skips the browser if another process
+        // has signed in since the failed exchange.
+        _ => Ok(Check::Login(Pending(store))),
+    }
+}
+
+impl Pending {
+    pub(crate) async fn sign_in(
+        self,
+        no_browser: bool,
+        port: Option<u16>,
+        write: impl Fn(&str),
+    ) -> Result<Outcome, Failure> {
+        finish(
+            LoginArgs::for_setup(no_browser, port)
+                .sign_in(self.0, write)
+                .await,
+        )
+    }
+}
+
+fn finish(result: Result<LoginOutcome, Failure>) -> Result<Outcome, Failure> {
+    match result {
+        Ok(LoginOutcome::SignedIn) => Ok(Outcome::SignedIn),
+        Ok(LoginOutcome::AlreadySignedIn) => Ok(Outcome::AlreadySignedIn),
+        Err(error)
+            if error.code == keychain::READ_TIMEOUT_CODE
+                && !super::login::failed_final_save(&error.message) =>
+        {
+            Err(error)
+        }
+        Err(error) => Ok(Outcome::Failed(error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::storage::tests::session_fixture;
+
+    #[test]
+    fn only_a_missing_or_expired_session_goes_to_browser_login() {
+        let (_home, store) = session_fixture();
+        for status in [
+            Ok(StagedStatus::Required),
+            Err(super::super::oauth_failure("missing client")),
+            Err(Failure::new("NETWORK", "fixture offline", true)),
+        ] {
+            assert!(matches!(
+                classify(status, store.clone()),
+                Ok(Check::Login(_))
+            ));
+        }
+        assert!(matches!(
+            classify(
+                Ok(StagedStatus::Unsaved(crate::auth::StorageMode::File)),
+                store.clone()
+            ),
+            Ok(Check::Done(Outcome::Unsaved(
+                "the sign-in file could not be written"
+            )))
+        ));
+        assert!(matches!(
+            classify(Ok(StagedStatus::Authenticated), store),
+            Ok(Check::Done(Outcome::AlreadySignedIn))
+        ));
+    }
+
+    #[test]
+    fn storage_configuration_is_recoverable_service_configuration_is_fatal() {
+        let (_home, store) = session_fixture();
+        assert!(matches!(
+            recover(crate::configuration("auth.storage")),
+            Ok(Check::Done(Outcome::Failed(_)))
+        ));
+        assert!(classify(Err(crate::configuration("HTTPS_PROXY")), store).is_err());
+    }
+
+    #[test]
+    fn timeout_before_exchange_is_fatal() {
+        let timeout = || Failure::new(keychain::READ_TIMEOUT_CODE, "fixture", true);
+        assert!(recover(timeout()).is_err());
+        assert!(finish(Err(timeout())).is_err());
+        assert!(matches!(
+            finish(Err(super::super::login::final_save_failure(timeout()))),
+            Ok(Outcome::Failed(_))
+        ));
+        assert!(matches!(
+            finish(Err(Failure::new("NETWORK", "fixture", true))),
+            Ok(Outcome::Failed(_))
+        ));
+        assert!(matches!(
+            finish(Ok(LoginOutcome::SignedIn)),
+            Ok(Outcome::SignedIn)
+        ));
+    }
+}

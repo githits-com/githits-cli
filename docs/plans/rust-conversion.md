@@ -1143,7 +1143,10 @@ out of the transport-neutral tool library.
        for login ordering, success, failed refresh, final save failure,
        unsaved rotation and callback options. Verify no mutations on
        service configuration or read timeout failures. Exercise synthetic
-       token overrides and a manual-plus-unchanged rerun. No live
+       token overrides and a manual-plus-unchanged rerun. Check ordinary
+       login failure and invalid storage settings continuing. Malformed
+       proxy or environment settings must not block `--skip-login` or
+       hosted-only installs. No live
        credentials or sign-in. Keep Windows redirected checks. Update
        the native setup contract and add a native-only fragment.
    - **C. Hosted sign-in.** Compare hosted status, per-command consent,

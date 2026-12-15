@@ -11,7 +11,7 @@ use serde_json::json;
 use std::process::ExitCode;
 
 pub(super) mod text;
-pub(super) use text::{completion, plain, sections, text, wrap_validation};
+pub(super) use text::{Terminal, completion, plain, sections, text, wrap_validation};
 
 const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
@@ -269,7 +269,7 @@ fn failed_sign_in_advice(result: &Install<'_>) -> String {
 
 fn login_commands(status: &StagedStatus) -> (&'static str, &'static str) {
     // An older session can still look valid to login after a refresh failed to save.
-    if *status == StagedStatus::Unsaved {
+    if matches!(status, StagedStatus::Unsaved(_)) {
         (
             "npx -y githits@latest login --force",
             "npx -y githits@latest login --force --no-browser",
@@ -346,7 +346,7 @@ pub(super) fn install_json(result: &Install<'_>) {
         Auth::Local(StagedStatus::Authenticated) => {
             json!({"required":false,"status":"authenticated"})
         }
-        Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {
+        Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) => {
             let (login, no_browser) = login_commands(status);
             json!({"required":true,"status":"required","command":login,"noBrowserCommand":no_browser})
         }
@@ -379,7 +379,8 @@ pub(super) fn install_json(result: &Install<'_>) {
     if local && result.remote().any(|a| a.id == "cursor") {
         lines.extend(verification("cursor", "Cursor"));
     }
-    if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) = &result.auth {
+    if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) = &result.auth
+    {
         let (login, _) = login_commands(status);
         lines.insert(format!("Ask the user before running {login}."));
         lines.insert("Browser sign-in happens outside chat and terminal input.".into());
@@ -572,7 +573,7 @@ mod tests {
     fn only_unsaved_sessions_need_forced_login() {
         assert_eq!(login_commands(&StagedStatus::Required), (LOGIN, NO_BROWSER));
         assert_eq!(
-            login_commands(&StagedStatus::Unsaved),
+            login_commands(&StagedStatus::Unsaved(crate::auth::StorageMode::File)),
             (
                 "npx -y githits@latest login --force",
                 "npx -y githits@latest login --force --no-browser"

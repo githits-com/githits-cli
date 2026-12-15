@@ -8,6 +8,7 @@ mod lock;
 mod login;
 mod oauth;
 mod session;
+pub(crate) mod setup;
 mod storage;
 
 use crate::app_config::{ConfigFile, default_config_path, read_config_file};
@@ -110,7 +111,7 @@ impl Environment {
 pub(crate) enum StagedStatus {
     Authenticated,
     Required,
-    Unsaved,
+    Unsaved(StorageMode),
     Unknown,
     InvalidOverride(&'static str),
     Configuration(String),
@@ -123,28 +124,31 @@ fn supplied_bearer(token: &str) -> Result<BearerToken, &'static str> {
     })
 }
 
+fn override_status() -> Option<StagedStatus> {
+    match env_api_token() {
+        Err(_) => Some(StagedStatus::InvalidOverride(
+            "GITHITS_API_TOKEN is not valid UTF-8 text.",
+        )),
+        Ok(token) => token.map(|token| match supplied_bearer(&token) {
+            Ok(_) => StagedStatus::Authenticated,
+            Err(reason) => StagedStatus::InvalidOverride(reason),
+        }),
+    }
+}
+
 /// A staged install may refresh an existing session, but must never start login.
 /// Validate only the namespace selector here. The refresh path owns network settings.
 pub(crate) async fn staged_status() -> Result<StagedStatus, Failure> {
     async fn check() -> Result<StagedStatus, Failure> {
         is_development()?;
-        match env_api_token() {
-            Err(_) => {
-                return Ok(StagedStatus::InvalidOverride(
-                    "GITHITS_API_TOKEN is not valid UTF-8 text.",
-                ));
-            }
-            Ok(Some(token)) => {
-                return Ok(match supplied_bearer(&token) {
-                    Ok(_) => StagedStatus::Authenticated,
-                    Err(reason) => StagedStatus::InvalidOverride(reason),
-                });
-            }
-            Ok(None) => {}
+        if let Some(status) = override_status() {
+            return Ok(status);
         }
         let scope = auth_scope();
         let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
-        staged_session_status(session::resolve_session(store).await?)
+        staged_session_status(
+            session::resolve_session(store, session::SaveWarning::Immediate).await?,
+        )
     }
     staged_result(check().await)
 }
@@ -156,7 +160,7 @@ fn staged_session_status(
     // the next agent, even if its bearer expired while waiting for storage.
     match session {
         None => Ok(StagedStatus::Required),
-        Some((_, RefreshSource::Unsaved(_))) => Ok(StagedStatus::Unsaved),
+        Some((_, RefreshSource::Unsaved(mode))) => Ok(StagedStatus::Unsaved(mode)),
         Some((tokens, _)) => {
             session::usable_bearer(&tokens)?.ok_or_else(expired_credential)?;
             Ok(StagedStatus::Authenticated)
@@ -235,6 +239,7 @@ impl Credential {
         session::refresh(
             store.clone(),
             session::RefreshWhen::Rejected(self.bearer().clone()),
+            session::SaveWarning::Immediate,
         )
         .await
     }
@@ -648,7 +653,10 @@ mod tests {
                 format_timestamp(OffsetDateTime::now_utc() + time::Duration::seconds(offset));
             let source = RefreshSource::Unsaved(StorageMode::File);
             let outcome = staged_session_status(Some((tokens.clone(), source)));
-            assert_eq!(staged_result(outcome).unwrap(), StagedStatus::Unsaved);
+            assert_eq!(
+                staged_result(outcome).unwrap(),
+                StagedStatus::Unsaved(StorageMode::File)
+            );
         }
     }
 

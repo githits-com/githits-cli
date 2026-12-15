@@ -154,6 +154,15 @@ Windows uses the native console-mode API.
 install/JSON and non-TTY paths never start this flow. Structured instructions
 retain their existing compatibility contract.
 
+Native terminal `--yes` shows an invalid token override in Sign in and
+suggests `npx -y githits@latest auth status` after correcting the setting.
+When a refresh cannot be saved, setup owns the storage warning and
+shows the reason once in Sign in. Next Steps gives
+`npx -y githits@latest login --force` for use once storage works.
+Neither case starts a second exchange or reports Ready. Other callers
+still receive the ordinary storage warning. JSON remains exclusive to
+detection and staged installation.
+
 ## Guidance reporting
 
 Remote guided setup converges only `githits-mcp`; local-first converges all
