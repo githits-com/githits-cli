@@ -218,6 +218,10 @@ fn set_value(s: &str, pair: &Pair, value: &Value, unit: usize, nl: &str) -> Patc
             text.push_str(nl);
         }
         text
+    } else if pair.colon.is_some_and(|colon| colon + 1 == span.start) {
+        // A compact quoted JSON key becomes a plain YAML key on update.
+        // Separate its colon from the new flow mapping.
+        format!(" {}", flow(value))
     } else {
         flow(value)
     };

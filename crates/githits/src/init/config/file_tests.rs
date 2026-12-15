@@ -124,6 +124,43 @@ fn hermes_null_section_is_empty_only_for_file_edits() {
 }
 
 #[test]
+fn hermes_compact_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    fs::write(&route.path, r#"mcp_servers: {"GitHits":{"url":"old"}}"#).unwrap();
+    assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(&route.path).unwrap(),
+        format!("mcp_servers: {{GitHits: {{ url: {URL}, auth: oauth }}}}")
+    );
+    assert_eq!(execute(&route, Install).unwrap(), Change::Unchanged);
+}
+
+#[test]
+fn hermes_keeps_comment_after_empty_nested_field() {
+    let source = "mcp_servers:\n  GitHits:\n    key:\n  # keep\n  other: {}\n";
+    assert_eq!(
+        yaml_edit::edit(
+            source,
+            "mcp_servers",
+            "GitHits",
+            Some(&json!({"url":"fixture"}))
+        )
+        .unwrap(),
+        "mcp_servers:\n  GitHits:\n    url: fixture\n  # keep\n  other: {}\n"
+    );
+    assert_eq!(
+        yaml_edit::edit(source, "mcp_servers", "GitHits", None).unwrap(),
+        "mcp_servers:\n  # keep\n  other: {}\n"
+    );
+}
+
+#[test]
 fn toml_preserves_comments_between_inline_entries() {
     // Interim difference: TypeScript drops comments between a retained
     // server’s comma and a removed final entry. The paired editor change follows.
