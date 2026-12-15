@@ -541,6 +541,10 @@ export async function createLocalMcpClients(
         getSource().packageIntelligenceService.packageSummary(...args),
       packageSummaryBatch: async (...args) =>
         getSource().packageIntelligenceService.packageSummaryBatch(...args),
+      packageVulnerabilitiesBatch: async (...args) =>
+        getSource().packageIntelligenceService.packageVulnerabilitiesBatch(
+          ...args,
+        ),
       packageVulnerabilities: async (...args) =>
         getSource().packageIntelligenceService.packageVulnerabilities(...args),
       packageDependencies: async (...args) =>

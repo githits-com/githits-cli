@@ -196,8 +196,11 @@ including any vcpkg revision, or null when unconfirmed. A finding owns its
 Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.
-A single positional coordinate and the native MCP tool retain the single
-release report below.
+Native MCP `pkg_vulns` accepts `targets` with 1–30 pins through the same
+batch query. It translates indexed errors to TypeScript tool codes, keeps
+the original API code in details when changed, and marks all-failed batches
+as tool errors. The CLI keeps native API codes. A single positional coordinate
+or MCP `target` retains the single release report below.
 
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests

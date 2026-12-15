@@ -435,6 +435,62 @@ describe("native version/ref recovery", () => {
       'target="go:github.com/docker/docker@v20.10.0+incompatible#Client"',
     );
   });
+  it("retries full vcpkg revisions on CLI and MCP", () => {
+    const mapped: MappedError = {
+      code: "VERSION_NOT_FOUND",
+      message: "Version not found.",
+      retryable: false,
+      details: {
+        package: "vcpkg:openssl",
+        requestedVersion: "3.6.1#9",
+        availablePackageVersions: ["3.6.1#2"],
+      },
+    };
+
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "cli",
+        argv: ["pkg", "vulns", "vcpkg:openssl@3.6.1#9"],
+      }).details?.action,
+    ).toBe("Try: githits pkg vulns 'vcpkg:openssl@3.6.1#2'");
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "mcp",
+        tool: "pkg_vulns",
+        args: { target: "vcpkg:openssl@3.6.1#9" },
+      }).details?.action,
+    ).toBe('Retry pkg_vulns with target="vcpkg:openssl@3.6.1#2".');
+  });
+  it("batch retry keeps requested MCP output", () => {
+    const mapped: MappedError = {
+      code: "VERSION_NOT_FOUND",
+      message: "Version not found.",
+      retryable: false,
+      details: {
+        package: "vcpkg:openssl",
+        requestedVersion: "3.6.1#9",
+        availablePackageVersions: ["3.6.1#2"],
+      },
+    };
+    const target = "vcpkg:openssl@3.6.1#9";
+
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "mcp",
+        tool: "pkg_vulns",
+        args: { targets: [target], verbose: true, format: "json" },
+      }).details?.action,
+    ).toBe(
+      'Retry pkg_vulns with target="vcpkg:openssl@3.6.1#2", verbose=true, format="json".',
+    );
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "mcp",
+        tool: "pkg_vulns",
+        args: { targets: [target], verbose: false, format: "text" },
+      }).details?.action,
+    ).toBe('Retry pkg_vulns with target="vcpkg:openssl@3.6.1#2".');
+  });
   it("uses real upgrade-review parameter names in single and batch mode", () => {
     const row = {
       registry: "go",

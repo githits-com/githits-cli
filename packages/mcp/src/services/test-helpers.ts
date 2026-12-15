@@ -841,6 +841,7 @@ export function createMockPackageIntelligenceService(
 ): PackageIntelligenceService {
   return {
     packageSummary: mock(() => Promise.resolve(defaultPackageSummary)),
+    packageVulnerabilitiesBatch: mock(async () => []),
     packageVulnerabilities: mock(() =>
       Promise.resolve(defaultVulnerabilityReport),
     ),

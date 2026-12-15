@@ -1408,6 +1408,27 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns filtered default leaked CLI -v hint",
   );
 
+  const pins = ["npm:form-data@4.0.6", "npm:form-data@4.0.7"];
+  const batchVulns = assertJsonResult(
+    await callTool(caller, "pkg_vulns", { targets: pins, format: "json" }),
+    "pkg_vulns batch",
+  );
+  assertRecord(batchVulns, "vulnerability batch");
+  assert(
+    Array.isArray(batchVulns.results) &&
+      batchVulns.results.length === pins.length,
+    "missing batch results",
+  );
+  for (const [index, row] of batchVulns.results.entries()) {
+    assertRecord(row, "batch result");
+    assertRecord(row.assessment, "batch assessment");
+    assert(
+      row.target === pins[index] &&
+        typeof row.assessment.assessmentComplete === "boolean",
+      "missing ordered vulnerability assessment",
+    );
+  }
+
   const vulnsJson = assertJsonResult(
     await callTool(caller, "pkg_vulns", {
       target: "npm:express",

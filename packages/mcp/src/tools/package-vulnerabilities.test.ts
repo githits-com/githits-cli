@@ -94,6 +94,7 @@ describe("createPackageVulnerabilitiesTool — metadata", () => {
       "include_withdrawn",
       "min_severity",
       "target",
+      "targets",
       "verbose",
     ]);
     expect(tool.schema.target?.description).toContain(
@@ -798,5 +799,149 @@ describe("createPackageVulnerabilitiesTool — service errors", () => {
         { signal: controller.signal },
       ),
     ).rejects.toBe(reason);
+  });
+});
+
+describe("direct vulnerability batches", () => {
+  const pin = "npm:demo@1";
+  const assessment = {
+    version: "1",
+    assessmentStatus: "non_affecting",
+    assessmentComplete: true,
+    assessmentReasons: [],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    nonAffectingVulnerabilityCount: 0,
+    upgradePaths: [],
+    findings: [],
+  };
+  it("rejects ambiguous targets, missing pins and scalar flags without any lookup", async () => {
+    const service = createMockPackageIntelligenceService();
+    const tool = createPackageVulnerabilitiesTool(service);
+    for (const args of [
+      {},
+      { target: " ", targets: [] },
+      { target: pin, targets: [pin] },
+      { targets: Array(31).fill(pin) },
+      { targets: [""] },
+      { targets: ["npm:demo"] },
+      { targets: ["npm:demo@"] },
+      ...["details", "include_transitive", "include_withdrawn"].map((key) => ({
+        targets: [pin],
+        [key]: true,
+      })),
+      { targets: [pin], min_severity: "high" },
+      { targets: [pin], advisory_scope: "affected" },
+    ]) {
+      const result = await tool.handler({ ...args, format: "json" }, {});
+      expect(result.isError).toBe(true);
+      expect(parseText(result)).toMatchObject({ code: "INVALID_ARGUMENT" });
+      expect(result.content[0]?.text).not.toContain("Omit the");
+    }
+    expect(service.packageVulnerabilitiesBatch).not.toHaveBeenCalled();
+    expect(service.packageVulnerabilities).not.toHaveBeenCalled();
+  });
+  it("keeps literal registry versions and duplicates and treats inactive controls as absent", async () => {
+    const batch = mock(async () => Array(30).fill({ assessment }));
+    const tool = createPackageVulnerabilitiesTool(
+      createMockPackageIntelligenceService({
+        packageVulnerabilitiesBatch: batch,
+      }),
+    );
+    const targets = [
+      "go:example.org/demo@1.2.3",
+      "vcpkg:openssl@3.6.1#2",
+      "pypi:demo@1.2",
+      ...Array(27).fill(pin),
+    ];
+    const result = await tool.handler(
+      {
+        target: " ",
+        targets,
+        include_transitive: false,
+        include_withdrawn: false,
+        details: false,
+        min_severity: "",
+        advisory_scope: " ",
+        format: "json",
+      },
+      {},
+    );
+    expect(result.isError).toBeFalsy();
+    expect(parseText(result)).toEqual({
+      results: targets.map((target) => ({ target, assessment })),
+    });
+    expect(batch).toHaveBeenCalledWith({
+      targets: [
+        { registry: "GO", name: "example.org/demo", version: "1.2.3" },
+        { registry: "VCPKG", name: "openssl", version: "3.6.1#2" },
+        { registry: "PYPI", name: "demo", version: "1.2" },
+        ...Array(27).fill({ registry: "NPM", name: "demo", version: "1" }),
+      ],
+      format: "json",
+      verbose: false,
+    });
+  });
+  it("keeps incomplete evidence distinct from a checked nonmatch and retains all findings", async () => {
+    const finding = {
+      osvId: "GHSA-1",
+      sourceUrl: "https://example.test/1",
+      aliases: ["CVE-1"],
+      severityScore: 8,
+      severityType: "CVSS",
+      isMalicious: true,
+      assessmentStatus: "unknown" as const,
+      assessmentComplete: false,
+      advisoryPublications: [
+        { sourcePublisher: "github", url: "https://example.test/1" },
+      ],
+    };
+    const tool = createPackageVulnerabilitiesTool(
+      createMockPackageIntelligenceService({
+        packageVulnerabilitiesBatch: async () => [
+          { assessment },
+          { assessment: { ...assessment, version: null } },
+          { assessment: { ...assessment, assessmentStatus: "unsupported" } },
+          {
+            assessment: {
+              ...assessment,
+              version: "1.0",
+              assessmentStatus: "unknown",
+              unknownVulnerabilityCount: 1,
+              findings: [finding],
+              coverageGaps: [
+                {
+                  reason: "unresolved",
+                  message: "Uncertain range",
+                  nextStep: "Check upstream",
+                  retryAt: "later",
+                  advisoryId: "GHSA-1",
+                },
+              ],
+              upgradePaths: ["2.0"],
+            },
+          },
+        ],
+      }),
+    );
+    for (const verbose of [false, true]) {
+      const result = await tool.handler(
+        { targets: Array(4).fill(pin), verbose },
+        {},
+      );
+      const text = result.content[0]?.text ?? "";
+      expect(result.isError).toBeFalsy();
+      expect(text).toContain("1/4 complete, 3 incomplete, 0 failed");
+      expect(text.match(/No known direct/g)).toHaveLength(1);
+      expect(text).toContain("Inspected version unconfirmed");
+      expect(text).toContain("Inspected version: 1.0");
+      expect(text).toContain("unsupported");
+      expect(text).toContain("GHSA-1 | unknown | CVSS 8 | malicious");
+      expect(text.split("https://example.test/1")).toHaveLength(2);
+      expect(text.includes("CVE-1")).toBe(verbose);
+      expect(text).toContain("Verified upgrades: 2.0");
+      expect(text).toContain("Check upstream");
+    }
   });
 });

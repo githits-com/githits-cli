@@ -4860,6 +4860,47 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn mcp_batches_preserve_errors_and_only_mark_all_failed_as_errors() {
+        for all_failed in [true, false] {
+            let mut rows =
+                vec![json!({"index":0,"error":{"code":"PACKAGE_NOT_FOUND","detail":"Missing."}})];
+            rows.push(json!({"index":1,"error":{"code":"VERSION_NOT_FOUND","detail":"Missing release.","package":"npm:demo","requested_version":"1","available_package_versions":["2"]}}));
+            let mut targets = vec!["npm:missing@1", "npm:demo@1"];
+            if !all_failed {
+                rows.push(result(2, "affected", Some("4.0.6")));
+                targets.push(SPECS[0]);
+            }
+            let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+            let mut cmd = without_npm_update_check();
+            cmd.env("GITHITS_ENV", "prod")
+                .env("GITHITS_PUBLIC_API_URL", url)
+                .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+            let reply = call_mcp_tool(
+                &mut cmd,
+                "pkg_vulns",
+                json!({"targets":targets,"format":"json","verbose":true,"details":false,"include_transitive":false}),
+            );
+            assert!(
+                server
+                    .join()
+                    .unwrap()
+                    .contains("/v1/packages/vulnerabilities/batch")
+            );
+            assert_eq!(reply["isError"] == true, all_failed);
+            let report: Value =
+                serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(report["results"][0]["code"], "NOT_FOUND");
+            assert_eq!(
+                report["results"][1]["details"]["action"],
+                r#"Retry pkg_vulns with target="npm:demo@2", verbose=true, format="json"."#
+            );
+            if !all_failed {
+                assert_eq!(report["results"][2]["assessment"]["version"], "4.0.6");
+            }
+        }
+    }
+
+    #[test]
     fn exact_lookup_rejects_selectors_per_position_without_losing_valid_siblings() {
         let rows = json!([result(0, "affected", Some("4.0.6")), {"index":1, "error":{
             "code":"VALIDATION_ERROR", "detail":"Invalid exact published version.", "status":400

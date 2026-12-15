@@ -37,7 +37,7 @@ remains human-readable.
 | `settings terms accept` | — | `--yes`, `--json` | Confirm and accept the current Terms of Service |
 | `pkg info [spec]` | package spec or repeatable `--package` | `--verbose`, `--json` | Inspect up to 30 package releases, including downloads, license and vulnerabilities |
 | `vulns <ids...>` | one or several CVE/OSV IDs or recorded aliases | `--verbose`, `--json` | Attributed source and backend-grouped affected packages across IDs; reads all available package pages with explicit partial outcomes |
-| `pkg vulns <spec>` | package spec (optional `@version`) | `--severity`, `--scope`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json` | List known vulnerabilities for a package (npm/pypi/hex/crates/nuget/maven/packagist/rubygems/go/swift/pub), optionally including affected versions resolved in its dependency graph |
+| `pkg vulns <spec...>` | one package (optional `@version`) or 2–30 exact pins | `--severity`, `--scope`, `--include-withdrawn`, `--transitive`, `--details`, `--verbose`, `--json` | List known vulnerabilities for a package (npm/pypi/hex/crates/nuget/maven/packagist/rubygems/go/swift/pub), optionally including affected versions resolved in its dependency graph |
 | `pkg deps <spec>` | package spec (optional `@version`) | `--lifecycle`, `--depth`, `--issues`, `--verbose`, `--json` | Analyse dependencies: direct runtime deps, structured groups, optional capped transitive graph, and opt-in dependency issue analysis (npm/pypi/hex/crates/nuget/maven/zig/vcpkg/packagist/rubygems/go/swift/pub) |
 | `pkg changelog <spec>` | package spec (`registry:name[@version\|@from..to]`) | `--from`, `--to`, `--limit`, `--changes`, `--no-body`, `--verbatim`, `--verbose`, `--json` | All parsed statements with available classifications. `--changes` filters; `--verbatim` shows original notes instead, `--verbose` is its deprecated alias; `--no-body` shows only the timeline. |
 | `pkg upgrade-review [spec]` | single package spec with current version plus `--to`, positional package range, OR repeatable `--package` ranges | `--to`, repeatable `--package`, `--changes <view>`, `--no-transitive-security`, `--dependency-issues`, `--min-severity`, `--verbose`, `--json` | Compare current and target versions for vulnerabilities, release-note statements, compatibility and dependency changes, and security evidence. `--changes` filters detailed quotes; whole-range counters and batch ranking remain unchanged. Reports evidence without a package verdict. |
@@ -823,25 +823,20 @@ field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
 
-#### Check multiple releases with the native Rust CLI
+#### Check multiple releases
 
-The experimental [Rust CLI](rust-workspace.md#cli-and-authentication)
-accepts 2 to 30 exact `registry:name@version` arguments. The published npm
-CLI and MCP tool take one package at a time. Batch checks require a GitHits
-API that supports `POST /v1/packages/vulnerabilities/batch`.
-
-Build and run the native CLI from the repository root.
+Pass 2 to 30 exact `registry:name@version` arguments. A short version must
+identify a published release. Batches never select a newer prefix match.
 
 ```sh
-cargo build --locked --workspace --release
-target/release/githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
-target/release/githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
+githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
 order. Batches check direct findings only. Use `--verbose` for aliases and
 coverage details or `--json` for the full results. Run a single package
-separately for filters, bundled evidence or `--transitive`.
+separately for filters, bundled evidence, `--details` or `--transitive`.
 
 Text shows the inspected version when it differs from your request.
 In JSON, `results[].target` keeps your input and `assessment.version` identifies

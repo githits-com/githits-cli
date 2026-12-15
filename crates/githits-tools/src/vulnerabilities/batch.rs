@@ -86,6 +86,27 @@ impl<'a> VulnerabilityBatchQuery<'a> {
 }
 
 impl VulnerabilityBatchOutcome<'_> {
+    /// MCP exposes the same lookup codes as the TypeScript service mapper.
+    pub fn for_mcp(mut self) -> Self {
+        for (_, result) in &mut self.items {
+            if let Err(problem) = result {
+                let code = match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND" | "NOT_FOUND" => "NOT_FOUND",
+                    "VALIDATION_ERROR" | "UNSUPPORTED_REGISTRY" => "INVALID_ARGUMENT",
+                    "VERSION_NOT_FOUND" | "TIMEOUT" | "RATE_LIMITED" => continue,
+                    _ => "BACKEND_ERROR",
+                };
+                if code != problem.code {
+                    problem
+                        .details
+                        .insert("apiCode".into(), json!(problem.code));
+                    problem.code = code.into();
+                }
+            }
+        }
+        self
+    }
+
     pub fn failed(&self) -> usize {
         self.items.iter().filter(|(_, r)| r.is_err()).count()
     }

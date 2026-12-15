@@ -742,6 +742,14 @@ When a new tool lands with both MCP and CLI surfaces:
 
 ### `pkg_vulns`
 
+- **Exact-release batches.** Two to 30 npm CLI operands or TypeScript MCP
+  `targets` (1–30) use `package-vulnerabilities-batch.ts` for validation and
+  rendering. Native MCP uses the Rust `VulnerabilityBatchQuery` and renderers.
+  Both return the same ordered JSON, with host-specific retry syntax. The
+  CLI exits 1 on any failed lookup. MCP sets `isError` on all-failed batches
+  and whole-call failures. A single CLI operand or MCP `target` keeps the
+  single report. See [batch evidence](package-vulnerability-assessments.md#exact-release-batches).
+
 - **Full advisory reports.** CLI `--details` and MCP `details: true` enable
   the same bounded direct source projection in text or JSON. Omitted/false
   controls, verbose alone and JSON alone omit it. Independent top-level
