@@ -970,7 +970,9 @@ out of the transport-neutral tool library.
    cancellation, empty selection, direct CLI skills without MCP probes,
    explicit guidance flags, login callback options and readiness reporting.
    Keep the reload reminder after any command ran or file changed, even
-   for hosted connections and partial failures.
+   for hosted connections and partial failures. In direct CLI skills
+   setup, put the login command after a blank line, two spaces deeper
+   than the warning row.
    Compare hosted status, per-command consent, sequential sign-in and
    rechecks using stubs only. Split hosted sign-in interaction into its own
    review if needed.
