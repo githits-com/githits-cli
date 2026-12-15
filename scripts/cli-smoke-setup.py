@@ -1271,7 +1271,7 @@ def compare_terminal_yes(commands):
                 cursor = folder(".cursor") / "mcp.json"
                 if case == "alias":
                     cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
-            if case in ("mixed", "invalid-mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL", "mixed", "invalid-mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
                 cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
                 if case == "color":
                     del env["NO_COLOR"]
@@ -1307,7 +1307,10 @@ fi
                 stub.chmod(0o755)
                 env["CASE"] = case
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
-            if case in ("token", "invalid-token", "invalid-mixed"):
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
+                env["GITHITS_API_TOKEN"] = "fixture"
+                env[case] = "invalid"
+            elif case in ("token", "invalid-token", "invalid-mixed"):
                 env["GITHITS_API_TOKEN"] = "fixture" if case == "token" else "   "
             elif case == "invalid-storage":
                 env["GITHITS_AUTH_STORAGE"] = "private-sentinel"
@@ -1368,6 +1371,7 @@ fi
         ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
         ("guidance-failure", 80, "--no-guidance"),
         ("invalid-token", 80, "--no-guidance"), ("invalid-mixed", 48, "--no-guidance"),
+        ("GITHITS_API_URL", 80, "--no-guidance"), ("GITHITS_CODE_NAV_URL", 80, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
     ]
@@ -1381,7 +1385,9 @@ fi
             if case == "shared":
                 assert left[3].get("home/installed") == b"install npm:pi-mcp-adapter\n", label
                 assert b"https://mcp.githits.com" in left[3]["work/.mcp.json"], label
-            if case == "token" and not i:
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
+                assert left[0] == 0 and "home/.cline/data/settings/cline_mcp_settings.json" in left[3], label
+            if case in ("token", "GITHITS_API_URL", "GITHITS_CODE_NAV_URL") and not i:
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
