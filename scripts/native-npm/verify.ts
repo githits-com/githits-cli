@@ -218,6 +218,13 @@ export async function verify(
             };
             await probe(direct, version);
             if (process.platform === "win32") {
+              const researchProbe = await install.invoke([
+                "python",
+                resolve("scripts/native-npm/blocked_research.py"),
+                bin,
+              ]);
+              console.log(researchProbe.stdout);
+              assert.equal(researchProbe.code, 0, researchProbe.stderr);
               const ps = await install.invoke([
                 "powershell.exe",
                 "-NoProfile",
