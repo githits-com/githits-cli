@@ -8,10 +8,7 @@ use std::io::{self, Write};
 
 pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let json = argv[1..].iter().any(|arg| arg == "--json");
-    if let [group, action, ..] = &argv[1..]
-        && group == "docs"
-        && let Some(message) = retired_docs(action)
-    {
+    if let Some(message) = retired_docs(&argv[1..]) {
         let output = if json {
             configuration(message).json()
         } else {
@@ -66,13 +63,27 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let _ = writeln!(io::stderr().lock(), "{output}");
 }
 
-fn retired_docs(action: &std::ffi::OsStr) -> Option<&'static str> {
-    match action.to_str()? {
-        "list" => Some(
-            "`githits docs list` has been removed.\n\nFor hosted pages, use\n  githits list site:<host[/path]>\n\nFor package files, use\n  githits list <package>",
+fn retired_docs(args: &[OsString]) -> Option<&'static str> {
+    let mut args = args.iter().filter(|arg| *arg != "--no-color");
+    let mut group = args.next()?;
+    if group == "help" {
+        group = args.next()?;
+    }
+    if group != "docs" {
+        return None;
+    }
+    match args.next().and_then(|action| action.to_str()) {
+        Some("list") => Some(
+            "`githits docs list` has been removed.\n\nFor a documentation website, use\n  githits list site:<host[/path]>\n\nFor package files, use\n  githits list <package>",
         ),
-        "read" => Some(
+        Some("read") if args.any(|arg| arg.as_encoded_bytes().starts_with(b"repo-page:")) => Some(
+            "`githits docs read` has been removed.\n\nPage IDs without a branch, tag or commit cannot be read directly. Find the page again with\n  githits search \"<topic>\" --source docs --in <repo>\n\nThen read the target it returns, or a page ID that names a branch, tag or commit, with\n  githits read <target>",
+        ),
+        Some("read") => Some(
             "`githits docs read` has been removed.\n\nFor a page URL or page ID, use\n  githits read <target>",
+        ),
+        None | Some("--help" | "-h") => Some(
+            "`githits docs` has been removed.\n\nFor a documentation website, use\n  githits list site:<host[/path]>\n\nFor package files, use\n  githits list <package>\n\nFor a page URL or page ID, use\n  githits read <target>",
         ),
         _ => None,
     }

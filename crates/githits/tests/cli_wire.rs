@@ -352,6 +352,52 @@ fn retired_docs_commands_explain_the_replacement_before_authentication() {
 }
 
 #[test]
+fn docs_migration_covers_legacy_help_and_root_options() {
+    for args in [
+        &["--no-color", "docs", "list", "npm:express", "--json"][..],
+        &["help", "docs", "list"],
+        &["docs", "--help"],
+        &["help", "docs"],
+    ] {
+        let output = without_npm_update_check().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let message = String::from_utf8(output.stderr).unwrap();
+        assert!(message.contains("githits list site:"), "{message}");
+        if args.contains(&"--json") {
+            assert_eq!(
+                serde_json::from_str::<Value>(&message).unwrap()["code"],
+                "INVALID_ARGUMENT"
+            );
+        } else if !args.contains(&"list") {
+            assert!(message.contains("githits read <target>"));
+        }
+    }
+}
+
+#[test]
+fn old_repository_page_ids_get_a_search_route() {
+    for target in [
+        "repo-page:codeberg.org/acme/project:README.md",
+        "repo-page:github:owner/repo@main/docs/guide.md",
+        "https://example.test/guide",
+    ] {
+        let output = without_npm_update_check()
+            .args(["docs", "read", "--lines", "2-4", target, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let body: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = body["error"].as_str().unwrap();
+        assert_eq!(
+            message.contains("githits search"),
+            target.starts_with("repo-page:")
+        );
+        assert!(message.contains("githits read <target>"));
+    }
+}
+
+#[test]
 fn unknown_commands_without_json_keep_native_usage() {
     let output = without_npm_update_check()
         .arg("unknown-command")

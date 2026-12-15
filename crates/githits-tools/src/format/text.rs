@@ -485,11 +485,7 @@ pub fn wrap_terminal_prose(text: &str, width: usize) -> String {
             let clean = sanitize(&line.replace('\t', " "));
             let (indent, content) = clean.split_at(clean.len() - clean.trim_start().len());
             if content.starts_with("githits ") || content.starts_with("npx githits@") {
-                return if clean.len() > width {
-                    content.to_owned()
-                } else {
-                    clean
-                };
+                return clean;
             }
             let words = WORD.find_iter(content).map(|token| token.as_str());
             wrap_tokens(words, width.saturating_sub(indent.len()), false)
@@ -553,6 +549,8 @@ mod tests {
             wrap_terminal_prose(&format!("Use {target} instead."), 24),
             format!("Use\n{target}\ninstead.")
         );
+        let search = r#"  githits search "<topic>" --source docs --in <repo>"#;
+        assert_eq!(wrap_terminal_prose(search, 40), search);
         let command = "githits settings terms accept";
         let login = "npx githits@latest login";
         assert_eq!(
@@ -560,7 +558,7 @@ mod tests {
                 &format!("  Authenticate again:\n  {command}\n\n  {login}"),
                 24
             ),
-            format!("  Authenticate again:\n{command}\n\n{login}")
+            format!("  Authenticate again:\n  {command}\n\n  {login}")
         );
         assert_eq!(
             wrap_terminal_prose("  githits login", 24),

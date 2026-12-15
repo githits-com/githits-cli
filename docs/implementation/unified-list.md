@@ -8,9 +8,11 @@ catalog exposes one `list` tool in place of the retired callable `code_files`
 and `docs_list` tools. The replacement descriptor names both retired tools
 after its intent-focused first sentence so stale full-description searches can
 discover it. No callable aliases remain. Legacy `githits code files` and
-`githits docs list` execution remains available for CLI compatibility. The
-unified service does not route through legacy services or fall back to their
-GraphQL roots.
+`githits docs list` remain available in TypeScript. At native cutover, use
+`githits list site:<host[/path]>` for hosted pages or `githits list <package>`
+for package files. To find the site from a package, use
+`githits search "<topic>" --source docs --in <package>`. The unified service
+does not route through legacy services or fall back to their GraphQL roots.
 
 ## Contract and ownership
 
