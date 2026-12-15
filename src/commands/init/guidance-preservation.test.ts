@@ -288,3 +288,99 @@ it("leaves a linked folder containing no owned files intact", async () =>
     );
     expect(await fs.isSymbolicLink(fs.getDirname(setup.targetPath))).toBe(true);
   }));
+
+it.skipIf(process.platform === "win32")(
+  "protects the directory reached before a parent traversal and its physical destination",
+  async () =>
+    fixture(async (root) => {
+      const active = skill(join(root, ".agents", "skills"));
+      const old = skill(join(root, ".junie", "skills"));
+      const alias = skill(join(root, ".claude", "skills"));
+      await mkdir(fs.getDirname(active.targetPath), { recursive: true });
+      await mkdir(fs.getDirname(old.targetPath), { recursive: true });
+      await mkdir(join(root, ".junie", "skills", "nested"));
+      await mkdir(join(root, ".claude", "skills"), { recursive: true });
+      await symlink(
+        join(root, ".junie", "skills", "nested"),
+        fs.getDirname(alias.targetPath),
+      );
+      await writeFile(old.targetPath, "mine");
+      await symlink(
+        "../../../.claude/skills/githits-mcp/../githits-mcp/SKILL.md",
+        active.targetPath,
+      );
+      expect(await readFile(active.targetPath, "utf8")).toBe("mine");
+      expect(await unprotectedGuidance([old, alias], [active], fs)).toEqual([]);
+    }),
+);
+
+it("does not mistake an inaccessible link destination for absence", async () =>
+  fixture(async (root) => {
+    const target = skill(root);
+    const unreadable = new FileSystemServiceImpl();
+    unreadable.isSymbolicLink = async (path) =>
+      path === fs.getDirname(target.targetPath);
+    unreadable.danglingLink = async () => {
+      throw Object.assign(new Error("not searchable"), { code: "EACCES" });
+    };
+    unreadable.exists = async () => false;
+    let deleted = false;
+    unreadable.deleteFile = async () => {
+      deleted = true;
+    };
+    expect((await executeSkillUninstall(target, unreadable)).status).toBe(
+      "failed",
+    );
+    expect(deleted).toBe(false);
+  }));
+
+it("keeps an unreadable retained path without aborting unrelated cleanup", async () =>
+  fixture(async (root) => {
+    const kept = skill(join(root, ".agents"));
+    const separate = skill(join(root, ".kiro"));
+    const unreadable = new FileSystemServiceImpl();
+    unreadable.linkTarget = async (path) => {
+      if (path.endsWith("SKILL.md"))
+        throw Object.assign(new Error("not searchable"), { code: "EACCES" });
+      return undefined;
+    };
+    expect(
+      await unprotectedGuidance([kept, separate], [kept], unreadable),
+    ).toEqual([separate]);
+  }));
+
+it("reports the changed reference and leaves a current entrypoint alone", async () =>
+  fixture(async (root) => {
+    const setup = skill(root, "githits-code");
+    const path = join(root, setup.skillName, "references", "code-and-docs.md");
+    await executeSkillSetup(setup, fs);
+    await rm(path);
+    expect((await executeSkillSetup(setup, fs)).changes).toEqual([
+      { kind: "skill", path, change: "created" },
+    ]);
+    await writeFile(path, "stale");
+    expect((await executeSkillSetup(setup, fs)).changes).toEqual([
+      { kind: "skill", path, change: "updated" },
+    ]);
+    await rm(setup.targetPath);
+    expect((await executeSkillUninstall(setup, fs)).changes).toEqual([
+      { kind: "skill", path, change: "removed" },
+    ]);
+  }));
+
+it("identifies the link that could not be removed", async () =>
+  fixture(async (root) => {
+    const setup = skill(root);
+    const target = join(root, "dotfiles");
+    const link = fs.getDirname(setup.targetPath);
+    await mkdir(target);
+    await writeFile(join(target, "SKILL.md"), "keep");
+    await symlink(target, link, "junction");
+    const reader = new FileSystemServiceImpl();
+    reader.deleteFile = async () => {
+      throw new Error("read only");
+    };
+    const result = await executeSkillUninstall(setup, reader);
+    expect(result.failedPath).toBe(link);
+    expect(result.status).toBe("failed");
+  }));

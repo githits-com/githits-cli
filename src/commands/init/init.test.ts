@@ -6648,6 +6648,9 @@ describe("initUninstallAction", () => {
     const fs = createFsWithDetection(["/repo"]);
     fs.getCwd = () => "/repo";
     fs.isSymbolicLink = mock(async (path) => path === link);
+    fs.danglingLink = mock(async (path) =>
+      path === link ? { link, target: "/missing" } : undefined,
+    );
     await initUninstallAction(
       { project: true, yes: true },
       {

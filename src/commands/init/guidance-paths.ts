@@ -20,7 +20,7 @@ export async function removableSkillFiles(
 ): Promise<string[]> {
   const dir = fs.getDirname(step.targetPath);
   const linked = await fs.isSymbolicLink(dir);
-  if (linked && !(await fs.exists(dir))) return [dir];
+  if (linked && (await fs.danglingLink(dir))) return [dir];
   const paths: string[] = [];
   for (const path of files(step, fs).reverse()) {
     if ((await fs.exists(path)) || (await fs.isSymbolicLink(path))) {
@@ -49,7 +49,9 @@ export async function unprotectedGuidance<T extends Target>(
       const name = await entry(at);
       if (kept.has(name)) continue;
       kept.add(name);
-      const target = await fs.linkTarget(name);
+      // Keep the named entry even if this retained tool cannot be read.
+      // An inaccessible selected entry is reported by its own removal step.
+      const target = await fs.linkTarget(name).catch(() => undefined);
       if (target) await keep(target);
     }
   }
@@ -67,7 +69,7 @@ export async function unprotectedGuidance<T extends Target>(
     }
     const dir = fs.getDirname(step.targetPath);
     if (kept.has(await entry(dir))) continue;
-    if (await fs.isSymbolicLink(dir)) {
+    if (await fs.isSymbolicLink(dir).catch(() => false)) {
       result.push(step);
       continue;
     }

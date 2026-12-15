@@ -266,9 +266,10 @@ export class FileSystemServiceImpl implements FileSystemService {
   async linkTarget(path: string): Promise<string | undefined> {
     if (!(await this.isSymbolicLink(path))) return;
     const target = await readlink(path);
+    // A symlink before ".." must be traversed before the parent step.
     return isAbsolute(target)
       ? target
-      : join(await realpathPath(dirname(path)), target);
+      : `${await realpathPath(dirname(path))}${sep}${target}`;
   }
 
   async isFile(path: string): Promise<boolean> {

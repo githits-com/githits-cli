@@ -1609,11 +1609,13 @@ async function buildStagedDetection(
               execService,
               checkCache,
             );
-            const historicalSkills = await hasHistoricalGuidanceSkills(
-              [agent],
-              fileSystemService,
-              scope,
-            );
+            const historicalSkills =
+              configured &&
+              (await hasHistoricalGuidanceSkills(
+                [agent],
+                fileSystemService,
+                scope,
+              ));
             guidanceStatus =
               configured && !historicalSkills
                 ? "already_configured"
@@ -4771,7 +4773,9 @@ async function removeHistoricalGuidanceSkills(
     for (const row of result.changes ?? [])
       if (row.kind === "skill") changes.push(row);
     if (result.status === "failed")
-      failures.push(`${setup.targetPath}: guidance cleanup failed`);
+      failures.push(
+        `${result.failedPath ?? setup.targetPath}: guidance cleanup failed`,
+      );
   }
   return { changes, failures };
 }
@@ -4821,7 +4825,7 @@ async function uninstallGuidance(
     }
     if (result.status === "failed") {
       failures.push({
-        path: step.targetPath,
+        path: result.failedPath ?? step.targetPath,
         reason: result.invalidUtf8
           ? scope === "user" && !yes && protectedAgents.length > 0
             ? `This file is not valid UTF-8 text. It was left unchanged. To finish removing GitHits, remove the block between the two \`${GITHITS_GUIDANCE_MARKER}\` lines, including both lines.`

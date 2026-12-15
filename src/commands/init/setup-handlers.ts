@@ -745,6 +745,7 @@ export interface SetupResult {
 
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
+  failedPath?: string;
   invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
   /** Human-readable message describing the outcome */
@@ -2008,8 +2009,7 @@ export async function executeSkillSetup(
   const changes: SetupChange[] = [];
   try {
     const files = await readSkillSourceFiles(setup, fs);
-    const pending: { path: string; content: string }[] = [];
-    let fileExisted = true;
+    const pending: { path: string; content: string; existed: boolean }[] = [];
     for (const file of files) {
       const path = fs.joinPath(
         fs.getDirname(setup.targetPath),
@@ -2018,6 +2018,7 @@ export async function executeSkillSetup(
       const managed =
         file.relativePath === "SKILL.md" &&
         setup.skillName === GITHITS_MCP_SKILL_NAME;
+      let existed = true;
       let current = false;
       try {
         const existing = await fs.readFile(path);
@@ -2039,11 +2040,12 @@ export async function executeSkillSetup(
         );
         if (problem)
           return { status: "failed", retrySetup: true, message: problem };
-        if (file.relativePath === "SKILL.md") fileExisted = false;
+        existed = false;
       }
       if (!current) {
         pending.push({
           path,
+          existed,
           content: managed
             ? renderManagedSkillContent(file.content, version)
             : file.content,
@@ -2065,8 +2067,8 @@ export async function executeSkillSetup(
       if (!changes.length)
         changes.push({
           kind: "skill",
-          path: setup.targetPath,
-          change: fileExisted ? "updated" : "created",
+          path: file.path,
+          change: file.existed ? "updated" : "created",
         });
     }
     return {
@@ -2321,10 +2323,12 @@ export async function executeSkillUninstall(
   fs: FileSystemService,
 ): Promise<UninstallResult> {
   const removed: UninstallChange[] = [];
+  let failedPath = setup.targetPath;
   try {
     const root = fs.getDirname(setup.targetPath);
     const paths = await removableSkillFiles(setup, fs);
     for (const path of paths) {
+      failedPath = path;
       await fs.deleteFile(path);
       removed.push({ kind: "skill", path, change: "removed" });
       const parent = fs.getDirname(path);
@@ -2351,7 +2355,7 @@ export async function executeSkillUninstall(
       changes: [
         {
           kind: "skill",
-          path: paths.includes(root) ? root : setup.targetPath,
+          path: paths.includes(setup.targetPath) ? setup.targetPath : paths[0]!,
           change: "removed",
         },
       ],
@@ -2359,6 +2363,7 @@ export async function executeSkillUninstall(
   } catch (err) {
     return {
       status: "failed",
+      failedPath,
       ...(removed.length ? { changes: removed } : {}),
       message: `Failed to remove ${setup.skillName} skill: ${err instanceof Error ? err.message : String(err)}`,
     };
