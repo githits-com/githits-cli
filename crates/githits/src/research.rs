@@ -313,6 +313,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn support_ids_use_the_host_labels_on_separate_indented_lines() {
+        let request = ResearchRequest {
+            target: None,
+            thread_id: None,
+            question: "Why?".into(),
+            source_format: ResearchSourceFormat::Cli,
+        };
+        for (cli, expected) in [
+            (true, "  Research run ID: run\n  Thread ID: thread"),
+            (false, "  Thread: thread\n  Tool call: run"),
+        ] {
+            let state = ResearchState::Received {
+                status: 200,
+                retry_after_seconds: None,
+                tool_call_id: Some("run".into()),
+                thread_id: Some("thread".into()),
+            };
+            let ResearchInterruption::Pending(error) = interrupted_research(state, &request) else {
+                panic!("expected pending request")
+            };
+            let text = error.text(cli, |error| error.message.clone());
+            assert!(text.ends_with(&format!("include:\n\n{expected}")));
+        }
+    }
+
+    #[test]
     fn interrupted_rejections_keep_known_facts_without_guessing_the_body() {
         let request = ResearchRequest {
             target: None,
