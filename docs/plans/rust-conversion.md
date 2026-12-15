@@ -685,11 +685,17 @@ out of the transport-neutral tool library.
    npm:pi-mcp-adapter”. Recognize plain and colored output. A setup
    composite needs both parts, but successful removal requires neither
    part to remain. Recheck the resolved user adapter after completed
-   composite removal even when both steps reported unchanged. Preserve
-   completed rows on failure. Keep the missing-executable and project
+   composite removal even when both steps reported unchanged. The
+   uninstall caller and comparison script must use one exported check
+   that inspects the individual steps for anything remaining. Preserve
+   completed rows on failure. Name a retained pi-mcp-adapter and tell
+   the user to check pi list in the rendered failure. Keep the missing-executable and project
    paths file-only. This assumes Pi is the only composite MCP host,
    verified against the catalog. Keep the pending recovery policy for a
-   failed inspection or second setup check separate.
+   failed inspection or second setup check separate. Until it lands,
+   failed list checks and global settings warnings block user removal
+   before either edit. Keep the scope-aware evaluator on integration
+   with partial file cleanup.
 
    Replace the comparison exceptions with exact agreement. Exercise the
    public uninstall flow including an already-absent adapter, a retained
