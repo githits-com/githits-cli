@@ -6781,8 +6781,11 @@ describe("initUninstallAction", () => {
     const fs = createFsWithDetection(["/repo"]);
     fs.getCwd = mock(() => "/repo");
     const read = fs.readFile;
-    fs.readFile = mock(async (path: string) => {
-      if (path === "/repo/.mcp.json") throw new InvalidUtf8Error(path);
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/.mcp.json") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return '{"other":"�","mcpServers":{"GitHits":{}}}';
+      }
       return read(path);
     });
     await initUninstallAction(
@@ -6804,8 +6807,11 @@ describe("initUninstallAction", () => {
     const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
     fs.getCwd = mock(() => "/repo");
     const read = fs.readFile;
-    fs.readFile = mock(async (path: string) => {
-      if (path === "/repo/AGENTS.md") throw new InvalidUtf8Error(path);
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/AGENTS.md") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n";
+      }
       return read(path);
     });
     const deps = {

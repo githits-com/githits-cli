@@ -1150,6 +1150,31 @@ export async function isConfiguredForUninstall(
   );
 }
 
+// A lossy read may establish absence, never supply content to an editor.
+export async function absentForRemoval(
+  fs: FileSystemService,
+  check: ConfigFileSetup | ManagedBlockSetup | FileSetupCheck,
+): Promise<boolean> {
+  try {
+    const path =
+      "kind" in check
+        ? check.path
+        : check.method === "managed-block"
+          ? check.targetPath
+          : check.configPath;
+    const text = await fs.readFile(path);
+    if ("kind" in check)
+      return check.evaluateContent(text) === "not_configured";
+    if (check.method === "managed-block")
+      return !getManagedBlockRegex(check.marker).test(
+        normalizeConfigContent(text),
+      );
+    return inspectRemovalContent(check, text, fs).status === "not_configured";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Inspect config file uninstallability without writing.
  * Preserves read/parse failures so callers can surface them to users.
@@ -1161,46 +1186,10 @@ export async function getConfigUninstallCheckStatus(
 ): Promise<ConfigUninstallCheckResult> {
   try {
     const content = await fs.readFile(config.configPath, "strict");
-    const parsedConfig = parseConfigObjectForFormat(content, config.format);
-    if ("error" in parsedConfig) {
-      return {
-        status: "failed",
-        message: configParseFailure(
-          config.configPath,
-          parsedConfig.error,
-          fs,
-          "uninstall",
-        ),
-      };
-    }
-
-    const servers = parsedConfig.value[config.serversKey];
-    if (servers === undefined || servers === null) {
-      return { status: "not_configured" };
-    }
-    if (
-      typeof servers !== "object" ||
-      servers === null ||
-      Array.isArray(servers)
-    ) {
-      return {
-        status: "failed",
-        message: configParseFailure(
-          config.configPath,
-          `has a "${config.serversKey}" entry that is not a ${getConfigObjectFormatName(config.format)} object`,
-          fs,
-          "uninstall",
-        ),
-      };
-    }
-
-    const hasEntry =
-      getMatchingServerKeys(
-        servers as Record<string, unknown>,
-        config.serverName,
-      ).length > 0;
-    return { status: hasEntry ? "configured" : "not_configured" };
+    return inspectRemovalContent(config, content, fs);
   } catch (err) {
+    if (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, config)))
+      return { status: "not_configured" };
     if (err instanceof Error && "code" in err && err.code === "ENOENT") {
       return { status: "not_configured" };
     }
@@ -1212,6 +1201,52 @@ export async function getConfigUninstallCheckStatus(
           : `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+function inspectRemovalContent(
+  config: ConfigFileSetup,
+  content: string,
+  fs: FileSystemService,
+): ConfigUninstallCheckResult {
+  const parsedConfig = parseConfigObjectForFormat(content, config.format);
+  if ("error" in parsedConfig) {
+    return {
+      status: "failed",
+      message: configParseFailure(
+        config.configPath,
+        parsedConfig.error,
+        fs,
+        "uninstall",
+      ),
+    };
+  }
+
+  const servers = parsedConfig.value[config.serversKey];
+  if (servers === undefined || servers === null) {
+    return { status: "not_configured" };
+  }
+  if (
+    typeof servers !== "object" ||
+    servers === null ||
+    Array.isArray(servers)
+  ) {
+    return {
+      status: "failed",
+      message: configParseFailure(
+        config.configPath,
+        `has a "${config.serversKey}" entry that is not a ${getConfigObjectFormatName(config.format)} object`,
+        fs,
+        "uninstall",
+      ),
+    };
+  }
+
+  const hasEntry =
+    getMatchingServerKeys(
+      servers as Record<string, unknown>,
+      config.serverName,
+    ).length > 0;
+  return { status: hasEntry ? "configured" : "not_configured" };
 }
 
 /**
@@ -2267,12 +2302,10 @@ export async function executeConfigFileUninstall(
     try {
       existingContent = await fs.readFile(setup.configPath, "strict");
     } catch (err) {
-      if (err instanceof InvalidUtf8Error)
-        return {
-          status: "failed",
-          message: removalEncodingMessage(err.path, fs, retryCommand),
-        };
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      if (
+        (err instanceof Error && "code" in err && err.code === "ENOENT") ||
+        (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, setup)))
+      ) {
         return {
           status: "not_configured",
           message: `GitHits not configured in ${setup.configPath}`,
@@ -2285,6 +2318,11 @@ export async function executeConfigFileUninstall(
           ],
         };
       }
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          message: removalEncodingMessage(err.path, fs, retryCommand),
+        };
       return {
         status: "failed",
         message: `Cannot read ${setup.configPath}: ${err instanceof Error ? err.message : String(err)}`,
@@ -2398,15 +2436,10 @@ export async function executeManagedBlockUninstall(
     try {
       existingContent = await fs.readFile(setup.targetPath, "strict");
     } catch (err) {
-      if (err instanceof InvalidUtf8Error)
-        return {
-          status: "failed",
-          invalidUtf8: true,
-          message:
-            encodingMessage(err.path, fs, "This file was left unchanged.") +
-            ".",
-        };
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+      if (
+        (err instanceof Error && "code" in err && err.code === "ENOENT") ||
+        (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, setup)))
+      ) {
         return {
           status: "not_configured",
           message: `GitHits guidance not configured in ${setup.targetPath}`,
@@ -2419,6 +2452,14 @@ export async function executeManagedBlockUninstall(
           ],
         };
       }
+      if (err instanceof InvalidUtf8Error)
+        return {
+          status: "failed",
+          invalidUtf8: true,
+          message:
+            encodingMessage(err.path, fs, "This file was left unchanged.") +
+            ".",
+        };
       return {
         status: "failed",
         message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,

@@ -90,6 +90,7 @@ import {
   wrapInitProse,
 } from "./setup-format.js";
 import {
+  absentForRemoval,
   dispatchSetupCheck,
   executeCliSetup,
   executeCliUninstall,
@@ -1118,10 +1119,7 @@ async function hasManagedBlockToUninstall(
   fileSystemService: FileSystemService,
 ): Promise<boolean> {
   try {
-    const content = await fileSystemService.readFile(
-      setup.targetPath,
-      "strict",
-    );
+    const content = await fileSystemService.readFile(setup.targetPath);
     const status = mergeManagedBlock(
       content,
       setup.marker,
@@ -4960,7 +4958,15 @@ async function scanAgentsForUninstall(
     ...setupScan.needsSetup,
   ]) {
     const config = getResolvedSetupConfig(agent, fileSystemService);
-    const knownStatus = agent.resolvedSetupCheckStatus;
+    let knownStatus = agent.resolvedSetupCheckStatus;
+    if (
+      knownStatus === "probe_failed" &&
+      agent.resolvedFileError &&
+      config.method === "cli" &&
+      config.check?.kind === "file" &&
+      (await absentForRemoval(fileSystemService, config.check))
+    )
+      knownStatus = "not_configured";
     const check: UninstallInspectionResult =
       config.method === "cli" && knownStatus
         ? knownStatus === "configured" ||

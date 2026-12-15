@@ -1661,6 +1661,13 @@ describe("managed guidance blocks", () => {
         expect(result.message).toContain("UTF-8");
         expect(await readFile(targetPath)).toEqual(bytes);
       }
+      const unrelated = Buffer.of(0x61, 0xe9);
+      await writeFile(targetPath, unrelated);
+      expect((await executeManagedBlockUninstall(setup, fs)).status).toBe(
+        "not_configured",
+      );
+      expect((await executeManagedBlockSetup(setup, fs)).status).toBe("failed");
+      expect(await readFile(targetPath)).toEqual(unrelated);
       await unlink(targetPath);
       await symlink("missing.md", targetPath, "file");
       const before = await readlink(targetPath);
@@ -4235,6 +4242,17 @@ describe("configuration file recovery", () => {
           expect(result.message).toContain("UTF-8");
           expect(await readFile(path)).toEqual(bytes);
         }
+        const unrelated = Buffer.from(source.replaceAll("githits", "another"));
+        unrelated[source.indexOf("VALUE")] = 0xff;
+        await writeFile(path, unrelated);
+        expect((await getConfigUninstallCheckStatus(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect((await executeConfigFileUninstall(setup, fs)).status).toBe(
+          "not_configured",
+        );
+        expect((await executeConfigFileSetup(setup, fs)).status).toBe("failed");
+        expect(await readFile(path)).toEqual(unrelated);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
