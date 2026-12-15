@@ -2,7 +2,10 @@ import {
   parseRetryAfterSeconds,
   readAgenticAskResponseId,
 } from "@githits/core-internal";
-import type { mapAgenticAskError } from "@githits/mcp/internal";
+import {
+  type mapAgenticAskError,
+  RESEARCH_ACCESS_GUIDANCE,
+} from "@githits/mcp/internal";
 
 /** Report only the facts known before the pending Research body was interrupted. */
 export class ResearchInterrupt extends Error {
@@ -10,9 +13,7 @@ export class ResearchInterrupt extends Error {
     super("Research interrupted");
   }
 
-  failure(
-    submittedThread?: string,
-  ): ReturnType<typeof mapAgenticAskError> & { support?: boolean } {
+  failure(submittedThread?: string): ReturnType<typeof mapAgenticAskError> {
     const headers = this.response?.headers;
     const toolCallId = readAgenticAskResponseId(
       headers?.get("X-GitHits-Tool-Call-Id") ?? null,
@@ -32,7 +33,7 @@ export class ResearchInterrupt extends Error {
             status === 400
               ? "GitHits rejected your Research request. Check the target and question."
               : status === 403
-                ? "Access to Research is denied. Run `githits settings terms` to check whether you need to accept the GitHits terms, and confirm that your project has Research access."
+                ? `Access to Research is denied. ${RESEARCH_ACCESS_GUIDANCE}`
                 : "GitHits rejected your Research request before it ran.",
           details: { status },
           retryable: false,
@@ -70,16 +71,4 @@ export class ResearchInterrupt extends Error {
       mapped: { code: "NETWORK", message: recovery, retryable: false },
     };
   }
-}
-
-/** Describe only the IDs that will be included in this response. */
-export function researchSupport(
-  ids: { toolCallId?: string; threadId?: string },
-  json: boolean,
-): string {
-  const fields = [
-    ids.toolCallId && "tool_call_id",
-    ids.threadId && "thread_id",
-  ].filter(Boolean);
-  return ` If you contact support@githits.com about this run, include${json ? ` ${fields.join(" and ")}.` : ":"}`;
 }

@@ -8,7 +8,10 @@ import {
   OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal";
-import { mapAgenticAskError } from "./agentic-ask-error-map.js";
+import {
+  mapAgenticAskError,
+  researchSupport,
+} from "./agentic-ask-error-map.js";
 
 it.each([
   { code: "TARGET_RESOLUTION_FAILED", reason: "missing_best" },
@@ -94,15 +97,11 @@ it.each([
 ] as const)(
   "maps protocol failures with Research wording",
   (error, message) => {
-    const failure = mapAgenticAskError(
-      error,
-      "submitted",
-      "https://dev.githits.com/",
-    );
+    const failure = mapAgenticAskError(error, "submitted");
     expect(failure.threadId).toBe("submitted");
     expect(failure.mapped).toEqual({
       code: "PROTOCOL_ERROR",
-      message: `${message} The run may have completed. Do not resubmit automatically. Open Agent sessions at https://dev.githits.com/ and select the Research call for your question.`,
+      message: `${message} The run may have completed, so it may still use credits. Running it again may use more credits.`,
       retryable: false,
     });
   },
@@ -161,18 +160,52 @@ it.each([
       undefined,
       retryable,
     );
-    const failure = mapAgenticAskError(
-      error,
-      "submitted",
-      "https://dev.githits.com/",
-    );
+    const failure = mapAgenticAskError(error, "submitted");
     expect(failure.mapped.retryable).toBe(retryable);
     expect(
-      failure.mapped.message.includes(
-        "Agent sessions at https://dev.githits.com/",
-      ),
+      researchSupport(failure, false).includes("support@githits.com"),
     ).toBe(uncertain);
     expect(failure.threadId).toBe(uncertain ? "submitted" : undefined);
     expect(failure.toolCallId).toBe("run");
+  },
+);
+
+it("suggests checking terms and project access for denied Research", () => {
+  const { mapped } = mapAgenticAskError(
+    new AgenticAskHttpError(
+      "ACCESS_DENIED",
+      "Access to Research is denied.",
+      403,
+    ),
+  );
+  expect(mapped.code).toBe("ACCESS_DENIED");
+  expect(mapped.message).toContain("githits settings terms");
+  expect(mapped.message).toContain("project has Research access");
+});
+
+it.each([
+  [undefined, undefined, ""],
+  ["run", undefined, "tool_call_id"],
+  [undefined, "thread", "thread_id"],
+  ["run", "thread", "tool_call_id and thread_id"],
+] as const)(
+  "names only available JSON fields for %s and %s",
+  (run, thread, fields) => {
+    const failure = mapAgenticAskError(
+      new AgenticAskHttpError(
+        "TIMEOUT",
+        "Research timed out.",
+        504,
+        run,
+        undefined,
+        false,
+        thread,
+      ),
+    );
+    expect(researchSupport(failure, true)).toBe(
+      fields
+        ? ` If you contact support@githits.com about this run, include ${fields}.`
+        : "",
+    );
   },
 );

@@ -676,19 +676,19 @@ describe("AgenticAskServiceImpl", () => {
       500,
       "EXECUTION_FAILED",
       false,
-      "Research failed. The run may have completed. Do not resubmit automatically.",
+      "Research failed. The run may have completed, so it may still use credits. Running it again may use more credits.",
     ],
     [
       503,
       "SERVICE_UNAVAILABLE",
       false,
-      "Research is temporarily unavailable. The run may have completed. Do not resubmit automatically.",
+      "Research is temporarily unavailable. The run may have completed, so it may still use credits. Running it again may use more credits.",
     ],
     [
       504,
       "TIMEOUT",
       false,
-      "Research timed out. The run may have completed. Do not resubmit automatically.",
+      "Research timed out. The run may have completed, so it may still use credits. Running it again may use more credits.",
     ],
     [418, "HTTP_ERROR", false, "Research request failed with status 418."],
   ] as const)(
@@ -825,7 +825,7 @@ describe("AgenticAskServiceImpl", () => {
     expect(timeoutError).toBeInstanceOf(AgenticAskRequestTimeoutError);
     expect(timeoutError).toMatchObject({
       message:
-        "Research timed out. The run may have completed. Do not resubmit automatically.",
+        "Research timed out. The run may have completed, so it may still use credits. Running it again may use more credits.",
     });
     expect(capturedSignal?.aborted).toBe(true);
   });

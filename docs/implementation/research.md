@@ -95,17 +95,19 @@ Include the available IDs when contacting support@githits.com. HTTP 429
 reports the rate limit and any Retry-After delay. Until the body identifies
 the quota scope, the CLI does not mark the failure retryable.
 
+For denied Research access, confirm that your project has Research access.
+Check for pending terms with `githits settings terms` using a personal token
+or a sign-in for the same account. Project keys cannot check personal terms.
+
 A proven connection failure permits retry. After a response interruption,
 client deadline, unreadable success response or ambiguous gateway failure,
-the run may have completed.
-Open Agent sessions in the [GitHits app](https://app.githits.com/) and select
-the Research call for the question to check for a captured answer. A follow-up
+the run may have completed and may still use credits. Running it again may
+use more credits. Include any run and thread IDs when contacting
+support@githits.com. These IDs cannot retrieve the answer. A follow-up
 submits another request. It does not retrieve the previous answer. The clients
 retain returned run and thread IDs and use the submitted thread ID when an
 uncertain follow-up has no returned thread ID. An injected service throwing
-a bare `FetchTimeoutError` gets the same uncertain outcome. The service can
-supply `appUrl` for the recovery link. Without it, injected services get
-the same navigation instructions without a URL.
+a bare `FetchTimeoutError` gets the same uncertain outcome.
 
 A typed TIMEOUT permits retry only with explicit `retryable: true`
 confirming rollback. A missing flag or an untyped 504 is uncertain. A confirmed 503

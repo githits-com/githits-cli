@@ -396,9 +396,6 @@ describe("createContainer", () => {
           const deps = await createContainer({ resolveStoredToken: false });
           expect(deps.mcpUrl).toBe("https://mcp-dev.githits.com");
           expect(deps.apiUrl).toBe("https://api-dev.githits.com");
-          expect(deps.agenticAskService.appUrl).toBe(
-            "https://dev.githits.com/",
-          );
           expect(deps.codeNavigationUrl).toBe("http://localhost:4000");
           expect((await createAuthCommandDependencies()).mcpUrl).toBe(
             deps.mcpUrl,

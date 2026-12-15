@@ -17,6 +17,7 @@ import {
   parseUnifiedSearchTargetSpec,
   RESEARCH_VERIFIED_ANSWER_GUIDANCE,
   requireAuth,
+  researchSupport,
   sanitizeTerminalText,
   shellQuoteExact,
 } from "@githits/mcp/internal";
@@ -36,7 +37,7 @@ import {
   buildCliMappedErrorPayload,
   formatMappedErrorForTerminal,
 } from "./format-mapped-error.js";
-import { ResearchInterrupt, researchSupport } from "./research-interrupt.js";
+import { ResearchInterrupt } from "./research-interrupt.js";
 
 export interface ResearchCommandOptions {
   thread?: string;
@@ -113,10 +114,9 @@ export async function researchAction(
     const threadId = "threadId" in subject ? subject.threadId : undefined;
     const failure = interrupted
       ? error.failure(threadId)
-      : mapAgenticAskError(error, threadId, deps.agenticAskService.appUrl);
-    const support = "support" in failure && failure.support;
-    if (support)
-      failure.mapped.message += researchSupport(failure, Boolean(options.json));
+      : mapAgenticAskError(error, threadId);
+    const support = researchSupport(failure, Boolean(options.json));
+    if (support) failure.mapped.message += support;
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
@@ -137,7 +137,10 @@ export async function researchAction(
     } else {
       const mapped = {
         ...failure.mapped,
-        message: sanitizeTerminalText(failure.mapped.message),
+        message:
+          failure.mapped.code === "ACCESS_DENIED"
+            ? sanitizeTerminalMarkdown(failure.mapped.message)
+            : sanitizeTerminalText(failure.mapped.message),
         details: {
           ...failure.mapped.details,
           ...(failure.mapped.details?.hint
@@ -147,6 +150,7 @@ export async function researchAction(
       };
       const diagnostic =
         interrupted ||
+        mapped.code === "ACCESS_DENIED" ||
         (mapped.code === "BACKEND_ERROR" && mapped.details.status === 503) ||
         (!mapped.retryable &&
           ["TIMEOUT", "NETWORK", "BACKEND_ERROR", "PROTOCOL_ERROR"].includes(

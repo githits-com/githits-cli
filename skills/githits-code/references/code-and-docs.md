@@ -238,10 +238,12 @@ Use `--thread` for a new follow-up question and state scope changes. Cite return
 
 For Example and Research, omit optional language or target values when
 unknown. If a submission may have succeeded, do not retry automatically.
-The CLI cannot retrieve saved answers. Ask the user to check Agent sessions
-in the GitHits web app. Examples can take 5-10 minutes to appear. If the
-answer is missing, ask for approval before retrying because a second
-submission can spend credits twice.
+The CLI cannot retrieve saved answers. For Example, ask the user to check
+Agent sessions in the GitHits web app. Examples can take 5-10 minutes to
+appear. For Research, a run ID cannot retrieve the answer. Include any run
+and thread IDs when contacting support@githits.com. For either tool, ask
+for approval before retrying because a second submission can spend credits
+twice.
 
 ## Invocation and authentication
 

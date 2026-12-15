@@ -70,7 +70,7 @@ export interface AgenticAskResponse {
 }
 
 export interface AgenticAskService {
-  /** App that owns this account's Agent sessions, when known to the host. */
+  /** GitHits app URL, when provided by the host. Research recovery does not use it. */
   readonly appUrl?: string;
   ask(
     request: AgenticAskRequest,
@@ -117,7 +117,8 @@ export class AgenticAskHttpError extends Error {
   }
 }
 
-const UNCERTAIN = "The run may have completed. Do not resubmit automatically.";
+const UNCERTAIN =
+  "The run may have completed, so it may still use credits. Running it again may use more credits.";
 export class AgenticAskInterruptedError extends Error {
   constructor(
     readonly toolCallId?: string,
