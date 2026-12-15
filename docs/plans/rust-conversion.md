@@ -841,6 +841,11 @@ out of the transport-neutral tool library.
      agent's next steps visible even if it was already configured and
      another agent failed. Keep exit 1 for partial failure. Retain the
      manual Claude Desktop action, omit its checkmarked install row.
+     Apply both completion fixes to both hosts. Explicitly assert no
+     Desktop success row and the presence of the directory action.
+     When unchanged Cursor is usable and Cline fails, assert Cursor
+     steps in text and JSON and scope the failure advice to failed
+     targets so it does not contradict those steps.
    - Keep local sign-in inspection in the CLI auth dependencies. Reuse
      the lazy auth status dependencies and TokenManager refresh policy.
      Inject a status-only read for staged setup. The container owns
@@ -852,6 +857,13 @@ out of the transport-neutral tool library.
      checks until a refresh. Return `not_checked` with the specific reason
      and no login command for blank or invalid header values. An absent
      or zero-length override uses the stored session. Never echo values.
+     The CLI status reader checks the actual bearer header shape used
+     by TypeScript. Test spaces, a leading or embedded newline, a
+     trailing newline and unsupported characters. Node and Bun accept
+     trailing line breaks, but reject one following the bearer prefix.
+     Native trims surrounding ASCII whitespace before validation.
+     Use the default TokenManager throw policy. An offline expired
+     session or missing client registration means `not_checked`.
      Preserve keychain timeout after printing setup results.
    - Both hosts wrap completion prose at terminal width and place the
      verification command on its own line. Keep machine-readable commands
@@ -867,7 +879,11 @@ out of the transport-neutral tool library.
      `managed_by_cursor` in both profiles. Explicit
      selectors and guidance choices survive retry and verification.
      An unsaved refresh means sign-in is required for a new process.
-     Render both hosts for copy review.
+     In both hosts distinguish it from absence and include `--force`
+     on both suggested login commands. A still-valid prior session
+     otherwise makes plain login return early. Test with synthetic
+     refresh and storage results. Update the CLI commands, setup output
+     and Rust workspace guides. Render both hosts for copy review.
    - Choose Pi transport from the file independently of adapter presence.
      The current TypeScript probe can replace a working hosted Claude
      project entry while installing Pi's missing adapter. Compare against
