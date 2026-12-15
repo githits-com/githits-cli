@@ -8,10 +8,14 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+mod block;
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Guidance {
     marker: String,
     block: String,
+    historical_block_hashes: Vec<String>,
     historical: BTreeMap<String, SkillRoots>,
     instructions: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -50,23 +54,7 @@ fn instruction_current(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let marker = &GUIDANCE.marker;
-    let block = format!("{marker}\n{}\n{marker}", GUIDANCE.block.trim());
-    // The first complete managed block is the one the installer would replace.
-    for (offset, _) in text.match_indices(marker) {
-        if offset > 0 && !text[..offset].ends_with('\n') {
-            continue;
-        }
-        let rest = &text[offset + marker.len()..];
-        if !rest.starts_with(['\r', '\n']) {
-            continue;
-        }
-        return text[offset..].strip_prefix(&block).is_some_and(|tail| {
-            tail.is_empty() || tail.starts_with('\n') || tail.starts_with("\r\n")
-        });
-    }
-    false
+    block::current(&text)
 }
 
 fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &'a [Vec<String>] {

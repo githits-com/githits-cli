@@ -70,8 +70,15 @@ if (binary === "pi") {
         : "Unknown plugin githits",
     );
 } else if (op === "remove") {
+  if (scenario === "wrong-scope")
+    fail('No MCP server named "githits" in project scope');
   if (scenario === "remove-failure") fail("removal failed");
-  if (!existsSync(target)) fail("MCP server 'githits' not found");
+  if (!existsSync(target) || scenario === "layered") {
+    if (binary !== "codex") fail("MCP server 'githits' not found");
+    // Codex run_remove returns success for an absent server, unlike get.
+    console.log("No MCP server named 'githits' found.");
+    process.exit(0);
+  }
   if (scenario !== "stale") unlinkSync(target);
 } else if (op === "add") {
   if (scenario === "add-failure") fail("cannot add");
@@ -79,7 +86,7 @@ if (binary === "pi") {
   if (scenario === "stale") process.exit(0);
   const http = args.includes("http");
   const launch = args.includes("--args")
-    ? JSON.parse(args.at(-1) ?? "")
+    ? args.filter((_, index) => args[index - 1] === "--args")
     : args.slice(args.indexOf("--") + 1).filter((value) => value !== "npx");
   const entry = http
     ? binary === "claude"

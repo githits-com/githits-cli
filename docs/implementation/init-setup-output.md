@@ -62,6 +62,18 @@ successes/failures. Staged output reports `manual_action_required`,
 `installableIds` and `actionableIds`. Explicit staged Desktop requests return
 the same handoff. Existing local Desktop config is retained during init.
 
+Detection reports `disabled` and `probe_failed` with a recovery `reason`.
+Invalid UTF-8 and dangling file or folder links report the affected path
+and the specific repair. Detection treats a dangling link as a failed
+check because setup cannot write through it. Uninstall still treats the
+missing entry as absent. These targets keep their independent guidance status but are excluded from
+both ID lists and suggested commands, even when guidance needs repair.
+A scan with only blocked or manual targets gives the recovery or handoff
+without a configured claim or authentication review. Mixed scans name only
+configured tools in that claim. Explicit install requests and terminal
+selection still report a scoped failure for blocked targets. Unknown init
+actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
+
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
 suggested install/verification command. Cursor-only staged auth keeps its
@@ -173,6 +185,19 @@ Claude connector disconnection belongs to Claude's UI. CLI uninstall removes
 only legacy Desktop local config and the normal verified guidance targets; it
 does not claim to disconnect that account-level connector.
 
+
+## Command display and removal results
+
+Both hosts pass each Amazon Q launch argument with its own `--args`
+flag. The fixed launch arguments need no shell quoting, so the preview
+can be pasted as displayed. Both `q` and `qchat` use the same arguments.
+
+When `codex mcp remove githits` succeeds and prints exactly
+`No MCP server named 'githits' found.` on standard output, the command change
+is unchanged. Uninstall checks the effective configuration again. If the
+entry is absent, it shows the same “not configured” row as discovery,
+without a command detail. An entry still active in another layer fails
+verification.
 
 ## Partial failures
 

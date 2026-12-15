@@ -91,6 +91,7 @@ fn compare_init_hosts_commands() {
         ("claude-code", "claude", "install", "cleaned"),
         ("claude-code", "claude", "remove", "cleanup-failure"),
         ("claude-code", "claude", "remove", "remove-failure"),
+        ("claude-code", "claude", "remove", "wrong-scope"),
         ("claude-code", "claude", "remove", "disabled"),
         ("gemini-cli", "gemini", "install", "disabled"),
         ("gemini-cli", "gemini", "install", "malformed"),
@@ -98,6 +99,7 @@ fn compare_init_hosts_commands() {
         ("gemini-cli", "gemini", "remove", "disabled"),
         ("gemini-cli", "gemini", "remove", "cleanup-failure"),
         ("codex-cli", "codex", "install", "unchanged"),
+        ("codex-cli", "codex", "remove", "layered"),
         ("amazon-q-cli", "qchat", "install", "fresh"),
         ("amazon-q-cli", "qchat", "remove", "replace"),
     ] {
@@ -423,7 +425,10 @@ fn compare(
                         "{result}"
                     );
                 }
-                if scenario == "stale" {
+                if scenario == "wrong-scope" {
+                    assert_eq!(result["outcome"], "failed");
+                }
+                if matches!(scenario, "stale" | "layered") {
                     assert_eq!(result["outcome"], "verification_failed", "{id} {action}");
                 }
                 if repeat {
@@ -598,6 +603,8 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        file_error: None,
+                        config_path: route.as_ref().map(|route| route.path.clone()),
                         profile,
                         state: if route.as_ref().is_some_and(|r| r.directory_url.is_some()) {
                             State::Manual {

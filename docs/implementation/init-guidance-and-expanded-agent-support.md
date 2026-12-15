@@ -338,9 +338,24 @@ Rerun guided `githits init` with the intended agents selected to replace an
 older managed block. Local MCP startup refreshes eligible installed skill
 content, but does not update agent instruction files.
 
+Detection, setup and removal match whole marker lines with LF or CRLF.
+An exact standalone `<!-- githits -->` line is reserved even inside a
+Markdown code fence. The first complete pair owns its text. Setup inserts before a lone marker,
+leaving that marker untouched. Older setup could append a block after an
+orphan. For exactly three markers, prefer the last pair if only it contains
+a shipped block. Keep the SHA-256 digest of each outgoing block body in
+`historicalBlockHashes` in `crates/githits/data/init-guidance.json` when
+changing the current block. Hash the exact UTF-8 body without marker lines
+or a final newline.
+
 Uninstall removes the managed block and preserves the remaining instruction
-content. If only whitespace or the GitHits-supplied file header remains, it
-deletes the instruction file instead of leaving an empty file.
+content, including the BOM, blank lines, Markdown hard breaks and final
+whitespace. Remove at most one preceding blank separator at EOF or before
+a blank line. Keep the paragraph break before following text. If only
+whitespace or the GitHits-supplied file header remains, uninstall deletes
+the file unless it is a link or the destination of an instruction link in
+the same scope. Even if the linking agent was omitted, keep the target
+empty so the link still works on the next setup.
 
 Remote MCP docs and setup help recommend the `githits-mcp` skill. The skill
 carries the stable quick-start guide, so a skill-loaded agent skips the
@@ -521,6 +536,14 @@ targets are only the exact CLI-owned files
 `<scope>/.cline/skills/githits-mcp/SKILL.md` and
 `<scope>/.junie/skills/githits-mcp/SKILL.md`; unrelated skills, directories,
 plugin payloads, and managed instruction blocks are preserved.
+
+Setup writes skills through valid file links and rejects a missing link
+target before writing that skill. Interactive CLI skills retry interactive
+setup without asking the user to install MCP. Uninstall removes selected
+skill file and directory links themselves, including dangling links, and
+preserves the linked copies. A linked directory without any owned file is
+left alone. Protect every alias required to reach a retained skill, including
+the verified shared copy when a historical parent folder points to it.
 
 Guided setup writes and verifies its requested skill subset before removing a
 historical file. If active installation or verification fails, the historical

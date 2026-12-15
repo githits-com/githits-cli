@@ -658,11 +658,11 @@ async fn call_research(mut arguments: Value, progress: Option<&RequestProgress>)
             let output = match format {
                 Format::Json => failure.json(),
                 // Keep the Research terms command on its own line, as in the CLI.
-                Format::Text if failure.error.code == "ACCESS_DENIED" => failure.text(
-                    githits_tools::wrap_terminal_prose(&failure.error.message, 80),
-                    false,
-                ),
-                Format::Text => failure.text(failure.error.text(80, None), false),
+                Format::Text if failure.error.code == "ACCESS_DENIED" => failure
+                    .text(false, |error| {
+                        githits_tools::wrap_terminal_prose(&error.message, 80)
+                    }),
+                Format::Text => failure.text(false, |error| error.text(80, None)),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }
