@@ -8,7 +8,7 @@
  * that map onto rows at the call site.
  */
 
-import { colorize, type colors } from "@githits/mcp/internal";
+import { colorize, type colors, shellQuoteExact } from "@githits/mcp/internal";
 
 export { formatConfigPath } from "../../services/config-diagnostics.js";
 
@@ -236,6 +236,20 @@ export function changeRowColumnWidths(rows: ChangeRow[]): {
     if (row.verb.length > verbWidth) verbWidth = row.verb.length;
   }
   return { labelWidth, verbWidth };
+}
+
+/** Use the executable that ran the check, including global installs outside PATH. */
+export function formatPiRemovalRecovery(
+  command: string,
+  platform: NodeJS.Platform,
+): string {
+  const pi =
+    command === "pi"
+      ? command
+      : platform === "win32"
+        ? `& '${command.replaceAll("'", "''")}'`
+        : shellQuoteExact(command);
+  return `Pi still lists pi-mcp-adapter under User packages after removal. Remove it, then check that \`${pi} list\` no longer shows it there:\n\n  ${pi} remove npm:pi-mcp-adapter`;
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */

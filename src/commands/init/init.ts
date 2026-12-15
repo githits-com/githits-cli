@@ -85,6 +85,7 @@ import {
   describeConfigAsUnchanged,
   formatCliCommand,
   formatConfigPath,
+  formatPiRemovalRecovery,
   renderChangeRows,
   type SetupChange,
   type UninstallChange,
@@ -271,12 +272,6 @@ type UninstallInspectionResult =
   | "configured"
   | "not_configured"
   | { status: "failed"; message: string; invalidUtf8?: boolean };
-
-interface CompositeInspectionAccumulator {
-  configured: boolean;
-  notConfigured: boolean;
-  failure?: { status: "failed"; message: string; invalidUtf8?: boolean };
-}
 
 interface UninstallScanResult {
   configured: (typeof agentDefinitions)[number][];
@@ -3762,7 +3757,33 @@ async function uninstallSelectedAgents(
                   execService,
                 );
 
-    if (result.status === "removed" && !agent.skipUninstallVerification) {
+    if (
+      !agent.skipUninstallVerification &&
+      result.status !== "failed" &&
+      setupConfig.method === "composite" &&
+      uninstallConfig.method === "composite"
+    ) {
+      const check = await inspectCompositeRemoval(
+        agent,
+        setupConfig,
+        fileSystemService,
+        execService,
+      );
+      if (check.status !== "not_configured") {
+        result = {
+          ...result,
+          status: "failed",
+          invalidUtf8: check.status === "probe_failed" && check.invalidUtf8,
+          message:
+            check.status === "probe_failed"
+              ? `Verification inconclusive after uninstall. ${check.message}`
+              : check.message,
+        };
+      }
+    } else if (
+      result.status === "removed" &&
+      !agent.skipUninstallVerification
+    ) {
       const verification = await verifyAgentUnconfigured(
         agent,
         fileSystemService,
@@ -4923,28 +4944,44 @@ async function inspectSetupForUninstall(
     return "not_configured";
   }
 
-  const accumulated: CompositeInspectionAccumulator = {
-    configured: false,
-    notConfigured: false,
-  };
+  const result = await inspectCompositeRemoval(
+    agent,
+    config,
+    fileSystemService,
+    execService,
+  );
+  return result.status === "probe_failed"
+    ? { ...result, status: "failed" }
+    : result.status;
+}
+
+/** Setup requires every part. Removal is complete only when all parts are absent. */
+export async function inspectCompositeRemoval(
+  agent: AgentDefinition,
+  config: CompositeSetup,
+  fs: FileSystemService,
+  exec: ExecService,
+): Promise<
+  | { status: "not_configured" }
+  | { status: "configured"; message: string }
+  | { status: "probe_failed"; message: string; invalidUtf8?: boolean }
+> {
+  let remaining: SetupStep | undefined;
   for (const step of config.steps) {
-    const check = await inspectSetupForUninstall(
-      agent,
-      step,
-      fileSystemService,
-      execService,
-    );
-    if (check === "configured") {
-      accumulated.configured = true;
-    } else if (check === "not_configured") {
-      accumulated.notConfigured = true;
-    } else {
-      accumulated.failure = check;
-    }
+    const check = await inspectSetupForUninstall(agent, step, fs, exec);
+    if (typeof check === "object") return { ...check, status: "probe_failed" };
+    if (check === "configured") remaining ??= step;
   }
-  if (accumulated.failure) return accumulated.failure;
-  if (accumulated.configured) return "configured";
-  return "not_configured";
+  if (!remaining) return { status: "not_configured" };
+  return {
+    status: "configured",
+    message:
+      remaining.method === "cli" &&
+      agent.id === "pi" &&
+      remaining.check?.kind === "command"
+        ? formatPiRemovalRecovery(remaining.check.command, process.platform)
+        : `${agent.name} is still configured after uninstall.`,
+  };
 }
 
 async function scanAgentsForUninstall(

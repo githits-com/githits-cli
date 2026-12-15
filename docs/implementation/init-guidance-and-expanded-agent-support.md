@@ -173,6 +173,14 @@ true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
 
+Pi user checks ignore the project section of `pi list` and diagnostics
+about project settings. Project setup can use an adapter in either scope.
+A positive package listing establishes presence. A failed list or a
+settings warning for a relevant scope cannot establish absence. User
+uninstall checks both the file and adapter after the removal steps,
+including when Pi reports the package is already absent. Missing Pi and
+project removal use file-only cleanup.
+
 ## Configuration diagnostics
 
 The TypeScript file handlers report syntax errors with the path, format

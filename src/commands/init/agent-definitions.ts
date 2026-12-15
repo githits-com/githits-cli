@@ -1,7 +1,8 @@
 import { posix, win32 } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { DEFAULT_MCP_URL } from "@githits/core-internal";
 import catalog from "../../../crates/githits/data/init-hosts.json";
-import type { ExecService } from "../../services/exec-service.js";
+import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import {
   parseClaudeUserMcpState,
@@ -594,7 +595,30 @@ const PI_GLOBAL_BIN_PROBES = catalog.globalBins;
 type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 
 const PI_ADAPTER_CONFIGURED_PATTERN =
-  /(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)/i;
+  /^[ \t]*(?:npm:)?pi-mcp-adapter(?:@\S+)?(?: \(filtered\))?[ \t]*\r?$/im;
+
+// Pi prints user packages first. Its warnings can quote names from invalid settings.
+function evaluatePiList(
+  { stdout, stderr, exitCode }: ExecResult,
+  scope: InitSetupScope,
+): SetupCheckStatus {
+  // Match headings and package rows, never fragments of local paths.
+  for (const line of stripVTControlCharacters(stdout).split(/\r?\n/)) {
+    if (scope === "user" && line === "Project packages:") break;
+    if (PI_ADAPTER_CONFIGURED_PATTERN.test(line)) return "configured";
+  }
+  const projectError = stderr.includes(
+    "Warning (package command, project settings):",
+  );
+  if (
+    stderr.includes("Warning (package command, global settings):") ||
+    (scope === "project" && projectError)
+  )
+    return "probe_failed";
+  if (!projectError && PI_ADAPTER_CONFIGURED_PATTERN.test(stderr))
+    return "configured";
+  return exitCode === 0 ? "not_configured" : "probe_failed";
+}
 
 function getPiExecutableNames(): string[] {
   return process.platform === "win32"
@@ -898,7 +922,7 @@ function piSetup(
           kind: "command",
           command,
           args: ["list"],
-          configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
+          evaluateResult: (result) => evaluatePiList(result, scope),
         },
       },
       fileConfig(fs, hosts.pi, scope),

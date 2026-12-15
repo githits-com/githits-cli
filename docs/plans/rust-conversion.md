@@ -673,6 +673,35 @@ out of the transport-neutral tool library.
    available. Separately correct native auth storage mode text and wire
    tests, TOML errors and config read failures in the native auth loader.
 
+   **Pair Pi checks and removal in TypeScript.** Keep Pi list parsing in
+   the agent definition, where the user or project scope is known. Pi
+   lists user packages before the project section. A user operation
+   ignores that section and project diagnostics. A matching package on
+   stdout proves presence even if another scope failed. Without a match,
+   a warning about a relevant scope or unsuccessful listing is inconclusive.
+   Keep the existing successful plain and versioned output checks.
+
+   An absent adapter can exit 1 with “No matching package found for
+   npm:pi-mcp-adapter”. Recognize plain and colored output. A setup
+   composite needs both parts, but successful removal requires neither
+   part to remain. Recheck the resolved user adapter after completed
+   composite removal even when both steps reported unchanged. The
+   uninstall caller and comparison script must use one exported check
+   that inspects the individual steps for anything remaining. Preserve
+   completed rows on failure. Name a retained pi-mcp-adapter and tell
+   the user to check pi list in the rendered failure. Keep the missing
+   executable and project paths file-only. This assumes Pi is the only composite MCP host,
+   verified against the catalog. Keep the pending recovery policy for a
+   failed inspection or second setup check separate. Until it lands,
+   failed list checks and global settings warnings block user removal
+   before either edit. Keep the scope-aware evaluator on integration
+   with partial file cleanup.
+
+   Replace the comparison exceptions with exact agreement. Exercise the
+   public uninstall flow including an already-absent adapter, a retained
+   adapter, project-only packages, failed listings and global settings
+   warnings. Render outcomes from an isolated home.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker

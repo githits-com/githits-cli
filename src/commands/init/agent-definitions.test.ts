@@ -3221,38 +3221,52 @@ describe("scanAgents", () => {
     expect(result.needsSetup.some((a) => a.id === "pi")).toBe(false);
   });
 
-  it("categorizes pi as alreadyConfigured with plain versioned adapter output", async () => {
-    const lookupCmd = lookupCommandFor();
-    const { fs, execService } = createScanMocks({
-      detectedDirs: [],
-      configFiles: {
-        "/home/test/.pi/agent/mcp.json": JSON.stringify({
-          mcpServers: {
-            GitHits: {
-              command: "npx",
-              args: ["-y", "githits@latest", "mcp", "start"],
-              lifecycle: "eager",
-              directTools: true,
+  for (const [stdout, expected] of [
+    ["pi-mcp-adapter@1.0.0\n", true],
+    [
+      "User packages:\n  /home/me/Project packages: shared/tools\n  npm:pi-mcp-adapter@1.2.0 (filtered)\n",
+      true,
+    ],
+    [
+      "User packages:\n  /home/me/my pi-mcp-adapter\n\x1b[1mProject packages:\x1b[22m\n  npm:pi-mcp-adapter\n",
+      false,
+    ],
+  ] as const) {
+    it(`recognizes Pi user package rows in ${JSON.stringify(stdout)}`, async () => {
+      const lookupCmd = lookupCommandFor();
+      const { fs, execService } = createScanMocks({
+        detectedDirs: [],
+        configFiles: {
+          "/home/test/.pi/agent/mcp.json": JSON.stringify({
+            mcpServers: {
+              GitHits: {
+                command: "npx",
+                args: ["-y", "githits@latest", "mcp", "start"],
+                lifecycle: "eager",
+                directTools: true,
+              },
             },
+          }),
+        },
+        execResults: {
+          [`${lookupCmd} pi`]: {
+            exitCode: 0,
+            stdout: "/usr/bin/pi\n",
+            stderr: "",
           },
-        }),
-      },
-      execResults: {
-        [`${lookupCmd} pi`]: {
-          exitCode: 0,
-          stdout: "/usr/bin/pi\n",
-          stderr: "",
+          "pi list": {
+            exitCode: 0,
+            stdout,
+            stderr: "",
+          },
         },
-        "pi list": {
-          exitCode: 0,
-          stdout: "pi-mcp-adapter@1.0.0\n",
-          stderr: "",
-        },
-      },
+      });
+      const result = await scanAgents(agentDefinitions, fs, execService);
+      expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(
+        expected,
+      );
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
-    expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(true);
-  });
+  }
 
   it("does not categorize pi as configured for similarly named adapter output", async () => {
     const lookupCmd = lookupCommandFor();

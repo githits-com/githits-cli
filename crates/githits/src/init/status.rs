@@ -231,21 +231,22 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
     if windows && windows_command_missing(output) {
         return Check::ProbeFailed;
     }
-    static ADAPTER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)").unwrap());
+    static ADAPTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?im)^[ \t]*(?:npm:)?pi-mcp-adapter(?:@\S+)?(?: \(filtered\))?[ \t]*\r?$")
+            .unwrap()
+    });
+    static COLOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*m").unwrap());
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // Pi lists user packages first. A project install cannot satisfy a user operation.
-    let packages = if scope == Scope::User {
-        stdout
-            .split_once("Project packages:")
-            .map_or(stdout.as_ref(), |(user, _)| user)
-    } else {
-        stdout.as_ref()
-    };
+    let stdout = COLOR.replace_all(&stdout, "");
+    // Match headings and package rows, never fragments of local paths.
+    let listed = stdout
+        .lines()
+        .take_while(|line| scope == Scope::Project || *line != "Project packages:")
+        .any(|line| ADAPTER.is_match(line));
     let global_error = stderr.contains("Warning (package command, global settings):");
     let project_error = stderr.contains("Warning (package command, project settings):");
-    if ADAPTER.is_match(packages) {
+    if listed {
         Check::Configured
     } else if global_error || (scope == Scope::Project && project_error) {
         Check::ProbeFailed
@@ -267,6 +268,19 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn pi_matches_package_rows_and_headings_not_path_fragments() {
+        let mut output = Output {
+            status:std::process::ExitStatus::from_raw(0),
+            stdout:b"User packages:\n  /home/me/Project packages: shared/tools\n  npm:pi-mcp-adapter@1.2.0 (filtered)\n".to_vec(),
+            stderr:vec![],
+        };
+        assert_eq!(pi_status(&output, false, Scope::User), Configured);
+        output.stdout=b"User packages:\n  /home/me/my pi-mcp-adapter\n\x1b[1mProject packages:\x1b[22m\n  npm:pi-mcp-adapter\n".to_vec();
+        assert_eq!(pi_status(&output, false, Scope::User), NotConfigured);
+        assert_eq!(pi_status(&output, false, Scope::Project), Configured);
+    }
 
     #[test]
     fn project_settings_error_does_not_hide_the_user_list() {
