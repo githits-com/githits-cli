@@ -339,8 +339,6 @@ fn file_steps_cannot_replace_commands_or_install_directory_hosts() {
     assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
 }
 
-// Interim differences from the TypeScript file handlers: strict UTF-8,
-// preserved modes, and actionable refusal for dangling file and ancestor links.
 #[test]
 fn removal_ignores_invalid_text_only_when_githits_is_absent() {
     let dir = tempfile::tempdir().unwrap();
@@ -426,7 +424,8 @@ fn dangling_file_and_ancestor_links_are_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let link = dir.path().join(".config");
     let missing = dir.path().join("missing");
-    symlink("missing", &link).unwrap();
+    symlink("missing", dir.path().join("middle")).unwrap();
+    symlink("middle", &link).unwrap();
     for path in [
         link.clone(),
         link.join("config.json"),

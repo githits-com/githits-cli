@@ -47,11 +47,9 @@ fn skill_current(root: &Path, profile: Profile) -> bool {
 }
 
 fn instruction_current(path: &Path) -> bool {
-    let Ok(text) = fs::read(path) else {
+    let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
-    // User-authored bytes outside the managed block may use a legacy encoding.
-    let text = String::from_utf8_lossy(&text);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let marker = &GUIDANCE.marker;
     let block = format!("{marker}\n{}\n{marker}", GUIDANCE.block.trim());

@@ -42,11 +42,17 @@ fn destination(path: &Path) -> Result<PathBuf, Error> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(Error::Write(e)),
             Ok(meta) if meta.is_symlink() && !component.try_exists().map_err(Error::Write)? => {
-                let target = fs::read_link(component).map_err(Error::Write)?;
-                return Err(Error::Dangling {
-                    link: component.to_owned(),
-                    target: component.parent().unwrap_or(Path::new("")).join(target),
-                });
+                let mut target = component.to_owned();
+                loop {
+                    let next = fs::read_link(&target).map_err(Error::Write)?;
+                    target = target.parent().unwrap_or(Path::new("")).join(next);
+                    if !target.is_symlink() {
+                        return Err(Error::Dangling {
+                            link: component.to_owned(),
+                            target,
+                        });
+                    }
+                }
             }
             Ok(_) => break,
         }

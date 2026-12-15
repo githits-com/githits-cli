@@ -18,6 +18,7 @@ import type {
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import type {
@@ -1686,6 +1687,105 @@ describe("initAction", () => {
     );
   });
 
+  for (const host of ["pi", "gemini"]) {
+    it(`stops before auth or native writes for a broken ${host} link`, async () => {
+      const fs = createFsWithDetection(["/repo"]);
+      fs.getCwd = mock(() => "/repo");
+      fs.danglingLink = mock(async (link: string) => ({
+        link,
+        target: "/missing",
+      }));
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = `${command} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} ${host}`)
+            return { stdout: `/usr/bin/${host}\n`, stderr: "", exitCode: 0 };
+          return {
+            stdout: "",
+            stderr: "",
+            exitCode: key === "pi list" ? 0 : 1,
+          };
+        }),
+      });
+      const createLoginDeps = mock(createUnauthLoginDeps());
+      await initAction(
+        host === "pi"
+          ? { local: true, project: true, guidance: false, yes: true }
+          : {
+              remote: true,
+              installAgents: "gemini-cli",
+              guidance: false,
+              json: true,
+            },
+        {
+          fileSystemService: fs,
+          execService,
+          promptService: createMockPromptService(),
+          createLoginDeps,
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(getLogOutput().join("\n")).toContain("/missing");
+      expect(createLoginDeps).not.toHaveBeenCalled();
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(
+        (execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([cmd, args]) => cmd === host && args[0] !== "list",
+        ),
+      ).toBe(false);
+    });
+  }
+
+  it("explains an undetected broken Cursor directory without claiming detection", async () => {
+    const fs = createFsWithDetection(["/home/test/.kiro"]);
+    fs.danglingLink = mock(async () => ({
+      link: "/home/test/.cursor",
+      target: "/missing",
+    }));
+    await initAction(
+      {
+        installAgents: "kiro,cursor,typo",
+        json: true,
+        remote: true,
+        guidance: false,
+      },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getErrorOutput().join("\n")).toContain("/missing");
+    expect(getErrorOutput().join("\n")).toContain(
+      "--install-agents kiro,cursor --remote",
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("scopes broken config recovery when guidance is written", async () => {
+    const fs = createFsWithDetection(["/home/test/.cursor"]);
+    fs.danglingLink = mock(async (link: string) => ({
+      link,
+      target: "/missing",
+    }));
+    await initAction(
+      { installAgents: "cursor", json: true, remote: true },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    const result = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(result.guidance.status).toBe("success");
+    expect(result.outcomes[0].message).toContain(
+      "The MCP configuration was left unchanged.",
+    );
+  });
+
   it("sets up Pi project config through adapter and shared .mcp.json", async () => {
     const configFiles: Record<string, string> = {};
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -2203,6 +2303,56 @@ describe("initAction", () => {
       ),
     ).toBe(true);
   });
+
+  for (const json of [true, false]) {
+    for (const reason of ["link", "encoding"]) {
+      it(`keeps the ${reason} retry command intact in ${json ? "JSON" : "text"}`, async () => {
+        const fs = createFsWithDetection(["/home/test/.cursor"]);
+        const path = "/home/test/.cursor/mcp.json";
+        if (reason === "link") {
+          fs.danglingLink = mock(async () => ({
+            link: path,
+            target: "/home/test/dotfiles/cursor.json",
+          }));
+        } else {
+          const read = fs.readFile;
+          fs.readFile = mock(async (file: string) => {
+            if (file === path) throw new InvalidUtf8Error(file);
+            return read(file);
+          });
+        }
+        await initAction(
+          {
+            installAgents: "cursor",
+            json,
+            guidance: false,
+            remote: true,
+            skipLogin: true,
+          },
+          {
+            fileSystemService: fs,
+            promptService: createMockPromptService(),
+            execService: createMockExecService(),
+            createLoginDeps: createAlreadyAuthLoginDeps(),
+          },
+        );
+        expect(process.exitCode).toBe(1);
+        expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+        const output = getLogOutput().join("\n");
+        const message = json ? JSON.parse(output).outcomes[0].message : output;
+        const command =
+          "npx -y githits@latest init --install-agents cursor --remote --no-guidance";
+        expect(message).toContain(
+          json ? `:\n${command} --json` : `:\n\n  ${command}`,
+        );
+        expect(message.replace(/\s+/g, " ")).toContain(
+          reason === "link"
+            ? "Restore `~/dotfiles/cursor.json` or remove the link, then run setup again:"
+            : "Save it as UTF-8, then run setup again:",
+        );
+      });
+    }
+  }
 
   it.each([
     { name: "prose", json: false },
@@ -6635,6 +6785,74 @@ describe("initUninstallAction", () => {
     );
   });
 
+  it("keeps project uninstall scope when retrying invalid text", async () => {
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/.mcp.json") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return '{"other":"�","mcpServers":{"GitHits":{}}}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes --keep-guidance",
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the successful config and scoped retry when project instructions are invalid", async () => {
+    const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/AGENTS.md") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n";
+      }
+      return read(path);
+    });
+    const deps = {
+      fileSystemService: fs,
+      promptService: createMockPromptService(),
+      execService: createMockExecService(),
+      createLoginDeps: createAlreadyAuthLoginDeps(),
+    };
+    await initAction(
+      {
+        project: true,
+        installAgents: "cursor",
+        remote: true,
+        json: true,
+        skipLogin: true,
+      },
+      deps,
+    );
+    const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(payload.outcomes[0].changes[0]).toMatchObject({
+      path: "/repo/.cursor/mcp.json",
+      change: "created",
+    });
+    expect(payload.guidance.status).toBe("failed");
+    expect(payload.guidance.message).toEndWith(
+      "init --project --install-agents cursor --remote --json",
+    );
+    await initUninstallAction({ project: true, yes: true }, deps);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes",
+    );
+  });
+
   it("leaves malformed project .mcp.json unchanged during uninstall", async () => {
     const fs = createFsWithDetection(["/repo"], {
       "/repo/.mcp.json": "{bad json",
@@ -7923,6 +8141,99 @@ describe("initUninstallAction", () => {
     for (const path of Object.keys(guidanceFiles)) {
       expect(configFiles[path]).toBeUndefined();
     }
+  });
+
+  it("scopes the encoding refusal when another agent was removed", async () => {
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      {
+        "/home/test/.kiro/settings/mcp.json":
+          '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      },
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path === "/home/test/.cursor/mcp.json") {
+        if (mode) throw new InvalidUtf8Error(path);
+        return '{"keep":"�","mcpServers":{"GitHits":{}}}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("1 agent removed.");
+    expect(output).toContain("This file was left unchanged.");
+    expect(output).not.toContain("Nothing was changed.");
+  });
+
+  it("keeps uninstall flags and skips unrelated invalid files", async () => {
+    const fs = createFsWithDetection([
+      "/home/test/.cursor",
+      "/home/test/.kiro",
+    ]);
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path.endsWith("/mcp.json")) {
+        if (mode) throw new InvalidUtf8Error(path);
+        return path.includes(".cursor")
+          ? '{"keep":"�","mcpServers":{"GitHits":{}}}'
+          : '{"keep":"�"}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("githits uninstall --yes --keep-guidance");
+    expect(output).toContain("Kiro — not configured");
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("explains how to finish partial guidance removal without disturbing retained agents", async () => {
+    const path = "/home/test/.kiro/steering/AGENTS.md";
+    const files: Record<string, string> = {
+      "/home/test/.kiro/settings/mcp.json":
+        '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      "/home/test/.cursor/mcp.json":
+        '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
+      [path]: "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+    };
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      files,
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (file: string, mode?: "strict") => {
+      if (file === path && mode) throw new InvalidUtf8Error(file);
+      return read(file);
+    });
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("kiro"),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("including both lines");
+    expect(files["/home/test/.cursor/mcp.json"]).toContain("GitHits");
+    expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
+      "GitHits",
+    );
   });
 
   it("preserves selected tool guidance when its MCP uninstall fails", async () => {

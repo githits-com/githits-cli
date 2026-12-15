@@ -531,15 +531,6 @@ out of the transport-neutral tool library.
      and removal of variants, gaps and commas. Follow the documented rules
      in `init-guidance-and-expanded-agent-support.md`. Render fresh JSON
      only for missing or whitespace-only files.
-   - **Paired TypeScript correction immediately after JSON.** Record four
-     interim differences in the file comparison tests. TypeScript setup can
-     replace a dangling file link, emits a generic error for a dangling
-     directory link, decodes invalid bytes as replacement characters, and
-     applies the umask to existing modes (0664 becomes 0644 under 022).
-     Match native refusal and mode preservation in TypeScript. Keep 0600
-     private. Verify both operations, including text and JSON for setup.
-     Describe the config and missing target, confirm nothing changed and
-     explain how to restore the target or remove the link.
    - **Codex TOML.** Declare the locked `toml_parser` version directly.
      Use parser event spans for quoted and dotted paths, tables, descendants and
      inline members. Match statement deletion, retained comments, empty
