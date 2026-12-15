@@ -36,7 +36,7 @@ import {
   buildCliMappedErrorPayload,
   formatMappedErrorForTerminal,
 } from "./format-mapped-error.js";
-import { ResearchInterrupt } from "./research-interrupt.js";
+import { ResearchInterrupt, researchSupport } from "./research-interrupt.js";
 
 export interface ResearchCommandOptions {
   thread?: string;
@@ -114,6 +114,9 @@ export async function researchAction(
     const failure = interrupted
       ? error.failure(threadId)
       : mapAgenticAskError(error, threadId, deps.agenticAskService.appUrl);
+    const support = "support" in failure && failure.support;
+    if (support)
+      failure.mapped.message += researchSupport(failure, Boolean(options.json));
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
@@ -162,7 +165,9 @@ export async function researchAction(
       output = [
         diagnostic,
         ...(example ? [`Example: ${example}`] : []),
-        ...identifiers,
+        ...(support
+          ? ["", ...identifiers.map((id) => `  ${id}`)]
+          : identifiers),
       ].join("\n");
     }
     if (interrupted) {

@@ -987,7 +987,7 @@ describe("Research interrupt before the response body", () => {
     (received) => {
       const headers = new Headers({ "Retry-After": "37" });
       if (received) headers.set("X-GitHits-Tool-Call-Id", "run");
-      const { mapped, threadId, toolCallId } = new ResearchInterrupt(
+      const { mapped, threadId, toolCallId, support } = new ResearchInterrupt(
         new Response(null, { status: 429, headers }),
       ).failure("existing");
       expect(mapped).toMatchObject({
@@ -997,7 +997,7 @@ describe("Research interrupt before the response body", () => {
       });
       expect(mapped.message).toContain("Wait at least 37 seconds");
       expect(mapped.message).not.toContain("Agent sessions");
-      expect(mapped.message.includes("support@githits.com")).toBe(received);
+      expect(support).toBe(received);
       expect(mapped.message).not.toContain("more credits");
       expect(toolCallId).toBe(received ? "run" : undefined);
       expect(threadId).toBe("existing");

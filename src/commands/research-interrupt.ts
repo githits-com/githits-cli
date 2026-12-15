@@ -10,7 +10,9 @@ export class ResearchInterrupt extends Error {
     super("Research interrupted");
   }
 
-  failure(submittedThread?: string): ReturnType<typeof mapAgenticAskError> {
+  failure(
+    submittedThread?: string,
+  ): ReturnType<typeof mapAgenticAskError> & { support?: boolean } {
     const headers = this.response?.headers;
     const toolCallId = readAgenticAskResponseId(
       headers?.get("X-GitHits-Tool-Call-Id") ?? null,
@@ -37,10 +39,6 @@ export class ResearchInterrupt extends Error {
         },
       };
     }
-    const support =
-      ids.toolCallId || ids.threadId
-        ? " If you contact support@githits.com about this run, include:"
-        : "";
     if (status === 429) {
       // The response body distinguishes short-term limits from a daily quota.
       const delay = parseRetryAfterSeconds(
@@ -52,10 +50,11 @@ export class ResearchInterrupt extends Error {
         : "Check your limits before trying again.";
       return {
         ...ids,
+        support: Boolean(knownRun),
         mapped: {
           code: "RATE_LIMITED",
           message: knownRun
-            ? `GitHits received your Research request but hit the Research rate limit. ${advice}${support}`
+            ? `GitHits received your Research request but hit the Research rate limit. ${advice}`
             : `Research rate limit reached. ${advice}`,
           retryable: false,
           details: { status, retryAfterSeconds: delay },
@@ -64,10 +63,23 @@ export class ResearchInterrupt extends Error {
     }
     const receipt =
       this.response?.ok || knownRun ? "received" : "may have received";
-    const recovery = `Research stopped. GitHits ${receipt} your request, so it may still use credits. Running it again may use more credits.${support}`;
+    const recovery = `Research stopped. GitHits ${receipt} your request, so it may still use credits. Running it again may use more credits.`;
     return {
       ...ids,
+      support: Boolean(ids.toolCallId || ids.threadId),
       mapped: { code: "NETWORK", message: recovery, retryable: false },
     };
   }
+}
+
+/** Describe only the IDs that will be included in this response. */
+export function researchSupport(
+  ids: { toolCallId?: string; threadId?: string },
+  json: boolean,
+): string {
+  const fields = [
+    ids.toolCallId && "tool_call_id",
+    ids.threadId && "thread_id",
+  ].filter(Boolean);
+  return ` If you contact support@githits.com about this run, include${json ? ` ${fields.join(" and ")}.` : ":"}`;
 }
