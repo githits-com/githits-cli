@@ -679,49 +679,17 @@ describe("package upgrade review response", () => {
     expect(omitted).not.toContain("Dependencies");
   });
 
-  it("keeps missing target deprecation evidence explicit", () => {
-    const base = formatterReview();
-    const missingTarget = formatPackageUpgradeReviewTerminal({
-      summary: backendResponse.summary,
-      reviews: [
-        {
-          ...base,
-          security: { ...base.security, target: undefined },
-        },
-      ],
-    });
-    expect(missingTarget).toContain(
-      "Deprecation\n  Target: deprecation unknown",
+  it("omits missing deprecation metadata without hiding missing target security", () => {
+    const row = formatterReview();
+    row.security.target = undefined;
+    const single = formatPackageUpgradeReviewTerminal(formatterResponse([row]));
+    expect(single).not.toContain("Deprecation");
+    expect(single).toContain("-> unknown affected");
+    const batch = formatPackageUpgradeReviewTerminal(
+      formatterResponse([row, formatterReview()]),
     );
-
-    const missingBoth = formatPackageUpgradeReviewTerminal({
-      summary: backendResponse.summary,
-      reviews: [
-        {
-          ...base,
-          security: {
-            ...base.security,
-            current: undefined,
-            target: undefined,
-          },
-        },
-      ],
-    });
-    expect(missingBoth).toContain("Deprecation\n  Target: deprecation unknown");
-
-    const knownNotDeprecated = formatPackageUpgradeReviewTerminal({
-      summary: backendResponse.summary,
-      reviews: [
-        {
-          ...base,
-          security: {
-            ...base.security,
-            target: { ...base.security.target!, deprecated: false },
-          },
-        },
-      ],
-    });
-    expect(knownNotDeprecated).not.toContain("Deprecation");
+    expect(batch).not.toContain("deprecation unknown");
+    expect(batch).toContain("target assessment unavailable");
   });
 
   it("groups dependency issue locators as bounded bullets", () => {
@@ -1651,4 +1619,38 @@ it("separates support and publisher evidence with readable labels without color"
     );
   expect(warning).toHaveLength(2);
   for (const line of warning) expect(line.startsWith("\x1b[33m")).toBe(true);
+});
+
+it("explains an unavailable mapped schedule without inventing deprecation or EOL", () => {
+  const schedule = (line: string) => ({
+    upstreamSupport: {
+      product: "Django",
+      line,
+      status: "UNKNOWN",
+      stale: false,
+      endsOn: null,
+      securityEvidence: [],
+      gaps: [
+        {
+          source: "https://endoflife.date/api/v1/products/django",
+          reason: "SCHEDULE_UNAVAILABLE",
+        },
+      ],
+    },
+  });
+  const row = formatterReview({
+    lifecycle: { current: schedule("4.2"), target: schedule("5.2") },
+  });
+  row.security.target = { ...row.security.target!, deprecated: undefined };
+  for (const rows of [[row], [row, formatterReview({ name: "other" })]]) {
+    const text = formatPackageUpgradeReviewTerminal(formatterResponse(rows), {
+      terminalWidth: 40,
+    }).replace(/\s+/g, " ");
+    expect(text).toContain("Upstream security support");
+    expect(text).toContain("Current: Django 4.2 schedule unavailable");
+    expect(text).toContain("Target: Django 5.2 schedule unavailable");
+    expect(text.match(/Source: endoflife.date/g)).toHaveLength(1);
+    expect(text).not.toContain("deprecation unknown");
+    expect(text).not.toContain("fixes may no longer arrive");
+  }
 });

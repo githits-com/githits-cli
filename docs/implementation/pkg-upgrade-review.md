@@ -34,7 +34,10 @@ additional package lookup is needed. A fresh end-of-life status with a date
 triggers one warning naming the affected side or both. Text includes the
 other side for comparison, even if unconfirmed. Stale dates and disputes
 remain qualified. Supported and unmapped pairs stay quiet in compact text.
-A verbose batch prints each notice once in the detailed review.
+A mapped line with an explicit `SCHEDULE_UNAVAILABLE` gap identifies the
+unavailable schedule and its source without asserting an end date. Missing
+registry deprecation metadata alone produces no notice. A verbose batch prints
+each notice once in the detailed review.
 
 JSON keeps `reviews[].lifecycle.current` and `reviews[].lifecycle.target`
 when evidence exists. Each side uses the [same lifecycle fields](package-vulnerability-assessments.md#selected-release-lifecycle)

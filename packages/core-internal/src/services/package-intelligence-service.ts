@@ -2765,7 +2765,7 @@ export function packageUpgradeReviewQuery(
     }
   }`;
   const lifecycle = lifecycleFields(
-    params.verbose ? "verbose" : view === "json" ? "json" : "text",
+    params.verbose ? "verbose" : view === "json" ? "json" : "review",
   );
   return `
 query PackageUpgradeReview(

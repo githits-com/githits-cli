@@ -35,7 +35,7 @@ export interface PackageLifecycleRetainedWarning {
   reason: string;
 }
 
-/** Compact terminal requests omit per-claim detail and schedule diagnostics. */
+/** Compact text omits per-claim details. Upgrade reviews also request schedule gaps. */
 export interface UpstreamSupport {
   product: string;
   line: string;
@@ -81,19 +81,24 @@ export function lifecycleSelection(view: "text" | "json" | "verbose"): string {
   return `lifecycle { ${lifecycleFields(view)} }`;
 }
 
-export function lifecycleFields(view: "text" | "json" | "verbose"): string {
+export function lifecycleFields(
+  view: "text" | "json" | "verbose" | "review",
+): string {
   return `
     findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
     retainedWarnings { classification reason }
     contentSafety { filtered }
-    ${supportSelection(view !== "text")}`;
+    ${supportSelection(view === "json" || view === "verbose", view === "review")}`;
 }
 
-export function supportSelection(fullSupport: boolean): string {
+export function supportSelection(
+  fullSupport: boolean,
+  includeGaps = false,
+): string {
   return `upstreamSupport {
       product line status endsOn stale
       securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
-      ${fullSupport ? "version scope gaps { source reason }" : ""}
+      ${fullSupport ? "version scope gaps { source reason }" : includeGaps ? "gaps { source reason }" : ""}
     }`;
 }
 

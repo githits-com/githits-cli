@@ -798,8 +798,6 @@ function formatDeprecationLine(
     current?.deprecated === true && !hasRegistryNotice(review, "current");
   const hasTargetDeprecation =
     target?.deprecated === true && !hasRegistryNotice(review, "target");
-  const targetDeprecationUnknown =
-    !hasRegistryNotice(review, "target") && target?.deprecated === undefined;
   const lines = [sectionTitle("Deprecation", useColors)];
   if (hasCurrentDeprecation)
     lines.push(attentionLine("  Current: deprecated", useColors));
@@ -816,8 +814,6 @@ function formatDeprecationLine(
       (line) => attentionLine(line, useColors),
     );
   }
-  if (targetDeprecationUnknown)
-    lines.push(attentionLine("  Target: deprecation unknown", useColors));
   return lines.length > 1 ? lines : undefined;
 }
 
@@ -1331,7 +1327,7 @@ function formatBatchTriage(
         ? "deprecated"
         : target?.deprecated === false
           ? "not deprecated"
-          : "deprecation unknown";
+          : "";
     const transitive = review.security.transitive;
     const unknownCurrent = review.security.current?.unknownVulnerabilityCount;
     const unknownTarget = target?.unknownVulnerabilityCount;

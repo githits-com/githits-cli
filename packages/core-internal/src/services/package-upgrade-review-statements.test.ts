@@ -656,6 +656,7 @@ describe("upgrade statement projections", () => {
       };
       const query = packageUpgradeReviewQuery(params);
       expect(query.match(/upstreamSupport {/g)).toHaveLength(2);
+      expect(query.match(/gaps { source reason }/g)).toHaveLength(2);
       expect(query.includes("authority")).toBe(view === "json");
       expect(packageUpgradeReviewQuery({ ...params, verbose: true })).toContain(
         "authority",

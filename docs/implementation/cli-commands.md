@@ -1081,10 +1081,9 @@ See [Upgrade review](pkg-upgrade-review.md) for evidence.
 Single-package and verbose batch reports show identity, security, deprecation,
 Changes, compatibility, dependencies, dependency issues, and unknown evidence.
 Empty optional groups are omitted, but a returned zero-valued dependency
-comparison remains visible. Missing target security evidence renders
-`Target: deprecation unknown` so absence is not confused with verified
-non-deprecation. The formatter reports evidence and missing evidence; it does
-not make a package approval, safety, or risk claim.
+comparison remains visible. CLI and MCP text omit missing deprecation metadata.
+Missing target security assessments remain visible in the security comparison.
+The formatter reports evidence and makes no approval or safety decision.
 
 Detailed Changes output renders all matching statements from their paginated
 pages as source-ordered bullets with nearby source links and context. Known and

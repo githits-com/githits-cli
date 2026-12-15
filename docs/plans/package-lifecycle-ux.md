@@ -75,7 +75,9 @@ public API parity without direct GraphQL from Rust. Depends on gateway
 work. [Gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
 proposes selected_version.lifecycle for info, lifecycle for direct vulnerability
 and review requests, and assessment.lifecycle on batch results. Confirm final
-selectors and rollout on dev before native integration. Update the shared
+selectors and rollout on dev before native integration. Replace the native
+`deprecation unknown` placeholder with the same mapped schedule gap handling
+as TypeScript, preserving missing security assessments. Update the shared
 `pkg_info` and `pkg_upgrade_review` tool descriptions to advertise upstream
 support with native parity. Rust reads the generated MCP catalog too, so
 advertising the capability now would promise output absent from native clients.

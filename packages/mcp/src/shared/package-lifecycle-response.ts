@@ -286,6 +286,10 @@ export function formatSecuritySupport(
     .join("\n");
 }
 
+function shortSource(source: string): string {
+  return URL.canParse(source) ? new URL(source).hostname || source : source;
+}
+
 function supportEvidence(support: UpstreamSupport, verbose: boolean): string[] {
   const { securityEvidence, stale } = support;
   const lines: string[] = [];
@@ -308,9 +312,7 @@ function supportEvidence(support: UpstreamSupport, verbose: boolean): string[] {
       lines.push(`Support gap: ${gap.source} (${gap.reason})`);
   } else {
     const sources = securityEvidence.map(({ source, observedAt }) => {
-      const label = URL.canParse(source)
-        ? new URL(source).hostname || source
-        : source;
+      const label = shortSource(source);
       return stale
         ? `${label} (stale, observed ${toIsoDate(observedAt) ?? observedAt})`
         : label;
@@ -329,17 +331,33 @@ export function formatUpgradeSupport(
   verbose: boolean,
 ): string[] {
   const sides = [current, target];
+  const missingSchedules = sides.map((s) =>
+    s?.status === "UNKNOWN"
+      ? s.gaps?.filter((g) => g.reason === "SCHEDULE_UNAVAILABLE")
+      : undefined,
+  );
+
   if (
     !sides.some(
-      (s) =>
+      (s, i) =>
         s &&
         (verbose ||
+          missingSchedules[i]?.length ||
           s.status === "CONFLICTING" ||
           (s.status === "END_OF_LIFE" && s.endsOn)),
     )
   )
     return [];
-  const evidence = sides.map((s) => (s ? supportEvidence(s, verbose) : []));
+  const evidence = sides.map((s, i) => {
+    if (!s) return [];
+    const missing = missingSchedules[i];
+    if (!verbose && missing?.length) {
+      return [
+        `Source: ${[...new Set(missing.map((g) => shortSource(g.source)))].join(", ")}`,
+      ];
+    }
+    return supportEvidence(s, verbose);
+  });
   const shared =
     !verbose && evidence[0]?.length && evidence[0][0] === evidence[1]?.[0];
   const lines: string[] = [];
@@ -348,7 +366,8 @@ export function formatUpgradeSupport(
     const label = index === 0 ? "Current" : "Target";
     let fact = "unconfirmed";
     if (s) {
-      if (s.status === "CONFLICTING") fact = "disputed (sources disagree)";
+      if (missingSchedules[index]?.length) fact = "schedule unavailable";
+      else if (s.status === "CONFLICTING") fact = "disputed (sources disagree)";
       else if (s.stale && s.endsOn)
         fact = `unconfirmed (stale end date ${s.endsOn})`;
       else if (s.status === "END_OF_LIFE" && s.endsOn) {
