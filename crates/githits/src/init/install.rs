@@ -5,6 +5,7 @@ use super::executor::{self, Outcome, Preview};
 use super::guidance::{self, mutation};
 use super::status::{Check, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Scope, report};
+use crate::auth::StagedStatus;
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::json;
@@ -17,6 +18,8 @@ fn validate<'a>(
     catalog: &Catalog,
     scans: &Scans<'_>,
     raw: &'a str,
+    paths: &Paths<'_>,
+    options: Options,
     json: bool,
 ) -> Result<Vec<&'a str>, ExitCode> {
     let ids: IndexSet<_> = raw
@@ -38,7 +41,40 @@ fn validate<'a>(
             }
         }
     }
-    let reject = |message: String| {
+    let reject = |mut message: String| {
+        // A dangling directory can itself be the missing availability signal.
+        for (&id, scan) in scans {
+            if scan.state != State::NotDetected || !ids.contains(id) {
+                continue;
+            }
+            let Some(route) = catalog.route(&catalog.hosts[id], paths, options.scope, scan.profile)
+            else {
+                continue;
+            };
+            if route.directory_url.is_some() || route.method == Method::Cli {
+                continue;
+            }
+            if let Err(error @ file::Error::Dangling { .. }) = file::destination(&route.path) {
+                let retry_ids = ids
+                    .iter()
+                    .copied()
+                    .filter(|&item| item == id || detected.contains(&item))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let retry = options.command(Some(&retry_ids));
+                let issue =
+                    report::file_issue(&route.path, &error, paths, Some("Nothing was changed."))
+                        .expect("dangling link");
+                let detail = format!("{issue}, then run setup again:");
+                message.push('\n');
+                if json {
+                    message.push_str(&format!("{detail}\n{retry} --json"));
+                } else {
+                    message.push_str(&report::wrap_validation(catalog, &detail));
+                    message.push_str(&format!("\n\n  {retry}"));
+                }
+            }
+        }
         if json {
             eprintln!(
                 "{}",
@@ -195,9 +231,7 @@ pub(super) struct Guidance {
 pub(super) enum Auth {
     Cursor,
     Hosted,
-    Authenticated,
-    Required,
-    Unknown,
+    Local(StagedStatus),
     NotApplicable,
 }
 
@@ -240,7 +274,7 @@ impl Install<'_> {
     // Failed local changes must not turn a hosted success into a CLI login prompt.
     async fn authentication(
         &self,
-        check: impl Future<Output = Result<Option<bool>, crate::Failure>>,
+        check: impl Future<Output = Result<StagedStatus, crate::Failure>>,
     ) -> Result<Auth, crate::Failure> {
         let requested = self.requested();
         let mut hosted = None;
@@ -253,11 +287,7 @@ impl Install<'_> {
                 if !requested {
                     return Ok(Auth::NotApplicable);
                 }
-                return Ok(match check.await? {
-                    Some(true) => Auth::Authenticated,
-                    Some(false) => Auth::Required,
-                    None => Auth::Unknown,
-                });
+                return check.await.map(Auth::Local);
             }
             hosted = Some(if agent.id == "cursor" && hosted.is_none() {
                 Auth::Cursor
@@ -557,7 +587,7 @@ pub(super) async fn run(
     raw: &str,
     json: bool,
 ) -> ExitCode {
-    let Ok(ids) = validate(catalog, scans, raw, json) else {
+    let Ok(ids) = validate(catalog, scans, raw, paths, options, json) else {
         return ExitCode::FAILURE;
     };
     if !json {
@@ -597,7 +627,10 @@ pub(super) async fn run(
         report::sections(catalog, paths, &result, &targets);
     }
     let auth = result.authentication(crate::auth::staged_status()).await;
-    result.auth = auth.as_ref().copied().unwrap_or(Auth::Unknown);
+    result.auth = auth
+        .as_ref()
+        .copied()
+        .unwrap_or(Auth::Local(StagedStatus::Unknown));
     if json {
         report::install_json(&result);
     } else {
@@ -689,10 +722,11 @@ mod tests {
             let never = async { panic!("unexpected sign-in check") };
             assert_eq!(result(agents).authentication(never).await.unwrap(), auth);
         }
-        for (valid, expected) in [
-            (Some(true), Auth::Authenticated),
-            (Some(false), Auth::Required),
-            (None, Auth::Unknown),
+        for valid in [
+            StagedStatus::Authenticated,
+            StagedStatus::Required,
+            StagedStatus::Unknown,
+            StagedStatus::InvalidOverride("invalid"),
         ] {
             let report = result(vec![
                 agent("cursor", true, Success),
@@ -700,7 +734,7 @@ mod tests {
             ]);
             assert_eq!(
                 report.authentication(async { Ok(valid) }).await.unwrap(),
-                expected
+                Auth::Local(valid)
             );
         }
     }

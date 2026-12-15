@@ -287,7 +287,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         println!("{FIX}");
     } else {
         match result.auth {
-            Auth::Required => {
+            Auth::Local(StagedStatus::Required) => {
                 p.prose("  Authentication is still required before agents can use GitHits.");
                 println!("\n  Agent instruction:\n\n  Ask the user:");
                 p.prose(&format!("    \"GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run `{LOGIN}` now?\""));
@@ -297,13 +297,16 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
                     p.command(NO_BROWSER)
                 );
             }
-            Auth::Unknown => {
+            Auth::Local(StagedStatus::InvalidOverride(reason)) => {
+                p.prose(&format!("  {}", invalid_override(reason)))
+            }
+            Auth::Local(StagedStatus::Unknown) => {
                 p.prose("  GitHits MCP is installed. Sign-in status was not checked.");
                 println!();
                 p.prose("  If the user is not already signed in, ask before running:");
                 println!("    {}", p.command(LOGIN));
             }
-            Auth::Authenticated => println!(
+            Auth::Local(StagedStatus::Authenticated) => println!(
                 "  GitHits MCP is installed{}. Local GitHits CLI authentication is active.",
                 if project { " for this project" } else { "" }
             ),

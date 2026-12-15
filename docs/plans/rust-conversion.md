@@ -805,6 +805,8 @@ out of the transport-neutral tool library.
      deduplicate comma-separated IDs in request order. Reject the entire
      selection before writing on empty, unknown, unsupported-project or
      undetected IDs in that order. Match detected-ID grouping and stderr.
+     If a broken directory link hid a requested agent, identify the link
+     and missing target. Preserve the retry flags and valid selection.
    - In the host's init module, execute selected automatic targets in order
      through the existing MCP plans. Preserve disabled and failed-probe
      refusals, scoped retries, unchanged descriptions, ordered partial
@@ -822,7 +824,10 @@ out of the transport-neutral tool library.
      Keep auth out of manual-only, all-hosted, no-op, guidance-only and
      entirely failed work. Preserve result output before surfacing a
      keychain read timeout. Keep the status-only interface in auth.
-     An environment override means authenticated. Otherwise use
+     Validate the selector locally and defer network settings to refresh.
+     A usable environment override means authenticated. An invalid one
+     returns `not_checked` with its reason and fix, without echoing the
+     value or suggesting login. Otherwise use
      `session::resolve`, which can refresh and save a session. A resolved
      saved session means authenticated. Absence or an unsaved refresh
      means required. Other errors
@@ -842,6 +847,9 @@ out of the transport-neutral tool library.
      manual Desktop success row, retain hosted actions for unchanged
      tools on partial failure, distinguish unsaved refreshes in TypeScript
      and wrap staged prose with the verification command on its own line.
+     Match the native override checks and defer proxy validation in TS.
+     Node replaces invalid UTF-8 before setup sees environment variables,
+     so the native-only encoding case stays in the comparison.
    - Choose Pi transport from the file independently of adapter presence.
      The current TypeScript probe can replace a working hosted Claude
      project entry while installing Pi's missing adapter. Compare against

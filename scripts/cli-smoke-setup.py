@@ -532,6 +532,19 @@ fi
                 env["GITHITS_AUTH_STORAGE"] = "invalid"
             if scenario == "encoding":
                 (home / ".cursor/mcp.json").write_bytes(b'{"keep":"\xff"}')
+            if scenario == "folder":
+                (home / ".cursor").rmdir()
+                (home / ".cursor").symlink_to("dotfiles/cursor")
+            if scenario == "blank":
+                env["GITHITS_API_TOKEN"] = "   "
+            if scenario == "line-break":
+                env["GITHITS_API_TOKEN"] = "x\ny"
+            if scenario == "invalid-utf8":
+                env["GITHITS_API_TOKEN"] = b"\xff"
+            if scenario == "proxy":
+                env["HTTPS_PROXY"] = "invalid"
+            if scenario == "public-url":
+                env["GITHITS_PUBLIC_API_URL"] = "invalid"
             if scenario == "dangling":
                 (home / ".cursor/mcp.json").symlink_to("../dotfiles/cursor.json")
             if scenario == "symlink":
@@ -576,7 +589,7 @@ fi
                         assert b'"command"' in after[config] and before[config] != after[config]
                     else:
                         assert before[config] == after[config]
-                if scenario in ("invalid", "empty", "encoding", "dangling"):
+                if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):
                     assert before == after and proc.returncode == 1
                 elif structured:
                     value = json.loads(proc.stdout)
@@ -596,7 +609,7 @@ fi
         ("cursor", "--no-guidance --remote", "encoding"),
         ("cursor", "--remote", ""), ("cline", "--skip-login", ""),
         ("kiro", "--project", "migrate"), ("cline", "--no-guidance", "blocked"),
-        ("cline", "--skip-login", "disabled"),
+        ("cline", "--skip-login", "disabled"), ("cline", "--no-guidance", "public-url"),
         (" kiro, cursor,kiro ", "--project --local", "guidance"),
         ("cursor,cline", "--no-guidance --skip-login", "blocked"),
         ("cursor,cline", "--no-guidance --remote", "blocked"),
@@ -609,8 +622,32 @@ fi
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("cursor", "--no-guidance", "symlink"),
                       ("cursor", "--no-guidance", "dangling"),
+                      ("cline,cursor,unknown", "--local --no-guidance", "folder"),
                       ("codex-cli", "--no-guidance --local", "probe"),
                       ("codex-cli", "--no-guidance --local", "codex")])
+    # The paired TS status fix will remove the first two old outcomes.
+    # Node replaces invalid bytes before setup can inspect the environment.
+    for scenario, reason in [
+        ("blank", "is set but empty"),
+        ("line-break", "contains a line break"),
+        *([("invalid-utf8", "is not valid UTF-8")] if os.name != "nt" else []),
+    ]:
+        if scenario != "invalid-utf8":
+            old = run_install(commands[0], "cline", "--no-guidance", scenario, True)[0]
+            assert json.loads(old[1])["auth"]["status"] == "authenticated"
+        for structured in (False, True):
+            code, out, err, _ = run_install(commands[1], "cline", "--no-guidance", scenario, structured)[0]
+            assert code == 0 and not err
+            if structured:
+                auth = json.loads(out)["auth"]
+                assert auth["status"] == "not_checked" and "command" not in auth
+                out = auth["reason"]
+            words = " ".join(out.split())
+            assert "GITHITS_API_TOKEN " + reason in words and "unset it" in words
+    for cli, status in zip(commands, ("not_checked", "required")):
+        result = run_install(cli, "cline", "--no-guidance", "proxy", True)[0]
+        assert json.loads(result[1])["auth"]["status"] == status
+
     # Until the paired TypeScript fix, a failed target still participates in
     # sign-in selection. Pin both old states, then compare with Cursor alone.
     cursor = json.loads(run_install(commands[0], "cursor", "--no-guidance", "", True)[0][1])

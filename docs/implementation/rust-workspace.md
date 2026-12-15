@@ -647,7 +647,10 @@ executors' results for text and JSON, retaining changes on partial failure.
 Guidance defaults on and can repair configured targets. Staged setup never
 starts a browser. Even with `--skip-login`, usable local MCP changes cause
 a status check through the auth module, which may refresh a stored session.
-If only hosted changes succeed, the hosts handle sign-in. When Cursor is
+Local inspection validates the environment selector and uses the same
+override checks as requests. An invalid override returns `not_checked`
+with a reason and no login command. The refresh path owns proxy and
+endpoint validation. If only hosted changes succeed, the hosts handle sign-in. When Cursor is
 the only success, the JSON result includes Cursor verification commands.
 A partial failure exits with status 1.
 

@@ -428,6 +428,13 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
     println!("\n  {WARNING}\n  {}", verify(options));
 }
 
+// Validation uses the default prose width, even on a TTY. Leave the retry command intact.
+pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String {
+    let mut printer = Printer::new(catalog, true);
+    printer.width = 80;
+    printer.wrap(text).join("\n")
+}
+
 // The uninstall presenter supplies the retry command, including the user's original flags.
 #[cfg_attr(
     not(test),

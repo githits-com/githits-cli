@@ -5,13 +5,13 @@ use super::{
     Catalog, Paths, Profile, Scope, guidance,
     install::{Auth, Change, Install, Status},
 };
-use crate::auth::DEFAULT_MCP_URL;
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
 
 pub(super) mod text;
-pub(super) use text::{completion, plain, sections, text};
+pub(super) use text::{completion, plain, sections, text, wrap_validation};
 
 const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
@@ -263,6 +263,12 @@ fn guidance_instruction(result: &Install<'_>) -> String {
     }
 }
 
+fn invalid_override(reason: &str) -> String {
+    format!(
+        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
+    )
+}
+
 pub(super) fn install_json(result: &Install<'_>) {
     let options = result.options;
     let requested = result.requested();
@@ -271,11 +277,16 @@ pub(super) fn install_json(result: &Install<'_>) {
             json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
         }
         Auth::Hosted => json!({"required":null,"status":"managed_by_host"}),
-        Auth::Authenticated => json!({"required":false,"status":"authenticated"}),
-        Auth::Required => {
+        Auth::Local(StagedStatus::Authenticated) => {
+            json!({"required":false,"status":"authenticated"})
+        }
+        Auth::Local(StagedStatus::Required) => {
             json!({"required":true,"status":"required","command":LOGIN,"noBrowserCommand":NO_BROWSER})
         }
-        Auth::Unknown => {
+        Auth::Local(StagedStatus::InvalidOverride(reason)) => {
+            json!({"required":null,"status":"not_checked","reason":invalid_override(reason)})
+        }
+        Auth::Local(StagedStatus::Unknown) => {
             json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
         }
         Auth::NotApplicable => {
@@ -290,21 +301,20 @@ pub(super) fn install_json(result: &Install<'_>) {
     if result.changed() {
         lines.insert(reload(options.scope).to_owned());
     }
-    let local = matches!(
-        result.auth,
-        Auth::Authenticated | Auth::Required | Auth::Unknown
-    );
+    let local = matches!(result.auth, Auth::Local(_));
     if local && result.remote().any(|a| a.id == "cursor") {
         lines.extend(verification("cursor", "Cursor"));
     }
-    if result.auth == Auth::Required {
+    if result.auth == Auth::Local(StagedStatus::Required) {
         lines.insert(format!("Ask the user before running {LOGIN}."));
         lines.insert("Browser sign-in happens outside chat and terminal input.".into());
         lines.insert(
             "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat."
                 .into(),
         );
-    } else if result.auth == Auth::Unknown {
+    } else if let Auth::Local(StagedStatus::InvalidOverride(reason)) = result.auth {
+        lines.insert(invalid_override(reason));
+    } else if result.auth == Auth::Local(StagedStatus::Unknown) {
         lines.insert("Sign-in status was not checked.".into());
         lines.insert(format!(
             "If the user is not already signed in, ask before running {LOGIN}."
