@@ -972,7 +972,7 @@ out of the transport-neutral tool library.
    Keep the reload reminder after any command ran or file changed, even
    for hosted connections and partial failures. In direct CLI skills
    setup, put the login command after a blank line, two spaces deeper
-   than the warning row.
+   than the warning row. Leave a blank line before the reload reminder.
    Compare hosted status, per-command consent, sequential sign-in and
    rechecks using stubs only. Split hosted sign-in interaction into its own
    review if needed.

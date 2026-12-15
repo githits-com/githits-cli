@@ -34,8 +34,8 @@ already-configured, and failed counts in the Install and verify section. The
 Ready/Next Steps section follows those counts and contains readiness, host
 sign-in and reload guidance. Show the new-session reminder after a command
 ran or a file changed, including hosted setup and failed verification. Omit
-it when every operation was unchanged. Section headings are unnumbered because steps vary
-by route and existing configuration.
+it when every operation was unchanged. Section headings are unnumbered
+because steps vary by route and existing configuration.
 
 Before confirmation, review names any existing GitHits entries being replaced
 and warns that their custom settings are removed; unrelated servers are retained.

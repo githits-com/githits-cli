@@ -5466,7 +5466,10 @@ async function runCliSkillsSetup(
       `\n      ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`,
     );
   }
-  if (reload) printInitProse(reminder);
+  if (reload) {
+    console.log();
+    printInitProse(reminder);
+  }
 }
 
 /**

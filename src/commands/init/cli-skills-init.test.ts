@@ -382,6 +382,11 @@ describe("direct CLI setup", () => {
     expect(Object.keys(f.files)).toHaveLength(4);
     expect(output).toContain("Sign-in unavailable");
     expect(output).toContain("sign-in was not checked");
+    expect(
+      log.mock.calls.map((call: unknown[]) => call[0]).join("\n"),
+    ).toContain(
+      "sign-in was not checked\n\n      npx githits@latest login\n\n  Open a new coding agent session",
+    );
     expect(output).not.toContain("CLI is ready");
   });
   for (const failure of ["write", "verification"])
