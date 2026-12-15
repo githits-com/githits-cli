@@ -301,14 +301,12 @@ async fn verify_refresh_for(
     advisory: bool,
     responses: Vec<(&'static str, Response)>,
 ) -> (Cache, Option<String>) {
-    use std::net::TcpListener;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
 
-    let fixture = TcpListener::bind("127.0.0.1:0").unwrap();
-    fixture.set_nonblocking(true).unwrap();
-    let registry = Url::parse(&format!("http://{}", fixture.local_addr().unwrap())).unwrap();
-    let listener = tokio::net::TcpListener::from_std(fixture.try_clone().unwrap()).unwrap();
-    let server = tokio::spawn(async move {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let registry = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let server = async {
         for (path, payload) in responses {
             let (socket, _) = listener.accept().await.unwrap();
             let mut reader = BufReader::new(socket);
@@ -331,7 +329,7 @@ async fn verify_refresh_for(
                     .unwrap();
             }
         }
-    });
+    };
 
     let config = tempfile::tempdir().unwrap();
     let path = config.path().join("githits/update-check.json");
@@ -353,13 +351,24 @@ async fn verify_refresh_for(
                 .ok()
         },
         || NOW,
-    )
-    .await;
-    timeout(REQUEST_TIMEOUT, server)
+    );
+    // At most two sequential HTTP requests plus the server completion budget.
+    let (notice, ()) = timeout(REQUEST_TIMEOUT * 3, async { tokio::join!(notice, server) })
         .await
-        .expect("expected registry requests")
+        .expect("registry refresh and expected requests did not complete");
+
+    // Check the same nonblocking socket for extra requests. A synchronous
+    // accept cannot be interrupted by a timeout on the runtime thread.
+    let fixture = listener.into_std().unwrap();
+    let (send, received) = oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(fixture.accept());
+    });
+    let extra = timeout(REQUEST_TIMEOUT, received)
+        .await
+        .expect("nonblocking registry probe stalled")
         .unwrap();
-    assert!(matches!(fixture.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    assert_eq!(extra.unwrap_err().kind(), io::ErrorKind::WouldBlock);
     (Cache::load(&path), notice)
 }
 
