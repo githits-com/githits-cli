@@ -273,6 +273,7 @@ jobs:
 
       - name: Test Windows auth lock identity, MCP skill upkeep and update checks
         if: runner.os == 'Windows'
+        timeout-minutes: 2
         run: |
           cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill:: init::guidance:: update_check::tests
 
