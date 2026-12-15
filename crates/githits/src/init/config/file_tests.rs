@@ -28,6 +28,75 @@ fn json_whole_files() {
     }
 }
 
+#[test]
+fn toml_whole_files() {
+    for (i, line) in include_str!("../../../tests/data/init-toml.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let c: Case = serde_json::from_str(line).unwrap();
+        let actual = toml_edit::edit(&c.source, &c.key, &c.name, c.entry.as_ref());
+        assert_eq!(actual.as_ref(), Some(&c.expected), "fixture {}", i + 1);
+    }
+}
+
+#[test]
+fn toml_preserves_comments_between_inline_entries() {
+    // Interim difference: TypeScript drops comments between a retained
+    // server’s comma and a removed final entry. The paired editor change follows.
+    for source in [
+        "mcp_servers={\n  other={url='x'}, # keep this server\n  githits={url='y'}\n}\n",
+        "mcp_servers={other={url='x'},\r\n # keep this server\r\n GitHits={url='y'},githits={url='z'},}",
+    ] {
+        let result = toml_edit::edit(source, "mcp_servers", "githits", None).unwrap();
+        assert!(result.contains("# keep this server"));
+        assert_eq!(
+            parse(ConfigFormat::Toml, &result),
+            Some(json!({"mcp_servers":{"other":{"url":"x"}}}))
+        );
+    }
+}
+
+#[test]
+fn codex_profile_migration_and_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Toml,
+        key: "mcp_servers",
+        server_name: "githits",
+        ..fixture(&dir.path().join(".codex/config.toml"))
+    };
+    let path = &route.path;
+    assert_eq!(execute(&route, Install).unwrap(), Change::Created);
+    assert_eq!(execute(&route, Install).unwrap(), Change::Unchanged);
+    let local = Route {
+        shape: Shape::Stdio,
+        http: false,
+        path: path.clone(),
+        ..route
+    };
+    assert_eq!(execute(&local, Install).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "[mcp_servers.githits]\ncommand = \"npx\"\nargs = [ \"-y\", \"githits@latest\", \"mcp\", \"start\" ]\n"
+    );
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
+    assert_eq!(fs::read_to_string(path).unwrap(), "[\"mcp_servers\"]\n");
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+    for source in [
+        "[incomplete",
+        "mcp_servers=1",
+        "[mcp_servers.githits]\nenabled=false",
+    ] {
+        fs::write(path, source).unwrap();
+        assert!(matches!(
+            execute(&route, Install),
+            Err(Error::InvalidConfig | Error::Disabled)
+        ));
+        assert_eq!(fs::read_to_string(path).unwrap(), source);
+    }
+}
+
 fn fixture(path: &Path) -> Route<'static> {
     Route {
         method: Method::ConfigFile,
@@ -72,12 +141,7 @@ fn malformed_or_disabled_files_stay_intact() {
     let dir = tempfile::tempdir().unwrap();
     let route = fixture(&dir.path().join("settings"));
     let path = &route.path;
-    for source in [
-        "{",
-        "[]",
-        "{\"mcpServers\":null}",
-        r#"{"mcpServers":{"GitHits":{"args":3}}}"#,
-    ] {
+    for source in ["{", "[]", "{\"mcpServers\":null}"] {
         fs::write(path, source).unwrap();
         for action in [Install, Remove] {
             assert!(matches!(execute(&route, action), Err(Error::InvalidConfig)));
@@ -90,6 +154,37 @@ fn malformed_or_disabled_files_stay_intact() {
     assert_eq!(fs::read_to_string(path).unwrap(), source);
     assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
     assert_eq!(fs::read_to_string(path).unwrap(), r#"{"mcpServers":{}}"#);
+}
+
+#[test]
+fn removal_checks_the_server_name_even_if_install_fields_are_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings");
+    for (format, source, expected) in [
+        (
+            ConfigFormat::Json,
+            r#"{"mcpServers":{"GitHits":{"args":3},"other":{}}}"#,
+            r#"{"mcpServers":{"other":{}}}"#,
+        ),
+        (
+            ConfigFormat::Toml,
+            "[mcpServers.githits]\nurl=42\n[mcpServers.other]\nkeep=1\n",
+            "[mcpServers.other]\nkeep=1\n",
+        ),
+    ] {
+        let route = Route {
+            format,
+            ..fixture(&path)
+        };
+        fs::write(&path, source).unwrap();
+        assert!(matches!(
+            execute(&route, Install),
+            Err(Error::InvalidConfig)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    }
 }
 
 #[test]
@@ -110,6 +205,38 @@ fn file_steps_cannot_replace_commands_or_install_directory_hosts() {
 
 // Interim differences from the TypeScript file handlers: strict UTF-8,
 // preserved modes, and actionable refusal for dangling file and ancestor links.
+#[test]
+fn removal_ignores_invalid_text_only_when_githits_is_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings");
+    for (format, absent, present) in [
+        (
+            ConfigFormat::Json,
+            &b"{\"keep\":\"\xff\",\"mcpServers\":{\"other\":{}}}"[..],
+            &b"{\"keep\":\"\xff\",\"mcpServers\":{\"githits\":{}}}"[..],
+        ),
+        (
+            ConfigFormat::Toml,
+            &b"# \xff\n[mcpServers.other]\n"[..],
+            &b"# \xff\n[mcpServers.GitHits]\n"[..],
+        ),
+    ] {
+        let route = Route {
+            format,
+            ..fixture(&path)
+        };
+        fs::write(&path, absent).unwrap();
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+        assert!(matches!(execute(&route, Install), Err(Error::InvalidUtf8)));
+        assert_eq!(fs::read(&path).unwrap(), absent);
+        for source in [present, &b"[invalid\xff"[..]] {
+            fs::write(&path, source).unwrap();
+            assert!(matches!(execute(&route, Remove), Err(Error::InvalidUtf8)));
+            assert_eq!(fs::read(&path).unwrap(), source);
+        }
+    }
+}
+
 #[test]
 fn invalid_bytes_are_never_rewritten() {
     let dir = tempfile::tempdir().unwrap();
@@ -194,10 +321,10 @@ fn failed_reads_and_writes_do_not_replace_existing_files() {
 }
 
 // Keep the real TypeScript handlers as the oracle until cutover. The committed
-// cases are the inputs and expected bytes from json-server-edit.test.ts.
+// cases are the inputs and expected bytes from the TypeScript editor tests.
 #[test]
 #[ignore = "requires Bun and the TypeScript workspace"]
-fn compare_init_hosts_json_files() {
+fn compare_init_hosts_files() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let paths = Paths {
@@ -213,20 +340,29 @@ fn compare_init_hosts_json_files() {
                 let Some(mut route) = catalog.route(host, &paths, scope, profile) else {
                     continue;
                 };
-                if route.format != ConfigFormat::Json
-                    || route.method == Method::Cli
-                    || route.directory_url.is_some()
-                {
+                if route.method == Method::Cli || route.directory_url.is_some() {
                     continue;
                 }
-                route.path = home.join("native.json");
+                route.path = home.join("native-config");
                 let mut results = Vec::new();
-                for initial in [
-                    None,
-                    Some(""),
-                    Some("// keep\r\n{\r\n\t\"other\": 1e3,\r\n}\r\n"),
-                    Some("{\"other\":1.00}"),
-                ] {
+                let inputs = match route.format {
+                    ConfigFormat::Json => [
+                        None,
+                        Some(""),
+                        Some("// keep\r\n{\r\n\t\"other\": 1e3,\r\n}\r\n"),
+                        Some("{\"other\":1.00}"),
+                    ],
+                    ConfigFormat::Toml => [
+                        None,
+                        Some(""),
+                        Some(
+                            "# 設定\r\nmodel = 'other'\r\n[mcp_servers.GitHits] # comment\r\ncommand='old'\r\n",
+                        ),
+                        Some("mcp_servers={other={url='fixture'},githits={command='old'}} # note"),
+                    ],
+                    ConfigFormat::Yaml => continue,
+                };
+                for initial in inputs {
                     if let Some(text) = initial {
                         fs::write(&route.path, text).unwrap();
                     }
@@ -306,18 +442,17 @@ import {
 import { FileSystemServiceImpl } from "./src/services/filesystem-service";
 const fs = new FileSystemServiceImpl();
 const home = process.env.HOME;
-const fixture = readFileSync(
-  "crates/githits/tests/data/init-json.jsonl",
-  "utf8",
-);
-for (const line of fixture.trim().split("\n")) {
-  const { source, key, name, entry, expected } = JSON.parse(line);
-  const result = entry
-    ? mergeServerConfig(source, key, name, entry)
-    : removeServerConfig(source, key, name);
-  assert.equal(result.content, expected);
+for (const format of ["json", "toml"]) {
+  const fixture = readFileSync(`crates/githits/tests/data/init-${format}.jsonl`, "utf8");
+  for (const line of fixture.trim().split("\n")) {
+    const { source, key, name, entry, expected } = JSON.parse(line);
+    const result = entry
+      ? mergeServerConfig(source, key, name, entry, format)
+      : removeServerConfig(source, key, name, format);
+    assert.equal(result.content, expected);
+  }
 }
-const path = join(home, "typescript.json");
+const path = join(home, "typescript-config");
 for (const [id, profile, scope, rows] of JSON.parse(
   readFileSync(join(home, "inputs.json"), "utf8"),
 )) {

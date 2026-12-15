@@ -1,6 +1,6 @@
 //! One file step. Callers own selection, command sequencing and user-facing errors.
 
-use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse};
+use super::{Check, ConfigFormat, Method, Route, Value, classify_root, json, parse, toml_edit};
 use crate::init::Action;
 use std::fs;
 use std::io::{self, Write};
@@ -83,38 +83,61 @@ pub(super) fn replace(target: &Path, content: &str, existed: bool) -> io::Result
 
 pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
     let installing = action == Action::Install;
-    if route.method == Method::Cli
-        || (installing && route.directory_url.is_some())
-        || route.format != ConfigFormat::Json
-    {
+    if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);
     }
-    let (source, existed) = match fs::read_to_string(&route.path) {
-        Ok(text) => (text, true),
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(Error::InvalidUtf8),
+    let edit = match route.format {
+        ConfigFormat::Json => json::edit,
+        ConfigFormat::Toml => toml_edit::edit,
+        ConfigFormat::Yaml => return Err(Error::Unsupported),
+    };
+    let (source, existed) = match fs::read(&route.path) {
+        Ok(bytes) => match String::from_utf8(bytes) {
+            Ok(text) => (text, true),
+            Err(error) => {
+                // Replacement characters may establish absence. Never pass
+                // the lossy view to an editor or write it back.
+                if !installing
+                    && let Some(Value::Object(root)) =
+                        parse(route.format, &String::from_utf8_lossy(error.as_bytes()))
+                    && ((route.format != ConfigFormat::Toml
+                        && root.get(route.key) == Some(&Value::Null))
+                        || classify_root(&root, route) == Check::NotConfigured)
+                {
+                    return Ok(Change::Unchanged);
+                }
+                return Err(Error::InvalidUtf8);
+            }
+        },
         Err(e) if e.kind() == io::ErrorKind::NotFound => (String::new(), false),
         Err(e) => return Err(Error::Read(e)),
     };
     let Some(Value::Object(mut root)) = parse(route.format, &source) else {
         return Err(Error::InvalidConfig);
     };
-    match classify_root(&root, route) {
-        Check::ProbeFailed => return Err(Error::InvalidConfig),
-        Check::Disabled if installing => return Err(Error::Disabled),
-        Check::Configured if installing => return Ok(Change::Unchanged),
-        Check::NotConfigured if !installing => return Ok(Change::Unchanged),
-        _ => {}
+    if installing {
+        match classify_root(&root, route) {
+            Check::ProbeFailed => return Err(Error::InvalidConfig),
+            Check::Disabled => return Err(Error::Disabled),
+            Check::Configured => return Ok(Change::Unchanged),
+            _ => {}
+        }
     }
     let servers = root
         .entry(route.key)
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .ok_or(Error::InvalidConfig)?;
+    // Removal owns matching keys, even when the entry itself is malformed.
+    // The surrounding document and server map must still be valid.
+    let before = servers.len();
     servers.retain(|name, _| !name.eq_ignore_ascii_case(route.server_name));
     if installing {
         servers.insert(route.server_name.to_owned(), route.shape.entry());
+    } else if servers.len() == before {
+        return Ok(Change::Unchanged);
     }
-    let content = json::edit(
+    let content = edit(
         &source,
         route.key,
         route.server_name,
