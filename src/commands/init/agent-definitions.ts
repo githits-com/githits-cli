@@ -11,6 +11,7 @@ import {
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   classifyConfigSetupContent,
+  combineSetupStatuses,
   type FailedCheck,
   type FileProblem,
   type FileSetupCheck,
@@ -1245,14 +1246,25 @@ async function scanSingleAgent(
       scannedAgent.failedCheck ??= problem;
     else scannedAgent.resolvedFileError = problem;
   };
+  // Pi shares the adapter between transports. Its absence affects readiness,
+  // but must not cause a working hosted file to be rewritten as local.
+  const trace = { agentId: agent.id, phase: "check" };
+  const adapter =
+    agent.preserveTransport && config.method === "composite"
+      ? config.steps.find((step) => step.method === "cli")
+      : undefined;
+  const adapterStatus =
+    adapter &&
+    (await getSetupCheckStatus(adapter, fs, execService, trace, onProblem));
+  const transport = (setup: SetupConfig): SetupConfig =>
+    adapter && setup.method === "composite"
+      ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
+      : setup;
   let checkStatus = await getSetupCheckStatus(
-    config,
+    transport(config),
     fs,
     execService,
-    {
-      agentId: agent.id,
-      phase: "check",
-    },
+    trace,
     onProblem,
   );
   if (agent.preserveTransport && checkStatus === "non_canonical") {
@@ -1263,7 +1275,7 @@ async function scanSingleAgent(
     const remoteConfig = getAgentSetupConfig(remote, fs, scope, setupContext);
     if (remoteConfig) {
       const remoteStatus = await getSetupCheckStatus(
-        remoteConfig,
+        transport(remoteConfig),
         fs,
         execService,
         undefined,
@@ -1282,6 +1294,8 @@ async function scanSingleAgent(
         checkStatus = remoteStatus;
     }
   }
+  if (adapterStatus)
+    checkStatus = combineSetupStatuses([adapterStatus, checkStatus]);
   scannedAgent.resolvedSetupCheckStatus = checkStatus;
   if (checkStatus === "configured") {
     traceInit(

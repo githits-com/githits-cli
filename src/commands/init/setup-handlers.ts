@@ -1250,6 +1250,13 @@ export async function getSetupCheckStatus(
       await getSetupCheckStatus(step, fs, execService, trace, onProblem),
     );
   }
+  return combineSetupStatuses(statuses);
+}
+
+/** Combine steps only after selecting the transport used by the file. */
+export function combineSetupStatuses(
+  statuses: SetupCheckStatus[],
+): SetupCheckStatus {
   if (statuses.some((status) => status === "probe_failed")) {
     return "probe_failed";
   }
