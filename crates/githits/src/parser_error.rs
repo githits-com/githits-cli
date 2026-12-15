@@ -82,10 +82,9 @@ fn retired_docs(args: &[OsString]) -> Option<&'static str> {
         Some("read") => Some(
             "`githits docs read` has been removed.\n\nFor a page URL or page ID, use\n  githits read <target>",
         ),
-        None | Some("--help" | "-h") => Some(
+        _ => Some(
             "`githits docs` has been removed.\n\nFor a documentation website, use\n  githits list site:<host[/path]>\n\nFor package files, use\n  githits list <package>\n\nFor a page URL or page ID, use\n  githits read <target>",
         ),
-        _ => None,
     }
 }
 

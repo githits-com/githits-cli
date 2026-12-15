@@ -356,6 +356,8 @@ fn docs_migration_covers_legacy_help_and_root_options() {
     for args in [
         &["--no-color", "docs", "list", "npm:express", "--json"][..],
         &["help", "docs", "list"],
+        &["docs", "help", "read"],
+        &["docs", "help", "list"],
         &["docs", "--help"],
         &["help", "docs"],
     ] {

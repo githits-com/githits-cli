@@ -502,6 +502,8 @@ githits resolve          Resolve a fuzzy name to canonical targets
 githits settings         View and update preferences, privacy, and terms
 githits search           Explore repository code, dependencies, docs, and symbols
 githits search-status    Check the status of a previous indexed search
+githits list             Browse package files, repository files, or a documentation website
+githits read             Read a source file, symbol, or documentation page
 githits code             List, read, grep, or diff source
 githits pkg              Inspect package metadata, vulnerabilities, deps, and changelogs
 githits auth             Manage authentication
