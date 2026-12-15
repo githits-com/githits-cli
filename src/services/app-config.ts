@@ -3,6 +3,7 @@ import {
   getAuthConfigPath,
   getLegacyMacAuthConfigPath,
 } from "./app-config-paths.js";
+import { formatSettingsPath, invalidToml } from "./config-diagnostics.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 /** The parsed contents of the shared GitHits TOML configuration document. */
@@ -29,28 +30,29 @@ export class AppConfigError extends Error {
 export async function readAppConfig(
   fs: FileSystemService,
 ): Promise<AppConfigDocument> {
-  let configPath = getAuthConfigPath(fs);
-  if (!(await fs.exists(configPath))) {
-    const legacyMacConfigPath = getLegacyMacAuthConfigPath(fs);
-    if (
-      process.platform === "darwin" &&
-      (await fs.exists(legacyMacConfigPath))
-    ) {
-      configPath = legacyMacConfigPath;
-    } else {
-      return { configPath, data: {} };
+  const canonical = getAuthConfigPath(fs);
+  const paths = [canonical];
+  if (process.platform === "darwin") paths.push(getLegacyMacAuthConfigPath(fs));
+
+  for (const configPath of paths) {
+    const path = formatSettingsPath(configPath, fs);
+    let source: string;
+    try {
+      source = await fs.readFile(configPath);
+    } catch (error) {
+      // Only a missing file allows switching to another storage configuration.
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+      throw new AppConfigError(
+        `Could not read your GitHits settings file \`${path}\`. Check that the path points to a file you can read, then run the command again.`,
+      );
+    }
+    try {
+      return { configPath, data: parseToml(source) };
+    } catch (error) {
+      throw new AppConfigError(
+        `Your GitHits settings file \`${path}\` ${invalidToml(error)}. Fix the file, then run the command again.`,
+      );
     }
   }
-
-  try {
-    return {
-      configPath,
-      data: parseToml(await fs.readFile(configPath)),
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new AppConfigError(
-      `Cannot parse GitHits config at ${configPath}: ${message}`,
-    );
-  }
+  return { configPath: canonical, data: {} };
 }

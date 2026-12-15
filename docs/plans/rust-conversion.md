@@ -653,6 +653,35 @@ out of the transport-neutral tool library.
      paired change. Keep the existing Linux and Windows comparison entry
      points.
 
+   **Keep configuration diagnostics private.** Fix the published CLI
+   independently of native setup. JSON, JSONC, YAML and TOML parser
+   messages can include input text. The parser boundary owns safe errors
+   shared by validation and mutation. Return format and structured numeric
+   position where available. Derive line and column from the JSONC
+   offset. Omit location when absent, including unresolved aliases. Keep
+   the path and recovery advice at the caller. Never interpolate parser
+   messages or input values. Silence source-bearing YAML warnings during
+   reads and edit verification with logLevel "error" on parseYaml,
+   parseDocument and roundtrip parse, retaining rejection of bad input.
+   Apply the same rule to the GitHits TOML loader used by auth status and
+   to invalid storage values. Preserve read failures separately, without
+   exposing file contents. Leave already generic Claude, host status and
+   doctor syntax checks alone after verifying them.
+
+   Compare synthetic sentinel inputs in isolated homes and projects across
+   detection, staged setup and uninstall. Check stdout, stderr, text and
+   supported JSON modes, exit codes, byte preservation and safe locations.
+   Include direct setup and uninstall handlers and shared settings errors.
+   Hermes supports user scope only. Codex project TOML and hosted user
+   TOML are files, local user Codex uses a command. Exercise actual supported
+   routes and both parsers for malformed or warning-producing documents,
+   including collection keys and unresolved aliases. A failed local
+   Codex check blocks changes without forwarding the host diagnostic.
+   Direct agent command failures keep their existing diagnostics.
+   Before cutover, match safe numeric locations in native setup wherever
+   available. Separately correct native auth storage mode text and wire
+   tests, TOML errors and config read failures in the native auth loader.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker
@@ -694,9 +723,9 @@ and stub-only agent PATH. Use a pseudo-terminal for prompts, redirected
 streams for staged runs, fake login dependencies for auth branches and no
 live sign-in or credential access. Check stdout, stderr, status, parsed JSON,
 ordered stub calls, and before/after trees including bytes and link targets.
-Normalize temporary paths and terminal control noise. For parse failures,
-exclude only runtime parser wording. Compare authored text, codes, paths,
-locations where available and unchanged file bytes. Check narrow
+Normalize temporary paths and terminal control noise. Compare safe parse
+diagnostics, authored text, codes, paths, locations where available and
+unchanged file bytes. Check narrow
 no-color prose and copyable commands. Cover every host and supported scope
 in both profiles plus unsupported scopes, default/preserve, explicit migration,
 repeat runs, broken files, partial failures and repair. Exercise executors

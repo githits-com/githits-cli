@@ -431,7 +431,8 @@ export function editYamlServer(
       !edits.some((edit) => edit.keepFinalNewline)
     )
       result = result.replace(/\r?\n$/, "");
-    if (!isDeepStrictEqual(parse(result), expected)) throw new Error();
+    if (!isDeepStrictEqual(parse(result, { logLevel: "error" }), expected))
+      throw new Error();
     return bom + result;
   } catch {
     throw new Error(

@@ -1142,7 +1142,7 @@ describe("mergeServerConfig", () => {
       serverConfig,
     );
     const error = expectParseError(result);
-    expect(error).toContain("Invalid JSON");
+    expect(error).toContain("is not valid JSON");
   });
 
   it("parses JSONC with comments and trailing commas", () => {
@@ -1388,7 +1388,7 @@ describe("mergeServerConfig", () => {
       "yaml",
     );
     const error = expectParseError(result);
-    expect(error).toContain("Invalid YAML");
+    expect(error).toContain("is not valid YAML");
   });
 
   it("returns parse_error when YAML root is not an object", () => {
@@ -1863,8 +1863,8 @@ describe("getConfigUninstallCheckStatus", () => {
     const result = await getConfigUninstallCheckStatus(configSetup, fs);
     expect(result.status).toBe("failed");
     if (result.status !== "failed") throw new Error("unreachable");
-    expect(result.message).toContain("Cannot parse");
-    expect(result.message).toContain("File left unchanged");
+    expect(result.message).toContain("is not valid JSON or JSONC");
+    expect(result.message).toContain("It was left unchanged");
   });
 
   it("returns failed for non-ENOENT read errors", async () => {
@@ -3010,7 +3010,7 @@ describe("executeConfigFileSetup", () => {
 
     const result = await executeConfigFileSetup(configSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Cannot parse");
+    expect(result.message).toContain("is not valid JSON or JSONC");
     expect(atomicWrite).not.toHaveBeenCalled();
   });
 
@@ -3225,7 +3225,7 @@ describe("executeConfigFileSetup", () => {
 
     const result = await executeConfigFileSetup(hermesSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Invalid YAML");
+    expect(result.message).toContain("is not valid YAML");
     expect(atomicWrite).not.toHaveBeenCalled();
   });
 });
@@ -3543,7 +3543,7 @@ describe("executeConfigFileUninstall", () => {
 
     const result = await executeConfigFileUninstall(configSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("File left unchanged");
+    expect(result.message).toContain("It was left unchanged");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
@@ -3618,7 +3618,7 @@ describe("executeConfigFileUninstall", () => {
 
     const result = await executeConfigFileUninstall(hermesSetup, fs);
     expect(result.status).toBe("failed");
-    expect(result.message).toContain("Invalid YAML");
+    expect(result.message).toContain("is not valid YAML");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 

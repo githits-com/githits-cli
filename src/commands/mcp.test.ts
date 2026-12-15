@@ -1072,7 +1072,7 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(isolated, async () => {
         await expect(
           createMcpCommandStartup({}, { updateSkill }),
-        ).rejects.toThrow("Cannot parse GitHits config");
+        ).rejects.toThrow("is not valid TOML");
         expect(updateSkill).not.toHaveBeenCalled();
       });
     } finally {
@@ -1295,7 +1295,7 @@ describe("createMcpCommandStartup", () => {
     try {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(createMcpCommandStartup()).rejects.toThrow(
-          `Cannot parse GitHits config at ${join(configDir, "config.toml")}`,
+          `Your GitHits settings file \`${join("~", "githits", "config.toml")}\` is not valid TOML`,
         );
       });
     } finally {
@@ -1321,7 +1321,9 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(
           createMcpCommandStartup({ experimentalTools: true }),
-        ).rejects.toThrow(`Cannot parse GitHits config at ${configPath}`);
+        ).rejects.toThrow(
+          `Your GitHits settings file \`${join("~", "githits", "config.toml")}\` is not valid TOML`,
+        );
         expect(await Bun.file(configPath).text()).toBe(originalConfig);
       });
     } finally {
@@ -1376,7 +1378,7 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(
           createMcpCommandStartup({ experimentalTools: true }),
-        ).rejects.toThrow("Invalid GITHITS_AUTH_STORAGE");
+        ).rejects.toThrow("`GITHITS_AUTH_STORAGE` must be");
       });
       expect(process.env.GITHITS_AUTH_STORAGE).toBe("invalid");
     } finally {

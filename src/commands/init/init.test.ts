@@ -7244,7 +7244,9 @@ describe("initUninstallAction", () => {
       expect.any(String),
     );
     const logCalls = getLogOutput();
-    expect(logCalls.some((msg) => msg.includes("Cannot parse"))).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("is not valid JSON or JSONC")),
+    ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Done!"))).toBe(false);
   });
 
@@ -7524,7 +7526,9 @@ describe("initUninstallAction", () => {
       logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("- Cursor:"))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("Cannot parse"))).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("is not valid JSON or JSONC")),
+    ).toBe(true);
   });
 
   it("reports non-ENOENT config read errors as failure", async () => {

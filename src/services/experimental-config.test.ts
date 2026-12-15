@@ -97,7 +97,7 @@ describe("experimental config", () => {
       await expect(
         loadExperimentalSettings(configFile("[experimental\n")),
       ).rejects.toThrow(
-        /Cannot parse GitHits config at \/home\/test\/\.config\/githits\/config\.toml/,
+        "Your GitHits settings file `~/.config/githits/config.toml` is not valid TOML",
       );
     });
   });

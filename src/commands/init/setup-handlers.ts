@@ -1,9 +1,4 @@
-import {
-  getNodeValue,
-  type ParseError,
-  parseTree,
-  printParseErrorCode,
-} from "jsonc-parser";
+import { getNodeValue, type ParseError, parseTree } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import {
   type Document,
@@ -12,8 +7,13 @@ import {
   parseDocument,
   parse as parseYaml,
   type YAMLMap,
+  YAMLParseError,
 } from "yaml";
 import { version } from "../../../package.json";
+import {
+  invalidConfig,
+  invalidToml,
+} from "../../services/config-diagnostics.js";
 import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import {
@@ -43,6 +43,7 @@ import { editJsonServer } from "./json-server-edit.js";
 import {
   describeConfigAsUnchanged,
   formatCliCommand,
+  formatConfigPath,
   type SetupChange,
   type UninstallChange,
 } from "./setup-format.js";
@@ -188,6 +189,15 @@ function ensureTrailingNewline(content: string): string {
     : `${content}\n`;
 }
 
+function configParseFailure(
+  path: string,
+  detail: string,
+  fs: FileSystemService,
+  command: "setup" | "uninstall",
+): string {
+  return `\`${formatConfigPath(path, fs)}\` ${detail}. It was left unchanged. Fix the file, then run ${command} again.`;
+}
+
 function parseConfigObject(content: string): ParsedConfigResult {
   const normalizedContent = normalizeConfigContent(content);
 
@@ -204,14 +214,14 @@ function parseConfigObject(content: string): ParsedConfigResult {
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
-        error: "Config file root is not a JSON object",
+        error: "is not a JSON object",
       };
     }
     return {
       format: "json",
       value: parsed,
     };
-  } catch (jsonError) {
+  } catch {
     const parseErrors: ParseError[] = [];
     const tree = parseTree(normalizedContent, parseErrors, {
       allowTrailingComma: true,
@@ -220,15 +230,19 @@ function parseConfigObject(content: string): ParsedConfigResult {
     });
 
     if (!tree || parseErrors.length > 0) {
-      const firstParseError = parseErrors[0];
-      const strictErrorMessage =
-        jsonError instanceof Error ? jsonError.message : String(jsonError);
-      const jsoncDetail = firstParseError
-        ? `${printParseErrorCode(firstParseError.error)} at offset ${firstParseError.offset}`
-        : "Unknown parse error";
+      const offset = parseErrors[0]?.offset;
+      const lines =
+        offset === undefined
+          ? undefined
+          : normalizedContent.slice(0, offset).split(/\r\n|\r|\n/);
+      const lastLine = lines?.at(-1);
       return {
         format: "invalid",
-        error: `Invalid JSON: ${strictErrorMessage}. JSONC parse error: ${jsoncDetail}`,
+        error: invalidConfig(
+          "JSON or JSONC",
+          lines?.length,
+          lastLine === undefined ? undefined : lastLine.length + 1,
+        ),
       };
     }
 
@@ -237,7 +251,7 @@ function parseConfigObject(content: string): ParsedConfigResult {
     if (!isPlainObject(parsed)) {
       return {
         format: "invalid",
-        error: "Config file root is not a JSON object",
+        error: "is not a JSON object",
       };
     }
 
@@ -255,17 +269,17 @@ function parseYamlConfigObject(content: string): ParsedConfigObjectResult {
   }
 
   try {
-    const parsed = parseYaml(normalizedContent);
+    const parsed = parseYaml(normalizedContent, { logLevel: "error" });
     if (parsed === null || parsed === undefined) {
       return { value: {} };
     }
     if (!isPlainObject(parsed)) {
-      return { error: "Config file root is not a YAML object" };
+      return { error: "is not a YAML object" };
     }
     return { value: parsed as Record<string, unknown> };
   } catch (err) {
     return {
-      error: `Invalid YAML: ${err instanceof Error ? err.message : String(err)}`,
+      error: formatYamlError(err),
     };
   }
 }
@@ -279,21 +293,20 @@ function parseTomlConfigObject(content: string): ParsedConfigObjectResult {
   try {
     const parsed = parseToml(normalizedContent);
     if (!isPlainObject(parsed)) {
-      return { error: "Config file root is not a TOML object" };
+      return { error: "is not a TOML object" };
     }
     return { value: parsed as Record<string, unknown> };
   } catch (err) {
     return {
-      error: `Invalid TOML: ${err instanceof Error ? err.message : String(err)}`,
+      error: invalidToml(err),
     };
   }
 }
 
 function formatYamlError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
+  const position =
+    error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
+  return invalidConfig("YAML", position?.line, position?.col);
 }
 
 function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
@@ -302,11 +315,11 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 
   let doc: Document.Parsed;
   try {
-    doc = parseDocument(source, { keepSourceTokens: true });
+    doc = parseDocument(source, { keepSourceTokens: true, logLevel: "error" });
   } catch (err) {
     return {
       status: "error",
-      error: `Invalid YAML: ${formatYamlError(err)}`,
+      error: formatYamlError(err),
     };
   }
 
@@ -314,7 +327,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
     const firstError = doc.errors[0];
     return {
       status: "error",
-      error: `Invalid YAML: ${formatYamlError(firstError)}`,
+      error: formatYamlError(firstError),
     };
   }
 
@@ -322,7 +335,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
   if (!contents || !isMap(contents)) {
     return {
       status: "error",
-      error: "Config file root is not a YAML object",
+      error: "is not a YAML object",
     };
   }
 
@@ -334,7 +347,7 @@ function parseYamlConfigDocument(content: string): ParsedYamlDocumentResult {
 }
 
 function toYamlConfigShapeError(serversKey: string): string {
-  return `"${serversKey}" is not a YAML object`;
+  return `has a "${serversKey}" entry that is not a YAML object`;
 }
 
 function toYamlKeyString(key: unknown): string | null {
@@ -813,7 +826,7 @@ export function mergeServerConfig(
   ) {
     return {
       status: "parse_error",
-      error: `"${serversKey}" is not a ${getConfigObjectFormatName(format)} object`,
+      error: `has a "${serversKey}" entry that is not a ${getConfigObjectFormatName(format)} object`,
     };
   }
 
@@ -882,7 +895,7 @@ export function removeServerConfig(
   ) {
     return {
       status: "parse_error",
-      error: `"${serversKey}" is not a ${getConfigObjectFormatName(format)} object`,
+      error: `has a "${serversKey}" entry that is not a ${getConfigObjectFormatName(format)} object`,
     };
   }
 
@@ -1150,7 +1163,12 @@ export async function getConfigUninstallCheckStatus(
     if ("error" in parsedConfig) {
       return {
         status: "failed",
-        message: `Cannot parse ${config.configPath}: ${parsedConfig.error}. File left unchanged.`,
+        message: configParseFailure(
+          config.configPath,
+          parsedConfig.error,
+          fs,
+          "uninstall",
+        ),
       };
     }
 
@@ -1165,7 +1183,12 @@ export async function getConfigUninstallCheckStatus(
     ) {
       return {
         status: "failed",
-        message: `Cannot parse ${config.configPath}: "${config.serversKey}" is not a ${getConfigObjectFormatName(config.format)} object. File left unchanged.`,
+        message: configParseFailure(
+          config.configPath,
+          `has a "${config.serversKey}" entry that is not a ${getConfigObjectFormatName(config.format)} object`,
+          fs,
+          "uninstall",
+        ),
       };
     }
 
@@ -1900,7 +1923,12 @@ export async function executeConfigFileSetup(
     if (result.status === "parse_error") {
       return {
         status: "failed",
-        message: `Cannot parse ${setup.configPath}: ${result.error}. File left unchanged.`,
+        message: configParseFailure(
+          setup.configPath,
+          result.error,
+          fs,
+          "setup",
+        ),
       };
     }
 
@@ -2179,7 +2207,12 @@ export async function executeConfigFileUninstall(
     if (result.status === "parse_error") {
       return {
         status: "failed",
-        message: `Cannot parse ${setup.configPath}: ${result.error}. File left unchanged.`,
+        message: configParseFailure(
+          setup.configPath,
+          result.error,
+          fs,
+          "uninstall",
+        ),
       };
     }
 
