@@ -77,6 +77,7 @@ export interface ExecResult {
 }
 
 export interface ExecOptions {
+  signal?: AbortSignal;
   /** Explicit child-only environment overrides; inherited values remain available. */
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -209,6 +210,7 @@ export class ExecServiceImpl implements ExecService {
       const spawnCommand = normalizeSpawnCommand(command, args);
       const child = spawn(spawnCommand.command, spawnCommand.args, {
         stdio: ["ignore", "pipe", "pipe"],
+        signal: options.signal,
         env: { ...process.env, ...options?.env },
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(spawnCommand.shell !== undefined && { shell: spawnCommand.shell }),

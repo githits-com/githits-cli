@@ -306,9 +306,9 @@ function expectAuthNotCheckedNextSteps(logCalls: string[]): void {
   expect(logCalls.some((msg) => msg.includes("Sign-in was not checked"))).toBe(
     true,
   );
-  expect(logCalls.some((msg) => msg.includes("npx githits@latest login"))).toBe(
-    true,
-  );
+  expect(
+    logCalls.some((msg) => msg.includes("npx -y githits@latest login")),
+  ).toBe(true);
 }
 
 function createProjectScopeSelectMock(): PromptService["select"] {
@@ -4404,7 +4404,7 @@ describe("initAction", () => {
       "GitHits MCP was unchanged; supporting guidance was repaired.",
     );
     expect(output).toContain("Open a new coding agent session");
-    expect(output).not.toContain("npx githits@latest login");
+    expect(output).not.toContain("npx -y githits@latest login");
   });
 
   it("does not suggest local login after project-level guidance-only repair", async () => {
@@ -4460,7 +4460,7 @@ describe("initAction", () => {
       "GitHits MCP was unchanged for this project; supporting guidance was repaired.",
     );
     expect(output).toContain("loads the project config");
-    expect(output).not.toContain("npx githits@latest login");
+    expect(output).not.toContain("npx -y githits@latest login");
   });
 
   it("does not retarget unselected guidance or Cursor during OpenCode setup", async () => {
@@ -6564,11 +6564,13 @@ describe("initAction", () => {
         ),
       ).toBe(true);
       expect(
-        logCalls.some((msg) => msg.trim() === "npx githits@latest auth status"),
+        logCalls.some(
+          (msg) => msg.trim() === "npx -y githits@latest auth status",
+        ),
       ).toBe(true);
       expect(
         logCalls.some(
-          (msg) => msg.trim() === "npx githits@latest login --force",
+          (msg) => msg.trim() === "npx -y githits@latest login --force",
         ),
       ).toBe(true);
       expect(logCalls.some((msg) => msg.trim() === "githits auth status")).toBe(
@@ -6672,7 +6674,7 @@ describe("initAction", () => {
       );
       expect(
         logCalls.some((msg) =>
-          msg.includes("Run `npx githits@latest login` to authenticate."),
+          msg.includes("Run `npx -y githits@latest login` to authenticate."),
         ),
       ).toBe(true);
       expect(fs.atomicWriteFile).not.toHaveBeenCalled();

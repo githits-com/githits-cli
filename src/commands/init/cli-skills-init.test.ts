@@ -352,7 +352,7 @@ describe("direct CLI setup", () => {
         signIn![1] as { value: string; description: string }[]
       ).find((choice) => choice.value === "skip");
       expect(wrapPromptText(skip!.description, 39)).toContain(
-        "npx githits@latest login",
+        "npx -y githits@latest login",
       );
       expect(Object.keys(f.files)).toHaveLength(choice === "cancel" ? 0 : 4);
       expect(output).not.toContain("CLI is ready");
@@ -385,7 +385,7 @@ describe("direct CLI setup", () => {
     expect(
       log.mock.calls.map((call: unknown[]) => call[0]).join("\n"),
     ).toContain(
-      "sign-in was not checked\n\n      npx githits@latest login\n\n  Open a new coding agent session",
+      "sign-in was not checked\n\n      npx -y githits@latest login\n\n  Open a new coding agent session",
     );
     expect(output).not.toContain("CLI is ready");
   });

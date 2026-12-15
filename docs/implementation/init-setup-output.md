@@ -140,8 +140,12 @@ environment values. Claude's check additionally requires the user scope and
 canonical endpoint and stays manual under managed-exclusive MCP configuration.
 No host token file is read or copied by GitHits.
 
-Ctrl-C during the native command stops the sequence on signal termination or
-exit 130, then prints unresolved instructions; installed configuration survives.
+Ctrl-C during the native command stops the sequence on signal termination,
+exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). A new interrupt
+during the post-login status check cancels that check and the sequence.
+TypeScript passes an AbortSignal to that probe and removes its SIGINT listener
+in a finally block. Both hosts keep installed configuration and print the
+remaining sign-in instructions.
 A host that consumes Ctrl-C itself and exits with another failure code remains
 unresolved and proceeds to the next explicit command selector. On Windows a
 `.cmd` shim may ask **Terminate batch job (Y/N)?**. The process service restores

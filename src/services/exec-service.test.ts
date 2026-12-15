@@ -19,6 +19,15 @@ describe("ExecServiceImpl", () => {
     expect(result.stdout).toBe("fixture-child-value");
     expect(process.env.GITHITS_EXEC_TEST_VALUE === previous).toBe(true);
   });
+  it("aborts a captured command on request", async () => {
+    const controller = new AbortController();
+    const result = new ExecServiceImpl().exec("node", ["--version"], {
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("executes a command and returns stdout", async () => {
     const service = new ExecServiceImpl();
     const result = await service.exec("node", ["--version"]);

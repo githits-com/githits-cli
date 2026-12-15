@@ -282,7 +282,12 @@ export async function runHostAuthentication(
           target.native.login,
           context,
         );
-        if (run.signal !== null || run.exitCode === 130) {
+        // Windows STATUS_CONTROL_C_EXIT may be reported signed or unsigned.
+        if (
+          run.signal !== null ||
+          run.exitCode === 130 ||
+          (run.exitCode !== null && run.exitCode >>> 0 === 0xc000013a)
+        ) {
           result.cancelled = true;
           break;
         }
@@ -290,7 +295,22 @@ export async function runHostAuthentication(
       } catch {
         /* Native errors may contain configuration values; report only the outcome. */
       }
-      const status = await probe(exec, target.native, context);
+      const controller = new AbortController();
+      const interrupt = (): void => controller.abort();
+      process.on("SIGINT", interrupt);
+      let status: HostAuthStatus;
+      try {
+        status = await probe(exec, target.native, {
+          ...context,
+          signal: controller.signal,
+        });
+      } finally {
+        process.removeListener("SIGINT", interrupt);
+      }
+      if (controller.signal.aborted) {
+        result.cancelled = true;
+        break;
+      }
       if (completed && status === "authenticated") {
         result.authenticatedIds.push(target.agent.id);
         result.remaining = result.remaining.filter(
@@ -299,7 +319,7 @@ export async function runHostAuthentication(
         prose(`  ${target.agent.name}: Signed in.`);
       } else {
         prose(
-          `  ${target.agent.name}: Sign-in is incomplete. Instructions follow below.`,
+          `  ${target.agent.name}: Sign-in is not complete yet. See Next Steps below.`,
         );
       }
     }
