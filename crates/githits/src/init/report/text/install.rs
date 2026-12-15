@@ -48,7 +48,7 @@ impl Printer {
                 overflows(row) || row.retry.is_some()
             } {
                 println!("{}", heading.trim_end());
-                if row.verb == "failed" {
+                if matches!(row.verb, "failed" | "skipped") {
                     let detail = format!("      {}", row.detail);
                     for line in detail.split('\n') {
                         self.prose(line.trim_end_matches('\r'));

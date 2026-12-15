@@ -129,7 +129,7 @@ pub fn has_entry(route: &Route<'_>) -> bool {
         })
 }
 
-pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
+pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Result<Change, Error> {
     let installing = action == Action::Install;
     if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);
@@ -173,6 +173,9 @@ pub fn execute(route: &Route<'_>, action: Action) -> Result<Change, Error> {
         root.remove(route.key);
     }
     let rename_yaml_key = if installing {
+        if let Some(keys) = super::duplicates(&root, route, &source, mode) {
+            return Err(Error::Duplicates(keys));
+        }
         let inspection = classify_root(&root, route);
         match inspection.check() {
             Check::ProbeFailed => return Err(Error::InvalidConfig(None)),

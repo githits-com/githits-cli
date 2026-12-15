@@ -370,7 +370,17 @@ function patch(
       value.url &&
       isDeepStrictEqual(existing[first.key.value], value)
     ) {
-      const [start, end] = first.key.range;
+      let [start, end] = first.key.range;
+      // An explicit block key includes the line break before the value.
+      if (source[start] === "|" || source[start] === ">") {
+        start = source.indexOf(
+          first.key.value,
+          source.indexOf("\n", start) + 1,
+        );
+        if (start < 0 || start >= end)
+          throw new Error("Cannot locate the GitHits YAML key.");
+        end = start + first.key.value.length;
+      }
       const quote =
         source[start] === '"' || source[start] === "'" ? source[start] : "";
       return [{ start, end, text: quote + name + quote }];

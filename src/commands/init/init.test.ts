@@ -5733,6 +5733,35 @@ describe("initAction", () => {
     });
   });
 
+  it("rechecks a hosted repair when a duplicate appears after the scan", async () => {
+    const path = "/home/test/.cline/data/settings/cline_mcp_settings.json";
+    const fs = createFsWithDetection(["/home/test/.cline"], {
+      [path]: '{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}',
+    });
+    const read = fs.readFile;
+    let reads = 0;
+    fs.readFile = mock(async (file: string) =>
+      file === path && ++reads > 2
+        ? '{"mcpServers":{"githits":{"url":"https://mcp.githits.com"},"GitHits":{"command":"custom"}}}'
+        : read(file),
+    );
+    await initAction(
+      { installAgents: "cline", guidance: true, json: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    const result = JSON.parse(getLogOutput().join(""));
+    expect(result.outcomes[0].message).toContain(
+      "contains both `GitHits` and `githits`",
+    );
+    expect(result.guidance.status).toBe("skipped");
+  });
+
   it("leaves ambiguous server names and guidance untouched in preserve mode", async () => {
     const fs = createFsWithDetection(["/home/test/.cline"], {
       "/home/test/.cline/data/settings/cline_mcp_settings.json":
@@ -5750,6 +5779,9 @@ describe("initAction", () => {
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     const text = getLogOutput().join(" ").replace(/\s+/g, " ");
     expect(text).toContain("contains both `GitHits` and `githits`");
+    expect(text).toContain(
+      "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.",
+    );
     expect(text).toContain("Nothing was changed.");
   });
 

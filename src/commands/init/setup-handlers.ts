@@ -138,6 +138,7 @@ export type CliCheckStatus = SetupCheckStatus;
 
 /** Result of merging server config into an existing config file */
 export type MergeResult =
+  | { status: "duplicates"; keys: string[] }
   | { status: "added" | "updated"; content: string }
   | { status: "already_configured" }
   | { status: "parse_error"; error: string };
@@ -425,11 +426,16 @@ function getYamlServersMap(
   };
 }
 
+function conflictingNames(names: string[], preserve: boolean): boolean {
+  return names.length > 1 && (preserve || new Set(names).size !== names.length);
+}
+
 function mergeYamlServerConfig(
   existingContent: string,
   serversKey: string,
   serverName: string,
   serverConfig: Record<string, unknown>,
+  preserve: boolean,
 ): MergeResult {
   const parsed = parseYamlConfigDocument(existingContent);
   if (parsed.status === "error") {
@@ -444,6 +450,8 @@ function mergeYamlServerConfig(
   const matchingKeys = serversMap
     ? getYamlMatchingServerKeys(serversMap, serverName)
     : [];
+  if (conflictingNames(matchingKeys, preserve))
+    return { status: "duplicates", keys: matchingKeys.sort() };
   if (
     serversMap &&
     matchingKeys.length === 1 &&
@@ -815,6 +823,7 @@ export function mergeServerConfig(
   serverName: string,
   serverConfig: Record<string, unknown>,
   format: ConfigFileFormat = "json",
+  preserve = false,
 ): MergeResult {
   if (format === "yaml") {
     return mergeYamlServerConfig(
@@ -822,6 +831,7 @@ export function mergeServerConfig(
       serversKey,
       serverName,
       serverConfig,
+      preserve,
     );
   }
 
@@ -833,6 +843,16 @@ export function mergeServerConfig(
     };
   }
   const config = parsedConfig.value;
+
+  const conflict = duplicateServers(
+    existingContent,
+    format,
+    serversKey,
+    serverName,
+    config[serversKey],
+    preserve,
+  );
+  if (conflict) return { status: "duplicates", keys: conflict };
 
   // Get or create the servers section
   if (!(serversKey in config)) {
@@ -1053,6 +1073,25 @@ export function entryBlocker(
     : undefined;
 }
 
+// Use the original JSON members even when a later section masks them.
+// Setup checks both the initial scan and the bytes about to be edited.
+function duplicateServers(
+  content: string,
+  format: ConfigFileFormat | undefined,
+  section: string,
+  name: string,
+  servers: unknown,
+  preserve: boolean,
+): string[] | undefined {
+  const keys =
+    format === "yaml" || format === "toml"
+      ? isPlainObject(servers)
+        ? getMatchingServerKeys(servers, name)
+        : []
+      : jsonServerNames(content, section, name);
+  return conflictingNames(keys, preserve) ? keys.sort() : undefined;
+}
+
 /** Shared pure probe for config-file installs and native CLI configuration checks. */
 export function classifyConfigSetupContent(
   config: ConfigFileSetup,
@@ -1066,26 +1105,27 @@ export function classifyConfigSetupContent(
     return "probe_failed";
   }
   const servers = parsed.value[config.serversKey];
-  if (servers === undefined) return "not_configured";
-  if (!isPlainObject(servers)) return "probe_failed";
-  const keys = getMatchingServerKeys(servers, config.serverName);
   if (selection) {
-    const names =
-      config.format === "yaml" || config.format === "toml"
-        ? keys
-        : jsonServerNames(content, config.serversKey, config.serverName);
-    if (
-      names.length > 1 &&
-      (selection.preserve || new Set(names).size !== names.length)
-    ) {
+    const conflict = duplicateServers(
+      content,
+      config.format,
+      config.serversKey,
+      config.serverName,
+      servers,
+      selection.preserve,
+    );
+    if (conflict) {
       selection.onDuplicates({
         kind: "duplicates",
         path: config.configPath,
-        keys: names.sort(),
+        keys: conflict,
       });
       return "probe_failed";
     }
   }
+  if (servers === undefined) return "not_configured";
+  if (!isPlainObject(servers)) return "probe_failed";
+  const keys = getMatchingServerKeys(servers, config.serverName);
   if (keys.length === 0) return "not_configured";
   for (const key of keys) {
     const entry = servers[key];
@@ -2059,6 +2099,7 @@ async function writeAgentFile(
 export async function executeConfigFileSetup(
   setup: ConfigFileSetup,
   fs: FileSystemService,
+  selection?: ServerSelection,
 ): Promise<SetupResult> {
   try {
     // Read existing content or start fresh
@@ -2098,7 +2139,22 @@ export async function executeConfigFileSetup(
       setup.serverName,
       setup.serverConfig,
       setup.format,
+      selection?.preserve,
     );
+    if (result.status === "duplicates") {
+      const problem: FileProblem = {
+        kind: "duplicates",
+        path: setup.configPath,
+        keys: result.keys,
+      };
+      selection?.onDuplicates(problem);
+      return {
+        status: "failed",
+        message: fileProblemMessage(problem, fs),
+        retrySetup: true,
+        changes: [],
+      };
+    }
 
     if (result.status === "already_configured") {
       return {
@@ -2325,6 +2381,7 @@ export async function executeCompositeSetup(
   setup: CompositeSetup,
   fs: FileSystemService,
   execService: ExecService,
+  selection?: ServerSelection,
 ): Promise<SetupResult> {
   let changedAny = false;
   const changes: SetupChange[] = [];
@@ -2338,6 +2395,13 @@ export async function executeCompositeSetup(
       undefined,
       (value) => {
         problem ??= value;
+      },
+      selection && {
+        ...selection,
+        onDuplicates: (issue) => {
+          problem = issue;
+          selection.onDuplicates(issue);
+        },
       },
     );
     if (problem && problem.kind !== "file" && problem.kind !== "command") {
@@ -2375,7 +2439,7 @@ export async function executeCompositeSetup(
       step.method === "cli"
         ? await executeCliSetup(step, fs, execService)
         : step.method === "config-file"
-          ? await executeConfigFileSetup(step, fs)
+          ? await executeConfigFileSetup(step, fs, selection)
           : step.method === "skill"
             ? await executeSkillSetup(step, fs)
             : await executeManagedBlockSetup(step, fs);

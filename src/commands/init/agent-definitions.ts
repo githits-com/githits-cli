@@ -1324,6 +1324,7 @@ async function scanSingleAgent(
         (!codexLookup && remoteStatus === "configured")
       ) {
         Object.assign(scannedAgent, remote, {
+          preserveTransport: true,
           resolvedSetupConfig: remoteConfig,
           resolvedSetupContext: setupContext,
         });

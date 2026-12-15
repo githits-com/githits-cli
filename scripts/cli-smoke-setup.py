@@ -423,6 +423,7 @@ def compare_init(commands):
         for agent_id in ("pi", "claude-code"):
             entry = next(agent for agent in result["agents"] if agent["id"] == agent_id)
             assert entry["status"] == "probe_failed" and "lists `githits` twice" in entry["reason"], entry
+            assert "Remove one GitHits entry, then run detection again." in entry["reason"]
             assert agent_id not in result["actionableIds"]
         shared.unlink()
         # A failed settings read omits one scope from an otherwise successful list.
@@ -564,11 +565,13 @@ exit 0
                 if scenario == "pi-late-encoding":
                     stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
                 stub.chmod(0o755)
-            if scenario in ("repeated", "variants"):
+            if scenario in ("repeated", "variants", "masked"):
                 config = selected / ".kiro/settings/mcp.json"
                 config.parent.mkdir(parents=True)
                 first = "GitHits" if scenario == "variants" else "githits"
                 config.write_text('// retained\n{"mcpServers":{"' + first + '":{"command":"custom"},"githits":{"url":"https://mcp.githits.com"}}}')
+                if scenario == "masked":
+                    config.write_text('{"mcpServers":{"githits":{},"githits":{}},"mcpServers":null}')
             if scenario == "mixed-keys":
                 stub = binaries / "codex"
                 stub.write_text("#!/bin/sh\nexit 0\n")
@@ -745,16 +748,21 @@ exit 0
                     lines = " ".join(proc.stdout.decode().split())
                     for key, agent in [("GitHits", "Cursor"), ("githits", "Codex CLI")]:
                         assert f'Configured MCP server "{key}": remote MCP at https://mcp.githits.com for {agent}' in lines, lines
-                if scenario in ("repeated", "variants"):
+                if scenario in ("repeated", "variants", "masked"):
                     if scenario == "variants" and ("--remote" in flags or "--local" in flags):
                         assert proc.returncode == 0 and list(json.loads(config.read_text().splitlines()[1])["mcpServers"]) == ["GitHits"]
                     else:
                         assert proc.returncode == 1 and before == after
                         message = json.loads(proc.stdout)["outcomes"][0]["message"] if structured else proc.stdout.decode()
-                        reason = "lists `githits` twice" if scenario == "repeated" else "contains both `GitHits` and `githits`"
+                        reason = "lists `githits` twice" if scenario != "variants" else "contains both `GitHits` and `githits`"
                         assert reason in " ".join(message.split()) and "Nothing was changed." in " ".join(message.split())
                         retry = "npx -y githits@latest init --project --install-agents kiro" + flags.replace("--project", "") + (" --json" if structured else "")
                         assert retry in [line.strip() for line in message.splitlines()], message
+                        if structured and "--no-guidance" not in flags:
+                            response = json.loads(proc.stdout)
+                            assert response["guidance"]["status"] == "skipped"
+                            assert response["guidance"]["message"] in response["instructions"]
+                            assert "Running setup again installs it." in response["guidance"]["message"]
                 if scenario in ("key", "adapter-key"):
                     assert proc.returncode == 0 and not (home / "added").exists(), (ids, run)
                     data = config.read_text()
@@ -822,6 +830,7 @@ exit 0
         ("cursor", "--guidance", "key"), ("hermes-agent", "--no-guidance", "key"),
         ("kiro", "--project --no-guidance", "key"),
         ("kiro", "--project", "repeated"),
+        ("kiro", "--project", "masked"),
         ("kiro", "--project --remote --no-guidance", "repeated"),
         ("kiro", "--project --no-guidance", "variants"),
         ("kiro", "--project --local --no-guidance", "variants"),

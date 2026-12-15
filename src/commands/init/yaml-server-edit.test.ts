@@ -231,6 +231,7 @@ describe("Hermes YAML source edits", () => {
   });
   it("renames only an exact hosted key and keeps aliases usable", () => {
     for (const source of [
+      "mcp_servers:\n  ? |-\n    githits\n  : {url: fixture}\n",
       "mcp_servers:\n  githits:\n    url: &shared fixture # keep\n  other: {url: *shared}\n",
       '\uFEFFmcp_servers: {"githits":{"url":"fixture"}}\r\n',
     ]) {

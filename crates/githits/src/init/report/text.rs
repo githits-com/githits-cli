@@ -290,7 +290,9 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
                 "  {:18} {:21} {:19} {}",
                 entry.id,
                 entry.name,
-                if entry.status == "probe_failed" {
+                if entry.conflict {
+                    "conflict".to_owned()
+                } else if entry.status == "probe_failed" {
                     "unreadable".to_owned()
                 } else {
                     entry.status.replace('_', " ")

@@ -332,30 +332,42 @@ pub(super) fn inspect(
     match value {
         Value::Object(root) if user_claude => Ok(Status(claude_user(&root, route))),
         Value::Object(root) => {
-            if let Some(mode) = selection {
-                let mut keys = match route.format {
-                    ConfigFormat::Json => json::server_names(text, route.key, route.server_name),
-                    _ => root
-                        .get(route.key)
-                        .and_then(Value::as_object)
-                        .into_iter()
-                        .flat_map(|m| m.keys())
-                        .filter(|k| k.eq_ignore_ascii_case(route.server_name))
-                        .cloned()
-                        .collect(),
-                };
-                if keys.len() > 1 {
-                    keys.sort();
-                    if mode == Selection::Preserve || keys.windows(2).any(|w| w[0] == w[1]) {
-                        return Ok(Inspection::Duplicates(keys));
-                    }
-                }
+            if let Some(mode) = selection
+                && let Some(keys) = duplicates(&root, route, text, mode)
+            {
+                return Ok(Inspection::Duplicates(keys));
             }
             Ok(classify_root(&root, route))
         }
         Value::Null if route.format == ConfigFormat::Yaml => Ok(Status(Check::NotConfigured)),
         _ => Err(invalid_root(route.format)),
     }
+}
+
+fn duplicates(
+    root: &serde_json::Map<String, Value>,
+    route: &Route<'_>,
+    text: &str,
+    mode: Selection,
+) -> Option<Vec<String>> {
+    let mut keys = match route.format {
+        ConfigFormat::Json => json::server_names(text, route.key, route.server_name),
+        _ => root
+            .get(route.key)
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter(|k| k.eq_ignore_ascii_case(route.server_name))
+            .cloned()
+            .collect(),
+    };
+    if keys.len() > 1 {
+        keys.sort();
+        if mode == Selection::Preserve || keys.windows(2).any(|w| w[0] == w[1]) {
+            return Some(keys);
+        }
+    }
+    None
 }
 
 fn invalid_root(format: ConfigFormat) -> String {

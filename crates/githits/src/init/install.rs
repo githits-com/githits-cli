@@ -208,6 +208,8 @@ pub(super) struct Agent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual_action: Option<Manual<'a>>,
     #[serde(skip)]
+    pub conflict: bool,
+    #[serde(skip)]
     pub hosted: bool,
     #[serde(skip)]
     pub requested: bool,
@@ -394,6 +396,7 @@ async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
+        conflict: matches!(scan.file_error, Some(file::Error::Duplicates(_))),
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -419,20 +422,26 @@ async fn install_agent<'a>(
     agent.requested = scan.state != State::Checked(Check::Configured);
     let retry = options.command(Some(id));
     let path = paths.display(&route.path);
-    let unchanged = if (options.guidance
-        && !matches!(scan.file_error, Some(file::Error::Duplicates(_))))
-        || multiple
-    {
-        "The MCP configuration was left unchanged."
-    } else {
-        "Nothing was changed."
+    let unchanged = |conflict: bool| {
+        if (options.guidance && !conflict) || multiple {
+            "The MCP configuration was left unchanged."
+        } else {
+            "Nothing was changed."
+        }
     };
     if let Some(error) = &scan.file_error {
         agent.status = Status::Failed;
         if scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
         }
-        let (message, command) = file_failure(&route.path, error, paths, retry, unchanged, json);
+        let (message, command) = file_failure(
+            &route.path,
+            error,
+            paths,
+            retry,
+            unchanged(agent.conflict),
+            json,
+        );
         agent.message = Some(message);
         agent.retry = command;
         return agent;
@@ -481,7 +490,12 @@ async fn install_agent<'a>(
         );
         return agent;
     }
-    let result = plan.execute().await;
+    let mode = if options.profile.is_none() {
+        super::config::Selection::Preserve
+    } else {
+        super::config::Selection::Migrate
+    };
+    let result = plan.execute(mode).await;
     agent.changes = Some(
         result
             .changes
@@ -505,7 +519,9 @@ async fn install_agent<'a>(
         }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
-            if route.method == Method::ConfigFile
+            agent.conflict = matches!(error, file::Error::Duplicates(_));
+            if !agent.conflict
+                && route.method == Method::ConfigFile
                 && agent.changes.as_ref().is_some_and(Vec::is_empty)
             {
                 agent.changes = None;
@@ -518,7 +534,7 @@ async fn install_agent<'a>(
             {
                 "The MCP configuration was left unchanged."
             } else {
-                unchanged
+                unchanged(agent.conflict)
             };
             let (message, command) =
                 file_failure(&route.path, &error, paths, retry, unchanged, json);
@@ -651,19 +667,24 @@ pub(super) async fn run(
     if !json && !automatic.is_empty() {
         println!("Installing GitHits MCP:\n");
     }
-    let targets: Vec<_> = automatic
-        .iter()
-        .filter(|&&id| !matches!(scans[id].file_error, Some(file::Error::Duplicates(_))))
-        .map(|&id| (id, scans[id].profile))
-        .collect();
     let multiple = automatic.len() > 1;
     for id in automatic.into_iter().chain(manual) {
         result
             .agents
             .push(install_agent(catalog, paths, options, id, &scans[id], multiple, json).await);
     }
+    let targets: Vec<_> = result
+        .agents
+        .iter()
+        .filter(|a| a.manual_action.is_none() && !a.conflict)
+        .map(|a| (a.id, scans[a.id].profile))
+        .collect();
     if options.guidance {
-        result.guidance = Some(guidance(&targets, paths, options, result.base(paths), json));
+        let mut guidance = guidance(&targets, paths, options, result.base(paths), json);
+        if guidance.status == Status::Skipped && result.agents.iter().any(|a| a.conflict) {
+            guidance.message = report::CONFLICT_GUIDANCE.into();
+        }
+        result.guidance = Some(guidance);
     }
     if !json {
         report::sections(catalog, paths, &result, &targets);
@@ -703,6 +724,7 @@ mod tests {
         Agent {
             id,
             name: id,
+            conflict: false,
             hosted,
             requested: status != Status::AlreadyConfigured,
             unconfirmed: false,

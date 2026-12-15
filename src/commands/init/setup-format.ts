@@ -218,7 +218,7 @@ export function renderChangeRows(
     if (stacked || row.retryCommand) {
       return [
         heading.trimEnd(),
-        ...(row.tone === "error"
+        ...(row.tone === "error" || row.verb === "skipped"
           ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
           : [`      ${row.detail}`]),
         ...(row.retryCommand ? ["", `        ${row.retryCommand}`] : []),

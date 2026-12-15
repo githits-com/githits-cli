@@ -116,6 +116,7 @@ import {
   executeSkillSetup,
   executeSkillUninstall,
   type FailedCheck,
+  type FileProblem,
   fileProblemMessage,
   getConfigUninstallCheckStatus,
   isSetupAlreadyConfigured,
@@ -1424,7 +1425,9 @@ function buildInitAgentChoices(
         const label =
           blocked?.resolvedSetupCheckStatus === "disabled"
             ? "disabled"
-            : "settings unreadable";
+            : blocked?.resolvedFileError?.kind === "duplicates"
+              ? "conflict"
+              : "settings unreadable";
         return {
           name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
@@ -1491,7 +1494,7 @@ function getInteractiveInitSelection(
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
     ? getGuidanceTargetAgents(
-        selectedAgents.filter(allowGuidance),
+        selectedAgents.filter((agent) => !hasDuplicateServers(agent)),
         fileSystemService,
         scope,
       )
@@ -1539,10 +1542,12 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : agent.resolvedSetupCheckStatus === "probe_failed" ||
-            agent.resolvedFileError
-          ? "unreadable"
-          : "needs setup",
+        : hasDuplicateServers(agent)
+          ? "conflict"
+          : agent.resolvedSetupCheckStatus === "probe_failed" ||
+              agent.resolvedFileError
+            ? "unreadable"
+            : "needs setup",
       useColors,
     );
   }
@@ -1627,9 +1632,11 @@ async function buildStagedDetection(
       statuses.set(agent.id, {
         status: purpose === "detect" ? status : "needs_setup",
         reason:
-          purpose === "detect"
-            ? `${recovery} Rerun detection after resolving it.`
-            : recovery,
+          purpose !== "detect"
+            ? recovery
+            : hasDuplicateServers(agent)
+              ? `${recovery.slice(0, -1)}, then run detection again.`
+              : `${recovery} Rerun detection after resolving it.`,
       });
     } else {
       statuses.set(agent.id, { status: "needs_setup" });
@@ -1834,8 +1841,9 @@ function printAgenticDetectSummary(
   detection: StagedDetection,
   useColors: boolean,
   scope: InitSetupScope,
-  configuredAgents: AgentDefinition[],
+  scan: ScanResult,
 ): void {
+  const configuredAgents = scan.alreadyConfigured;
   const { entries, actionableIds, guidanceRequested, setupProfile } = detection;
   const commandOptions = { guidanceRequested, setupProfile };
   const detected = entries.filter((entry) => entry.status !== "not_detected");
@@ -1874,7 +1882,11 @@ function printAgenticDetectSummary(
     for (const entry of detected) {
       const status =
         entry.status === "probe_failed"
-          ? "unreadable"
+          ? scan.needsSetup.some(
+              (agent) => agent.id === entry.id && hasDuplicateServers(agent),
+            )
+            ? "conflict"
+            : "unreadable"
           : entry.status.replaceAll("_", " ");
       console.log(
         `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${status.padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
@@ -2411,6 +2423,9 @@ function getAgenticReloadInstruction(scope: InitSetupScope): string {
     : "Open a new coding agent session so it reloads MCP configuration and any supporting instructions.";
 }
 
+const CONFLICT_GUIDANCE =
+  "Skipped until the duplicate GitHits entry above is fixed. Running setup again installs it.";
+
 function buildAgenticGuidanceInstruction(
   guidanceRequested: boolean,
   guidance: GuidanceOutcome | null,
@@ -2427,6 +2442,7 @@ function buildAgenticGuidanceInstruction(
     case "already_configured":
       return "GitHits supporting instructions were already configured.";
     case "skipped":
+      if (guidance.message === CONFLICT_GUIDANCE) return guidance.message;
       return `No verified guidance target exists for the selected tools${guidance.message ? `: ${guidance.message}` : ""}. Rerunning the same command will not install supporting instructions.`;
     case "failed":
       if (guidance.retryCommand)
@@ -2599,12 +2615,7 @@ async function runDetectAgentsMode(
     return;
   }
 
-  printAgenticDetectSummary(
-    detection,
-    useColors,
-    scope,
-    scan.alreadyConfigured,
-  );
+  printAgenticDetectSummary(detection, useColors, scope, scan);
 }
 
 async function runInstallAgentsMode(
@@ -2682,13 +2693,15 @@ async function runInstallAgentsMode(
   outcomes.push(...manualAgents.map(manualOutcome));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents.filter(allowGuidance),
+        agents.filter((agent) => !hasDuplicateServers(agent)),
         fileSystemService,
         execService,
         scope,
         setupProfile,
       )
     : null;
+  if (guidance?.status === "skipped" && agents.some(hasDuplicateServers))
+    guidance.message = CONFLICT_GUIDANCE;
   const usableIds = new Set(
     outcomes
       .filter(
@@ -4303,11 +4316,17 @@ async function executeAgentSetupWithVerification(
       changes: [],
     };
   }
+  const selection = {
+    preserve: agent.preserveTransport === true,
+    onDuplicates: (problem: FileProblem) => {
+      agent.resolvedFileError = problem;
+    },
+  };
   let result =
     config.method === "cli"
       ? await executeCliSetup(config, fileSystemService, execService)
       : config.method === "config-file"
-        ? await executeConfigFileSetup(config, fileSystemService)
+        ? await executeConfigFileSetup(config, fileSystemService, selection)
         : config.method === "skill"
           ? await executeSkillSetup(config, fileSystemService)
           : config.method === "managed-block"
@@ -4316,6 +4335,7 @@ async function executeAgentSetupWithVerification(
                 config,
                 fileSystemService,
                 execService,
+                selection,
               );
 
   if (result.failedCheck) {
@@ -4633,7 +4653,8 @@ async function installSelectedAgents(
     };
     if (result.retrySetup) {
       if (
-        (commandOptions.guidanceRequested && allowGuidance(agent)) ||
+        result.changes?.some((change) => change.change === "ran") ||
+        (commandOptions.guidanceRequested && !hasDuplicateServers(agent)) ||
         agents.length > 1
       ) {
         outcome.message = result.message.replace(
@@ -4866,8 +4887,8 @@ function printGuidanceUninstallOutcome(
   }
 }
 
-function allowGuidance(agent: AgentDefinition): boolean {
-  return agent.resolvedFileError?.kind !== "duplicates";
+function hasDuplicateServers(agent: AgentDefinition): boolean {
+  return agent.resolvedFileError?.kind === "duplicates";
 }
 
 async function installGuidance(
@@ -5885,13 +5906,20 @@ export async function initAction(
   const guidanceOutcome =
     !noActions && installSupportingGuidance
       ? await installGuidance(
-          selection.guidanceAgents,
+          selection.guidanceAgents.filter(
+            (agent) => !hasDuplicateServers(agent),
+          ),
           fileSystemService,
           execService,
           setupScope,
           setupProfile,
         )
       : null;
+  if (
+    guidanceOutcome?.status === "skipped" &&
+    selection.mcpAgents.some(hasDuplicateServers)
+  )
+    guidanceOutcome.message = CONFLICT_GUIDANCE;
   printInstallOutcomeSections(
     outcomes,
     [...selection.mcpAgents, ...selection.unchangedAgents],

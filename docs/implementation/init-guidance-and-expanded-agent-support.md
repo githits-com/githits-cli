@@ -92,7 +92,9 @@ the connection as configured. Extra fields, including Amazon Q defaults,
 do not qualify for this exception. Repeated JSON or JSONC members count
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
-A blocked host gets no guidance writes. The completion summary groups
+The file writer repeats the duplicate check on the source it edits so a
+change during confirmation cannot silently merge entries. A blocked host
+gets no guidance writes. The completion summary groups
 hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
 entry, rename only the YAML key so sibling aliases retain their anchors.
