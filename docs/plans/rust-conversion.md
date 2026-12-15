@@ -600,7 +600,8 @@ out of the transport-neutral tool library.
 
    **Complete selected MCP routes after the file editors.** Extend the
    existing init executor's ordered plan to represent a command or a file
-   step. Resolve the profile and scope from the scan and catalog. Use the
+   step. The caller supplies scope. Install uses the scanned profile,
+   user removal always uses local definitions. Use the
    same steps for preview, execution, changes and partial failure. The
    executor owns order and overall verification. The file transaction owns
    preflight, exact bytes and persisted-file verification. Preserve typed
@@ -609,11 +610,16 @@ out of the transport-neutral tool library.
 
    - Hosted Amazon Q and Codex use their user files. Project routes use
      project files, never user command replacements. Check unsupported,
-     manual and blocked installs without mutating. Uninstall still selects
-     legacy user definitions independently of the requested setup profile.
+     manual and blocked installs without mutating. The file transaction
+     decides removal by key even for malformed entries and legacy Claude
+     Desktop files. A failed command probe blocks command removal. Check
+     Pi's adapter separately for removal since a failed composite scan
+     cannot distinguish a malformed entry from an adapter probe failure.
    - Pi uses the discovered executable, including absolute paths. On setup
      check the adapter immediately before installation, skip an installed
-     adapter and check the file independently. Match the user-only Pi
+     adapter and check the file independently. As in TypeScript only a
+     positive just-in-time check skips installation, even if the second
+     probe fails. Initial failed setup checks still block. Match user Pi
      fields and standard project shapes. Stop at a failed step, retaining
      earlier changes. A rerun repairs the remaining step.
    - User Pi removal edits the file first, then removes the adapter as a
@@ -622,6 +628,12 @@ out of the transport-neutral tool library.
      name across the catalog, including Claude Code and Pi. It needs no
      installed agent and never removes the global adapter. Selection,
      reporting and obsolete project marker cleanup belong to uninstall.
+     File-only removals rely on persisted verification without a host
+     rescan. Reproduce two inherited Pi defects before a paired fix:
+     an absent adapter can exit 1 with “No matching package found for
+     npm:pi-mcp-adapter”, and the post-removal composite scan accepts a
+     still-listed adapter when the file entry is gone. Match that absence
+     message and verify the adapter separately in the paired change.
    - Compare both profiles and scopes with TypeScript factories and real
      handlers under isolated homes and stubs. Check ordered calls, file
      bytes, unchanged rows, stale scans, missing executables, adapter-only
