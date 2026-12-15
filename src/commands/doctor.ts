@@ -661,7 +661,9 @@ function buildRecommendations(report: DoctorReport): string[] {
   }
   const activeAuth = report.auth.files[0];
   if (
-    activeAuth?.token.status === "missing" &&
+    activeAuth &&
+    (report.auth.storageMode.value === "keychain" ||
+      activeAuth.token.status === "missing") &&
     activeAuth.lastClear.status === "present" &&
     activeAuth.lastClear.value &&
     !clearSupersededBySession(activeAuth.lastClear.value, activeAuth.metadata)
@@ -695,7 +697,7 @@ function buildRecommendations(report: DoctorReport): string[] {
   }
   if (report.environment.envApiToken.status === "present") {
     recommendations.push(
-      "GITHITS_API_TOKEN is set and takes precedence over stored OAuth credentials.",
+      "GITHITS_API_TOKEN is set and takes precedence over your saved GitHits sign-in.",
     );
   }
   return recommendations;
@@ -746,15 +748,21 @@ function formatDoctorReport(report: DoctorReport): string {
     "",
   );
   lines.push("Services:");
-  lines.push(`  MCP URL: ${formatServiceProbe(report.services.mcpUrl)}`);
-  lines.push(`  API URL: ${formatServiceProbe(report.services.apiUrl)}`);
-  lines.push(
-    `  Accounts URL: ${formatServiceProbe(report.services.accountsUrl)}`,
-  );
-  lines.push(
-    `  Code navigation URL: ${formatServiceProbe(report.services.codeNavigationUrl)}`,
-    "",
-  );
+  const width = process.stdout.columns || 80;
+  for (const [label, probe] of [
+    ["MCP URL", report.services.mcpUrl],
+    ["API URL", report.services.apiUrl],
+    ["Accounts URL", report.services.accountsUrl],
+    ["Code navigation URL", report.services.codeNavigationUrl],
+  ] as const) {
+    const entry = `${label}: ${formatServiceProbe(probe)}`;
+    lines.push(
+      probe.source === "env" && probe.error
+        ? formatDoctorProse(entry, width)
+        : `  ${entry}`,
+    );
+  }
+  lines.push("");
   lines.push("Config:");
   lines.push(`  App config dir: ${report.config.appConfigDir}`);
   lines.push(`  Config file: ${formatProbe(report.config.configFile)}`);
@@ -780,9 +788,41 @@ function formatDoctorReport(report: DoctorReport): string {
   if (report.recommendations.length > 0) {
     lines.push("", "Recommendations:");
     for (const recommendation of report.recommendations) {
-      lines.push(`  ${recommendation}`);
+      lines.push(formatDoctorProse(recommendation, width));
     }
   }
+  return lines.join("\n");
+}
+
+// Doctor authors ASCII prose and timestamps. Keep each backticked command together.
+function formatDoctorProse(text: string, width: number): string {
+  const lines: string[] = [];
+  let line = "  ";
+  for (let word of text.match(/`[^`]+`\S*|\S+/g) ?? []) {
+    if (!line.endsWith(" ")) {
+      if (line.length + 1 + word.length > width) {
+        lines.push(line);
+        line = "    ";
+      } else {
+        line += " ";
+      }
+    }
+    if (line.length + word.length > width) {
+      if (word.length <= width || word.startsWith("`")) {
+        line = line.slice(0, Math.max(0, width - word.length));
+      } else {
+        line = line.slice(0, width - 1);
+        while (word.length > width - line.length) {
+          const available = width - line.length;
+          lines.push(line + word.slice(0, available));
+          word = word.slice(available);
+          line = "    ".slice(0, width - 1);
+        }
+      }
+    }
+    line += word;
+  }
+  lines.push(line);
   return lines.join("\n");
 }
 
@@ -790,26 +830,23 @@ function lastClearRecommendation(event: {
   reason: string;
   at: string;
 }): string {
-  const when = `(last clear: ${event.reason} at ${event.at})`;
   switch (event.reason) {
     case "terminal_invalid_refresh_token":
-      return `Auth was cleared after the server rejected the refresh credentials ${when}. Run \`githits login\`.`;
+      return "GitHits rejected your saved sign-in. Run `githits login` to sign in again.";
     case "terminal_invalid_client":
-      return `Auth was cleared after the OAuth client registration was rejected ${when}. Run \`githits login\` to re-register.`;
+      return "GitHits no longer recognizes this CLI. Run `githits login` to sign in again.";
     case "logout":
-      return `Credentials were removed by \`githits logout\` ${when}. Run \`githits login\` to sign back in.`;
+      return "You signed out with `githits logout`. Run `githits login` to sign back in.";
     default:
-      return `Auth was last cleared ${when}. Run \`githits login\` if commands report authentication is required.`;
+      return "Your GitHits sign-in was cleared. Run `githits login` to sign in again.";
   }
 }
 
 /**
  * Whether session metadata indicates a login newer than the recorded clear.
  *
- * Keychain-mode tokens are not visible in `auth.json`, so `token.status` is
- * always "missing" even after a successful re-login. The retained breadcrumb
- * would otherwise produce a stale "run login" recommendation; a session created
- * or updated after the clear means the user has already re-authenticated.
+ * File tokens say nothing about the active keychain session. A newer session
+ * means the user has already re-authenticated since the retained clear.
  */
 function clearSupersededBySession(
   lastClear: { at: string },

@@ -1,12 +1,17 @@
 import {
+  getGitHitsEnvironment,
   isFetchTimeoutError,
   KeychainReadTimeoutError,
   normalizeSingleLineText,
+  OAuthNetworkError,
+  OAuthTimeoutError,
 } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createAuthCommandDependencies } from "../container.js";
 import {
   type AuthService,
+  OAuthResponseError,
   TokenExchangeError,
 } from "../services/auth-service.js";
 import {
@@ -39,6 +44,8 @@ export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
+  action?: string;
+  retryable?: boolean;
 }
 
 export interface LoginOutput {
@@ -64,6 +71,7 @@ export const silentLoginOutput: LoginOutput = {
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const AUTH_TIMEOUT_MESSAGE =
   "Authentication timed out after 5 minutes. The browser link has expired, so it will not work anymore. Run the same command again to try signing in again.";
+const STORAGE_FAILURE_PREFIX = "Could not save your GitHits sign-in";
 const FINAL_SAVE_FAILURE_MESSAGE =
   "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
@@ -104,10 +112,7 @@ async function preflightAuthPersistence(
     await authStorage
       .clearAuthSession(probeUrl)
       .catch(rethrowKeychainReadTimeout);
-    return {
-      status: "failed",
-      message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,
-    };
+    return storageFailure(error);
   }
 }
 
@@ -148,6 +153,7 @@ export async function loginFlow(
     output.write("Signing in again...\n");
   }
 
+  getGitHitsEnvironment();
   const persistenceError = await preflightAuthPersistence(authStorage, mcpUrl);
   if (persistenceError) return persistenceError;
 
@@ -169,44 +175,21 @@ export async function loginFlow(
     return storageFailure(error);
   }
   const storedClient = client;
-  let port: number;
-  let redirectUri: string;
-
-  if (client) {
-    // Reuse the stored redirect URI to match the DCR registration.
-    // If user specified --port, use that and re-register if needed.
-    if (options.port) {
-      redirectUri = `http://127.0.0.1:${options.port}/callback`;
-      if (redirectUri !== client.redirectUri) {
-        // Port changed - need to re-register
-        let registration: Awaited<
-          ReturnType<typeof authService.registerClient>
-        >;
-        try {
-          registration = await authService.registerClient({
-            registrationEndpoint: metadata.registrationEndpoint,
-            redirectUris: [redirectUri, withCliAuthAttribution(redirectUri)],
-          });
-        } catch (error) {
-          return signInStartFailure(error);
-        }
-        client = {
-          clientId: registration.clientId,
-          clientSecret: registration.clientSecret,
-          redirectUri,
-          registeredAt: new Date().toISOString(),
-        };
-      }
-      port = options.port;
-    } else {
-      // Extract port from stored redirect URI
-      redirectUri = client.redirectUri;
-      const storedUrl = new URL(redirectUri);
-      port = Number(storedUrl.port) || randomPort();
-    }
-  } else {
-    port = options.port ?? randomPort();
-    redirectUri = `http://127.0.0.1:${port}/callback`;
+  // Reuse only a callback this CLI can actually serve. Keep the saved
+  // registration untouched until the replacement exchange succeeds.
+  const savedPort = Number(
+    /^http:\/\/127\.0\.0\.1:(\d+)\/callback$/.exec(
+      client?.redirectUri ?? "",
+    )?.[1],
+  );
+  const port =
+    options.port ??
+    (isValidOAuthCallbackPort(savedPort) &&
+    client?.redirectUri === `http://127.0.0.1:${savedPort}/callback`
+      ? savedPort
+      : randomPort());
+  const redirectUri = `http://127.0.0.1:${port}/callback`;
+  if (!client || client.redirectUri !== redirectUri) {
     let registration: Awaited<ReturnType<typeof authService.registerClient>>;
     try {
       registration = await authService.registerClient({
@@ -324,6 +307,28 @@ export async function loginFlow(
         rethrowKeychainReadTimeout,
       );
     }
+    if (
+      error instanceof OAuthTimeoutError ||
+      error instanceof OAuthNetworkError
+    ) {
+      const reason =
+        error instanceof OAuthTimeoutError
+          ? "The GitHits sign-in service did not respond in time."
+          : "The GitHits sign-in service could not be reached.";
+      return {
+        status: "failed",
+        message: `Could not finish sign-in: ${reason}`,
+        action: "Check your connection and proxy settings, then try again.",
+        retryable: true,
+      };
+    }
+    if (error instanceof OAuthResponseError && error.details) {
+      return {
+        status: "failed",
+        message: `Could not finish sign-in: ${error.message}`,
+        action: error.details.action,
+      };
+    }
     const msg = error instanceof Error ? error.message : String(error);
     return {
       status: "failed",
@@ -397,6 +402,7 @@ function signInStartFailure(error: unknown): LoginFlowResult {
   return {
     status: "failed",
     message: `Could not start sign-in: ${errorMessage(error)}`,
+    ...(error instanceof OAuthResponseError && error.details),
   };
 }
 
@@ -404,7 +410,7 @@ function storageFailure(error: unknown): LoginFlowResult {
   rethrowKeychainReadTimeout(error);
   return {
     status: "failed",
-    message: `Cannot persist OAuth credentials: ${errorMessage(error)}`,
+    message: `${STORAGE_FAILURE_PREFIX}: ${errorMessage(error)}`,
   };
 }
 
@@ -438,13 +444,31 @@ export async function loginAction(
   }
 
   if (result.status === "failed") {
-    console.error(`${result.message}\n`);
-    printLoginRecoveryHint(result.message);
+    printLoginFailure(result.message, result.action, printLoginRecoveryHint);
     process.exit(1);
   }
 
   console.log(`${result.message}\n`);
   console.log("You're ready to use GitHits.");
+}
+
+/** Keep a service-provided recovery action separate from generic login advice. */
+export function printLoginFailure(
+  message: string,
+  action: string | undefined,
+  recover: (message: string) => void,
+): void {
+  if (action) {
+    const text = `${message}\n\n${action}`;
+    console.error(
+      process.stderr.isTTY
+        ? wrapTerminalProse(text, process.stderr.columns).join("\n")
+        : text,
+    );
+    return;
+  }
+  console.error(`${message}\n`);
+  recover(message);
 }
 
 function printLoginRecoveryHint(message: string): void {
@@ -462,7 +486,7 @@ function printLoginRecoveryHint(message: string): void {
   }
   console.log("  githits auth status");
   console.log("  githits login --force");
-  if (message.includes("Cannot persist OAuth credentials")) {
+  if (message.includes(STORAGE_FAILURE_PREFIX)) {
     console.log(
       "If your system keychain is locked or unavailable, unlock it and retry.",
     );
@@ -490,7 +514,7 @@ export function printAutoLoginRecoveryHint(message: string): void {
   console.error(
     "Run `githits auth status` to check whether you are signed in.",
   );
-  if (message.includes("Cannot persist OAuth credentials")) {
+  if (message.includes(STORAGE_FAILURE_PREFIX)) {
     console.error(
       "If your system keychain is locked or unavailable, unlock it and try again.",
     );
@@ -504,9 +528,9 @@ function ensureTerminalPeriod(message: string): string {
 
 const LOGIN_DESCRIPTION = `Authenticate with your GitHits account via browser.
 
-Opens your browser to complete authentication securely using OAuth.
-OAuth credentials are stored in the system keychain by default. If your
-machine has no usable keychain, use GITHITS_API_TOKEN or explicitly configure
+Opens your browser for GitHits sign-in. By default, GitHits saves your
+sign-in details in the system keychain. If you have no usable keychain,
+use GITHITS_API_TOKEN or explicitly configure
 auth.storage = "file". File storage is plaintext on disk.
 
 Use --no-browser to print the sign-in URL instead of launching a browser.

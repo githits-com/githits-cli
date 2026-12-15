@@ -1,6 +1,11 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+  ApiRateLimitError,
+  OAuthNetworkError,
+  OAuthTimeoutError,
+  TokenRefreshError,
+} from "@githits/core-internal";
 import { AuthRequiredError } from "@githits/mcp/internal";
-import { TokenRefreshError } from "../services/auth-service.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -362,6 +367,68 @@ describe("authTokenAction", () => {
     );
     expect(output.write).not.toHaveBeenCalled();
   });
+
+  for (const error of [
+    new OAuthNetworkError(),
+    new OAuthTimeoutError(1000),
+    new ApiRateLimitError("Too many GitHits sign-in requests.", 7),
+    new TokenRefreshError(503, '{"error":"invalid_grant"}'),
+    new TokenRefreshError(504, ""),
+  ]) {
+    it(`preserves the session and propagates ${error.message}`, async () => {
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () =>
+          createValidTokenData({
+            expiresAt: "2020-01-01T00:00:00Z",
+            createdAt: "2019-01-01T00:00:00Z",
+          }),
+        ),
+        loadClient: mock(async () => defaultClientRegistration),
+      });
+      const authService = createMockAuthService({
+        refreshAccessToken: mock(async () => {
+          throw error;
+        }),
+      });
+      const { output, chunks } = createOutput();
+      await expect(
+        authTokenAction(createDeps({ authStorage, authService }), output),
+      ).rejects.toBe(error);
+      expect(chunks).toEqual([]);
+      expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
+      expect(authStorage.saveTokens).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each(["invalid_grant", "invalid_client"])(
+    "asks for sign-in after the issuer rejects credentials with %s",
+    async (reason) => {
+      const expired = createValidTokenData({
+        expiresAt: "2020-01-01T00:00:00Z",
+      });
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () => expired),
+        loadClient: mock(async () => defaultClientRegistration),
+      });
+      const authService = createMockAuthService({
+        refreshAccessToken: mock(async () => {
+          throw new TokenRefreshError(400, JSON.stringify({ error: reason }));
+        }),
+      });
+      const { output, chunks } = createOutput();
+      await expect(
+        authTokenAction(createDeps({ authStorage, authService }), output),
+      ).rejects.toThrow("Authentication required to print token.");
+      expect(chunks).toEqual([]);
+      expect(authStorage.clearActiveTokensIfUnchanged).toHaveBeenCalledWith(
+        mcpUrl,
+        expired,
+      );
+      expect(authStorage.clearActiveClient).toHaveBeenCalledTimes(
+        reason === "invalid_client" ? 1 : 0,
+      );
+    },
+  );
 
   it("throws AuthRequiredError when expired token cannot refresh", async () => {
     const authStorage = createMockAuthStorage({

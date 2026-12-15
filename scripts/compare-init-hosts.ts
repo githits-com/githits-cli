@@ -3,7 +3,12 @@ import {
   detectAgentAvailability,
   getAgentSetupConfig,
   getInitAgentDefinitions,
+  scanAgents,
 } from "../src/commands/init/agent-definitions.js";
+import {
+  GITHITS_SKILL_CATALOG,
+  getSkillFilePaths,
+} from "../src/commands/init/guidance-assets.js";
 import { ExecServiceImpl } from "../src/services/exec-service.js";
 import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
@@ -32,6 +37,34 @@ function shape(value: Record<string, unknown>): string {
 const fs = new FileSystemServiceImpl();
 const exec = new ExecServiceImpl();
 const results = [];
+const scans = new Map<string, unknown[]>();
+for (const mode of ["local", "remote", "preserve"] as const) {
+  for (const scope of ["user", "project"] as const) {
+    const scan = await scanAgents(getInitAgentDefinitions(mode), fs, exec, {
+      scope,
+    });
+    for (const agent of [
+      ...scan.alreadyConfigured,
+      ...scan.needsSetup,
+      ...scan.notDetected,
+      ...(scan.manualSetup ?? []),
+      ...scan.unsupported.map((item) => item.agent),
+    ]) {
+      const row = scans.get(agent.id) ?? [];
+      row.push([
+        agent.setupProfile,
+        agent.resolvedSetupCheckStatus ??
+          (agent.legacyDesktopConfigured !== undefined
+            ? "manual"
+            : scan.notDetected.includes(agent)
+              ? "not_detected"
+              : "unsupported"),
+        agent.legacyDesktopConfigured ?? null,
+      ]);
+      scans.set(agent.id, row);
+    }
+  }
+}
 for (const agent of getInitAgentDefinitions("local")) {
   const { detected, setupContext } = await detectAgentAvailability(
     agent,
@@ -70,6 +103,7 @@ for (const agent of getInitAgentDefinitions("local")) {
           server: file.serverName,
           format: file.format ?? "json",
           shape: shape(file.serverConfig),
+          entry: file.serverConfig,
         }),
       });
     }
@@ -86,6 +120,10 @@ for (const agent of getInitAgentDefinitions("local")) {
         ? agent.projectSetup.reason
         : null,
     routes,
+    scans: scans.get(agent.id),
   });
 }
-console.log(JSON.stringify(results));
+const skills = GITHITS_SKILL_CATALOG.flatMap(({ name }) =>
+  getSkillFilePaths(name).map((path) => `${name}/${path}`),
+).sort();
+console.log(JSON.stringify({ hosts: results, skills }));

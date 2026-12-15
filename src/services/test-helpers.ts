@@ -283,6 +283,8 @@ export function createMockFileSystemService(
     isDirectory: mock(() => Promise.resolve(false)),
     isFile: mock(() => Promise.resolve(false)),
     isSymbolicLink: mock(() => Promise.resolve(false)),
+    linkTarget: mock(() => Promise.resolve(undefined)),
+    danglingLink: mock(() => Promise.resolve(undefined)),
     atomicWriteFile: mock(
       (_path: string, _contents: string, _maximumMode?: number) =>
         Promise.resolve(),

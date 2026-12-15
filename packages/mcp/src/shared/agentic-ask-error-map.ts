@@ -10,7 +10,9 @@ import {
   isTokenRefreshTimeout,
   KeychainReadTimeoutError,
   MalformedAgenticAskResponseError,
+  MissingSignInDetailsError,
   OAuthNetworkError,
+  OAuthResponseError,
   OAuthTimeoutError,
 } from "@githits/core-internal/browser";
 import { mapGitHitsServiceError } from "./githits-service-error-map.js";
@@ -21,18 +23,32 @@ import { mapTermsAcceptanceError } from "./terms-acceptance-error-map.js";
 
 export interface AgenticAskMappedError {
   mapped: MappedError;
+  support?: boolean;
   toolCallId?: string;
   threadId?: string;
+}
+
+export const RESEARCH_ACCESS_GUIDANCE =
+  "Confirm that your project has Research access. To check whether you need to accept the GitHits terms, use a personal token or sign in to the same GitHits account and run:\n\n  githits settings terms";
+
+/** Describe only the IDs that will be included in this response. */
+export function researchSupport(
+  ids: AgenticAskMappedError,
+  json: boolean,
+): string {
+  if (!ids.support || !(ids.toolCallId || ids.threadId)) return "";
+  const fields = [
+    ids.toolCallId && "tool_call_id",
+    ids.threadId && "thread_id",
+  ].filter(Boolean);
+  return ` If you contact support@githits.com about this run, include${json ? ` ${fields.join(" and ")}.` : ":"}`;
 }
 
 /** Map transport-neutral Ask failures for both CLI and MCP surfaces. */
 export function mapAgenticAskError(
   error: unknown,
   requestThreadId?: string,
-  appUrl?: string,
 ): AgenticAskMappedError {
-  const location = appUrl ? `at ${appUrl}` : "in the GitHits app";
-  const recovery = `Open Agent sessions ${location} and select the Research call for your question.`;
   const providerError = mapProviderReauthenticationError(error);
   if (providerError) return { mapped: providerError };
   const configError = mapRequestConfigError(error);
@@ -44,13 +60,16 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "NETWORK",
-        message: `${error.message} ${recovery}`,
+        message: error.message,
         retryable: false,
       },
+      support: true,
       threadId: error.threadId ?? requestThreadId,
       toolCallId: error.toolCallId,
     };
   if (
+    (error instanceof OAuthResponseError && error.code === "PROTOCOL_ERROR") ||
+    error instanceof MissingSignInDetailsError ||
     error instanceof OAuthTimeoutError ||
     error instanceof OAuthNetworkError ||
     error instanceof ApiRateLimitError ||
@@ -59,11 +78,15 @@ export function mapAgenticAskError(
   )
     return { mapped: mapGitHitsServiceError("authenticate", error) };
   if (error instanceof AgenticAskHttpError) {
+    const message =
+      error.code === "ACCESS_DENIED"
+        ? `${error.message} ${RESEARCH_ACCESS_GUIDANCE}`
+        : error.message;
     const uncertain = error.status >= 500 && !error.retryable;
     return {
       mapped: {
         code: mapHttpErrorCode(error),
-        message: uncertain ? `${error.message} ${recovery}` : error.message,
+        message,
         retryable: error.retryable,
         details: {
           status: error.status,
@@ -88,6 +111,7 @@ export function mapAgenticAskError(
         },
       },
       toolCallId: error.toolCallId,
+      ...(uncertain && { support: true }),
       threadId: error.threadId ?? (uncertain ? requestThreadId : undefined),
     };
   }
@@ -107,11 +131,12 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "TIMEOUT",
-        message: `${error.message} ${recovery}`,
+        message: error.message,
         retryable: false,
         details: { timeoutMs: error.timeoutMs },
       },
       toolCallId: error.toolCallId,
+      support: true,
       threadId: error.threadId ?? requestThreadId,
     };
   }
@@ -127,10 +152,11 @@ export function mapAgenticAskError(
     return {
       mapped: {
         code: "PROTOCOL_ERROR",
-        message: `${error.message} The run may have completed. Do not resubmit automatically. ${recovery}`,
+        message: `${error.message} The run may have completed, so it may still use credits. Running it again may use more credits.`,
         retryable: false,
       },
       toolCallId: error.toolCallId,
+      support: true,
       threadId: error.threadId ?? requestThreadId,
     };
   }

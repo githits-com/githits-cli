@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { KeychainReadTimeoutError } from "@githits/core-internal";
+import { wrapTerminalProse } from "@githits/mcp/internal";
 import { AsyncEntry } from "@napi-rs/keyring";
 
 export { KeychainReadTimeoutError };
 
-type WaitNotice = (message: string) => void;
+type WaitNotice = (message: string, level?: "info" | "warning") => void;
 
 export const keychainWaitNotice = new AsyncLocalStorage<WaitNotice>();
 
@@ -46,9 +47,16 @@ function waitMessage(): string {
  * Report something the user must know about their stored sign-in: on stderr,
  * and to the MCP client when a tool call is running.
  */
-export function reportCredentialNotice(message: string): void {
-  console.error(message);
-  keychainWaitNotice.getStore()?.(message);
+export function reportUnsavedSignIn(reason: string): void {
+  const notify = keychainWaitNotice.getStore();
+  const scope = notify ? "session" : "command";
+  const intro = `Could not save your refreshed GitHits sign-in: ${reason}. This ${scope} continues. Once credential storage is writable, sign in again:`;
+  const command = "  githits login --force";
+  const prose = process.stderr.isTTY
+    ? wrapTerminalProse(intro, process.stderr.columns).join("\n")
+    : intro;
+  console.error(`${prose}\n${command}`);
+  notify?.(`${intro}\n${command}`, "warning");
 }
 
 /**
@@ -59,11 +67,26 @@ export interface KeyringService {
   /** Get a password from the keychain. Returns null if not found. */
   getPassword(service: string, account: string): Promise<string | null>;
 
-  /** Set a password in the keychain. Throws KeychainUnavailableError on failure. */
+  /**
+   * Set a password in the keychain. Only rotation may skip cleanup after
+   * a sentinel read timeout because the previous refresh token is spent.
+   * Platform writes throw KeychainUnavailableError on failure. Non-rotation
+   * writes propagate KeychainReadTimeoutError if the old sentinel stalls.
+   */
   setPassword(
     service: string,
     account: string,
     password: string,
+    purpose?: "rotation",
+  ): Promise<void>;
+
+  /**
+   * Chunked stores read all prior sentinels before replacing a sign-in.
+   * A KeychainReadTimeoutError stops the batch before any platform write.
+   */
+  setPasswords?(
+    service: string,
+    entries: readonly [account: string, password: string][],
   ): Promise<void>;
 
   /** Delete a password from the keychain. Returns false if not found. */

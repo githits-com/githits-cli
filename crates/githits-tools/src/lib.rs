@@ -40,7 +40,7 @@ pub use error::{ToolError, has_retry_guidance};
 pub use example::{ExampleInput, ExampleOutcome};
 pub use format::{
     TextOptions, format_json, format_pkg_info_batch, format_pkg_info_json, format_text,
-    wrap_terminal_prose,
+    truncate_terminal_label, wrap_terminal_prose,
 };
 pub use githits_api::{
     ApiClient, ApiError, BearerToken, ClientAttribution, DataGroup, GrepApi, GrepError, GrepHit,
@@ -100,8 +100,8 @@ pub use githits_api::{
 };
 pub use list::{ListInput, ListQuery, ListSyntax, ListTextOptions, format_list_error};
 pub use vulnerabilities::{
-    VulnerabilityInput, VulnerabilityOutcome, VulnerabilityQuery, VulnerabilitySyntax,
-    VulnerabilityTextOptions,
+    VulnerabilityBatchOutcome, VulnerabilityBatchQuery, VulnerabilityInput, VulnerabilityOutcome,
+    VulnerabilityQuery, VulnerabilitySyntax, VulnerabilityTextOptions,
 };
 
 pub use githits_api::{
@@ -114,8 +114,9 @@ pub use upgrade_review::{
 };
 
 pub use research::{
-    ResearchDisplay, ResearchFailure, ResearchInput, ResearchProgress, ResearchRequest,
-    ResearchSourceFormat, research_output, run_research, sanitize_research_text,
+    ResearchDisplay, ResearchFailure, ResearchInput, ResearchInterruption, ResearchProgress,
+    ResearchRequest, ResearchSourceFormat, ResearchState, interrupted_research, research_output,
+    run_research, run_research_with_state, sanitize_research_text,
 };
 
 /// Match TypeScript on Unicode whitespace and a pasted byte order mark.

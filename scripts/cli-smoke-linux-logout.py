@@ -24,14 +24,13 @@ PROMPT_PATH = ROOT + "/prompt/fixture"
 SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
-    "The system keychain still holds your OAuth tokens. Unlock it and rerun "
-    "your logout command with GITHITS_AUTH_STORAGE=keychain. "
-    "Approve any prompt to finish keychain cleanup.", 80
-) + "\n"
+    "Your system keychain still contains part of your GitHits sign-in. "
+    "Unlock the keychain, approve any prompts, and run:", 80, break_on_hyphens=False
+) + "\n  GITHITS_AUTH_STORAGE=keychain githits logout\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
-    "The system keychain holds duplicate entries for your OAuth tokens. "
-    f"In your keychain manager, remove all matching GitHits entries for {SCOPE}.", 80
+    "Your system keychain has duplicate entries for your GitHits sign-in. "
+    f"In your keychain manager, remove all entries named `keyring:v1:tokens:{SCOPE}@githits`.", 80, break_on_hyphens=False, break_long_words=False
 ) + "\n"
 INVALID_DOCUMENT = '{"version":2,"tokens":{}}'
 REQUIRES_INTERACTION = (
@@ -227,7 +226,7 @@ def verify(command, scenario, transport, bus_address="standard"):
             assert result.returncode == 0, (scenario, result.returncode, result.stderr)
             assert result.stdout == "Logged out.\n", (scenario, result.stdout)
             expected_warning = WARNING if scenario in REQUIRES_INTERACTION else ""
-            if scenario in DUPLICATES and command[0] != "node":
+            if scenario in DUPLICATES:
                 expected_warning = DUPLICATE_WARNING
             assert result.stderr == expected_warning, (scenario, result.stderr)
         assert_plaintext_cleared(home, invalid_file=scenario == "invalid-file")
@@ -278,11 +277,9 @@ if __name__ == "__main__":
         native = [str(Path(sys.argv[1]).resolve())]
         typescript = ["node", str(Path(sys.argv[2]).resolve())]
         for command in (native, typescript):
-            for case in ("locked", "unlocked", "duplicate", "relock", "delete-prompt", "active", "invalid-file"):
+            for case in ("locked", "unlocked", *DUPLICATES, "relock", "delete-prompt", "active", "invalid-file"):
                 verify(command, case, "path")
             verify(command, "locked", "abstract")
-        for case in ("duplicate-locked", "duplicate-unlocked"):
-            verify(native, case, "path")
         verify(typescript, "locked", "path", bus_address="alternate")
         verify(typescript, "locked", "path", bus_address="empty")
         verify_stalled_hello(typescript)

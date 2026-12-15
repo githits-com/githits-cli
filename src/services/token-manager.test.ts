@@ -6,6 +6,7 @@ import {
   KeychainReadTimeoutError,
   keychainWaitNotice,
 } from "./keyring-service.js";
+import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthService,
   createMockAuthStorage,
@@ -472,7 +473,7 @@ describe("TokenManager", () => {
       });
 
       await expect(manager.getToken()).rejects.toThrow(
-        "OAuth client registration is missing",
+        "saved sign-in details are missing",
       );
       expect(authService.refreshAccessToken).not.toHaveBeenCalled();
     });
@@ -896,7 +897,9 @@ describe("TokenManager", () => {
         authStorage,
       });
 
-      await expect(manager.getToken()).rejects.toThrow("network unavailable");
+      await expect(manager.savedSignInStatus()).rejects.toThrow(
+        "network unavailable",
+      );
       expect(storedToken).toEqual(tokenData);
       expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
 
@@ -1047,8 +1050,8 @@ describe("TokenManager", () => {
         }),
       });
 
-      await expect(manager.getToken()).rejects.toThrow(
-        "OAuth client registration is missing or unreadable",
+      await expect(manager.savedSignInStatus()).rejects.toThrow(
+        "saved sign-in details are missing or unreadable",
       );
     });
 
@@ -1687,7 +1690,11 @@ describe("TokenManager", () => {
           loadTokens: mock(() => Promise.resolve(staleToken)),
           loadClient: mock(() => Promise.resolve(defaultClientRegistration)),
           saveTokens: mock(() =>
-            Promise.reject(new Error("keychain write denied")),
+            Promise.reject(
+              new AuthStoragePolicyError(
+                "System keychain is unavailable. Additional storage options.",
+              ),
+            ),
           ),
         });
         const authService = createMockAuthService();
@@ -1703,6 +1710,7 @@ describe("TokenManager", () => {
             refresh(manager),
           );
           expect(token).toBe(defaultTokenResponse.accessToken);
+          expect(await manager.savedSignInStatus()).toBe("unsaved");
           // The unsaved tokens serve this process without another exchange.
           expect(await manager.getToken()).toBe(
             defaultTokenResponse.accessToken,
@@ -1713,15 +1721,22 @@ describe("TokenManager", () => {
             authStorage.clearActiveTokensIfUnchanged,
           ).not.toHaveBeenCalled();
 
+          expect(await manager.refreshSignIn()).toEqual({
+            saveFailure: "the system keychain is unavailable",
+          });
+          expect(authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+
           // A second failed save in the same process is not reported again.
           await keychainWaitNotice.run(mcpNotice, () => manager.forceRefresh());
           expect(authStorage.saveTokens).toHaveBeenCalledTimes(2);
-          for (const report of [stderr, mcpNotice]) {
-            expect(report).toHaveBeenCalledTimes(1);
-            expect(report.mock.calls[0]?.[0]).toMatch(
-              /^Could not save your refreshed GitHits sign-in, so you will need to run `githits login` again\. This run continues\.\nkeychain write denied$/,
-            );
-          }
+          const message =
+            "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. This session continues. Once credential storage is writable, sign in again:\n  githits login --force";
+          expect(mcpNotice).toHaveBeenCalledTimes(1);
+          expect(mcpNotice).toHaveBeenCalledWith(message, "warning");
+          expect(stderr).toHaveBeenCalledTimes(1);
+          expect(String(stderr.mock.calls[0]?.[0]).replace(/\s+/g, " ")).toBe(
+            message.replace(/\s+/g, " "),
+          );
         } finally {
           stderr.mockRestore();
         }

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  type CST,
   type Document,
   isMap,
   isScalar,
@@ -11,6 +12,7 @@ import {
 type Member = YAMLMap.Parsed["items"][number];
 
 interface Edit {
+  keepFinalNewline?: boolean;
   start: number;
   end: number;
   text: string;
@@ -73,6 +75,77 @@ function keyComments(source: string, pair: Member, end: number): string {
   );
 }
 
+// A block's range may extend over comments and indentation belonging to
+// its siblings. End at the newline of its last actual field or list item.
+function boundary(node: Member["key"]): {
+  end: number;
+  keepsNewlines?: boolean;
+} {
+  let token: CST.Token | undefined = node.srcToken;
+  while (token?.type === "block-map" || token?.type === "block-seq") {
+    // A standalone comment can appear as an item with no key or dash.
+    const last: CST.CollectionItem | undefined = token.items.findLast(
+      (item) =>
+        item.key ||
+        item.value ||
+        item.sep ||
+        item.start.some((part) => part.type === "seq-item-ind"),
+    );
+    if (!last) break;
+    const value: CST.Token | undefined = last.value;
+    if (value?.type === "block-map" || value?.type === "block-seq") {
+      token = value;
+      continue;
+    }
+    if (value?.type === "block-scalar") {
+      const header = value.props.at(-1);
+      if (header?.type === "newline")
+        return {
+          end: header.offset + header.source.length + value.source.length,
+          keepsNewlines: value.props.some(
+            (part) =>
+              part.type === "block-scalar-header" && part.source.includes("+"),
+          ),
+        };
+    }
+    // Empty values store their line ending with the colon or dash.
+    const parts = value
+      ? "end" in value
+        ? value.end
+        : undefined
+      : (last.sep ?? last.start);
+    if (!parts) break;
+    const marker = parts.findLastIndex(
+      (part) =>
+        part.type === "map-value-ind" ||
+        part.type === "seq-item-ind" ||
+        part.type === "tag" ||
+        part.type === "anchor",
+    );
+    const newline = parts.find(
+      (part, i) => i > marker && part.type === "newline",
+    );
+    if (newline) return { end: newline.offset + newline.source.length };
+    break;
+  }
+  return { end: node.range[1] };
+}
+
+// Deeper comments belong to this field. A comment at its own column
+// or farther left belongs to the surrounding mapping.
+function afterComments(source: string, end: number, padding: string): number {
+  let cursor = end;
+  while (source[cursor - 1] === "\n" && cursor < source.length) {
+    const next = source.indexOf("\n", cursor);
+    const line = source.slice(cursor, next < 0 ? source.length : next);
+    cursor += line.length + (next < 0 ? 0 : 1);
+    if (!line.trim()) continue;
+    if (!line.startsWith(padding + " ") || !/^ +#/.test(line)) break;
+    end = cursor;
+  }
+  return end;
+}
+
 function append(
   source: string,
   map: YAMLMap.Parsed,
@@ -80,9 +153,11 @@ function append(
   unit: number,
   newline: string,
 ): Edit[] {
-  const [start, end] = map.range;
+  const start = map.range[0];
+  let end = boundary(map).end;
   const padding = indent(source, start);
   if (!map.flow) {
+    end = afterComments(source, end, padding);
     const terminated = source[end - 1] === "\n";
     const text = padding + block(entry, padding, unit, newline);
     return [insert(end, terminated ? text + newline : newline + text)];
@@ -133,11 +208,13 @@ function replace(
   const edits: Edit[] = [{ start, end, text: name }];
   if (!pair.value || pair.value.range[0] === pair.value.range[1])
     return [...edits, setEmpty(pair, value)];
-  const [from, to] = pair.value.range;
+  const from = pair.value.range[0];
+  let to = boundary(pair.value).end;
   if (
     pair.srcToken?.value?.type === "block-map" ||
     pair.srcToken?.value?.type === "block-seq"
   ) {
+    to = afterComments(source, to, indent(source, pairStart(pair)));
     const padding = indent(source, from);
     const suffix = source.slice(from, to).match(/\r?\n$/)?.[0] ?? "";
     edits.push({
@@ -146,7 +223,10 @@ function replace(
       text: block(value, padding, unit, newline) + suffix,
     });
   } else {
-    edits.push({ start: from, end: to, text: flow(value) });
+    // A quoted JSON key can touch the value separator. Its plain YAML
+    // replacement needs a space before the flow mapping.
+    const gap = source[from - 1] === ":" ? " " : "";
+    edits.push({ start: from, end: to, text: gap + flow(value) });
   }
   return edits;
 }
@@ -159,7 +239,11 @@ function commentStart(source: string, end: number): number {
 
 function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   const start = pairStart(pair);
-  const end = (pair.value ?? pair.key).range[1];
+  const end = afterComments(
+    source,
+    boundary(pair.value ?? pair.key).end,
+    indent(source, start),
+  );
   const text = empty ? "{}" : "";
   const finish =
     source[end - 1] === "\n" ? end - (source[end - 2] === "\r" ? 2 : 1) : end;
@@ -170,9 +254,13 @@ function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   if (empty) return { start, end: finish, text };
   const line = source.lastIndexOf("\n", start - 1) + 1;
   const suffix = /^[ \t]*(?:\r?\n|$)/.exec(source.slice(finish));
-  return suffix
-    ? { start: line, end: finish + suffix[0].length, text }
-    : { start, end: commentStart(source, finish), text };
+  if (!suffix) return { start, end: commentStart(source, finish), text };
+  const stop = afterComments(
+    source,
+    finish + suffix[0].length,
+    indent(source, start),
+  );
+  return { start: line, end: stop, text };
 }
 
 function removeFlow(
@@ -275,16 +363,32 @@ function patch(
     edits.push(...replace(source, first, name, value, unit, newline));
     matches.shift();
   }
-  if (map.flow) edits.push(...removeFlow(source, map, new Set(matches)));
-  else
-    for (const [index, pair] of matches.entries())
-      edits.push(
-        removeBlock(
-          source,
-          pair,
-          index === 0 && matches.length === map.items.length,
-        ),
+  const removed = new Set(matches);
+  if (map.flow) edits.push(...removeFlow(source, map, removed));
+  else {
+    // A surviving |+ or >+ scalar owns its final newline through any
+    // contiguous run of removed entries. Never attach extra blank lines.
+    let scalarEnd: number | undefined;
+    for (const pair of map.items) {
+      if (!removed.has(pair)) {
+        const prior = pair.value && boundary(pair.value);
+        scalarEnd = prior?.keepsNewlines ? prior.end : undefined;
+        continue;
+      }
+      const edit = removeBlock(
+        source,
+        pair,
+        pair === first && matches.length === map.items.length,
       );
+      if (edit.start === scalarEnd && !edit.text) {
+        edit.end +=
+          /^(?:[ \t]*\r?\n)+/.exec(source.slice(edit.end))?.[0].length ?? 0;
+        scalarEnd = edit.end;
+        if (scalarEnd === source.length) edit.keepFinalNewline = true;
+      }
+      edits.push(edit);
+    }
+  }
   return edits;
 }
 
@@ -321,8 +425,14 @@ export function editYamlServer(
     // must precede the added member, so apply the member first.
     for (const edit of edits.reverse().sort((a, b) => b.start - a.start))
       result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
-    if (!value && !source.endsWith("\n")) result = result.replace(/\r?\n$/, "");
-    if (!isDeepStrictEqual(parse(result), expected)) throw new Error();
+    if (
+      !value &&
+      !source.endsWith("\n") &&
+      !edits.some((edit) => edit.keepFinalNewline)
+    )
+      result = result.replace(/\r?\n$/, "");
+    if (!isDeepStrictEqual(parse(result, { logLevel: "error" }), expected))
+      throw new Error();
     return bom + result;
   } catch {
     throw new Error(

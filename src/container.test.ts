@@ -16,6 +16,7 @@ import {
   createContainer,
   createLogoutCommandDependencies,
   loadAutoLoginAuthSessionMetadata,
+  readStagedSignIn,
   recordAuthFingerprint,
 } from "./container.js";
 import { AuthConfigError } from "./services/auth-config.js";
@@ -25,7 +26,7 @@ import {
   createValidTokenData,
   defaultClientRegistration,
 } from "./services/test-helpers.js";
-import { refreshExpiredToken } from "./services/token-manager.js";
+import { refreshExpiredToken, TokenManager } from "./services/token-manager.js";
 import { createCommandProgress } from "./shared/remote-progress.js";
 import {
   flushTelemetry,
@@ -162,6 +163,65 @@ describe("container auth dependencies", () => {
         );
       });
     });
+  });
+
+  it.each([
+    ["   ", "empty_override"],
+    ["\nfixture", "invalid_override"],
+    ["x\ny", "invalid_override"],
+    ["fixture\n", "authenticated"],
+    ["\u2603", "invalid_override"],
+  ] as const)(
+    "checks staged bearer header syntax (case %#)",
+    async (value, expected) => {
+      await withApiToken(value, async () => {
+        await withAuthStorageEnv("invalid", async () => {
+          expect(await readStagedSignIn()).toBe(expected);
+        });
+      });
+    },
+  );
+
+  it("clears a stale auto-login hint when staged setup finds no stored session", async () => {
+    const home = await mkdtemp(join(tmpdir(), "githits-staged-hint-"));
+    const dir = join(home, "githits", "auth");
+    try {
+      await mkdir(dir, { recursive: true });
+      const now = new Date().toISOString();
+      const hint = { createdAt: now, updatedAt: now, expiresAt: null };
+      await writeFile(
+        join(dir, "metadata.json"),
+        JSON.stringify({
+          version: 1,
+          sessions: {
+            "https://mcp.githits.com": hint,
+            "https://mcp-dev.githits.com": hint,
+          },
+        }),
+      );
+      await withEnvVars(
+        {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: home,
+          APPDATA: home,
+          GITHITS_ENV: "prod",
+          GITHITS_AUTH_STORAGE: "file",
+          GITHITS_MCP_URL: undefined,
+          GITHITS_API_TOKEN: undefined,
+        },
+        async () => {
+          expect(await loadAutoLoginAuthSessionMetadata()).toEqual(hint);
+          expect(await readStagedSignIn()).toBe("required");
+          expect(await loadAutoLoginAuthSessionMetadata()).toBeNull();
+          await withEnvVars({ GITHITS_ENV: "dev" }, async () => {
+            expect(await loadAutoLoginAuthSessionMetadata()).toEqual(hint);
+          });
+        },
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("auth status env-token path bypasses invalid auth storage config", async () => {
@@ -396,9 +456,6 @@ describe("createContainer", () => {
           const deps = await createContainer({ resolveStoredToken: false });
           expect(deps.mcpUrl).toBe("https://mcp-dev.githits.com");
           expect(deps.apiUrl).toBe("https://api-dev.githits.com");
-          expect(deps.agenticAskService.appUrl).toBe(
-            "https://dev.githits.com/",
-          );
           expect(deps.codeNavigationUrl).toBe("http://localhost:4000");
           expect((await createAuthCommandDependencies()).mcpUrl).toBe(
             deps.mcpUrl,
@@ -450,6 +507,66 @@ describe("createContainer", () => {
           expect(deps.grepService).toBeInstanceOf(GrepServiceImpl);
         }),
       ),
+    );
+  });
+
+  it("observes Research dispatch and headers across progress fallback and rejected sign-in refresh", async () => {
+    await withoutProxyEnv(async () =>
+      withApiToken(undefined, async () => {
+        const events: (string | number)[] = [];
+        const responses = [
+          new Response(null, {
+            status: 400,
+            headers: { "X-GitHits-Progress-Error": "rejected" },
+          }),
+          Response.json({ code: "AUTHENTICATION_REQUIRED" }, { status: 401 }),
+          Response.json({ display_markdown: "Answer" }),
+          Response.json({ code: "RATE_LIMITED" }, { status: 429 }),
+        ];
+        const original = globalThis.fetch;
+        const get = spyOn(TokenManager.prototype, "getToken").mockResolvedValue(
+          "old",
+        );
+        const refresh = spyOn(
+          TokenManager.prototype,
+          "forceRefresh",
+        ).mockResolvedValue("fresh");
+        globalThis.fetch = mock(async () =>
+          responses.shift(),
+        ) as unknown as typeof fetch;
+        try {
+          const { agenticAskService } = await createContainer({
+            resolveStoredToken: false,
+            onResearchAttempt: (event) =>
+              events.push(typeof event === "string" ? event : event.status),
+          });
+          const rejected = mock(() => {});
+          await agenticAskService.ask(
+            { question: "How?" },
+            { progress: { headers: {}, rejected } },
+          );
+          expect(rejected).toHaveBeenCalledWith("rejected");
+          expect(refresh).toHaveBeenCalledTimes(1);
+          await expect(
+            agenticAskService.ask({ question: "How?" }),
+          ).rejects.toMatchObject({ code: "RATE_LIMITED" });
+          expect(events).toEqual([
+            "dispatch",
+            400,
+            "dispatch",
+            401,
+            "refresh",
+            "dispatch",
+            200,
+            "dispatch",
+            429,
+          ]);
+        } finally {
+          globalThis.fetch = original;
+          get.mockRestore();
+          refresh.mockRestore();
+        }
+      }),
     );
   });
 
@@ -597,7 +714,7 @@ describe("createContainer", () => {
           },
           async () => {
             await expect(createContainer()).rejects.toThrow(
-              "OAuth client registration is missing or unreadable",
+              "saved sign-in details are missing or unreadable",
             );
 
             const deps = await createContainer({

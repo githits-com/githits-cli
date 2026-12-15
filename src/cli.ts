@@ -111,6 +111,12 @@ async function main(): Promise<void> {
 }
 
 await runCliMain(main, errorOutput);
+// Inquirer consumes Ctrl-C in raw mode. Restore the signal after cleanup so
+// POSIX parents observe the same termination as with the native command.
+if (process.exitCode === 130 && process.platform !== "win32") {
+  flushTelemetry(130);
+  process.kill(process.pid, "SIGINT");
+}
 
 function buildGettingStartedText(): string {
   return `

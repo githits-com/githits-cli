@@ -75,13 +75,14 @@ impl Keyring for SystemKeyring {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Account {
     Tokens,
     Client,
 }
 
 impl Account {
-    fn name(self, namespace: &str) -> String {
+    pub(super) fn name(self, namespace: &str) -> String {
         let kind = match self {
             Self::Tokens => "tokens",
             Self::Client => "client",

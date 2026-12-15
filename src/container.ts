@@ -1,3 +1,4 @@
+import { validateHeaderValue } from "node:http";
 import {
   type AdvisoryService,
   AdvisoryServiceImpl,
@@ -309,6 +310,37 @@ export async function createAuthStatusDependencies(): Promise<AuthCommandDepende
   }));
 }
 
+export type StagedSignIn =
+  | "authenticated"
+  | "required"
+  | "unsaved"
+  | "empty_override"
+  | "invalid_override";
+
+/** Local status only. The existing auth fetch binds network settings on refresh. */
+export async function readStagedSignIn(): Promise<StagedSignIn> {
+  getGitHitsEnvironment();
+  const deps = await createAuthStatusDependencies();
+  if (deps.envApiToken) {
+    // Fetch strips trailing HTTP whitespace from the complete header value.
+    const value = deps.envApiToken.replace(/[ \t\r\n]+$/, "");
+    if (!value) return "empty_override";
+    try {
+      validateHeaderValue("Authorization", `Bearer ${value}`);
+      return "authenticated";
+    } catch {
+      return "invalid_override";
+    }
+  }
+  const status = await new TokenManager(deps).savedSignInStatus();
+  if (status === "required") {
+    await new AuthSessionMetadataStorage(deps.fileSystemService).clear(
+      deps.mcpUrl,
+    );
+  }
+  return status;
+}
+
 /**
  * Dependencies required by the application.
  */
@@ -354,9 +386,13 @@ export interface Dependencies {
   clientHeaders: ClientHeaderBuilder;
   /** Active credential provider shared by CLI-only account services. */
   tokenProvider: TokenProvider;
+  /** OAuth only. Reports whether the refreshed sign-in was persisted. */
+  refreshSignIn?: TokenManager["refreshSignIn"];
 }
 
 export interface CreateContainerOptions {
+  /** Observe CLI Research dispatch, response headers, and rejected-attempt refresh. */
+  onResearchAttempt?: (event: "dispatch" | "refresh" | Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
   openProviderRecovery?: boolean;
   /** Resolve stored OAuth immediately. Disable for MCP startup to avoid keychain prompts until first tool use. */
@@ -441,7 +477,25 @@ function networkClients(
     authService,
     api() {
       const apiUrl = getApiUrl();
-      const ask = new AgenticAskServiceImpl(apiUrl, tokenProvider, fetchFn, {
+      const { onResearchAttempt } = options;
+      const askFetch = onResearchAttempt
+        ? ((async (...args: Parameters<typeof fetch>): Promise<Response> => {
+            onResearchAttempt("dispatch");
+            const response = await fetchFn(...args);
+            onResearchAttempt(response);
+            return response;
+          }) as typeof fetch)
+        : fetchFn;
+      const askTokens = onResearchAttempt
+        ? {
+            getToken: () => tokenProvider.getToken(),
+            forceRefresh: () => {
+              onResearchAttempt("refresh");
+              return tokenProvider.forceRefresh();
+            },
+          }
+        : tokenProvider;
+      const ask = new AgenticAskServiceImpl(apiUrl, askTokens, askFetch, {
         ...serviceRuntime,
         timeoutMs: AGENTIC_ASK_REQUEST_TIMEOUT_MS,
       });
@@ -460,7 +514,6 @@ function networkClients(
         clientHeaders,
         tokenProvider,
         agenticAskService: {
-          appUrl: ask.appUrl,
           ask: (...args) => ask.ask(...args).catch(recoverProvider),
         },
         githitsService: {
@@ -513,11 +566,6 @@ export async function createLocalMcpClients(
       search: async (...args) => getApi().githitsService.search(...args),
     },
     agenticAskService: {
-      // Error formatting can only use an app URL from a successfully bound
-      // client. Never retry failed configuration while reporting that failure.
-      get appUrl() {
-        return api?.agenticAskService.appUrl;
-      },
       ask: async (...args) => getApi().agenticAskService.ask(...args),
     },
     codeNavigationService: {
@@ -581,6 +629,7 @@ export async function createContainer(
     const local = await createLocalDependencies();
     const clients = networkClients(local, options);
     const api = clients.api();
+    const tokenManager = api.tokenProvider;
     const source = clients.source();
     let apiToken = local.envApiToken || undefined;
     if (!apiToken && (options.resolveStoredToken ?? true)) {
@@ -602,6 +651,10 @@ export async function createContainer(
       ...source,
       apiToken,
       hasValidToken: apiToken !== undefined,
+      refreshSignIn:
+        tokenManager instanceof TokenManager
+          ? () => tokenManager.refreshSignIn()
+          : undefined,
     };
   });
 }

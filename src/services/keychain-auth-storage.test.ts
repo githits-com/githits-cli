@@ -107,6 +107,7 @@ describe("KeychainAuthStorage", () => {
         "githits",
         `v1:tokens:${BASE_URL}`,
         JSON.stringify(tokenData),
+        "rotation",
       );
     });
   });

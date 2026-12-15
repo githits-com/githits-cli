@@ -247,7 +247,56 @@ async fn required_only_refresh_records_deprecation_without_fetching_latest() {
     assert!(written.required_notice("0.2.0", NPM_UPDATE, true).is_none());
 }
 
+#[tokio::test]
+async fn compiled_version_replaces_a_different_deprecated_installation() {
+    let mut previous = cache_at(NOW, "999.0.0");
+    previous
+        .current_version_status
+        .as_mut()
+        .unwrap()
+        .deprecated_reason = Some("old release".into());
+    previous.checked_at = None;
+    assert!(
+        previous
+            .required_notice(CURRENT_VERSION, NPM_UPDATE, true)
+            .is_none()
+    );
+    let (written, _) = verify_refresh_for(
+        CURRENT_VERSION,
+        previous,
+        true,
+        vec![
+            (
+                concat!("/githits/", env!("CARGO_PKG_VERSION")),
+                Some(("200 OK", r#"{"deprecated":"current release"}"#)),
+            ),
+            (DIST_TAGS, NEW_LATEST),
+        ],
+    )
+    .await;
+    assert_eq!(written.latest_version.as_deref(), Some("0.4.0"));
+    assert_eq!(
+        written.current_version_status.as_ref().unwrap().version,
+        CURRENT_VERSION
+    );
+    let error = written
+        .required_notice(CURRENT_VERSION, NPM_UPDATE, true)
+        .unwrap();
+    let error: Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["code"], "UPDATE_REQUIRED");
+    assert_eq!(error["details"]["reason"], "current release");
+}
+
 async fn verify_registry_refresh(
+    cached: Cache,
+    advisory: bool,
+    responses: Vec<(&'static str, Response)>,
+) -> (Cache, Option<String>) {
+    verify_refresh_for("0.2.0", cached, advisory, responses).await
+}
+
+async fn verify_refresh_for(
+    current: &str,
     cached: Cache,
     advisory: bool,
     responses: Vec<(&'static str, Response)>,
@@ -294,7 +343,7 @@ async fn verify_registry_refresh(
         Cache::load(&path),
         &path,
         &registry,
-        "0.2.0",
+        current,
         advisory.then_some(checked),
         || {
             Client::builder()

@@ -4,6 +4,7 @@ import {
   type LoginFlowResult,
   type LoginOptions,
   printAutoLoginRecoveryHint,
+  printLoginFailure,
 } from "../commands/login.js";
 import type { AuthSessionMetadata } from "../services/auth-session-metadata-storage.js";
 import { getCommandPath, maybeAutoLoginBeforeCommand } from "./auto-login.js";
@@ -24,18 +25,33 @@ export interface RootCliPreActionDependencies {
   exit?: (code: number) => void;
 }
 
-export function registerRootCliPreAction(
+export function registerRootCliPreAction<
+  T extends LoginDependencies & { hasValidToken: boolean },
+>(
   program: Command,
-  deps: RootCliPreActionDependencies,
+  deps: Omit<RootCliPreActionDependencies, "createContainer"> & {
+    createContainer: () => Promise<T>;
+  },
   registerDeferredCommands: (
-    autoLogin: (command: Command) => Promise<void>,
+    autoLogin: (command: Command) => Promise<T | undefined>,
   ) => readonly Command[],
   beforeAction?: (command: Command) => void,
 ): void {
   const preAction = createRootCliPreAction(deps);
-  const deferred = registerDeferredCommands((command) =>
-    preAction(program, command),
-  );
+  const deferred = registerDeferredCommands(async (command) => {
+    // Reuse a credential resolved during bootstrap. A proactive refresh may
+    // have rotated it without being able to replace the stored record.
+    let authenticated: T | undefined;
+    await createRootCliPreAction({
+      ...deps,
+      createContainer: async () => {
+        const container = await deps.createContainer();
+        if (container.hasValidToken) authenticated = container;
+        return container;
+      },
+    })(program, command);
+    return authenticated;
+  });
   program.hook("preAction", async (root, actionCommand) => {
     const command = actionCommand ?? root;
     beforeAction?.(command);
@@ -80,6 +96,7 @@ export function createRootCliPreAction(
       console.error(
         JSON.stringify({
           error: failureMessage,
+          ...(authResult.action && { details: { action: authResult.action } }),
           code: authResult.code ?? "AUTH_REQUIRED",
           retryable: authResult.code === "KEYCHAIN_TIMEOUT",
         }),
@@ -88,8 +105,11 @@ export function createRootCliPreAction(
       return;
     }
 
-    console.error(`${failureMessage}\n`);
-    printAutoLoginRecoveryHint(failureMessage);
+    printLoginFailure(
+      failureMessage,
+      authResult.action,
+      printAutoLoginRecoveryHint,
+    );
     (deps.exit ?? process.exit)(1);
   };
 }

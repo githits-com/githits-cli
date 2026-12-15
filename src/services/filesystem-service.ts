@@ -1,10 +1,13 @@
+import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath as realpathPath,
   rename as renamePath,
   rmdir,
@@ -13,7 +16,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 
 /**
  * Service interface for file system operations.
@@ -21,7 +24,12 @@ import { dirname, join } from "node:path";
  */
 export interface FileSystemService {
   /** Read file contents as string */
-  readFile(path: string): Promise<string>;
+  readFile(path: string, decoding?: "strict"): Promise<string>;
+
+  /** Return a dangling file or ancestor link and its intended target. */
+  danglingLink(
+    path: string,
+  ): Promise<{ link: string; target: string } | undefined>;
 
   /** Write string contents to file with optional mode */
   writeFile(path: string, contents: string, mode?: number): Promise<void>;
@@ -75,6 +83,9 @@ export interface FileSystemService {
   /** Check the path itself for a symbolic link; return false when missing. */
   isSymbolicLink(path: string): Promise<boolean>;
 
+  /** Immediate destination, retaining any intermediate symbolic links. */
+  linkTarget(path: string): Promise<string | undefined>;
+
   /** Check if the followed path is a regular file; return false when missing. */
   isFile(path: string): Promise<boolean>;
 
@@ -92,12 +103,57 @@ export interface FileSystemService {
   ): Promise<void>;
 }
 
+export class InvalidUtf8Error extends Error {
+  constructor(readonly path: string) {
+    super("Invalid UTF-8");
+  }
+}
+
 /**
  * Production implementation using node:fs/promises.
  */
 export class FileSystemServiceImpl implements FileSystemService {
-  async readFile(path: string): Promise<string> {
-    return readFile(path, "utf-8");
+  async readFile(path: string, decoding?: "strict"): Promise<string> {
+    if (!decoding) return readFile(path, "utf-8");
+    const bytes = await readFile(path);
+    if (!isUtf8(bytes)) throw new InvalidUtf8Error(path);
+    return bytes.toString("utf8");
+  }
+
+  async danglingLink(
+    path: string,
+  ): Promise<{ link: string; target: string } | undefined> {
+    for (let link = path; ; link = dirname(link)) {
+      try {
+        await stat(link);
+        return undefined;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+      if (await this.isSymbolicLink(link)) {
+        // Resolve leading parent steps from the existing link directory.
+        // Leave "missing/../file" intact: the OS must traverse "missing".
+        let target = link;
+        do {
+          let value = await readlink(target);
+          if (isAbsolute(value)) target = value;
+          else {
+            let base = dirname(target);
+            while (
+              value.startsWith(`..${sep}`) ||
+              value.startsWith(`.${sep}`)
+            ) {
+              if (value.startsWith(`..${sep}`))
+                base = dirname(await realpathPath(base));
+              value = value.slice(value.indexOf(sep) + 1);
+            }
+            target = `${base}${sep}${value}`;
+          }
+        } while (await this.isSymbolicLink(target));
+        return { link, target };
+      }
+      if (dirname(link) === link) return undefined;
+    }
   }
 
   async writeFile(
@@ -201,9 +257,19 @@ export class FileSystemServiceImpl implements FileSystemService {
     try {
       return (await lstat(path)).isSymbolicLink();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return false;
       throw error;
     }
+  }
+
+  async linkTarget(path: string): Promise<string | undefined> {
+    if (!(await this.isSymbolicLink(path))) return;
+    const target = await readlink(path);
+    // A symlink before ".." must be traversed before the parent step.
+    return isAbsolute(target)
+      ? target
+      : `${await realpathPath(dirname(path))}${sep}${target}`;
   }
 
   async isFile(path: string): Promise<boolean> {
@@ -239,6 +305,9 @@ export class FileSystemServiceImpl implements FileSystemService {
     }
     try {
       await writeFile(tmpPath, contents, { mode });
+      // File creation applies the process umask even to a preserved mode.
+      if (normalizedMaximum === undefined && process.platform !== "win32")
+        await chmod(tmpPath, mode);
       await renamePath(tmpPath, path);
     } catch (error) {
       // Clean up temp file on failure

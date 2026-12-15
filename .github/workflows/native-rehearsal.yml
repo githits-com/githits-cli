@@ -1,0 +1,175 @@
+name: Unsigned native npm rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA of the implementation to rehearse
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REVISION: ${{ inputs.commit }}
+
+jobs:
+  prepare:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.matrix.outputs.targets }}
+      launches: ${{ steps.matrix.outputs.launches }}
+    steps:
+      - run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".node-version"
+          package-manager-cache: false
+      - &export
+        name: Export a disposable copy
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          bun install --frozen-lockfile
+          mkdir rehearsal
+          git archive HEAD | tar -xf - -C rehearsal
+          (cd rehearsal && bun install --frozen-lockfile)
+      - name: Check committed and derived versions
+        id: matrix
+        run: |
+          bun run plugins:check
+          cargo metadata --format-version 1 --locked > /dev/null
+          bun -e '
+            import {targets} from "./src/cli/native-targets.mjs";
+            import {prepare,versions} from "./scripts/native-npm/versions.ts";
+            import root from "./package.json";
+            for(const version of Object.values(versions(root.version))) await prepare("rehearsal",version);
+            const pinned=(await Bun.file(".node-version").text()).trim();
+            const launches=targets.flatMap(t=>[pinned,...(t.cpu==="x64"?["20.18.1"]:[])].map(node=>({...t,node})));
+            require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "targets="+JSON.stringify(targets)+"\nlaunches="+JSON.stringify(launches)+"\n");
+          '
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.targets) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.triple }}
+      BINARY: ${{ matrix.executable }}
+    steps:
+      - *checkout
+      - *bun
+      - *node
+      - *export
+      - name: Build candidate and check the compiled version
+        run: |
+          bun -e 'import {prepare,versions} from "./scripts/native-npm/versions.ts";import root from "./package.json";await prepare("rehearsal",versions(root.version).candidate)'
+          cd rehearsal
+          rustup target add "$TARGET"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends musl-tools dbus gnome-keyring libglib2.0-bin python3-dbus python3-gi
+          fi
+          cargo build --locked --release -p githits --target "$TARGET"
+          cargo test --locked --release -p githits --target "$TARGET" --bin githits update_check::tests
+          mkdir -p ../artifact/bin
+          cp "target/$TARGET/release/${BINARY##*/}" "../artifact/$BINARY"
+      - name: Check Linux executable and private Secret Service
+        if: runner.os == 'Linux'
+        run: |
+          cd rehearsal
+          cli="../artifact/$BINARY"
+          readelf -ld "$cli" > elf.txt
+          if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
+          python3 scripts/cli-smoke-native-tls.py "$cli"
+          cargo test --locked --release --target "$TARGET" -p githits --bin githits --no-run --message-format=json > test.json
+          creation=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "githits" and .profile.test) | .executable' test.json)
+          bash scripts/linux-keychain-smoke.sh "$(realpath "$cli")" "$creation"
+          for image in alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391; do
+            docker pull "$image"
+            bun scripts/cli-smoke-no-libdbus.ts "$(realpath "$cli")" "$image"
+          done
+      - name: Record verified build
+        run: |
+          bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {packageBinary} from "./scripts/native-npm/collect.ts";await packageBinary("artifact",targets.find(t=>t.triple===process.env.TARGET),process.env.REVISION)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.triple }}
+          path: artifact/*.tar.gz
+          if-no-files-found: error
+
+  collect:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *bun
+      - *node
+      - *export
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: builds
+      - name: Verify binaries and pack candidate, control and rollback
+        run: |
+          bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {collect} from "./scripts/native-npm/collect.ts"; import {resolve} from "node:path";await collect(targets,process.env.REVISION,resolve("rehearsal"),resolve("builds"),resolve("packs"))'
+          cat packs/manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-registry
+          path: packs/
+          if-no-files-found: error
+
+  launch:
+    needs: [prepare, collect]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.launches) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout
+      - *bun
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: local-registry
+          path: packs
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Exercise local npm launch paths
+        env:
+          NODE_PIN: ${{ matrix.node }}
+          TARGET: ${{ matrix.triple }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          bun install --frozen-lockfile
+          bun -e 'import {targets} from "./src/cli/native-targets.mjs";import {verify} from "./scripts/native-npm/verify.ts";await verify("packs",targets.find(t=>t.triple===process.env.TARGET),process.env.REVISION,process.env.NODE_PIN)' | tee report.jsonl
+      - if: always() && hashFiles('report.jsonl') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-${{ matrix.triple }}-${{ matrix.node }}
+          path: report.jsonl

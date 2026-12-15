@@ -16,7 +16,20 @@ let mockGetPassword: (
 let mockSetPassword: (password: string) => void | Promise<void> = () => {};
 let mockDeleteCredential: () => boolean | Promise<boolean> = () => false;
 
+const kernelDeletes = mock(
+  (_service: string, _account: string, _store: string): void => {},
+);
 mock.module("@napi-rs/keyring", () => ({
+  Entry: class {
+    constructor(
+      readonly service: string,
+      readonly account: string,
+      readonly options: { linux: { store: string } },
+    ) {}
+    deleteCredential(): void {
+      kernelDeletes(this.service, this.account, this.options.linux.store);
+    }
+  },
   AsyncEntry: class MockAsyncEntry {
     constructor(
       readonly service: string,
@@ -37,6 +50,27 @@ mock.module("@napi-rs/keyring", () => ({
 // Import after mock.module so the mock is active
 const { KeyringServiceImpl, keychainWaitNotice } = await import(
   "./keyring-service.js"
+);
+
+it.skipIf(process.platform !== "linux")(
+  "clears both inactive Linux accounts through keyutils without a bus",
+  async () => {
+    const { clearLinuxKeychainWithoutPrompt } = await import(
+      "./linux-secret-service.js"
+    );
+    const original = process.env.DBUS_SESSION_BUS_ADDRESS;
+    process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/dev/null/missing";
+    try {
+      await clearLinuxKeychainWithoutPrompt("githits", ["tokens", "client"]);
+      expect(kernelDeletes.mock.calls).toEqual([
+        ["githits", "tokens", "keyutils"],
+        ["githits", "client", "keyutils"],
+      ]);
+    } finally {
+      if (original === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+      else process.env.DBUS_SESSION_BUS_ADDRESS = original;
+    }
+  },
 );
 
 describe("KeyringServiceImpl", () => {

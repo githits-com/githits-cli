@@ -204,7 +204,7 @@ export function validateAccountsUrl(value: string): string {
     url.href.includes("#")
   ) {
     throw new ServiceUrlConfigError(
-      "Invalid GITHITS_ACCOUNTS_URL: remove userinfo, query and fragment.",
+      "Invalid GITHITS_ACCOUNTS_URL: remove the user name, password, query and fragment.",
     );
   }
   return url.href.replace(/\/+$/, "");

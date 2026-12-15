@@ -1,3 +1,4 @@
+use super::status::{Check, State};
 use super::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -35,15 +36,15 @@ fn catalog_matches_the_skill_hosts_and_scopes() {
 #[tokio::test]
 async fn failed_and_timed_out_probes_are_unavailable() {
     assert!(
-        run("nonexistent-githits-test-command", &[], 2000)
+        run("test", "nonexistent-githits-test-command", &[], 2000)
             .await
             .is_none()
     );
     #[cfg(unix)]
-    assert!(run("/bin/sleep", &["5"], 10).await.is_none());
+    assert!(run("test", "/bin/sleep", &["5"], 10).await.is_none());
 }
 
-fn stub(bin: &Path, name: &str, body: &str) {
+pub(super) fn stub(bin: &Path, name: &str, body: &str) {
     #[cfg(windows)]
     fs::write(
         bin.join(format!("{name}.cmd")),
@@ -86,17 +87,28 @@ fn compare_init_hosts() {
         #[cfg(unix)]
         std::os::unix::fs::symlink("/usr/bin/which", bin.join("which")).unwrap();
         stub(&bin, "claude", "echo ok");
+        stub(&bin, "gemini", "echo ok");
+        let codex_result = if variant == "default" {
+            r#"{"name":"githits","transport":{"type":"streamable_http"}}"#
+        } else {
+            r#"{"name":"githits","transport":{"type":"stdio"}}"#
+        };
+        let report = if cfg!(windows) {
+            format!("echo {codex_result}")
+        } else {
+            format!("echo '{codex_result}'")
+        };
         stub(
             &bin,
             "codex",
             if variant == "fallback" {
                 "exit 1"
             } else {
-                "echo ok"
+                &report
             },
         );
         if variant == "default" {
-            stub(&bin, "pi", "echo ok");
+            stub(&bin, "pi", "echo npm:pi-mcp-adapter@1.2.3");
             stub(&bin, "q", "echo ok");
         } else {
             stub(&bin, "qchat", "echo ok");
@@ -107,7 +119,7 @@ fn compare_init_hosts() {
                 global.clone()
             };
             fs::create_dir_all(&dir).unwrap();
-            stub(&dir, "pi", "echo ok");
+            stub(&dir, "pi", "echo npm:pi-mcp-adapter");
             fs::write(project.join("global-dir.txt"), global.to_str().unwrap()).unwrap();
             let output = if cfg!(windows) {
                 "type global-dir.txt"
@@ -125,6 +137,9 @@ fn compare_init_hosts() {
             ])
             .env_clear()
             .current_dir(&project)
+            .env("TMPDIR", &home)
+            .env("TEMP", &home)
+            .env("TMP", &home)
             .env("HOME", &home)
             .env("USERPROFILE", &home)
             .env("PATH", &bin)
@@ -156,6 +171,16 @@ fn compare_init_hosts() {
                 child.env(key, home.join(key));
             }
         }
+        let vars: std::collections::BTreeMap<_, _> = child
+            .get_envs()
+            .filter_map(|(key, value)| Some((key.to_str()?, value?.to_str()?)))
+            .collect();
+        let paths = Paths {
+            home: &home,
+            cwd: &project,
+            variable: &|key| vars.get(key).map(|s| s.to_string()),
+        };
+        seed_scan(&Catalog::load(), &paths, variant, &root);
         assert!(child.status().unwrap().success(), "{variant}");
     }
 }
@@ -166,6 +191,12 @@ async fn isolated_factory_comparison() {
     let Ok(bun) = env::var("TEST_BUN") else {
         return;
     };
+    let catalog = Catalog::load();
+    let paths = Paths {
+        home: &PathBuf::from(env::var_os("HOME").unwrap()),
+        cwd: &env::current_dir().unwrap(),
+        variable: &|key| env::var(key).ok(),
+    };
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/compare-init-hosts.ts");
     let output = Process::new(bun).arg(script).output().unwrap();
     assert!(
@@ -173,16 +204,24 @@ async fn isolated_factory_comparison() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
-    let catalog = Catalog::load();
-    let paths = Paths {
-        home: &PathBuf::from(env::var_os("HOME").unwrap()),
-        cwd: &env::current_dir().unwrap(),
-        variable: |key| env::var(key).ok(),
-    };
+    #[derive(Deserialize)]
+    struct Setup {
+        hosts: Vec<Value>,
+        skills: Vec<String>,
+    }
+    let Setup {
+        hosts: expected,
+        skills,
+    } = serde_json::from_slice(&output.stdout).unwrap();
+    let mut embedded: Vec<_> = guidance::CATALOG
+        .iter()
+        .flat_map(|(name, files)| files.iter().map(move |(path, _)| format!("{name}/{path}")))
+        .collect();
+    embedded.sort_unstable();
+    assert_eq!(embedded, skills, "packaged guidance files");
     assert_eq!(catalog.hosts.len(), expected.len());
     for ((id, host), oracle) in catalog.hosts.iter().zip(expected) {
-        let available = catalog.availability(host, &paths).await;
+        let available = catalog.availability(id, &paths).await;
         let mut routes = vec![];
         for profile in [Profile::Local, Profile::Remote] {
             for scope in [Scope::User, Scope::Project] {
@@ -201,6 +240,7 @@ async fn isolated_factory_comparison() {
                     value["key"] = json!(route.key);
                     value["shape"] = json!(format!("{:?}", route.shape));
                     value["format"] = json!(route.format);
+                    value["entry"] = route.shape.entry();
                 }
                 routes.push(value);
             }
@@ -209,9 +249,38 @@ async fn isolated_factory_comparison() {
             .as_ref()
             .and_then(|a| a.command.as_ref())
             .filter(|_| matches!(host.probe, Some(Probe::Global)) || host.alternative.is_some());
+        let mut scans = vec![];
+        for requested in [Some(Profile::Local), Some(Profile::Remote), None] {
+            for scope in [Scope::User, Scope::Project] {
+                let scan = catalog.scan_host(id, &paths, scope, requested).await;
+                let state = match scan.state {
+                    State::NotDetected => "not_detected",
+                    State::Unsupported => "unsupported",
+                    State::Manual { .. } => "manual",
+                    State::Checked(Check::NotConfigured) => "not_configured",
+                    State::Checked(Check::Configured) => "configured",
+                    State::Checked(Check::NonCanonical) => "non_canonical",
+                    State::Checked(Check::Disabled) => "disabled",
+                    State::Checked(Check::ProbeFailed) => "probe_failed",
+                };
+                let legacy = match scan.state {
+                    State::Manual { legacy_configured } => Some(legacy_configured),
+                    _ => None,
+                };
+                scans.push(json!([
+                    if scan.profile == Profile::Remote {
+                        "remote"
+                    } else {
+                        "local"
+                    },
+                    state,
+                    legacy
+                ]));
+            }
+        }
         let actual = json!({"id":id,"name":host.name,"paths":catalog.detection_paths(host,&paths),
             "directory":host.directory_url,"unsupported":host.unsupported,
-            "detected":available.is_some(),"command":command,"routes":routes});
+            "detected":available.is_some(),"command":command,"routes":routes,"scans":scans});
         assert_eq!(actual, oracle, "{id}");
         let variant = env::var("VARIANT").unwrap();
         match id.as_str() {
@@ -221,6 +290,85 @@ async fn isolated_factory_comparison() {
             "codex-cli" => assert_eq!(available.is_some(), variant != "fallback"),
             "cline" => assert!(available.is_none()),
             _ => (),
+        }
+    }
+}
+
+fn seed_scan(catalog: &Catalog, paths: &Paths<'_>, variant: &str, root: &Path) {
+    let profile = if variant == "overrides" {
+        Profile::Local
+    } else {
+        Profile::Remote
+    };
+    for (id, host) in &catalog.hosts {
+        if id == "cline" {
+            continue;
+        }
+        for scope in [Scope::User, Scope::Project] {
+            let Some(route) = catalog.route(host, paths, scope, profile) else {
+                continue;
+            };
+            assert!(route.path.starts_with(root));
+            fs::create_dir_all(route.path.parent().unwrap()).unwrap();
+            if variant == "fallback" && id == "zed" {
+                fs::create_dir(&route.path).unwrap();
+                continue;
+            }
+            let mut entry = route.shape.entry();
+            if variant == "fallback" {
+                entry["disabled"] = json!(true);
+            }
+            let document = json!({(route.key):{(route.server_name):entry}});
+            let content = match route.format {
+                ConfigFormat::Toml => toml::to_string(&document).unwrap(),
+                ConfigFormat::Yaml if variant == "overrides" =>
+                    "base: &base {url: https://mcp.githits.com, auth: oauth}\nmcp_servers:\n  GitHits:\n    <<: *base\n".to_string(),
+                ConfigFormat::Yaml if variant == "fallback" =>
+                    "mcp_servers:\n  GitHits:\n    enabled: no\n".to_string(),
+                ConfigFormat::Yaml => {
+                    "mcp_servers:\n  GitHits:\n    url: https://mcp.githits.com\n    auth: oauth\n"
+                        .to_string()
+                }
+                ConfigFormat::Json if variant == "fallback" && id == "cursor" => "{".to_owned(),
+                ConfigFormat::Json if id == "kilo-code" => format!("// header\n{document}"),
+                ConfigFormat::Json => document.to_string(),
+            };
+            let mut bytes = content.into_bytes();
+            if variant == "default" && id == "cursor" {
+                bytes.splice(1..1, b"\"other\":\"\xff\",".iter().copied());
+            }
+            fs::write(route.path, bytes).unwrap();
+        }
+    }
+}
+
+#[test]
+fn claude_user_jsonc_and_disabled_entries() {
+    let catalog = Catalog::load();
+    let paths = Paths {
+        home: Path::new("home"),
+        cwd: Path::new("project"),
+        variable: &|_| None,
+    };
+    for profile in [Profile::Local, Profile::Remote] {
+        let route = catalog
+            .route(&catalog.hosts["claude-code"], &paths, Scope::User, profile)
+            .unwrap();
+        for (fields, expected) in [
+            (json!({}), Check::Configured),
+            (json!({"disabled":true}), Check::Disabled),
+            (json!({"enabled":false}), Check::Disabled),
+            (json!({"enabled":null}), Check::ProbeFailed),
+            (json!({"enabled":false,"args":42}), Check::ProbeFailed),
+            (json!({"disabled":"true"}), Check::ProbeFailed),
+        ] {
+            let mut entry = route.shape.entry();
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let text = format!("\u{feff}{{// user\n \"mcpServers\":{{\"githits\":{entry},}}}}");
+            assert_eq!(config::classify("claude-code", &route, &text), expected);
         }
     }
 }

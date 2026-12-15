@@ -3,6 +3,8 @@
 // Windows or a detached shell without an inherited POSIX terminal.
 import { deepStrictEqual, ok } from "node:assert";
 import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellQuote } from "../packages/mcp/src/shared/shell-quote.ts";
 import { withMcpClient } from "./mcp-call.ts";
@@ -17,6 +19,8 @@ import {
 const { target: native, remainingArgs } = parseCliLaunchTarget(
   process.argv.slice(2),
 );
+const npm = remainingArgs[0] === "--npm";
+if (npm) remainingArgs.shift();
 const posix = remainingArgs.length === 1 && remainingArgs[0] === "--posix";
 ok(
   native.kind === "native" && (remainingArgs.length === 0 || posix),
@@ -25,11 +29,15 @@ ok(
 
 // Both CI jobs build the CLI for setup smoke first. Exercise the shipped
 // Node entry point without loading the source module graph in every child.
-const { target: built } = parseCliLaunchTarget([
-  "--cli-entry",
-  fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
-]);
-const targets = [built, native];
+const targets = npm
+  ? [native]
+  : [
+      parseCliLaunchTarget([
+        "--cli-entry",
+        fileURLToPath(new URL("../dist/cli.js", import.meta.url)),
+      ]).target,
+      native,
+    ];
 
 const isolated = createIsolatedSmokeEnvironment("githits-session-smoke-", {
   PATH: process.env.PATH,
@@ -51,14 +59,55 @@ const api = Bun.serve({
     return new Response(null, { status: 401 });
   },
 });
+// An isolated npm prefix and cache come from the parent rehearsal. Observe
+// the parent at the JS entry itself so npm's own wrapper processes count.
+const caller = join(isolated.root, "caller");
+const observer = join(isolated.root, "observe.cjs");
+if (npm)
+  writeFileSync(
+    observer,
+    `
+  const fs = require("node:fs");
+  if (process.argv[1] && require("node:path").basename(fs.realpathSync(process.argv[1]))==="cli.js")
+    fs.writeFileSync(${JSON.stringify(caller)},String(process.ppid));
+`,
+  );
+const registry = process.env.npm_config_registry;
+const proxy = process.env.HTTPS_PROXY;
+if (npm) {
+  const local = /^http:\/\/127\.0\.0\.1:\d+$/;
+  ok(
+    registry && local.test(registry) && proxy && local.test(proxy),
+    "The npm rehearsal requires a loopback registry and proxy",
+  );
+}
 const env = {
   ...isolated.env,
+  ...(npm
+    ? {
+        // Only the rehearsal's physical cache and seeded update record are shared.
+        npm_config_registry: registry as string,
+        npm_config_cache: join(process.cwd(), "cache"),
+        npm_config_prefix: join(isolated.root, "prefix"),
+        npm_config_userconfig: join(isolated.root, "user.npmrc"),
+        npm_config_globalconfig: join(isolated.root, "global.npmrc"),
+        npm_config_audit: "false",
+        npm_config_fund: "false",
+        npm_config_update_notifier: "false",
+        npm_config_fetch_retries: "0",
+        HTTP_PROXY: proxy as string,
+        HTTPS_PROXY: proxy as string,
+        NO_PROXY: "localhost,127.0.0.1",
+        XDG_CONFIG_HOME: process.cwd(),
+        APPDATA: process.cwd(),
+        NODE_OPTIONS: `--require "${observer.replaceAll("\\", "/")}"`,
+      }
+    : { npm_lifecycle_event: "npx" }),
   GITHITS_API_URL: api.url.origin,
   GITHITS_PUBLIC_API_URL: api.url.origin,
   GITHITS_MCP_URL: api.url.origin,
   GITHITS_CODE_NAV_URL: api.url.origin,
   GITHITS_API_TOKEN: "synthetic-session-smoke-token",
-  npm_lifecycle_event: "npx",
   NO_COLOR: "1",
 };
 
@@ -100,6 +149,11 @@ async function checkParentAndMarkers(): Promise<void> {
   const cases: Array<[string, Record<string, string>, string]> = [
     ["parent fallback", {}, hash(String(process.pid))],
     [
+      "Claude",
+      { CLAUDE_CODE_SESSION_ID: "claude-marker" },
+      hash("claude-marker"),
+    ],
+    [
       "Windows Terminal marker",
       { WT_SESSION: terminal, VSCODE_PID: "editor-window" },
       hash(terminal),
@@ -123,15 +177,33 @@ async function checkParentAndMarkers(): Promise<void> {
     for (const [label, markers, session] of cases) {
       requests = [];
       const { code } = await runCli(target, label, markers);
+      const expected = () =>
+        npm && label === "parent fallback"
+          ? hash(readFileSync(caller, "utf8"))
+          : session;
       ok(
         code === "AUTH_REQUIRED",
         `${target.kind} CLI ${label} must reach the loopback fixture`,
       );
       deepStrictEqual(
         requests,
-        [{ name: "githits-cli", session }],
+        [{ name: "githits-cli", session: expected() }],
         `${target.kind} CLI ${label}`,
       );
+      if (npm || label === "Windows Terminal marker") {
+        requests = [];
+        await withMcpClient(target, { env: { ...env, ...markers } }, (client) =>
+          client.callTool({
+            name: "pkg_info",
+            arguments: { target: "npm:express" },
+          }),
+        );
+        deepStrictEqual(
+          requests,
+          [{ name: "githits-cli/mcp", session: expected() }],
+          `${target.kind} stdio server ${label}`,
+        );
+      }
     }
 
     requests = [];
@@ -144,21 +216,6 @@ async function checkParentAndMarkers(): Promise<void> {
       `${target.kind} CLI must report a redacted invalid override`,
     );
     deepStrictEqual(requests, [], "Invalid overrides must make no API request");
-
-    await withMcpClient(
-      target,
-      { env: { ...env, WT_SESSION: terminal } },
-      (client) =>
-        client.callTool({
-          name: "pkg_info",
-          arguments: { target: "npm:express" },
-        }),
-    );
-    deepStrictEqual(
-      requests,
-      [{ name: "githits-cli/mcp", session: hash(terminal) }],
-      `${target.kind} stdio server Windows Terminal marker`,
-    );
   }
 }
 
@@ -198,14 +255,9 @@ async function checkPosixTerminals(): Promise<void> {
 
     deepStrictEqual(
       requests.map(({ name }) => name),
-      [
-        "githits-cli",
-        "githits-cli",
-        "githits-cli",
-        "githits-cli",
-        "githits-cli/mcp",
-        "githits-cli/mcp",
-      ],
+      [...commands, ...commands]
+        .map(() => "githits-cli")
+        .concat(mcp.map(() => "githits-cli/mcp")),
     );
     const session = requests[0]?.session;
     ok(

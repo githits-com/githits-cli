@@ -12,6 +12,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 pub(crate) const PORT_REQUIREMENT: &str = "Port must be an integer between 1 and 65535.";
+const STORAGE_FAILURE_PREFIX: &str = "Could not save your GitHits sign-in";
 const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
 
 #[derive(Args, Default)]
@@ -19,9 +20,9 @@ const FINAL_SAVE_FAILURE_MESSAGE: &str = "Sign-in completed, but GitHits could n
     about = "Sign in to your GitHits account",
     long_about = "Authenticate with your GitHits account via browser.
 
-Opens your browser to complete authentication securely using OAuth.
-OAuth credentials are stored in the system keychain by default. If your
-machine has no usable keychain, use GITHITS_API_TOKEN or explicitly configure
+Opens your browser for GitHits sign-in. By default, GitHits saves your
+sign-in details in the system keychain. If you have no usable keychain,
+use GITHITS_API_TOKEN or explicitly configure
 auth.storage = \"file\". File storage is plaintext on disk.
 
 Use --no-browser to print the sign-in URL instead of launching a browser.
@@ -55,7 +56,7 @@ impl LoginOutcome {
     }
 }
 
-fn parse_port(raw: &str) -> Result<u16, &'static str> {
+pub(crate) fn parse_port(raw: &str) -> Result<u16, &'static str> {
     let value = raw.trim();
     if !value.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(PORT_REQUIREMENT);
@@ -77,7 +78,7 @@ impl LoginArgs {
         {
             Ok(store) => store,
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
+                write_login_error(&error.message);
                 return ExitCode::FAILURE;
             }
         };
@@ -87,10 +88,7 @@ impl LoginArgs {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                super::write_stderr(format_args!("{}\n", error.message));
-                if needs_login_recovery(&error) {
-                    recovery(&error.message);
-                }
+                write_login_failure(&error, recovery);
                 ExitCode::FAILURE
             }
         }
@@ -132,24 +130,20 @@ impl LoginArgs {
         } else {
             None
         };
-        let default_uri = |port| format!("http://127.0.0.1:{port}/callback");
-        let (port, redirect) = match (self.port, &stored_client) {
-            (Some(port), _) => (port, default_uri(port)),
-            (None, Some(client)) => {
-                let uri = Url::parse(&client.redirect_uri).map_err(|_| {
-                    start_failure(protocol_error("Invalid stored OAuth redirect URI."))
-                })?;
-                let port = match uri.port() {
-                    Some(port) if port != 0 => port,
-                    _ => random_port()?,
-                };
-                (port, client.redirect_uri.clone())
-            }
-            (None, None) => {
-                let port = random_port()?;
-                (port, default_uri(port))
-            }
+        // A callback the local listener cannot serve needs a fresh registration.
+        let saved_port = stored_client.as_ref().and_then(|client| {
+            let port = client
+                .redirect_uri
+                .strip_prefix("http://127.0.0.1:")?
+                .strip_suffix("/callback")?;
+            let parsed = parse_port(port).ok()?;
+            (port == parsed.to_string()).then_some(parsed)
+        });
+        let port = match self.port.or(saved_port) {
+            Some(port) => port,
+            None => random_port()?,
         };
+        let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut attributed = Url::parse(&redirect).expect("validated loopback redirect URI");
         set_query(
             &mut attributed,
@@ -230,9 +224,25 @@ impl LoginArgs {
                 {
                     return Err(error);
                 }
+                if matches!(error.failure.code, "TIMEOUT" | "NETWORK") {
+                    let reason = if error.failure.code == "NETWORK" {
+                        "The GitHits sign-in service could not be reached."
+                    } else {
+                        &error.failure.message
+                    };
+                    return Err(finish_failure(Failure {
+                        details: Some(serde_json::json!({
+                            "action": "Check your connection and proxy settings, then try again."
+                        })),
+                        ..protocol_error(reason)
+                    }));
+                }
+                if login_action(&error.failure).is_some() {
+                    return Err(finish_failure(*error.failure));
+                }
                 return Err(protocol_error(format!(
                     "Failed to complete authentication: {}",
-                    error.message
+                    error.failure.message
                 )));
             }
         };
@@ -240,11 +250,7 @@ impl LoginArgs {
         let expiry = now
             .checked_add(received.lifetime)
             .and_then(format_timestamp)
-            .ok_or_else(|| {
-                protocol_error(
-                    "Failed to complete authentication: Token response missing required fields",
-                )
-            })?;
+            .ok_or_else(|| finish_failure(oauth::incomplete_response()))?;
         let tokens = StoredToken {
             access_token: received.access,
             refresh_token: received.refresh,
@@ -310,13 +316,23 @@ fn storage_failure(error: Failure) -> Failure {
         return error;
     }
     protocol_error(format!(
-        "Cannot persist OAuth credentials: {}",
+        "{STORAGE_FAILURE_PREFIX}: {}",
         bounded_line(&error.message)
     ))
 }
 
-fn start_failure(error: Failure) -> Failure {
+fn finish_failure(mut error: Failure) -> Failure {
+    error.message = format!("Could not finish sign-in: {}", error.message);
+    error
+}
+
+fn start_failure(mut error: Failure) -> Failure {
+    if login_action(&error).is_some() {
+        error.message = format!("Could not start sign-in: {}", error.message);
+        return error;
+    }
     match error.code {
+        "INVALID_ARGUMENT" => error,
         "TIMEOUT" => protocol_error(
             "GitHits timed out while starting sign-in. Check your connection and proxy settings, then try again.",
         ),
@@ -327,6 +343,39 @@ fn start_failure(error: Failure) -> Failure {
             "Could not start sign-in: {}",
             bounded_line(&error.message)
         )),
+    }
+}
+
+fn login_action(error: &Failure) -> Option<&str> {
+    error.details.as_ref()?.get("action")?.as_str()
+}
+
+pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
+    if let Some(action) = login_action(error) {
+        use std::io::IsTerminal;
+        let text = format!("{}\n\n{action}", error.message);
+        super::write_stderr(if std::io::stderr().is_terminal() {
+            githits_tools::wrap_terminal_prose(&text, crate::terminal::stderr_width(80))
+        } else {
+            text
+        });
+        return;
+    }
+    write_login_error(&error.message);
+    if needs_login_recovery(error) {
+        recovery(&error.message);
+    }
+}
+
+fn write_login_error(message: &str) {
+    use std::io::IsTerminal;
+
+    // Preserve structured storage guidance and the piped error format.
+    if std::io::stderr().is_terminal() && !message.contains('\n') {
+        let prose = githits_tools::wrap_terminal_prose(message, crate::terminal::stderr_width(80));
+        super::write_stderr(format_args!("{prose}\n"));
+    } else {
+        super::write_stderr(format_args!("{message}\n"));
     }
 }
 
@@ -349,7 +398,7 @@ fn recovery(message: &str) {
         return;
     }
     println!("  githits auth status\n  githits login --force");
-    if message.contains("Cannot persist OAuth credentials") {
+    if message.contains(STORAGE_FAILURE_PREFIX) {
         println!(
             "If your system keychain is locked or unavailable, unlock it and retry.\nFor CI/automation, set GITHITS_API_TOKEN.\nAs a last resort, set GITHITS_AUTH_STORAGE=file to use plaintext file storage."
         );
@@ -372,7 +421,7 @@ pub(super) fn auto_login_recovery(message: &str) {
     }
     super::write_stderr("Run the same command again to try signing in again.");
     super::write_stderr("Run `githits auth status` to check whether you are signed in.");
-    if message.contains("Cannot persist OAuth credentials") {
+    if message.contains(STORAGE_FAILURE_PREFIX) {
         super::write_stderr(
             "If your system keychain is locked or unavailable, unlock it and try again.",
         );

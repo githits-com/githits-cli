@@ -12,6 +12,9 @@ use std::{env, fs};
 mod tests;
 
 const DATA: &str = include_str!("../data/installed-mcp-skill.json");
+// Installed checksums cover the packaged file, including its original line endings.
+pub(crate) const BUNDLED: &str = include_str!("../../../skills/githits-mcp/SKILL.md");
+
 const MARKER: &str = "<!-- githits-managed-skill";
 const POLICY_WARNING: &str =
     "GitHits MCP skill maintenance skipped: cannot read skill update policy.";
@@ -19,19 +22,19 @@ const WRITE_WARNING: &str = "GitHits could not update an installed MCP skill; co
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SkillData {
-    roots: BTreeMap<String, SkillRoots>,
+pub(crate) struct SkillData {
+    pub(crate) roots: BTreeMap<String, SkillRoots>,
     legacy_hashes: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct SkillRoots {
-    user: Vec<Vec<String>>,
+pub(crate) struct SkillRoots {
+    pub(crate) user: Vec<Vec<String>>,
     #[serde(default)]
-    project: Vec<Vec<String>>,
+    pub(crate) project: Vec<Vec<String>>,
 }
 
-fn data() -> SkillData {
+pub(crate) fn data() -> SkillData {
     serde_json::from_str(DATA).expect("checked-in installed MCP skill data")
 }
 
@@ -59,7 +62,7 @@ pub(crate) fn update_installed() {
         env::home_dir().as_deref(),
         env::current_dir().ok().as_deref(),
         &data(),
-        &githits_tools::mcp_skill().markdown,
+        BUNDLED,
         &version,
         &mut warn,
     );
@@ -229,7 +232,7 @@ fn decide(installed: &str, bundled: &str, version: &Version, legacy_hashes: &[St
     }
 }
 
-fn hash(content: &str) -> String {
+pub(crate) fn hash(content: &str) -> String {
     hex::encode(Sha256::digest(content))
 }
 
@@ -248,7 +251,7 @@ fn frontmatter_end(content: &str) -> Option<usize> {
     None
 }
 
-fn render_managed(content: &str, version: &str) -> Option<String> {
+pub(crate) fn render_managed(content: &str, version: &str) -> Option<String> {
     if content.contains(MARKER) {
         return None;
     }
@@ -264,7 +267,7 @@ fn render_managed(content: &str, version: &str) -> Option<String> {
     ))
 }
 
-fn inspect_managed(content: &str) -> Option<(Version, String)> {
+pub(crate) fn inspect_managed(content: &str) -> Option<(Version, String)> {
     if content.matches(MARKER).count() != 1 {
         return None;
     }

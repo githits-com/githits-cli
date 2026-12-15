@@ -708,10 +708,16 @@ describe("startMcpServer over stdio", () => {
   it.each(
     [modern, "2025-11-25"].flatMap((protocol) =>
       [
-        { progressToken: undefined, logLevel: undefined, expectNotice: true },
+        {
+          progressToken: undefined,
+          logLevel: undefined,
+          expectNotice: protocol !== modern,
+        },
+        { progressToken: 0, logLevel: undefined, expectNotice: true },
         { progressToken: undefined, logLevel: "warning", expectNotice: false },
         { progressToken: 0, logLevel: "warning", expectNotice: true },
         { progressToken: undefined, logLevel: "info", expectNotice: true },
+        { progressToken: undefined, logLevel: "error", expectNotice: false },
       ].map((scenario) => ({ protocol, ...scenario })),
     ),
   )(
@@ -733,6 +739,7 @@ describe("startMcpServer over stdio", () => {
             if (!report) throw new Error("Missing keychain notice scope.");
             report("Waiting for the fixture keychain. Approve the prompt.");
             report("Duplicate notice");
+            report("Could not save the refreshed sign-in.", "warning");
             throw new KeychainReadTimeoutError();
           },
         }),
@@ -807,6 +814,16 @@ describe("startMcpServer over stdio", () => {
               message,
             });
           }
+        }
+        if (logLevel !== "error" && (protocol !== modern || logLevel)) {
+          expect(await receive()).toMatchObject({
+            method: "notifications/message",
+            params: {
+              level: "warning",
+              logger: "githits.auth",
+              data: "Could not save the refreshed sign-in.",
+            },
+          });
         }
         const { id, result } = await receive();
         expect(id).toBe(3);
@@ -1055,7 +1072,7 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(isolated, async () => {
         await expect(
           createMcpCommandStartup({}, { updateSkill }),
-        ).rejects.toThrow("Cannot parse GitHits config");
+        ).rejects.toThrow("is not valid TOML");
         expect(updateSkill).not.toHaveBeenCalled();
       });
     } finally {
@@ -1278,7 +1295,7 @@ describe("createMcpCommandStartup", () => {
     try {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(createMcpCommandStartup()).rejects.toThrow(
-          `Cannot parse GitHits config at ${join(configDir, "config.toml")}`,
+          `Your GitHits settings file \`${join("~", "githits", "config.toml")}\` is not valid TOML`,
         );
       });
     } finally {
@@ -1304,7 +1321,9 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(
           createMcpCommandStartup({ experimentalTools: true }),
-        ).rejects.toThrow(`Cannot parse GitHits config at ${configPath}`);
+        ).rejects.toThrow(
+          `Your GitHits settings file \`${join("~", "githits", "config.toml")}\` is not valid TOML`,
+        );
         expect(await Bun.file(configPath).text()).toBe(originalConfig);
       });
     } finally {
@@ -1359,7 +1378,7 @@ describe("createMcpCommandStartup", () => {
       await withConfigHome(xdgConfigHome, async () => {
         await expect(
           createMcpCommandStartup({ experimentalTools: true }),
-        ).rejects.toThrow("Invalid GITHITS_AUTH_STORAGE");
+        ).rejects.toThrow("`GITHITS_AUTH_STORAGE` must be");
       });
       expect(process.env.GITHITS_AUTH_STORAGE).toBe("invalid");
     } finally {

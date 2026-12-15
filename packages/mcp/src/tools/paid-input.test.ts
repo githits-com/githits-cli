@@ -117,7 +117,7 @@ it("validates paid wire calls before resolving request services and preserves no
   }
 });
 
-it("direct injected failures keep known IDs and point to a read-only recovery path", async () => {
+it("direct injected failures keep known IDs for support", async () => {
   for (const error of [
     new AgenticAskInterruptedError("run", "returned"),
     new FetchTimeoutError(1000),
@@ -133,7 +133,8 @@ it("direct injected failures keep known IDs and point to a read-only recovery pa
         format,
       });
       const text = result.content[0]!.text;
-      expect(text).toContain("Agent sessions");
+      expect(text).not.toContain("Agent sessions");
+      expect(text).toContain("support@githits.com");
       expect(text).toContain("may have completed");
       expect(text).not.toContain("5-10");
       expect(text).toContain(

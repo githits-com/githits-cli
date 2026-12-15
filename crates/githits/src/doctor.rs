@@ -333,16 +333,18 @@ impl Report {
             lines.push(format!("  {name}: {}", probe.text()));
         }
         lines.extend([String::new(), "Services:".into()]);
+        let width = crate::terminal::stdout_width(80);
         for (name, probe) in [
             ("MCP URL", &self.services.mcp_url),
             ("API URL", &self.services.api_url),
             ("Accounts URL", &self.services.accounts_url),
-            (
-                "Code navigation URL (TypeScript)",
-                &self.services.code_navigation_url,
-            ),
         ] {
-            lines.push(format!("  {name}: {}", probe.text()));
+            let entry = format!("{name}: {}", probe.text());
+            lines.push(if probe.source == "env" && probe.error.is_some() {
+                format_doctor_prose(&entry, width)
+            } else {
+                format!("  {entry}")
+            });
         }
         lines.extend([
             String::new(),
@@ -395,7 +397,7 @@ impl Report {
             lines.extend(
                 self.recommendations
                     .iter()
-                    .map(|entry| format!("  {entry}")),
+                    .map(|entry| format_doctor_prose(entry, width)),
             );
         }
         lines.join("\n")
@@ -431,16 +433,13 @@ impl Runtime {
             |entry| Probe::present(path(entry), None),
         );
         let argv1_realpath = match &entry {
+            // PATH resolved a bare name before startup. A local namesake is unrelated.
+            Some(entry) if entry.file_name() == Some(entry.as_os_str()) => {
+                Probe::present(path(&exe), Some("runtime"))
+            }
             Some(entry) => match entry.canonicalize() {
                 Ok(realpath) => Probe::present(path(&realpath), Some("runtime")),
-                Err(_) => {
-                    // A PATH-resolved executable can have a bare argv[0].
-                    if entry.components().count() == 1 {
-                        Probe::present(path(&exe), Some("runtime"))
-                    } else {
-                        Probe::error("error", "runtime", "Could not resolve the CLI entrypoint")
-                    }
-                }
+                Err(_) => Probe::error("error", "runtime", "Could not resolve the CLI entrypoint"),
             },
             None => Probe::new("missing", None),
         };
@@ -620,9 +619,6 @@ impl ServiceProbe {
 fn redact_url(value: &str, name: &str) -> Result<String, String> {
     let mut url = service_url::parse(value, name)?;
     let has_userinfo = !url.username().is_empty() || url.password().is_some();
-    if name == "GITHITS_MCP_URL" && has_userinfo {
-        return Err(format!("Invalid {name}: use HTTPS or a loopback HTTP URL."));
-    }
     if has_userinfo || url.query().is_some() || url.fragment().is_some() {
         // A parsed HTTP(S) URL supports userinfo removal. Never display the original on failure.
         url.set_password(None)
@@ -786,6 +782,45 @@ fn record_probes<T>(
     (file, record)
 }
 
+// Doctor authors ASCII prose and timestamps. Keep each backticked command together.
+fn format_doctor_prose(text: &str, width: usize) -> String {
+    let mut lines = Vec::new();
+    let mut line = String::from("  ");
+    let mut in_command = false;
+    let words = text.split(|ch| {
+        if ch == '`' {
+            in_command = !in_command;
+        }
+        ch == ' ' && !in_command
+    });
+    for mut word in words {
+        if !line.ends_with(' ') {
+            if line.len() + 1 + word.len() > width {
+                lines.push(line);
+                line = "    ".into();
+            } else {
+                line.push(' ');
+            }
+        }
+        if line.len() + word.len() > width {
+            if word.len() <= width || word.starts_with('`') {
+                line.truncate(width.saturating_sub(word.len()));
+            } else {
+                line.truncate(width - 1);
+                while word.len() > width - line.len() {
+                    let (part, rest) = word.split_at(width - line.len());
+                    lines.push(format!("{line}{part}"));
+                    word = rest;
+                    line = " ".repeat(4.min(width - 1));
+                }
+            }
+        }
+        line.push_str(word);
+    }
+    lines.push(line);
+    lines.join("\n")
+}
+
 fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
     let mut recommendations = Vec::new();
     if environment.backend_environment.status == "invalid" {
@@ -800,26 +835,27 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
             recommendations.push(format!("{name} is set. Compare `githits doctor --json` between the working and failing environments."));
         }
     }
-    if let Some(active) = auth
-        .files
-        .first()
-        .filter(|file| file.token.status == "missing")
-    {
+    if let Some(active) = auth.files.first().filter(|file| {
+        auth.storage_mode.as_str() == Some("keychain") || file.token.status == "missing"
+    }) {
         if let Some(event) = &active.clear_event
             && active
                 .session_seen
                 .is_none_or(|session| session <= event.at.parsed)
         {
-            let reason = serde_json::to_value(event.reason).expect("serializable clear reason");
-            let when = format!(
-                "(last clear: {} at {})",
-                reason.as_str().expect("typed clear reason"),
-                event.at.text
-            );
             recommendations.push(match event.reason {
-                auth::ClearReason::TerminalInvalidRefreshToken => format!("Auth was cleared after the server rejected the refresh credentials {when}. Run `githits login`."),
-                auth::ClearReason::TerminalInvalidClient => format!("Auth was cleared after the OAuth client registration was rejected {when}. Run `githits login` to re-register."),
-                auth::ClearReason::Logout => format!("Credentials were removed by `githits logout` {when}. Run `githits login` to sign back in."),
+                auth::ClearReason::TerminalInvalidRefreshToken => {
+                    "GitHits rejected your saved sign-in. Run `githits login` to sign in again."
+                        .into()
+                }
+                auth::ClearReason::TerminalInvalidClient => {
+                    "GitHits no longer recognizes this CLI. Run `githits login` to sign in again."
+                        .into()
+                }
+                auth::ClearReason::Logout => {
+                    "You signed out with `githits logout`. Run `githits login` to sign back in."
+                        .into()
+                }
             });
         }
         if auth.storage_mode.as_str() == Some("file") {
@@ -841,7 +877,7 @@ fn recommendations(environment: &Environment, auth: &Auth) -> Vec<String> {
     }
     if environment.env_api_token.status == "present" {
         recommendations.push(
-            "GITHITS_API_TOKEN is set and takes precedence over stored OAuth credentials.".into(),
+            "GITHITS_API_TOKEN is set and takes precedence over your saved GitHits sign-in.".into(),
         );
     }
     recommendations

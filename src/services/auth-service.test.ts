@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { once } from "node:events";
 import { createServer, ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { FetchTimeoutError } from "@githits/core-internal";
+import { OAuthTimeoutError } from "@githits/core-internal";
 import {
   AuthServiceImpl,
   type CallbackServerHandle,
@@ -109,16 +109,29 @@ describe("AuthServiceImpl", () => {
   });
 
   describe("discoverEndpoints", () => {
-    it("throws on non-ok response", async () => {
-      const fetchFn = mock(() =>
-        Promise.resolve(new Response("unavailable", { status: 503 })),
-      );
-      const injectedService = new AuthServiceImpl(asFetchFn(fetchFn));
-
-      await expect(
-        injectedService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow("Failed to discover OAuth endpoints: 503");
-    });
+    it.each([
+      [503, "private fixture", "BACKEND_ERROR", true],
+      [403, "private fixture", "BACKEND_ERROR", false],
+      [200, "private fixture", "PROTOCOL_ERROR", false],
+      [200, "{}", "PROTOCOL_ERROR", false],
+    ] as const)(
+      "classifies discovery HTTP %i with body %s",
+      async (status, body, code, retryable) => {
+        const service = new AuthServiceImpl(
+          asFetchFn(
+            async () =>
+              new Response(body, { status, statusText: "private fixture" }),
+          ),
+        );
+        await expect(
+          service.discoverEndpoints("https://mcp.example.com"),
+        ).rejects.toMatchObject({
+          code,
+          retryable,
+          message: expect.not.stringContaining("private fixture"),
+        });
+      },
+    );
 
     it("times out stalled discovery requests", async () => {
       const fetchFn = mock(() => new Promise<Response>(() => {}));
@@ -126,7 +139,7 @@ describe("AuthServiceImpl", () => {
 
       await expect(
         timeoutService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow(FetchTimeoutError);
+      ).rejects.toThrow(OAuthTimeoutError);
     });
 
     it("returns validated OAuth metadata", async () => {
@@ -187,7 +200,9 @@ describe("AuthServiceImpl", () => {
 
       await expect(
         injectedService.discoverEndpoints("https://mcp.example.com"),
-      ).rejects.toThrow("OAuth token endpoint");
+      ).rejects.toThrow(
+        "The GitHits sign-in service returned an insecure URL.",
+      );
     });
   });
 
@@ -274,7 +289,9 @@ describe("AuthServiceImpl", () => {
           registrationEndpoint: "https://auth.example.com/register",
           redirectUris: ["http://127.0.0.1:8080/callback"],
         }),
-      ).rejects.toThrow("missing required fields");
+      ).rejects.toThrow(
+        "The GitHits sign-in service returned an incomplete response.",
+      );
 
       const unusedFetch = mock(() => Promise.resolve(jsonResponse({})));
       await expect(
@@ -282,7 +299,7 @@ describe("AuthServiceImpl", () => {
           registrationEndpoint: "http://attacker.test/register",
           redirectUris: ["http://127.0.0.1:8080/callback"],
         }),
-      ).rejects.toThrow("OAuth registration endpoint");
+      ).rejects.toThrow("GitHits sign-in service URL");
       expect(unusedFetch).not.toHaveBeenCalled();
     });
   });
@@ -406,6 +423,15 @@ describe("AuthServiceImpl", () => {
           expires_in: "not-a-number",
         },
         { access_token: 123, refresh_token: "refresh-token" },
+        { access_token: "invalid\nheader", refresh_token: "refresh-token" },
+        { access_token: "invalid\u0001header", refresh_token: "refresh-token" },
+        { access_token: "invalidéheader", refresh_token: "refresh-token" },
+        { access_token: "invalidπheader", refresh_token: "refresh-token" },
+        {
+          access_token: "access-token",
+          refresh_token: "refresh-token",
+          expires_in: 1e30,
+        },
       ]) {
         const malformedFetch = mock(() =>
           Promise.resolve(jsonResponse(payload)),
@@ -414,7 +440,9 @@ describe("AuthServiceImpl", () => {
           new AuthServiceImpl(asFetchFn(malformedFetch)).exchangeCodeForTokens(
             params,
           ),
-        ).rejects.toThrow("Token response missing required fields");
+        ).rejects.toThrow(
+          "The GitHits sign-in service returned an incomplete response.",
+        );
       }
     });
 
@@ -460,7 +488,7 @@ describe("AuthServiceImpl", () => {
           ...params,
           tokenEndpoint: "http://attacker.test/token",
         }),
-      ).rejects.toThrow("OAuth token endpoint");
+      ).rejects.toThrow("GitHits sign-in service URL");
       expect(fetchFn).not.toHaveBeenCalled();
     });
   });
@@ -641,7 +669,7 @@ describe("AuthServiceImpl", () => {
           clientSecret: "client-secret",
           refreshToken: "refresh-token",
         }),
-      ).rejects.toThrow(FetchTimeoutError);
+      ).rejects.toThrow(OAuthTimeoutError);
     });
 
     it("throws typed refresh errors for OAuth error responses", async () => {
@@ -1043,7 +1071,7 @@ it.each(["discover", "refresh"])(
             clientSecret: "fixture",
             refreshToken: "fixture",
           });
-    await expect(request).rejects.toBeInstanceOf(FetchTimeoutError);
+    await expect(request).rejects.toBeInstanceOf(OAuthTimeoutError);
   },
   300,
 );

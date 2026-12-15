@@ -16,6 +16,7 @@ import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
   createIsolatedSmokeEnvironment,
   createScopedSmokeEnvironment,
+  smokeApiUrls,
   writeSmokeConfig,
 } from "./smoke-environment.ts";
 import {
@@ -1086,7 +1087,7 @@ async function assertMcpContractComparison(
   const env = {
     ...isolated.env,
     GITHITS_API_TOKEN: "dummy-probe",
-    GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+    ...smokeApiUrls("http://127.0.0.1:1"),
   };
   try {
     const launch = { env, cwd: isolated.root };
@@ -1848,7 +1849,7 @@ async function runListCliSubset(options: CliSmokeOptions): Promise<void> {
     const validationEnv = {
       ...isolated.env,
       GITHITS_API_TOKEN: "dummy-probe",
-      GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+      ...smokeApiUrls("http://127.0.0.1:1"),
     };
     const invalid = await runCliWithEnv(overCap, validationEnv);
     assertJsonErrorCode(invalid, "list wait 210001", "INVALID_ARGUMENT");
@@ -2182,7 +2183,7 @@ async function runSearchCliSubset(options: CliSmokeOptions): Promise<void> {
           {
             ...isolated.env,
             GITHITS_API_TOKEN: "dummy-probe",
-            GITHITS_PUBLIC_API_URL: "http://127.0.0.1:1",
+            ...smokeApiUrls("http://127.0.0.1:1"),
           },
           executable,
         );
@@ -3148,8 +3149,7 @@ async function assertExampleFixture(
     const env = {
       ...isolatedEnv,
       GITHITS_API_TOKEN: "local-example-smoke-token",
-      GITHITS_API_URL: server.url.origin,
-      GITHITS_PUBLIC_API_URL: server.url.origin,
+      ...smokeApiUrls(server.url.origin),
     };
     const cli = [
       "example",
@@ -5352,7 +5352,7 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     const startupFailure = await runCliWithEnv(["example", "test", "--json"], {
       ...env,
       GITHITS_API_TOKEN: "synthetic-smoke-token",
-      GITHITS_API_URL: "http://invalid.test",
+      ...smokeApiUrls("http://invalid.test"),
     });
     assert(
       startupFailure.exitCode === 1,
@@ -5371,8 +5371,12 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       startupPayload.retryable === false,
       "JSON startup failure: must not retry",
     );
+    const apiVariable =
+      cliLaunchTarget.kind === "native"
+        ? "GITHITS_PUBLIC_API_URL"
+        : "GITHITS_API_URL";
     assert(
-      startupPayload.error.includes("Invalid GITHITS_API_URL"),
+      startupPayload.error.includes(`Invalid ${apiVariable}`),
       "JSON startup failure: missing message",
     );
     const helpResult = await runCliWithEnv(["--help"], env);

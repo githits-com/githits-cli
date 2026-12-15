@@ -13,6 +13,7 @@ import { stripVTControlCharacters } from "node:util";
 import { ExitPromptError } from "@inquirer/core";
 import { parse as parseToml } from "smol-toml";
 import { version } from "../../../package.json";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import {
   createMockExecService,
@@ -184,6 +185,7 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
       }),
     }),
     createLoginDeps,
+    readStagedSignIn: createLoginDeps,
     isInteractive: true,
   };
   return {
@@ -208,6 +210,96 @@ describe("disabled project setup", () => {
     '[mcp_servers.githits]\nenabled = false\nurl = "https://mcp.githits.com"\n';
   const options = { project: true, remote: true, guidance: false };
   const ids = ["claude-code", "codex-cli", "zed"];
+
+  for (const [status, contents, recovery] of [
+    ["disabled", seed, "disabled `githits` entry"],
+    ["probe_failed", "[invalid", "Could not read the Codex CLI settings."],
+  ] as const) {
+    it(`excludes ${status} tools even when guidance needs repair`, async () => {
+      const f = fixture(["codex-cli"], { [path]: contents });
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      expect(
+        result.agents.find((entry: { id: string }) => entry.id === "codex-cli"),
+      ).toMatchObject({
+        status,
+        reason: expect.stringContaining(recovery),
+        guidanceStatus: "needs_setup",
+      });
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect(result.instructions.join(" ")).toContain(recovery);
+      expect(result.instructions.join(" ")).toContain("./.codex/config.toml");
+      const text = await f.run(detect);
+      expect(text.replace(/\s+/g, " ")).toContain(recovery);
+      expect(text).toContain(
+        status === "probe_failed" ? "unreadable" : "disabled",
+      );
+      expect(text).not.toContain("--install-agents");
+      expect(text).not.toContain("already configured");
+      expect(f.files[path]).toBe(contents);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const problem of ["broken link", "invalid encoding"]) {
+    it(`excludes a project file with ${problem} and gives the specific recovery`, async () => {
+      const f = fixture(["codex-cli"]);
+      const read = f.fs.readFile;
+      const target = "/repo/settings/codex.toml";
+      if (problem === "broken link") {
+        f.fs.danglingLink = mock(async (link: string) =>
+          link === path ? { link, target } : undefined,
+        );
+      } else {
+        f.fs.readFile = mock(async (file: string, mode?: "strict") => {
+          if (file === path && mode) throw new InvalidUtf8Error(file);
+          return read(file, mode);
+        });
+      }
+      const detect = { project: true, remote: true, detectAgents: true };
+      await f.run({ ...detect, json: true });
+      const result = f.json();
+      const entry = result.agents.find(
+        (row: { id: string }) => row.id === "codex-cli",
+      );
+      const recovery =
+        problem === "broken link"
+          ? "Restore `./settings/codex.toml` or remove the link"
+          : "Save it as UTF-8";
+      expect(entry.status).toBe("probe_failed");
+      expect(entry.reason).toContain(recovery);
+      expect(entry.verificationInstructions).toBeUndefined();
+      expect(result.installableIds).toEqual([]);
+      expect(result.actionableIds).toEqual([]);
+      expect(result.suggestedCommand).toBeNull();
+      expect((await f.run(detect)).replace(/\s+/g, " ")).toContain(recovery);
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  it("separates a blocked project from an unsupported project tool", async () => {
+    const f = fixture(["codex-cli", "claude-desktop"], { [path]: "[invalid" });
+    const text = await f.run({ ...options, detectAgents: true });
+    expect(text).toMatch(/permissions,\s+syntax/);
+    expect(text).toContain("unsupported project config");
+    expect(text).not.toContain("No detected tools can be installed");
+    expect(text).not.toContain("--install-agents");
+  });
+
+  it("recommends only unblocked tools in a mixed scan", async () => {
+    const f = fixture(ids, { [path]: seed });
+    await f.run({ ...options, detectAgents: true, json: true });
+    const result = f.json();
+    expect(result.installableIds).toEqual(["claude-code", "zed"]);
+    expect(result.actionableIds).toEqual(result.installableIds);
+    expect(result.suggestedCommand).toContain(
+      "--install-agents claude-code,zed",
+    );
+    expect(result.instructions.join(" ")).toContain("Re-enable");
+  });
 
   it("leaves disabled hosts unchecked and explains recovery", async () => {
     const f = fixture(ids, { [path]: seed });
@@ -398,21 +490,34 @@ describe("remote init profile", () => {
     expect(output).not.toContain("Each agent manages its own sign-in.");
   });
 
+  it("accepts guided defaults without failing on an unreadable host", async () => {
+    const f = fixture(["cline", "codex-cli"], { [CLINE]: "{ malformed" });
+    const output = await f.run({ remote: true, guidance: false });
+    expect(output).toContain("codex mcp login githits");
+    expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
+    expect(output).not.toContain("Setup completed with errors");
+    expect(f.files[CLINE]).toBe("{ malformed");
+    expect(process.exitCode).toBe(0);
+  });
   it("keeps successful host sign-in steps after a partial failure and exits nonzero", async () => {
     const f = fixture(["cline", "codex-cli"], { [CLINE]: "{ malformed" });
+    const defaultCheckbox = f.deps.promptService.checkbox;
+    f.deps.promptService.checkbox = mock(async () => [
+      "cline",
+      "codex-cli",
+    ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: false });
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
-    expect(output.replace(/\s+/g, " ")).toContain(
-      "Check file permissions, syntax",
-    );
+    expect(output.replace(/\s+/g, " ")).toContain("Check permissions, syntax");
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     expect(output).not.toContain("CLI is ready");
     f.files[CLINE] = "{}";
     process.exitCode = 0;
+    f.deps.promptService.checkbox = defaultCheckbox;
     const rerun = await f.run({ remote: true, guidance: false });
     expect(rerun).not.toContain("codex mcp login githits");
     expect(process.exitCode).toBe(0);
@@ -877,6 +982,15 @@ describe("Desktop directory handoff", () => {
     return payload;
   }
 
+  it("ends Desktop-only text detection at the manual handoff", async () => {
+    const f = fixture(["claude-desktop"]);
+    const text = await f.run({ detectAgents: true });
+    expect(text).toContain(CLAUDE_DIRECTORY_URL);
+    expect(text).not.toContain("already configured");
+    expect(text).not.toContain("No detected tools need");
+    expect(text).not.toContain("--install-agents");
+  });
+
   it("reports the directory handoff in explicit remote detect JSON", async () => {
     const f = fixture(["claude-desktop"]);
     await f.run({ remote: true, detectAgents: true, json: true });
@@ -1276,8 +1390,7 @@ describe("native hosted route regressions", () => {
       "--force",
       "--command",
       "npx",
-      "--args",
-      JSON.stringify(LOCAL.args),
+      ...LOCAL.args.flatMap((arg) => ["--args", arg]),
     ]);
     f.createLoginDeps.mockClear();
     await f.run({
@@ -1672,6 +1785,10 @@ describe("authentication block context", () => {
   }
   it("introduces sign-in actions after a setup error", async () => {
     const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
+    f.deps.promptService.checkbox = mock(async () => [
+      "cursor",
+      "cline",
+    ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: true });
     expect(output).toContain(
       "Setup completed with errors.\n\n  Complete sign-in in each tool:\n\n  Cursor\n",

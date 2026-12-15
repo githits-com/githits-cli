@@ -5,6 +5,7 @@ use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::Duration;
+use tokio::time::Instant;
 
 pub(super) const OAUTH_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -87,48 +88,41 @@ pub(super) fn transport() -> Result<Client, Failure> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .build()
-        .map_err(|_| configuration("Could not configure OAuth transport."))
+        .map_err(|_| {
+            configuration("Could not configure the connection to the GitHits sign-in service.")
+        })
 }
 
 pub(super) enum DiscoveryError {
     Failed(Failure),
     Status(StatusCode),
-    InvalidJson,
-    MissingEndpoints,
 }
 
 impl DiscoveryError {
     pub(super) fn login_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
-            Self::Status(status) => protocol_error(format!(
-                "Failed to discover OAuth endpoints: {} {}",
-                status.as_u16(),
-                status.canonical_reason().unwrap_or_default(),
-            )),
-            Self::InvalidJson => protocol_error("OAuth metadata response was not valid JSON."),
-            Self::MissingEndpoints => protocol_error("OAuth metadata missing required endpoints"),
+            Self::Status(status) => http_error("The GitHits sign-in service returned", status),
         }
     }
 
     fn refresh_failure(self) -> Failure {
         match self {
             Self::Failed(error) => error,
-            Self::Status(status) => http_error("Failed to discover OAuth endpoints", status),
-            Self::InvalidJson | Self::MissingEndpoints => {
-                protocol_error("OAuth metadata missing required endpoints.")
-            }
+            Self::Status(StatusCode::GATEWAY_TIMEOUT) => timeout_error(),
+            Self::Status(status) => http_error("The GitHits sign-in service returned", status),
         }
     }
 }
 
 pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, DiscoveryError> {
     let discovery = discovery_url(mcp_url).map_err(DiscoveryError::Failed)?;
-    let request_error = |error| DiscoveryError::Failed(network_error(error));
+    let started = Instant::now();
+    let request_error = |error| DiscoveryError::Failed(network_error(error, started));
     let response = http.get(discovery).send().await.map_err(request_error)?;
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
         return Err(DiscoveryError::Failed(crate::rate_limited(
-            "GitHits OAuth request rate limited.",
+            "Too many GitHits sign-in requests.",
             &response,
         )));
     }
@@ -136,13 +130,9 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
         return Err(DiscoveryError::Status(response.status()));
     }
     let bytes = response.bytes().await.map_err(request_error)?;
-    let metadata: Metadata = serde_json::from_slice(&bytes).map_err(|error| {
-        if error.is_data() {
-            DiscoveryError::MissingEndpoints
-        } else {
-            DiscoveryError::InvalidJson
-        }
-    })?;
+    let metadata: Metadata = serde_json::from_slice::<Value>(&bytes)
+        .and_then(serde_json::from_value)
+        .map_err(|_| DiscoveryError::Failed(incomplete_response()))?;
     if [
         &metadata.authorization_endpoint,
         &metadata.registration_endpoint,
@@ -151,19 +141,12 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     .iter()
     .any(|endpoint| endpoint.is_empty())
     {
-        return Err(DiscoveryError::MissingEndpoints);
+        return Err(DiscoveryError::Failed(incomplete_response()));
     }
-    let endpoint = |value, name| oauth_url(value, name).map_err(DiscoveryError::Failed);
     Ok(Endpoints {
-        authorization: endpoint(
-            &metadata.authorization_endpoint,
-            "Invalid OAuth authorization endpoint",
-        )?,
-        registration: endpoint(
-            &metadata.registration_endpoint,
-            "Invalid OAuth registration endpoint",
-        )?,
-        token: endpoint(&metadata.token_endpoint, "Invalid OAuth token endpoint")?,
+        authorization: oauth_url(&metadata.authorization_endpoint)?,
+        registration: oauth_url(&metadata.registration_endpoint)?,
+        token: oauth_url(&metadata.token_endpoint)?,
     })
 }
 
@@ -177,6 +160,7 @@ pub(super) async fn refresh(
         .await
         .map_err(DiscoveryError::refresh_failure)?
         .token;
+    let started = Instant::now();
     let response = http
         .post(endpoint)
         .form(&[
@@ -187,26 +171,29 @@ pub(super) async fn refresh(
         ])
         .send()
         .await
-        .map_err(network_error)?;
+        .map_err(|error| network_error(error, started))?;
     let status = response.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(crate::rate_limited("GitHits OAuth request rate limited.", &response).into());
+        return Err(crate::rate_limited("Too many GitHits sign-in requests.", &response).into());
     }
-    let bytes = response.bytes().await.map_err(network_error)?;
+    if status == StatusCode::GATEWAY_TIMEOUT {
+        return Err(timeout_error().into());
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| network_error(error, started))?;
     if !status.is_success() {
         return Err(match classify_rejection(status, &bytes) {
             Some(rejection) => RefreshError::Rejected(rejection),
-            None if status == StatusCode::GATEWAY_TIMEOUT => timeout_error().into(),
-            None => http_error("Token refresh failed", status).into(),
+            None => http_error(
+                "Could not refresh your GitHits sign-in: the sign-in service returned",
+                status,
+            )
+            .into(),
         });
     }
-    let invalid = || protocol_error("Token response missing required fields.");
-    decode_tokens(
-        serde_json::from_slice(&bytes).map_err(|_| invalid())?,
-        false,
-        invalid,
-    )
-    .map_err(Into::into)
+    decode_tokens(&bytes, false).map_err(Into::into)
 }
 
 #[derive(Deserialize)]
@@ -216,14 +203,14 @@ struct Registration {
 }
 
 pub(super) struct ExchangeError {
-    pub(super) message: String,
+    pub(super) failure: Box<Failure>,
     pub(super) rejected_client: bool,
 }
 
 impl From<Failure> for ExchangeError {
     fn from(error: Failure) -> Self {
         Self {
-            message: error.message,
+            failure: Box::new(error),
             rejected_client: false,
         }
     }
@@ -236,6 +223,7 @@ impl Endpoints {
         redirect: &str,
         attributed: &str,
     ) -> Result<ClientRegistration, Failure> {
+        let started = Instant::now();
         let response = http
             .post(self.registration.clone())
             .json(&json!({
@@ -247,7 +235,7 @@ impl Endpoints {
             }))
             .send()
             .await
-            .map_err(network_error)?;
+            .map_err(|error| network_error(error, started))?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -258,12 +246,15 @@ impl Endpoints {
                 &[],
             ));
         }
-        let data =
-            json_response(response, "Client registration response was not valid JSON.").await?;
-        let missing = || protocol_error("Client registration response missing required fields");
-        let registration: Registration = serde_json::from_value(data).map_err(|_| missing())?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| network_error(error, started))?;
+        let data: Value = serde_json::from_slice(&bytes).map_err(|_| incomplete_response())?;
+        let registration: Registration =
+            serde_json::from_value(data).map_err(|_| incomplete_response())?;
         if registration.client_id.is_empty() || registration.client_secret.is_empty() {
-            return Err(missing());
+            return Err(incomplete_response());
         }
         Ok(ClientRegistration {
             client_id: registration.client_id,
@@ -281,6 +272,7 @@ impl Endpoints {
         code: &str,
         verifier: &str,
     ) -> Result<RefreshedToken, ExchangeError> {
+        let started = Instant::now();
         let response = http
             .post(self.token.clone())
             .form(&[
@@ -293,7 +285,7 @@ impl Endpoints {
             ])
             .send()
             .await
-            .map_err(network_error)?;
+            .map_err(|error| network_error(error, started))?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -306,42 +298,34 @@ impl Endpoints {
                 &[&client.client_secret, code, verifier],
             );
             return Err(ExchangeError {
-                message: error.message,
+                failure: Box::new(error),
                 rejected_client,
             });
         }
-        let data = json_response(response, "Token exchange response was not valid JSON.").await?;
-        let missing = || protocol_error("Token response missing required fields");
-        if data.get("expires_in").is_some_and(Value::is_null) {
-            return Err(missing().into());
-        }
-        decode_tokens(
-            serde_json::from_value(data).map_err(|_| missing())?,
-            true,
-            missing,
-        )
-        .map_err(Into::into)
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| network_error(error, started))?;
+        decode_tokens(&bytes, true).map_err(Into::into)
     }
 }
 
-async fn json_response(response: reqwest::Response, invalid: &str) -> Result<Value, Failure> {
-    let bytes = response.bytes().await.map_err(network_error)?;
-    serde_json::from_slice(&bytes).map_err(|_| protocol_error(invalid))
-}
-
-fn decode_tokens(
-    token: TokenResponse,
-    require_refresh: bool,
-    invalid: impl Fn() -> Failure,
-) -> Result<RefreshedToken, Failure> {
-    if token.access_token.is_empty()
+fn decode_tokens(bytes: &[u8], require_refresh: bool) -> Result<RefreshedToken, Failure> {
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| incomplete_response())?;
+    if data.get("expires_in").is_some_and(Value::is_null)
+        || data.get("refresh_token").is_some_and(Value::is_null)
+    {
+        return Err(incomplete_response());
+    }
+    let token: TokenResponse = serde_json::from_value(data).map_err(|_| incomplete_response())?;
+    if githits_tools::BearerToken::new(&token.access_token).is_err()
         || token.refresh_token.as_deref() == Some("")
         || (require_refresh && token.refresh_token.is_none())
     {
-        return Err(invalid());
+        return Err(incomplete_response());
     }
     let lifetime = match token.expires_in {
-        Some(expires_in) => expires_in.duration().ok_or_else(invalid)?,
+        Some(expires_in) => expires_in.duration().ok_or_else(incomplete_response)?,
         None => time::Duration::hours(1),
     };
     Ok(RefreshedToken {
@@ -352,8 +336,11 @@ fn decode_tokens(
 }
 
 fn discovery_url(mcp_url: &str) -> Result<Url, Failure> {
-    let mut url = oauth_url(mcp_url, "Invalid GITHITS_MCP_URL")
-        .map_err(|error| configuration(&error.message))?;
+    let mut url = crate::service_url::parse(mcp_url, "GITHITS_MCP_URL").map_err(|error| {
+        configuration(&format!(
+            "{error} To use the default GitHits service, unset GITHITS_MCP_URL."
+        ))
+    })?;
     url.set_path(&format!(
         "{}/.well-known/oauth-authorization-server",
         url.path().trim_end_matches('/')
@@ -369,7 +356,7 @@ fn login_http_error(
     bytes: &[u8],
     sensitive: &[&str],
 ) -> Failure {
-    let mut error = http_error(message, status);
+    let mut error = http_error(&format!("{message} with"), status);
     let body = serde_json::from_slice::<Value>(bytes).unwrap_or_default();
     let detail = ["detail", "error_description", "message", "msg", "error"]
         .into_iter()
@@ -401,16 +388,17 @@ pub(super) fn bounded_line(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn oauth_url(value: &str, message: &str) -> Result<Url, Failure> {
-    let url = Url::parse(value)
-        .map_err(|_| protocol_error(format!("{message}: expected a valid URL.")))?;
+fn oauth_url(value: &str) -> Result<Url, DiscoveryError> {
+    let invalid = |reason| DiscoveryError::Failed(response_error(reason));
+    let url = Url::parse(value).map_err(|_| invalid("an invalid URL"))?;
     let https = url.scheme() == "https";
     let loopback = url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    if !(https || loopback) || !url.username().is_empty() || url.password().is_some() {
-        return Err(protocol_error(format!(
-            "{message}: use HTTPS or a loopback HTTP URL."
-        )));
+    if !(https || loopback) {
+        return Err(invalid("an insecure URL"));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid("a URL with a user name or password"));
     }
     Ok(url)
 }
@@ -419,28 +407,47 @@ pub(super) fn protocol_error(message: impl Into<String>) -> Failure {
     Failure::new("PROTOCOL_ERROR", message, false)
 }
 
+pub(super) fn incomplete_response() -> Failure {
+    response_error("an incomplete response")
+}
+
+fn response_error(reason: &str) -> Failure {
+    Failure {
+        details: Some(json!({"action": "If this keeps happening, contact support@githits.com."})),
+        ..protocol_error(format!("The GitHits sign-in service returned {reason}."))
+    }
+}
+
 fn http_error(message: &str, status: StatusCode) -> Failure {
     Failure::new(
         "BACKEND_ERROR",
-        format!("{message} with HTTP {}.", status.as_u16()),
+        format!("{message} HTTP {}.", status.as_u16()),
         status.is_server_error(),
     )
 }
 
-fn network_error(error: reqwest::Error) -> Failure {
-    if error.is_timeout() {
-        timeout_error()
+fn network_error(error: reqwest::Error, started: Instant) -> Failure {
+    // Socket timeouts can fire before the configured request deadline.
+    if error.is_timeout() && started.elapsed() >= OAUTH_TIMEOUT {
+        Failure {
+            details: Some(json!({"timeoutMs": OAUTH_TIMEOUT.as_millis()})),
+            ..timeout_error()
+        }
     } else {
         Failure::new(
             "NETWORK",
-            "Could not reach the GitHits OAuth endpoint.",
+            "Could not reach the GitHits sign-in service.",
             true,
         )
     }
 }
 
 fn timeout_error() -> Failure {
-    Failure::new("TIMEOUT", "GitHits OAuth request timed out.", true)
+    Failure::new(
+        "TIMEOUT",
+        "The GitHits sign-in service did not respond in time.",
+        true,
+    )
 }
 
 fn classify_rejection(status: StatusCode, bytes: &[u8]) -> Option<Rejection> {
@@ -492,6 +499,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn discovery_reports_userinfo_without_echoing_it() {
+        let error = discovery_url("https://fixture@mcp.example.test").unwrap_err();
+        assert_eq!(
+            error.message,
+            "Invalid GITHITS_MCP_URL: remove the user name and password. To use the default GitHits service, unset GITHITS_MCP_URL."
+        );
+    }
+
+    #[test]
     fn oauth_error_detail_replaces_terminal_controls() {
         let body = r#"{"detail":"One\u001bTwo\u007fThree\u0084Four\u009bFive café"}"#;
         let error = login_http_error(
@@ -506,12 +522,21 @@ mod tests {
         );
     }
 
+    #[test]
+    fn discovery_gateway_timeout_has_no_local_duration() {
+        let failure = DiscoveryError::Status(StatusCode::GATEWAY_TIMEOUT).refresh_failure();
+        assert_eq!(failure.code, "TIMEOUT");
+        assert!(failure.retryable);
+        assert!(failure.details.is_none());
+    }
+
     #[tokio::test]
-    async fn oauth_transport_timeout_remains_retryable() {
+    async fn early_transport_timeout_is_not_the_sign_in_deadline() {
         // A bound loopback socket accepts connections at the OS level but
         // never sends an HTTP response.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let started = Instant::now();
         let error = Client::builder()
             .no_proxy()
             .timeout(Duration::from_millis(100))
@@ -521,10 +546,14 @@ mod tests {
             .send()
             .await
             .unwrap_err();
-        let failure = network_error(error);
-        assert_eq!(failure.code, "TIMEOUT");
+        let failure = network_error(error, started);
+        assert_eq!(failure.code, "NETWORK");
+        assert!(failure.details.is_none());
         assert!(failure.retryable);
-        assert_eq!(failure.message, "GitHits OAuth request timed out.");
+        assert_eq!(
+            failure.message,
+            "Could not reach the GitHits sign-in service."
+        );
     }
 
     #[test]

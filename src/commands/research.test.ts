@@ -28,6 +28,7 @@ import {
   resolveResearchCommandPositionals,
   validateResearchCommandBeforeAction,
 } from "./research.js";
+import { ResearchInterrupt } from "./research-interrupt.js";
 
 const TOOL_CALL_ID = "018f47a6-7b32-7a1e-8f45-6a2d39c81720";
 const THREAD_ID = "018f47a6-7b32-7b1e-8f45-6a2d39c81720";
@@ -582,7 +583,10 @@ describe("researchAction", () => {
       ),
     ).rejects.toThrow("process.exit");
 
-    expect(error.mock.calls[0]?.[0]).toBe("Access denied.");
+    expect(error.mock.calls[0]?.[0]).toEndWith("\n\n  githits settings terms");
+    expect(error.mock.calls[0]?.[0]).toStartWith(
+      "Access denied. Confirm that your project",
+    );
   });
 
   it("sanitizes opaque error IDs and backend hints only for terminal output", async () => {
@@ -638,7 +642,7 @@ describe("researchAction", () => {
 
     expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toEqual({
       error:
-        "Research timed out. The run may have completed. Do not resubmit automatically. Open Agent sessions in the GitHits app and select the Research call for your question.",
+        "Research timed out. The run may have completed, so it may still use credits. Running it again may use more credits.",
       code: "TIMEOUT",
       retryable: false,
       details: { timeoutMs: 210_000 },
@@ -704,6 +708,23 @@ describe("researchAction", () => {
     expect(JSON.parse(String(error.mock.calls[0]?.[0]))).not.toHaveProperty(
       "tool_call_id",
     );
+  });
+
+  it("stops waiting when the service leaves a response body pending on abort", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    const ask: CliAsk = () => {
+      queueMicrotask(() => controller.abort(reason));
+      return new Promise(() => {});
+    };
+    await expect(
+      researchAction(
+        "npm:example",
+        "How?",
+        {},
+        createDeps(ask, { signal: controller.signal }),
+      ),
+    ).rejects.toBe(reason);
   });
 
   it("propagates caller cancellation after stopping progress output", async () => {
@@ -937,4 +958,52 @@ describe("Research answer guidance", () => {
       RESEARCH_VERIFIED_ANSWER_GUIDANCE,
     );
   });
+});
+
+describe("Research interrupt before the response body", () => {
+  it("omits the support prompt when there are no IDs", () => {
+    const { mapped } = new ResearchInterrupt(new Response(null)).failure();
+    expect(mapped.message).toBe(
+      "Research stopped. GitHits received your request, so it may still use credits. Running it again may use more credits.",
+    );
+  });
+
+  it.each([400, 401, 403])(
+    "reports an HTTP %i rejection without suggesting a paid run",
+    (status) => {
+      const { mapped, threadId } = new ResearchInterrupt(
+        new Response(null, { status }),
+      ).failure("existing");
+      expect(mapped.code).toBe(
+        status === 400 ? "INVALID_ARGUMENT" : "ACCESS_DENIED",
+      );
+      expect(mapped.message).not.toContain("Agent sessions");
+      expect(mapped.message.includes("githits settings terms")).toBe(
+        status === 403,
+      );
+      expect(threadId).toBe("existing");
+    },
+  );
+
+  it.each([false, true])(
+    "retains quota timing with run ID present = %s",
+    (received) => {
+      const headers = new Headers({ "Retry-After": "37" });
+      if (received) headers.set("X-GitHits-Tool-Call-Id", "run");
+      const { mapped, threadId, toolCallId, support } = new ResearchInterrupt(
+        new Response(null, { status: 429, headers }),
+      ).failure("existing");
+      expect(mapped).toMatchObject({
+        code: "RATE_LIMITED",
+        retryable: false,
+        details: { status: 429, retryAfterSeconds: 37 },
+      });
+      expect(mapped.message).toContain("Wait at least 37 seconds");
+      expect(mapped.message).not.toContain("Agent sessions");
+      expect(support).toBe(received);
+      expect(mapped.message).not.toContain("more credits");
+      expect(toolCallId).toBe(received ? "run" : undefined);
+      expect(threadId).toBe("existing");
+    },
+  );
 });

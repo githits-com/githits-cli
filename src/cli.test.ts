@@ -16,6 +16,7 @@ import {
   createMockAuthStorage,
   createMockBrowserService,
   createMockPromptService,
+  createMockTokenProvider,
 } from "./services/test-helpers.js";
 import {
   createRootCliPreAction,
@@ -143,7 +144,10 @@ describe("root CLI preAction", () => {
           stdoutIsTTY: true,
           createContainer: async () => {
             calls.push("auth");
-            return createLoginDeps();
+            return {
+              ...createLoginDeps(),
+              tokenProvider: createMockTokenProvider(),
+            };
           },
           loginFlow: async () => {
             calls.push("login");

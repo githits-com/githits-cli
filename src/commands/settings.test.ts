@@ -1,13 +1,11 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
 import type {
   Settings,
   SettingsService,
 } from "../services/settings-service.js";
-import {
-  createMockPromptService,
-  createMockTokenProvider,
-} from "../services/test-helpers.js";
+import { createMockPromptService } from "../services/test-helpers.js";
 import {
   registerSettingsCommand,
   type SettingsCommandDependencies,
@@ -51,11 +49,10 @@ function createDeps(
 ): TestDependencies {
   return {
     settingsService: createSettingsService(),
-    tokenProvider: createMockTokenProvider(),
+    refreshSignIn: mock(() => Promise.resolve({})),
     promptService: createMockPromptService(),
     hasValidToken: true,
     mcpUrl: "https://mcp.githits.com",
-    staticApiToken: false,
     stdinIsTTY: true,
     stdoutIsTTY: true,
     ...overrides,
@@ -217,6 +214,25 @@ describe("settings commands", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
+  it("does not report an interrupted confirmation as a JSON answer", async () => {
+    const deps = createDeps({
+      promptService: createMockPromptService({
+        confirm: async () => {
+          throw new ExitPromptError();
+        },
+      }),
+    });
+    const load = mock(async () => deps);
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await settingsTermsAcceptAction({ json: true }, load, deps);
+      expect(load).not.toHaveBeenCalled();
+      expect(output).not.toHaveBeenCalled();
+    } finally {
+      output.mockRestore();
+    }
+  });
+
   it("keeps declined interactive acceptance local", async () => {
     const confirm = mock(() => Promise.resolve(false));
     const deps = createDeps({
@@ -290,7 +306,7 @@ describe("settings commands", () => {
     const saveTerms = mock(() =>
       Promise.resolve({ ...SETTINGS, terms_required: false }),
     );
-    const forceRefresh = mock(() => Promise.resolve("refreshed-jwt"));
+    const forceRefresh = mock(() => Promise.resolve({}));
     const confirm = mock(() => Promise.resolve(true));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
@@ -298,7 +314,7 @@ describe("settings commands", () => {
       { json: true },
       createDeps({
         settingsService: createSettingsService({ acceptTerms: saveTerms }),
-        tokenProvider: createMockTokenProvider({ forceRefresh }),
+        refreshSignIn: forceRefresh,
         promptService: createMockPromptService({ confirm }),
       }),
     );
@@ -328,18 +344,13 @@ describe("settings commands", () => {
   });
 
   it("never refreshes a static ghi-* API token", async () => {
-    const forceRefresh = mock(() => Promise.resolve(undefined));
     const output = spyOn(console, "log").mockImplementation(() => {});
 
     await runTermsAcceptance(
       { yes: true, json: true },
-      createDeps({
-        staticApiToken: true,
-        tokenProvider: createMockTokenProvider({ forceRefresh }),
-      }),
+      createDeps({ refreshSignIn: undefined }),
     );
 
-    expect(forceRefresh).not.toHaveBeenCalled();
     expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
       accepted: true,
       token_refreshed: null,
@@ -347,15 +358,45 @@ describe("settings commands", () => {
     output.mockRestore();
   });
 
+  it.each([true, false])(
+    "reports an unsaved refresh once (json=%s)",
+    async (json) => {
+      const output = spyOn(console, "log").mockImplementation(() => {});
+      const stderr = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await runTermsAcceptance(
+          { yes: true, json },
+          createDeps({
+            refreshSignIn: async () => ({
+              saveFailure: "the system keychain is unavailable",
+            }),
+          }),
+        );
+        expect(stderr).not.toHaveBeenCalled();
+        if (json) {
+          expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
+            accepted: true,
+            token_refreshed: false,
+            warning:
+              "Could not save your refreshed GitHits sign-in: the system keychain is unavailable. Once credential storage is writable, run `githits login --force`.",
+          });
+        } else {
+          expect(output).toHaveBeenCalledWith("Terms of Service accepted.");
+        }
+      } finally {
+        output.mockRestore();
+        stderr.mockRestore();
+      }
+    },
+  );
+
   it("reports saved acceptance when OAuth refresh fails", async () => {
     const output = spyOn(console, "log").mockImplementation(() => {});
 
     await runTermsAcceptance(
       { yes: true, json: true },
       createDeps({
-        tokenProvider: createMockTokenProvider({
-          forceRefresh: mock(() => Promise.reject(new Error("offline"))),
-        }),
+        refreshSignIn: mock(() => Promise.reject(new Error("offline"))),
       }),
     );
 

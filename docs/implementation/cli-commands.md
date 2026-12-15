@@ -151,8 +151,10 @@ Cursor is hosted in both profiles. Claude Code/Gemini retain legacy cleanup;
 Codex remote writes TOML before separate host OAuth. Q remote uses its existing
 global map. Entirely hosted setup avoids constructing CLI auth dependencies;
 Cursor-only JSON retains `managed_by_cursor`, other hosted-only targets use
-`managed_by_host`, and mixed runs report per-host `remoteAuth` actions. Failed
-installations suppress auth/verification guidance until corrected.
+`managed_by_host`, and mixed runs report per-host `remoteAuth` actions. A partial
+failure exits 1. Staged setup checks CLI sign-in only for usable local MCP
+changes. It retains sign-in steps for working hosted connections, even when
+another tool failed.
 
 Project configuration may be committed like other tooling files. Unsupported
 project targets are excluded with reasons. Claude Code and Pi share the same
@@ -160,11 +162,13 @@ project targets are excluded with reasons. Claude Code and Pi share the same
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 
-The command uses `createContainer()` lazily for the login step. Tool detection and configuration use lightweight dependencies that don't require auth.
+Interactive login creates the login container lazily. Staged setup reads
+sign-in status through the local auth dependencies and never starts login.
+Tool detection and configuration do not require authentication.
 
 The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall cleans every verified project guidance target. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. Project uninstall does not remove global tools or Pi's global `pi-mcp-adapter` package because they can be shared by other projects; legacy, pre-existing, and GitHits-installed global Pi adapters are left installed. User-level Pi uninstall removes the `GitHits` entry from Pi's MCP config and runs `pi remove npm:pi-mcp-adapter` when the Pi CLI is available; if Pi is no longer installed, stale Pi MCP config entries are still removable without attempting adapter cleanup. Project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
 
-Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, supported skill-directory symlinks remain in place after `SKILL.md` removal, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, protected targets collapse to one unchanged row stating how many targets tools may still use, all-absent guidance collapses to one unchanged row, guidance affects the headline and exit status, and agent counts exclude it.
+Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, protected targets collapse to one unchanged row stating how many targets tools may still use, all-absent guidance collapses to one unchanged row, guidance affects the headline and exit status, and agent counts exclude it.
 
 For automation, `githits uninstall --yes` is user-level only and never touches project files. Use `githits uninstall --project --yes` for non-interactive project-level removal. The nested `githits init uninstall` form remains supported for compatibility.
 
@@ -201,7 +205,9 @@ JSON overview and update output remains the canonical settings object.
 value. Every mutation sends exactly one selective PATCH. JSON batch input is
 intentionally omitted until an atomic multi-setting workflow is required.
 
-Terms acceptance prompts unless `--yes` is supplied. OAuth sessions are
+Terms acceptance prompts unless `--yes` is supplied. In the TypeScript CLI,
+No and Ctrl-D return `{"accepted":false}` in JSON mode. Ctrl-C interrupts
+the command without emitting an answer. OAuth sessions are
 force-refreshed after the write so subsequent requests receive the updated JWT
 claim. Static `GITHITS_API_TOKEN` credentials are not refreshed; their terms
 state is re-evaluated server-side without token refresh. If acceptance succeeds but
@@ -821,6 +827,38 @@ field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
 
+#### Check multiple releases with the native Rust CLI
+
+The experimental [Rust CLI](rust-workspace.md#cli-and-authentication)
+accepts 2 to 30 exact `registry:name@version` arguments. The published npm
+CLI and MCP tool take one package at a time. Batch checks require a GitHits
+API that supports `POST /v1/packages/vulnerabilities/batch`.
+
+Build and run the native CLI from the repository root.
+
+```sh
+cargo build --locked --workspace --release
+target/release/githits pkg vulns npm:form-data@4.0.6 npm:form-data@4.0.7 pypi:requests@2.32.3
+target/release/githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
+```
+
+Each position costs one lookup, including duplicates. Results follow input
+order. Batches check direct findings only. Use `--verbose` for aliases and
+coverage details or `--json` for the full results. Run a single package
+separately for filters, bundled evidence or `--transitive`.
+
+Text shows the inspected version when it differs from your request.
+In JSON, `results[].target` keeps your input and `assessment.version` identifies
+the inspected release, including any port revision. A null version means
+the release is unconfirmed. An incomplete assessment with zero findings
+does not establish that the release is unaffected. A failed lookup returns
+an error in its position and sets exit status 1. Other results stay on stdout.
+When a missing version has published alternatives, `details.availablePackageVersions`
+lists them in service order. The suggested command retries only that package
+so you avoid paying for successful lookups again.
+
+#### Check a single package with the published npm CLI
+
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
 `githits vulns <advisory-id> --verbose` for one advisory report and original
@@ -1334,7 +1372,9 @@ For complex commands with multiple submodules, a subdirectory (`src/commands/xxx
 - **Validation errors** — Checked before service call (e.g., mutually exclusive target selectors), printed to stderr, `process.exit(1)`
 - **Unexpected errors** — All asynchronous startup, registration, pre-action, and action failures terminate through the root CLI boundary. The default output is a normalized single-line message plus doctor/issue guidance, never a Node stack trace.
 - **Debug stacks** — Set `GITHITS_DEBUG=cli` or `GITHITS_DEBUG=*` to include the original stack for terminal diagnostics. The root JSON error envelope never appends a stack.
-- **JSON errors** — Under `--json`, command failures and root startup/registration/action failures emit `{error, code, retryable, details?}` on stderr. Commander parsing errors (missing arguments/option values, unknown options/commands, and excess arguments) use `INVALID_ARGUMENT`. Existing configuration argument errors keep that code; root auth failures reuse `AUTH_REQUIRED`, while unclassified root failures, including storage failures, use `UNKNOWN`. These root failures exit 1 and set `retryable: false`; command-specific mapped codes and retryability remain unchanged. Do not infer retry safety from `UNKNOWN`.
+- **JSON errors** — Under `--json`, command failures and root startup/registration/action failures emit `{error, code, retryable, details?}` on stderr. Both CLI hosts report parser failures (missing arguments or option values, unknown options or commands, and excess arguments) as `INVALID_ARGUMENT`. Before parsing succeeds, the presence of a standalone `--json` token selects the error envelope even when the command is unknown. After parsing succeeds, the parsed options determine the output mode. Existing configuration argument errors keep that code; root auth failures reuse `AUTH_REQUIRED`, while unclassified root failures, including storage failures, use `UNKNOWN`. These root failures exit 1 and set `retryable: false`; command-specific mapped codes and retryability remain unchanged. Do not infer retry safety from `UNKNOWN`.
+
+When several arguments are invalid, each host may report a different error first while keeping the same JSON envelope, `INVALID_ARGUMENT` code and exit status 1. For `login --bogus --port 0 --json`, native reports the unknown option and TypeScript reports the invalid port, and for `login -- --json`, native reports an unsupported option and TypeScript reports an extra operand.
 
 The root CLI configures Commander's JSON error interception before constructing
 child commands, including the lazily registered command groups. Commander does

@@ -1,7 +1,8 @@
 import { posix, win32 } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { DEFAULT_MCP_URL } from "@githits/core-internal";
 import catalog from "../../../crates/githits/data/init-hosts.json";
-import type { ExecService } from "../../services/exec-service.js";
+import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import {
   parseClaudeUserMcpState,
@@ -10,6 +11,7 @@ import {
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   classifyConfigSetupContent,
+  type FileProblem,
   type FileSetupCheck,
   getSetupCheckStatus,
   type SetupCheck,
@@ -167,7 +169,9 @@ function getClaudeUserMcpPresenceCheck(fs: FileSystemService): FileSetupCheck {
     ...check,
     evaluateContent: (contents) => {
       const status = check.evaluateContent(contents);
-      return status === "non_canonical" ? "configured" : status;
+      return status === "non_canonical" || status === "disabled"
+        ? "configured"
+        : status;
     },
   };
 }
@@ -285,6 +289,8 @@ export interface AgentDefinition {
   resolvedSetupConfig?: SetupConfig;
   /** Non-collapsed setup status captured by the scan's single config probe. */
   resolvedSetupCheckStatus?: SetupCheckStatus;
+  /** File-specific recovery guidance captured during the same probe. */
+  resolvedFileError?: FileProblem;
   /** Returns CLI uninstall config when the agent cannot be removed via config editing. */
   getUninstallConfig?: (
     fs: FileSystemService,
@@ -293,7 +299,10 @@ export interface AgentDefinition {
   /** Setup context resolved during scan, including any detected command path. */
   resolvedSetupContext?: AgentSetupContext;
   /** Uninstall config resolved during uninstall scan for special cases. */
-  resolvedUninstallConfig?: UninstallConfig;
+  resolvedUninstallConfig?: UninstallConfig & {
+    /** A verified file is removable even when adapter inspection failed. */
+    inspectionFailure?: PiInspectionFailure;
+  };
   /** Skip generic scan-based verification when uninstall scan used config-only fallback cleanup. */
   skipUninstallVerification?: boolean;
 }
@@ -353,7 +362,12 @@ function expandHomePath(fs: FileSystemService, path: string): string {
   return path;
 }
 
-function getPiAgentDir(fs: FileSystemService): string {
+export interface PiInspectionFailure {
+  message: string;
+  recovery: string;
+}
+
+export function getPiAgentDir(fs: FileSystemService): string {
   const configuredDir = process.env.PI_CODING_AGENT_DIR?.trim();
   if (configuredDir) {
     return expandHomePath(fs, configuredDir);
@@ -592,7 +606,33 @@ const PI_GLOBAL_BIN_PROBES = catalog.globalBins;
 type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 
 const PI_ADAPTER_CONFIGURED_PATTERN =
-  /(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)/i;
+  /^[ \t]*(?:npm:)?pi-mcp-adapter(?:@\S+)?(?: \(filtered\))?[ \t]*\r?$/im;
+
+export const PI_GLOBAL_SETTINGS_WARNING =
+  "Warning (package command, global settings):";
+
+// Pi prints user packages first. Its warnings can quote names from invalid settings.
+function evaluatePiList(
+  { stdout, stderr, exitCode }: ExecResult,
+  scope: InitSetupScope,
+): SetupCheckStatus {
+  // Match headings and package rows, never fragments of local paths.
+  for (const line of stripVTControlCharacters(stdout).split(/\r?\n/)) {
+    if (scope === "user" && line === "Project packages:") break;
+    if (PI_ADAPTER_CONFIGURED_PATTERN.test(line)) return "configured";
+  }
+  const projectError = stderr.includes(
+    "Warning (package command, project settings):",
+  );
+  if (
+    stderr.includes(PI_GLOBAL_SETTINGS_WARNING) ||
+    (scope === "project" && projectError)
+  )
+    return "probe_failed";
+  if (!projectError && PI_ADAPTER_CONFIGURED_PATTERN.test(stderr))
+    return "configured";
+  return exitCode === 0 ? "not_configured" : "probe_failed";
+}
 
 function getPiExecutableNames(): string[] {
   return process.platform === "win32"
@@ -816,8 +856,10 @@ const amazonQCli: CommandAdapter = {
             "--force",
             "--command",
             GITHITS_MCP_INVOCATION[0],
-            "--args",
-            JSON.stringify(GITHITS_MCP_INVOCATION.slice(1)),
+            ...GITHITS_MCP_INVOCATION.slice(1).flatMap((arg) => [
+              "--args",
+              arg,
+            ]),
           ],
         },
       ],
@@ -896,7 +938,7 @@ function piSetup(
           kind: "command",
           command,
           args: ["list"],
-          configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
+          evaluateResult: (result) => evaluatePiList(result, scope),
         },
       },
       fileConfig(fs, hosts.pi, scope),
@@ -1192,10 +1234,19 @@ async function scanSingleAgent(
     resolvedSetupConfig: config,
     resolvedSetupContext: setupContext,
   };
-  let checkStatus = await getSetupCheckStatus(config, fs, execService, {
-    agentId: agent.id,
-    phase: "check",
-  });
+  const onFileError = (problem: FileProblem): void => {
+    scannedAgent.resolvedFileError = problem;
+  };
+  let checkStatus = await getSetupCheckStatus(
+    config,
+    fs,
+    execService,
+    {
+      agentId: agent.id,
+      phase: "check",
+    },
+    onFileError,
+  );
   if (agent.preserveTransport && checkStatus === "non_canonical") {
     const remote = resolveInitAgent(
       agentDefinitions.find((candidate) => candidate.id === agent.id)!,
@@ -1207,6 +1258,8 @@ async function scanSingleAgent(
         remoteConfig,
         fs,
         execService,
+        undefined,
+        onFileError,
       );
       if (remoteStatus === "configured")
         Object.assign(scannedAgent, remote, {
@@ -1228,8 +1281,13 @@ async function scanSingleAgent(
     );
     return { status: "already_configured", agent: scannedAgent };
   }
+  const status = scannedAgent.resolvedFileError
+    ? "probe_failed"
+    : checkStatus === "disabled" || checkStatus === "probe_failed"
+      ? checkStatus
+      : "needs_setup";
   traceInit(
-    `agent:end agent=${agent.id} status=needs_setup elapsedMs=${Date.now() - scanStartedAt}`,
+    `agent:end agent=${agent.id} status=${status} elapsedMs=${Date.now() - scanStartedAt}`,
   );
   return { status: "needs_setup", agent: scannedAgent };
 }

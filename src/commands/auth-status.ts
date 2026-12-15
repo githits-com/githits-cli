@@ -134,6 +134,7 @@ export async function authTokenAction(
       authStorage,
       mcpUrl,
       deps.authDiagnostics,
+      "throw-exchange-errors",
     );
     if (!refreshed) {
       throw new AuthRequiredError(
@@ -169,14 +170,15 @@ const STATUS_DESCRIPTION = `Show current authentication status.
 
 Displays details about the stored token including environment
 and expiration. If GITHITS_API_TOKEN is set, reports that source
-without reading local OAuth storage. Useful for debugging authentication issues.`;
+without reading your saved GitHits sign-in.`;
 
 const TOKEN_DESCRIPTION = `Print the current access token.
 
 Writes only the bearer token to stdout so command substitution stays clean.
-If the stored token is expired, refreshes it using the saved OAuth client.
+If the stored token has expired, GitHits uses your saved sign-in to refresh it.
 Fails non-zero instead of starting an interactive login when no token is available.
-If GITHITS_API_TOKEN is set, prints that value without reading local OAuth storage.`;
+If GITHITS_API_TOKEN is set, prints that value without reading your saved
+GitHits sign-in.`;
 
 /**
  * Register the auth status command on the given program.

@@ -1,6 +1,6 @@
 use super::login::{LoginArgs, LoginOutcome, auto_login_recovery, needs_login_recovery};
 use super::session::{blocking, resolve};
-use super::{LocalAuth, auth_scope, write_stderr};
+use super::{Credential, LocalAuth, auth_scope, write_stderr};
 use crate::{Failure, error_text, terminal};
 use std::io::{IsTerminal, stdin, stdout};
 use std::process::ExitCode;
@@ -18,6 +18,12 @@ pub(crate) struct AutoLogin {
     pub(crate) json: bool,
 }
 
+enum Prepared {
+    Skip,
+    Authenticated(Credential),
+    SignIn(Arc<LocalAuth>),
+}
+
 impl AutoLogin {
     /// Let the command render its own preparation failure without touching credentials.
     pub(crate) async fn after_validation<T>(
@@ -32,14 +38,15 @@ impl AutoLogin {
         Ok(())
     }
 
-    pub(crate) async fn run(&self) -> Result<(), ExitCode> {
+    pub(crate) async fn run(&self) -> Result<Option<Credential>, ExitCode> {
         if !stdin().is_terminal() || !stdout().is_terminal() || super::raw_env_api_token().is_some()
         {
-            return Ok(());
+            return Ok(None);
         }
         let store = match prepare(&self.service).await {
-            Ok(Some(store)) => store,
-            Ok(None) => return Ok(()),
+            Ok(Prepared::SignIn(store)) => store,
+            Ok(Prepared::Skip) => return Ok(None),
+            Ok(Prepared::Authenticated(credential)) => return Ok(Some(credential)),
             Err(error) => {
                 if self.json {
                     write_stderr(error.json());
@@ -61,17 +68,16 @@ impl AutoLogin {
                 } else if !needs_login_recovery(&error) {
                     write_stderr(error_text(&error, terminal::stderr_width(80)));
                 } else {
-                    write_stderr(format_args!("{}\n", error.message));
-                    auto_login_recovery(&error.message);
+                    super::login::write_login_failure(&error, auto_login_recovery);
                 }
                 return Err(ExitCode::FAILURE);
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
-async fn prepare(service: &LoginService) -> Result<Option<Arc<LocalAuth>>, Failure> {
+async fn prepare(service: &LoginService) -> Result<Prepared, Failure> {
     crate::proxy::scheme_proxies()?;
     let scope = match service {
         LoginService::PublicApi => super::Environment::from_env()?.mcp_namespace,
@@ -86,19 +92,23 @@ async fn prepare(service: &LoginService) -> Result<Option<Arc<LocalAuth>>, Failu
     })
     .await?;
     let Some(store) = store else {
-        return Ok(None);
+        return Ok(Prepared::Skip);
     };
-    if resolve(store.clone()).await?.is_some() {
-        return Ok(None);
-    }
-    Ok(Some(store))
+    Ok(match resolve(store.clone()).await? {
+        Some(credential) => Prepared::Authenticated(credential),
+        None => Prepared::SignIn(store),
+    })
 }
 
 fn sign_in_failure(error: Failure) -> Failure {
     if !needs_login_recovery(&error) {
         return error;
     }
-    Failure::new("AUTH_REQUIRED", error.message, false)
+    Failure {
+        code: "AUTH_REQUIRED",
+        retryable: false,
+        ..error
+    }
 }
 
 #[cfg(test)]

@@ -8,9 +8,15 @@
  * that map onto rows at the call site.
  */
 
-import { colorize, type colors } from "@githits/mcp/internal";
-import type { FileSystemService } from "../../services/filesystem-service.js";
-import type { CliCommand, SetupConfig } from "./agent-definitions.js";
+import { colorize, type colors, shellQuoteExact } from "@githits/mcp/internal";
+
+export { formatConfigPath } from "../../services/config-diagnostics.js";
+
+import type {
+  CliCommand,
+  PiInspectionFailure,
+  SetupConfig,
+} from "./agent-definitions.js";
 
 /** Width used when stdout does not expose a terminal size. */
 export const DEFAULT_INIT_PROSE_WIDTH = 80;
@@ -132,6 +138,7 @@ export type UninstallChange =
 
 /** A single rendered output row: glyph tone + three aligned columns. */
 export interface ChangeRow {
+  retryCommand?: string;
   /** Glyph + emphasis: ok (✓), warn (⚠), error (✗). */
   tone: "ok" | "warn" | "error";
   /** Left column — usually the agent/client name. */
@@ -208,12 +215,13 @@ export function renderChangeRows(
     const label = row.label.padEnd(labelWidth);
     const verb = colorize(row.verb.padEnd(verbWidth), "dim", useColors);
     const heading = `    ${coloredGlyph} ${label}  ${verb}`;
-    if (stacked) {
+    if (stacked || row.retryCommand) {
       return [
         heading.trimEnd(),
         ...(row.tone === "error"
           ? wrapInitProse(`      ${row.detail}`, options.columns, [row.label])
           : [`      ${row.detail}`]),
+        ...(row.retryCommand ? ["", `  ${row.retryCommand}`] : []),
       ];
     }
     return `${heading}  ${row.detail}`.trimEnd();
@@ -234,57 +242,50 @@ export function changeRowColumnWidths(rows: ChangeRow[]): {
   return { labelWidth, verbWidth };
 }
 
-/**
- * Collapse a known root prefix (home or cwd) in an absolute config path for
- * display. Picks the longest matching prefix so a repository checked out under
- * the home directory still renders as `./…` rather than `~/…`.
- *
- * Separator-agnostic (`/` or `\`) so it behaves correctly for Windows paths in
- * tests and at runtime.
- */
-export function formatConfigPath(path: string, fs: FileSystemService): string {
-  const candidates: Array<{ prefix: string; replacement: string }> = [
-    { prefix: fs.getCwd(), replacement: "." },
-    { prefix: fs.getHomeDir(), replacement: "~" },
-  ];
-
-  let best: { length: number; collapsed: string } | null = null;
-  for (const { prefix, replacement } of candidates) {
-    const collapsed = collapsePrefix(path, prefix, replacement);
-    if (collapsed === null) continue;
-    if (!best || prefix.length > best.length) {
-      best = { length: prefix.length, collapsed };
-    }
-  }
-  return best ? best.collapsed : path;
+/** Use the executable that ran the check, including global installs outside PATH. */
+function formatPiExecutable(
+  command: string,
+  platform: NodeJS.Platform,
+): string {
+  return command === "pi"
+    ? command
+    : platform === "win32"
+      ? `& '${command.replaceAll("'", "''")}'`
+      : shellQuoteExact(command);
 }
 
-/** Whether a path looks like a Windows path (drive letter or backslashes). */
-function isWindowsLikePath(path: string): boolean {
-  return /^[a-zA-Z]:/.test(path) || path.includes("\\");
+export function formatPiInspectionFailure(
+  command: string,
+  settings?: string,
+): PiInspectionFailure {
+  const list = `\`${formatPiExecutable(command, process.platform)} list\``;
+  return settings
+    ? {
+        message: `Pi could not read \`${settings}\`. GitHits left the pi-mcp-adapter package unchanged.`,
+        recovery: `Fix the file and run ${list} to check it, then run this again:`,
+      }
+    : {
+        message: `Could not check the pi-mcp-adapter package because ${list} failed. GitHits left the package unchanged.`,
+        recovery: `Run ${list} to see the error, then run this again:`,
+      };
 }
 
-/**
- * Replace `prefix` with `replacement` when `path` is `prefix` itself or sits
- * directly beneath it. Returns null when `path` is not under `prefix`. The
- * boundary must be a path separator so `/home/user2` is not treated as being
- * under `/home/user`. Windows paths are matched case-insensitively (the
- * filesystem is), while preserving the original casing in the output.
- */
-function collapsePrefix(
-  path: string,
-  prefix: string,
-  replacement: string,
-): string | null {
-  if (!prefix || prefix.length === 0) return null;
-  const caseInsensitive = isWindowsLikePath(prefix);
-  const cmpPath = caseInsensitive ? path.toLowerCase() : path;
-  const cmpPrefix = caseInsensitive ? prefix.toLowerCase() : prefix;
-  if (cmpPath === cmpPrefix) return replacement;
-  if (!cmpPath.startsWith(cmpPrefix)) return null;
-  const boundary = path.charAt(prefix.length);
-  if (boundary !== "/" && boundary !== "\\") return null;
-  return `${replacement}${path.slice(prefix.length)}`;
+export function formatPiInspectionSummary(
+  failure: PiInspectionFailure,
+  retry: string,
+  columns?: number,
+): string {
+  const reason = wrapInitProse(`    - Pi: ${failure.message}`, columns);
+  const recovery = wrapInitProse(failure.recovery, columns);
+  return [...reason, "", ...recovery, "", `  ${retry}`].join("\n");
+}
+
+export function formatPiRemovalRecovery(
+  command: string,
+  platform: NodeJS.Platform,
+): string {
+  const pi = formatPiExecutable(command, platform);
+  return `Pi still lists pi-mcp-adapter under User packages after removal. Remove it, then check that \`${pi} list\` no longer shows it there:\n\n  ${pi} remove npm:pi-mcp-adapter`;
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */

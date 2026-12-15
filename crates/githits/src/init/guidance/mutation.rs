@@ -1,0 +1,326 @@
+use super::{Kind, Plan, Target, block, catalog_path, links};
+use crate::init::{Profile, Scope, config::file};
+use crate::mcp_skill;
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    Created,
+    Updated,
+    Unchanged,
+    Removed,
+}
+
+#[derive(Debug)]
+pub(crate) struct Change {
+    pub path: PathBuf,
+    pub skill: bool,
+    pub effect: Effect,
+}
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    Install(PathBuf, file::Error),
+    Verification,
+    Cleanup(
+        PathBuf,
+        #[cfg_attr(not(test), expect(dead_code, reason = "uninstall diagnostics"))] file::Error,
+    ),
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct Outcome {
+    pub changes: Vec<Change>,
+    pub failures: Vec<Failure>,
+    pub protected: usize,
+}
+
+impl Outcome {
+    fn record(&mut self, target: &Target, effect: Effect) {
+        self.changes.push(Change {
+            path: target.path.clone(),
+            skill: matches!(target.kind, Kind::Skill(..)),
+            effect,
+        });
+    }
+
+    fn clean(&mut self, targets: &[Target], protected: &[Target], links: &HashSet<PathBuf>) {
+        let protected = links::Protected::new(protected);
+        for target in targets {
+            if protected.contains(target) {
+                self.protected += 1;
+                continue;
+            }
+            let mut removed = Vec::new();
+            let mut at = target.path.clone();
+            match target.remove(&mut removed, &mut at, links) {
+                // Skill files are removed in reverse order, entrypoint last.
+                Ok(true) => match removed.pop() {
+                    Some(path) => self.changes.push(Change {
+                        path,
+                        skill: true,
+                        effect: Effect::Removed,
+                    }),
+                    None => self.record(target, Effect::Removed),
+                },
+                Ok(false) => self.record(target, Effect::Unchanged),
+                Err(error) => {
+                    self.changes.extend(removed.into_iter().map(|path| Change {
+                        path,
+                        skill: true,
+                        effect: Effect::Removed,
+                    }));
+                    self.failures.push(Failure::Cleanup(at, error));
+                }
+            }
+        }
+    }
+}
+
+impl Plan {
+    pub(crate) fn install(&self) -> Outcome {
+        let mut result = Outcome::default();
+        for target in &self.active {
+            let mut at = target.path.clone();
+            if let Err(error) = target.install(&mut result, &mut at) {
+                result.failures.push(Failure::Install(at, error));
+                return result;
+            }
+        }
+        self.finish(&mut result);
+        result
+    }
+
+    pub(super) fn finish(&self, result: &mut Outcome) {
+        if !self.active.iter().all(Target::current) {
+            result.failures.push(Failure::Verification);
+        } else {
+            result.clean(&self.historical, &self.active, &HashSet::new());
+        }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
+    fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
+        let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
+        let mut plan = Self::new(&agents, scope, base, false);
+        plan.active.extend(plan.historical);
+        plan.active
+    }
+
+    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
+    pub(crate) fn uninstall(
+        ids: &[&str],
+        protected: &[&str],
+        scope: Scope,
+        base: &Path,
+    ) -> Outcome {
+        let mut result = Outcome::default();
+        result.clean(
+            &Self::removal(ids, scope, base),
+            &Self::removal(protected, scope, base),
+            &links::instruction_targets(scope, base),
+        );
+        result
+    }
+}
+
+fn read(path: &Path) -> Result<Option<Vec<u8>>, file::Error> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(file::Error::Read(err)),
+    }
+}
+
+impl Target {
+    fn install(&self, result: &mut Outcome, at: &mut PathBuf) -> Result<(), file::Error> {
+        match self.kind {
+            Kind::Block { vscode } => {
+                let bytes = read(&self.path)?;
+                let text = std::str::from_utf8(bytes.as_deref().unwrap_or_default())
+                    .map_err(|_| file::Error::InvalidUtf8)?;
+                let Some(content) = block::install(text, vscode) else {
+                    result.record(self, Effect::Unchanged);
+                    return Ok(());
+                };
+                file::write(&self.path, &content, bytes.is_some())?;
+                result.record(
+                    self,
+                    if bytes.is_some() {
+                        Effect::Updated
+                    } else {
+                        Effect::Created
+                    },
+                );
+            }
+            Kind::Skill(name, files) => {
+                let mut pending = Vec::new();
+                for &(relative, content) in files {
+                    let path = self.path.with_file_name(catalog_path(relative));
+                    at.clone_from(&path);
+                    let old = read(&path)?;
+                    if old.is_none() {
+                        // Reject a dangling reference before enrolling its entrypoint.
+                        file::destination(&path)?;
+                    }
+                    if old
+                        .as_deref()
+                        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                        .is_some_and(|installed| super::skill_matches(name, installed, content))
+                    {
+                        continue;
+                    }
+                    let new = if name == super::MCP {
+                        mcp_skill::render_managed(content, env!("CARGO_PKG_VERSION"))
+                            .expect("packaged MCP skill")
+                    } else {
+                        content.to_owned()
+                    };
+                    pending.push((path, new, old.is_some()));
+                }
+                if pending.is_empty() {
+                    result.record(self, Effect::Unchanged);
+                    return Ok(());
+                }
+                for (index, (path, content, exists)) in pending.into_iter().enumerate() {
+                    at.clone_from(&path);
+                    file::write(&path, &content, exists)?;
+                    if index == 0 {
+                        result.changes.push(Change {
+                            path,
+                            skill: true,
+                            effect: if exists {
+                                Effect::Updated
+                            } else {
+                                Effect::Created
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(
+        &self,
+        removed: &mut Vec<PathBuf>,
+        at: &mut PathBuf,
+        links: &HashSet<PathBuf>,
+    ) -> Result<bool, file::Error> {
+        match self.kind {
+            Kind::Skill(_, files) => {
+                remove_skill(&self.path, files, removed, at).map_err(file::Error::Write)
+            }
+            Kind::Block { vscode } => {
+                let Some(bytes) = read(&self.path)? else {
+                    return Ok(false);
+                };
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    // A UTF-16 BOM and interleaved NULs can hide ASCII markers.
+                    // This view can establish absence only, never supply a write.
+                    let probe = String::from_utf8_lossy(&bytes).replace('\0', "");
+                    if block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some() {
+                        return Err(file::Error::InvalidUtf8);
+                    }
+                    return Ok(false);
+                };
+                let Some(content) = block::remove(text, vscode) else {
+                    return Ok(false);
+                };
+                if content.is_empty()
+                    && !links::linked(&self.path)
+                    && !self
+                        .path
+                        .canonicalize()
+                        .is_ok_and(|path| links.contains(&path))
+                {
+                    fs::remove_file(&self.path).map_err(file::Error::Write)?;
+                } else {
+                    file::write(&self.path, &content, true)?;
+                }
+                Ok(true)
+            }
+        }
+    }
+}
+
+fn prune(dir: &Path) -> io::Result<()> {
+    match fs::remove_dir(dir) {
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+fn remove_skill(
+    path: &Path,
+    files: super::Files,
+    removed: &mut Vec<PathBuf>,
+    at: &mut PathBuf,
+) -> io::Result<bool> {
+    let dir = path.parent().unwrap();
+    if links::linked(dir) {
+        *at = dir.to_owned();
+        if dir.try_exists()? {
+            let mut found = false;
+            for &(name, _) in files {
+                *at = dir.join(catalog_path(name));
+                match at.symlink_metadata() {
+                    Ok(_) => {
+                        found = true;
+                        break;
+                    }
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+            *at = dir.to_owned();
+        }
+        links::unlink(dir)?;
+        removed.push(dir.to_owned());
+        return Ok(true);
+    }
+    for &(relative, _) in files.iter().rev() {
+        let file = dir.join(catalog_path(relative));
+        let parent = file.parent().unwrap();
+        at.clone_from(&file);
+        match links::unlink(&file) {
+            Ok(()) => removed.push(file.clone()),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+        if parent != dir && !links::linked(parent) {
+            *at = parent.to_owned();
+            prune(parent)?;
+        }
+    }
+    if !removed.is_empty() {
+        *at = dir.to_owned();
+        prune(dir)?;
+    }
+    Ok(!removed.is_empty())
+}

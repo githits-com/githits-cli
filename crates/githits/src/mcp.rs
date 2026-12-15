@@ -16,7 +16,7 @@ use rmcp::service::{Peer, RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::{
     borrow::Cow,
     future::Future,
@@ -28,24 +28,16 @@ mod protocol_tests;
 
 struct McpServer<F> {
     package_handler: F,
-    suppress_info_logs: Arc<AtomicBool>,
+    log_threshold: Arc<AtomicU8>,
 }
 
 impl<F> McpServer<F> {
     fn new(package_handler: F) -> Self {
         Self {
             package_handler,
-            suppress_info_logs: Arc::default(),
+            log_threshold: Arc::default(),
         }
     }
-}
-
-#[allow(deprecated)] // All keychain log notifications are informational.
-fn suppress_info_at(level: model::LoggingLevel) -> bool {
-    !matches!(
-        level,
-        model::LoggingLevel::Debug | model::LoggingLevel::Info
-    )
 }
 
 static SUPPORTED_REVISIONS: LazyLock<Vec<model::ProtocolVersion>> = LazyLock::new(|| {
@@ -103,7 +95,7 @@ where
     F: Fn(PkgInfoInput) -> Output + Send + Sync + 'static,
     Output: Future<Output = Result<PackageOutput, Failure>> + Send + 'static,
 {
-    #[allow(deprecated)] // Clients without a progress token receive a protocol log.
+    #[allow(deprecated)] // Credential warnings use protocol logs.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -127,8 +119,8 @@ where
         if context.peer.peer_info().is_none() {
             return Err(ErrorData::method_not_found::<model::SetLevelRequestMethod>());
         }
-        self.suppress_info_logs
-            .store(suppress_info_at(request.level), Ordering::Relaxed);
+        self.log_threshold
+            .store(request.level as u8, Ordering::Relaxed);
         Ok(())
     }
 
@@ -298,12 +290,10 @@ where
             .client_info()
             .and_then(|client| attribution::agent_identity(&client.name, &client.version));
         let progress = RequestProgress::new(&context);
-        let run = crate::auth::KEYCHAIN_WAIT_NOTICE.scope(
-            Some(keychain_wait_notice(
-                &context,
-                progress.clone(),
-                self.suppress_info_logs.clone(),
-            )),
+        let run = with_credential_notices(
+            &context,
+            progress.clone(),
+            self.log_threshold.clone(),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
         // rmcp drops the response to a cancelled request. Dropping this
@@ -370,45 +360,81 @@ impl RequestProgress {
     }
 }
 
-#[allow(deprecated)] // MCP logging is the fallback when the call has no progress token.
-fn keychain_wait_notice(
+#[allow(deprecated)] // MCP logs carry warnings and waits without a progress token.
+async fn with_credential_notices<T>(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
-    suppress_info_logs: Arc<AtomicBool>,
-) -> crate::auth::WaitNotice {
+    log_threshold: Arc<AtomicU8>,
+    tool: impl Future<Output = T>,
+) -> T {
     let peer = context.peer.clone();
-    let cancelled = context.ct.clone();
-    let notified = AtomicBool::new(false);
+    let wait_reported = AtomicBool::new(false);
     let request_level = context.meta.log_level();
-    // A notice can fire from a plain thread that watches a keychain write.
-    let runtime = tokio::runtime::Handle::current();
-    crate::auth::WaitNotice::new(move |message| {
-        if cancelled.is_cancelled() || notified.swap(true, Ordering::Relaxed) {
+    let modern = context.peer.peer_info().is_none();
+    // At most one wait per request and one save warning per process.
+    // A blocking credential operation can outlive the tool, so only the
+    // request owns the sender that keeps the channel open.
+    let (sender, mut pending) = tokio::sync::mpsc::channel(2);
+    let notices = sender.downgrade();
+    let callback = crate::auth::WaitNotice::new(move |notice| {
+        let Some(sender) = notices.upgrade() else {
             return;
-        }
-        let suppress_log = request_level.map_or_else(
-            || suppress_info_logs.load(Ordering::Relaxed),
-            suppress_info_at,
+        };
+        let (message, level, progress, logger) = match notice {
+            crate::auth::CredentialNotice::Waiting => {
+                if wait_reported.swap(true, Ordering::Relaxed) {
+                    return;
+                }
+                (
+                    crate::auth::WAIT_MESSAGE,
+                    model::LoggingLevel::Info,
+                    progress.clone(),
+                    "githits.keychain",
+                )
+            }
+            crate::auth::CredentialNotice::Warning(message) => {
+                (message, model::LoggingLevel::Warning, None, "githits.auth")
+            }
+        };
+        // rmcp declares the syslog levels in increasing severity.
+        let threshold = request_level.map_or_else(
+            || log_threshold.load(Ordering::Relaxed),
+            |level| level as u8,
         );
         let peer = peer.clone();
-        let progress = progress.clone();
         let message = message.to_owned();
-        runtime.spawn(async move {
+        let _ = sender.try_send(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
-            } else if !suppress_log {
+            } else if (!modern || request_level.is_some()) && level as u8 >= threshold {
                 let _ = peer
                     .notify_logging_message(
-                        model::LoggingMessageNotificationParam::new(
-                            model::LoggingLevel::Info,
-                            json!(message),
-                        )
-                        .with_logger("githits.keychain"),
+                        model::LoggingMessageNotificationParam::new(level, json!(message))
+                            .with_logger(logger),
                     )
                     .await;
             }
         });
-    })
+    });
+
+    // Show waits while the tool runs, and finish sending in callback order
+    // before rmcp can send the response. Cancellation drops both futures.
+    let dispatch = async {
+        let result = crate::auth::KEYCHAIN_WAIT_NOTICE
+            .scope(Some(callback), tool)
+            .await;
+        drop(sender);
+        result
+    };
+    let deliver = async {
+        while let Some(send) = pending.recv().await {
+            if context.ct.is_cancelled() {
+                break;
+            }
+            send.await;
+        }
+    };
+    tokio::join!(dispatch, deliver).0
 }
 
 impl<F, Output> McpServer<F>
@@ -631,7 +657,12 @@ async fn call_research(mut arguments: Value, progress: Option<&RequestProgress>)
             add_access_recovery(&mut failure.error);
             let output = match format {
                 Format::Json => failure.json(),
-                Format::Text => failure.text(failure.error.text(80, None), false),
+                // Keep the Research terms command on its own line, as in the CLI.
+                Format::Text if failure.error.code == "ACCESS_DENIED" => failure
+                    .text(false, |error| {
+                        githits_tools::wrap_terminal_prose(&error.message, 80)
+                    }),
+                Format::Text => failure.text(false, |error| error.text(80, None)),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
         }

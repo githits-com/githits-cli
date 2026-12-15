@@ -2,7 +2,7 @@ import { ok } from "node:assert";
 
 const binary = process.argv[2];
 ok(binary, "Expected the release CLI path");
-const executable = binary;
+const image = process.argv[3];
 let reached = false;
 const api = Bun.serve({
   hostname: "127.0.0.1",
@@ -17,14 +17,31 @@ const api = Bun.serve({
 const env = {
   HOME: "/tmp",
   XDG_CONFIG_HOME: "/tmp",
-  GITHITS_PUBLIC_API_URL: api.url.origin,
+  GITHITS_PUBLIC_API_URL: image
+    ? `http://localhost:${api.port}`
+    : api.url.origin,
   GITHITS_API_TOKEN: "synthetic-smoke-token",
   npm_lifecycle_event: "npx",
 };
 
+// Keep the fixture on the Linux runner so stock Alpine needs no glibc runtime.
+const command = image
+  ? [
+      "docker",
+      "run",
+      "--rm",
+      "--network",
+      "host",
+      "--mount",
+      `type=bind,source=${binary},target=/opt/githits,readonly`,
+      ...Object.keys(env).flatMap((key) => ["--env", key]),
+      image,
+      "/opt/githits",
+    ]
+  : [binary];
 async function run(...args: string[]) {
-  const child = Bun.spawn([executable, ...args], {
-    env,
+  const child = Bun.spawn([...command, ...args], {
+    env: image ? { ...env, PATH: process.env.PATH } : env,
     stdout: "pipe",
     stderr: "pipe",
     signal: AbortSignal.timeout(8_000),

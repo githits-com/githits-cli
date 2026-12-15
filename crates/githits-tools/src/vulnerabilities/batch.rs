@@ -1,0 +1,284 @@
+use super::{VulnerabilityTextOptions, malformed};
+use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
+use githits_api::{
+    VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityProblem, VulnerabilityResult,
+    VulnerabilityTarget,
+};
+use serde_json::{Value, json};
+
+pub struct VulnerabilityBatchQuery<'a> {
+    specs: &'a [String],
+    targets: Vec<VulnerabilityTarget>,
+}
+
+pub struct VulnerabilityBatchOutcome<'a> {
+    items: Vec<(&'a str, VulnerabilityResult)>,
+}
+
+impl<'a> VulnerabilityBatchQuery<'a> {
+    pub fn prepare(specs: &'a [String]) -> Result<Self, ToolError> {
+        if !(1..=30).contains(&specs.len()) {
+            return Err(ToolError::argument(
+                "Vulnerability batches accept 1 to 30 targets.",
+            ));
+        }
+        let targets = specs
+            .iter()
+            .map(|spec| {
+                let missing_version = || {
+                    ToolError::argument(format!(
+                        "Expected registry:name@version with an exact version for '{spec}'."
+                    ))
+                };
+                // The shared optional-version parser suggests dropping a trailing @.
+                if spec.trim_end().ends_with('@') {
+                    return Err(missing_version());
+                }
+                let Target {
+                    registry,
+                    name,
+                    version,
+                } = Target::parse(spec)?;
+                // The exact endpoint rejects ranges per position. Rejecting a selector
+                // here would discard valid siblings and duplicate registry rules.
+                let version = version.ok_or_else(missing_version)?;
+                Ok(VulnerabilityTarget {
+                    registry,
+                    name,
+                    version,
+                })
+            })
+            .collect::<Result<_, ToolError>>()?;
+        Ok(Self { specs, targets })
+    }
+
+    pub async fn run(
+        self,
+        api: &impl VulnerabilityBatchApi,
+    ) -> Result<VulnerabilityBatchOutcome<'a>, ToolError> {
+        let results = api
+            .package_vulnerabilities_batch(&self.targets)
+            .await
+            .map_err(ToolError::from_batch_api)?;
+        if results.len() != self.specs.len() {
+            return Err(malformed());
+        }
+        for assessment in results.iter().flatten() {
+            let mut affected = 0;
+            let mut unknown = 0;
+            for finding in &assessment.findings {
+                match finding.assessment_status.as_str() {
+                    "affected" => affected += 1,
+                    "unknown" => unknown += 1,
+                    _ => return Err(malformed()),
+                }
+            }
+            if affected != assessment.affected_vulnerability_count
+                || unknown != assessment.unknown_vulnerability_count
+            {
+                return Err(malformed());
+            }
+        }
+        Ok(VulnerabilityBatchOutcome {
+            items: self.specs.iter().map(String::as_str).zip(results).collect(),
+        })
+    }
+}
+
+impl VulnerabilityBatchOutcome<'_> {
+    pub fn failed(&self) -> usize {
+        self.items.iter().filter(|(_, r)| r.is_err()).count()
+    }
+
+    pub fn json(&self, retry: impl Fn(&str) -> String) -> Value {
+        let results: Vec<_> = self
+            .items
+            .iter()
+            .map(|(target, result)| match result {
+                Ok(assessment) => json!({"target": target, "assessment": assessment}),
+                Err(error) => {
+                    let details = version_error(error, &retry)
+                        .and_then(|error| error.details)
+                        .unwrap_or_else(|| Value::Object(error.details.clone()));
+                    json!({
+                        "target": target,
+                        "error": error.detail,
+                        "code": error.code,
+                        "retryable": error.retryable.unwrap_or(false),
+                        "details": details,
+                    })
+                }
+            })
+            .collect();
+        json!({"results":results})
+    }
+
+    pub fn text(
+        &self,
+        options: VulnerabilityTextOptions,
+        retry: impl Fn(&str) -> String,
+    ) -> String {
+        let total = self.items.len();
+        let complete = self
+            .items
+            .iter()
+            .filter(|(_, r)| r.as_ref().is_ok_and(is_complete))
+            .count();
+        let failed = self.failed();
+        let mut lines = vec![if failed == total {
+            format!("Direct vulnerability checks incomplete: all {total} lookups failed.")
+        } else {
+            format!(
+                "Direct vulnerability checks: {complete}/{total} complete, {} incomplete, {failed} failed",
+                total - complete - failed
+            )
+        }];
+        for (index, (target, result)) in self.items.iter().enumerate() {
+            lines.push(String::new());
+            lines.push(format!("[{}] {target}", index + 1));
+            let assessment = match result {
+                Err(error) => {
+                    if let Some(recovery) = version_error(error, &retry) {
+                        lines.push(recovery.text(options.width, None));
+                        continue;
+                    }
+                    lines.push(format!("Error ({}): {}", error.code, error.detail));
+                    if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
+                        lines.push("Try again.".into());
+                    }
+                    continue;
+                }
+                Ok(assessment) => assessment,
+            };
+            let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
+            match assessment.version.as_deref() {
+                Some(version) if Some(version) != requested => {
+                    lines.push(format!("Inspected version: {version}"));
+                }
+                None => lines.push("Inspected version unconfirmed.".into()),
+                _ => {}
+            }
+            lines.push(assessment_summary(assessment));
+            if options.verbose || assessment.coverage_gaps.is_empty() {
+                lines.extend(
+                    assessment
+                        .assessment_reasons
+                        .iter()
+                        .map(|reason| super::text::assessment_reason(reason)),
+                );
+            }
+            if options.verbose {
+                for gap in &assessment.coverage_gaps {
+                    lines.push(format!("{} {}", gap.message, gap.next_step));
+                    if let Some(retry) = &gap.retry_at {
+                        lines.push(format!("Scheduled retry: {retry}"));
+                    }
+                }
+            } else {
+                lines.extend(super::text::compact_coverage_gaps(
+                    &assessment.coverage_gaps,
+                ));
+            }
+            for f in &assessment.findings {
+                let score = f
+                    .severity_score
+                    .map(|s| format!(" | {} {s}", f.severity_type.as_deref().unwrap_or("score")))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "{} | {}{}{}",
+                    f.osv_id,
+                    f.assessment_status,
+                    score,
+                    if f.is_malicious { " | malicious" } else { "" }
+                ));
+                if options.verbose && !f.aliases.is_empty() {
+                    lines.push(format!("Aliases: {}", f.aliases.join(", ")));
+                }
+                lines.push(f.source_url.clone());
+                let mut seen = std::collections::HashSet::from([&f.source_url]);
+                for publication in &f.advisory_publications {
+                    if seen.insert(&publication.url) {
+                        lines.push(format!(
+                            "{} {}",
+                            publication.source_publisher, publication.url
+                        ));
+                    }
+                }
+            }
+            if !assessment.upgrade_paths.is_empty() {
+                lines.push(format!(
+                    "Verified upgrades: {}",
+                    assessment.upgrade_paths.join(", ")
+                ));
+            }
+        }
+        lines
+            .iter()
+            .map(|line| format!("{}\n", wrap_terminal_prose(line, options.width)))
+            .collect()
+    }
+}
+
+/// Keep the indexed problem's metadata while using the single-report recovery contract.
+fn version_error(
+    problem: &VulnerabilityProblem,
+    retry: impl Fn(&str) -> String,
+) -> Option<ToolError> {
+    if problem.code != "VERSION_NOT_FOUND" {
+        return None;
+    }
+    let mut details = problem.details.clone();
+    if let Some(requested) = details.remove("requested_version") {
+        details.insert("requestedVersion".into(), requested);
+    }
+    if let Some(versions) = details.remove("available_package_versions")
+        && versions.as_array().is_some_and(|items| !items.is_empty())
+    {
+        details.insert("availablePackageVersions".into(), versions);
+    }
+    if let Some(latest) = details.remove("latest_version") {
+        details.insert("latestVersion".into(), latest);
+    }
+    let error = ToolError {
+        details: Some(Value::Object(details)),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            format!("Error ({}): {}", problem.code, problem.detail),
+            problem.retryable.unwrap_or(false),
+        )
+    };
+    Some(error.with_version_retry(retry))
+}
+
+fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
+    matches!(
+        assessment.assessment_status.as_str(),
+        "affected" | "non_affecting"
+    ) && assessment.version.is_some()
+        && assessment.assessment_complete
+        && assessment.coverage_gaps.is_empty()
+        && assessment.unknown_vulnerability_count == 0
+        && assessment
+            .findings
+            .iter()
+            .all(|finding| finding.assessment_complete)
+}
+
+fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
+    let complete = is_complete(assessment);
+    match assessment.assessment_status.as_str() {
+        "unsupported" => return "Direct vulnerability assessment unsupported.".into(),
+        "not_assessed" => return "Direct vulnerability assessment unavailable.".into(),
+        "non_affecting" if complete && assessment.findings.is_empty() => {
+            return "No known direct vulnerabilities found.".into();
+        }
+        _ => {}
+    }
+    let affected = assessment.affected_vulnerability_count;
+    let unknown = assessment.unknown_vulnerability_count;
+    if complete {
+        format!("{affected} affected")
+    } else {
+        format!("Assessment incomplete | {affected} affected, {unknown} unknown")
+    }
+}

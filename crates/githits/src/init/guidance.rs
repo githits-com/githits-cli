@@ -1,0 +1,224 @@
+//! Shared target selection for guidance detection, enrollment and removal.
+
+use super::{Profile, Scope};
+use crate::mcp_skill::{self, SkillRoots};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+mod block;
+mod links;
+pub(super) mod mutation;
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Guidance {
+    marker: String,
+    block: String,
+    historical_block_hashes: Vec<String>,
+    vscode_header: String,
+    historical: BTreeMap<String, SkillRoots>,
+    instructions: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+static GUIDANCE: LazyLock<Guidance> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../data/init-guidance.json"))
+        .expect("checked-in guidance")
+});
+static SKILLS: LazyLock<mcp_skill::SkillData> = LazyLock::new(mcp_skill::data);
+
+// The catalog uses slash-separated names. Join each component so displayed
+// paths use the host separator, including reference-only changes on Windows.
+fn catalog_path(relative: &str) -> PathBuf {
+    relative.split('/').collect()
+}
+
+pub(super) type Files = &'static [(&'static str, &'static str)];
+macro_rules! skill {
+    ($name:literal,$reference:literal) => {
+        &[
+            (
+                "SKILL.md",
+                include_str!(concat!("../../../../skills/", $name, "/SKILL.md")),
+            ),
+            (
+                $reference,
+                include_str!(concat!("../../../../skills/", $name, "/", $reference)),
+            ),
+        ]
+    };
+}
+const MCP: &str = "githits-mcp";
+const MCP_FILES: Files = &[("SKILL.md", mcp_skill::BUNDLED)];
+pub(super) const CATALOG: &[(&str, Files)] = &[
+    (
+        "githits-code",
+        skill!("githits-code", "references/code-and-docs.md"),
+    ),
+    (MCP, MCP_FILES),
+    (
+        "githits-onboarding",
+        skill!("githits-onboarding", "references/troubleshooting.md"),
+    ),
+    (
+        "githits-package",
+        skill!("githits-package", "references/package.md"),
+    ),
+];
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Skill(&'static str, Files),
+    Block { vscode: bool },
+}
+
+struct Target {
+    path: PathBuf,
+    kind: Kind,
+}
+
+fn skill_matches(name: &str, installed: &str, content: &str) -> bool {
+    if name == MCP {
+        mcp_skill::inspect_managed(installed).is_some_and(|(_, body)| body == content)
+    } else {
+        installed == content
+    }
+}
+
+impl Target {
+    fn current(&self) -> bool {
+        match self.kind {
+            Kind::Skill(name, files) => files.iter().all(|(relative, content)| {
+                let Ok(installed) =
+                    fs::read_to_string(self.path.with_file_name(catalog_path(relative)))
+                else {
+                    return false;
+                };
+                skill_matches(name, &installed, content)
+            }),
+            Kind::Block { .. } => {
+                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text))
+            }
+        }
+    }
+}
+
+fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &'a [Vec<String>] {
+    match map.get(id) {
+        None => &[],
+        Some(paths) if scope == Scope::User => &paths.user,
+        Some(paths) => &paths.project,
+    }
+}
+
+pub(super) struct Plan {
+    active: Vec<Target>,
+    historical: Vec<Target>,
+}
+
+impl Plan {
+    pub(super) fn new(agents: &[(&str, Profile)], scope: Scope, base: &Path, direct: bool) -> Self {
+        let mut active = vec![];
+        let mut blocks = vec![];
+        let mut historical = vec![];
+        let mut seen = HashSet::new();
+        for &(id, profile) in agents {
+            for root in roots(&SKILLS.roots, id, scope) {
+                let root = base.join(root.iter().collect::<PathBuf>());
+                for &(name, files) in CATALOG {
+                    let include = if direct {
+                        matches!(name, "githits-code" | "githits-package")
+                    } else {
+                        profile == Profile::Local || name == MCP
+                    };
+                    if !include {
+                        continue;
+                    }
+                    let path = root.join(name).join("SKILL.md");
+                    if seen.insert(path.clone()) {
+                        active.push(Target {
+                            path,
+                            kind: Kind::Skill(name, files),
+                        });
+                    }
+                }
+            }
+            if direct {
+                continue;
+            }
+            if let Some(relative) = GUIDANCE
+                .instructions
+                .get(id)
+                .and_then(|paths| paths.get(scope.label()))
+            {
+                let path = base.join(catalog_path(relative));
+                if seen.insert(path.clone()) {
+                    blocks.push(Target {
+                        path,
+                        kind: Kind::Block {
+                            vscode: id == "vscode" && scope == Scope::User,
+                        },
+                    });
+                }
+            }
+            for root in roots(&GUIDANCE.historical, id, scope) {
+                let path = base
+                    .join(root.iter().collect::<PathBuf>())
+                    .join(MCP)
+                    .join("SKILL.md");
+                if seen.insert(path.clone()) {
+                    historical.push(Target {
+                        path,
+                        kind: Kind::Skill(MCP, MCP_FILES),
+                    });
+                }
+            }
+        }
+        active.extend(blocks);
+        Self { active, historical }
+    }
+}
+
+pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &'static str {
+    let plan = Plan::new(&[(id, profile)], scope, base, false);
+    if plan.active.is_empty() {
+        "not_supported"
+    } else if plan.active.iter().all(Target::current)
+        && plan.historical.iter().all(|target| {
+            !links::present(&target.path) || links::Protected::new(&plan.active).contains(target)
+        })
+    {
+        "already_configured"
+    } else {
+        "needs_setup"
+    }
+}
+
+/// Resolve labels from the same declared files and profiles used by installation.
+pub(super) fn owners<'a>(
+    agents: &[(&'a str, Profile)],
+    scope: Scope,
+    base: &Path,
+) -> BTreeMap<PathBuf, Vec<&'a str>> {
+    let mut owners = BTreeMap::<_, Vec<_>>::new();
+    for &agent in agents {
+        for target in Plan::new(&[agent], scope, base, false).active {
+            match target.kind {
+                Kind::Skill(_, files) => {
+                    for (name, _) in files {
+                        owners
+                            .entry(target.path.with_file_name(catalog_path(name)))
+                            .or_default()
+                            .push(agent.0);
+                    }
+                }
+                Kind::Block { .. } => owners.entry(target.path).or_default().push(agent.0),
+            }
+        }
+    }
+    owners
+}

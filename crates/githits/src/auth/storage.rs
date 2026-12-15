@@ -25,8 +25,8 @@ pub(super) struct LocalAuth {
 }
 
 pub(super) struct LogoutOutcome {
-    pub(super) keychain_duplicates: Vec<&'static str>,
-    pub(super) keychain_needs_attention: Vec<&'static str>,
+    pub(super) keychain_duplicates: Vec<Account>,
+    pub(super) keychain_needs_attention: Vec<Account>,
     pub(super) result: Result<(), Failure>,
 }
 
@@ -139,7 +139,7 @@ impl LocalAuth {
         Failure::new(
             "UNKNOWN",
             format!(
-                "System keychain is unavailable. OAuth credentials were not saved to plaintext file storage.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing OAuth credentials unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
+                "System keychain is unavailable. GitHits did not save your sign-in details to an unencrypted file.\n\nOptions:\n  1. Unlock or fix your system keychain.\n  2. Use GITHITS_API_TOKEN for CI/automation.\n  3. If you accept storing your GitHits sign-in details unencrypted on disk, set:\n\n     [auth]\n     storage = \"file\"\n\n     in {}, or run with GITHITS_AUTH_STORAGE=file.\n\nWarning: file storage is plaintext. Use it only on machines where local file access is trusted.",
                 self.config_path.display(),
             ),
             false,
@@ -173,6 +173,10 @@ pub(super) struct LockedAuth {
 }
 
 impl LockedAuth {
+    pub(super) fn mode(&self) -> StorageMode {
+        self.store.mode
+    }
+
     pub(super) fn tokens(&self) -> Result<Option<StoredToken>, Failure> {
         self.store.read_tokens(true)
     }
@@ -352,15 +356,12 @@ impl LockedAuth {
             let files = self.clear_logout_files();
             let mut keychain_duplicates = Vec::new();
             let mut keychain_needs_attention = Vec::new();
-            for (kind, label) in [
-                (Account::Tokens, "OAuth tokens"),
-                (Account::Client, "client registration"),
-            ] {
+            for kind in [Account::Tokens, Account::Client] {
                 match keychain::clear_inactive(store.keyring.as_ref(), &store.namespace, kind) {
                     Ok(keychain::InactiveDelete::NeedsPrompt) => {
-                        keychain_needs_attention.push(label)
+                        keychain_needs_attention.push(kind)
                     }
-                    Ok(keychain::InactiveDelete::Duplicate) => keychain_duplicates.push(label),
+                    Ok(keychain::InactiveDelete::Duplicate) => keychain_duplicates.push(kind),
                     Ok(keychain::InactiveDelete::Done) | Err(_) => {}
                 }
             }
@@ -602,7 +603,7 @@ pub(super) mod tests {
         store.keyring = Box::new(InactiveKeyring);
         let outcome = Arc::new(store).acquire().unwrap().logout();
         outcome.result.unwrap();
-        assert_eq!(outcome.keychain_needs_attention, ["OAuth tokens"]);
+        assert_eq!(outcome.keychain_needs_attention, [Account::Tokens]);
     }
 
     #[test]

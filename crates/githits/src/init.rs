@@ -8,8 +8,34 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
+macro_rules! trace {
+    ($($arg:tt)*) => {
+        if std::env::var("GITHITS_INIT_TRACE").as_deref() == Ok("1") {
+            eprintln!("[githits:init] {}", format_args!($($arg)*));
+        }
+    };
+}
+
+mod command;
+pub(crate) use command::InitArgs;
+mod config;
+#[cfg(test)]
+mod config_tests;
+mod executor;
+#[cfg(test)]
+mod executor_tests;
+mod guidance;
+mod install;
+mod report;
+mod status;
 #[cfg(test)]
 mod tests;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Install,
+    Remove,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -113,7 +139,7 @@ pub enum Scope {
     Project,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Profile {
     Local,
     Remote,
@@ -134,7 +160,7 @@ pub struct Route<'a> {
 pub struct Paths<'a> {
     pub home: &'a Path,
     pub cwd: &'a Path,
-    pub variable: fn(&str) -> Option<String>,
+    pub variable: &'a (dyn Fn(&str) -> Option<String> + Sync),
 }
 
 // Match node:path.join without following symlinks or requiring paths to exist.
@@ -154,6 +180,30 @@ fn join(base: &Path, tail: &str) -> PathBuf {
 }
 
 impl Paths<'_> {
+    // Match formatConfigPath: prefer the longest directory prefix, cwd on ties.
+    fn display(&self, path: &Path) -> String {
+        let path = path.to_string_lossy();
+        let mut roots = [
+            (self.cwd.to_string_lossy(), "."),
+            (self.home.to_string_lossy(), "~"),
+        ];
+        if roots[1].0.len() > roots[0].0.len() {
+            roots.swap(0, 1);
+        }
+        for (root, label) in roots {
+            let Some(prefix) = path.get(..root.len()) else {
+                continue;
+            };
+            let suffix = &path[root.len()..];
+            if (prefix == root || cfg!(windows) && prefix.eq_ignore_ascii_case(&root))
+                && (suffix.is_empty() || suffix.starts_with(['/', '\\']))
+            {
+                return format!("{label}{suffix}");
+            }
+        }
+        path.into_owned()
+    }
+
     fn resolve(&self, template: &str, claude_user_config: &str) -> PathBuf {
         let (root, tail) = template.split_once('/').unwrap_or((template, ""));
         let home = self.home;
@@ -221,6 +271,12 @@ impl Paths<'_> {
     }
 }
 
+impl Host {
+    fn http(&self, profile: Profile) -> bool {
+        profile == Profile::Remote || self.local == Shape::Url
+    }
+}
+
 impl Catalog {
     pub fn load() -> Self {
         serde_json::from_str(include_str!("../data/init-hosts.json"))
@@ -271,7 +327,7 @@ impl Catalog {
             format: host.format,
             server_name: name.or(host.server_name.as_deref()).unwrap_or("GitHits"),
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
-            http: remote || host.local == Shape::Url,
+            http: host.http(profile),
             directory_url: host.directory_url.as_deref(),
         })
     }
@@ -284,13 +340,17 @@ impl Catalog {
             .collect()
     }
 
-    pub async fn availability(&self, host: &Host, paths: &Paths<'_>) -> Option<Available> {
+    pub async fn availability(&self, id: &str, paths: &Paths<'_>) -> Option<Available> {
+        let host = &self.hosts[id];
         if let Some(binary) = host.binary.as_deref() {
             for name in std::iter::once(binary).chain(host.alternative.as_deref()) {
                 let lookup = if cfg!(windows) { "where" } else { "which" };
-                if run(lookup, &[name], self.lookup_timeout_ms).await.is_some() {
+                if run(id, lookup, &[name], self.lookup_timeout_ms)
+                    .await
+                    .is_some()
+                {
                     if matches!(host.probe, Some(Probe::Version)) {
-                        run(name, &["--version"], self.lookup_timeout_ms).await?;
+                        run(id, name, &["--version"], self.lookup_timeout_ms).await?;
                     }
                     return Some(Available {
                         command: Some(name.into()),
@@ -312,7 +372,8 @@ impl Catalog {
     async fn find_pi(&self, binary: &str) -> Option<PathBuf> {
         for probe in &self.global_bins {
             let args: Vec<_> = probe.args.iter().map(String::as_str).collect();
-            let Some(stdout) = run(&probe.command, &args, self.global_timeout_ms).await else {
+            let Some(stdout) = run("pi", &probe.command, &args, self.global_timeout_ms).await
+            else {
                 continue;
             };
             let Some(line) = stdout.lines().map(str::trim).find(|s| !s.is_empty()) else {
@@ -344,25 +405,48 @@ pub struct Available {
 }
 
 // Only checked-in probe names and arguments reach cmd.exe (for Windows shims).
-async fn run(command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {
+fn probe_command(command: &str) -> Command {
     #[cfg(windows)]
-    let mut cmd = {
+    {
         let mut cmd = Command::new(env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
         cmd.args(["/d", "/s", "/c", command]);
         cmd
-    };
+    }
     #[cfg(not(windows))]
-    let mut cmd = Command::new(command);
-    let output = cmd
-        .args(args)
-        .kill_on_drop(true)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output)
-        .await
-        .ok()?
-        .ok()?;
+    Command::new(command)
+}
+
+async fn output(
+    id: &str,
+    phase: &str,
+    mut cmd: Command,
+    timeout_ms: u64,
+) -> Option<std::process::Output> {
+    let start = std::time::Instant::now();
+    trace!("probe:start agent={id} phase={phase}");
+    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output).await;
+    let status = match result {
+        Err(_) => "timeout",
+        Ok(Err(_)) => "error",
+        Ok(Ok(_)) => "end",
+    };
+    let output = result.ok().and_then(Result::ok);
+    trace!(
+        "probe:{status} agent={id} phase={phase} elapsedMs={}{}",
+        start.elapsed().as_millis(),
+        output
+            .as_ref()
+            .and_then(|o| o.status.code())
+            .map_or_else(String::new, |code| format!(" exitCode={code}"))
+    );
+    output
+}
+
+async fn run(id: &str, command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {
+    let mut cmd = probe_command(command);
+    cmd.args(args).stderr(Stdio::null());
+    let result = output(id, "binary", cmd, timeout_ms).await?;
     result
         .status
         .success()

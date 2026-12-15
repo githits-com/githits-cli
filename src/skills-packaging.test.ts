@@ -390,6 +390,14 @@ describe("agent skills packaging", () => {
     expect(reference).not.toContain("maps to MCP `docs_list`");
   });
 
+  it("distinguishes Example lookup from Research support IDs", async () => {
+    expectContainsAllIgnoringWhitespace(await read(githitsCodeReferencePath), [
+      "For Example, ask the user to check Agent sessions",
+      "For Research, a run ID cannot retrieve the answer.",
+      "For either tool, ask for approval before retrying",
+    ]);
+  });
+
   it("keeps CLI model-read output in text", async () => {
     const [codeContent, packageContent, packageReference] = await Promise.all([
       read(githitsCodeSkillPath),

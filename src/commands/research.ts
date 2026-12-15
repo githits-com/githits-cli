@@ -1,6 +1,7 @@
 import {
   type AgenticAskService,
   normalizeAgenticAskThreadId,
+  readProgressRejection,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -16,6 +17,7 @@ import {
   parseUnifiedSearchTargetSpec,
   RESEARCH_VERIFIED_ANSWER_GUIDANCE,
   requireAuth,
+  researchSupport,
   sanitizeTerminalText,
   shellQuoteExact,
 } from "@githits/mcp/internal";
@@ -35,6 +37,7 @@ import {
   buildCliMappedErrorPayload,
   formatMappedErrorForTerminal,
 } from "./format-mapped-error.js";
+import { ResearchInterrupt } from "./research-interrupt.js";
 
 export interface ResearchCommandOptions {
   thread?: string;
@@ -86,16 +89,16 @@ export async function researchAction(
             ...(progress ? { progress } : {}),
           }
         : undefined;
-    const result =
+    const request =
       options.sourceFormat === "url"
-        ? await deps.agenticAskService.ask(
+        ? deps.agenticAskService.ask(
             { ...subject, question, sourceFormat: "url" },
             requestOptions,
           )
-        : await deps.agenticAskService.ask(
-            { ...subject, question },
-            requestOptions,
-          );
+        : deps.agenticAskService.ask({ ...subject, question }, requestOptions);
+    const result = deps.signal
+      ? await waitForAnswer(request, deps.signal)
+      : await request;
     progress?.end();
     spinner.stop();
     if (options.json) {
@@ -106,30 +109,38 @@ export async function researchAction(
   } catch (error) {
     progress?.end();
     spinner.stop();
-    if (isCallerCancellation(error, deps.signal)) throw error;
-    const failure = mapAgenticAskError(
-      error,
-      "threadId" in subject ? subject.threadId : undefined,
-      deps.agenticAskService.appUrl,
-    );
+    const interrupted = error instanceof ResearchInterrupt;
+    if (!interrupted && isCallerCancellation(error, deps.signal)) throw error;
+    const threadId = "threadId" in subject ? subject.threadId : undefined;
+    const failure = interrupted
+      ? error.failure(threadId)
+      : mapAgenticAskError(error, threadId);
+    const support = researchSupport(failure, Boolean(options.json));
+    if (support) failure.mapped.message += support;
     const example = buildResearchDiscoveryExample(
       failure.mapped,
       "target" in subject ? subject.target : undefined,
     );
+    let output: string;
     if (options.json) {
       const payload = buildCliMappedErrorPayload(failure.mapped);
-      console.error(
-        JSON.stringify({
-          ...payload,
-          ...(example ? { details: { ...payload.details, example } } : {}),
-          ...(failure.toolCallId ? { tool_call_id: failure.toolCallId } : {}),
-          ...(failure.threadId ? { thread_id: failure.threadId } : {}),
-        }),
-      );
+      output = JSON.stringify({
+        ...payload,
+        // Cancellation is a CLI exit cause outside the shared MCP error vocabulary.
+        ...(interrupted && payload.code === "NETWORK"
+          ? { code: "CANCELLED" }
+          : {}),
+        ...(example ? { details: { ...payload.details, example } } : {}),
+        ...(failure.toolCallId ? { tool_call_id: failure.toolCallId } : {}),
+        ...(failure.threadId ? { thread_id: failure.threadId } : {}),
+      });
     } else {
       const mapped = {
         ...failure.mapped,
-        message: sanitizeTerminalText(failure.mapped.message),
+        message:
+          failure.mapped.code === "ACCESS_DENIED"
+            ? sanitizeTerminalMarkdown(failure.mapped.message)
+            : sanitizeTerminalText(failure.mapped.message),
         details: {
           ...failure.mapped.details,
           ...(failure.mapped.details?.hint
@@ -138,6 +149,8 @@ export async function researchAction(
         },
       };
       const diagnostic =
+        interrupted ||
+        mapped.code === "ACCESS_DENIED" ||
         (mapped.code === "BACKEND_ERROR" && mapped.details.status === 503) ||
         (!mapped.retryable &&
           ["TIMEOUT", "NETWORK", "BACKEND_ERROR", "PROTOCOL_ERROR"].includes(
@@ -153,14 +166,23 @@ export async function researchAction(
           ? [`Thread ID: ${sanitizeTerminalText(failure.threadId)}`]
           : []),
       ];
-      console.error(
-        [
-          diagnostic,
-          ...(example ? [`Example: ${example}`] : []),
-          ...identifiers,
-        ].join("\n"),
-      );
+      output = [
+        diagnostic,
+        ...(example ? [`Example: ${example}`] : []),
+        ...(support
+          ? ["", ...identifiers.map((id) => `  ${id}`)]
+          : identifiers),
+      ].join("\n");
     }
+    if (interrupted) {
+      // Finish the diagnostic before exiting, including on asynchronous Node pipes.
+      await new Promise<void>((resolve) => {
+        process.stderr.once("error", () => resolve());
+        process.stderr.write(`${output}\n`, () => resolve());
+      });
+      process.exit(130);
+    }
+    console.error(output);
     process.exit(1);
   }
 }
@@ -188,6 +210,22 @@ export function buildResearchDiscoveryExample(
 /** Print backend-owned Markdown through the terminal safety boundary. */
 export function formatAgenticAskHumanResponse(response: unknown): string {
   return sanitizeTerminalMarkdown(extractAgenticAskDisplay(response));
+}
+
+// A fetch implementation can leave a body read pending after aborting the request.
+// The CLI must stop waiting even when the transport has not finished closing.
+function waitForAnswer<T>(
+  request: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+    void request
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 function isCallerCancellation(
@@ -326,7 +364,18 @@ export function registerResearchCommand(program: Command): Command {
           question,
           options.thread,
         );
+        const controller = new AbortController();
+        let response: Response | undefined;
+        const interrupt = (): void =>
+          controller.abort(new ResearchInterrupt(response));
         const deps = await createContainer({
+          onResearchAttempt: (event) => {
+            process.off("SIGINT", interrupt);
+            if (event === "refresh") return;
+            response = event === "dispatch" ? undefined : event;
+            if (response && readProgressRejection(response)) return;
+            process.once("SIGINT", interrupt);
+          },
           openProviderRecovery:
             !options.json &&
             Boolean(process.stdin.isTTY && process.stdout.isTTY),
@@ -337,9 +386,11 @@ export function registerResearchCommand(program: Command): Command {
             agenticAskService: deps.agenticAskService,
             hasValidToken: deps.hasValidToken,
             mcpUrl: deps.mcpUrl,
+            signal: controller.signal,
             progress,
           });
         } finally {
+          process.off("SIGINT", interrupt);
           // An open progress socket must not keep the process alive.
           progress?.close();
         }

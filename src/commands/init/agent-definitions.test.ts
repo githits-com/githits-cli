@@ -29,6 +29,8 @@ import {
   scanAgents,
 } from "./agent-definitions.js";
 
+import { getCliCheckStatus } from "./setup-handlers.js";
+
 const REMOTE_MCP_URL = "https://mcp.githits.com";
 
 interface RemoteConfigCase {
@@ -1056,6 +1058,21 @@ describe("getSetupConfig", () => {
     });
   });
 
+  it("treats a disabled Claude user entry as present for uninstall", () => {
+    const fs = createMockFileSystemService();
+    const config = agentDefinitions
+      .find((a) => a.id === "claude-code")!
+      .getUninstallConfig?.(fs);
+    const check =
+      config?.method === "cli" ? config.commands[0]?.precondition : undefined;
+    if (check?.kind !== "file") throw new Error("expected file precondition");
+    expect(
+      check.evaluateContent(
+        '{/* user */ "mcpServers":{"githits":{"disabled":true}}}',
+      ),
+    ).toBe("configured");
+  });
+
   it("cursor returns config-file setup with the remote MCP URL", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
@@ -1287,7 +1304,13 @@ describe("getSetupConfig", () => {
             "--command",
             "npx",
             "--args",
-            JSON.stringify(["-y", "githits@latest", "mcp", "start"]),
+            "-y",
+            "--args",
+            "githits@latest",
+            "--args",
+            "mcp",
+            "--args",
+            "start",
           ],
         },
       ]);
@@ -1413,6 +1436,33 @@ describe("getSetupConfig", () => {
     }
   });
 
+  it("does not infer Pi adapter absence from an incomplete package list", async () => {
+    const agent = agentDefinitions.find((a) => a.id === "pi")!;
+    const config = agent.getSetupConfig(createMockFileSystemService());
+    const step = config.method === "composite" ? config.steps[0] : undefined;
+    if (step?.method !== "cli" || step.check?.kind !== "command")
+      throw new Error("expected Pi command check");
+    const warning =
+      "\x1b[33mWarning (package command, global settings): failed to read\x1b[39m";
+    const project = "Project packages:\n  npm:other\n";
+    for (const [stdout, stderr, expected] of [
+      [project, warning, "probe_failed"],
+      [
+        "No packages installed.",
+        "Warning (package command, project settings): invalid JSON",
+        "not_configured",
+      ],
+      [project, `${warning} npm:pi-mcp-adapter`, "probe_failed"],
+      ["Project packages:\n  npm:pi-mcp-adapter\n", warning, "probe_failed"],
+      ["User packages:\n  npm:pi-mcp-adapter\n", warning, "configured"],
+      [project, "Warning: update available", "not_configured"],
+    ] as const) {
+      const exec = createMockExecService({
+        exec: mock(async () => ({ exitCode: 0, stdout, stderr })),
+      });
+      expect(await getCliCheckStatus(step.check, exec)).toBe(expected);
+    }
+  });
   it("pi returns composite setup with adapter install and Pi-owned MCP config", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
@@ -3221,38 +3271,52 @@ describe("scanAgents", () => {
     expect(result.needsSetup.some((a) => a.id === "pi")).toBe(false);
   });
 
-  it("categorizes pi as alreadyConfigured with plain versioned adapter output", async () => {
-    const lookupCmd = lookupCommandFor();
-    const { fs, execService } = createScanMocks({
-      detectedDirs: [],
-      configFiles: {
-        "/home/test/.pi/agent/mcp.json": JSON.stringify({
-          mcpServers: {
-            GitHits: {
-              command: "npx",
-              args: ["-y", "githits@latest", "mcp", "start"],
-              lifecycle: "eager",
-              directTools: true,
+  for (const [stdout, expected] of [
+    ["pi-mcp-adapter@1.0.0\n", true],
+    [
+      "User packages:\n  /home/me/Project packages: shared/tools\n  npm:pi-mcp-adapter@1.2.0 (filtered)\n",
+      true,
+    ],
+    [
+      "User packages:\n  /home/me/my pi-mcp-adapter\n\x1b[1mProject packages:\x1b[22m\n  npm:pi-mcp-adapter\n",
+      false,
+    ],
+  ] as const) {
+    it(`recognizes Pi user package rows in ${JSON.stringify(stdout)}`, async () => {
+      const lookupCmd = lookupCommandFor();
+      const { fs, execService } = createScanMocks({
+        detectedDirs: [],
+        configFiles: {
+          "/home/test/.pi/agent/mcp.json": JSON.stringify({
+            mcpServers: {
+              GitHits: {
+                command: "npx",
+                args: ["-y", "githits@latest", "mcp", "start"],
+                lifecycle: "eager",
+                directTools: true,
+              },
             },
+          }),
+        },
+        execResults: {
+          [`${lookupCmd} pi`]: {
+            exitCode: 0,
+            stdout: "/usr/bin/pi\n",
+            stderr: "",
           },
-        }),
-      },
-      execResults: {
-        [`${lookupCmd} pi`]: {
-          exitCode: 0,
-          stdout: "/usr/bin/pi\n",
-          stderr: "",
+          "pi list": {
+            exitCode: 0,
+            stdout,
+            stderr: "",
+          },
         },
-        "pi list": {
-          exitCode: 0,
-          stdout: "pi-mcp-adapter@1.0.0\n",
-          stderr: "",
-        },
-      },
+      });
+      const result = await scanAgents(agentDefinitions, fs, execService);
+      expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(
+        expected,
+      );
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
-    expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(true);
-  });
+  }
 
   it("does not categorize pi as configured for similarly named adapter output", async () => {
     const lookupCmd = lookupCommandFor();

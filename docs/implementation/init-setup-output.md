@@ -62,12 +62,32 @@ successes/failures. Staged output reports `manual_action_required`,
 `installableIds` and `actionableIds`. Explicit staged Desktop requests return
 the same handoff. Existing local Desktop config is retained during init.
 
+Detection reports `disabled` and `probe_failed` with a recovery `reason`.
+Invalid UTF-8 and dangling file or folder links report the affected path
+and the specific repair. Detection treats a dangling link as a failed
+check because setup cannot write through it. Uninstall still treats the
+missing entry as absent. These targets keep their independent guidance status but are excluded from
+both ID lists and suggested commands, even when guidance needs repair.
+A scan with only blocked or manual targets gives the recovery or handoff
+without a configured claim or authentication review. Mixed scans name only
+configured tools in that claim. Guided setup leaves disabled tools and tools
+with failed probes unchecked and shows the reason and recovery. Explicit
+selection, staged install requests and `--yes` report a failure for each
+blocked target. Unknown init actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
+
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
 suggested install/verification command. Cursor-only staged auth keeps its
 existing `managed_by_cursor` shape; other hosted-only targets report
 `managed_by_host`, and mixed runs include per-host `remoteAuth` steps. When MCP
-setup is needed, the top-level `auth` describes those setup targets. An unchanged
+setup is needed, the top-level `auth` describes only usable requested setup targets.
+If all requested changes failed, `auth` is `not_applicable`. Unchanged hosted
+connections still get their own sign-in steps. Manual Claude Desktop handoff
+appears as an external action without a successful install row.
+The verification command is printed on its own line. Invalid token overrides
+return `not_checked` with a reason and no login command. A refreshed session
+that could not be saved requires `login --force` because plain login can
+still see the previous session. An unchanged
 local target selected alongside remote setup does not trigger local sign-in;
 guidance-only repair retains the same no-local-CLI-auth behavior.
 
@@ -174,13 +194,26 @@ only legacy Desktop local config and the normal verified guidance targets; it
 does not claim to disconnect that account-level connector.
 
 
+## Command display and removal results
+
+Both hosts pass each Amazon Q launch argument with its own `--args`
+flag. The fixed launch arguments need no shell quoting, so the preview
+can be pasted as displayed. Both `q` and `qchat` use the same arguments.
+
+When `codex mcp remove githits` succeeds and prints exactly
+`No MCP server named 'githits' found.` on standard output, the command change
+is unchanged. Uninstall checks the effective configuration again. If the
+entry is absent, it shows the same “not configured” row as discovery,
+without a command detail. An entry still active in another layer fails
+verification.
+
 ## Partial failures
 
-The interactive picker shows disabled entries unchecked. Terminal `--yes`
-explicitly selects all detected targets, including disabled ones. Skipped entries get a
-recovery hint after selection. Explicitly selecting one warns before confirmation
-and reports recovery in its failure row. Both use the resolved config path
-when available. Disabled targets alone cannot trigger CLI sign-in. Staged
+The interactive picker leaves disabled entries and failed probes unchecked.
+Skipped entries get a recovery hint after selection. Explicit selection and
+terminal `--yes` report recovery in the affected tool's failure row. These
+messages use the resolved config path when available. Blocked targets alone
+cannot trigger CLI sign-in. Staged
 install failures for disabled or unreadable entries include a retry command
 for the affected ID with the original scope, profile, guidance and JSON
 choices. The final counts do not repeat per-target errors.
@@ -207,6 +240,13 @@ transport and replacement details belong in the review before confirmation.
 Already-configured rows remain disabled when another tool needs setup or a
 manual handoff. Use `githits init --detect-agents` to see hosted sign-in steps for
 those existing connections.
+
+The TypeScript prompt adapter distinguishes Ctrl-C from end of input for
+Terms, setup, uninstall and sign-in choices. Ctrl-D and ordinary declines
+keep status 0. Ctrl-C allows cancellation cleanup to finish before the CLI
+terminates by SIGINT on POSIX or exits with status 130 on Windows. An
+interrupted confirmation authorizes no writes. Optional hosted sign-in
+happens after installation and leaves completed configuration intact.
 
 Interactive prompt rendering belongs to the prompt adapter. It wraps questions,
 choice labels/descriptions, disabled reasons and confirmations at word boundaries,

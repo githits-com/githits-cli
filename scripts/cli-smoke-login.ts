@@ -1,4 +1,5 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -21,6 +22,20 @@ const ATTRIBUTION =
 const CASES = [
   { name: "fresh", seed: "none", outcome: "success", envOverride: true },
   { name: "already authenticated", seed: "valid", outcome: "local" },
+  {
+    name: "invalid stored callback",
+    seed: "valid",
+    outcome: "success",
+    force: true,
+    invalidCallback: "not-a-url",
+  },
+  {
+    name: "failed callback replacement",
+    seed: "valid",
+    outcome: "transient",
+    force: true,
+    invalidCallback: "http://127.0.0.1: 65535/callback",
+  },
   { name: "forced reuse", seed: "valid", outcome: "success", force: true },
   {
     name: "changed port",
@@ -50,6 +65,20 @@ const CASES = [
   },
   { name: "registration failure", seed: "none", outcome: "registration" },
   { name: "bad metadata JSON", seed: "none", outcome: "metadata" },
+  {
+    name: "missing metadata fields",
+    seed: "none",
+    outcome: "missing-metadata",
+  },
+  { name: "bad registration JSON", seed: "none", outcome: "registration-json" },
+  {
+    name: "missing registration fields",
+    seed: "none",
+    outcome: "missing-registration",
+  },
+  { name: "bad exchange JSON", seed: "none", outcome: "exchange-json" },
+  { name: "oversized expiry", seed: "none", outcome: "expiry-overflow" },
+  { name: "missing token fields", seed: "none", outcome: "missing-token" },
   { name: "bind failure", seed: "none", outcome: "bind" },
   { name: "storage failure", seed: "none", outcome: "storage" },
   {
@@ -151,12 +180,16 @@ async function runLogin(
   const tokenPath = join(dir, "auth.json");
   const priorTokenPath = join(dir, "auth.fixture-backup.json");
   const reservation = reservePort();
-  const port = reservation.port;
+  let port = reservation.port;
   ok(port);
-  const baseCallback = `http://127.0.0.1:${port}/callback`;
-  const attributed = `${baseCallback}?${ATTRIBUTION}`;
+  let baseCallback = `http://127.0.0.1:${port}/callback`;
+  let attributed = `${baseCallback}?${ATTRIBUTION}`;
   const storedRedirect =
-    "changePort" in scenario ? "http://127.0.0.1:1/callback" : baseCallback;
+    "invalidCallback" in scenario
+      ? scenario.invalidCallback
+      : "changePort" in scenario
+        ? "http://127.0.0.1:1/callback"
+        : baseCallback;
   const requests: string[] = [];
   const exchanges: URLSearchParams[] = [];
   const registrations: unknown[] = [];
@@ -170,6 +203,7 @@ async function runLogin(
       requests.push(`${request.method} ${url.pathname}`);
       switch (url.pathname) {
         case "/.well-known/oauth-authorization-server":
+          if (outcome === "missing-metadata") return Response.json({});
           if (outcome === "metadata") return new Response("broken JSON");
           return Response.json({
             authorization_endpoint: new URL(
@@ -181,6 +215,9 @@ async function runLogin(
           });
         case "/register":
           registrations.push(await request.json());
+          if (outcome === "registration-json")
+            return new Response("broken JSON");
+          if (outcome === "missing-registration") return Response.json({});
           if (outcome === "registration")
             return Response.json(
               { detail: "Registration is unavailable." },
@@ -193,6 +230,8 @@ async function runLogin(
         case "/token": {
           const form = new URLSearchParams(await request.text());
           exchanges.push(form);
+          if (outcome === "exchange-json") return new Response("broken JSON");
+          if (outcome === "missing-token") return Response.json({});
           if (outcome === "final-save") {
             // Preflight has passed. Block only the token write without
             // preventing the separate client registration write.
@@ -226,7 +265,8 @@ async function runLogin(
           return Response.json({
             access_token: `fixture-${label}-access`,
             refresh_token: `fixture-${label}-refresh`,
-            expires_in: "3600",
+            expires_in:
+              outcome === "expiry-overflow" ? 1_000_000_000_000 : "3600",
           });
         }
         default:
@@ -269,22 +309,32 @@ async function runLogin(
     mkdirSync(join(configRoot, "githits"), { recursive: true });
     writeFileSync(dir, "blocked fixture directory");
   }
+  // In generic mode xdg-open still prefers a desktop URL handler over
+  // BROWSER when a display is available. Keep the fixture headless.
+  env.XDG_CURRENT_DESKTOP = "X-Generic";
+  delete env.DISPLAY;
+  delete env.WAYLAND_DISPLAY;
   const browserLog = join(isolated.root, "opened.txt");
   if (outcome === "browser") {
     env.PATH = `${isolated.root}:${env.PATH}`;
     env.FAKE_BROWSER_LOG = browserLog;
     const browser = process.platform === "darwin" ? "open" : "xdg-open";
+    // The Node launcher can use its bundled xdg-open instead of searching PATH.
+    env.BROWSER = join(isolated.root, browser);
     writeFileSync(
-      join(isolated.root, browser),
+      env.BROWSER,
       '#!/bin/sh\nprintf "%s" "$1" > "$FAKE_BROWSER_LOG"\n',
       { mode: 0o700 },
     );
   }
   if (outcome === "browser-failure") {
-    const node = Bun.which("node");
-    ok(node);
+    // A version-manager shim may depend on the HOME and PATH we are isolating.
+    const node = execFileSync("node", ["-p", "process.execPath"], {
+      encoding: "utf8",
+    }).trim();
     symlinkSync(node, join(isolated.root, "node"));
     env.PATH = isolated.root;
+    env.BROWSER = join(isolated.root, "missing-browser");
   }
   const options =
     outcome === "missing-port"
@@ -308,6 +358,9 @@ async function runLogin(
       "local",
       "registration",
       "metadata",
+      "missing-metadata",
+      "registration-json",
+      "missing-registration",
       "bind",
       "storage",
       "port",
@@ -322,8 +375,18 @@ async function runLogin(
     );
     if (authorization) {
       const url = new URL(authorization);
+      if ("invalidCallback" in scenario) {
+        const callback = new URL(url.searchParams.get("redirect_uri") ?? "");
+        port = Number(callback.port);
+        ok(port >= 8000 && port < 10000);
+        baseCallback = `http://127.0.0.1:${port}/callback`;
+        attributed = `${baseCallback}?${ATTRIBUTION}`;
+        deepStrictEqual(registrations.length, 1);
+      }
       const reused =
-        (seed === "valid" || seed === "expired") && !("changePort" in scenario);
+        !("invalidCallback" in scenario) &&
+        (seed === "valid" || seed === "expired") &&
+        !("changePort" in scenario);
       deepStrictEqual(
         [...url.searchParams.keys()],
         [
@@ -452,6 +515,26 @@ async function runLogin(
         : 1,
       `${scenario.name} exit status`,
     );
+    if (
+      [
+        "metadata",
+        "missing-metadata",
+        "registration-json",
+        "missing-registration",
+        "exchange-json",
+        "expiry-overflow",
+        "missing-token",
+      ].includes(outcome)
+    ) {
+      const prefix = callbackNeeded
+        ? "Could not finish sign-in: "
+        : "Could not start sign-in: ";
+      deepStrictEqual(
+        stderr.replaceAll("\r\n", "\n"),
+        `${prefix}The GitHits sign-in service returned an incomplete response.\n\nIf this keeps happening, contact support@githits.com.\n`,
+      );
+      ok(!stdout.includes("Recovery steps:"));
+    }
     if (outcome === "final-save") {
       deepStrictEqual(requests, [
         "GET /.well-known/oauth-authorization-server",
@@ -534,6 +617,10 @@ async function runLogin(
       deepStrictEqual(stored.accessToken, "fixture-winner-access");
       deepStrictEqual(client.clientId, "fixture-new-client");
     } else if (["success", "browser", "browser-failure"].includes(outcome)) {
+      if ("invalidCallback" in scenario) {
+        deepStrictEqual(client.clientId, "fixture-new-client");
+        deepStrictEqual(client.redirectUri, baseCallback);
+      }
       deepStrictEqual(stored.accessToken, "fixture-new-access");
       ok(
         Math.abs(
@@ -622,7 +709,7 @@ export async function runLoginSmoke(
       const detail =
         scenario.outcome === "bind"
           ? "Failed to start callback server:"
-          : "Cannot persist OAuth credentials:";
+          : "Could not save your GitHits sign-in:";
       ok(expected.stderr.startsWith(detail));
       ok(actual.stderr.startsWith(detail));
       const normalizePlatformError = (value: string) =>
@@ -632,11 +719,19 @@ export async function runLoginSmoke(
     }
     if (scenario.outcome === "browser-failure") {
       for (const result of [actual, expected]) {
-        ok(result.stdout.includes("Could not open browser automatically:"));
-        result.stdout = result.stdout.replace(
-          /^Could not open browser automatically: .*$/m,
-          "Could not open browser automatically: <platform error>",
+        // On Linux Node launches its bundled helper successfully, even when
+        // the helper cannot open a browser. Native spawns xdg-open directly.
+        const warning = /^Could not open browser automatically: .+\n\n/m;
+        deepStrictEqual(
+          warning.test(result.stdout),
+          result === actual || process.platform !== "linux",
         );
+        ok(
+          result.stdout.includes(
+            "If the browser did not open, open this URL:\n\n  <sign-in URL>",
+          ),
+        );
+        result.stdout = result.stdout.replace(warning, "");
       }
     }
     ok(

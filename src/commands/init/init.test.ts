@@ -10,14 +10,17 @@ import {
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { ServiceUrlConfigError } from "@githits/core-internal";
 import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
 import { version } from "../../../package.json";
+import { OAuthResponseError } from "../../services/auth-service.js";
 import type {
   ExecOptions,
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
+import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import type {
@@ -1295,7 +1298,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -1319,13 +1322,9 @@ describe("initAction", () => {
         msg.includes("In Cursor, open Customize > MCPs"),
       ),
     ).toBe(true);
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes(
-          "reloads MCP configuration and any supporting instructions",
-        ),
-      ),
-    ).toBe(true);
+    expect(normalizeHumanOutput()).toContain(
+      "reloads MCP configuration and any supporting instructions",
+    );
   });
 
   it("installs project config in staged install mode", async () => {
@@ -1345,7 +1344,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -1381,7 +1380,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -1686,6 +1685,240 @@ describe("initAction", () => {
     );
   });
 
+  for (const host of ["pi", "gemini"]) {
+    it(`stops before auth or native writes for a broken ${host} link`, async () => {
+      const fs = createFsWithDetection(["/repo"]);
+      fs.getCwd = mock(() => "/repo");
+      fs.danglingLink = mock(async (link: string) => ({
+        link,
+        target: "/missing",
+      }));
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = `${command} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} ${host}`)
+            return { stdout: `/usr/bin/${host}\n`, stderr: "", exitCode: 0 };
+          return {
+            stdout: "",
+            stderr: "",
+            exitCode: key === "pi list" ? 0 : 1,
+          };
+        }),
+      });
+      const createLoginDeps = mock(createUnauthLoginDeps());
+      await initAction(
+        host === "pi"
+          ? { local: true, project: true, guidance: false, yes: true }
+          : {
+              remote: true,
+              installAgents: "gemini-cli",
+              guidance: false,
+              json: true,
+            },
+        {
+          fileSystemService: fs,
+          execService,
+          promptService: createMockPromptService(),
+          createLoginDeps,
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(getLogOutput().join("\n")).toContain("/missing");
+      expect(createLoginDeps).not.toHaveBeenCalled();
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(
+        (execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([cmd, args]) => cmd === host && args[0] !== "list",
+        ),
+      ).toBe(false);
+    });
+  }
+
+  it("explains an undetected broken Cursor directory without claiming detection", async () => {
+    const fs = createFsWithDetection(["/home/test/.kiro"]);
+    fs.danglingLink = mock(async () => ({
+      link: "/home/test/.cursor",
+      target: "/missing",
+    }));
+    await initAction(
+      {
+        installAgents: "kiro,cursor,typo",
+        json: true,
+        remote: true,
+        guidance: false,
+      },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getErrorOutput().join("\n")).toContain("/missing");
+    expect(getErrorOutput().join("\n")).toContain(
+      "--install-agents kiro,cursor --remote",
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("scopes broken config recovery when guidance is written", async () => {
+    const fs = createFsWithDetection(["/home/test/.cursor"]);
+    fs.danglingLink = mock(async (link: string) =>
+      link === "/home/test/.cursor/mcp.json"
+        ? { link, target: "/missing" }
+        : undefined,
+    );
+    await initAction(
+      { installAgents: "cursor", json: true, remote: true },
+      {
+        fileSystemService: fs,
+        execService: createMockExecService(),
+        promptService: createMockPromptService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    const result = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(result.guidance.status).toBe("success");
+    expect(result.outcomes[0].message).toContain(
+      "The MCP configuration was left unchanged.",
+    );
+  });
+
+  function piWarningExec(firstOk = false) {
+    let calls = 0;
+    return createMockExecService({
+      exec: mock(async (command: string, args: string[]) => {
+        const key = `${command} ${args.join(" ")}`;
+        if (key === `${lookupCommandFor()} pi`)
+          return { exitCode: 0, stdout: "/usr/bin/pi\n", stderr: "" };
+        if (key === "pi list")
+          return {
+            exitCode: 0,
+            stdout: "Project packages:\n  npm:other\n",
+            stderr:
+              firstOk && calls++ === 0
+                ? ""
+                : "Warning (package command, global settings): read failed",
+          };
+        return { exitCode: 1, stdout: "", stderr: "" };
+      }),
+    });
+  }
+  it("stops a late Pi probe failure before installing the adapter", async () => {
+    const execService = piWarningExec(true);
+    const fs = createFsWithDetection([]);
+    await initAction(
+      { installAgents: "pi", guidance: false, skipLogin: true, json: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(execService.exec).not.toHaveBeenCalledWith("pi", [
+      "install",
+      "npm:pi-mcp-adapter",
+    ]);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    const outcome = JSON.parse(getLogOutput()[0]!).outcomes[0];
+    expect(outcome.status).toBe("failed");
+    expect(outcome.message).toContain(
+      "Run `pi list` to see the error, then retry.",
+    );
+  });
+  it("marks a broken link unreadable in both the scan and picker", async () => {
+    const fs = createFsWithDetection(["/home/test/.cursor"]);
+    fs.danglingLink = mock(async (link: string) =>
+      link === "/home/test/.cursor/mcp.json"
+        ? { link, target: "/missing" }
+        : undefined,
+    );
+    const checkbox = mock(async () => []);
+    await initAction(
+      { guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: fs,
+        promptService: createLocalFirstPromptService({ checkbox }),
+        execService: createMockExecService(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(checkbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "cursor",
+          checked: false,
+          name: "Cursor (settings unreadable)",
+        }),
+      ]),
+    );
+    expect(normalizeHumanOutput()).toMatch(/Cursor\s+unreadable/);
+  });
+  it("does not preselect Pi on a failed package probe", async () => {
+    const checkbox = mock(async () => []);
+    await initAction(
+      { guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: createFsWithDetection([]),
+        promptService: createLocalFirstPromptService({ checkbox }),
+        execService: piWarningExec(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(checkbox).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.arrayContaining([
+        expect.objectContaining({
+          value: "pi",
+          checked: false,
+          name: "Pi (settings unreadable)",
+          description: expect.stringContaining(
+            "Could not read Pi's settings. Run `pi list` to see the error",
+          ),
+        }),
+      ]),
+    );
+    expect(normalizeHumanOutput()).toContain("pi list");
+  });
+  it("reports Pi package probe failures under terminal --yes", async () => {
+    await initAction(
+      { yes: true, guidance: false, skipLogin: true, local: true },
+      {
+        fileSystemService: createFsWithDetection([]),
+        promptService: createMockPromptService(),
+        execService: piWarningExec(),
+        createLoginDeps: createAlreadyAuthLoginDeps(),
+      },
+    );
+    expect(normalizeHumanOutput()).not.toContain(
+      "all detected tools are configured",
+    );
+    expect(normalizeHumanOutput()).toContain("pi list");
+    expect(process.exitCode).toBe(1);
+  });
+  it("removes a verified Pi entry despite an incomplete package probe", async () => {
+    const path = "/home/test/.pi/agent/mcp.json";
+    const files = { [path]: '{"mcpServers":{"GitHits":{},"other":{}}}' };
+    const execService = piWarningExec();
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: createFsWithDetection([], files),
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+    expect(JSON.parse(files[path]!).mcpServers).toEqual({ other: {} });
+    expect(execService.exec).not.toHaveBeenCalledWith("pi", [
+      "remove",
+      "npm:pi-mcp-adapter",
+    ]);
+    expect(normalizeHumanOutput()).toContain("pi list");
+    expect(process.exitCode).toBe(1);
+  });
   it("sets up Pi project config through adapter and shared .mcp.json", async () => {
     const configFiles: Record<string, string> = {};
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -1891,14 +2124,14 @@ describe("initAction", () => {
       }),
     });
 
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
     await initAction(
       { installAgents: "cursor", json: true },
       {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
@@ -1909,7 +2142,7 @@ describe("initAction", () => {
     expect(payload.auth.verificationCommands).toContain(
       "agent mcp list-tools GitHits",
     );
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
   });
 
@@ -1932,7 +2165,7 @@ describe("initAction", () => {
     fs.atomicWriteFile = mock(async (path: string, content: string) => {
       configFiles[path] = content;
     }) as typeof fs.atomicWriteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cursor,opencode", json: true },
@@ -1940,12 +2173,12 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(payload.auth.status).toBe("managed_by_cursor");
     expect(payload.auth.loginCommand).toBe("agent mcp login GitHits");
     expect(payload.instructions).toContain(
@@ -1954,9 +2187,43 @@ describe("initAction", () => {
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
   });
 
-  it("keeps the staged auth probe on the default refresh policy", async () => {
+  it.each([false, true])(
+    "recommends forced login after an unsaved refresh (json=%s)",
+    async (json) => {
+      await initAction(
+        { installAgents: "opencode", guidance: false, json },
+        {
+          fileSystemService: createFsWithDetection([
+            "/home/test/.config/opencode",
+          ]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          readStagedSignIn: async () => "unsaved",
+        },
+      );
+      const output = getLogOutput().join("\n");
+      const command = "npx -y githits@latest login --force";
+      if (json) {
+        const result = JSON.parse(output);
+        expect(result.auth).toEqual({
+          status: "required",
+          required: true,
+          command,
+          noBrowserCommand: command + " --no-browser",
+        });
+        expect(result.instructions).toContain(
+          "Ask the user before running " + command + ".",
+        );
+      } else {
+        expect(output).toContain("\n    " + command + "\n");
+        expect(output).toContain("\n    " + command + " --no-browser\n");
+      }
+    },
+  );
+
+  it("reports an inconclusive staged sign-in check after a refresh error", async () => {
     const fs = createFsWithDetection(["/home/test/.config/opencode"]);
-    const createLoginDeps = mock(() =>
+    const readStagedSignIn = mock(() =>
       Promise.reject(new Error("stored refresh failed")),
     );
 
@@ -1966,13 +2233,13 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
-    expect(createLoginDeps).toHaveBeenCalledTimes(1);
-    expect(createLoginDeps.mock.calls[0]).toEqual([]);
+    expect(readStagedSignIn).toHaveBeenCalledTimes(1);
+    expect(readStagedSignIn.mock.calls[0]).toEqual([]);
     expect(payload.auth.status).toBe("not_checked");
     expect(payload.auth.command).toBe("npx -y githits@latest login");
   });
@@ -1987,7 +2254,7 @@ describe("initAction", () => {
           fileSystemService: fs,
           promptService: createMockPromptService(),
           execService: createMockExecService(),
-          createLoginDeps: mock(async () => {
+          readStagedSignIn: mock(async () => {
             throw timeout;
           }),
         },
@@ -2018,7 +2285,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2063,7 +2330,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2097,7 +2364,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2133,7 +2400,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2156,7 +2423,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2185,7 +2452,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2203,6 +2470,56 @@ describe("initAction", () => {
       ),
     ).toBe(true);
   });
+
+  for (const json of [true, false]) {
+    for (const reason of ["link", "encoding"]) {
+      it(`keeps the ${reason} retry command intact in ${json ? "JSON" : "text"}`, async () => {
+        const fs = createFsWithDetection(["/home/test/.cursor"]);
+        const path = "/home/test/.cursor/mcp.json";
+        if (reason === "link") {
+          fs.danglingLink = mock(async () => ({
+            link: path,
+            target: "/home/test/dotfiles/cursor.json",
+          }));
+        } else {
+          const read = fs.readFile;
+          fs.readFile = mock(async (file: string) => {
+            if (file === path) throw new InvalidUtf8Error(file);
+            return read(file);
+          });
+        }
+        await initAction(
+          {
+            installAgents: "cursor",
+            json,
+            guidance: false,
+            remote: true,
+            skipLogin: true,
+          },
+          {
+            fileSystemService: fs,
+            promptService: createMockPromptService(),
+            execService: createMockExecService(),
+            readStagedSignIn: async () => "authenticated",
+          },
+        );
+        expect(process.exitCode).toBe(1);
+        expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+        const output = getLogOutput().join("\n");
+        const message = json ? JSON.parse(output).outcomes[0].message : output;
+        const command =
+          "npx -y githits@latest init --install-agents cursor --remote --no-guidance";
+        expect(message).toContain(
+          json ? `:\n${command} --json` : `:\n\n  ${command}`,
+        );
+        expect(message.replace(/\s+/g, " ")).toContain(
+          reason === "link"
+            ? "Restore `~/dotfiles/cursor.json` or remove the link, then run setup again:"
+            : "Save it as UTF-8, then run setup again:",
+        );
+      });
+    }
+  }
 
   it.each([
     { name: "prose", json: false },
@@ -2227,7 +2544,7 @@ describe("initAction", () => {
           fileSystemService: fs,
           promptService: createMockPromptService(),
           execService: createMockExecService(),
-          createLoginDeps: createAlreadyAuthLoginDeps(),
+          readStagedSignIn: async () => "authenticated",
         },
       );
 
@@ -2281,7 +2598,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2318,7 +2635,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2375,7 +2692,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2461,13 +2778,13 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("disabled githits entry");
+    expect(payload.outcomes[0].message).toContain("disabled `githits` entry");
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
         ([cmd, args]) =>
@@ -2507,13 +2824,15 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.outcomes[0].status).toBe("failed");
-    expect(payload.outcomes[0].message).toContain("Configuration probe failed");
+    expect(payload.outcomes[0].message).toContain(
+      "Could not read the Codex CLI settings.",
+    );
     expect(JSON.stringify(payload)).not.toContain(probeError);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
@@ -2565,7 +2884,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2616,7 +2935,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2647,7 +2966,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2690,7 +3009,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2728,7 +3047,7 @@ describe("initAction", () => {
       writes.push(path);
       configFiles[path] = content;
     }) as typeof fs.atomicWriteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cline", guidance: true },
@@ -2736,11 +3055,11 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(writes).toEqual(
       expect.arrayContaining([
         "/home/test/.agents/skills/githits-code/SKILL.md",
@@ -2868,7 +3187,7 @@ describe("initAction", () => {
       deleteCalls.push(path);
       delete configFiles[path];
     }) as typeof fs.deleteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cline", guidance: true },
@@ -2876,11 +3195,11 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(deleteCalls).toEqual([legacyPath]);
     expect(configFiles[legacyPath]).toBeUndefined();
     for (const skill of GITHITS_SKILL_CATALOG) {
@@ -3567,10 +3886,21 @@ describe("initAction", () => {
         },
       );
       const detectionLines = getLogOutput();
+      const start = detectionLines.indexOf("Not detected:") + 1;
+      const absent = detectionLines.slice(
+        start,
+        detectionLines.indexOf("", start),
+      );
+      expect(absent.length).toBeGreaterThan(1);
+      expect(
+        absent.every((line) => line.startsWith("  ") && line.length <= 40),
+      ).toBe(true);
+      expect(detectionLines.join(" ")).toContain("Should I configure it?");
+      expect(detectionLines).toContain("  If the user approves, run:");
       const detectionProseLines = detectionLines.filter(
         (line) =>
           line.includes("GitHits setup is available") ||
-          line.includes("Which should I configure?") ||
+          line.includes("Should I configure it?") ||
           line.includes("No detected tools need MCP"),
       );
       expect(detectionProseLines.length).toBeGreaterThan(1);
@@ -3585,7 +3915,7 @@ describe("initAction", () => {
         ),
       ).toBe(true);
       expect(stagedLines).toContain(
-        "  After a successful --install-agents run, verify with npx -y githits@latest init --detect-agents --no-guidance --json instead of running init again.",
+        "    npx -y githits@latest init --detect-agents --no-guidance --json",
       );
       const summaryStart = stagedLines.findIndex((line) =>
         line.includes('Configured MCP server "githits"'),
@@ -5938,6 +6268,73 @@ describe("initAction", () => {
       );
     });
 
+    it("reports invalid environment configuration without prompting for another login", async () => {
+      const error = new ServiceUrlConfigError(
+        "Invalid GITHITS_ENV: use prod or dev.",
+      );
+      await expect(
+        initAction(
+          {},
+          {
+            fileSystemService: createFsWithDetection([
+              "/home/test/.cursor",
+              "/home/test/.codeium/windsurf",
+            ]),
+            promptService: createLocalFirstPromptService({
+              confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+            }),
+            execService: createMockExecService(),
+            createLoginDeps: async () => {
+              throw error;
+            },
+          },
+        ),
+      ).rejects.toBe(error);
+      expect(normalizeHumanOutput()).not.toContain("githits login --force");
+    });
+
+    it("defaults to continuing setup after a sign-in service response error", async () => {
+      const fs = createFsWithDetection([
+        "/home/test/.cursor",
+        "/home/test/.codeium/windsurf",
+      ]);
+      const promptService = createLocalFirstPromptService({
+        confirm3: mock(() => Promise.resolve("yes" as ConfirmChoice)),
+        select: mock((message, choices, defaultValue) => {
+          if (String(message).includes("Authentication failed")) {
+            expect(defaultValue).toBe("continue_without_auth");
+            return Promise.resolve("continue_without_auth");
+          }
+          return Promise.resolve(defaultValue ?? choices[0]?.value);
+        }),
+      });
+      const discoverEndpoints = mock(() =>
+        Promise.reject(
+          new OAuthResponseError(
+            "The GitHits sign-in service returned an incomplete response.",
+          ),
+        ),
+      );
+      await initAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService,
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            authService: createMockAuthService({ discoverEndpoints }),
+            authStorage: createMockAuthStorage(),
+            browserService: createMockBrowserService(),
+            mcpUrl: "https://mcp.githits.com",
+          }),
+        },
+      );
+      expect(discoverEndpoints).toHaveBeenCalledTimes(1);
+      expect(normalizeHumanOutput()).toContain(
+        "Continuing without authentication",
+      );
+    });
+
     it("reaches browser login again when retrying after an OAuth failure", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6249,46 +6646,61 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("--yes mode continues on login failure without prompting", async () => {
-      const fs = createFsWithDetection([
-        "/home/test/.cursor",
-        "/home/test/.codeium/windsurf",
-      ]);
-      const promptService = createLocalFirstPromptService();
-      const createLoginDeps = mock(() =>
-        Promise.resolve({
-          authService: createMockAuthService({
-            discoverEndpoints: mock(() =>
-              Promise.reject(new Error("Network error")),
-            ),
+    it.each([
+      new Error("Network error"),
+      new OAuthResponseError(
+        "The GitHits sign-in service returned an incomplete response.",
+      ),
+    ])(
+      "--yes mode continues on login failure without prompting: %s",
+      async (failure) => {
+        const fs = createFsWithDetection([
+          "/home/test/.cursor",
+          "/home/test/.codeium/windsurf",
+        ]);
+        const promptService = createLocalFirstPromptService();
+        const createLoginDeps = mock(() =>
+          Promise.resolve({
+            authService: createMockAuthService({
+              discoverEndpoints: mock(() => Promise.reject(failure)),
+            }),
+            authStorage: createMockAuthStorage(),
+            browserService: createMockBrowserService(),
+            mcpUrl: "https://mcp.githits.com",
           }),
-          authStorage: createMockAuthStorage(),
-          browserService: createMockBrowserService(),
-          mcpUrl: "https://mcp.githits.com",
-        }),
-      );
+        );
 
-      await initAction(
-        { yes: true },
-        {
-          fileSystemService: fs,
-          promptService,
-          execService: createMockExecService(),
-          createLoginDeps,
-        },
-      );
+        await initAction(
+          { yes: true },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps,
+          },
+        );
 
-      expect(promptService.confirm3).not.toHaveBeenCalled();
-      expect(createLoginDeps).toHaveBeenCalledWith({
-        refreshFailureMode: "return-undefined",
-      });
-      expect(
-        getLogOutput().some((msg) =>
-          msg.includes("Continuing without authentication"),
-        ),
-      ).toBe(true);
-      expect(fs.atomicWriteFile).toHaveBeenCalled();
-    });
+        expect(promptService.confirm3).not.toHaveBeenCalled();
+        expect(createLoginDeps).toHaveBeenCalledWith({
+          refreshFailureMode: "return-undefined",
+        });
+        expect(
+          getLogOutput().some((msg) =>
+            msg.includes("Continuing without authentication"),
+          ),
+        ).toBe(true);
+        expect(normalizeHumanOutput()).toContain("Could not start sign-in:");
+        expect(normalizeHumanOutput()).not.toContain(
+          "Login failed: Could not start sign-in:",
+        );
+        if (failure instanceof OAuthResponseError) {
+          expect(getLogOutput().join("\n")).toContain(
+            "If this keeps happening, contact support@githits.com.",
+          );
+        }
+        expect(fs.atomicWriteFile).toHaveBeenCalled();
+      },
+    );
 
     it("skips login when createLoginDeps is not provided", async () => {
       const configFiles: Record<string, string> = {};
@@ -6481,6 +6893,70 @@ describe("initUninstallAction", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it("unlinks a dangling skill directory even when no other project work remains", async () => {
+    const link = "/repo/.kiro/skills/githits-mcp";
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = () => "/repo";
+    fs.isSymbolicLink = mock(async (path) => path === link);
+    fs.danglingLink = mock(async (path) =>
+      path === link ? { link, target: "/missing" } : undefined,
+    );
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.deleteFile).toHaveBeenCalledWith(link);
+    expect(normalizeHumanOutput()).toContain(
+      "removed ./.kiro/skills/githits-mcp",
+    );
+    expect(normalizeHumanOutput()).not.toContain(
+      "./.kiro/skills/githits-mcp/SKILL.md",
+    );
+  });
+
+  it.each([false, true])(
+    "reports a broken skill link after MCP setup (project=%s)",
+    async (project) => {
+      const files: Record<string, string> = {};
+      const fs = createFsWithDetection(["/repo", "/home/test/.cursor"], files);
+      fs.getCwd = () => "/repo";
+      const base = project ? "/repo" : "/home/test";
+      const link = base + "/.agents/skills/githits-mcp/SKILL.md";
+      fs.danglingLink = mock(async (path) =>
+        path === link ? { link, target: base + "/missing" } : undefined,
+      );
+      await initAction(
+        {
+          project,
+          installAgents: "cursor",
+          skipLogin: true,
+          json: true,
+          remote: true,
+        },
+        {
+          fileSystemService: fs,
+          execService: createMockExecService(),
+          promptService: createMockPromptService(),
+        },
+      );
+      const result = JSON.parse(getLogOutput()[0] ?? "{}");
+      expect(result.guidance.status).toBe("failed");
+      expect(result.guidance.message).toContain(
+        "This file was left unchanged.",
+      );
+      expect(result.guidance.message).toContain(
+        `\nnpx -y githits@latest init${project ? " --project" : ""} --install-agents cursor --remote --json`,
+      );
+      expect(result.outcomes[0].changes[0].change).toBe("created");
+      expect(files[base + "/.cursor/mcp.json"]).toBeDefined();
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
   it("removes project guidance when no MCP config exists", async () => {
     const configFiles = createProjectGuidanceOnlyFiles();
     const fs = createFsWithDetection(["/repo"], configFiles);
@@ -6621,6 +7097,74 @@ describe("initUninstallAction", () => {
     );
     expect(normalizeHumanOutput()).toContain(
       "Done! GitHits guidance was removed from this project.",
+    );
+  });
+
+  it("keeps project uninstall scope when retrying invalid text", async () => {
+    const fs = createFsWithDetection(["/repo"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/.mcp.json") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return '{"other":"�","mcpServers":{"GitHits":{}}}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes --keep-guidance",
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the successful config and scoped retry when project instructions are invalid", async () => {
+    const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/AGENTS.md") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n";
+      }
+      return read(path);
+    });
+    const deps = {
+      fileSystemService: fs,
+      promptService: createMockPromptService(),
+      execService: createMockExecService(),
+      createLoginDeps: createAlreadyAuthLoginDeps(),
+    };
+    await initAction(
+      {
+        project: true,
+        installAgents: "cursor",
+        remote: true,
+        json: true,
+        skipLogin: true,
+      },
+      deps,
+    );
+    const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+    expect(payload.outcomes[0].changes[0]).toMatchObject({
+      path: "/repo/.cursor/mcp.json",
+      change: "created",
+    });
+    expect(payload.guidance.status).toBe("failed");
+    expect(payload.guidance.message).toEndWith(
+      "init --project --install-agents cursor --remote --json",
+    );
+    await initUninstallAction({ project: true, yes: true }, deps);
+    expect(getLogOutput().join("\n")).toContain(
+      "githits uninstall --project --yes",
     );
   });
 
@@ -7244,7 +7788,9 @@ describe("initUninstallAction", () => {
       expect.any(String),
     );
     const logCalls = getLogOutput();
-    expect(logCalls.some((msg) => msg.includes("Cannot parse"))).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("is not valid JSON or JSONC")),
+    ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Done!"))).toBe(false);
   });
 
@@ -7524,7 +8070,9 @@ describe("initUninstallAction", () => {
       logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("- Cursor:"))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("Cannot parse"))).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("is not valid JSON or JSONC")),
+    ).toBe(true);
   });
 
   it("reports non-ENOENT config read errors as failure", async () => {
@@ -7910,6 +8458,99 @@ describe("initUninstallAction", () => {
     }
   });
 
+  it("scopes the encoding refusal when another agent was removed", async () => {
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      {
+        "/home/test/.kiro/settings/mcp.json":
+          '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      },
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path === "/home/test/.cursor/mcp.json") {
+        if (mode) throw new InvalidUtf8Error(path);
+        return '{"keep":"�","mcpServers":{"GitHits":{}}}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("1 agent removed.");
+    expect(output).toContain("This file was left unchanged.");
+    expect(output).not.toContain("Nothing was changed.");
+  });
+
+  it("keeps uninstall flags and skips unrelated invalid files", async () => {
+    const fs = createFsWithDetection([
+      "/home/test/.cursor",
+      "/home/test/.kiro",
+    ]);
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path.endsWith("/mcp.json")) {
+        if (mode) throw new InvalidUtf8Error(path);
+        return path.includes(".cursor")
+          ? '{"keep":"�","mcpServers":{"GitHits":{}}}'
+          : '{"keep":"�"}';
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("githits uninstall --yes --keep-guidance");
+    expect(output).toContain("Kiro — not configured");
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
+  it("explains how to finish partial guidance removal without disturbing retained agents", async () => {
+    const path = "/home/test/.kiro/steering/AGENTS.md";
+    const files: Record<string, string> = {
+      "/home/test/.kiro/settings/mcp.json":
+        '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      "/home/test/.cursor/mcp.json":
+        '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
+      [path]: "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+    };
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.kiro"],
+      files,
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (file: string, mode?: "strict") => {
+      if (file === path && mode) throw new InvalidUtf8Error(file);
+      return read(file);
+    });
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("kiro"),
+        execService: createMockExecService(),
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(output).toContain("including both lines");
+    expect(files["/home/test/.cursor/mcp.json"]).toContain("GitHits");
+    expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
+      "GitHits",
+    );
+  });
+
   it("preserves selected tool guidance when its MCP uninstall fails", async () => {
     const kiroConfigPath = "/home/test/.kiro/settings/mcp.json";
     const guidanceFiles = readCanonicalSkillFiles("/home/test/.kiro/skills");
@@ -8183,6 +8824,142 @@ describe("initUninstallAction", () => {
       ),
     ).toBe(true);
   });
+
+  for (const scenario of [
+    "absent",
+    "retained",
+    "false absence",
+    "project only",
+    "failed list",
+    "global warning",
+    "failed verification",
+    "invalid encoding",
+  ]) {
+    it(`verifies Pi package removal independently of the file: ${scenario}`, async () => {
+      const file = "/home/test/.pi/agent/mcp.json";
+      const configs = {
+        [file]: JSON.stringify({
+          mcpServers: {
+            GitHits: { command: "old" },
+            other: { command: "keep" },
+          },
+        }),
+      };
+      if (scenario === "false absence")
+        configs[file] = JSON.stringify({
+          mcpServers: { other: { command: "keep" } },
+        });
+      const fs = createFsWithDetection([], configs);
+      if (scenario === "invalid encoding") {
+        const read = fs.readFile;
+        fs.readFile = mock(async (path: string, mode?: "strict") => {
+          if (path === file && mode) throw new InvalidUtf8Error(path);
+          return read(path);
+        });
+      }
+      let attempted = false;
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = [command, ...args].join(" ");
+          const ok = { exitCode: 0, stdout: "", stderr: "" };
+          if (key === `${lookupCommandFor()} pi`)
+            return { ...ok, stdout: "/usr/bin/pi" };
+          if (key === "pi list") {
+            if (
+              scenario === "failed list" ||
+              (scenario === "failed verification" && attempted)
+            )
+              return { ...ok, exitCode: 2, stderr: "cannot list packages" };
+            if (scenario === "global warning")
+              return {
+                ...ok,
+                stderr:
+                  "Warning (package command, global settings): unreadable",
+              };
+            if (scenario === "project only")
+              return {
+                ...ok,
+                stdout: "Project packages:\n  npm:pi-mcp-adapter\n",
+              };
+            return {
+              ...ok,
+              stdout:
+                scenario === "absent"
+                  ? "No packages installed."
+                  : "User packages:\n  npm:pi-mcp-adapter\n",
+            };
+          }
+          if (key === "pi remove npm:pi-mcp-adapter") {
+            attempted = true;
+            return scenario === "retained" || scenario === "failed verification"
+              ? ok
+              : {
+                  ...ok,
+                  exitCode: 1,
+                  stderr: "No matching package found for npm:pi-mcp-adapter\n",
+                };
+          }
+          return { ...ok, exitCode: 1 };
+        }),
+      });
+      await initUninstallAction(
+        { yes: true, keepGuidance: scenario === "global warning" },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
+      const blocked =
+        scenario === "failed list" ||
+        scenario === "global warning" ||
+        scenario === "invalid encoding";
+      expect(attempted).toBe(!blocked);
+      expect(configs[file].includes("GitHits")).toBe(
+        scenario === "invalid encoding",
+      );
+      expect(configs[file]).toContain("keep");
+      const removed = scenario === "absent" || scenario === "project only";
+      expect(process.exitCode).toBe(removed ? 0 : 1);
+      const output = getLogOutput().join("\n");
+      if (scenario === "invalid encoding")
+        expect(output).toContain(
+          "Save it as UTF-8, then run `githits uninstall --yes` again.",
+        );
+      if (scenario === "retained" || scenario === "false absence") {
+        expect(output).toContain(
+          "Pi still lists pi-mcp-adapter under User packages after removal",
+        );
+        expect(output).toContain("pi list");
+        expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
+      }
+      if (scenario === "failed verification")
+        expect(output).toContain("after uninstall");
+      if (scenario === "failed list" || scenario === "global warning") {
+        expect(output).toContain("pi-mcp-adapter left unchanged");
+        const lines = output.slice(output.indexOf("    - Pi:")).split("\n");
+        expect(lines.every((line) => line.length <= 80)).toBe(true);
+        const summary = lines.join(" ").replace(/\s+/g, " ");
+        if (scenario === "failed list") {
+          expect(summary).toContain(
+            "Could not check the pi-mcp-adapter package because `pi list` failed.",
+          );
+          expect(output).toContain(
+            "\n\nRun `pi list` to see the error, then run this again:\n\n  githits uninstall --yes",
+          );
+        } else {
+          expect(summary).toContain(
+            "Pi could not read `~/.pi/agent/settings.json`. GitHits left the pi-mcp-adapter package unchanged.",
+          );
+          expect(output).toContain(
+            "\n\n  githits uninstall --yes --keep-guidance",
+          );
+        }
+      }
+      if (scenario !== "invalid encoding" && scenario !== "false absence")
+        expect(output).toContain("updated");
+    });
+  }
 
   it("removes Pi config and adapter package", async () => {
     const lookupCmd = lookupCommandFor();
@@ -9032,68 +9809,83 @@ describe("initUninstallAction", () => {
     ).toBe(true);
   });
 
-  it("prints not configured headline when configured agent becomes absent before removal", async () => {
-    const lookupCmd = lookupCommandFor();
-    const fs = createFsWithDetection([]);
-    const execService = createMockExecService({
-      exec: mock((cmd: string, args: string[]) => {
-        const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} codex`) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "/usr/bin/codex\n",
-            stderr: "",
-          });
-        }
-        if (key === "codex mcp get githits --json") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: CODEX_CONFIGURED_OUTPUT,
-            stderr: "",
-          });
-        }
-        if (key === "codex mcp remove githits") {
-          return Promise.resolve({
-            exitCode: 1,
-            stdout: "",
-            stderr: "MCP server githits not found\n",
-          });
-        }
-        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-      }),
-    });
+  it.each([true, false])(
+    "verifies Codex absence when removal finds no entry (still configured: %s)",
+    async (stillConfigured) => {
+      let removed = false;
+      const lookupCmd = lookupCommandFor();
+      const fs = createFsWithDetection([]);
+      const execService = createMockExecService({
+        exec: mock((cmd: string, args: string[]) => {
+          const key = `${cmd} ${args.join(" ")}`;
+          if (key === `${lookupCmd} codex`) {
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: "/usr/bin/codex\n",
+              stderr: "",
+            });
+          }
+          if (key === "codex mcp get githits --json") {
+            if (removed && !stillConfigured)
+              return Promise.resolve({
+                exitCode: 1,
+                stdout: "",
+                stderr: CODEX_MISSING_OUTPUT,
+              });
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: CODEX_CONFIGURED_OUTPUT,
+              stderr: "",
+            });
+          }
+          if (key === "codex mcp remove githits") {
+            removed = true;
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: "No MCP server named 'githits' found.\n",
+              stderr: "",
+            });
+          }
+          return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
+        }),
+      });
 
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService,
-      },
-    );
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
 
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("Codex CLI") &&
-          msg.includes("unchanged") &&
-          msg.includes("checked via codex mcp get githits --json"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes(
-          "No GitHits MCP configurations were active. Nothing to uninstall.",
+      const logCalls = getLogOutput();
+      if (stillConfigured) {
+        expect(logCalls.join("\n")).toContain(
+          "still configured after uninstall",
+        );
+        expect(logCalls.join("\n")).not.toContain("Codex CLI — not configured");
+        return;
+      }
+      expect(logCalls.join("\n")).not.toContain("codex mcp get");
+      expect(logCalls.join("\n")).not.toContain("codex mcp remove");
+      expect(
+        logCalls.some((msg) => msg.includes("Codex CLI — not configured")),
+      ).toBe(true);
+      expect(
+        logCalls.some((msg) =>
+          msg.includes(
+            "No GitHits MCP configurations were active. Nothing to uninstall.",
+          ),
         ),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Done! GitHits MCP configuration was removed"),
-      ),
-    ).toBe(false);
-  });
+      ).toBe(true);
+      expect(
+        logCalls.some((msg) =>
+          msg.includes("Done! GitHits MCP configuration was removed"),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it("continues to next agent when one uninstall fails", async () => {
     const lookupCmd = lookupCommandFor();
@@ -9752,6 +10544,15 @@ describe("registerInitCommand", () => {
         msg.includes("Remove GitHits from this project's MCP config"),
       ),
     ).toBe(true);
+  });
+
+  it("returns an argument error as JSON for an unknown action", async () => {
+    await parseRegisteredInit(["init", "foo", "--detect-agents", "--json"]);
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
+      code: "INVALID_ARGUMENT",
+      error: expect.stringContaining("Unknown init action: foo"),
+    });
   });
 
   it("rejects unknown init action with generic guidance", async () => {

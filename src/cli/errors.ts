@@ -3,10 +3,12 @@ import {
   AuthenticationError,
   FetchTimeoutError,
   isTokenRefreshTimeout,
+  MissingSignInDetailsError,
   normalizeSingleLineText,
   OAuthNetworkError,
   ServiceUrlConfigError,
   SessionIdConfigError,
+  TokenRefreshError,
 } from "@githits/core-internal";
 import {
   AuthRequiredError,
@@ -21,12 +23,13 @@ import {
   formatCliMappedError,
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
+import { OAuthResponseError } from "../services/auth-service.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { SettingsError } from "../services/settings-service.js";
-import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
+import { authEnvironmentReminder } from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
 import { BlankArgumentError } from "./arguments.js";
@@ -57,16 +60,27 @@ export function handleCliError(
     deps.exit(0);
   }
 
+  // TokenRefreshError includes issuer-supplied text for rejection classification.
+  // Only a safe HTTP status belongs in a command diagnostic.
+  if (error instanceof TokenRefreshError && !isTokenRefreshTimeout(error)) {
+    error = new OAuthResponseError(
+      `Could not refresh your GitHits sign-in: the sign-in service returned HTTP ${error.status}.`,
+      error.status,
+    );
+  }
+
   if (
+    error instanceof OAuthResponseError ||
     error instanceof KeychainReadTimeoutError ||
     error instanceof SettingsError ||
     error instanceof ApiRateLimitError ||
+    error instanceof MissingSignInDetailsError ||
     error instanceof OAuthNetworkError ||
     error instanceof FetchTimeoutError ||
     isTokenRefreshTimeout(error)
   ) {
     const mapped =
-      error instanceof SettingsError
+      error instanceof SettingsError || error instanceof OAuthResponseError
         ? error
         : mapGitHitsServiceError("run command", error, "cli");
     const output = deps.json
@@ -149,17 +163,8 @@ export function handleCliError(
 
 function formatAuthRequiredForTerminal(error: AuthRequiredError): string {
   const lines = [`${error.message}\n`];
-  const environment =
-    process.env.GITHITS_MCP_URL !== undefined
-      ? "a custom"
-      : process.env.GITHITS_ENV === "dev"
-        ? "the development"
-        : undefined;
-  const url = environment && authNamespaceForDisplay(error.mcpUrl);
-  if (url) {
-    lines.push(`  Environment: ${url}`);
-    lines.push(`  You're using ${environment} environment.\n`);
-  }
+  const reminder = authEnvironmentReminder(error.mcpUrl);
+  if (reminder) lines.push(reminder.trimEnd() + "\n");
 
   lines.push("To authenticate:");
   lines.push("  githits login\n");

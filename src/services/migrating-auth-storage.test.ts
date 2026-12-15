@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
 import { AuthStorageImpl } from "./auth-storage.js";
+import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -218,20 +219,58 @@ describe("MigratingAuthStorage", () => {
     expect(metadata.saveFromTokens).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "https://mcp.example.test:443",
+    "https://mcp.example.test?tenant=fixture",
+  ])(
+    "does not direct manual cleanup to another account for %s",
+    async (url) => {
+      const onWarning = mock((_warning: string): void => {});
+      const storage = new MigratingAuthStorage(
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        "file",
+        undefined,
+        onWarning,
+        undefined,
+        [],
+        async (): Promise<InactiveKeychainCleanup> => ({
+          prompts: [],
+          duplicates: ["v1:tokens:"],
+        }),
+      );
+      await storage.clearAuthSession(url, { confirmPlaintextRemoval: true });
+      const warning = onWarning.mock.lastCall?.[0];
+      expect(warning).toContain("GITHITS_MCP_URL");
+      expect(warning).toContain("keyring:v1:tokens:<server>@githits");
+      expect(warning).not.toContain("mcp.example.test");
+      expect(warning).not.toContain("tenant=fixture");
+    },
+  );
+
   it("uses inactive keychain cleanup only for confirmed file-mode logout", async () => {
     const primary = createMockAuthStorage();
     const file = createMockAuthStorage();
     const legacy = createMockAuthStorage();
     const onWarning = mock((_warning: string): void => {});
     const options = { confirmPlaintextRemoval: true } as const;
-    const clearInactiveKeychain = mock(async (): Promise<string[]> => {
-      expect(file.clearAuthSession).toHaveBeenLastCalledWith(BASE_URL, options);
-      expect(legacy.clearAuthSession).toHaveBeenLastCalledWith(
-        BASE_URL,
-        options,
-      );
-      return ["OAuth tokens"];
-    });
+    const clearInactiveKeychain = mock(
+      async (): Promise<InactiveKeychainCleanup> => {
+        expect(file.clearAuthSession).toHaveBeenLastCalledWith(
+          BASE_URL,
+          options,
+        );
+        expect(legacy.clearAuthSession).toHaveBeenLastCalledWith(
+          BASE_URL,
+          options,
+        );
+        return {
+          prompts: ["v1:tokens:"],
+          duplicates: ["v1:client:"],
+        };
+      },
+    );
     const storage = new MigratingAuthStorage(
       primary,
       file,
@@ -251,8 +290,13 @@ describe("MigratingAuthStorage", () => {
     await storage.clearAuthSession(BASE_URL, options);
     expect(primary.clearAuthSession).toHaveBeenCalledTimes(1);
     expect(clearInactiveKeychain).toHaveBeenCalledWith(BASE_URL);
-    expect(onWarning).toHaveBeenCalledTimes(1);
-    expect(onWarning.mock.lastCall?.[0]).toContain("OAuth tokens");
+    expect(onWarning).toHaveBeenCalledTimes(2);
+    expect(onWarning.mock.calls[0]?.[0]).toContain(
+      `keyring:v1:client:${BASE_URL}@githits`,
+    );
+    expect(onWarning.mock.lastCall?.[0]).toContain(
+      "\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+    );
   });
 
   it("keychain mode ignores legacy plaintext tokens instead of migrating across storage modes", async () => {

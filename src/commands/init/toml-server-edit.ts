@@ -181,12 +181,18 @@ function patchInlineServers(
     if (!selected[i]) continue;
     const start = i;
     while (selected[i + 1]) i++;
-    const next = entries[i + 1];
+    let from = entries[start]!.start;
+    if (!entries[i + 1] && start > 0) {
+      const comma = entries[start - 1]!.comma!;
+      // A comment in this gap can describe the retained server.
+      if (source.slice(comma.end, from).includes("#")) {
+        patches.push({ start: comma.start, end: comma.end, text: "" });
+      } else {
+        from = comma.start;
+      }
+    }
     patches.push({
-      start:
-        !next && start > 0
-          ? entries[start - 1]!.comma!.start
-          : entries[start]!.start,
+      start: from,
       end: entries[i]!.comma?.end ?? entries[i]!.end,
       text: "",
     });

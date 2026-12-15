@@ -3,12 +3,15 @@ import type { Socket } from "node:net";
 import {
   ApiRateLimitError,
   DEFAULT_FETCH_TIMEOUT_MS,
+  FetchTimeoutError,
   fetchWithTimeout,
   generateCodeChallenge,
   generateCodeVerifier,
   generateState,
   OAUTH_ERROR_DETAIL_FIELDS,
   OAuthNetworkError,
+  OAuthResponseError,
+  OAuthTimeoutError,
   parseHttpErrorDetail,
   parseOAuthErrorBody,
   parseRetryAfterSeconds,
@@ -18,7 +21,7 @@ import {
 import { z } from "zod";
 import { errorHtml, RETRY_CTA, successHtml } from "./auth-callback-pages.js";
 
-export { TokenRefreshError };
+export { OAuthResponseError, TokenRefreshError };
 
 /**
  * OAuth Authorization Server metadata from .well-known endpoint.
@@ -206,33 +209,17 @@ export class AuthServiceImpl implements AuthService {
     const { response, text } = await this.oauthRequest(url.href, {});
 
     if (!response.ok) {
-      throw new Error(
-        `Failed to discover OAuth endpoints: ${response.status} ${response.statusText}`,
+      throw new OAuthResponseError(
+        `The GitHits sign-in service returned HTTP ${response.status}.`,
+        response.status,
       );
     }
 
-    const data = parseJsonResponse(
-      text,
-      "OAuth metadata response was not valid JSON.",
-    );
-    const parsed = OAUTH_METADATA_SCHEMA.safeParse(data);
-    if (!parsed.success) {
-      throw new Error("OAuth metadata missing required endpoints");
-    }
-
+    const data = parseSignInResponse(text, OAUTH_METADATA_SCHEMA);
     return {
-      authorizationEndpoint: validateServiceUrl(
-        parsed.data.authorization_endpoint,
-        "OAuth authorization endpoint",
-      ),
-      tokenEndpoint: validateServiceUrl(
-        parsed.data.token_endpoint,
-        "OAuth token endpoint",
-      ),
-      registrationEndpoint: validateServiceUrl(
-        parsed.data.registration_endpoint,
-        "OAuth registration endpoint",
-      ),
+      authorizationEndpoint: discoveredUrl(data.authorization_endpoint),
+      tokenEndpoint: discoveredUrl(data.token_endpoint),
+      registrationEndpoint: discoveredUrl(data.registration_endpoint),
     };
   }
 
@@ -241,7 +228,7 @@ export class AuthServiceImpl implements AuthService {
   ): Promise<{ clientId: string; clientSecret: string }> {
     const registrationEndpoint = validateServiceUrl(
       params.registrationEndpoint,
-      "OAuth registration endpoint",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(registrationEndpoint, {
       method: "POST",
@@ -263,18 +250,10 @@ export class AuthServiceImpl implements AuthService {
       );
     }
 
-    const data = parseJsonResponse(
-      text,
-      "Client registration response was not valid JSON.",
-    );
-    const parsed = CLIENT_REGISTRATION_SCHEMA.safeParse(data);
-    if (!parsed.success) {
-      throw new Error("Client registration response missing required fields");
-    }
-
+    const data = parseSignInResponse(text, CLIENT_REGISTRATION_SCHEMA);
     return {
-      clientId: parsed.data.client_id,
-      clientSecret: parsed.data.client_secret,
+      clientId: data.client_id,
+      clientSecret: data.client_secret,
     };
   }
 
@@ -400,7 +379,7 @@ export class AuthServiceImpl implements AuthService {
 
     const tokenEndpoint = validateServiceUrl(
       params.tokenEndpoint,
-      "OAuth token endpoint",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(tokenEndpoint, {
       method: "POST",
@@ -413,9 +392,12 @@ export class AuthServiceImpl implements AuthService {
       throw new TokenExchangeError(response.status, body);
     }
 
-    return parseTokenResponse(
-      parseJsonResponse(text, "Token exchange response was not valid JSON."),
-    );
+    const data = parseSignInResponse(text, TOKEN_RESPONSE_SCHEMA);
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresIn: data.expires_in ?? 3600,
+    };
   }
 
   async refreshAccessToken(
@@ -430,7 +412,7 @@ export class AuthServiceImpl implements AuthService {
 
     const tokenEndpoint = validateServiceUrl(
       params.tokenEndpoint,
-      "OAuth token endpoint",
+      "GitHits sign-in service URL",
     );
     const { response, text } = await this.oauthRequest(tokenEndpoint, {
       method: "POST",
@@ -442,9 +424,12 @@ export class AuthServiceImpl implements AuthService {
       throw new TokenRefreshError(response.status, text);
     }
 
-    return parseRefreshTokenResponse(
-      parseJsonResponse(text, "Token refresh response was not valid JSON."),
-    );
+    const data = parseSignInResponse(text, REFRESH_TOKEN_RESPONSE_SCHEMA);
+    return {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresIn: data.expires_in ?? 3600,
+    };
   }
 
   private async oauthRequest(
@@ -460,17 +445,30 @@ export class AuthServiceImpl implements AuthService {
           if (response.status === 429) {
             void response.body?.cancel().catch(() => undefined);
             throw new ApiRateLimitError(
-              "GitHits OAuth request rate limited.",
+              "Too many GitHits sign-in requests.",
               parseRetryAfterSeconds(
                 response.headers.get("Retry-After"),
                 Date.now(),
               ),
             );
           }
-          return { response, text: await response.text() };
+          if (!response.ok) return { response, text: await response.text() };
+          // Do not silently replace invalid bytes in a credential before saving it.
+          const bytes = await response.arrayBuffer();
+          try {
+            return {
+              response,
+              text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+            };
+          } catch {
+            throw incompleteResponse();
+          }
         },
       );
     } catch (error) {
+      if (error instanceof FetchTimeoutError) {
+        throw new OAuthTimeoutError(error.timeoutMs, { cause: error });
+      }
       if (error instanceof TypeError) throw new OAuthNetworkError();
       throw error;
     }
@@ -534,6 +532,31 @@ function isRejectedOAuthClient(
   );
 }
 
+/** A bad URL returned by discovery is a service failure, not a local setting. */
+function discoveredUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned an invalid URL.",
+    );
+  }
+  try {
+    validateServiceUrl(value, "GitHits sign-in URL");
+  } catch {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned an insecure URL.",
+    );
+  }
+  if (url.username || url.password) {
+    throw new OAuthResponseError(
+      "The GitHits sign-in service returned a URL with a user name or password.",
+    );
+  }
+  return value;
+}
+
 const OAUTH_METADATA_SCHEMA = z.object({
   authorization_endpoint: z.string().min(1),
   token_endpoint: z.string().min(1),
@@ -554,50 +577,40 @@ const EXPIRES_IN_SCHEMA = z
       .regex(/^\d+(?:\.\d+)?$/)
       .transform(Number),
   ])
-  .pipe(z.number().positive());
+  .pipe(z.number().positive())
+  // The shared session file uses a four-digit year on both hosts.
+  .refine(
+    (seconds) => new Date(Date.now() + seconds * 1000).getUTCFullYear() <= 9999,
+  );
+
+// Both exchange and refresh must produce a usable HTTP header before saving.
+const ACCESS_TOKEN_SCHEMA = z.string().regex(/^[\t -~]+$/);
 
 const TOKEN_RESPONSE_SCHEMA = z.object({
-  access_token: z.string().min(1),
+  access_token: ACCESS_TOKEN_SCHEMA,
   refresh_token: z.string().min(1),
   expires_in: EXPIRES_IN_SCHEMA.optional(),
 });
 
 const REFRESH_TOKEN_RESPONSE_SCHEMA = z.object({
-  access_token: z.string().min(1),
+  access_token: ACCESS_TOKEN_SCHEMA,
   refresh_token: z.string().min(1).optional(),
   expires_in: EXPIRES_IN_SCHEMA.optional(),
 });
 
-function parseJsonResponse(text: string, message: string): unknown {
+/** Never surface a sign-in response body or validation details containing credentials. */
+function parseSignInResponse<T>(text: string, schema: z.ZodType<T>): T {
   try {
-    return JSON.parse(text);
-  } catch (cause) {
-    throw new Error(message, { cause });
+    return schema.parse(JSON.parse(text));
+  } catch {
+    throw incompleteResponse();
   }
 }
 
-function parseTokenResponse(data: unknown): TokenResponse {
-  const parsed = TOKEN_RESPONSE_SCHEMA.safeParse(data);
-  if (!parsed.success) {
-    throw new Error("Token response missing required fields");
-  }
-  return {
-    accessToken: parsed.data.access_token,
-    refreshToken: parsed.data.refresh_token,
-    expiresIn: parsed.data.expires_in ?? 3600,
-  };
-}
-
-function parseRefreshTokenResponse(data: unknown): RefreshTokenResponse {
-  const parsed = REFRESH_TOKEN_RESPONSE_SCHEMA.safeParse(data);
-  if (!parsed.success) {
-    throw new Error("Token response missing required fields");
-  }
-  return {
-    accessToken: parsed.data.access_token,
-    refreshToken: parsed.data.refresh_token,
-    expiresIn: parsed.data.expires_in ?? 3600,
-  };
+function incompleteResponse(): OAuthResponseError {
+  return new OAuthResponseError(
+    "The GitHits sign-in service returned an incomplete response.",
+  );
 }
 
 const KNOWN_OAUTH_ERROR_MESSAGES: Record<string, string> = {
