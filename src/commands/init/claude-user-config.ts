@@ -1,5 +1,6 @@
 import catalog from "../../../crates/githits/data/init-hosts.json";
 import type { FileSystemService } from "../../services/filesystem-service.js";
+import { entryBlocker, parseConfigObjectForFormat } from "./setup-handlers.js";
 
 /** Invocation shape used to identify the configured GitHits MCP server. */
 export interface ClaudeMcpInvocation {
@@ -27,6 +28,7 @@ export type ClaudeUserMcpParseResult =
   | {
       status: "not_configured";
     }
+  | { status: "disabled" }
   | {
       status: "probe_failed";
     };
@@ -50,16 +52,9 @@ export function parseClaudeUserMcpState(
   contents: string,
   expected: ClaudeUserMcpExpectation,
 ): ClaudeUserMcpParseResult {
-  let document: unknown;
-  try {
-    document = JSON.parse(contents) as unknown;
-  } catch {
-    return { status: "probe_failed" };
-  }
-
-  if (!isRecord(document)) {
-    return { status: "probe_failed" };
-  }
+  const parsed = parseConfigObjectForFormat(contents);
+  if ("error" in parsed || !contents.trim()) return { status: "probe_failed" };
+  const document = parsed.value;
 
   if (!("mcpServers" in document)) {
     return { status: "not_configured" };
@@ -79,6 +74,8 @@ export function parseClaudeUserMcpState(
     return { status: "probe_failed" };
   }
 
+  const blocked = entryBlocker(githits);
+  if (blocked) return { status: blocked };
   const isCanonical = isHttpExpectation(expected)
     ? githits.type === expected.type &&
       githits.url === expected.url &&

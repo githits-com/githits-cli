@@ -408,9 +408,28 @@ fn compare(
                     assert_eq!(fs::read_to_string(&target).unwrap(), "{");
                     fs::remove_file(&target).unwrap();
                 }
-                if scenario == "lost-probe" && action == "remove" {
-                    assert!(result.is_null(), "{native} {result}");
-                    assert!(fs::read_to_string(&target).unwrap().contains("old"));
+                if scenario == "lost-probe" && action == "install" {
+                    assert_eq!(result["outcome"], "failed");
+                    assert_eq!(result["changes"], json!([]));
+                    assert!(result["error"].as_str().unwrap().contains("`pi list`"));
+                }
+                if action == "remove"
+                    && matches!(
+                        scenario,
+                        "lost-probe" | "failed-inspection" | "settings-warning"
+                    )
+                {
+                    assert_eq!(result["outcome"], "failed", "{result}");
+                    assert_eq!(result["changes"].as_array().unwrap().len(), 1);
+                    let summary = result["error"].as_str().unwrap();
+                    assert!(summary.ends_with("\n\n  githits uninstall --yes"));
+                    if scenario == "settings-warning" {
+                        assert!(summary.contains("settings.json`"));
+                    } else {
+                        assert!(summary.contains("`pi list` failed."));
+                    }
+                    assert!(!fs::read_to_string(&target).unwrap().contains("old"));
+                    assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
                 if scope == Scope::Project && action == "remove" {
                     assert!(project.join("adapter").exists());
@@ -535,12 +554,24 @@ async fn isolated_commands() {
             Preview::Command(command) => command,
         });
         let result = plan.execute().await;
+        let summary;
         let (outcome, error) = match &result.outcome {
             Outcome::Success => ("success", None),
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
             Outcome::VerificationFailed(_) => ("verification_failed", None),
+            Outcome::PiUnchecked { binary, settings } => {
+                let row;
+                (row, summary) = report::text::pi_unchecked(
+                    &catalog,
+                    binary,
+                    settings.as_deref(),
+                    "githits uninstall --yes",
+                );
+                assert_eq!(row, "pi-mcp-adapter left unchanged");
+                ("failed", Some(summary.as_str()))
+            }
             Outcome::Failed(message) => ("failed", Some(message.as_str())),
             Outcome::FileFailed(file::Error::InvalidConfig) => ("failed", Some("invalid_config")),
             Outcome::FileFailed(error) => panic!("{error:?}"),

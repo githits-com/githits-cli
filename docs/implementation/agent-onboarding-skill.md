@@ -38,11 +38,17 @@ path.
 
 Claude's user entry is read from `$CLAUDE_CONFIG_DIR/.claude.json` when the
 variable is non-empty or `~/.claude.json` otherwise. Inspection is limited to
-the lowercase `mcpServers.githits` entry and classifies it as canonical,
-non-canonical, absent, or probe-failed. Malformed or unreadable state blocks
-Claude MCP mutation; canonical and non-canonical state remains removable
-through Claude's CLI, and post-mutation verification rereads the structured
-file state.
+the lowercase `mcpServers.githits` entry. The probe accepts JSON with comments
+and trailing commas. An entry with `enabled: false` or `disabled: true` blocks
+setup and remains removable through Claude's CLI. Malformed or unreadable
+state blocks mutation. Verification rereads the file after mutation.
+
+Pi can list packages from one scope even when it could not read the other.
+User setup checks only user packages. Project setup can use a listed
+adapter from either scope. A warning about project settings does not block
+a user check. If the adapter is absent from the returned list and Pi could
+not read a relevant scope, detection excludes Pi from installation suggestions
+until the settings are readable.
 
 Gemini detection likewise checks for the user-scoped stdio MCP entry installed
 by the CLI. Direct setup removes a legacy GitHits extension and any existing
@@ -140,7 +146,7 @@ Onboarding commands such as `npx -y githits@latest`, detection, login, and setup
 
 ## Detection Probe Reliability
 
-Agent detection may call read-only third-party CLI probes such as the platform binary lookup and bounded `codex --version` probe for Codex, Codex MCP inspection, `gemini mcp list`, and Pi package-manager bin lookups. A missing, failing, timed-out, or unlaunchable Codex version probe means Codex is not detected. Claude Code is different: its user-scoped MCP state is inspected structurally from `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is non-empty, otherwise `~/.claude.json`; only `mcpServers.githits` is classified. The Claude file check returns `configured`, `non_canonical`, `not_configured`, or `probe_failed` and does not invoke a Claude MCP inspection command. Command probes retain their bounded timeout behavior so one slow or stuck agent CLI cannot prevent `init --detect-agents --json` from returning. File reads map missing state to `not_configured` and unreadable or malformed state to `probe_failed`; setup blocks mutation when the initial state is inconclusive. Setup and verification reread structured state rather than parsing human-readable MCP output.
+Agent detection may call read-only third-party CLI probes such as the platform binary lookup and bounded `codex --version` probe for Codex, Codex MCP inspection, `gemini mcp list`, and Pi package-manager bin lookups. A missing, failing, timed-out, or unlaunchable Codex version probe means Codex is not detected. Claude Code is different: its user-scoped MCP state is inspected structurally from `$CLAUDE_CONFIG_DIR/.claude.json` when that variable is non-empty, otherwise `~/.claude.json`; only `mcpServers.githits` is classified. The Claude file check returns `configured`, `non_canonical`, `disabled`, `not_configured`, or `probe_failed` and does not invoke a Claude MCP inspection command. Command probes retain their bounded timeout behavior so one slow or stuck agent CLI cannot prevent `init --detect-agents --json` from returning. File reads map missing state to `not_configured` and unreadable or malformed state to `probe_failed`; setup blocks mutation when the initial state is inconclusive. Setup and verification reread structured state rather than parsing human-readable MCP output.
 
 Set `GITHITS_INIT_TRACE=1` to diagnose detection hangs. Trace mode writes progress to stderr only and keeps JSON stdout parseable. It reports scan start/end, per-agent probe start/end, elapsed time, exit codes, and probe timeouts without logging environment values or secrets. File probes include only their resolved path and sanitized result category; they never include file contents, parsed values, or read/evaluator error text.
 

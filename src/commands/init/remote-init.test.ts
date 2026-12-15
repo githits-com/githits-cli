@@ -489,8 +489,22 @@ describe("remote init profile", () => {
     expect(output).not.toContain("Each agent manages its own sign-in.");
   });
 
+  it("accepts guided defaults without failing on an unreadable host", async () => {
+    const f = fixture(["cline", "codex-cli"], { [CLINE]: "{ malformed" });
+    const output = await f.run({ remote: true, guidance: false });
+    expect(output).toContain("codex mcp login githits");
+    expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
+    expect(output).not.toContain("Setup completed with errors");
+    expect(f.files[CLINE]).toBe("{ malformed");
+    expect(process.exitCode).toBe(0);
+  });
   it("keeps successful host sign-in steps after a partial failure and exits nonzero", async () => {
     const f = fixture(["cline", "codex-cli"], { [CLINE]: "{ malformed" });
+    const defaultCheckbox = f.deps.promptService.checkbox;
+    f.deps.promptService.checkbox = mock(async () => [
+      "cline",
+      "codex-cli",
+    ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: false });
     expect(output).toContain("Setup completed with errors");
     expect(output).toContain("codex mcp login githits");
@@ -502,6 +516,7 @@ describe("remote init profile", () => {
     expect(output).not.toContain("CLI is ready");
     f.files[CLINE] = "{}";
     process.exitCode = 0;
+    f.deps.promptService.checkbox = defaultCheckbox;
     const rerun = await f.run({ remote: true, guidance: false });
     expect(rerun).not.toContain("codex mcp login githits");
     expect(process.exitCode).toBe(0);
@@ -1769,6 +1784,10 @@ describe("authentication block context", () => {
   }
   it("introduces sign-in actions after a setup error", async () => {
     const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
+    f.deps.promptService.checkbox = mock(async () => [
+      "cursor",
+      "cline",
+    ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: true });
     expect(output).toContain(
       "Setup completed with errors.\n\n  Complete sign-in in each tool:\n\n  Cursor\n",

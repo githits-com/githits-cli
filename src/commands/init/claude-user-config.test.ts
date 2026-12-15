@@ -56,6 +56,30 @@ describe("resolves Claude user config paths", () => {
 });
 
 describe("classifies Claude user MCP state", () => {
+  it("ignores inherited keys in commented Claude user config", () => {
+    expect(
+      parseClaudeUserMcpState(
+        '{// local\n"mcpServers":{"__proto__":{"githits":{"disabled":true}}}}',
+        CANONICAL_INVOCATION,
+      ),
+    ).toEqual({ status: "not_configured" });
+  });
+  it("reads commented Claude user config and checks disabled flags before transport", () => {
+    for (const entry of [CANONICAL_INVOCATION, CANONICAL_HTTP_EXPECTATION]) {
+      for (const [fields, status] of [
+        [{}, "configured"],
+        [{ enabled: false }, "disabled"],
+        [{ disabled: true }, "disabled"],
+        [{ disabled: "true" }, "probe_failed"],
+        [{ enabled: null }, "probe_failed"],
+        [{ enabled: false, args: 42 }, "probe_failed"],
+      ] as const) {
+        const source = `\uFEFF{ // user\n "mcpServers": {"githits": ${JSON.stringify({ ...entry, ...fields })},}}`;
+        expect(parseClaudeUserMcpState(source, entry)).toEqual({ status });
+      }
+    }
+  });
+
   it("accepts canonical explicit and omitted stdio entries", () => {
     expect(
       parseClaudeUserMcpState(

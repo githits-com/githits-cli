@@ -12,7 +12,11 @@ import { colorize, type colors, shellQuoteExact } from "@githits/mcp/internal";
 
 export { formatConfigPath } from "../../services/config-diagnostics.js";
 
-import type { CliCommand, SetupConfig } from "./agent-definitions.js";
+import type {
+  CliCommand,
+  PiInspectionFailure,
+  SetupConfig,
+} from "./agent-definitions.js";
 
 /** Width used when stdout does not expose a terminal size. */
 export const DEFAULT_INIT_PROSE_WIDTH = 80;
@@ -239,16 +243,48 @@ export function changeRowColumnWidths(rows: ChangeRow[]): {
 }
 
 /** Use the executable that ran the check, including global installs outside PATH. */
+function formatPiExecutable(
+  command: string,
+  platform: NodeJS.Platform,
+): string {
+  return command === "pi"
+    ? command
+    : platform === "win32"
+      ? `& '${command.replaceAll("'", "''")}'`
+      : shellQuoteExact(command);
+}
+
+export function formatPiInspectionFailure(
+  command: string,
+  settings?: string,
+): PiInspectionFailure {
+  const list = `\`${formatPiExecutable(command, process.platform)} list\``;
+  return settings
+    ? {
+        message: `Pi could not read \`${settings}\`. GitHits left the pi-mcp-adapter package unchanged.`,
+        recovery: `Fix the file and run ${list} to check it, then run this again:`,
+      }
+    : {
+        message: `Could not check the pi-mcp-adapter package because ${list} failed. GitHits left the package unchanged.`,
+        recovery: `Run ${list} to see the error, then run this again:`,
+      };
+}
+
+export function formatPiInspectionSummary(
+  failure: PiInspectionFailure,
+  retry: string,
+  columns?: number,
+): string {
+  const reason = wrapInitProse(`    - Pi: ${failure.message}`, columns);
+  const recovery = wrapInitProse(failure.recovery, columns);
+  return [...reason, "", ...recovery, "", `  ${retry}`].join("\n");
+}
+
 export function formatPiRemovalRecovery(
   command: string,
   platform: NodeJS.Platform,
 ): string {
-  const pi =
-    command === "pi"
-      ? command
-      : platform === "win32"
-        ? `& '${command.replaceAll("'", "''")}'`
-        : shellQuoteExact(command);
+  const pi = formatPiExecutable(command, platform);
   return `Pi still lists pi-mcp-adapter under User packages after removal. Remove it, then check that \`${pi} list\` no longer shows it there:\n\n  ${pi} remove npm:pi-mcp-adapter`;
 }
 

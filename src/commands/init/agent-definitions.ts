@@ -169,7 +169,9 @@ function getClaudeUserMcpPresenceCheck(fs: FileSystemService): FileSetupCheck {
     ...check,
     evaluateContent: (contents) => {
       const status = check.evaluateContent(contents);
-      return status === "non_canonical" ? "configured" : status;
+      return status === "non_canonical" || status === "disabled"
+        ? "configured"
+        : status;
     },
   };
 }
@@ -297,7 +299,10 @@ export interface AgentDefinition {
   /** Setup context resolved during scan, including any detected command path. */
   resolvedSetupContext?: AgentSetupContext;
   /** Uninstall config resolved during uninstall scan for special cases. */
-  resolvedUninstallConfig?: UninstallConfig;
+  resolvedUninstallConfig?: UninstallConfig & {
+    /** A verified file is removable even when adapter inspection failed. */
+    inspectionFailure?: PiInspectionFailure;
+  };
   /** Skip generic scan-based verification when uninstall scan used config-only fallback cleanup. */
   skipUninstallVerification?: boolean;
 }
@@ -357,7 +362,12 @@ function expandHomePath(fs: FileSystemService, path: string): string {
   return path;
 }
 
-function getPiAgentDir(fs: FileSystemService): string {
+export interface PiInspectionFailure {
+  message: string;
+  recovery: string;
+}
+
+export function getPiAgentDir(fs: FileSystemService): string {
   const configuredDir = process.env.PI_CODING_AGENT_DIR?.trim();
   if (configuredDir) {
     return expandHomePath(fs, configuredDir);
@@ -598,6 +608,9 @@ type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 const PI_ADAPTER_CONFIGURED_PATTERN =
   /^[ \t]*(?:npm:)?pi-mcp-adapter(?:@\S+)?(?: \(filtered\))?[ \t]*\r?$/im;
 
+export const PI_GLOBAL_SETTINGS_WARNING =
+  "Warning (package command, global settings):";
+
 // Pi prints user packages first. Its warnings can quote names from invalid settings.
 function evaluatePiList(
   { stdout, stderr, exitCode }: ExecResult,
@@ -612,7 +625,7 @@ function evaluatePiList(
     "Warning (package command, project settings):",
   );
   if (
-    stderr.includes("Warning (package command, global settings):") ||
+    stderr.includes(PI_GLOBAL_SETTINGS_WARNING) ||
     (scope === "project" && projectError)
   )
     return "probe_failed";

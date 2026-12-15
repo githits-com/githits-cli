@@ -259,6 +259,21 @@ fn entry<'a>(
                     _ if status == "disabled" => {
                         format!("Re-enable or remove the disabled `githits` entry in `{name}`.")
                     }
+                    _ if id == "pi" => {
+                        let command = scan
+                            .available
+                            .as_ref()
+                            .and_then(|a| a.command.as_deref())
+                            .expect("Pi discovery resolves its command");
+                        let executable = if command == std::path::Path::new("pi") {
+                            String::new()
+                        } else {
+                            format!(" using `{}`", command.display())
+                        };
+                        format!(
+                            "Could not read Pi's settings. Run `pi list`{executable} to see the error, then check permissions, syntax and the GitHits entry in `{name}`."
+                        )
+                    }
                     _ => format!(
                         "Could not read the {} settings. Check permissions, syntax and the GitHits entry in `{name}`.",
                         host.name

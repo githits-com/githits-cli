@@ -339,3 +339,34 @@ fn seed_scan(catalog: &Catalog, paths: &Paths<'_>, variant: &str, root: &Path) {
         }
     }
 }
+
+#[test]
+fn claude_user_jsonc_and_disabled_entries() {
+    let catalog = Catalog::load();
+    let paths = Paths {
+        home: Path::new("home"),
+        cwd: Path::new("project"),
+        variable: &|_| None,
+    };
+    for profile in [Profile::Local, Profile::Remote] {
+        let route = catalog
+            .route(&catalog.hosts["claude-code"], &paths, Scope::User, profile)
+            .unwrap();
+        for (fields, expected) in [
+            (json!({}), Check::Configured),
+            (json!({"disabled":true}), Check::Disabled),
+            (json!({"enabled":false}), Check::Disabled),
+            (json!({"enabled":null}), Check::ProbeFailed),
+            (json!({"enabled":false,"args":42}), Check::ProbeFailed),
+            (json!({"disabled":"true"}), Check::ProbeFailed),
+        ] {
+            let mut entry = route.shape.entry();
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let text = format!("\u{feff}{{// user\n \"mcpServers\":{{\"githits\":{entry},}}}}");
+            assert_eq!(config::classify("claude-code", &route, &text), expected);
+        }
+    }
+}

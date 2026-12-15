@@ -52,9 +52,12 @@ import {
   GITHITS_MCP_INVOCATION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
+  getPiAgentDir,
   type InitSetupMode,
   type InitSetupScope,
   type ManagedBlockSetup,
+  PI_GLOBAL_SETTINGS_WARNING,
+  type PiInspectionFailure,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
   type ScanProgress,
   type ScanResult,
@@ -86,6 +89,8 @@ import {
   describeConfigAsUnchanged,
   formatCliCommand,
   formatConfigPath,
+  formatPiInspectionFailure,
+  formatPiInspectionSummary,
   formatPiRemovalRecovery,
   renderChangeRows,
   type SetupChange,
@@ -248,6 +253,7 @@ interface StagedDetection {
 
 /** Tracks per-agent uninstall outcome for the summary */
 interface AgentUninstallOutcome {
+  piRecovery?: string;
   invalidUtf8?: boolean;
   id: string;
   name: string;
@@ -275,7 +281,13 @@ interface GuidanceUninstallFailure {
 type UninstallInspectionResult =
   | "configured"
   | "not_configured"
-  | { status: "failed"; message: string; invalidUtf8?: boolean };
+  | {
+      status: "failed";
+      message: string;
+      invalidUtf8?: boolean;
+      verifiedFile?: ConfigFileSetup;
+      piFailure?: PiInspectionFailure;
+    };
 
 interface UninstallScanResult {
   configured: (typeof agentDefinitions)[number][];
@@ -1376,16 +1388,19 @@ function buildInitAgentChoices(
           checked: true,
         };
       if (entry.status === "needs_setup") {
-        const disabled = scan.needsSetup.some(
-          (agent) =>
-            agent.id === entry.id &&
-            agent.resolvedSetupCheckStatus === "disabled",
+        const blocked = scan.needsSetup.find(
+          (agent) => agent.id === entry.id && isSetupBlocked(agent),
         );
+        const label =
+          blocked?.resolvedSetupCheckStatus === "disabled"
+            ? "disabled"
+            : "settings unreadable";
         return {
-          name: disabled ? `${entry.name} (disabled)` : entry.name,
+          name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
           short: entry.name,
-          checked: !disabled,
+          checked: !blocked,
+          ...(entry.reason ? { description: entry.reason } : {}),
         };
       }
       if (entry.guidanceStatus === "needs_setup") {
@@ -1490,7 +1505,10 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : "needs setup",
+        : agent.resolvedSetupCheckStatus === "probe_failed" ||
+            agent.resolvedFileError
+          ? "unreadable"
+          : "needs setup",
       useColors,
     );
   }
@@ -1564,10 +1582,7 @@ async function buildStagedDetection(
     const status = agent.resolvedFileError
       ? "probe_failed"
       : agent.resolvedSetupCheckStatus;
-    if (
-      purpose === "detect" &&
-      (status === "disabled" || status === "probe_failed")
-    ) {
+    if (status === "disabled" || status === "probe_failed") {
       const config = getResolvedSetupConfig(agent, fileSystemService);
       const recovery =
         status === "disabled"
@@ -1576,8 +1591,11 @@ async function buildStagedDetection(
             ? `${fileProblemMessage(agent.resolvedFileError, fileSystemService, "check")}.`
             : probeFailureMessage(agent, config, fileSystemService);
       statuses.set(agent.id, {
-        status,
-        reason: `${recovery} Rerun detection after resolving it.`,
+        status: purpose === "detect" ? status : "needs_setup",
+        reason:
+          purpose === "detect"
+            ? `${recovery} Rerun detection after resolving it.`
+            : recovery,
       });
     } else {
       statuses.set(agent.id, { status: "needs_setup" });
@@ -3743,7 +3761,9 @@ function uninstallOutcomeRows(
       tone: "error",
       label: outcome.name,
       verb: "failed",
-      detail: outcome.message ?? "uninstall failed",
+      detail: outcome.piRecovery
+        ? "pi-mcp-adapter left unchanged"
+        : (outcome.message ?? "uninstall failed"),
     });
   } else if (rows.length === 0) {
     rows.push({
@@ -3834,7 +3854,15 @@ async function uninstallSelectedAgents(
                   execService,
                 );
 
-    if (
+    const inspectionFailure = agent.resolvedUninstallConfig?.inspectionFailure;
+    if (inspectionFailure) {
+      const reason = result.status === "failed" ? `${result.message} ` : "";
+      result = {
+        ...result,
+        status: "failed",
+        message: `${reason}${inspectionFailure.message}`,
+      };
+    } else if (
       !agent.skipUninstallVerification &&
       result.status !== "failed" &&
       setupConfig.method === "composite" &&
@@ -3886,6 +3914,7 @@ async function uninstallSelectedAgents(
       status: result.status,
       message: result.status === "failed" ? result.message : undefined,
       invalidUtf8: result.invalidUtf8,
+      piRecovery: inspectionFailure?.recovery,
       warnings: result.warnings,
       changes: result.changes,
     };
@@ -4093,9 +4122,10 @@ async function runUserMcpUninstall(
     console.log(
       `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
     );
+    const retry = `githits uninstall${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}`;
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
       const recovery = outcome.invalidUtf8
-        ? `, then run \`githits uninstall${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}\` again.`
+        ? `, then run \`${retry}\` again.`
         : "";
       const detail = outcome.message ?? "Unknown error";
       const message =
@@ -4109,7 +4139,17 @@ async function runUserMcpUninstall(
               "This file was left unchanged.",
             )
           : detail;
-      console.log(`    - ${outcome.name}: ${message}${recovery}`);
+      if (outcome.piRecovery) {
+        console.log(
+          formatPiInspectionSummary(
+            { message, recovery: outcome.piRecovery },
+            retry,
+            process.stdout.columns,
+          ),
+        );
+      } else {
+        console.log(`    - ${outcome.name}: ${message}${recovery}`);
+      }
       for (const warn of outcome.warnings ?? []) {
         console.log(`      Warning: ${warn}`);
       }
@@ -4211,6 +4251,12 @@ function probeFailureMessage(
   fs: FileSystemService,
 ): string {
   const paths = setupConfigPaths(config, fs);
+  if (agent.id === "pi") {
+    const command = agent.resolvedSetupContext?.command;
+    const executable =
+      command && command !== "pi" ? ` using \`${command}\`` : "";
+    return `Could not read Pi's settings. Run \`pi list\`${executable} to see the error, then check permissions, syntax and the GitHits entry in ${paths.join(", ")}.`;
+  }
   const location = paths.length ? ` in ${paths.join(", ")}` : "";
   return `Could not read the ${agent.name} settings. Check permissions, syntax and the GitHits entry${location}.`;
 }
@@ -5006,8 +5052,25 @@ async function inspectSetupForUninstall(
         message: `${agent.name} does not have a verified uninstall check.`,
       };
     }
+    // Keep only the reason from this check. Pi may include private settings in stderr.
+    let settingsFailed = false;
+    const check = config.check;
+    const evaluate =
+      check.kind === "command" && agent.id === "pi"
+        ? check.evaluateResult
+        : undefined;
     const checkStatus = await dispatchSetupCheck(
-      config.check,
+      check.kind === "command" && evaluate
+        ? {
+            ...check,
+            evaluateResult(result) {
+              settingsFailed = result.stderr.includes(
+                PI_GLOBAL_SETTINGS_WARNING,
+              );
+              return evaluate(result);
+            },
+          }
+        : check,
       fileSystemService,
       execService,
     );
@@ -5026,6 +5089,21 @@ async function inspectSetupForUninstall(
     return {
       status: "failed",
       message: `Cannot inspect ${agent.name}: ${checkDetail} failed.`,
+      piFailure:
+        agent.id === "pi" && check.kind === "command"
+          ? formatPiInspectionFailure(
+              check.command,
+              settingsFailed
+                ? formatConfigPath(
+                    fileSystemService.joinPath(
+                      getPiAgentDir(fileSystemService),
+                      "settings.json",
+                    ),
+                    fileSystemService,
+                  )
+                : undefined,
+            )
+          : undefined,
     };
   }
 
@@ -5053,14 +5131,28 @@ export async function inspectCompositeRemoval(
 ): Promise<
   | { status: "not_configured" }
   | { status: "configured"; message: string }
-  | { status: "probe_failed"; message: string; invalidUtf8?: boolean }
+  | {
+      status: "probe_failed";
+      message: string;
+      invalidUtf8?: boolean;
+      verifiedFile?: ConfigFileSetup;
+      piFailure?: PiInspectionFailure;
+    }
 > {
   let remaining: SetupStep | undefined;
+  let verifiedFile: ConfigFileSetup | undefined;
+  let failure:
+    | Extract<UninstallInspectionResult, { status: "failed" }>
+    | undefined;
   for (const step of config.steps) {
     const check = await inspectSetupForUninstall(agent, step, fs, exec);
-    if (typeof check === "object") return { ...check, status: "probe_failed" };
-    if (check === "configured") remaining ??= step;
+    if (typeof check === "object") failure ??= check;
+    if (check === "configured") {
+      remaining ??= step;
+      if (step.method === "config-file") verifiedFile = step;
+    }
   }
+  if (failure) return { ...failure, status: "probe_failed", verifiedFile };
   if (!remaining) return { status: "not_configured" };
   return {
     status: "configured",
@@ -5131,12 +5223,21 @@ async function scanAgentsForUninstall(
       result.configured.push(agent);
     } else if (check === "not_configured") {
       result.notConfigured.push(agent);
+    } else if (check.piFailure && check.verifiedFile) {
+      result.configured.push({
+        ...agent,
+        resolvedUninstallConfig: {
+          ...check.verifiedFile,
+          inspectionFailure: check.piFailure,
+        },
+      });
     } else {
       result.failed.push({
         id: agent.id,
         name: agent.name,
         status: "failed",
-        message: check.message,
+        message: check.piFailure?.message ?? check.message,
+        piRecovery: check.piFailure?.recovery,
         invalidUtf8: check.invalidUtf8,
       });
     }
@@ -5544,14 +5645,13 @@ export async function initAction(
     printTask("success", "Selected tools needing setup", "--yes", useColors);
   }
 
-  for (const agent of scan.needsSetup) {
+  for (const entry of detection.entries) {
     if (
-      agent.resolvedSetupCheckStatus === "disabled" &&
-      !selectedIds.includes(agent.id)
+      entry.status === "needs_setup" &&
+      entry.reason &&
+      !selectedIds.includes(entry.id)
     )
-      printInitProse(
-        `  ${agent.name}: ${disabledEntryMessage(getResolvedSetupConfig(agent, fileSystemService), fileSystemService)}`,
-      );
+      printInitProse(`  ${entry.name}: ${entry.reason}`);
   }
   let selection = getInteractiveInitSelection(
     detection,

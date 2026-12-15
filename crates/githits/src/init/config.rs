@@ -175,6 +175,20 @@ fn equivalent(entry: &Value, shape: Shape) -> bool {
     })
 }
 
+fn entry_blocker(entry: &Value) -> Option<Check> {
+    if !entry.is_object()
+        || ["enabled", "disabled"]
+            .iter()
+            .any(|k| entry.get(k).is_some_and(|v| !v.is_boolean()))
+    {
+        return Some(Check::ProbeFailed);
+    }
+    if entry["enabled"] == false || entry["disabled"] == true {
+        return Some(Check::Disabled);
+    }
+    None
+}
+
 fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
     let Some(servers) = servers.as_object() else {
         return Check::ProbeFailed;
@@ -184,15 +198,8 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case(route.server_name))
     {
-        if !entry.is_object()
-            || ["enabled", "disabled"]
-                .iter()
-                .any(|k| entry.get(k).is_some_and(|v| !v.is_boolean()))
-        {
-            return Check::ProbeFailed;
-        }
-        if entry["enabled"] == false || entry["disabled"] == true {
-            return Check::Disabled;
+        if let Some(blocked) = entry_blocker(entry) {
+            return blocked;
         }
         if ["url", "serverUrl", "httpUrl", "type"]
             .iter()
@@ -222,7 +229,10 @@ fn classify_servers(servers: &Value, route: &Route<'_>) -> Check {
 // Claude's user CLI probe checks a case-sensitive key and exact invocation.
 // Project files use the ordinary classifier shared with Pi.
 fn claude_user(text: &str, route: &Route<'_>) -> Check {
-    let Ok(Value::Object(root)) = serde_json::from_str(text) else {
+    if text.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Check::ProbeFailed;
+    }
+    let Some(Value::Object(root)) = parse(ConfigFormat::Json, text) else {
         return Check::ProbeFailed;
     };
     let Some(servers) = root.get(route.key) else {
@@ -234,13 +244,15 @@ fn claude_user(text: &str, route: &Route<'_>) -> Check {
     let Some(entry) = servers.get(route.server_name) else {
         return Check::NotConfigured;
     };
-    if !entry.is_object()
-        || ["type", "url", "command"]
-            .iter()
-            .any(|k| entry.get(k).is_some_and(|v| !v.is_string()))
+    if ["type", "url", "command"]
+        .iter()
+        .any(|k| entry.get(k).is_some_and(|v| !v.is_string()))
         || entry.get("args").is_some_and(|v| !strings(v))
     {
         return Check::ProbeFailed;
+    }
+    if let Some(blocked) = entry_blocker(entry) {
+        return blocked;
     }
     let canonical = if route.http {
         entry["type"] == "http"
