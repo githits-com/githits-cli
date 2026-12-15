@@ -702,6 +702,18 @@ out of the transport-neutral tool library.
    adapter, project-only packages, failed listings and global settings
    warnings. Render outcomes from an isolated home.
 
+   Correct two command reporting defects in both hosts before wiring the
+   executor into public setup. For Amazon Q, use one `--args` flag per
+   launch argument in both hosts. The fixed arguments require no shell
+   quoting and the displayed command is the command setup executes.
+   Pass the displayed line through a stub in /bin/sh and compare the
+   resulting arguments. Compare both hosts' change rows. For Codex removal,
+   match the entire successful missing-server line on stdout for the
+   requested GitHits entry. Report an unchanged step and an absent result.
+   Preserve unrelated errors, names and wrong-scope Claude failures in
+   both hosts. Exercise the exact response, compare rendered output and
+   include a githits patch fragment.
+
 6. **Guidance lifecycle.** Install and verify the requested skill files and
    managed blocks, union shared targets by path, and clean historical
    Cline/Junie files only after successful verification. Reuse native marker

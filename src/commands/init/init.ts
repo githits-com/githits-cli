@@ -3783,7 +3783,9 @@ async function uninstallSelectedAgents(
         };
       }
     } else if (
-      result.status === "removed" &&
+      // Codex removes from the user file, but lookup sees all active layers.
+      (result.status === "removed" ||
+        (agent.id === "codex-cli" && result.status === "not_configured")) &&
       !agent.skipUninstallVerification
     ) {
       const verification = await verifyAgentUnconfigured(
@@ -3813,16 +3815,24 @@ async function uninstallSelectedAgents(
       changes: result.changes,
     };
     outcomes.push(outcome);
-    printUninstallOutcome(
-      outcome,
-      fileSystemService,
-      useColors,
-      labelWidth,
-      getSetupCheckDetail(setupConfig, fileSystemService),
-    );
+    if (outcome.id === "codex-cli" && outcome.status === "not_configured") {
+      printNotConfiguredAgent(outcome.name, useColors);
+    } else {
+      printUninstallOutcome(
+        outcome,
+        fileSystemService,
+        useColors,
+        labelWidth,
+        getSetupCheckDetail(setupConfig, fileSystemService),
+      );
+    }
   }
 
   return outcomes;
+}
+
+function printNotConfiguredAgent(name: string, useColors: boolean): void {
+  console.log(`    ${warning(`${name} — not configured`, useColors)}`);
 }
 
 async function runUserMcpUninstall(
@@ -3848,7 +3858,7 @@ async function runUserMcpUninstall(
     );
   }
   for (const agent of scan.notConfigured) {
-    console.log(`    ${warning(`${agent.name} — not configured`, useColors)}`);
+    printNotConfiguredAgent(agent.name, useColors);
   }
   for (const outcome of scan.failed) {
     console.log(

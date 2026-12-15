@@ -842,8 +842,10 @@ const amazonQCli: CommandAdapter = {
             "--force",
             "--command",
             GITHITS_MCP_INVOCATION[0],
-            "--args",
-            JSON.stringify(GITHITS_MCP_INVOCATION.slice(1)),
+            ...GITHITS_MCP_INVOCATION.slice(1).flatMap((arg) => [
+              "--args",
+              arg,
+            ]),
           ],
         },
       ],
