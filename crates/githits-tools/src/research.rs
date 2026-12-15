@@ -121,7 +121,7 @@ pub async fn run_research_with_state(
         .map_err(|error| map_failure(error, request, cli))
 }
 
-const SUPPORT: &str = " If you contact support@githits.com about this run, include:";
+const SUPPORT: &str = " If you contact support@githits.com about this run, include";
 
 fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> ResearchFailure {
     let recover = |mut error: ToolError,
@@ -138,11 +138,9 @@ fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> Re
         if uncertain {
             error.message.push_str(" The run may have completed, so it may still use credits. Running it again may use more credits.");
             thread_id = thread_id.or_else(|| request.thread_id.clone());
-            if tool_call_id.is_some() || thread_id.is_some() {
-                error.message.push_str(SUPPORT);
-            }
         }
         ResearchFailure {
+            support: uncertain,
             error: Box::new(error),
             tool_call_id,
             thread_id,
@@ -237,6 +235,8 @@ pub fn sanitize_research_text(value: &str) -> String {
 /// Shared machine-readable Research failure with optional public run locators.
 #[derive(Debug, Serialize)]
 pub struct ResearchFailure {
+    #[serde(skip)]
+    support: bool,
     #[serde(flatten)]
     pub error: Box<ToolError>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -248,6 +248,7 @@ pub struct ResearchFailure {
 impl From<ToolError> for ResearchFailure {
     fn from(error: ToolError) -> Self {
         Self {
+            support: false,
             error: Box::new(error),
             tool_call_id: None,
             thread_id: None,
@@ -284,11 +285,6 @@ pub fn interrupted_research(
     };
     let known = tool_call_id.is_some() || thread_id.is_some();
     let thread_id = thread_id.or_else(|| request.thread_id.clone());
-    let support = if tool_call_id.is_some() || thread_id.is_some() {
-        SUPPORT
-    } else {
-        ""
-    };
     let error = match status {
         Some(400 | 401 | 403) if !known => {
             let mut error = if status == Some(400) {
@@ -324,7 +320,7 @@ pub fn interrupted_research(
             };
             let message = if known {
                 format!(
-                    "GitHits received your Research request but hit the Research rate limit. {advice}{SUPPORT}"
+                    "GitHits received your Research request but hit the Research rate limit. {advice}"
                 )
             } else {
                 format!("Research rate limit reached. {advice}")
@@ -342,13 +338,14 @@ pub fn interrupted_research(
             ToolError::new(
                 "CANCELLED",
                 format!(
-                    "Research stopped. GitHits {receipt} your request, so it may still use credits. Running it again may use more credits.{support}"
+                    "Research stopped. GitHits {receipt} your request, so it may still use credits. Running it again may use more credits."
                 ),
                 false,
             )
         }
     };
     ResearchInterruption::Pending(ResearchFailure {
+        support: error.code == "CANCELLED" || (status == Some(429) && known),
         error: Box::new(error),
         tool_call_id,
         thread_id,
@@ -356,22 +353,42 @@ pub fn interrupted_research(
 }
 
 impl ResearchFailure {
-    pub fn json(&self) -> String {
-        serde_json::to_string(self).expect("serializable Research failure")
+    pub fn json(mut self) -> String {
+        if self.support {
+            let fields = match (&self.tool_call_id, &self.thread_id) {
+                (Some(_), Some(_)) => " tool_call_id and thread_id.",
+                (Some(_), None) => " tool_call_id.",
+                (None, Some(_)) => " thread_id.",
+                (None, None) => "",
+            };
+            if !fields.is_empty() {
+                self.error.message.push_str(SUPPORT);
+                self.error.message.push_str(fields);
+            }
+        }
+        serde_json::to_string(&self).expect("serializable Research failure")
     }
 
-    /// Append the locator labels used on the selected host.
-    pub fn text(&self, mut diagnostic: String, cli: bool) -> String {
+    /// Format the support prompt at the host's width before appending the IDs.
+    pub fn text(mut self, cli: bool, render: impl FnOnce(&ToolError) -> String) -> String {
         if self.tool_call_id.is_none() && self.thread_id.is_none() {
-            return diagnostic;
+            return render(&self.error);
         }
+        if self.support {
+            self.error.message.push_str(SUPPORT);
+            self.error.message.push(':');
+        }
+        let mut diagnostic = render(&self.error);
+        if self.support || !cli {
+            diagnostic.push('\n');
+        }
+        let indent = if self.support { "  " } else { "" };
         let (first, second) = if cli {
             (
                 ("Research run ID", &self.tool_call_id),
                 ("Thread ID", &self.thread_id),
             )
         } else {
-            diagnostic.push('\n');
             (
                 ("Thread", &self.thread_id),
                 ("Tool call", &self.tool_call_id),
@@ -379,7 +396,7 @@ impl ResearchFailure {
         };
         for (label, id) in [first, second] {
             if let Some(id) = id {
-                diagnostic.push_str(&format!("\n{label}: {id}"));
+                diagnostic.push_str(&format!("\n{indent}{label}: {id}"));
             }
         }
         diagnostic

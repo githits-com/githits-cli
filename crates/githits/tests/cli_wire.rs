@@ -3659,16 +3659,14 @@ mod research {
                 body["error"].as_str().unwrap().to_owned()
             } else {
                 let text = String::from_utf8(result.stderr).unwrap();
-                assert!(text.contains(&format!("Thread ID: {THREAD}")));
+                assert!(text.contains(&format!("include:\n\n  Thread ID: {THREAD}")));
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             };
             assert!(message.contains(
                 "Research stopped. GitHits may have received your request, so it may still use credits. Running it again may use more credits."
             ));
             assert!(!message.contains("Agent sessions"));
-            assert!(
-                message.contains("If you contact support@githits.com about this run, include:")
-            );
+            assert!(message.contains("If you contact support@githits.com about this run, include"));
             assert!(
                 matches!(listener.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock)
             );
@@ -4161,6 +4159,7 @@ mod research {
             .collect::<Vec<_>>()
             .join(" ");
         assert!(message.contains("Running it again may use more credits."));
+        assert!(!message.contains("support@githits.com"));
         assert!(!message.contains("Try again"));
     }
 
@@ -4443,7 +4442,7 @@ mod research {
             error["error"]
                 .as_str()
                 .unwrap()
-                .contains("If you contact support@githits.com about this run, include:")
+                .ends_with("If you contact support@githits.com about this run, include thread_id.")
         );
     }
 

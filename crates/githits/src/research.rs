@@ -150,8 +150,7 @@ impl ResearchArgs {
                     crate::auth::add_terms_action(&mut failure.error);
                     failure.json()
                 } else {
-                    let diagnostic = cli_diagnostic(&failure.error);
-                    failure.text(diagnostic, true)
+                    failure.text(true, cli_diagnostic)
                 };
                 write_output(stderr(), format!("{output}\n"), failure_exit).await
             }
@@ -361,11 +360,25 @@ mod tests {
             assert_eq!(body["thread_id"], "existing");
             assert_eq!(body.get("tool_call_id").is_some(), known);
             assert_eq!(body["details"]["retryAfterSeconds"], 37);
-            assert!(error.error.message.contains("Wait at least 37 seconds"));
-            assert!(!error.error.message.contains("Agent sessions"));
-            assert_eq!(error.error.message.contains("support@githits.com"), known);
-            assert!(!error.error.message.contains("more credits"));
+            let message = body["error"].as_str().unwrap();
+            assert!(message.contains("Wait at least 37 seconds"));
+            assert!(!message.contains("Agent sessions"));
+            assert_eq!(
+                message.ends_with("include tool_call_id and thread_id."),
+                known
+            );
+            assert!(!message.contains("more credits"));
         }
+        let fresh = ResearchRequest {
+            thread_id: None,
+            ..request
+        };
+        let ResearchInterruption::Pending(error) =
+            interrupted_research(ResearchState::Dispatched, &fresh)
+        else {
+            panic!("expected pending request")
+        };
+        assert!(!error.json().contains("support@githits.com"));
     }
 
     #[test]
