@@ -604,6 +604,24 @@ are already absent for removal. A same-directory temporary file preserves
 Unix permission bits on replacement and uses 0600 for new files. The
 rename is atomic for one file. It provides no coordination across writers.
 
+Native `githits init --detect-agents` reports ordered MCP and guidance
+status for user or project scope. `--json` includes the installable and
+actionable IDs, manual and authentication steps, and the staged command
+for the selected profile. The command never initiates login or writes
+agent configuration. Plain non-interactive init gives staged instructions.
+Unattended `--yes` fails before discovery. Set `GITHITS_INIT_TRACE=1` for
+timings, exit codes, timeouts and file status on stderr. Trace events omit
+probe output and file contents.
+
+Both hosts read the marker, block, instruction destinations and historical
+skill roots from `crates/githits/data/init-guidance.json`. Active roots and
+the MCP checksum verifier are shared with installed skill upkeep. Both
+use the packaged skill bytes. Git checks out the Markdown sources and
+their Claude plugin copies with LF endings on every platform so native
+checksums match the published skills. Detection
+checks only the MCP skill for a hosted profile and all packaged skills and
+references for a local profile. Neither check enrolls or refreshes files.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
@@ -616,7 +634,9 @@ quoting, file contents, verification, warnings and repeated operations.
 
 After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
-root. It checks setup output and stdio discovery in isolated homes and projects.
+root. It compares setup output, exit codes, agent detection and stdio
+discovery in isolated homes and projects. Detection cases also compare
+the files before and after each invocation.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
 

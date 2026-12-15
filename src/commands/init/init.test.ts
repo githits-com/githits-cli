@@ -3567,10 +3567,21 @@ describe("initAction", () => {
         },
       );
       const detectionLines = getLogOutput();
+      const start = detectionLines.indexOf("Not detected:") + 1;
+      const absent = detectionLines.slice(
+        start,
+        detectionLines.indexOf("", start),
+      );
+      expect(absent.length).toBeGreaterThan(1);
+      expect(
+        absent.every((line) => line.startsWith("  ") && line.length <= 40),
+      ).toBe(true);
+      expect(detectionLines.join(" ")).toContain("Should I configure it?");
+      expect(detectionLines).toContain("  If the user approves, run:");
       const detectionProseLines = detectionLines.filter(
         (line) =>
           line.includes("GitHits setup is available") ||
-          line.includes("Which should I configure?") ||
+          line.includes("Should I configure it?") ||
           line.includes("No detected tools need MCP"),
       );
       expect(detectionProseLines.length).toBeGreaterThan(1);

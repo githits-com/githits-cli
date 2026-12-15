@@ -7,7 +7,6 @@ mod dependencies;
 mod doctor;
 mod example;
 mod grep;
-#[expect(dead_code, reason = "init status will consume the host catalog")]
 mod init;
 mod list;
 mod mcp;
@@ -55,6 +54,8 @@ enum Command {
         command: auth::AuthCommand,
     },
     Login(auth::LoginArgs),
+    /// Connect GitHits to your coding agents.
+    Init(init::InitArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -134,7 +135,13 @@ enum McpCommand {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().collect();
+    let mut args: Vec<_> = env::args_os().collect();
+    // Init also accepts the TypeScript root spelling before the subcommand.
+    if args.get(1).is_some_and(|arg| arg == "--no-color")
+        && args.get(2).is_some_and(|arg| arg == "init")
+    {
+        args.swap(1, 2);
+    }
     update_check::run(&args[1..], run_cli(&args)).await
 }
 
@@ -146,6 +153,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
+        Command::Init(args) => args.run().await,
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -629,6 +637,10 @@ mod tests {
             (
                 "doctor",
                 "Diagnoses local configuration and credential storage.",
+            ),
+            (
+                "init",
+                "Setup handles sign-in after the user chooses tools.",
             ),
             ("mcp", "Setup instructions and stdio never start sign-in."),
             (

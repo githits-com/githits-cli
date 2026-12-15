@@ -43,7 +43,7 @@ impl Catalog {
     ) -> Scan {
         let host = &self.hosts[id];
         let profile = requested.unwrap_or(Profile::Local);
-        let available = self.availability(host, paths).await;
+        let available = self.availability(id, paths).await;
         let mut scan = Scan {
             state: State::NotDetected,
             profile,
@@ -87,11 +87,28 @@ impl Catalog {
 }
 
 pub(super) fn file(id: &str, route: &Route<'_>) -> Check {
-    match std::fs::read_to_string(&route.path) {
+    let start = std::time::Instant::now();
+    trace!(
+        "probe:start agent={id} phase=check path={}",
+        serde_json::json!(route.path.to_string_lossy())
+    );
+    let result = match std::fs::read_to_string(&route.path) {
         Ok(text) => config::classify(id, route, &text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Check::NotConfigured,
         Err(_) => Check::ProbeFailed,
-    }
+    };
+    trace!(
+        "probe:end agent={id} phase=check elapsedMs={} result={}",
+        start.elapsed().as_millis(),
+        match result {
+            Check::Configured => "configured",
+            Check::NotConfigured => "not_configured",
+            Check::Disabled => "disabled",
+            Check::NonCanonical => "non_canonical",
+            Check::ProbeFailed => "probe_failed",
+        }
+    );
+    result
 }
 
 async fn probe(
@@ -145,7 +162,7 @@ async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Chec
             },
         );
     }
-    let output = super::output(cmd, 10_000).await;
+    let output = super::output("codex-cli", "check", cmd, 10_000).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
     Some(codex_status(&output?))
@@ -196,7 +213,7 @@ pub(super) fn pi_command(command: &Path) -> Command {
 pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
     let mut cmd = pi_command(command);
     cmd.arg("list");
-    let Some(output) = super::output(cmd, 5_000).await else {
+    let Some(output) = super::output("pi", "check", cmd, 5_000).await else {
         return Check::ProbeFailed;
     };
     pi_status(&output, cfg!(windows), scope)

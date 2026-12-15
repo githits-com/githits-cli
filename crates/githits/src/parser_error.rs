@@ -8,13 +8,14 @@ use std::io::{self, Write};
 
 pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let json = argv[1..].iter().any(|arg| arg == "--json");
+    let init = argv.get(1).is_some_and(|s| s == "init");
     let settings = argv.get(1).is_some_and(|s| s == "settings");
     let login = argv.get(1).is_some_and(|s| s == "login");
     let port_error = login
         && error
             .get(ContextKind::InvalidArg)
             .is_some_and(|arg| arg.to_string() == "--port <port>");
-    if !json && !settings && !port_error {
+    if !json && !init && !settings && !port_error {
         let _ = error.print();
         return;
     }
@@ -34,7 +35,10 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         }
     }
     let message = match error.kind() {
-        ErrorKind::UnknownArgument if !command.has_subcommands() => option_or_excess(command, args),
+        // Init accepts a list of actions, so clap cannot have stopped at an excess operand.
+        ErrorKind::UnknownArgument if !init && !command.has_subcommands() => {
+            option_or_excess(command, args)
+        }
         ErrorKind::InvalidSubcommand
             if matches!(command.get_name(), "mcp" | "settings" | "terms") =>
         {
@@ -98,7 +102,11 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
         }
         ErrorKind::UnknownArgument | ErrorKind::TooManyValues => {
             // Commander reports a missing option value before unknown flags.
-            if !args.iter().any(|arg| arg == "--")
+            if name == "init" {
+                if let Some(message) = init_value_error(command, args) {
+                    return message;
+                }
+            } else if !args.iter().any(|arg| arg == "--")
                 && let Some(last) = args.last().and_then(|s| s.to_str())
                 && let Some(opt) = command.get_opts().find(|opt| {
                     opt.get_action().takes_values()
@@ -189,6 +197,39 @@ fn message(command: &Command, args: &[OsString], error: &Error) -> String {
     error.to_string().lines().next().unwrap().to_owned()
 }
 
+// Commander validates init's value options before reporting unknown flags.
+// An option value may itself look like a flag, including the "--" delimiter.
+fn init_value_error(command: &Command, args: &[OsString]) -> Option<String> {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let raw = arg.to_str()?;
+        if raw == "--" {
+            break;
+        }
+        let (option, inline) = raw
+            .split_once('=')
+            .map_or((raw, None), |(key, value)| (key, Some(value)));
+        if !matches!(option, "--install-agents" | "--port") {
+            continue;
+        }
+        let Some(value) = inline.or_else(|| args.next()?.to_str()) else {
+            return Some(format!(
+                "error: option '{}' argument missing",
+                option_label(command, option)
+            ));
+        };
+        if option == "--port"
+            && let Err(reason) = auth::parse_port(value)
+        {
+            return Some(format!(
+                "error: option '{}' argument '{value}' is invalid. {reason}",
+                option_label(command, option)
+            ));
+        }
+    }
+    None
+}
+
 // Commander includes the option's public value label and short spelling.
 fn option_label(command: &Command, long: &str) -> String {
     let name = long.trim_start_matches('-');
@@ -200,6 +241,7 @@ fn option_label(command: &Command, long: &str) -> String {
     // Native help uses clap's uppercase metavariables. Keep those separate
     // from the public labels in the TypeScript parser diagnostics.
     let label = match name {
+        "install-agents" => "ids",
         "query" | "intent-hint" => "text",
         "lang" => "language",
         "severity" => "level",
