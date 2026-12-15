@@ -410,7 +410,8 @@ Keep the exact root help inventory check. There is no new MCP tool.
    Assume only the verified fixed response. Before the host lands, verify and
    add GitHub project records and original OSV schema version, related IDs,
    upstream IDs and credits against the public API extension. Require project
-   records alone to count as evidence. Verify lookup problems retain available
+   records alone to count as evidence. A failed project read must preserve
+   other evidence and include a project diagnostic. Verify lookup problems retain available
    coverage and page counts for empty results, including unknown IDs,
    ambiguity and typed provider failures. Do not invent
    fields, fill gaps with defaults or route around the public API.
@@ -427,7 +428,8 @@ Keep the exact root help inventory check. There is no new MCP tool.
    Keep the native update check outside the lookup. Compare
    native stdout, stderr and exit status with the TypeScript command using
    equivalent loopback fixtures for compact and verbose text and JSON.
-   Include GHSA project-only evidence, aliases, unknown and ambiguous IDs,
+   Include GHSA project-only evidence, project read failures, an invalid
+   `GITHITS_SESSION_ID` reported per valid ID, aliases, unknown and ambiguous IDs,
    partial coverage, failed later pages, source attribution, original affected
    indexes, fix provenance, Git ranges and narrow terminals. Require full
    parity before exposing the command, and cover root help and parsing.
