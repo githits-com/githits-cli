@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync, watch } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,44 @@ describe("ExecServiceImpl", () => {
     controller.abort();
     await expect(result).rejects.toMatchObject({ name: "AbortError" });
   });
+
+  it.skipIf(process.platform === "win32")(
+    "waits for an aborted probe that ignores SIGTERM to close",
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "githits-exec-abort-"));
+      const controller = new AbortController();
+      const watcher = watch(cwd);
+      let pid: number | undefined;
+      watcher.on("change", (_, file) => {
+        if (typeof file !== "string" || !file.startsWith("ready-")) return;
+        pid = Number(file.slice("ready-".length));
+        controller.abort();
+      });
+      try {
+        const probe = new ExecServiceImpl().exec(
+          "node",
+          [
+            "-e",
+            `
+        process.on("SIGTERM", () => {});
+        const write = require("node:fs").writeFileSync;
+        write("ready-" + process.pid, "");
+        setTimeout(() => write("survived", ""), 2000);
+      `,
+          ],
+          { cwd, signal: controller.signal },
+        );
+        await expect(probe).rejects.toMatchObject({ name: "AbortError" });
+        const childPid = pid;
+        if (!childPid) throw new Error("Missing child PID");
+        expect(() => process.kill(childPid, 0)).toThrow();
+        expect(existsSync(join(cwd, "survived"))).toBe(false);
+      } finally {
+        watcher.close();
+        await rm(cwd, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("executes a command and returns stdout", async () => {
     const service = new ExecServiceImpl();
