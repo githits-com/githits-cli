@@ -271,10 +271,10 @@ jobs:
         timeout-minutes: 2
         run: bun scripts/cli-smoke-session.ts --cli-bin target/release/githits.exe
 
-      - name: Test Windows auth lock identity and MCP skill upkeep
+      - name: Test Windows auth lock identity, MCP skill upkeep and update checks
         if: runner.os == 'Windows'
         run: |
-          cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill:: init::guidance::
+          cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill:: init::guidance:: update_check::tests
 
   compat:
     name: Compat / ${{ matrix.runtime }}
