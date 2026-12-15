@@ -334,7 +334,7 @@ mod tests {
 
     #[tokio::test]
     async fn keychain_warning_keeps_installing() {
-        with_login(Ok(Outcome::Failed(setup::refused_keychain_write())), true).await;
+        with_login(Ok(setup::unavailable_keychain_fixture()), true).await;
     }
 
     #[tokio::test]

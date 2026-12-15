@@ -1134,7 +1134,9 @@ out of the transport-neutral tool library.
        TypeScript correction and render both hosts for copy review.
        Apply the same one-time forced-login recovery if a completed
        browser sign-in could not be saved, including mixed or failed
-       installs and the TypeScript CLI skills route.
+       installs and the TypeScript CLI skills route. If the keychain
+       cannot be read, report the failure once and give keychain,
+       automation and file storage choices in Next Steps.
      - **Two small TypeScript corrections after sign-in.** Exclude
        guidance failures from the number of failed MCP tools while
        retaining failure status and the guidance row. Compose only

@@ -14,6 +14,7 @@ pub(crate) enum Outcome {
     Failed(Failure),
     Unsaved(&'static str),
     LoginNotSaved(String),
+    KeychainUnavailable(String),
     InvalidOverride(&'static str),
 }
 
@@ -80,7 +81,11 @@ fn classify(
                     | "RATE_LIMITED"
             ) =>
         {
-            recover(error)
+            if let Some(path) = store.unavailable_keychain_settings(&error) {
+                Ok(Check::Done(Outcome::KeychainUnavailable(path)))
+            } else {
+                recover(error)
+            }
         }
         // Login re-reads the session and skips the browser if another process
         // has signed in since the failed exchange.
@@ -133,6 +138,17 @@ pub(crate) fn refused_keychain_write() -> Failure {
     faults.refuse_writes();
     let transaction = store.acquire().unwrap();
     transaction.probe_persistence().unwrap_err()
+}
+
+#[cfg(test)]
+pub(crate) fn unavailable_keychain_fixture() -> Outcome {
+    // Use the ordinary path resolver without opening a real keychain.
+    let store = LocalAuth::open("fixture".into(), StorageMode::Keychain).unwrap();
+    let result = classify(Err(refused_keychain_write()), Arc::new(store));
+    let Ok(Check::Done(outcome @ Outcome::KeychainUnavailable(_))) = result else {
+        panic!("missing keychain guidance")
+    };
+    outcome
 }
 
 #[cfg(test)]

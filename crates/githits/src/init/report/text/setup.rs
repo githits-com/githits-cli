@@ -359,6 +359,11 @@ impl<'a> Terminal<'a> {
                 let suffix = if cursor { " (local CLI auth only)" } else { "" };
                 self.task("✓", &format!("{label}{suffix}"), "");
             }
+            Outcome::KeychainUnavailable(_) => self.task(
+                "⚠",
+                "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
+                "",
+            ),
             Outcome::InvalidOverride(reason) => self.task("⚠", &invalid_override(reason), ""),
             Outcome::Unsaved(reason) => self.task(
                 "⚠",
@@ -444,17 +449,15 @@ impl<'a> Terminal<'a> {
         }
         let local = result.agents.iter().any(|a| !a.hosted);
         let ready = matches!(auth, Some(Outcome::AlreadySignedIn | Outcome::SignedIn));
-        let correction = match auth {
-            Some(Outcome::InvalidOverride(_)) => Some((
-                "Fix GITHITS_API_TOKEN as shown above, then check your sign-in:",
-                CHECK_SIGN_IN,
-            )),
-            Some(Outcome::Unsaved(_) | Outcome::LoginNotSaved(_)) => Some((
-                "Once credential storage works, sign in again:",
-                "npx -y githits@latest login --force",
-            )),
-            _ => None,
-        };
+        let correction = auth.filter(|outcome| {
+            matches!(
+                outcome,
+                Outcome::InvalidOverride(_)
+                    | Outcome::Unsaved(_)
+                    | Outcome::LoginNotSaved(_)
+                    | Outcome::KeychainUnavailable(_)
+            )
+        });
         if !failed || result.changed() || !remote.is_empty() || correction.is_some() {
             self.heading(if !failed && ready && remote.is_empty() {
                 "Ready"
@@ -474,19 +477,27 @@ impl<'a> Terminal<'a> {
         }
         let login_failed = matches!(auth, Some(Outcome::Failed(_)));
         let hosted = p.remote(remote.into_iter());
-        if let Some((action, command)) = correction {
-            let prefix = if !failed && !hosted && matches!(auth, Some(Outcome::InvalidOverride(_)))
-            {
-                if project {
-                    "GitHits MCP is configured for this project. "
-                } else {
-                    "GitHits MCP is configured. "
-                }
-            } else {
+        if let Some(outcome) = correction {
+            let prefix = if failed || hosted {
                 ""
+            } else if project {
+                "GitHits MCP is configured for this project. "
+            } else {
+                "GitHits MCP is configured. "
             };
-            p.prose(&format!("  {prefix}{action}"));
-            println!("\n    {}", p.command(command));
+            match outcome {
+                Outcome::KeychainUnavailable(path) => self.keychain_options(prefix, path),
+                Outcome::InvalidOverride(_) => {
+                    p.prose(&format!(
+                        "  {prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
+                    ));
+                    println!("\n    {}", p.command(CHECK_SIGN_IN));
+                }
+                _ => {
+                    p.prose("  Once credential storage works, sign in again:");
+                    println!("\n    {}", p.command("npx -y githits@latest login --force"));
+                }
+            }
             if hosted {
                 println!();
             }
@@ -534,6 +545,23 @@ impl<'a> Terminal<'a> {
             }
         }
         println!();
+    }
+
+    fn keychain_options(&self, prefix: &str, path: &str) {
+        let p = &self.p;
+        p.prose(&format!(
+            "  {prefix}GitHits can sign in once it can store your sign-in. Choose one:"
+        ));
+        println!();
+        p.prose("  1. Unlock or fix your system keychain, then sign in:");
+        println!("\n     {}\n", p.command("npx -y githits@latest login"));
+        p.prose("  2. For CI or automation, set GITHITS_API_TOKEN.");
+        println!();
+        p.prose(&format!(
+            "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
+        ));
+        println!("\n     [auth]\n     storage = \"file\"\n");
+        p.prose("     File storage is plaintext; use it only where local file access is trusted.");
     }
 
     fn ready(&self) {

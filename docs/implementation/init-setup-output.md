@@ -154,6 +154,11 @@ Windows uses the native console-mode API.
 install/JSON and non-TTY paths never start this flow. Structured instructions
 retain their existing compatibility contract.
 
+When the keychain is unavailable during the saved sign-in check,
+native terminal setup reports the read failure in Sign in. Next Steps
+lists the keychain, automation and plaintext file options once. The
+settings path reflects the active configuration directory.
+
 Native terminal `--yes` shows an invalid token override in Sign in and
 suggests `npx -y githits@latest auth status` after correcting the setting.
 When a refresh or completed browser sign-in cannot be saved, setup
