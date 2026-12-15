@@ -155,13 +155,11 @@ impl SettingsArgs {
             Err(error) => {
                 if self.json {
                     eprintln!("{}", error.json());
-                } else if !matches!(error.code, "UNKNOWN" | "INVALID_ARGUMENT") {
+                } else if error.code != "UNKNOWN" {
                     eprintln!(
                         "{}",
                         crate::error_text(&error, crate::terminal::stderr_width(80))
                     );
-                } else if error.code == "INVALID_ARGUMENT" {
-                    eprintln!("{error}\n");
                 } else {
                     eprintln!(
                         "{}\nRun 'githits doctor' to diagnose, or report this at https://github.com/githits-com/githits-cli/issues",

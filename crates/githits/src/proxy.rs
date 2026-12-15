@@ -46,7 +46,7 @@ pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
         })
     {
         return configuration(
-            "GitHits could not load any trusted root certificates. Install the ca-certificates package or set SSL_CERT_FILE to the path of a trusted PEM certificate bundle.",
+            "GitHits could not load any trusted root certificates. Set SSL_CERT_FILE to the path of a trusted PEM bundle. To use system certificates, unset SSL_CERT_FILE and SSL_CERT_DIR and install the ca-certificates package.",
         );
     }
     configuration(context)

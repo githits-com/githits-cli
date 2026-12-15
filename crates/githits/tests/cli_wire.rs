@@ -70,10 +70,15 @@ fn missing_trusted_roots_explain_how_to_configure_tls() {
                 assert_eq!(error["code"], "INVALID_ARGUMENT");
                 assert_eq!(error["retryable"], false);
                 message = error["error"].as_str().unwrap().to_owned();
+            } else if args[0] != "login" {
+                assert!(message.lines().all(|line| line.len() <= 80), "{message}");
             }
             let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(text.contains("trusted root certificates"), "{text}");
-            assert!(text.contains("ca-certificates") && text.contains("SSL_CERT_FILE"));
+            assert!(
+                text.contains("ca-certificates")
+                    && text.contains("unset SSL_CERT_FILE and SSL_CERT_DIR")
+            );
             assert!(!text.contains("GITHITS_PUBLIC_API_URL"));
         }
     }
