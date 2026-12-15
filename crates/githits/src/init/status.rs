@@ -219,8 +219,10 @@ fn pi_status(output: &Output, windows: bool) -> Check {
         .any(|bytes| ADAPTER.is_match(&String::from_utf8_lossy(bytes)))
     {
         Check::Configured
-    } else {
+    } else if output.status.success() {
         Check::NotConfigured
+    } else {
+        Check::ProbeFailed
     }
 }
 
@@ -243,7 +245,8 @@ mod tests {
             stderr: stderr.to_vec(),
         };
         assert_eq!(pi_status(&output, true), ProbeFailed);
-        assert_eq!(pi_status(&output, false), NotConfigured);
+        output.stderr = b"cannot list packages".to_vec();
+        assert_eq!(pi_status(&output, false), ProbeFailed);
         output.stderr = b"'qchat'  is not recognized as an internal or external command,".to_vec();
         assert!(super::windows_command_missing(&output));
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();

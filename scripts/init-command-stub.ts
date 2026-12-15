@@ -24,6 +24,11 @@ if (verb === "--version") process.exit(0);
 if (binary === "pi") {
   const installed = "adapter";
   if (verb === "list") {
+    if (
+      scenario === "failed-inspection" ||
+      (scenario === "failed-verification" && !existsSync(installed))
+    )
+      fail("cannot list packages");
     if (existsSync(installed)) console.log("npm:pi-mcp-adapter");
   } else if (verb === "install") {
     if (scenario === "install-failure") fail("install failed");
@@ -31,7 +36,7 @@ if (binary === "pi") {
     if (scenario === "file-failure") writeFileSync(target, "{");
   } else if (verb === "remove") {
     if (scenario === "remove-failure") fail("removal failed");
-    if (!existsSync(installed)) {
+    if (!existsSync(installed) || scenario === "false-absence") {
       console.error("No matching package found for npm:pi-mcp-adapter");
       process.exit(1);
     }

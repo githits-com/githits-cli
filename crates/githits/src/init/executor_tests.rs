@@ -13,6 +13,17 @@ fn compare_init_hosts_commands() {
         .map(|dir| dir.join(if cfg!(windows) { "bun.exe" } else { "bun" }))
         .find(|file| file.is_file())
         .unwrap();
+    for scenario in ["false-absence", "failed-verification", "failed-inspection"] {
+        compare(
+            &bun,
+            "pi",
+            "pi",
+            Profile::Local,
+            Scope::User,
+            "remove",
+            scenario,
+        );
+    }
     let catalog = Catalog::load();
     for (id, host) in &catalog.hosts {
         let root = tempfile::tempdir().unwrap();
@@ -176,14 +187,21 @@ fn compare(
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         if matches!(
             scenario,
-            "adapter-only" | "both" | "still-installed" | "remove-failure" | "bad-entry"
+            "false-absence"
+                | "failed-verification"
+                | "failed-inspection"
+                | "adapter-only"
+                | "both"
+                | "still-installed"
+                | "remove-failure"
+                | "bad-entry"
         ) && id == "pi"
         {
             fs::write(project.join("adapter"), "").unwrap();
         }
         if !matches!(
             scenario,
-            "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
+            "false-absence" | "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
         ) {
             let contents = match scenario {
                 "malformed" => "{",
@@ -415,28 +433,57 @@ fn compare(
 
     let (typescript, native) = results.split_at(results.len() / 2);
     // Interim differences until the paired Pi uninstall correction lands in TypeScript.
-    if action == "remove" && matches!(scenario, "file-only" | "still-installed") {
+    if action == "remove"
+        && matches!(
+            scenario,
+            "file-only"
+                | "still-installed"
+                | "false-absence"
+                | "failed-verification"
+                | "failed-inspection"
+        )
+    {
         let [(ts, ts_calls, ts_bytes, ts_adapter)] = typescript else {
             unreachable!()
         };
         let [(rs, rs_calls, rs_bytes, rs_adapter)] = native else {
             unreachable!()
         };
+        if scenario == "failed-inspection" {
+            assert!(rs.is_null(), "{rs}");
+            assert_eq!(ts["outcome"], "removed");
+            assert!(*rs_adapter && !ts_adapter);
+            assert!(String::from_utf8_lossy(rs_bytes.as_ref().unwrap()).contains("old"));
+            assert!(!rs_calls.contains("remove"));
+            return;
+        }
         assert_eq!((ts_bytes, ts_adapter), (rs_bytes, rs_adapter));
-        if scenario == "file-only" {
+        if matches!(scenario, "file-only" | "false-absence") {
             assert!(
                 ts["error"]
                     .as_str()
                     .unwrap()
                     .contains("No matching package found")
             );
-            assert_eq!(rs["outcome"], "removed");
+            if scenario == "false-absence" {
+                assert_eq!(rs["outcome"], "verification_failed");
+                assert_eq!(rs["verification"], "configured");
+            } else {
+                assert_eq!(rs["outcome"], "removed");
+            }
             assert_eq!(rs["changes"][1]["change"], "unchanged");
             assert_eq!(rs_calls, &format!("{ts_calls}[\"pi\",\"list\"]\n"));
         } else {
             assert_eq!(ts["outcome"], "removed");
             assert_eq!(rs["outcome"], "verification_failed");
-            assert_eq!(rs["verification"], "configured");
+            assert_eq!(
+                rs["verification"],
+                if scenario == "failed-verification" {
+                    "probe_failed"
+                } else {
+                    "configured"
+                }
+            );
             assert_eq!(ts_calls, rs_calls);
         }
         return;

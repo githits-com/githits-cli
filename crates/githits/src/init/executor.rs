@@ -326,7 +326,7 @@ impl Plan<'_> {
                 };
             }
         }
-        if !matches!(result.outcome, Outcome::Absent) {
+        if self.route.method == Method::Composite || !matches!(result.outcome, Outcome::Absent) {
             let state = if self.action == Action::Remove && self.route.method != Method::Cli {
                 // File steps verify their own writes. A missing entry alone would mask a stale adapter.
                 let Some(Step::Command(binary, _)) = self.steps.last() else {

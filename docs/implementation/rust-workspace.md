@@ -539,7 +539,8 @@ case-insensitive server name so Pi and Claude Code share one removal.
 Pi checks the adapter again before installing it and then edits the file.
 User removal checks the adapter before any edit, removes the file entry
 first, then removes the adapter and verifies it independently. An absent
-adapter is already removed. With no executable only the stale file is
+adapter is unchanged. An unsuccessful list without an adapter match
+cannot establish absence. With no executable only the stale file is
 cleaned up. Project removal always leaves the global adapter installed.
 
 Failed setup checks and disabled entries block installation. File removal
