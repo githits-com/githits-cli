@@ -282,6 +282,12 @@ Setup and uninstall use the YAML parser's source ranges to edit GitHits in
 and the file's line endings. New entries go at the end of the mapping before
 footer comments. Block mappings use the first nested block's indentation
 (default two spaces). Flow mappings keep their trailing comma convention.
+When replacing a quoted key in compact JSON-style YAML, separate its new
+plain key and flow value with a colon and space. A block entry ends after its
+last field and any comments indented deeper than the server key. Those
+comments go with the entry during replacement or removal. Comments aligned
+with server keys stay in place. Preserve trailing newlines in neighboring
+literal and folded strings (`|+` and `>+`) when deleting a server.
 Removing the last server leaves an explicit empty mapping. Block mappings
 become `{}` and flow mappings keep the spacing inside their braces.
 The editor parses the result and compares it with the requested change before
