@@ -53,7 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   log.mockRestore();
   error.mockRestore();
-  process.exitCode = oldExit;
+  process.exitCode = oldExit ?? 0;
   Object.defineProperty(process, "platform", {
     configurable: true,
     value: oldPlatform,
