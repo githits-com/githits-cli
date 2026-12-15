@@ -32,6 +32,7 @@ if (path.basename(entry) === "cli.js") {
     const child = spawn(...args);
     // Let the launcher register signal handlers before reporting its PID.
     queueMicrotask(() => record(child.pid, args[1]));
+    child.once("exit", (code, signal) => fs.writeFileSync("child-status.json", JSON.stringify({code,signal})));
     return child;
   };
   require("node:module").syncBuiltinESMExports();
@@ -130,10 +131,36 @@ def stop(method):
             proc.stdin.close()
         else:
             os.kill(entry["pid"], getattr(signal, method))
-        code = proc.wait(timeout=10)
+        try:
+            code = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if windows and method == "terminal":
+                from ctypes import wintypes
+                pids = (wintypes.DWORD * 64)()
+                n = kernel.GetConsoleProcessList(pids, 64)
+                print("diagnostic", {"console_processes": n, "shell": proc.pid in pids[:n],
+                      "node": entry["pid"] in pids[:n], "native": entry.get("child") in pids[:n],
+                      "python": os.getpid() in pids[:n]}, file=sys.stderr)
+                kernel.CreateFileW.restype = wintypes.HANDLE
+                console = wintypes.HANDLE(kernel.CreateFileW("CONOUT$", 0x80000000, 3, None, 3, 0, None))
+                buf = ctypes.create_unicode_buffer(8192)
+                copied = wintypes.DWORD()
+                ok = kernel.ReadConsoleOutputCharacterW(console, buf, len(buf), 0, ctypes.byref(copied))
+                print("console-success", ok, "console-prompt", "terminate batch" in buf.value.lower(), file=sys.stderr)
+                kernel.CloseHandle(console)
+                import msvcrt
+                pipe = ctypes.create_string_buffer(8192)
+                ok = kernel.PeekNamedPipe(wintypes.HANDLE(msvcrt.get_osfhandle(proc.stdout.fileno())), pipe, len(pipe),
+                                          ctypes.byref(copied), None, None)
+                print("pipe-success", ok, "pipe-prompt", b"terminate batch" in pipe.value.lower(), file=sys.stderr)
+            raise
         if method == "eof":
             assert code == 0
         check_shutdown(entry)
+        if windows and method == "terminal" and runtime == "native":
+            status = json.loads((home / "child-status.json").read_bytes())
+            assert status["code"] == code, (status, code)
+            print(json.dumps({"child_exit":status,"wrapper_exit":code}), file=sys.stderr)
         assert not proc.stdout.read()
         return code
     finally:
@@ -177,10 +204,36 @@ def terminal(interrupt):
                 if exc.errno != errno.EIO:
                     raise
                 break
-        code = proc.wait(timeout=10)
+        try:
+            code = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            if windows and method == "terminal":
+                from ctypes import wintypes
+                pids = (wintypes.DWORD * 64)()
+                n = kernel.GetConsoleProcessList(pids, 64)
+                print("diagnostic", {"console_processes": n, "shell": proc.pid in pids[:n],
+                      "node": entry["pid"] in pids[:n], "native": entry.get("child") in pids[:n],
+                      "python": os.getpid() in pids[:n]}, file=sys.stderr)
+                kernel.CreateFileW.restype = wintypes.HANDLE
+                console = wintypes.HANDLE(kernel.CreateFileW("CONOUT$", 0x80000000, 3, None, 3, 0, None))
+                buf = ctypes.create_unicode_buffer(8192)
+                copied = wintypes.DWORD()
+                ok = kernel.ReadConsoleOutputCharacterW(console, buf, len(buf), 0, ctypes.byref(copied))
+                print("console-success", ok, "console-prompt", "terminate batch" in buf.value.lower(), file=sys.stderr)
+                kernel.CloseHandle(console)
+                import msvcrt
+                pipe = ctypes.create_string_buffer(8192)
+                ok = kernel.PeekNamedPipe(wintypes.HANDLE(msvcrt.get_osfhandle(proc.stdout.fileno())), pipe, len(pipe),
+                                          ctypes.byref(copied), None, None)
+                print("pipe-success", ok, "pipe-prompt", b"terminate batch" in pipe.value.lower(), file=sys.stderr)
+            raise
         if not interrupt:
             assert code == 0
         check_shutdown(entry)
+        if windows and method == "terminal" and runtime == "native":
+            status = json.loads((home / "child-status.json").read_bytes())
+            assert status["code"] == code, (status, code)
+            print(json.dumps({"child_exit":status,"wrapper_exit":code}), file=sys.stderr)
         return code
     finally:
         if proc.poll() is None:

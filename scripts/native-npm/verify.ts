@@ -265,6 +265,12 @@ export async function verify(
               native ? "native" : "js",
               ...install.command,
             ]);
+            if (windows && life.code === 0)
+              console.log(
+                life.stderr
+                  .split("\n")
+                  .filter((l) => l.startsWith('{"child_exit"')),
+              );
             assert.equal(life.code, 0, life.stderr);
             const statuses = JSON.parse(life.stdout);
             console.log(JSON.stringify({ version, kind, statuses }));
