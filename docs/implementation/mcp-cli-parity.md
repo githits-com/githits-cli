@@ -667,12 +667,14 @@ When a new tool lands with both MCP and CLI surfaces:
   Both JSON surfaces preserve the generic `registryRepository: {id,name,url}`
   descriptor; unknown evidence is omitted. Dependency/vulnerability JSON retain
   their shared identity descriptor without changing their text.
-- **Native lifecycle inspection.** All modes select
+- **Selected release lifecycle.** All modes select
   lifecycle evidence for the selected release within the same `packageInfo`
   request. Backend classification and content-safety normalization remain
-  authoritative. The service omits an independently failed lifecycle facet. Default text and JSON show compact warnings
-  only. When there are no findings or retained warnings, lifecycle output is omitted;
-  this silence is not a coverage or health claim. Each compact JSON finding retains
+  authoritative. The service omits an independently failed lifecycle facet. Default text includes the selected line, end date and short source
+  when upstream support is mapped. Both JSON modes preserve
+  `results[].info.lifecycle.upstreamSupport`, including unresolved dates, source
+  claims and gaps. Omit lifecycle when support, native findings and retained
+  warnings are all absent. Silence makes no health claim. Each compact JSON finding retains
   `kind`, optional non-release `scope`, publisher `reason` and `replacement`; the
   overview header provides package and selected-release identity. Replacements
   already stated in the displayed reason are not repeated. Reasons are bounded to
@@ -693,7 +695,7 @@ When a new tool lands with both MCP and CLI surfaces:
   original timestamp and native field values.
   Internal lifecycle collection checks are not selected, decoded or exposed in any
   mode. They belong to backend diagnostics and can be queried directly with
-  GraphQL. They do not add end-user warnings or archival claims. Only findings,
+  GraphQL. They do not add end-user warnings or archival claims. Only upstream support, findings,
   retained publisher warnings and their evidence appear in CLI/MCP output. Empty
   results and unavailable optional assessments are omitted in both formats, even
   with verbose enabled; silence does not establish health or checked coverage.
@@ -742,6 +744,10 @@ When a new tool lands with both MCP and CLI surfaces:
 
 ### `pkg_vulns`
 
+- **Selected release.** Both surfaces use `package-lifecycle-response.ts` for
+  shared registry labels, bounded publisher text and support evidence. The
+  [lifecycle contract](package-vulnerability-assessments.md#selected-release-lifecycle)
+  applies independently of advisory scope, filter, pagination and output cap.
 - **Exact-release batches.** Two to 30 npm CLI operands or TypeScript MCP
   `targets` (1–30) use `package-vulnerabilities-batch.ts` for validation and
   rendering. Native MCP uses the Rust `VulnerabilityBatchQuery` and renderers.

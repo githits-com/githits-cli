@@ -53,6 +53,7 @@ export interface UpgradeReviewPackageRequest {
 }
 
 export interface PackageUpgradeReviewOptions {
+  verbose?: boolean;
   /** Internal selection control; not a public tool argument. */
   changelogView: "text" | "json" | "triage";
   changesSelection: UpgradeChangelogSelection;
@@ -144,6 +145,7 @@ export function buildPackageUpgradeReviewRequest(
   return {
     packages,
     options: {
+      ...(input.verbose ? { verbose: true } : {}),
       changelogView,
       changesSelection,
       explicitChanges,

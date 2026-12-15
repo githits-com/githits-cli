@@ -724,6 +724,12 @@ Without a selector the backend's read policy chooses the default and may explain
 a skipped registry latest. `cargo:` is an alias for `crates:`. See
 [registry input aliases](package-registry-aliases.md).
 
+When mapped, the overview shows upstream security support for the selected
+release near its name, including the end date and source. An end date can
+be disputed or stale. Registry notices are separate. Read
+`results[].info.lifecycle.upstreamSupport` in JSON. Missing evidence makes
+no claim about support or about which runtime a project uses.
+
 Compact output covers the selected release's publication date, license evidence,
 lifecycle and vulnerability assessment, and package-wide description, adoption,
 repository popularity and native advisory history. A historical selection
@@ -826,6 +832,12 @@ The [lookup implementation contract](./advisory-lookup.md) defines JSON,
 field selection, partial-envelope handling and continuation.
 
 ### `githits pkg vulns`
+
+The npm CLI shows registry warnings and reports the end of upstream security
+support before advisory rows, even when no findings match. Use `--verbose`
+for support sources and observation dates or `--json` for `lifecycle`. Missing
+support evidence makes no health claim. Lifecycle does not change exit status.
+See [selected release lifecycle](package-vulnerability-assessments.md#selected-release-lifecycle).
 
 #### Check multiple releases
 
@@ -1037,6 +1049,10 @@ githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --changes important
 githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --json
 ```
 
+An upstream support warning compares current and target releases before
+advisory detail. An unsupported target can still have zero known vulnerabilities.
+See [release support](pkg-upgrade-review.md#release-support) for evidence and JSON.
+
 Use `..` for positional and repeatable `--package` ranges. The legacy `->`
 delimiter is rejected with guidance to use `..`.
 
@@ -1065,10 +1081,9 @@ See [Upgrade review](pkg-upgrade-review.md) for evidence.
 Single-package and verbose batch reports show identity, security, deprecation,
 Changes, compatibility, dependencies, dependency issues, and unknown evidence.
 Empty optional groups are omitted, but a returned zero-valued dependency
-comparison remains visible. Missing target security evidence renders
-`Target: deprecation unknown` so absence is not confused with verified
-non-deprecation. The formatter reports evidence and missing evidence; it does
-not make a package approval, safety, or risk claim.
+comparison remains visible. CLI and MCP text omit missing deprecation metadata.
+Missing target security assessments remain visible in the security comparison.
+The formatter reports evidence and makes no approval or safety decision.
 
 Detailed Changes output renders all matching statements from their paginated
 pages as source-ordered bullets with nearby source links and context. Known and

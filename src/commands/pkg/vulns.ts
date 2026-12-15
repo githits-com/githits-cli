@@ -108,6 +108,7 @@ export async function pkgVulnsAction(
 
     if (options.json) {
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+        verbose: options.verbose,
         requestedVersion: params.version,
         filter,
         compactJson,
@@ -187,6 +188,10 @@ For one package, CLI text shows every selected direct and transitive advisory ro
 assessment fields without changing the advisory row count. --json returns compact
 structured assessments. Add --verbose in either mode for bundled evidence and
 full coverage gaps with recovery steps and retry times when available.
+
+Registry warnings and upstream security support apply to the selected release.
+An end-of-support warning can appear even with zero matching advisories.
+Use --verbose for sources and dates. Missing evidence does not establish support.
 
 Use --details to include full advisory text and source metadata from OSV for every
 selected direct advisory. This adds live source reads and can produce long output;

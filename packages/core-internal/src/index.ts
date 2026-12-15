@@ -24,6 +24,8 @@ export type {
   PackageLifecycleKind,
   PackageLifecycleRetainedWarning,
   PackageLifecycleScope,
+  ReportLifecycle,
+  UpstreamSupport,
 } from "./services/package-lifecycle.js";
 export type { VulnerabilityEvidence } from "./services/package-vulnerability-report.js";
 export * from "./services/progress-request.js";

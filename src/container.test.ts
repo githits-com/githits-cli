@@ -133,6 +133,7 @@ describe("container auth dependencies", () => {
         await withEnvVars(
           {
             ...configEnv,
+            GITHITS_ENV: "prod",
             GITHITS_AUTH_STORAGE: envMode,
             GITHITS_API_TOKEN: undefined,
           },
@@ -708,6 +709,7 @@ describe("createContainer", () => {
         withEnvVars(
           {
             ...configEnv,
+            GITHITS_ENV: "prod",
             GITHITS_API_TOKEN: undefined,
             GITHITS_AUTH_STORAGE: "file",
             GITHITS_MCP_URL: undefined,

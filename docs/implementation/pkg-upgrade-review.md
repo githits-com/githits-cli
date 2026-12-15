@@ -26,6 +26,28 @@ inputs; both use the same formatter with color and width as inputs.
 The hosted MCP transport lives in `remote-mcp`, outside this repository. Its
 behavior changes only after adopting a released `@githits/mcp` and deploying it.
 
+## Release support
+
+Each initial review requests `lifecycle.current` and `lifecycle.target`
+alongside the reviewed versions. Statement continuations omit both. No
+additional package lookup is needed. A fresh end-of-life status with a date
+triggers one warning naming the affected side or both. Text includes the
+other side for comparison, even if unconfirmed. Stale dates and disputes
+remain qualified. Supported and unmapped pairs stay quiet in compact text.
+A mapped line with an explicit `SCHEDULE_UNAVAILABLE` gap identifies the
+unavailable schedule and its source without asserting an end date. Missing
+registry deprecation metadata alone produces no notice. A verbose batch prints
+each notice once in the detailed review.
+
+JSON keeps `reviews[].lifecycle.current` and `reviews[].lifecycle.target`
+when evidence exists. Each side uses the [same lifecycle fields](package-vulnerability-assessments.md#selected-release-lifecycle)
+as a vulnerability report. A missing side has no implied status. Keep
+nullable support dates, evidence gaps, independent advisory counts and legacy
+deprecation fields. Matching registry notices are grouped in text, separate
+from upstream support. Registry withdrawal is a lookup or unknown-evidence
+reason and does not establish a security removal. Lifecycle does not affect
+review order or exit status.
+
 ## Inputs and defaults
 
 Single-package CLI forms:

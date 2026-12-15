@@ -612,6 +612,21 @@ describe("runMcpSmoke", () => {
         { classification: "LEGACY_UNCLASSIFIED", reason: "Publisher warning" },
       ],
     },
+    {
+      upstreamSupport: {
+        status: "END_OF_LIFE",
+        stale: false,
+        securityEvidence: [
+          {
+            source: "https://endoflife.date/api/v1/products/django",
+            observedAt: "2026-12-15T08:55:28.476612Z",
+            endsOn: "2026-04-07",
+            authority: "AGGREGATOR",
+            method: "INTEGRATION",
+          },
+        ],
+      },
+    },
   ])(
     "accepts lean lifecycle JSON without empty sibling arrays or filtering flags",
     async (lifecycle) => {
@@ -623,6 +638,55 @@ describe("runMcpSmoke", () => {
         return jsonResult(payload);
       });
       await expect(runMcpSmoke(caller)).resolves.toBeUndefined();
+    },
+  );
+
+  it.each([
+    [
+      "empty lifecycle",
+      { findings: [], retainedWarnings: [] },
+      "lifecycle findings must be nonempty when present",
+    ],
+    [
+      "upstream support without a stale flag",
+      {
+        upstreamSupport: {
+          status: "END_OF_LIFE",
+          stale: "false",
+          securityEvidence: [],
+        },
+      },
+      "upstream support needs a stale flag",
+    ],
+    [
+      "upstream support without a status string",
+      {
+        upstreamSupport: {
+          status: 1,
+          stale: false,
+          securityEvidence: [],
+        },
+      },
+      "upstream support needs a status",
+    ],
+    [
+      "upstream support without security evidence",
+      {
+        upstreamSupport: { status: "END_OF_LIFE", stale: false },
+      },
+      "upstream support needs security evidence",
+    ],
+  ] as const)(
+    "rejects %s package info lifecycle JSON",
+    async (_label, lifecycle, error) => {
+      const caller = createCaller(async (name, args) => {
+        const result = smokeResponse(name, args);
+        if (name !== "pkg_info" || args.format !== "json") return result;
+        const payload = JSON.parse(resultText(result, "fixture"));
+        payload.results[0].info.lifecycle = lifecycle;
+        return jsonResult(payload);
+      });
+      await expect(runMcpSmoke(caller)).rejects.toThrow(error);
     },
   );
 
@@ -1942,6 +2006,20 @@ function smokeJsonResponse(
       }
       return jsonResult({ runtime: {} });
     case "pkg_vulns":
+      if (args.target === "pypi:Django@4.2.30")
+        return jsonResult({
+          summary: { total: 0, assessmentComplete: true },
+          lifecycle: {
+            upstreamSupport: {
+              version: "4.2.30",
+              line: "4.2",
+              status: "UNKNOWN",
+              stale: false,
+              securityEvidence: [],
+              gaps: [],
+            },
+          },
+        });
       if (Array.isArray(args.targets))
         return jsonResult({
           results: args.targets.map((target) => ({

@@ -1069,9 +1069,27 @@ async function runPkgInfoSmoke(
     assert(
       [lifecycle.findings, lifecycle.retainedWarnings].some(
         (entries) => Array.isArray(entries) && entries.length > 0,
-      ),
+      ) || lifecycle.upstreamSupport !== undefined,
       `pkg_info ${mode} empty lifecycle should be omitted`,
     );
+    if (lifecycle.upstreamSupport !== undefined) {
+      assertRecord(
+        lifecycle.upstreamSupport,
+        `pkg_info ${mode} lifecycle upstream support`,
+      );
+      assert(
+        typeof lifecycle.upstreamSupport.status === "string",
+        `pkg_info ${mode} lifecycle upstream support needs a status`,
+      );
+      assert(
+        typeof lifecycle.upstreamSupport.stale === "boolean",
+        `pkg_info ${mode} lifecycle upstream support needs a stale flag`,
+      );
+      assert(
+        Array.isArray(lifecycle.upstreamSupport.securityEvidence),
+        `pkg_info ${mode} lifecycle upstream support needs security evidence`,
+      );
+    }
     if (lifecycle.contentSafety !== undefined) {
       assertRecord(
         lifecycle.contentSafety,
@@ -1441,6 +1459,27 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  const django = assertJsonResult(
+    await callTool(caller, "pkg_vulns", {
+      target: "pypi:Django@4.2.30",
+      min_severity: "critical",
+      format: "json",
+    }),
+    "Django lifecycle",
+  );
+  assertRecord(django, "Django report");
+  assertRecord(django.lifecycle, "Django lifecycle");
+  const support = django.lifecycle.upstreamSupport;
+  assertRecord(support, "Django upstream support");
+  assert(
+    support.version === "4.2.30" &&
+      support.line === "4.2" &&
+      typeof support.status === "string" &&
+      typeof support.stale === "boolean" &&
+      Array.isArray(support.securityEvidence) &&
+      Array.isArray(support.gaps),
+    "missing selected release support evidence",
   );
   const verboseVulns = assertJsonResult(
     await callTool(caller, "pkg_vulns", {

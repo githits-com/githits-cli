@@ -69,6 +69,22 @@ describe("mapPackageIntelligenceError", () => {
     expect(mapped.code).toBe("NOT_FOUND");
     expect(mapped.retryable).toBe(false);
     expect(mapped.message).toBe("Package not found");
+    expect(mapped.details).toBeUndefined();
+  });
+
+  it("retains the registry withdrawal reason on NOT_FOUND", () => {
+    const mapped = mapPackageIntelligenceError(
+      new PackageIntelligenceTargetNotFoundError(
+        "Package withdrawn from registry; confirm a replacement.",
+        "registry_withdrawn",
+      ),
+    );
+    expect(mapped).toEqual({
+      code: "NOT_FOUND",
+      message: "Package withdrawn from registry; confirm a replacement.",
+      retryable: false,
+      details: { reason: "registry_withdrawn" },
+    });
   });
 
   it("maps unresolved documentation sections without collapsing them to NOT_FOUND", () => {

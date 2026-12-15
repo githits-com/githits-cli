@@ -35,15 +35,84 @@ export interface PackageLifecycleRetainedWarning {
   reason: string;
 }
 
+/** Compact text omits per-claim details. Upgrade reviews also request schedule gaps. */
+export interface UpstreamSupport {
+  product: string;
+  line: string;
+  version?: string;
+  scope?: string;
+  status: string;
+  endsOn: string | null;
+  stale: boolean;
+  securityEvidence: {
+    source: string;
+    observedAt: string;
+    endsOn?: string;
+    authority?: string;
+    method?: string;
+  }[];
+  gaps?: { source: string; reason: string }[];
+}
+
+const upstreamSupportSchema: z.ZodType<UpstreamSupport> = z.object({
+  product: z.string(),
+  line: z.string(),
+  version: z.string().optional(),
+  scope: z.string().optional(),
+  status: z.string(),
+  endsOn: z.string().nullable(),
+  stale: z.boolean(),
+  securityEvidence: z.array(
+    z.object({
+      source: z.string(),
+      observedAt: z.string(),
+      endsOn: z.string().optional(),
+      authority: z.string().optional(),
+      method: z.string().optional(),
+    }),
+  ),
+  gaps: z
+    .array(z.object({ source: z.string(), reason: z.string() }))
+    .optional(),
+});
+
+/** Request evidence for this release only. Compact JSON retains support provenance. */
+export function lifecycleSelection(view: "text" | "json" | "verbose"): string {
+  return `lifecycle { ${lifecycleFields(view)} }`;
+}
+
+export function lifecycleFields(
+  view: "text" | "json" | "verbose" | "review",
+): string {
+  return `
+    findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
+    retainedWarnings { classification reason }
+    contentSafety { filtered }
+    ${supportSelection(view === "json" || view === "verbose", view === "review")}`;
+}
+
+export function supportSelection(
+  fullSupport: boolean,
+  includeGaps = false,
+): string {
+  return `upstreamSupport {
+      product line status endsOn stale
+      securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
+      ${fullSupport ? "version scope gaps { source reason }" : includeGaps ? "gaps { source reason }" : ""}
+    }`;
+}
+
 /** Native findings and publisher/source evidence for the selected release. */
 export interface PackageLifecycle {
+  upstreamSupport?: UpstreamSupport | null;
   findings: PackageLifecycleFinding[];
   retainedWarnings: PackageLifecycleRetainedWarning[];
   contentSafety: { filtered: boolean };
 }
 
 /** Validate structure without rejecting future backend categorical values. */
-export const packageLifecycleSchema: z.ZodType<PackageLifecycle> = z.object({
+const lifecycleSchema = z.object({
+  upstreamSupport: upstreamSupportSchema.nullish(),
   findings: z.array(
     z.object({
       kind: z.string(),
@@ -64,3 +133,26 @@ export const packageLifecycleSchema: z.ZodType<PackageLifecycle> = z.object({
   ),
   contentSafety: z.object({ filtered: z.boolean() }),
 });
+
+export const packageLifecycleSchema: z.ZodType<PackageLifecycle> =
+  lifecycleSchema;
+
+/** Compact vulnerability reports omit native provenance until verbose mode. */
+export interface ReportLifecycle extends Omit<PackageLifecycle, "findings"> {
+  findings: Array<
+    Omit<PackageLifecycleFinding, "source" | "reasonCodes"> & {
+      source?: string;
+      reasonCodes?: string[];
+    }
+  >;
+}
+
+export const reportLifecycleSchema: z.ZodType<ReportLifecycle> =
+  lifecycleSchema.extend({
+    findings: z.array(
+      lifecycleSchema.shape.findings.element.partial({
+        source: true,
+        reasonCodes: true,
+      }),
+    ),
+  });

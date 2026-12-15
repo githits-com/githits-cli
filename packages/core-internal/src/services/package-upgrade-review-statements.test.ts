@@ -655,6 +655,15 @@ describe("upgrade statement projections", () => {
         changelogView: view,
       };
       const query = packageUpgradeReviewQuery(params);
+      expect(query.match(/upstreamSupport {/g)).toHaveLength(2);
+      expect(query.match(/gaps { source reason }/g)).toHaveLength(2);
+      expect(query.includes("authority")).toBe(view === "json");
+      expect(packageUpgradeReviewQuery({ ...params, verbose: true })).toContain(
+        "authority",
+      );
+      expect(packageUpgradeReviewQuery(params, true)).not.toContain(
+        "lifecycle",
+      );
       expect(query).toMatch(/migrationGuides\s*\{\s*url\s+label\s*\}/);
       expect(query).not.toContain("riskItems");
       expect(query).not.toContain("itemsOmitted");
@@ -846,3 +855,30 @@ describe("upgrade unknown-message fetching", () => {
     }
   });
 });
+
+it.each(["json", "triage", "text"] as const)(
+  "preserves nullable lifecycle dates and a missing side in %s",
+  async (changelogView) => {
+    const lifecycle = {
+      target: null,
+      current: {
+        findings: [],
+        retainedWarnings: [],
+        contentSafety: { filtered: false },
+        upstreamSupport: {
+          product: "Demo",
+          line: "1",
+          status: "CONFLICTING",
+          stale: false,
+          endsOn: null,
+          securityEvidence: [],
+          gaps: [],
+        },
+      },
+    };
+    const item = { ...review(page(1)), lifecycle };
+    const { run, requests } = setup([initial([item])], { changelogView });
+    expect((await run()).reviews[0]?.lifecycle).toEqual(lifecycle);
+    expect(requests).toHaveLength(1);
+  },
+);

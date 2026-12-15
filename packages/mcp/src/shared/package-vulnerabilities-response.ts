@@ -62,6 +62,11 @@ import {
   formatPackageSourceDetails,
   type PackageSourceDetailDisplay,
 } from "./osv-source-details.js";
+import {
+  buildLifecyclePayload,
+  formatVulnerabilityLifecycle,
+  type LeanPackageLifecycle,
+} from "./package-lifecycle-response.js";
 import type {
   AdvisoryScopeLabel,
   PackageVulnerabilitiesFilterEcho,
@@ -250,6 +255,7 @@ export interface LeanBundledAdvisoryGroup extends BundledGroupIdentity {
 }
 
 export interface LeanVulnerabilityReport {
+  lifecycle?: LeanPackageLifecycle;
   paginationComplete?: false;
   related?: {
     totalCount: number;
@@ -276,6 +282,7 @@ export interface LeanVulnerabilityReport {
 }
 
 export interface BuildVulnerabilitiesPayloadOptions {
+  verbose?: boolean;
   /** Canonical requested version sent to the backend. */
   requestedVersion?: string;
   /** Caller-supplied filters, echoed from shared request parsing. */
@@ -314,6 +321,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
       pkg.version,
     ),
   };
+  const lifecycle = buildLifecyclePayload(report.lifecycle, options.verbose);
+  if (lifecycle) payload.lifecycle = lifecycle;
   if (!compactJson && report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
   if (security?.bundledAdvisoryGroups?.length) {
@@ -1152,6 +1161,13 @@ export function formatPackageVulnerabilitiesTerminal(
   const surface = options.surface ?? "cli";
 
   const width = normaliseTerminalWidth(options.terminalWidth);
+  const lifecycleNotice = formatVulnerabilityLifecycle(
+    report.lifecycle,
+    payload.lifecycle,
+    payload.version ?? undefined,
+    width,
+    verbose,
+  );
   const publicationLinks = new AdvisoryPublicationLinks();
   const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
   const releaseCheck =
@@ -1353,35 +1369,39 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(
       ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
     );
+    if (lifecycleNotice)
+      lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
-    if (excluded?.length) lines.push("Non-affecting examples:", ...excluded);
+    if (assessmentNotice) lines.push("", assessmentNotice);
+    const evidence: string[] = [];
+    if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
       const example = compactExample(sample, payload.version);
       const identity = sanitizeIdentity(example.id);
       const source = example.sourcePublisher
         ? ` (${sanitizeIdentity(example.sourcePublisher)}${example.sourceId ? ` ${sanitizeIdentity(example.sourceId)}` : ""})`
         : "";
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(`Excluded example: ${identity}${source}`, width),
       );
       if (example.matchingFix)
-        lines.push(
+        evidence.push(
           ...wrapTerminalProse(
             `Source-reported fix: ${sanitizeIdentity(example.matchingFix)}`,
             width,
           ),
         );
-      if (example.advisoryUrl) lines.push(example.advisoryUrl);
+      if (example.advisoryUrl) evidence.push(example.advisoryUrl);
     }
     if (payload.summary.samplePublishers)
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           `Publishers in sample: ${payload.summary.samplePublishers.map(sanitizeIdentity).join(", ")}`,
           width,
         ),
       );
     if (payload.summary.latestAdvisoryModifiedAt)
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           `Latest advisory edit: ${sanitizeIdentity(verbose ? payload.summary.latestAdvisoryModifiedAt : (toIsoDate(payload.summary.latestAdvisoryModifiedAt) ?? payload.summary.latestAdvisoryModifiedAt))}`,
           width,
@@ -1393,18 +1413,22 @@ export function formatPackageVulnerabilitiesTerminal(
       payload.version &&
       payload.summary.assessmentStatus !== "UNSUPPORTED"
     )
-      lines.push(
+      evidence.push(
         ...wrapTerminalProse(
           "Source coverage and feed freshness unavailable.",
           width,
         ),
       );
-    lines.push(
+    evidence.push(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
+    if (evidence.length) {
+      if (assessmentNotice || (lifecycleNotice && !corpus.length))
+        lines.push("");
+      lines.push(...evidence);
+    }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
-    if (assessmentNotice) lines.push("", assessmentNotice);
     if (transitiveBlock) lines.push("", transitiveBlock);
     if (publicationsBlock) lines.push("", publicationsBlock);
     if (sourceBlock) lines.push("", sourceBlock);
@@ -1431,8 +1455,11 @@ export function formatPackageVulnerabilitiesTerminal(
   headerBlock.push(
     ...formatAssessmentLines(payload, surface, options.terminalWidth),
   );
+  if (lifecycleNotice)
+    headerBlock.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
   headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
+  if (assessmentNotice) blocks.push(assessmentNotice);
 
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock);
@@ -1458,7 +1485,6 @@ export function formatPackageVulnerabilitiesTerminal(
     if (actions.length) blocks.push(actions.join("\n"));
   }
   if (relatedBlock) blocks.push(relatedBlock);
-  if (assessmentNotice) blocks.push(assessmentNotice);
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
   if (sourceBlock) blocks.push(sourceBlock);

@@ -916,11 +916,31 @@ void new GrepServiceImpl("https://example.invalid", createStaticTokenProvider("t
           "grep-service-check.ts",
           "read-service-check.ts",
           "tools-check.ts",
+          "lifecycle-check.ts",
         ],
       },
       null,
       2,
     ),
+  );
+  await writeFile(
+    join(appDirectory, "lifecycle-check.ts"),
+    `import type { McpToolServices } from "@githits/mcp";
+import type { PackageIntelligenceServiceImpl, ReportLifecycle, UpstreamSupport } from "@githits/mcp/client";
+type ClientReport = Awaited<ReturnType<PackageIntelligenceServiceImpl["packageVulnerabilities"]>>;
+type ToolReport = Awaited<ReturnType<NonNullable<McpToolServices["packageIntelligenceService"]>["packageVulnerabilities"]>>;
+declare const clientReport: ClientReport;
+declare const toolReport: ToolReport;
+const lifecycle: ReportLifecycle | undefined = clientReport.lifecycle;
+const support: UpstreamSupport | null | undefined = lifecycle?.upstreamSupport;
+const status: string | undefined = toolReport.lifecycle?.upstreamSupport?.status;
+type Reviews = Awaited<ReturnType<PackageIntelligenceServiceImpl["packageUpgradeReview"]>>;
+declare const reviews: Reviews;
+const targetEnd: string | null | undefined = reviews.reviews[0]?.lifecycle?.target?.upstreamSupport?.endsOn;
+void targetEnd;
+void support;
+void status;
+`,
   );
   await writeFile(
     join(appDirectory, "vulnerability-batch-check.ts"),
@@ -935,7 +955,8 @@ for (const row of rows) {
   const assessment: VulnerabilityBatchAssessment = row.assessment;
   const release: string | null = assessment.version;
   const ids: string[] = assessment.findings.map(finding => finding.osvId);
-  void [release, ids];
+  const status: string | undefined = assessment.lifecycle?.upstreamSupport?.status;
+  void [release, ids, status];
 }
 `,
   );

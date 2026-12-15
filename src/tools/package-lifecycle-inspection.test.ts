@@ -430,7 +430,8 @@ function assertSelection(query: string): void {
   const lifecycleSelection = query
     .split(/lifecycle\s*\{/)[1]!
     .split("registryRepository")[0]!;
-  expect(lifecycleSelection).not.toMatch(
+  expect(lifecycleSelection).toContain("upstreamSupport");
+  expect(lifecycleSelection.replace(/version scope gaps/, "")).not.toMatch(
     /\b(registry|name|version|category)\b/,
   );
   expect(query).not.toMatch(/lifecycle\s*@include/);

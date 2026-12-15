@@ -67,8 +67,12 @@ import {
 } from "./indexing-estimates.js";
 import type { VulnerabilitySourceEntry } from "./osv-source-details.js";
 import {
+  lifecycleFields,
   type PackageLifecycle,
   packageLifecycleSchema,
+  type ReportLifecycle,
+  reportLifecycleSchema,
+  supportSelection,
 } from "./package-lifecycle.js";
 import {
   fetchPackageVulnerabilityReport,
@@ -405,6 +409,7 @@ export interface VulnerabilitySecurityDetails {
 }
 
 export interface VulnerabilityReport {
+  lifecycle?: ReportLifecycle;
   paginationComplete?: false;
   related?: {
     totalCount: number;
@@ -497,6 +502,7 @@ export interface PackageUpgradeReviewPackageParams {
 }
 
 export interface PackageUpgradeReviewParams {
+  verbose?: boolean;
   /** Host projection; compact batch text skips statement retrieval entirely. */
   changelogView?: "text" | "json" | "triage";
   statementTiers?: ChangelogStatementTier[];
@@ -662,6 +668,10 @@ export interface PackageUpgradeMigrationGuide {
 }
 
 export interface PackageUpgradeReview {
+  lifecycle?: {
+    current?: ReportLifecycle | null;
+    target?: ReportLifecycle | null;
+  } | null;
   registry: string;
   name: string;
   currentVersion: string;
@@ -1268,7 +1278,10 @@ export class PackageIntelligenceGraphQLError extends Error {
 }
 
 export class PackageIntelligenceTargetNotFoundError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    public readonly reason?: "registry_withdrawn",
+  ) {
     super(message);
     this.name = "PackageIntelligenceTargetNotFoundError";
   }
@@ -1473,6 +1486,7 @@ function overviewCorpusFields(
 function packageInfoOverviewQuery(
   explicitSelection: boolean,
   corpusFields: string,
+  fullSupport: boolean,
 ): string {
   return `
 query PackageInfoOverview(
@@ -1515,6 +1529,7 @@ query PackageInfoOverview(
         status @include(if: $includeVerboseFields)
       }
       lifecycle {
+        ${supportSelection(fullSupport)}
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
         retainedWarnings { classification reason }
         contentSafety { filtered }
@@ -1607,6 +1622,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           status @include(if: $includeVerboseFields)
         }
         lifecycle {
+          ${supportSelection(params.includeVerboseFields !== false)}
           findings {
             kind
             scope
@@ -2673,6 +2689,12 @@ const packageUpgradeDependencyIssuesSchema = z
   .optional();
 
 const packageUpgradeReviewSchema = z.object({
+  lifecycle: z
+    .object({
+      current: reportLifecycleSchema.nullish(),
+      target: reportLifecycleSchema.nullish(),
+    })
+    .nullish(),
   registry: z.string(),
   name: z.string(),
   currentVersion: z.string(),
@@ -2742,6 +2764,9 @@ export function packageUpgradeReviewQuery(
       reviews { registry name currentVersion targetVersion changelog { ${statements} } }
     }
   }`;
+  const lifecycle = lifecycleFields(
+    params.verbose ? "verbose" : view === "json" ? "json" : "review",
+  );
   return `
 query PackageUpgradeReview(
   ${view !== "triage" ? "$offset: Int! $tiers: [ChangelogStatementTier!]" : ""}
@@ -2771,6 +2796,7 @@ query PackageUpgradeReview(
       targetVersion
       latestVersion
       versionDelta
+      lifecycle { current { ${lifecycle} } target { ${lifecycle} } }
       migrationGuides { url label }
       security {
         current {
@@ -3545,6 +3571,7 @@ export class PackageIntelligenceServiceImpl
       packageInfoOverviewQuery(
         params.version !== undefined,
         overviewCorpusFields(params),
+        params.includeVerboseFields !== false,
       ),
       {
         registry: params.registry,
@@ -4339,17 +4366,22 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
-    // Preserve the public client response without fetching duplicate message text.
-    const reviews = data.reviews.map((review) => ({
-      ...review,
+    const { reviews } = data;
+    // Keep nullable support dates intact while normalizing legacy review fields.
+    const normalize = ({
+      lifecycle,
+      ...review
+    }: (typeof reviews)[number]): PackageUpgradeReview => ({
+      ...(stripNullProperties(review) as Omit<
+        PackageUpgradeReview,
+        "unknowns"
+      >),
       unknowns: (review.unknownDetails ?? []).map((detail) => detail.message),
-    }));
+      ...(lifecycle ? { lifecycle } : {}),
+    });
     const detailed = (params.changelogView ?? "text") !== "triage";
     if (!detailed)
-      return stripNullProperties({
-        ...data,
-        reviews,
-      }) as PackageUpgradeReviewResponse;
+      return { summary: data.summary, reviews: reviews.map(normalize) };
     const result: PackageUpgradeReviewResponse = {
       summary: data.summary,
       reviews: [],
@@ -4425,9 +4457,7 @@ export class PackageIntelligenceServiceImpl
         review.changelog.riskCoverage,
         params.statementTiers,
       );
-      const normalizedReview = stripNullProperties(
-        review,
-      ) as PackageUpgradeReview;
+      const normalizedReview = normalize(review);
       normalizedReview.changelog.statements = collected;
       result.reviews.push(normalizedReview);
     }
@@ -5523,7 +5553,13 @@ export function createPackageIntelligenceGraphQLError(
   switch (code) {
     case "NOT_FOUND":
     case "PACKAGE_NOT_FOUND":
-      return new PackageIntelligenceTargetNotFoundError(message);
+      return new PackageIntelligenceTargetNotFoundError(
+        message,
+        code === "PACKAGE_NOT_FOUND" &&
+          extensions?.reason === "registry_withdrawn"
+          ? "registry_withdrawn"
+          : undefined,
+      );
 
     case "VERSION_NOT_FOUND": {
       const recovery = parseVersionRefRecovery(extensions);
