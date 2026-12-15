@@ -666,6 +666,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "githits-tools",
+ "granit-parser",
  "hex",
  "http-body-util",
  "hyper",

@@ -25,6 +25,11 @@ mod json;
     expect(dead_code, reason = "used by file edits before public setup wiring")
 )]
 mod toml_edit;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by file edits before public setup wiring")
+)]
+mod yaml_edit;
 
 pub(super) const INVOCATION: [&str; 5] = ["npx", "-y", "githits@latest", "mcp", "start"];
 const URL_KEYS: [&str; 3] = ["url", "serverUrl", "httpUrl"];
@@ -66,7 +71,16 @@ const JSON_OPTIONS: jsonc_parser::ParseOptions = jsonc_parser::ParseOptions {
     allow_extended_string_escapes: false,
 };
 
+// Discovery and read-only absence checks treat null YAML as empty. File
+// changes require a mapping, even for a comment-only document.
 fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
+    match parse_document(format, text)? {
+        Value::Null if format == ConfigFormat::Yaml => Some(json!({})),
+        value => Some(value),
+    }
+}
+
+fn parse_document(format: ConfigFormat, text: &str) -> Option<Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.trim().is_empty() {
         return Some(json!({}));
@@ -78,18 +92,14 @@ fn parse(format: ConfigFormat, text: &str) -> Option<Value> {
         ConfigFormat::Toml => toml::from_str::<toml::Table>(text)
             .ok()
             .and_then(|table| serde_json::to_value(table).ok()),
-        ConfigFormat::Yaml => match serde_saphyr::from_str_with_options::<Value>(
+        ConfigFormat::Yaml => serde_saphyr::from_str_with_options::<Value>(
             text,
             serde_saphyr::options! {
                 strict_booleans: true,
                 merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
             },
         )
-        .ok()?
-        {
-            Value::Null => Some(json!({})),
-            value => Some(value),
-        },
+        .ok(),
     }
 }
 

@@ -41,6 +41,126 @@ fn toml_whole_files() {
 }
 
 #[test]
+fn yaml_whole_files() {
+    for (i, line) in include_str!("../../../tests/data/init-yaml.jsonl")
+        .lines()
+        .enumerate()
+    {
+        let c: Case = serde_json::from_str(line).unwrap();
+        let actual = yaml_edit::edit(&c.source, &c.key, &c.name, c.entry.as_ref());
+        assert_eq!(actual.as_ref(), Some(&c.expected), "fixture {}", i + 1);
+    }
+}
+
+#[test]
+fn hermes_migration_preserves_unicode_and_refuses_unsafe_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    let path = &route.path;
+    let prefix = "\u{feff}# 設定 🐕\r\nmodel: 'kept'\r\nmcp_servers:\r\n";
+    fs::write(
+        path,
+        format!("{prefix}    'GITHITS': # keep\r\n        command: old\r\n"),
+    )
+    .unwrap();
+    assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{prefix}    GitHits: # keep\r\n        url: {URL}\r\n        auth: oauth\r\n")
+    );
+    assert_eq!(execute(&route, Install).unwrap(), Change::Unchanged);
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        format!("{prefix}    {{}} # keep\r\n")
+    );
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+
+    for source in [
+        "# comment only\n",
+        "null",
+        "mcp_servers: [",
+        "mcp_servers: []",
+        "mcp_servers: { GitHits: &server { command: old } }\ncopy: *server\n",
+    ] {
+        fs::write(path, source).unwrap();
+        for action in [Install, Remove] {
+            assert!(matches!(
+                execute(&route, action),
+                Err(Error::InvalidConfig | Error::Preservation)
+            ));
+            assert_eq!(fs::read_to_string(path).unwrap(), source);
+        }
+    }
+}
+
+#[test]
+fn hermes_null_section_is_empty_only_for_file_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    fs::write(&route.path, b"# invalid comment \xff").unwrap();
+    assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+    for source in ["mcp_servers:", "mcp_servers: null"] {
+        assert_eq!(classify("hermes-agent", &route, source), Check::ProbeFailed);
+        fs::write(&route.path, source).unwrap();
+        assert_eq!(execute(&route, Remove).unwrap(), Change::Unchanged);
+        assert_eq!(fs::read_to_string(&route.path).unwrap(), source);
+        assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+        assert_eq!(
+            fs::read_to_string(&route.path).unwrap(),
+            format!("mcp_servers: {{ GitHits: {{ url: {URL}, auth: oauth }} }}")
+        );
+    }
+}
+
+#[test]
+fn hermes_compact_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let route = Route {
+        format: ConfigFormat::Yaml,
+        key: "mcp_servers",
+        shape: Shape::Oauth,
+        ..fixture(&dir.path().join("config.yaml"))
+    };
+    fs::write(&route.path, r#"mcp_servers: {"GitHits":{"url":"old"}}"#).unwrap();
+    assert_eq!(execute(&route, Install).unwrap(), Change::Updated);
+    assert_eq!(
+        fs::read_to_string(&route.path).unwrap(),
+        format!("mcp_servers: {{GitHits: {{ url: {URL}, auth: oauth }}}}")
+    );
+    assert_eq!(execute(&route, Install).unwrap(), Change::Unchanged);
+}
+
+#[test]
+fn hermes_keeps_comment_after_empty_nested_field() {
+    let source = "mcp_servers:\n  GitHits:\n    key:\n  # keep\n  other: {}\n";
+    assert_eq!(
+        yaml_edit::edit(
+            source,
+            "mcp_servers",
+            "GitHits",
+            Some(&json!({"url":"fixture"}))
+        )
+        .unwrap(),
+        "mcp_servers:\n  GitHits:\n    url: fixture\n  # keep\n  other: {}\n"
+    );
+    assert_eq!(
+        yaml_edit::edit(source, "mcp_servers", "GitHits", None).unwrap(),
+        "mcp_servers:\n  # keep\n  other: {}\n"
+    );
+}
+
+#[test]
 fn toml_preserves_comments_between_inline_entries() {
     for source in [
         "mcp_servers={\n  other={url='x'}, # keep this server\n  githits={url='y'}\n}\n",
@@ -358,7 +478,14 @@ fn compare_init_hosts_files() {
                         ),
                         Some("mcp_servers={other={url='fixture'},githits={command='old'}} # note"),
                     ],
-                    ConfigFormat::Yaml => continue,
+                    ConfigFormat::Yaml => [
+                        None,
+                        Some(""),
+                        Some(
+                            "# 設定\r\nmodel: kept\r\nmcp_servers:\r\n    githits: # keep\r\n        command: old\r\n",
+                        ),
+                        Some("mcp_servers: { other: {}, GitHits: { url: old } } # tail"),
+                    ],
                 };
                 for initial in inputs {
                     if let Some(text) = initial {
@@ -440,7 +567,7 @@ import {
 import { FileSystemServiceImpl } from "./src/services/filesystem-service";
 const fs = new FileSystemServiceImpl();
 const home = process.env.HOME;
-for (const format of ["json", "toml"]) {
+for (const format of ["json", "toml", "yaml"]) {
   const fixture = readFileSync(`crates/githits/tests/data/init-${format}.jsonl`, "utf8");
   for (const line of fixture.trim().split("\n")) {
     const { source, key, name, entry, expected } = JSON.parse(line);
