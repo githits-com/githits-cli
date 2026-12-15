@@ -17,7 +17,7 @@ macro_rules! trace {
 }
 
 mod command;
-pub(crate) use command::{InitArgs, argument_error};
+pub(crate) use command::InitArgs;
 mod config;
 #[cfg(test)]
 mod config_tests;

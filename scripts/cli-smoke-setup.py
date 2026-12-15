@@ -313,6 +313,12 @@ def compare_init(commands):
                       "--detect-agents --port x --json", "--bad --json", "bad",
                       "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
                       "--detect-agents --foo=bar", "--detect-agents --port --json",
+                      "--bad -- --json", "--bad --port", "--bad --json --port",
+                      "--detect-agents --bad --install-agents", "--verison", "-yxz",
+                      "--json --json --bad", "--bad --port x", "--bad --port=x",
+                      "--bad --install-agents --port x", "--bad -- --port x",
+                      "--bad --install-agents --port", "--bad --port --install-agents",
+                      "--bad --port 4 --port x", "--bad --port x --install-agents",
                       "--detect-agents --json --no-browser --skip-login --port 3030"):
             compare(flags)
         detect()

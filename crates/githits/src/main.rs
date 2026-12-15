@@ -331,9 +331,6 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
             ExitCode::FAILURE
         });
     }
-    if argv.get(1).is_some_and(|arg| arg == "init") {
-        return Err(init::argument_error(argv, &error));
-    }
     parser_error::print(&command, argv, &error);
     Err(ExitCode::FAILURE)
 }

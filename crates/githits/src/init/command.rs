@@ -1,14 +1,11 @@
 use super::status::{Check, State};
 use super::{Catalog, Paths, Profile, Scope, guidance, report};
 use crate::auth;
-use clap::{
-    Args,
-    error::{ContextKind, ErrorKind},
-};
+use clap::Args;
 use futures_util::future::join_all;
 use serde::Serialize;
 use serde_json::json;
-use std::{env, ffi::OsString, process::ExitCode};
+use std::{env, process::ExitCode};
 
 #[derive(Args)]
 #[command(args_override_self = true)]
@@ -62,78 +59,6 @@ fn invalid(message: &str, json: bool, parser: bool) -> ExitCode {
         eprintln!("{message}");
     }
     ExitCode::FAILURE
-}
-
-// Match Commander’s nearest-option suggestions, using Clap's own option set.
-fn unknown_option(raw: &str) -> String {
-    let mut message = format!("error: unknown option '{raw}'");
-    let Some(name) = raw.strip_prefix("--") else {
-        return message;
-    };
-    let command = InitArgs::augment_args(clap::Command::new("init"));
-    let mut best = 3;
-    let mut matches = Vec::new();
-    for candidate in command
-        .get_arguments()
-        .filter_map(|arg| arg.get_long())
-        .chain(["help"])
-    {
-        let length = name.chars().count().max(candidate.len());
-        if length > candidate.len() + 3 {
-            continue;
-        }
-        let distance = strsim::osa_distance(name, candidate);
-        if distance > best || (length - distance) * 5 <= length * 2 {
-            continue;
-        }
-        if distance < best {
-            matches.clear();
-            best = distance;
-        }
-        matches.push(format!("--{candidate}"));
-    }
-    matches.sort();
-    if !matches.is_empty() {
-        let prefix = if matches.len() > 1 { "one of " } else { "" };
-        message.push_str(&format!("\n(Did you mean {prefix}{}?)", matches.join(", ")));
-    }
-    message
-}
-
-pub(crate) fn argument_error(argv: &[OsString], error: &clap::Error) -> ExitCode {
-    let arg = error
-        .get(ContextKind::InvalidArg)
-        .map(ToString::to_string)
-        .unwrap_or_default();
-    let message = match error.kind() {
-        ErrorKind::ValueValidation if arg == "--port <port>" => {
-            let value = error
-                .get(ContextKind::InvalidValue)
-                .map(ToString::to_string)
-                .unwrap_or_default();
-            format!(
-                "error: option '{arg}' argument '{value}' is invalid. {}",
-                auth::PORT_REQUIREMENT
-            )
-        }
-        ErrorKind::InvalidValue => format!("error: option '{arg}' argument missing"),
-        ErrorKind::UnknownArgument | ErrorKind::TooManyValues if arg.starts_with('-') => {
-            let raw = argv
-                .iter()
-                .filter_map(|v| v.to_str())
-                .find(|s| s.split('=').next() == Some(&arg))
-                .unwrap_or(&arg);
-            unknown_option(raw)
-        }
-        _ => error.to_string().lines().next().unwrap_or_default().into(),
-    };
-    invalid(
-        &message,
-        argv.iter()
-            .take_while(|v| *v != "--")
-            .any(|v| v == "--json"),
-        true,
-    )
 }
 
 impl Scope {
