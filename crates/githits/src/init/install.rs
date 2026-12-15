@@ -240,7 +240,7 @@ pub(super) struct Guidance {
     pub changes: Option<Vec<Change>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Auth {
     Cursor,
     Hosted,
@@ -744,7 +744,7 @@ pub(super) async fn run(
     let auth = result.authentication(crate::auth::staged_status()).await;
     result.auth = auth
         .as_ref()
-        .copied()
+        .cloned()
         .unwrap_or(Auth::Local(StagedStatus::Unknown));
     if json {
         report::install_json(&result);
@@ -852,7 +852,10 @@ mod tests {
                 agent("cline", false, Success),
             ]);
             assert_eq!(
-                report.authentication(async { Ok(valid) }).await.unwrap(),
+                report
+                    .authentication(async { Ok(valid.clone()) })
+                    .await
+                    .unwrap(),
                 Auth::Local(valid)
             );
         }

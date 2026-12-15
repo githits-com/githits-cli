@@ -1,6 +1,7 @@
 import {
   AuthenticationError,
   MissingSignInDetailsError,
+  ServiceUrlConfigError,
   type TokenProvider,
 } from "@githits/core-internal";
 import { authEnvironmentReminder } from "../shared/auth-namespace.js";
@@ -152,12 +153,18 @@ export class TokenManager implements TokenProvider {
 
   /** A refresh kept only in this process cannot sign in a new agent session. */
   async savedSignInStatus(): Promise<"authenticated" | "required" | "unsaved"> {
-    const token = await this.getToken();
+    const token = await this.resolveToken("status");
     if (this.saveFailure) return "unsaved";
     return token === undefined ? "required" : "authenticated";
   }
 
   async getToken(): Promise<string | undefined> {
+    return this.resolveToken("request");
+  }
+
+  private async resolveToken(
+    use: "status" | "request",
+  ): Promise<string | undefined> {
     return withTelemetrySpan("token-manager.get-token", async () => {
       const activeForceRefresh = this.forceRefreshPromise;
       if (activeForceRefresh) {
@@ -196,6 +203,10 @@ export class TokenManager implements TokenProvider {
       } catch (error) {
         rethrowKeychainReadTimeout(error);
         if (error instanceof AuthenticationError && error.source === "local")
+          throw error;
+        // An existing request may still use the bearer. Setup needs to
+        // explain why the next session cannot refresh it.
+        if (use === "status" && error instanceof ServiceUrlConfigError)
           throw error;
         const bearer = this.validCachedBearer();
         if (bearer) return bearer;
@@ -347,6 +358,7 @@ export class TokenManager implements TokenProvider {
               return refreshResult(currentStoredTokens, false);
             }
           }
+          if (error instanceof ServiceUrlConfigError) throw error;
           if (this.refreshFailureMode === "return-undefined") {
             return refreshResult(undefined, false);
           }

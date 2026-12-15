@@ -267,9 +267,9 @@ fn failed_sign_in_advice(result: &Install<'_>) -> String {
     advice.join(" ")
 }
 
-fn login_commands(status: StagedStatus) -> (&'static str, &'static str) {
+fn login_commands(status: &StagedStatus) -> (&'static str, &'static str) {
     // An older session can still look valid to login after a refresh failed to save.
-    if status == StagedStatus::Unsaved {
+    if *status == StagedStatus::Unsaved {
         (
             "npx -y githits@latest login --force",
             "npx -y githits@latest login --force --no-browser",
@@ -323,12 +323,22 @@ fn invalid_override(reason: &str) -> String {
     )
 }
 
+const CHECK_SIGN_IN: &str = "npx -y githits@latest auth status";
+
+fn configuration_advice(reason: &str) -> String {
+    if let Some(fix) = reason.strip_suffix(", then run the command again.") {
+        format!("{fix}, then check your sign-in:")
+    } else {
+        format!("{reason} After fixing it, check your sign-in:")
+    }
+}
+
 pub(super) fn install_json(result: &Install<'_>) {
     let options = result.options;
     let requested = result.requested();
     let blocked = requested && result.auth == Auth::NotApplicable;
     let advice = failed_sign_in_advice(result);
-    let auth = match result.auth {
+    let auth = match &result.auth {
         Auth::Cursor => {
             json!({"required":null,"status":"managed_by_cursor","loginCommand":CURSOR_LOGIN,"verificationCommands":["agent mcp list","agent mcp list-tools GitHits"]})
         }
@@ -342,6 +352,10 @@ pub(super) fn install_json(result: &Install<'_>) {
         }
         Auth::Local(StagedStatus::InvalidOverride(reason)) => {
             json!({"required":null,"status":"not_checked","reason":invalid_override(reason)})
+        }
+        Auth::Local(StagedStatus::Configuration(reason)) => {
+            let reason = format!("{}\n{CHECK_SIGN_IN}", configuration_advice(reason));
+            json!({"required":null,"status":"not_checked","reason":reason})
         }
         Auth::Local(StagedStatus::Unknown) => {
             json!({"required":null,"status":"not_checked","command":LOGIN,"noBrowserCommand":NO_BROWSER})
@@ -365,7 +379,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     if local && result.remote().any(|a| a.id == "cursor") {
         lines.extend(verification("cursor", "Cursor"));
     }
-    if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) = result.auth {
+    if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) = &result.auth {
         let (login, _) = login_commands(status);
         lines.insert(format!("Ask the user before running {login}."));
         lines.insert("Browser sign-in happens outside chat and terminal input.".into());
@@ -373,8 +387,10 @@ pub(super) fn install_json(result: &Install<'_>) {
             "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat."
                 .into(),
         );
-    } else if let Auth::Local(StagedStatus::InvalidOverride(reason)) = result.auth {
+    } else if let Auth::Local(StagedStatus::InvalidOverride(reason)) = &result.auth {
         lines.insert(invalid_override(reason));
+    } else if let Auth::Local(StagedStatus::Configuration(reason)) = &result.auth {
+        lines.insert(format!("{}\n{CHECK_SIGN_IN}", configuration_advice(reason)));
     } else if result.auth == Auth::Local(StagedStatus::Unknown) {
         lines.insert("Sign-in status was not checked.".into());
         lines.insert(format!(
@@ -554,9 +570,9 @@ mod tests {
 
     #[test]
     fn only_unsaved_sessions_need_forced_login() {
-        assert_eq!(login_commands(StagedStatus::Required), (LOGIN, NO_BROWSER));
+        assert_eq!(login_commands(&StagedStatus::Required), (LOGIN, NO_BROWSER));
         assert_eq!(
-            login_commands(StagedStatus::Unsaved),
+            login_commands(&StagedStatus::Unsaved),
             (
                 "npx -y githits@latest login --force",
                 "npx -y githits@latest login --force --no-browser"

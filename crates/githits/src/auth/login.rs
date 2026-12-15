@@ -78,7 +78,12 @@ impl LoginArgs {
         {
             Ok(store) => store,
             Err(error) => {
-                write_login_error(&error.message);
+                // Startup configuration errors use the same width as auth status,
+                // including when stderr is redirected.
+                super::write_stderr(format_args!(
+                    "{}\n",
+                    crate::error_text(&error, crate::terminal::stderr_width(80))
+                ));
                 return ExitCode::FAILURE;
             }
         };

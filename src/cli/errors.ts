@@ -140,7 +140,9 @@ export function handleCliError(
 
   if (isUserFacingError(error)) {
     const message =
-      error instanceof BlankArgumentError
+      error instanceof BlankArgumentError ||
+      error instanceof ServiceUrlConfigError ||
+      error instanceof AuthConfigError
         ? wrapTerminalProse(error.message, deps.stderr.columns).join("\n")
         : error.message;
     deps.stderr.write(`${message}\n\n`);
