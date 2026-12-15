@@ -581,7 +581,9 @@ async fn isolated_commands() {
                 assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))
             }
-            Outcome::Failed(message) => ("failed", Some(message.as_str())),
+            Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
+                ("failed", Some(message.as_str()))
+            }
             Outcome::FileFailed(file::Error::InvalidConfig(_)) => {
                 ("failed", Some("invalid_config"))
             }
@@ -647,6 +649,7 @@ async fn plans_cover_supported_routes() {
                 let route = catalog.route(host, &paths, scope, profile);
                 for check in [Check::NotConfigured, Check::Disabled, Check::ProbeFailed] {
                     let scan = Scan {
+                        command_alias: None,
                         local_alias: None,
                         failed_check: None,
                         file_error: None,

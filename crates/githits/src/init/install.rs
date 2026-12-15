@@ -522,6 +522,28 @@ async fn install_agent<'a>(
         }
         Outcome::Unchanged => None,
         Outcome::Failed(message) => Some(message),
+        Outcome::RepairFailed { message, restore } => {
+            let retry = if restore.is_some() {
+                Options {
+                    profile: Some(scan.profile),
+                    ..options
+                }
+                .command(Some(id))
+            } else {
+                retry
+            };
+            if json {
+                let restore =
+                    restore.map_or_else(String::new, |cmd| format!("{cmd}\nOr run setup again:\n"));
+                Some(format!("{message}\n{restore}{retry} --json"))
+            } else {
+                agent.retry = Some(match restore {
+                    Some(cmd) => format!("{cmd}\n\n      Or run setup again:\n\n        {retry}"),
+                    None => retry,
+                });
+                Some(message)
+            }
+        }
         Outcome::CheckFailed { source, after } => {
             check_failure(&mut agent, paths, &source, after, retry, json);
             return agent;

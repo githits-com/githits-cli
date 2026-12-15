@@ -40,6 +40,7 @@ pub enum FailedCheck {
 }
 
 pub struct Scan {
+    pub(super) command_alias: Option<config::HostedAlias>,
     pub local_alias: Option<String>,
     pub failed_check: Option<FailedCheck>,
     pub state: State,
@@ -50,6 +51,7 @@ pub struct Scan {
 }
 
 struct ProbeResult {
+    command_alias: Option<config::HostedAlias>,
     inspection: Inspection,
     issue: Option<FileError>,
     failure: Option<FailedCheck>,
@@ -68,6 +70,7 @@ impl Catalog {
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
         let mut scan = Scan {
+            command_alias: None,
             local_alias: None,
             failed_check: None,
             state: State::NotDetected,
@@ -113,6 +116,13 @@ impl Catalog {
                     Check::Configured | Check::NonCanonical | Check::Disabled
                 ),
             };
+            return scan;
+        }
+        if let Some(alias) = result.command_alias.take() {
+            scan.command_alias = Some(alias);
+            scan.state = State::Checked(Check::NonCanonical);
+            scan.profile = requested.unwrap_or(Profile::Remote);
+            scan.config_path = Some(route.path);
             return scan;
         }
         // An exact Codex lookup cannot see another spelling in TOML.
@@ -197,20 +207,30 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
         serde_json::json!(route.path.to_string_lossy())
     );
     let mut detail = None;
+    let mut command_alias = None;
     let (inspection, issue) = match std::fs::read_to_string(&route.path) {
-        Ok(text) => (
-            config::inspect(
-                id == "claude-code" && route.method == Method::Cli,
-                route,
-                &text,
-                selection,
+        Ok(text) => {
+            if route.method == Method::Cli
+                && matches!(id, "claude-code" | "gemini-cli")
+                && let config::CommandEntry::Alias(alias) =
+                    config::command_entry(&text, id == "gemini-cli")
+            {
+                command_alias = Some(alias);
+            }
+            (
+                config::inspect(
+                    id == "claude-code" && route.method == Method::Cli,
+                    route,
+                    &text,
+                    selection,
+                )
+                .unwrap_or_else(|error| {
+                    detail = Some(config::file::Diagnostic::Syntax(error));
+                    Status(Check::ProbeFailed)
+                }),
+                None,
             )
-            .unwrap_or_else(|error| {
-                detail = Some(config::file::Diagnostic::Syntax(error));
-                Status(Check::ProbeFailed)
-            }),
-            None,
-        ),
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             match config::file::destination(&route.path) {
                 Ok(_) => (Status(Check::NotConfigured), None),
@@ -248,6 +268,7 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
         detail,
     });
     ProbeResult {
+        command_alias,
         inspection,
         issue,
         failure,
@@ -266,6 +287,7 @@ async fn probe(
             .await
             .unwrap_or(Check::ProbeFailed);
         return ProbeResult {
+            command_alias: None,
             inspection: Status(check),
             issue: None,
             failure: (check == Check::ProbeFailed).then_some(FailedCheck::Codex),
@@ -424,6 +446,28 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     #[cfg(windows)]
     use std::os::windows::process::ExitStatusExt;
+
+    #[test]
+    fn only_a_single_exact_hosted_alias_qualifies_for_command_repair() {
+        use config::CommandEntry::*;
+        use config::command_entry;
+        let hosted = super::super::Shape::Http.entry();
+        for entry in [
+            format!(r#""GitHits":{hosted},"GitHits":{hosted}"#),
+            format!(r#""GitHits":{hosted},"githits":{hosted}"#),
+            r#""GitHits":{"type":"http","url":"https://mcp.githits.com","disabled":true}"#.into(),
+            r#""GitHits":{"type":"http","url":"https://mcp.githits.com","timeout":5}"#.into(),
+            r#""GitHits":42"#.into(),
+        ] {
+            let text = format!(r#"{{"mcpServers":{{{entry}}}}}"#);
+            for gemini in [false, true] {
+                assert_eq!(command_entry(&text, gemini), Other);
+            }
+        }
+        let legacy = r#"{"mcpServers":{"GitHits":{"httpUrl":"https://mcp.githits.com"}}}"#;
+        assert_eq!(command_entry(legacy, false), Other);
+        assert!(matches!(command_entry(legacy, true), Alias(_)));
+    }
 
     #[test]
     fn pi_matches_package_rows_and_headings_not_path_fragments() {

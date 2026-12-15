@@ -1,6 +1,6 @@
 //! Ordered MCP mutations. The file transaction owns all format-specific changes.
 
-use super::config::{INVOCATION, file};
+use super::config::{self, CommandEntry, HostedAlias, INVOCATION, file};
 use super::status::{self, Check, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Route, Scope};
 use crate::auth::DEFAULT_MCP_URL;
@@ -18,6 +18,10 @@ pub(super) enum Outcome {
     Removed,
     Absent,
     Failed(String),
+    RepairFailed {
+        message: String,
+        restore: Option<String>,
+    },
     CheckFailed {
         source: status::FailedCheck,
         after: bool,
@@ -92,6 +96,7 @@ impl Invocation {
 }
 
 pub(super) struct Plan<'a> {
+    alias: Option<&'a HostedAlias>,
     catalog: &'a Catalog,
     paths: &'a Paths<'a>,
     id: &'a str,
@@ -130,11 +135,16 @@ impl Catalog {
             return None;
         }
         let binary = scan.available.as_ref().and_then(|a| a.command.as_deref());
+        let alias = if removing {
+            None
+        } else {
+            scan.command_alias.as_ref()
+        };
         let steps = match route.method {
             Method::ConfigFile => vec![Step::File],
             Method::Cli => {
                 let name = binary?.to_str()?;
-                cli_commands(id, &route, action)?
+                cli_commands(id, &route, action, alias)?
                     .into_iter()
                     .map(|cmd| Step::Command(name, cmd))
                     .collect()
@@ -164,6 +174,7 @@ impl Catalog {
             }
         };
         Some(Plan {
+            alias,
             catalog: self,
             paths,
             id,
@@ -192,6 +203,7 @@ impl Catalog {
                     route.server_name.to_ascii_lowercase(),
                 ))
                 .then(|| Plan {
+                    alias: None,
                     catalog: self,
                     paths,
                     id,
@@ -206,7 +218,12 @@ impl Catalog {
     }
 }
 
-fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invocation>> {
+fn cli_commands(
+    id: &str,
+    route: &Route<'_>,
+    action: Action,
+    alias: Option<&HostedAlias>,
+) -> Option<Vec<Invocation>> {
     let name = route.server_name;
     let steps = match id {
         "claude-code" | "gemini-cli" => {
@@ -219,7 +236,13 @@ fn cli_commands(id: &str, route: &Route<'_>, action: Action) -> Option<Vec<Invoc
             } else {
                 vec![Invocation::cleanup(&["extensions", "uninstall", "githits"])]
             };
-            let remove = if claude {
+            let remove = if let Some(alias) = alias {
+                if claude {
+                    Invocation::new(&["mcp", "remove", &alias.key, "--scope", "user"])
+                } else {
+                    Invocation::new(&["mcp", "remove", "--scope", "user", &alias.key])
+                }
+            } else if claude {
                 Invocation {
                     kind: Kind::ClaudeRemoval,
                     ..Invocation::new(&["mcp", "remove", name, "--scope", "user"])
@@ -397,7 +420,50 @@ impl Plan<'_> {
                             }
                         }
                     }
-                    match self.run(binary, cmd).await {
+                    let repair = self.alias.filter(|_| cmd.args[0] == "mcp");
+                    let removing = cmd.args.get(1).is_some_and(|arg| arg == "remove");
+                    if let Some(alias) = repair
+                        && removing
+                    {
+                        let current = self.current_entry();
+                        if !matches!(&current,CommandEntry::Alias(original) if original==alias) {
+                            let path = self.paths.display(&self.route.path);
+                            result.outcome = Outcome::RepairFailed {
+                                message: if current == CommandEntry::Unreadable {
+                                    format!(
+                                        "Could not read `{path}`. Make sure the file is readable, then run setup again:"
+                                    )
+                                } else {
+                                    format!(
+                                        "The `{}` entry changed while setup was running, so it was left as it is. Run setup again:",
+                                        alias.key
+                                    )
+                                },
+                                restore: None,
+                            };
+                            return result;
+                        }
+                    }
+                    let executed = self.run(binary, cmd).await;
+                    if let Some(alias) = repair {
+                        let current = self.current_entry();
+                        let expected = if removing {
+                            CommandEntry::Missing
+                        } else {
+                            CommandEntry::Canonical
+                        };
+                        if executed.is_err() || current != expected {
+                            if matches!(executed, Ok(true)) {
+                                result.changes.push(Change::Command {
+                                    command: cmd.display(binary),
+                                    ran: true,
+                                });
+                            }
+                            result.outcome = self.repair_failure(alias, binary, current, removing);
+                            return result;
+                        }
+                    }
+                    match executed {
                         Ok(ran) => {
                             result.changes.push(Change::Command {
                                 command: cmd.display(binary),
@@ -470,6 +536,53 @@ impl Plan<'_> {
             }
         }
         result
+    }
+
+    fn repair_failure(
+        &self,
+        alias: &HostedAlias,
+        binary: &str,
+        current: CommandEntry,
+        removing: bool,
+    ) -> Outcome {
+        let key = &alias.key;
+        if current == CommandEntry::Missing {
+            return Outcome::RepairFailed {
+                message: format!(
+                    "The hosted `{key}` entry was removed, but setup did not finish. To restore it:"
+                ),
+                restore: Some(format!(
+                    "{binary} mcp add --transport http --scope user {key} {DEFAULT_MCP_URL}"
+                )),
+            };
+        }
+        let message = if removing
+            && matches!(current,CommandEntry::Alias(ref original) if original==alias)
+        {
+            let name = &self.catalog.hosts[self.id].name;
+            format!(
+                "`{key}` is still listed after `{binary} mcp remove`. Remove it in {name} MCP settings, then run setup again:"
+            )
+        } else {
+            "Could not confirm a single `githits` entry. Check the MCP settings, then run setup again:".into()
+        };
+        Outcome::RepairFailed {
+            message,
+            restore: None,
+        }
+    }
+
+    fn current_entry(&self) -> CommandEntry {
+        match std::fs::read_to_string(&self.route.path) {
+            Ok(text) => config::command_entry(&text, self.id == "gemini-cli"),
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && file::destination(&self.route.path).is_ok() =>
+            {
+                CommandEntry::Missing
+            }
+            Err(_) => CommandEntry::Unreadable,
+        }
     }
 
     async fn run(&self, binary: &str, step: &Invocation) -> Result<bool, String> {

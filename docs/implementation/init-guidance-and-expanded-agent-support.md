@@ -107,6 +107,18 @@ history. Cursor has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.
 
+Claude Code and Gemini CLI user setup use host commands to repair a
+single differently capitalized key whose complete value is the hosted
+HTTP entry. Gemini also accepts the older `httpUrl` form. After legacy
+cleanup, setup rechecks the original key and value, removes that exact
+name and confirms absence before adding `githits`. It verifies one
+canonical entry with the selected transport. An explicit local migration
+uses the same sequence. If replacement fails and the entry is gone,
+setup prints a command to restore the previous hosted name and a scoped
+retry. This retry pins the chosen transport because an empty file no
+longer tells setup to preserve hosted access. If the original entry
+changed or remains installed, the retry keeps the original flags.
+
 Staged `installableIds` remains
 MCP-only; `actionableIds` adds guidance repair. The top-level `setupProfile` is
 `remote`, `local`, or `preserve`; per-agent `setupProfile` and `transport` report

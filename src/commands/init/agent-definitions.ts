@@ -11,11 +11,13 @@ import {
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   combineSetupStatuses,
+  commandEntry,
   configFileCheck,
   type FailedCheck,
   type FileProblem,
   type FileSetupCheck,
   getSetupCheckStatus,
+  type HostedAlias,
   type SetupCheck,
   type SetupCheckStatus,
 } from "./setup-handlers.js";
@@ -39,6 +41,7 @@ export type NonEmptyCliCommands = [CliCommand, ...CliCommand[]];
  * Supports multi-step installs (e.g., legacy cleanup followed by MCP add).
  */
 export interface CliSetup {
+  repair?: { path: string; name: string; gemini: boolean; alias: HostedAlias };
   /** Config location for recovery when the host CLI owns the probe. */
   configPath?: string;
   method: "cli";
@@ -1283,8 +1286,38 @@ async function scanSingleAgent(
             alias = name;
           },
         };
+  // Reuse the user probe bytes for the two exact-name host commands.
+  let repair: CliSetup["repair"];
+  let initial = transport(config);
+  if (
+    agent.preserveTransport !== undefined &&
+    scope === "user" &&
+    (agent.id === "claude-code" || agent.id === "gemini-cli") &&
+    config.method === "cli" &&
+    config.check?.kind === "file"
+  ) {
+    const check = config.check;
+    const gemini = agent.id === "gemini-cli";
+    initial = {
+      ...config,
+      check: {
+        ...check,
+        evaluateContent(content, onInvalid) {
+          const entry = commandEntry(content, gemini);
+          if (typeof entry === "object")
+            repair = {
+              path: check.path,
+              name: agent.name,
+              gemini,
+              alias: entry,
+            };
+          return check.evaluateContent(content, onInvalid);
+        },
+      },
+    };
+  }
   let checkStatus = await getSetupCheckStatus(
-    transport(config),
+    initial,
     fs,
     execService,
     trace,
@@ -1301,6 +1334,7 @@ async function scanSingleAgent(
   if (
     agent.preserveTransport !== undefined &&
     agent.mcpTransport !== "http" &&
+    !repair &&
     (codexMiss ||
       (agent.preserveTransport &&
         (checkStatus === "non_canonical" || codexLookup)))
@@ -1358,6 +1392,37 @@ async function scanSingleAgent(
             path: remoteConfig.configPath,
           };
       }
+    }
+  }
+  if (repair && config.method === "cli") {
+    if (agent.preserveTransport) {
+      const remote = resolveInitAgent(agent, "remote");
+      Object.assign(scannedAgent, remote, {
+        preserveTransport: true,
+        resolvedSetupConfig: getAgentSetupConfig(
+          remote,
+          fs,
+          scope,
+          setupContext,
+        ),
+      });
+    }
+    const selected = scannedAgent.resolvedSetupConfig;
+    if (selected?.method === "cli") {
+      const { key } = repair.alias;
+      scannedAgent.resolvedSetupConfig = {
+        ...selected,
+        repair,
+        commands: selected.commands.map((cmd) =>
+          cmd.args[0] === "mcp" && cmd.args[1] === "remove"
+            ? {
+                command: cmd.command,
+                args: cmd.args.map((arg) => (arg === "githits" ? key : arg)),
+              }
+            : cmd,
+        ),
+      };
+      checkStatus = "non_canonical";
     }
   }
   // The host add commands address exact names. Use the same user file as

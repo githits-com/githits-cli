@@ -4662,7 +4662,25 @@ async function installSelectedAgents(
       changes: result.changes,
       unconfirmed: result.unconfirmed,
     };
-    if (result.retrySetup) {
+    if (result.repairFailure) {
+      const { restore } = result.repairFailure;
+      const retry = formatInstallCommand(
+        [agent.id],
+        scope,
+        restore
+          ? {
+              ...commandOptions,
+              setupProfile: agent.setupProfile,
+            }
+          : commandOptions,
+      );
+      if (stagedOutput === "json")
+        outcome.message += `\n${restore ? restore + "\nOr run setup again:\n" : ""}${retry} --json`;
+      else
+        outcome.retryCommand = restore
+          ? `${restore}\n\n      Or run setup again:\n\n        ${retry}`
+          : retry;
+    } else if (result.retrySetup) {
       if (
         result.changes?.some((change) => change.change === "ran") ||
         (commandOptions.guidanceRequested && !hasDuplicateServers(agent)) ||

@@ -28,6 +28,7 @@ import type {
 } from "./setup-handlers.js";
 import {
   classifyConfigSetupContent,
+  commandEntry,
   detectConfigFormat,
   dispatchSetupCheck,
   executeCliSetup,
@@ -53,6 +54,27 @@ import {
   removeManagedBlock,
   removeServerConfig,
 } from "./setup-handlers.js";
+
+it("limits host command repair to one exact hosted alias", () => {
+  const entry = '{"type":"http","url":"https://mcp.githits.com"}';
+  for (const members of [
+    `"GitHits":${entry},"GitHits":${entry}`,
+    `"GitHits":${entry},"githits":${entry}`,
+    '"GitHits":{"type":"http","url":"https://mcp.githits.com","disabled":true}',
+    '"GitHits":{"type":"http","url":"https://mcp.githits.com","timeout":5}',
+    '"GitHits":42',
+  ]) {
+    for (const gemini of [true, false])
+      expect(commandEntry(`{"mcpServers":{${members}}}`, gemini)).toBe("other");
+  }
+  const legacy =
+    '{"mcpServers":{"GitHits":{"httpUrl":"https://mcp.githits.com"}}}';
+  expect(commandEntry(legacy, false)).toBe("other");
+  expect(commandEntry(legacy, true)).toEqual({
+    key: "GitHits",
+    shape: "httpUrl",
+  });
+});
 
 describe("detectConfigFormat", () => {
   it("returns json for strict JSON", () => {
