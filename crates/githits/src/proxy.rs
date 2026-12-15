@@ -46,7 +46,23 @@ pub(crate) fn client_error(error: &reqwest::Error, context: &str) -> Failure {
         })
     {
         return configuration(
-            "GitHits could not load any trusted root certificates. Set SSL_CERT_FILE to the path of a trusted PEM bundle. To use system certificates, unset SSL_CERT_FILE and SSL_CERT_DIR and install the ca-certificates package.",
+            match (
+                std::env::var_os("SSL_CERT_FILE").is_some(),
+                std::env::var_os("SSL_CERT_DIR").is_some(),
+            ) {
+                (false, false) => {
+                    "GitHits cannot make secure connections because this system has no trusted certificates. Install the ca-certificates package, or set SSL_CERT_FILE to a trusted PEM certificate bundle."
+                }
+                (true, false) => {
+                    "GitHits found no trusted certificates in SSL_CERT_FILE. Point it to a trusted PEM certificate bundle, or unset it to use the system certificates."
+                }
+                (false, true) => {
+                    "GitHits found no trusted certificates in SSL_CERT_DIR. Point it to a directory of trusted PEM certificates, or unset it to use the system certificates."
+                }
+                (true, true) => {
+                    "GitHits found no trusted certificates in SSL_CERT_FILE or SSL_CERT_DIR. Point them to trusted PEM certificates, or unset both to use the system certificates."
+                }
+            },
         );
     }
     configuration(context)

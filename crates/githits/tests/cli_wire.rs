@@ -40,10 +40,10 @@ fn requires_https_for_non_loopback_overrides_before_loading_credentials() {
 #[test]
 fn missing_trusted_roots_explain_how_to_configure_tls() {
     let home = tempfile::tempdir().unwrap();
-    for args in [
-        &["pkg", "info", "npm:express"][..],
-        &["settings"],
-        &["login", "--no-browser"],
+    for (args, file, dir) in [
+        (&["pkg", "info", "npm:express"][..], true, false),
+        (&["settings"][..], false, true),
+        (&["login", "--no-browser"][..], true, true),
     ] {
         for json in [false, true] {
             if json && args[0] == "login" {
@@ -58,7 +58,8 @@ fn missing_trusted_roots_explain_how_to_configure_tls() {
                 .envs((args[0] != "login").then_some(("GITHITS_API_TOKEN", "synthetic-token")))
                 .env("GITHITS_PUBLIC_API_URL", "http://127.0.0.1:1")
                 .env("GITHITS_ACCOUNTS_URL", "http://127.0.0.1:1")
-                .env("SSL_CERT_DIR", home.path())
+                .envs(file.then_some(("SSL_CERT_FILE", home.path().join("missing.pem"))))
+                .envs(dir.then_some(("SSL_CERT_DIR", home.path())))
                 .args(args)
                 .args(json.then_some("--json"))
                 .output()
@@ -74,11 +75,11 @@ fn missing_trusted_roots_explain_how_to_configure_tls() {
                 assert!(message.lines().all(|line| line.len() <= 80), "{message}");
             }
             let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(text.contains("trusted root certificates"), "{text}");
-            assert!(
-                text.contains("ca-certificates")
-                    && text.contains("unset SSL_CERT_FILE and SSL_CERT_DIR")
-            );
+            assert!(text.contains("no trusted certificates"), "{text}");
+            assert_eq!(text.contains("SSL_CERT_FILE"), file);
+            assert_eq!(text.contains("SSL_CERT_DIR"), dir);
+            assert!(text.contains("unset"));
+            assert!(!text.contains(home.path().to_str().unwrap()));
             assert!(!text.contains("GITHITS_PUBLIC_API_URL"));
         }
     }
