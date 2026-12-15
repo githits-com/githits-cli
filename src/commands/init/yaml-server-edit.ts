@@ -12,6 +12,7 @@ import {
 type Member = YAMLMap.Parsed["items"][number];
 
 interface Edit {
+  keepFinalNewline?: boolean;
   start: number;
   end: number;
   text: string;
@@ -236,12 +237,7 @@ function commentStart(source: string, end: number): number {
   return end + (/^[ \t]+(?=#)/.exec(source.slice(end))?.[0].length ?? 0);
 }
 
-function removeBlock(
-  source: string,
-  pair: Member,
-  empty: boolean,
-  previous: Member | undefined,
-): Edit {
+function removeBlock(source: string, pair: Member, empty: boolean): Edit {
   const start = pairStart(pair);
   const end = afterComments(
     source,
@@ -259,11 +255,11 @@ function removeBlock(
   const line = source.lastIndexOf("\n", start - 1) + 1;
   const suffix = /^[ \t]*(?:\r?\n|$)/.exec(source.slice(finish));
   if (!suffix) return { start, end: commentStart(source, finish), text };
-  let stop = finish + suffix[0].length;
-  // A preceding |+ or >+ scalar would absorb these blank lines.
-  const prior = previous?.value && boundary(previous.value);
-  if (prior?.keepsNewlines && prior.end === line)
-    stop += /^(?:[ \t]*\r?\n)+/.exec(source.slice(stop))?.[0].length ?? 0;
+  const stop = afterComments(
+    source,
+    finish + suffix[0].length,
+    indent(source, start),
+  );
   return { start: line, end: stop, text };
 }
 
@@ -370,20 +366,27 @@ function patch(
   const removed = new Set(matches);
   if (map.flow) edits.push(...removeFlow(source, map, removed));
   else {
-    let previous: Member | undefined;
+    // A surviving |+ or >+ scalar owns its final newline through any
+    // contiguous run of removed entries. Never attach extra blank lines.
+    let scalarEnd: number | undefined;
     for (const pair of map.items) {
       if (!removed.has(pair)) {
-        previous = pair;
+        const prior = pair.value && boundary(pair.value);
+        scalarEnd = prior?.keepsNewlines ? prior.end : undefined;
         continue;
       }
-      edits.push(
-        removeBlock(
-          source,
-          pair,
-          pair === first && matches.length === map.items.length,
-          previous,
-        ),
+      const edit = removeBlock(
+        source,
+        pair,
+        pair === first && matches.length === map.items.length,
       );
+      if (edit.start === scalarEnd && !edit.text) {
+        edit.end +=
+          /^(?:[ \t]*\r?\n)+/.exec(source.slice(edit.end))?.[0].length ?? 0;
+        scalarEnd = edit.end;
+        if (scalarEnd === source.length) edit.keepFinalNewline = true;
+      }
+      edits.push(edit);
     }
   }
   return edits;
@@ -422,7 +425,12 @@ export function editYamlServer(
     // must precede the added member, so apply the member first.
     for (const edit of edits.reverse().sort((a, b) => b.start - a.start))
       result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
-    if (!value && !source.endsWith("\n")) result = result.replace(/\r?\n$/, "");
+    if (
+      !value &&
+      !source.endsWith("\n") &&
+      !edits.some((edit) => edit.keepFinalNewline)
+    )
+      result = result.replace(/\r?\n$/, "");
     if (!isDeepStrictEqual(parse(result), expected)) throw new Error();
     return bom + result;
   } catch {

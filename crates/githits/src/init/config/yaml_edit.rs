@@ -360,7 +360,7 @@ fn key_comments(s: &str, pair: &Pair, nl: &str) -> String {
         .join(&format!("{nl}{}", indent(s, pair.start)))
 }
 
-fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str, previous: Option<&Pair>) -> Patch {
+fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str) -> Patch {
     let mut end = after_comments(s, p.end, indent(s, p.start));
     if s[..end].ends_with('\n') {
         end -= 1;
@@ -378,12 +378,7 @@ fn remove_block(s: &str, p: &Pair, empty: bool, nl: &str, previous: Option<&Pair
     }
     let suffix = gap(s, end);
     if suffix == s.len() || s[suffix..].starts_with(['\r', '\n']) {
-        let mut stop = after_line(s, suffix);
-        if previous.is_some_and(|prev| prev.value.keeps_newlines && prev.end == line(s, p.start)) {
-            while stop < s.len() && s[gap(s, stop)..].starts_with(['\r', '\n']) {
-                stop = after_line(s, stop);
-            }
-        }
+        let stop = after_comments(s, after_line(s, suffix), indent(s, p.start));
         (line(s, p.start)..stop, String::new())
     } else {
         (p.start..comment_start(s, end), String::new())
@@ -486,6 +481,7 @@ pub(super) fn edit(
         })
         .unwrap_or(2);
     let mut edits = Vec::<Patch>::new();
+    let mut scalar_end = None;
     if let Some(parent) = fields.iter().find(|p| p.key.scalar.as_deref() == Some(key)) {
         let map = parent.value;
         if map.mapping {
@@ -508,10 +504,23 @@ pub(super) fn edit(
                 }
                 if map.block {
                     let empty = selected.iter().all(|b| *b);
+                    // Track the end of a surviving scalar across contiguous
+                    // removals so its original trailing newlines stay intact.
                     for (i, p) in items.iter().enumerate() {
-                        if selected[i] {
-                            edits.push(remove_block(s, p, empty && i == 0, nl, items[..i].last()));
+                        if !selected[i] {
+                            scalar_end = p.value.keeps_newlines.then_some(p.end);
+                            continue;
                         }
+                        let (mut span, text) = remove_block(s, p, empty && i == 0, nl);
+                        if Some(span.start) == scalar_end && text.is_empty() {
+                            while span.end < s.len()
+                                && s[gap(s, span.end)..].starts_with(['\r', '\n'])
+                            {
+                                span.end = after_line(s, span.end);
+                            }
+                            scalar_end = Some(span.end);
+                        }
+                        edits.push((span, text));
                     }
                 } else {
                     remove_flow(s, map, &items, &selected, nl, &mut edits);
@@ -536,7 +545,11 @@ pub(super) fn edit(
         boundary = span.start;
         result.replace_range(span, &text);
     }
-    if replacement.is_none() && !s.ends_with('\n') && result.ends_with('\n') {
+    if scalar_end != Some(s.len())
+        && replacement.is_none()
+        && !s.ends_with('\n')
+        && result.ends_with('\n')
+    {
         result.pop();
         if result.ends_with('\r') {
             result.pop();

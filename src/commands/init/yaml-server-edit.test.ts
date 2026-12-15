@@ -189,6 +189,19 @@ describe("Hermes YAML source edits", () => {
       content: before + "  # keep\n",
     });
   });
+  it("keeps a scalar's last newline through contiguous removals", () => {
+    const prefix = "mcp_servers:\n  other:\n    text: |+\n      preserved\n\n";
+    for (const tail of [
+      "  GitHits: {url: old}\n      # nested\n",
+      "  GitHits: {url: old}\n  githits: {url: old}\n\n",
+      "  GitHits:\n    url: old",
+    ]) {
+      expect(remove(prefix + tail)).toEqual({
+        status: "removed",
+        content: prefix,
+      });
+    }
+  });
   it("appends before a footer after an empty field in a neighboring server", () => {
     const prefix = "mcp_servers:\n  other:\n    key:\n";
     expect(add(prefix + "# footer\n")).toEqual({
