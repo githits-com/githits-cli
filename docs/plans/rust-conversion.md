@@ -1165,10 +1165,43 @@ out of the transport-neutral tool library.
        hosted-only installs. No live
        credentials or sign-in. Keep Windows redirected checks. Update
        the native setup contract and add a native-only fragment.
-   - **C. Hosted sign-in.** Compare hosted status, per-command consent,
-     sequential sign-in and rechecks with stub agents. Prepare these
-     interactions before exposing guided setup. Inject consent choices
-     for tests. The guided flow supplies the terminal input in B.
+   - **C. Hosted sign-in.** Prepare the native guided flow against
+     `src/commands/init/host-auth{,-status}.ts`. Assume the caller supplies
+     selected usable hosted connections in display order, including unchanged
+     ones. Share that selection with terminal completion and deduplicate by
+     agent. Keep failed installs, local routes and unselected hosts out.
+     - Init owns host commands and status interpretation. GitHits OAuth
+       does not own another application's browser flow or storage. Keep
+       prompt input injected until B. Leave `--yes`, `--skip-login`,
+       staged, detection and redirected paths free of hosted probes and
+       login commands. No new flags or dependencies.
+     - Check Claude Code user scope unless managed, Codex, Kilo and
+       OpenCode. Retain manual instructions for every unsupported host.
+       Use the scanned command and existing bounded probe runner. Check
+       advertised capabilities first (5 seconds), then status (10 seconds).
+       Require both a list subcommand and named login support before
+       invoking named auth list. Classify only the single expected server
+       at the canonical endpoint with the host's scope and status evidence.
+       Never print captured data or read a host credential file.
+     - Use one temporary user-scope working directory, removing it only
+       when empty. Keep the project working directory for project scope.
+       Resolve relative host homes and config paths against the original
+       directory in the child environment only. Preserve Windows shims.
+     - Show statuses, offer the overall choice and show each required
+       command before individual consent. Run sequentially with inherited
+       streams and preserve terminal modes using existing platform crates.
+       On signal or exit 130 stop and retain unresolved instructions.
+       Otherwise recheck even after failure. Only already confirmed hosts
+       or successful commands followed by authenticated status lose their
+       instructions. Optional failures leave setup success intact. Carry
+       Claude's supported login command into unresolved instructions.
+     - Exercise shared synthetic fixtures in both hosts. Check capability
+       and status parsing, duplicate and noisy output, scope isolation,
+       managed Claude, child environment, command order, skip, cancellation,
+       failure and recheck, unresolved instructions and terminal restoration
+       with stubs and isolated PTYs. Preserve the existing public comparisons.
+       Document the adapter contract. No live sign-in. B supplies the input
+       implementation and the end-to-end interactive CLI comparison.
    - **B. Guided setup.** Compare a terminal input crate and line-based
      prompts for accessibility, release size and dependency cost before
      choosing the input layer. Add interactive profile, scope, agent,
