@@ -373,6 +373,10 @@ on transitive package rows in the public aggregate. JSON also needs them on
 current-version advisories. Latest version, advisory assessment, statement
 evidence, ranking, migration guides and Pub admission remain public API gaps.
 Standalone changelog statements differ from upgrade review's range analysis.
+Complete statement evidence in the aggregate waits on the planned single-call
+backend field described in the
+[open backlog](open-backlog.md#single-call-statement-evidence); the public API
+replaces its per-package paging prerequisite with that field.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and

@@ -115,6 +115,41 @@ The new aggregate `changelog.statements` contract exposes per-version coverage
 membership and complete pages beyond the legacy risk-item cap. Client adoption
 is documented in [upgrade review](../implementation/pkg-upgrade-review.md).
 
+### Single-call statement evidence
+
+Detailed TypeScript reviews currently fetch statement pages with sequential
+continuations: a warm Django review takes 7 requests and 5.5 to 6.9 seconds.
+The backend plans an additive
+`PackageUpgradeChangelog.evidence(selection: UpgradeEvidenceSelection! = FOCUSED)`
+field. It returns `totalCount`, `matchingCount`, `coverage` and `items`, using the
+existing statement types, for 1 to 30 ordered reviews in one aggregate request.
+It has no offsets, no cap and no partial results. If the backend cannot deliver
+a complete response, that becomes a product decision before any limit is added.
+
+- `FOCUSED` drops only statements classified as no impact. `ACTIONABLE` keeps
+  must-act statements, `IMPORTANT` adds should-know statements, and `ALL` keeps
+  everything. These map one-to-one onto the existing `focused`, `actionable`,
+  `important` and `all` filters. One selection applies to every review in the
+  request.
+- Coverage separates unassessed statements (null classification) from oversized
+  unclassified ones. Both stay visible, so a partly assessed review never reads
+  as clean.
+- Compact triage selects counts and coverage only, never `items`. Wire-selection
+  tests assert this for compact and detailed views.
+- `riskCoverage` and `migrationGuides` remain sibling fields. Legacy statement
+  fields are unchanged.
+
+Client adoption replaces the `changelog.statements` page loop and the per-package
+continuations in TypeScript and in the public API. Rust already makes one public
+aggregate request. Statement evidence reaches it when the public API adds its
+planned statement selection on top of this field.
+Acceptance: one request per review batch in every host, measured against the
+7-request Django baseline, and a 30-review payload under `all` that completes
+inside the existing timeout chain. Detailed development sizes so far are
+Django 4.2.1 to 5.2.1 with 630 items (489 KB) under `all` and 244 (198 KB) under
+`focused`, and Biome 2.4.2 to 2.4.15 with 875 items (820 KB) under `all` and
+8 under `focused`. Start once the field exists in the development backend.
+
 Structured supersession/revert relationships remain unavailable. That requires
 backend API design, not client heuristics, and stays outside this migration.
 Preserve the concrete requirements in the
