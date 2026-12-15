@@ -53,7 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   log.mockRestore();
   error.mockRestore();
-  process.exitCode = oldExit;
+  process.exitCode = oldExit ?? 0;
   Object.defineProperty(process, "platform", {
     configurable: true,
     value: oldPlatform,
@@ -194,6 +194,9 @@ describe("direct CLI setup", () => {
       expect(process.exitCode).toBe(1);
       expect(output).toContain("This file was left unchanged.");
       expect(output).toContain(
+        "Next Steps ---------- Open a new coding agent session to load the CLI skills.",
+      );
+      expect(output).toContain(
         `then run setup again: npx githits@latest init${project ? " --project" : ""} --skip-login`,
       );
       expect(output).not.toContain("--install-agents");
@@ -303,6 +306,7 @@ describe("direct CLI setup", () => {
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(f.prompts.confirm).not.toHaveBeenCalled();
     expect(output).toContain("sign-in is still required");
+    expect(output).not.toContain("Open a new coding agent session");
     expect(output).not.toContain("CLI is ready");
     assertNoMcpCalls(f);
   });
@@ -378,6 +382,11 @@ describe("direct CLI setup", () => {
     expect(Object.keys(f.files)).toHaveLength(4);
     expect(output).toContain("Sign-in unavailable");
     expect(output).toContain("sign-in was not checked");
+    expect(
+      log.mock.calls.map((call: unknown[]) => call[0]).join("\n"),
+    ).toContain(
+      "sign-in was not checked\n\n      npx githits@latest login\n\n  Open a new coding agent session",
+    );
     expect(output).not.toContain("CLI is ready");
   });
   for (const failure of ["write", "verification"])

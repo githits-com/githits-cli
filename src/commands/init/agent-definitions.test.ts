@@ -3318,6 +3318,69 @@ describe("scanAgents", () => {
     });
   }
 
+  for (const scope of ["user", "project"] as const) {
+    for (const [mode, entryProfile, adapter, profile, expected] of [
+      ["preserve", "remote", "absent", "remote", "not_configured"],
+      ["preserve", "remote", "present", "remote", "configured"],
+      ["preserve", "remote", "failed", "remote", "probe_failed"],
+      ["preserve", "local", "absent", "local", "not_configured"],
+      ["preserve", "disabled", "absent", "local", "disabled"],
+      ["preserve", "invalid", "absent", "local", "probe_failed"],
+      ["local", "remote", "absent", "local", "non_canonical"],
+      ["remote", "local", "absent", "remote", "non_canonical"],
+    ] as const) {
+      it(`scans Pi ${scope} ${entryProfile} with ${adapter} adapter in ${mode} mode`, async () => {
+        const path =
+          scope === "project"
+            ? "/current/dir/.mcp.json"
+            : "/home/test/.pi/agent/mcp.json";
+        const entry = {
+          ...(entryProfile === "local"
+            ? { command: "npx", args: ["-y", "githits@latest", "mcp", "start"] }
+            : {
+                url: REMOTE_MCP_URL,
+                ...(scope === "project" && { type: "http" }),
+              }),
+          ...(scope === "user" && { lifecycle: "eager", directTools: true }),
+          ...(entryProfile === "disabled" && { disabled: true }),
+        };
+        const { fs, execService } = createScanMocks({
+          configFiles: {
+            [path]:
+              entryProfile === "invalid"
+                ? "{"
+                : JSON.stringify({ mcpServers: { GitHits: entry } }),
+          },
+          execResults: {
+            [`${lookupCommandFor()} pi`]: {
+              exitCode: 0,
+              stdout: "pi",
+              stderr: "",
+            },
+            "pi list": {
+              exitCode: adapter === "failed" ? 1 : 0,
+              stdout: adapter === "present" ? "npm:pi-mcp-adapter" : "",
+              stderr: "",
+            },
+          },
+        });
+        const scan = await scanAgents(
+          getInitAgentDefinitions(mode).filter((a) => a.id === "pi"),
+          fs,
+          execService,
+          { scope },
+        );
+        const [agent] = [...scan.alreadyConfigured, ...scan.needsSetup];
+        expect(agent).toMatchObject({
+          setupProfile: profile,
+          resolvedSetupCheckStatus: expected,
+          resolvedSetupConfig: { method: "composite" },
+        });
+        expect(execService.exec).toHaveBeenCalledTimes(2);
+      });
+    }
+  }
+
   it("does not categorize pi as configured for similarly named adapter output", async () => {
     const lookupCmd = lookupCommandFor();
     const { fs, execService } = createScanMocks({

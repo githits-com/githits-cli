@@ -173,6 +173,11 @@ true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both hosts. Other scopes and unrelated server entries are preserved.
 
+In preserve mode, Pi selects the transport from the MCP file independently
+of adapter availability. A missing adapter still requires setup. Installing
+it leaves a canonical hosted or local entry intact. A failed package check
+blocks installation even when the file is already configured.
+
 Pi user checks ignore the project section of `pi list` and diagnostics
 about project settings. Project setup can use an adapter in either scope.
 A positive package listing establishes presence. A failed list or a

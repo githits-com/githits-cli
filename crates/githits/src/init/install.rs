@@ -260,11 +260,21 @@ impl Install<'_> {
                 .is_some_and(|g| g.status == Status::Failed)
     }
     pub fn changed(&self) -> bool {
-        self.agents.iter().any(|a| a.status == Status::Success)
+        // A failed verification can still leave changes to reload.
+        let changed = |status: Status, changes: &Option<Vec<Change>>| {
+            changes.as_ref().map_or(status == Status::Success, |items| {
+                items.iter().any(|item| match item {
+                    Change::File { change, .. } | Change::Command { change, .. } => {
+                        *change != "unchanged"
+                    }
+                })
+            })
+        };
+        self.agents.iter().any(|a| changed(a.status, &a.changes))
             || self
                 .guidance
                 .as_ref()
-                .is_some_and(|g| g.status == Status::Success)
+                .is_some_and(|g| changed(g.status, &g.changes))
     }
     pub fn remote(&self) -> impl Iterator<Item = &Agent<'_>> {
         self.agents.iter().filter(|a| a.usable() && a.hosted)

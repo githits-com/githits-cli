@@ -921,10 +921,34 @@ out of the transport-neutral tool library.
      otherwise makes plain login return early. Test with synthetic
      refresh and storage results. Update the CLI commands, setup output
      and Rust workspace guides. Render both hosts for copy review.
-   - Choose Pi transport from the file independently of adapter presence.
-     The current TypeScript probe can replace a working hosted Claude
-     project entry while installing Pi's missing adapter. Compare against
-     the explicit hosted result until the separate paired probe fix.
+   - **Paired Pi transport preservation.** In TypeScript preserve mode,
+     determine Pi's transport from the MCP file independently of the
+     adapter. A missing adapter currently causes a working hosted entry
+     to be replaced with stdio, including the project entry shared with
+     Claude Code. The native scan already separates these checks.
+     The scan owns profile selection. Check the adapter once per scan,
+     before reading the file, and compare only the file against the
+     alternate profile when needed. Retain the complete resolved setup
+     for execution and combine readiness using existing precedence.
+     A failed adapter check must still block setup without losing the
+     file-selected profile. Keep explicit migration, scope-specific
+     package checks, execution-time rechecks and uninstall unchanged.
+     Assume Pi is the only composite host in the current catalog.
+     Verify both scopes with absent, present and failed adapter checks,
+     existing local and hosted entries, explicit selectors, disabled and
+     invalid files. Check detection, staged text and JSON, terminal
+     `--yes` with login skipped, a second install and the unchanged
+     shared file with Claude Code selected in either order. Remove the
+     explicit hosted substitution in the comparison harness and compare
+     directly with native. Document the contract and add a CLI patch
+     fragment.
+   - **Paired hosted key repair.** Both hosts currently choose local
+     transport when only the case of the hosted server key differs.
+     After the Pi adapter fix, preserve hosted transport for one exact
+     hosted value with a differently cased key on every file route,
+     including Claude Code project setup. Still classify it as needing
+     repair and write the canonical key. Keep duplicate, disabled,
+     custom-value and explicit migration behavior unchanged.
    - Expose the install and JSON flags in native help, document the
      staged command in the Rust workspace guide and add a native-only
      changes fragment with no npm impact.
@@ -945,6 +969,10 @@ out of the transport-neutral tool library.
    interactive profile, scope, agent, guidance and review prompts. Cover
    cancellation, empty selection, direct CLI skills without MCP probes,
    explicit guidance flags, login callback options and readiness reporting.
+   Keep the reload reminder after any command ran or file changed, even
+   for hosted connections and partial failures. In direct CLI skills
+   setup, put the login command after a blank line, two spaces deeper
+   than the warning row. Leave a blank line before the reload reminder.
    Compare hosted status, per-command consent, sequential sign-in and
    rechecks using stubs only. Split hosted sign-in interaction into its own
    review if needed.

@@ -407,6 +407,12 @@ def compare_init(commands):
         detect("--local")
         write(claude, '{"mcpServers":{"githits":{"disabled":true}}}')
         detect("--remote")
+        shared = project / ".mcp.json"
+        write(shared, '{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
+        result = detect("--project --no-guidance")
+        entry = next(agent for agent in result["agents"] if agent["id"] == "pi")
+        assert entry["status"] == "needs_setup" and entry["setupProfile"] == "remote", entry
+        shared.unlink()
         # A failed settings read omits one scope from an otherwise successful list.
         pi = binaries / ("pi.cmd" if os.name == "nt" else "pi")
         warning = "Warning (package command, global settings): failed to read"
@@ -457,6 +463,7 @@ def compare_init(commands):
             compare("", tty=True)
         stub("codex")
         write(home / ".claude.json", '{"private":"never-log-this"}')
+        write(home / ".pi/agent/mcp.json", '{"private":"never-log-this","mcpServers":{"GitHits":{"url":"https://mcp.githits.com","lifecycle":"eager","directTools":true}}}')
         for cli in commands:
             result = subprocess.run([*cli, "init", "--detect-agents", "--json"], cwd=project,
                                     env={**env, "GITHITS_INIT_TRACE": "1"}, capture_output=True,
@@ -466,7 +473,11 @@ def compare_init(commands):
                           b"probe:start agent=codex-cli phase=check", b"exitCode=0",
                           b"agent:end agent=codex-cli status=probe_failed", b"scan:end elapsedMs="):
                 assert event in result.stderr, event
-            assert b"never-log-this" not in result.stderr
+            assert b"never-log-this" not in result.stderr + result.stdout
+            assert result.stderr.count(b"probe:start agent=pi phase=check path=") == 2
+            checks = [line for line in result.stderr.splitlines() if b"probe:end agent=pi phase=check" in line]
+            for status in (b"non_canonical", b"configured"):
+                assert any(b"result=" + status in line for line in checks), status
         print(f"PASS native init comparisons ({count} cases)")
 
 
@@ -542,11 +553,15 @@ exit 0
                     stub.write_text(stub.read_text().replace("echo '{private-sentinel'", "printf '\\377'"))
                 stub.chmod(0o755)
             if scenario == "adapter":
-                (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
+                config = cwd / ".mcp.json" if selected == cwd else home / ".pi/agent/mcp.json"
+                config.parent.mkdir(parents=True, exist_ok=True)
+                entry = {"type": "http"} if selected == cwd else {"lifecycle": "eager", "directTools": True}
+                entry["url"] = "https://mcp.githits.com"
+                config.write_text(json.dumps({"mcpServers": {"GitHits": entry}}))
                 for name in ("pi", "claude"):
                     path = binaries / name
                     path.write_text("""#!/bin/sh
-if [ "$1" = install ]; then echo "$@" > "$HOME/installed"; fi
+if [ "$1" = install ]; then echo "$@" >> "$HOME/installed"; fi
 if [ "$1" = list ] && [ -f "$HOME/installed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
 exit 0
 """)
@@ -634,7 +649,8 @@ exit 0
                         p.read_bytes() if p.is_file() else None
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
-            for run in range(3 if scenario in ("guidance", "migrate", "codex") else 1):
+            runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2}
+            for run in range(runs.get(scenario, 1)):
                 if run == 2 and scenario == "guidance":
                     (selected / "AGENTS.md").write_bytes(b"Keep this\n")
                 args = ["init", "--install-agents", ids, *flags.split()]
@@ -660,6 +676,7 @@ exit 0
                     return text.replace(str(base), "<root>")
                 after = snapshot()
                 if scenario.startswith("post-encoding"):
+                    assert b"Open a new coding agent session" in proc.stdout
                     removed = "mcp remove" in (home / "calls").read_text()
                     assert removed == (scenario == "post-encoding-existing")
                     assert proc.returncode == 1 and b"Save it as UTF-8" in proc.stdout.replace(b"\n      ", b" ")
@@ -673,13 +690,10 @@ exit 0
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
                 if scenario == "adapter":
-                    config = str(Path("project/.mcp.json"))
-                    assert proc.returncode == 0 and (home / "installed").read_text().strip() == "install npm:pi-mcp-adapter"
-                    # The paired Pi fix removes this transport flip in TypeScript.
-                    if cli == commands[0] and "--remote" not in flags:
-                        assert b'"command"' in after[config] and before[config] != after[config]
-                    else:
-                        assert before[config] == after[config]
+                    assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install npm:pi-mcp-adapter"]
+                    assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
+                    path = str(config.relative_to(base))
+                    assert before[path] == after[path]
                 if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):
                     assert before == after and proc.returncode == 1
                 elif structured:
@@ -741,6 +755,8 @@ exit 0
     ]
     if os.name != "nt":
         cases.extend([("claude-code,pi", "--project --no-guidance", "adapter"),
+                      ("pi,claude-code", "--project --no-guidance", "adapter"),
+                      ("pi", "--no-guidance", "adapter"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
@@ -769,13 +785,6 @@ exit 0
     for ids, flags, scenario in cases:
         for structured in (False, True):
             expected, actual = [run_install(cli, ids, flags, scenario, structured) for cli in commands]
-            if scenario == "adapter":
-                # Preserve should now behave exactly like explicitly choosing hosted,
-                # except the verification command keeps the original selector.
-                expected = run_install(commands[0], ids, flags + " --remote", scenario, structured)
-                expected = [(code, out.replace('"setupProfile": "remote"', '"setupProfile": "preserve"')
-                             .replace("--detect-agents --remote", "--detect-agents"), err, files)
-                            for code, out, err, files in expected]
             for i, (left, right) in enumerate(zip(expected, actual)):
                 label = (ids, flags, scenario, structured, i)
                 assert left[0] == right[0], (label, left[0], right[0])

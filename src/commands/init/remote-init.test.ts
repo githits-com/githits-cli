@@ -483,6 +483,7 @@ describe("remote init profile", () => {
         "Open a new agent session and verify that GitHits tools are available.",
       ),
     ).toHaveLength(1);
+    expect(output.split("Open a new coding agent session")).toHaveLength(2);
     expect(output).toContain("Cline");
     expect(output).toContain("Windsurf");
     expect(output).toContain("OpenCode");
@@ -508,6 +509,7 @@ describe("remote init profile", () => {
     ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: false });
     expect(output).toContain("Setup completed with errors");
+    expect(output).toContain("Open a new coding agent session");
     expect(output).toContain("codex mcp login githits");
     expect(output).toContain("~/.cline/data/settings/cline_mcp_settings.json");
     expect(output.replace(/\s+/g, " ")).toContain("is not valid JSON or JSONC");
@@ -530,6 +532,7 @@ describe("remote init profile", () => {
     });
     const output = await f.run({ remote: true, guidance: true });
     expect(output).toContain("Setup completed with errors");
+    expect(output).not.toContain("Open a new coding agent session");
     expect(output).toContain("codex mcp login githits");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -1791,7 +1794,10 @@ describe("authentication block context", () => {
     ]) as typeof f.deps.promptService.checkbox;
     const output = await f.run({ remote: true, guidance: true });
     expect(output).toContain(
-      "Setup completed with errors.\n\n  Complete sign-in in each tool:\n\n  Cursor\n",
+      "Setup completed with errors.\n\n  Next Steps\n  ----------\n  Open a new coding agent session",
+    );
+    expect(output).toContain(
+      "\n\n  Complete sign-in in each tool:\n\n  Cursor\n",
     );
     expect(output).toContain("TROUBLESHOOTING.md");
     const skillNotice = output.indexOf("GitHits skills in");
