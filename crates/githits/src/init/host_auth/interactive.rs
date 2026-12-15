@@ -21,6 +21,22 @@ fn snapshot() -> io::Result<impl FnOnce() -> io::Result<()>> {
     Ok(move || input.SetConsoleMode(mode).map_err(io::Error::other))
 }
 
+pub(super) fn cancelled(code: Option<i32>) -> bool {
+    // ExitStatus::code exposes the Windows STATUS_CONTROL_C_EXIT bit pattern as i32.
+    const STATUS_CONTROL_C_EXIT: i32 = 0xc000013a_u32 as i32;
+    matches!(code, None | Some(130 | STATUS_CONTROL_C_EXIT))
+}
+
+#[test]
+fn foreground_interrupts_stop_the_login_sequence() {
+    assert!(cancelled(None));
+    assert!(cancelled(Some(130)));
+    assert!(cancelled(Some(-1073741510)));
+    assert!(cancelled(Some(3221225786_u32 as i32)));
+    assert!(!cancelled(Some(0)));
+    assert!(!cancelled(Some(1)));
+}
+
 pub(super) async fn run(mut command: Command) -> io::Result<ExitStatus> {
     let restore = snapshot()?;
     // Tokio installs its handler for the rest of the process. Ctrl-C goes to the

@@ -722,8 +722,8 @@ The adapter restores terminal modes after each command and leaves the
 borrowed Windows stdin handle open. Tokio keeps Ctrl-C handling installed
 after the first foreground command. The child determines cancellation during
 that command, and a new interrupt cancels a recheck. Subsequent input must
-handle interruption explicitly. Confirmed connections leave the remaining
-instructions. A fully confirmed hosted-only selection can report sign-in
+handle interruption explicitly. Confirmed connections are removed
+from the remaining instructions. A fully confirmed hosted-only selection can report sign-in
 complete for the checked tools.
 
 Both hosts read the marker, block, instruction destinations and historical

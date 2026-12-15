@@ -1370,6 +1370,9 @@ fi
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
+            # Until the paired TypeScript fix, native login advice skips npm confirmation.
+            if "npx githits@latest login" in left[1]:
+                left = (left[0], left[1].replace("npx githits@latest login", "npx -y githits@latest login"), *left[2:])
             if case == "guidance-failure" and i:
                 # The paired TS correction will exclude guidance from the MCP count.
                 assert left[0] == 1 and "Setup completed with errors." in right[1], label

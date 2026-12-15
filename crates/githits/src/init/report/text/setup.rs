@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use std::cell::Cell;
 use std::io::Write;
 
-const LOGIN: &str = "npx githits@latest login";
+const LOGIN: &str = "npx -y githits@latest login";
 const FORCE: &str = "npx githits@latest login --force";
 
 pub(in crate::init) struct Terminal<'a> {

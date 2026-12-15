@@ -330,7 +330,10 @@ impl<'a> Hosted<'a> {
                     }
                     let command = context.command(&target.binary, target.family.login());
                     let exit = interactive::run(command).await;
-                    if matches!(exit.as_ref().map(|s| s.code()), Ok(None | Some(130))) {
+                    if exit
+                        .as_ref()
+                        .is_ok_and(|s| interactive::cancelled(s.code()))
+                    {
                         return self.cancel(ui);
                     }
                     let status = tokio::select! {
@@ -343,7 +346,7 @@ impl<'a> Hosted<'a> {
                     } else {
                         ui.host_line(
                             target.name,
-                            "Sign-in is incomplete. Instructions follow below.",
+                            "Sign-in is not complete yet. See Next Steps below.",
                         );
                     }
                 }

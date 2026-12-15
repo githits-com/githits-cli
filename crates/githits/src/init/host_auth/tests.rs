@@ -126,7 +126,8 @@ mod unix {
             "recheck",
             "project",
         ] {
-            let home = tempfile::tempdir().unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().canonicalize().unwrap();
             let tty = nix::pty::openpty(None, None).unwrap();
             let before = tcgetattr(&tty.slave).unwrap();
             let output = std::process::Command::new(env::current_exe().unwrap())
@@ -135,11 +136,11 @@ mod unix {
                     "init::host_auth::tests::unix::consent_and_terminal",
                     "--nocapture",
                 ])
-                .current_dir(home.path())
+                .current_dir(&home)
                 .env_clear()
-                .env("HOME", home.path())
-                .env("TMPDIR", home.path())
-                .env("PATH", home.path())
+                .env("HOME", &home)
+                .env("TMPDIR", &home)
+                .env("PATH", &home)
                 .env("GITHITS_STUB_CASE", case)
                 .stdin(Stdio::from(tty.slave.try_clone().unwrap()))
                 .output()
@@ -155,7 +156,7 @@ mod unix {
                 !text.contains("PRIVATE")
                     && !String::from_utf8_lossy(&output.stderr).contains("PRIVATE")
             );
-            let log = fs::read_to_string(home.path().join("calls")).unwrap();
+            let log = fs::read_to_string(home.join("calls")).unwrap();
             assert!(log.starts_with("codex mcp --help\n"), "{case}");
             let complete = matches!(case, "success" | "already" | "project");
             assert_eq!(
@@ -176,7 +177,13 @@ mod unix {
             if case == "mixed" {
                 assert!(text.contains("GitHits CLI (local integrations)"));
                 assert!(text.contains("Cursor"));
+                assert!(text.contains("      npx -y githits@latest login\n"));
                 assert!(!text.contains("Complete sign-in in each tool:\n\n  Codex"));
+            }
+            if matches!(case, "stale" | "failed" | "handled") {
+                assert!(
+                    text.contains("Codex CLI: Sign-in is not complete yet. See Next Steps below.")
+                );
             }
             if case == "unsupported" {
                 assert_eq!(log, "codex mcp --help\nkilo mcp auth --help\n");
