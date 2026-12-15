@@ -8518,6 +8518,7 @@ describe("initUninstallAction", () => {
     "failed list",
     "global warning",
     "failed verification",
+    "invalid encoding",
   ]) {
     it(`verifies Pi package removal independently of the file: ${scenario}`, async () => {
       const file = "/home/test/.pi/agent/mcp.json";
@@ -8534,6 +8535,13 @@ describe("initUninstallAction", () => {
           mcpServers: { other: { command: "keep" } },
         });
       const fs = createFsWithDetection([], configs);
+      if (scenario === "invalid encoding") {
+        const read = fs.readFile;
+        fs.readFile = mock(async (path: string, mode?: "strict") => {
+          if (path === file && mode) throw new InvalidUtf8Error(path);
+          return read(path);
+        });
+      }
       let attempted = false;
       const execService = createMockExecService({
         exec: mock(async (command: string, args: string[]) => {
@@ -8588,13 +8596,19 @@ describe("initUninstallAction", () => {
         },
       );
       const blocked =
-        scenario === "failed list" || scenario === "global warning";
+        scenario === "failed list" ||
+        scenario === "global warning" ||
+        scenario === "invalid encoding";
       expect(attempted).toBe(!blocked);
       expect(configs[file].includes("GitHits")).toBe(blocked);
       expect(configs[file]).toContain("keep");
       const removed = scenario === "absent" || scenario === "project only";
       expect(process.exitCode).toBe(removed ? 0 : 1);
       const output = getLogOutput().join("\n");
+      if (scenario === "invalid encoding")
+        expect(output).toContain(
+          "Save it as UTF-8, then run `githits uninstall --yes` again.",
+        );
       if (scenario === "retained" || scenario === "false absence") {
         expect(output).toContain(
           "Pi still lists pi-mcp-adapter under User packages after removal",

@@ -3764,6 +3764,7 @@ async function uninstallSelectedAgents(
         result = {
           ...result,
           status: "failed",
+          invalidUtf8: check.status === "probe_failed" && check.invalidUtf8,
           message:
             check.status === "probe_failed"
               ? `Verification inconclusive after uninstall. ${check.message}`
@@ -4941,7 +4942,7 @@ async function inspectSetupForUninstall(
     execService,
   );
   return result.status === "probe_failed"
-    ? { status: "failed", message: result.message }
+    ? { ...result, status: "failed" }
     : result.status;
 }
 
@@ -4953,13 +4954,13 @@ export async function inspectCompositeRemoval(
   exec: ExecService,
 ): Promise<
   | { status: "not_configured" }
-  | { status: "configured" | "probe_failed"; message: string }
+  | { status: "configured"; message: string }
+  | { status: "probe_failed"; message: string; invalidUtf8?: boolean }
 > {
   let remaining: SetupStep | undefined;
   for (const step of config.steps) {
     const check = await inspectSetupForUninstall(agent, step, fs, exec);
-    if (typeof check === "object")
-      return { status: "probe_failed", message: check.message };
+    if (typeof check === "object") return { ...check, status: "probe_failed" };
     if (check === "configured") remaining ??= step;
   }
   if (!remaining) return { status: "not_configured" };
