@@ -14,6 +14,8 @@ import type { Command } from "commander";
 import {
   type CreateContainerOptions,
   createContainer,
+  readStagedSignIn,
+  type StagedSignIn,
 } from "../../container.js";
 import type { ExecService } from "../../services/exec-service.js";
 import { ExecServiceImpl } from "../../services/exec-service.js";
@@ -181,6 +183,7 @@ export interface InitDependencies {
   fileSystemService: FileSystemService;
   promptService: PromptService;
   execService: ExecService;
+  readStagedSignIn?: () => Promise<StagedSignIn>;
   /** Factory to create auth deps for the login step. Omit to skip login. */
   createLoginDeps?: (
     options?: InitLoginDependencyOptions,
@@ -335,7 +338,7 @@ type InitAuthStatus =
   | "failed_continue"
   | "cancelled";
 
-type StagedInstallAuthStatus = "authenticated" | "required" | "not_checked";
+type StagedInstallAuthStatus = StagedSignIn | "not_checked";
 
 const INSTALL_REVIEW_ITEMS = [
   "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
@@ -435,7 +438,6 @@ function formatCommand(command: string, useColors: boolean): string {
 
 const AGENT_SAFE_CLI = "npx -y githits@latest";
 const AGENT_LOGIN_COMMAND = `${AGENT_SAFE_CLI} login`;
-const AGENT_LOGIN_NO_BROWSER_COMMAND = `${AGENT_SAFE_CLI} login --no-browser`;
 const INTERACTIVE_CLI = "npx githits@latest";
 const INTERACTIVE_AUTH_STATUS_COMMAND = `${INTERACTIVE_CLI} auth status`;
 const INTERACTIVE_LOGIN_COMMAND = `${INTERACTIVE_CLI} login`;
@@ -558,7 +560,31 @@ function printProjectAuthNotCheckedNextSteps(useColors: boolean): void {
   console.log(`    ${formatCommand(INTERACTIVE_LOGIN_COMMAND, useColors)}`);
 }
 
-function printAgenticLoginInstructions(useColors: boolean): void {
+function loginCommands(status: StagedInstallAuthStatus): {
+  command: string;
+  noBrowserCommand: string;
+} {
+  const command =
+    status === "unsaved"
+      ? `${AGENT_LOGIN_COMMAND} --force`
+      : AGENT_LOGIN_COMMAND;
+  return { command, noBrowserCommand: `${command} --no-browser` };
+}
+
+function overrideProblem(status: StagedInstallAuthStatus): string | undefined {
+  if (status !== "empty_override" && status !== "invalid_override") return;
+  const reason =
+    status === "empty_override"
+      ? "GITHITS_API_TOKEN is set but empty."
+      : "GITHITS_API_TOKEN contains a line break or another character that a token cannot contain.";
+  return `${reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in.`;
+}
+
+function printAgenticLoginInstructions(
+  useColors: boolean,
+  status: StagedInstallAuthStatus,
+): void {
+  const { command, noBrowserCommand } = loginCommands(status);
   printInitProse(
     "  Authentication is still required before agents can use GitHits.",
   );
@@ -567,16 +593,14 @@ function printAgenticLoginInstructions(useColors: boolean): void {
   console.log();
   printInitProse("  Ask the user:");
   printInitProse(
-    `    "GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run \`${AGENT_LOGIN_COMMAND}\` now?"`,
+    `    "GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run \`${command}\` now?"`,
   );
   console.log();
   printInitProse("  If the user approves, run:");
-  console.log(`    ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`);
+  console.log(`    ${formatCommand(command, useColors)}`);
   console.log();
   printInitProse("  If the browser cannot open, run:");
-  console.log(
-    `    ${formatCommand(AGENT_LOGIN_NO_BROWSER_COMMAND, useColors)}`,
-  );
+  console.log(`    ${formatCommand(noBrowserCommand, useColors)}`);
 }
 
 function printAgenticAuthNotChecked(useColors: boolean): void {
@@ -1339,7 +1363,7 @@ async function unwrapSafeScan(
   return result.scan;
 }
 
-function formatAgentNames(agents: AgentDefinition[]): string {
+function formatAgentNames(agents: { name: string }[]): string {
   if (agents.length === 0) return "none";
   if (agents.length === 1) return agents[0]?.name ?? "unknown";
   if (agents.length === 2) {
@@ -2289,27 +2313,12 @@ async function resolveProjectSetupScope(
   return { projectPath };
 }
 
-function hasUsableInstallOutcome(outcomes: AgentOutcome[]): boolean {
-  return outcomes.some(
-    (outcome) =>
-      outcome.status === "success" || outcome.status === "already_configured",
-  );
-}
-
 async function getStagedInstallAuthStatus(
-  createLoginDeps: InitDependencies["createLoginDeps"],
+  read: InitDependencies["readStagedSignIn"],
 ): Promise<StagedInstallAuthStatus | KeychainReadTimeoutError> {
-  if (!createLoginDeps) return "not_checked";
+  if (!read) return "not_checked";
   try {
-    const loginDeps = await createLoginDeps();
-    if (typeof loginDeps.hasValidToken === "boolean") {
-      return loginDeps.hasValidToken ? "authenticated" : "required";
-    }
-    const tokens = await loginDeps.authStorage.loadTokens(loginDeps.mcpUrl);
-    const expired = tokens?.expiresAt
-      ? new Date(tokens.expiresAt) < new Date()
-      : false;
-    return tokens && !expired ? "authenticated" : "required";
+    return await read();
   } catch (error) {
     if (error instanceof KeychainReadTimeoutError) return error;
     return "not_checked";
@@ -2331,19 +2340,13 @@ function buildAgenticInstallAuthPayload(
   if (authStatus === "authenticated") {
     return { required: false, status: "authenticated" };
   }
-  if (authStatus === "required") {
-    return {
-      required: true,
-      status: "required",
-      command: AGENT_LOGIN_COMMAND,
-      noBrowserCommand: AGENT_LOGIN_NO_BROWSER_COMMAND,
-    };
-  }
+  const reason = overrideProblem(authStatus);
+  if (reason) return { required: null, status: "not_checked", reason };
+  const required = authStatus === "required" || authStatus === "unsaved";
   return {
-    required: null,
-    status: "not_checked",
-    command: AGENT_LOGIN_COMMAND,
-    noBrowserCommand: AGENT_LOGIN_NO_BROWSER_COMMAND,
+    required: required ? true : null,
+    status: required ? "required" : "not_checked",
+    ...loginCommands(authStatus),
   };
 }
 
@@ -2354,7 +2357,6 @@ function buildAgenticInstallInstructions(
   changesMade: boolean,
   guidanceRequested: boolean,
   cursorConfigured: boolean,
-  cursorOnly: boolean,
   setupProfile: InitSetupMode,
 ): string[] {
   const commandOptions = { guidanceRequested, setupProfile };
@@ -2368,38 +2370,26 @@ function buildAgenticInstallInstructions(
   const cursorInstructions = cursorConfigured
     ? [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS]
     : [];
-  if (cursorOnly) {
-    return [
-      ...reloadInstructions,
-      ...cursorInstructions,
-      guidanceInstruction,
-      getAgenticJsonVerifyInstruction(scope, commandOptions),
-    ];
-  }
-  if (authStatus === "authenticated") {
-    return [
-      ...reloadInstructions,
-      ...cursorInstructions,
-      guidanceInstruction,
-      getAgenticJsonVerifyInstruction(scope, commandOptions),
-    ];
-  }
-  if (authStatus === "required") {
-    return [
-      ...reloadInstructions,
-      ...cursorInstructions,
-      `Ask the user before running ${AGENT_LOGIN_COMMAND}.`,
-      "Browser sign-in happens outside chat and terminal input.",
-      "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat.",
-      guidanceInstruction,
-      getAgenticJsonVerifyInstruction(scope, commandOptions),
-    ];
-  }
+  const reason = overrideProblem(authStatus);
+  const signIn =
+    authStatus === "authenticated"
+      ? []
+      : reason
+        ? [reason]
+        : authStatus === "required" || authStatus === "unsaved"
+          ? [
+              `Ask the user before running ${loginCommands(authStatus).command}.`,
+              "Browser sign-in happens outside chat and terminal input.",
+              "Do not ask the user to paste passwords, tokens, cookies, or GitHits sign-in codes into chat.",
+            ]
+          : [
+              "Sign-in status was not checked.",
+              `If the user is not already signed in, ask before running ${AGENT_LOGIN_COMMAND}.`,
+            ];
   return [
     ...reloadInstructions,
     ...cursorInstructions,
-    "Sign-in status was not checked.",
-    `If the user is not already signed in, ask before running ${AGENT_LOGIN_COMMAND}.`,
+    ...signIn,
     guidanceInstruction,
     getAgenticJsonVerifyInstruction(scope, commandOptions),
   ];
@@ -2435,45 +2425,52 @@ function buildAgenticGuidanceInstruction(
   }
 }
 
+interface StagedConnections {
+  usable: AgentDefinition[];
+  targets: AgentDefinition[];
+  requested: boolean;
+  hostedOnly: boolean;
+}
+
+function partialSignIn(outcomes: AgentOutcome[]): string {
+  const failed = outcomes.filter((o) => o.status === "failed");
+  const names = formatAgentNames(failed);
+  return failed.length === 1
+    ? `${names} was not set up. Fix the error above and retry, then sign in.`
+    : `${names} were not set up. Fix the errors above and retry, then sign in.`;
+}
+
 function printAgenticInstallJson(
   outcomes: AgentOutcome[],
   guidance: GuidanceOutcome | null,
   authStatus: StagedInstallAuthStatus,
   scope: InitSetupScope,
   guidanceRequested: boolean,
-  hostManagedOnly: boolean,
-  mcpSetupRequested: boolean,
-  mcpTargetIds: string[],
+  connections: StagedConnections,
   setupProfile: InitSetupMode,
-  agents: AgentDefinition[],
 ): void {
-  const mcpOutcomes = outcomes.filter((outcome) =>
-    mcpTargetIds.includes(outcome.id),
-  );
-  const usable = hasUsableInstallOutcome(mcpOutcomes);
-  const canAuthenticate = hostManagedOnly
-    ? !mcpSetupRequested || usable
-    : mcpSetupRequested && usable;
+  const {
+    usable,
+    targets,
+    requested: mcpSetupRequested,
+    hostedOnly: hostManagedOnly,
+  } = connections;
+  const canAuthenticate =
+    targets.length > 0 && (mcpSetupRequested || hostManagedOnly);
+  const usableRemoteAgents = usable.filter(usesHostedMcp);
+  const hasUsableRemote = usableRemoteAgents.length > 0;
   const changesMade =
     outcomes.some((outcome) => outcome.status === "success") ||
     guidance?.status === "success";
-  const automatic = agents.filter((agent) => !agent.directoryUrl);
-  const authTargets = mcpSetupRequested
-    ? automatic.filter((agent) => mcpTargetIds.includes(agent.id))
-    : automatic;
-  const cursorOnly =
-    authTargets.length > 0 &&
-    authTargets.every((agent) => agent.id === "cursor");
-  const cursorConfigured = outcomes.some(
-    (outcome) =>
-      outcome.id === "cursor" &&
-      (outcome.status === "success" || outcome.status === "already_configured"),
-  );
+  const cursorOnly = targets.length === 1 && targets[0]?.id === "cursor";
+  const cursorConfigured = usable.some((agent) => agent.id === "cursor");
   let auth: Record<string, unknown> = {
     required: false,
     status: "not_applicable",
     reason: mcpSetupRequested
-      ? "Fix installation errors before starting sign-in."
+      ? hasUsableRemote
+        ? partialSignIn(outcomes)
+        : "Fix installation errors before starting sign-in."
       : "No MCP changes were needed; sign-in was not checked.",
   };
   if (canAuthenticate)
@@ -2493,32 +2490,23 @@ function printAgenticInstallJson(
           changesMade,
           guidanceRequested,
           cursorConfigured,
-          false,
           setupProfile,
         )
       : [
           ...(changesMade ? [getAgenticReloadInstruction(scope)] : []),
           buildAgenticGuidanceInstruction(guidanceRequested, guidance),
-          ...(mcpSetupRequested && !usable
-            ? ["Fix installation errors before asking the user to sign in."]
+          ...(mcpSetupRequested && !targets.length
+            ? [
+                hasUsableRemote
+                  ? partialSignIn(outcomes)
+                  : "Fix installation errors before asking the user to sign in.",
+              ]
             : []),
         ];
-  const usableIds = new Set(
-    outcomes
-      .filter(
-        (outcome) =>
-          outcome.status === "success" ||
-          outcome.status === "already_configured",
-      )
-      .map((outcome) => outcome.id),
-  );
-  const usableRemoteAgents = agents.filter(
-    (agent) => usableIds.has(agent.id) && usesHostedMcp(agent),
-  );
   instructions.push(
     ...remoteInstructions(usableRemoteAgents),
     ...outcomes.flatMap((outcome) => outcome.manualAction?.instructions ?? []),
-    ...(!mcpSetupRequested || usable
+    ...(!mcpSetupRequested || targets.length
       ? [
           getAgenticJsonVerifyInstruction(scope, {
             guidanceRequested,
@@ -2593,7 +2581,7 @@ async function runInstallAgentsMode(
   options: InitOptions,
   fileSystemService: FileSystemService,
   execService: ExecService,
-  createLoginDeps: InitDependencies["createLoginDeps"],
+  readSignIn: InitDependencies["readStagedSignIn"],
   useColors: boolean,
 ): Promise<void> {
   const scope: InitSetupScope = options.project ? "project" : "user";
@@ -2645,7 +2633,7 @@ async function runInstallAgentsMode(
   );
   const mcpTargetIds = new Set(mcpTargets.map((agent) => agent.id));
   const mcpSetupRequested = mcpTargets.length > 0;
-  if (!options.json) {
+  if (!options.json && agents.length) {
     console.log("Installing GitHits MCP:");
     console.log();
   }
@@ -2671,9 +2659,18 @@ async function runInstallAgentsMode(
         setupProfile,
       )
     : null;
-  const mcpOutcomes = outcomes.filter((outcome) =>
-    mcpTargetIds.has(outcome.id),
+  const usableIds = new Set(
+    outcomes
+      .filter(
+        (o) => o.status === "success" || o.status === "already_configured",
+      )
+      .map((o) => o.id),
   );
+  const usableAgents = agents.filter((a) => usableIds.has(a.id));
+  const targets = mcpSetupRequested
+    ? usableAgents.filter((a) => mcpTargetIds.has(a.id))
+    : usableAgents;
+  const hostManagedOnly = targets.length > 0 && targets.every(usesHostedMcp);
   if (!options.json) {
     printInstallOutcomeSections(
       outcomes,
@@ -2695,18 +2692,9 @@ async function runInstallAgentsMode(
       changes: guidance.changes,
     });
   }
-  const hostManagedOnly = mcpSetupRequested
-    ? mcpTargets.every((agent) => usesHostedMcp(agent))
-    : agents.length > 0 && agents.every((agent) => usesHostedMcp(agent));
-  const canAuthenticate =
-    (hostManagedOnly &&
-      (!mcpSetupRequested || hasUsableInstallOutcome(mcpOutcomes))) ||
-    (mcpSetupRequested &&
-      !hostManagedOnly &&
-      hasUsableInstallOutcome(mcpOutcomes));
   const authCheck =
-    canAuthenticate && mcpSetupRequested && !hostManagedOnly
-      ? await getStagedInstallAuthStatus(createLoginDeps)
+    mcpSetupRequested && targets.length && !hostManagedOnly
+      ? await getStagedInstallAuthStatus(readSignIn)
       : "not_checked";
   const authStatus = typeof authCheck === "string" ? authCheck : "not_checked";
   if (failed.length > 0) {
@@ -2720,17 +2708,19 @@ async function runInstallAgentsMode(
       authStatus,
       scope,
       guidanceRequested,
-      hostManagedOnly,
-      mcpSetupRequested,
-      [...mcpTargetIds],
+      {
+        usable: usableAgents,
+        targets,
+        requested: mcpSetupRequested,
+        hostedOnly: hostManagedOnly,
+      },
       setupProfile,
-      selectedAgents,
     );
     rethrowKeychainReadTimeout(authCheck);
     return;
   }
 
-  printManualActions(manualAgents);
+  printManualActions(manualAgents, agents.length > 0);
   if (agents.length === 0) return;
   const installedAny = outcomes.some((outcome) => outcome.status === "success");
   const changesMade = installedAny || guidance?.status === "success";
@@ -2742,23 +2732,7 @@ async function runInstallAgentsMode(
         : "GitHits MCP was already configured.",
     );
     console.log();
-    const configuredMcpAgents = mcpSetupRequested
-      ? mcpOutcomes
-          .filter(
-            (outcome) =>
-              outcome.status === "success" ||
-              outcome.status === "already_configured",
-          )
-          .map((outcome) => mcpTargets.find((agent) => agent.id === outcome.id))
-          .filter((agent): agent is AgentDefinition => Boolean(agent))
-      : agents.filter((agent) =>
-          scan.alreadyConfigured.some(
-            (configured) => configured.id === agent.id,
-          ),
-        );
-    if (configuredMcpAgents.length > 0) {
-      printMcpServerSummary(useColors, installedAny, configuredMcpAgents);
-    }
+    if (targets.length) printMcpServerSummary(useColors, installedAny, targets);
   } else {
     console.log("GitHits MCP installation completed with errors.");
   }
@@ -2772,40 +2746,33 @@ async function runInstallAgentsMode(
     printSharedGuidanceVisibility(scope);
   }
   if (changesMade) {
-    console.log(`  ${getAgenticReloadInstruction(scope)}`);
+    printInitProse(`  ${getAgenticReloadInstruction(scope)}`);
     console.log();
   }
-  const usableAgents = agents.filter((agent) =>
-    hasUsableInstallOutcome(
-      outcomes.filter((outcome) => outcome.id === agent.id),
-    ),
-  );
-  if (canAuthenticate && mcpSetupRequested) {
-    if (!hostManagedOnly && authStatus === "authenticated") {
-      if (scope === "project") {
-        console.log(
-          "  GitHits MCP is installed for this project. Local GitHits CLI authentication is active.",
+  if (mcpSetupRequested && !targets.length) {
+    printInitProse(
+      usableAgents.some(usesHostedMcp)
+        ? partialSignIn(outcomes)
+        : "Fix installation errors before starting sign-in.",
+    );
+    printRemoteInstructions(usableAgents);
+  } else {
+    if (mcpSetupRequested && !hostManagedOnly) {
+      const reason = overrideProblem(authStatus);
+      if (reason) printInitProse(`  ${reason}`);
+      else if (authStatus === "authenticated") {
+        printInitProse(
+          `  GitHits MCP is installed${scope === "project" ? " for this project" : ""}. Local GitHits CLI authentication is active.`,
         );
-      } else {
-        console.log(
-          "  GitHits MCP is installed. Local GitHits CLI authentication is active.",
-        );
-      }
-    } else if (!hostManagedOnly && authStatus === "required") {
-      printAgenticLoginInstructions(useColors);
-    } else if (!hostManagedOnly) {
-      printAgenticAuthNotChecked(useColors);
+      } else if (authStatus === "required" || authStatus === "unsaved") {
+        printAgenticLoginInstructions(useColors, authStatus);
+      } else printAgenticAuthNotChecked(useColors);
     }
     printRemoteInstructions(usableAgents);
-    console.log(`  ${getAgenticVerifyInstruction(scope, commandOptions)}`);
-  } else {
-    if (mcpSetupRequested) {
-      console.log("Fix installation errors before starting sign-in.");
-    } else {
-      printRemoteInstructions(usableAgents);
-      console.log("No MCP changes were needed; sign-in was not checked.");
-      console.log(`  ${getAgenticVerifyInstruction(scope, commandOptions)}`);
-    }
+    if (!mcpSetupRequested)
+      printInitProse("No MCP changes were needed; sign-in was not checked.");
+    printInitProse("  Verify the setup without running init again:");
+    console.log(`    ${getAgenticVerifyCommand(scope, commandOptions)}`);
   }
   printTroubleshootingLink();
   console.log();
@@ -4720,6 +4687,7 @@ function printInstallOutcomeSections(
 ): void {
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const mcpRows = outcomes.flatMap((outcome) => {
+    if (outcome.manualAction) return [];
     const agent = agentsById.get(outcome.id);
     const config = agent
       ? getResolvedSetupConfig(agent, fileSystemService)
@@ -5461,7 +5429,7 @@ export async function initAction(
       options,
       fileSystemService,
       execService,
-      createLoginDeps,
+      deps.readStagedSignIn,
       useColors,
     );
     return;
@@ -6098,6 +6066,7 @@ export function registerInitCommand(program: Command): void {
         promptService,
         execService,
         createLoginDeps: createInitLoginDependencies,
+        readStagedSignIn,
         isInteractive:
           process.stdin.isTTY === true && process.stdout.isTTY === true,
       };
@@ -6187,7 +6156,7 @@ function directoryAction(agent: AgentDefinition): {
             "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.",
           ]
         : []),
-      "The connector needs action in Claude; do not retry CLI installation to activate it. Disconnect the connector in Claude's connector settings.",
+      "The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.",
     ],
   };
 }
@@ -6199,9 +6168,11 @@ function manualOutcome(agent: AgentDefinition): AgentOutcome {
     manualAction: directoryAction(agent),
   };
 }
-function printManualActions(agents: AgentDefinition[]): void {
+function printManualActions(agents: AgentDefinition[], afterRows = true): void {
   if (!agents.length) return;
-  console.log("\n  External action required:");
+  console.log(
+    afterRows ? "\n  External action required:" : "  External action required:",
+  );
   for (const agent of agents)
     for (const instruction of directoryAction(agent).instructions)
       printInitProse(`  ${instruction}`);

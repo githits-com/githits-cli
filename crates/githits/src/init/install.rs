@@ -586,9 +586,6 @@ pub(super) async fn run(
     let Ok(ids) = validate(catalog, scans, raw, paths, options, json) else {
         return ExitCode::FAILURE;
     };
-    if !json {
-        println!("Installing GitHits MCP:\n");
-    }
     let mut result = Install {
         options,
         agents: Vec::new(),
@@ -598,6 +595,9 @@ pub(super) async fn run(
     let (automatic, manual): (Vec<_>, Vec<_>) = ids
         .into_iter()
         .partition(|id| !matches!(scans[id].state, State::Manual { .. }));
+    if !json && !automatic.is_empty() {
+        println!("Installing GitHits MCP:\n");
+    }
     let targets: Vec<_> = automatic
         .iter()
         .map(|&id| (id, scans[id].profile))
@@ -722,6 +722,7 @@ mod tests {
         for valid in [
             StagedStatus::Authenticated,
             StagedStatus::Required,
+            StagedStatus::Unsaved,
             StagedStatus::Unknown,
             StagedStatus::InvalidOverride("invalid"),
         ] {

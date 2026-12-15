@@ -897,7 +897,9 @@ describe("TokenManager", () => {
         authStorage,
       });
 
-      await expect(manager.getToken()).rejects.toThrow("network unavailable");
+      await expect(manager.savedSignInStatus()).rejects.toThrow(
+        "network unavailable",
+      );
       expect(storedToken).toEqual(tokenData);
       expect(authStorage.clearActiveTokensIfUnchanged).not.toHaveBeenCalled();
 
@@ -1048,7 +1050,7 @@ describe("TokenManager", () => {
         }),
       });
 
-      await expect(manager.getToken()).rejects.toThrow(
+      await expect(manager.savedSignInStatus()).rejects.toThrow(
         "saved sign-in details are missing or unreadable",
       );
     });
@@ -1708,6 +1710,7 @@ describe("TokenManager", () => {
             refresh(manager),
           );
           expect(token).toBe(defaultTokenResponse.accessToken);
+          expect(await manager.savedSignInStatus()).toBe("unsaved");
           // The unsaved tokens serve this process without another exchange.
           expect(await manager.getToken()).toBe(
             defaultTokenResponse.accessToken,

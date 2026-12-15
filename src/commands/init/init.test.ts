@@ -1298,7 +1298,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -1322,13 +1322,9 @@ describe("initAction", () => {
         msg.includes("In Cursor, open Customize > MCPs"),
       ),
     ).toBe(true);
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes(
-          "reloads MCP configuration and any supporting instructions",
-        ),
-      ),
-    ).toBe(true);
+    expect(normalizeHumanOutput()).toContain(
+      "reloads MCP configuration and any supporting instructions",
+    );
   });
 
   it("installs project config in staged install mode", async () => {
@@ -1348,7 +1344,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -1384,7 +1380,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createUnauthLoginDeps(),
+        readStagedSignIn: async () => "required",
       },
     );
 
@@ -2128,14 +2124,14 @@ describe("initAction", () => {
       }),
     });
 
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
     await initAction(
       { installAgents: "cursor", json: true },
       {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
@@ -2146,7 +2142,7 @@ describe("initAction", () => {
     expect(payload.auth.verificationCommands).toContain(
       "agent mcp list-tools GitHits",
     );
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
   });
 
@@ -2169,7 +2165,7 @@ describe("initAction", () => {
     fs.atomicWriteFile = mock(async (path: string, content: string) => {
       configFiles[path] = content;
     }) as typeof fs.atomicWriteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cursor,opencode", json: true },
@@ -2177,12 +2173,12 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(payload.auth.status).toBe("managed_by_cursor");
     expect(payload.auth.loginCommand).toBe("agent mcp login GitHits");
     expect(payload.instructions).toContain(
@@ -2191,9 +2187,43 @@ describe("initAction", () => {
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
   });
 
-  it("keeps the staged auth probe on the default refresh policy", async () => {
+  it.each([false, true])(
+    "recommends forced login after an unsaved refresh (json=%s)",
+    async (json) => {
+      await initAction(
+        { installAgents: "opencode", guidance: false, json },
+        {
+          fileSystemService: createFsWithDetection([
+            "/home/test/.config/opencode",
+          ]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          readStagedSignIn: async () => "unsaved",
+        },
+      );
+      const output = getLogOutput().join("\n");
+      const command = "npx -y githits@latest login --force";
+      if (json) {
+        const result = JSON.parse(output);
+        expect(result.auth).toEqual({
+          status: "required",
+          required: true,
+          command,
+          noBrowserCommand: command + " --no-browser",
+        });
+        expect(result.instructions).toContain(
+          "Ask the user before running " + command + ".",
+        );
+      } else {
+        expect(output).toContain("\n    " + command + "\n");
+        expect(output).toContain("\n    " + command + " --no-browser\n");
+      }
+    },
+  );
+
+  it("reports an inconclusive staged sign-in check after a refresh error", async () => {
     const fs = createFsWithDetection(["/home/test/.config/opencode"]);
-    const createLoginDeps = mock(() =>
+    const readStagedSignIn = mock(() =>
       Promise.reject(new Error("stored refresh failed")),
     );
 
@@ -2203,13 +2233,13 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
-    expect(createLoginDeps).toHaveBeenCalledTimes(1);
-    expect(createLoginDeps.mock.calls[0]).toEqual([]);
+    expect(readStagedSignIn).toHaveBeenCalledTimes(1);
+    expect(readStagedSignIn.mock.calls[0]).toEqual([]);
     expect(payload.auth.status).toBe("not_checked");
     expect(payload.auth.command).toBe("npx -y githits@latest login");
   });
@@ -2224,7 +2254,7 @@ describe("initAction", () => {
           fileSystemService: fs,
           promptService: createMockPromptService(),
           execService: createMockExecService(),
-          createLoginDeps: mock(async () => {
+          readStagedSignIn: mock(async () => {
             throw timeout;
           }),
         },
@@ -2255,7 +2285,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2300,7 +2330,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2334,7 +2364,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2370,7 +2400,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2393,7 +2423,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2422,7 +2452,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2470,7 +2500,7 @@ describe("initAction", () => {
             fileSystemService: fs,
             promptService: createMockPromptService(),
             execService: createMockExecService(),
-            createLoginDeps: createAlreadyAuthLoginDeps(),
+            readStagedSignIn: async () => "authenticated",
           },
         );
         expect(process.exitCode).toBe(1);
@@ -2514,7 +2544,7 @@ describe("initAction", () => {
           fileSystemService: fs,
           promptService: createMockPromptService(),
           execService: createMockExecService(),
-          createLoginDeps: createAlreadyAuthLoginDeps(),
+          readStagedSignIn: async () => "authenticated",
         },
       );
 
@@ -2568,7 +2598,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2605,7 +2635,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2662,7 +2692,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2748,7 +2778,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2794,7 +2824,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2854,7 +2884,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2905,7 +2935,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService,
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2936,7 +2966,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -2979,7 +3009,7 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps: createAlreadyAuthLoginDeps(),
+        readStagedSignIn: async () => "authenticated",
       },
     );
 
@@ -3017,7 +3047,7 @@ describe("initAction", () => {
       writes.push(path);
       configFiles[path] = content;
     }) as typeof fs.atomicWriteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cline", guidance: true },
@@ -3025,11 +3055,11 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(writes).toEqual(
       expect.arrayContaining([
         "/home/test/.agents/skills/githits-code/SKILL.md",
@@ -3157,7 +3187,7 @@ describe("initAction", () => {
       deleteCalls.push(path);
       delete configFiles[path];
     }) as typeof fs.deleteFile;
-    const createLoginDeps = createAlreadyAuthLoginDeps();
+    const readStagedSignIn = mock(async () => "authenticated" as const);
 
     await initAction(
       { installAgents: "cline", guidance: true },
@@ -3165,11 +3195,11 @@ describe("initAction", () => {
         fileSystemService: fs,
         promptService: createMockPromptService(),
         execService: createMockExecService(),
-        createLoginDeps,
+        readStagedSignIn,
       },
     );
 
-    expect(createLoginDeps).not.toHaveBeenCalled();
+    expect(readStagedSignIn).not.toHaveBeenCalled();
     expect(deleteCalls).toEqual([legacyPath]);
     expect(configFiles[legacyPath]).toBeUndefined();
     for (const skill of GITHITS_SKILL_CATALOG) {
@@ -3885,7 +3915,7 @@ describe("initAction", () => {
         ),
       ).toBe(true);
       expect(stagedLines).toContain(
-        "  After a successful --install-agents run, verify with npx -y githits@latest init --detect-agents --no-guidance --json instead of running init again.",
+        "    npx -y githits@latest init --detect-agents --no-guidance --json",
       );
       const summaryStart = stagedLines.findIndex((line) =>
         line.includes('Configured MCP server "githits"'),

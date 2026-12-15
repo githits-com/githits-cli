@@ -137,6 +137,7 @@ pub(in crate::init) fn sections(
     let rows: Vec<_> = result
         .agents
         .iter()
+        .filter(|a| a.manual_action.is_none())
         .flat_map(|a| agent_rows(a, paths))
         .collect();
     p.section("MCP", &rows);
@@ -182,15 +183,6 @@ pub(in crate::init) fn sections(
                 detail: g.message.clone(),
             }],
         );
-    }
-}
-
-fn names(agents: Vec<&str>) -> String {
-    match agents.as_slice() {
-        [name] => name.to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [others @ .., last] => format!("{}, and {last}", others.join(", ")),
-        [] => String::new(),
     }
 }
 
@@ -252,7 +244,10 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         .iter()
         .filter_map(|a| a.manual_action.as_ref())
     {
-        println!("\n  External action required:");
+        if result.agents.len() > 1 {
+            println!();
+        }
+        println!("  External action required:");
         for line in &manual.instructions {
             p.prose(&format!("  {line}"));
         }
@@ -289,20 +284,27 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         println!();
     }
     if result.changed() {
-        println!("  {}\n", reload(result.options.scope));
+        p.prose(&format!("  {}", reload(result.options.scope)));
+        println!();
     }
     if result.requested() && result.auth == Auth::NotApplicable {
-        println!("{FIX}");
+        if result.remote().next().is_some() {
+            p.prose(&partial_sign_in(result));
+            p.remote(result.remote().map(|a| (a.id, a.name)));
+        } else {
+            p.prose(FIX);
+        }
     } else {
         match result.auth {
-            Auth::Local(StagedStatus::Required) => {
+            Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved)) => {
+                let (login, no_browser) = login_commands(status);
                 p.prose("  Authentication is still required before agents can use GitHits.");
                 println!("\n  Agent instruction:\n\n  Ask the user:");
-                p.prose(&format!("    \"GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run `{LOGIN}` now?\""));
-                println!("\n  If the user approves, run:\n    {}", p.command(LOGIN));
+                p.prose(&format!("    \"GitHits needs to open a browser sign-in page. The sign-in happens in your browser, not in this chat or terminal. I will not see or handle your credentials. Should I run `{login}` now?\""));
+                println!("\n  If the user approves, run:\n    {}", p.command(login));
                 println!(
                     "\n  If the browser cannot open, run:\n    {}",
-                    p.command(NO_BROWSER)
+                    p.command(no_browser)
                 );
             }
             Auth::Local(StagedStatus::InvalidOverride(reason)) => {
@@ -314,17 +316,18 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
                 p.prose("  If the user is not already signed in, ask before running:");
                 println!("    {}", p.command(LOGIN));
             }
-            Auth::Local(StagedStatus::Authenticated) => println!(
+            Auth::Local(StagedStatus::Authenticated) => p.prose(&format!(
                 "  GitHits MCP is installed{}. Local GitHits CLI authentication is active.",
                 if project { " for this project" } else { "" }
-            ),
+            )),
             _ => {}
         }
         p.remote(result.remote().map(|a| (a.id, a.name)));
         if !result.requested() {
             println!("{NO_CHANGES}");
         }
-        println!("  {}", verify(result.options));
+        p.prose("  Verify the setup without running init again:");
+        println!("    {} --json", result.options.command(None));
     }
     p.troubleshooting();
     println!();

@@ -185,6 +185,7 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
       }),
     }),
     createLoginDeps,
+    readStagedSignIn: createLoginDeps,
     isInteractive: true,
   };
   return {

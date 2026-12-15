@@ -650,7 +650,9 @@ a status check through the auth module, which may refresh a stored session.
 Local inspection validates the environment selector and uses the same
 override checks as requests. An invalid override returns `not_checked`
 with a reason and no login command. The refresh path owns proxy and
-endpoint validation. If only hosted changes succeed, the hosts handle sign-in. When Cursor is
+endpoint validation. An unsaved refresh requires `login --force` so
+the next process can use a saved session. If only hosted changes succeed,
+the hosts handle sign-in. When Cursor is
 the only success, the JSON result includes Cursor verification commands.
 A partial failure exits with status 1.
 

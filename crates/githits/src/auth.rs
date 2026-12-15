@@ -110,6 +110,7 @@ impl Environment {
 pub(crate) enum StagedStatus {
     Authenticated,
     Required,
+    Unsaved,
     Unknown,
     InvalidOverride(&'static str),
 }
@@ -143,19 +144,21 @@ pub(crate) async fn staged_status() -> Result<StagedStatus, Failure> {
         let scope = auth_scope();
         let store = session::blocking(move || LocalAuth::configured(scope).map(Arc::new)).await?;
         let session = session::resolve(store).await?;
-        Ok(if staged_session_active(session.as_ref()) {
-            StagedStatus::Authenticated
-        } else {
-            StagedStatus::Required
-        })
+        Ok(staged_session_status(session.as_ref()))
     }
     staged_result(check().await)
 }
 
-fn staged_session_active(session: Option<&Credential>) -> bool {
+fn staged_session_status(session: Option<&Credential>) -> StagedStatus {
     // A replacement session held only by this invocation is unusable by
     // the MCP process the agent will start after setup.
-    session.is_some_and(|session| !matches!(session.refresh, RefreshSource::Unsaved(_)))
+    match session {
+        None => StagedStatus::Required,
+        Some(session) if matches!(session.refresh, RefreshSource::Unsaved(_)) => {
+            StagedStatus::Unsaved
+        }
+        Some(_) => StagedStatus::Authenticated,
+    }
 }
 
 fn staged_result(result: Result<StagedStatus, Failure>) -> Result<StagedStatus, Failure> {
@@ -648,7 +651,10 @@ mod tests {
             credential.refresh_after_terms().await,
             Some(Err(StorageMode::File))
         );
-        assert!(!staged_session_active(Some(&credential)));
+        assert_eq!(
+            staged_session_status(Some(&credential)),
+            StagedStatus::Unsaved
+        );
     }
 
     #[tokio::test]

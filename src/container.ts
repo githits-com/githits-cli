@@ -1,3 +1,4 @@
+import { validateHeaderValue } from "node:http";
 import {
   type AdvisoryService,
   AdvisoryServiceImpl,
@@ -307,6 +308,31 @@ export async function createAuthStatusDependencies(): Promise<AuthCommandDepende
     authService: new AuthServiceImpl(createAuthFetch()),
     mcpUrl: getMcpStorageKeyUrl(),
   }));
+}
+
+export type StagedSignIn =
+  | "authenticated"
+  | "required"
+  | "unsaved"
+  | "empty_override"
+  | "invalid_override";
+
+/** Local status only. The existing auth fetch binds network settings on refresh. */
+export async function readStagedSignIn(): Promise<StagedSignIn> {
+  getGitHitsEnvironment();
+  const deps = await createAuthStatusDependencies();
+  if (deps.envApiToken) {
+    // Fetch strips trailing HTTP whitespace from the complete header value.
+    const value = deps.envApiToken.replace(/[ \t\r\n]+$/, "");
+    if (!value) return "empty_override";
+    try {
+      validateHeaderValue("Authorization", `Bearer ${value}`);
+      return "authenticated";
+    } catch {
+      return "invalid_override";
+    }
+  }
+  return new TokenManager(deps).savedSignInStatus();
 }
 
 /**

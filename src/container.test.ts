@@ -16,6 +16,7 @@ import {
   createContainer,
   createLogoutCommandDependencies,
   loadAutoLoginAuthSessionMetadata,
+  readStagedSignIn,
   recordAuthFingerprint,
 } from "./container.js";
 import { AuthConfigError } from "./services/auth-config.js";
@@ -163,6 +164,23 @@ describe("container auth dependencies", () => {
       });
     });
   });
+
+  it.each([
+    ["   ", "empty_override"],
+    ["\nfixture", "invalid_override"],
+    ["x\ny", "invalid_override"],
+    ["fixture\n", "authenticated"],
+    ["\u2603", "invalid_override"],
+  ] as const)(
+    "checks staged bearer header syntax (case %#)",
+    async (value, expected) => {
+      await withApiToken(value, async () => {
+        await withAuthStorageEnv("invalid", async () => {
+          expect(await readStagedSignIn()).toBe(expected);
+        });
+      });
+    },
+  );
 
   it("auth status env-token path bypasses invalid auth storage config", async () => {
     await withApiToken("ghi-test", async () => {

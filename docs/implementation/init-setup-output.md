@@ -80,7 +80,14 @@ and per-agent effective profile/transport. Explicit selectors survive every
 suggested install/verification command. Cursor-only staged auth keeps its
 existing `managed_by_cursor` shape; other hosted-only targets report
 `managed_by_host`, and mixed runs include per-host `remoteAuth` steps. When MCP
-setup is needed, the top-level `auth` describes those setup targets. An unchanged
+setup is needed, the top-level `auth` describes only usable requested setup targets.
+If all requested changes failed, `auth` is `not_applicable`. Unchanged hosted
+connections still get their own sign-in steps. Manual Claude Desktop handoff
+appears as an external action without a successful install row.
+The verification command is printed on its own line. Invalid token overrides
+return `not_checked` with a reason and no login command. A refreshed session
+that could not be saved requires `login --force` because plain login can
+still see the previous session. An unchanged
 local target selected alongside remote setup does not trigger local sign-in;
 guidance-only repair retains the same no-local-CLI-auth behavior.
 
