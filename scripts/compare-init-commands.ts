@@ -1,4 +1,5 @@
 // The Rust test starts this oracle in a fresh home with only stub agents on PATH.
+
 import { renameSync, writeFileSync } from "node:fs";
 import {
   type AgentDefinition,
@@ -7,6 +8,7 @@ import {
   getInitAgentDefinitions,
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
+import { inspectCompositeRemoval } from "../src/commands/init/init.js";
 import {
   executeCliSetup,
   executeCliUninstall,
@@ -15,6 +17,7 @@ import {
   executeConfigFileSetup,
   executeConfigFileUninstall,
   getSetupCheckStatus,
+  type SetupCheckStatus,
   type SetupResult,
   type UninstallResult,
 } from "../src/commands/init/setup-handlers.js";
@@ -111,12 +114,22 @@ async function run(): Promise<unknown> {
     }
   }
   const { status: outcome, changes } = result;
-  const verification =
-    outcome === "failed" ||
-    outcome === "not_configured" ||
-    (action === "remove" && removal?.method === "config-file")
-      ? undefined
-      : (await scan()).resolvedSetupCheckStatus;
+  let verification: SetupCheckStatus | undefined;
+  if (outcome !== "failed") {
+    if (
+      action === "remove" &&
+      removal?.method === "composite" &&
+      setup.method === "composite"
+    ) {
+      verification = (await inspectCompositeRemoval(agent, setup, fs, exec))
+        .status;
+    } else if (
+      action === "install" ||
+      (removal?.method === "cli" && outcome === "removed")
+    ) {
+      verification = (await scan()).resolvedSetupCheckStatus;
+    }
+  }
   const mismatch =
     verification &&
     verification !== (action === "install" ? "configured" : "not_configured");

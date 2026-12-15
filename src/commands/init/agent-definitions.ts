@@ -1,7 +1,7 @@
 import { posix, win32 } from "node:path";
 import { DEFAULT_MCP_URL } from "@githits/core-internal";
 import catalog from "../../../crates/githits/data/init-hosts.json";
-import type { ExecService } from "../../services/exec-service.js";
+import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import {
   parseClaudeUserMcpState,
@@ -596,6 +596,27 @@ type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 const PI_ADAPTER_CONFIGURED_PATTERN =
   /(?:^|\s|:)(?:npm:)?pi-mcp-adapter(?:[\s@:]|$)/i;
 
+// Pi prints user packages first. Its warnings can quote names from invalid settings.
+function evaluatePiList(
+  { stdout, stderr, exitCode }: ExecResult,
+  scope: InitSetupScope,
+): SetupCheckStatus {
+  const packages =
+    scope === "user" ? (stdout.split("Project packages:", 1)[0] ?? "") : stdout;
+  if (PI_ADAPTER_CONFIGURED_PATTERN.test(packages)) return "configured";
+  const projectError = stderr.includes(
+    "Warning (package command, project settings):",
+  );
+  if (
+    stderr.includes("Warning (package command, global settings):") ||
+    (scope === "project" && projectError)
+  )
+    return "probe_failed";
+  if (!projectError && PI_ADAPTER_CONFIGURED_PATTERN.test(stderr))
+    return "configured";
+  return exitCode === 0 ? "not_configured" : "probe_failed";
+}
+
 function getPiExecutableNames(): string[] {
   return process.platform === "win32"
     ? catalog.windowsPi
@@ -898,7 +919,7 @@ function piSetup(
           kind: "command",
           command,
           args: ["list"],
-          configuredPattern: PI_ADAPTER_CONFIGURED_PATTERN,
+          evaluateResult: (result) => evaluatePiList(result, scope),
         },
       },
       fileConfig(fs, hosts.pi, scope),

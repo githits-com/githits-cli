@@ -8510,6 +8510,101 @@ describe("initUninstallAction", () => {
     ).toBe(true);
   });
 
+  for (const scenario of [
+    "absent",
+    "retained",
+    "false absence",
+    "project only",
+    "failed list",
+    "global warning",
+    "failed verification",
+  ]) {
+    it(`verifies Pi package removal independently of the file: ${scenario}`, async () => {
+      const file = "/home/test/.pi/agent/mcp.json";
+      const configs = {
+        [file]: JSON.stringify({
+          mcpServers: {
+            GitHits: { command: "old" },
+            other: { command: "keep" },
+          },
+        }),
+      };
+      if (scenario === "false absence")
+        configs[file] = JSON.stringify({
+          mcpServers: { other: { command: "keep" } },
+        });
+      const fs = createFsWithDetection([], configs);
+      let attempted = false;
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = [command, ...args].join(" ");
+          const ok = { exitCode: 0, stdout: "", stderr: "" };
+          if (key === `${lookupCommandFor()} pi`)
+            return { ...ok, stdout: "/usr/bin/pi" };
+          if (key === "pi list") {
+            if (
+              scenario === "failed list" ||
+              (scenario === "failed verification" && attempted)
+            )
+              return { ...ok, exitCode: 2, stderr: "cannot list packages" };
+            if (scenario === "global warning")
+              return {
+                ...ok,
+                stderr:
+                  "Warning (package command, global settings): unreadable",
+              };
+            if (scenario === "project only")
+              return {
+                ...ok,
+                stdout: "Project packages:\n  npm:pi-mcp-adapter\n",
+              };
+            return {
+              ...ok,
+              stdout:
+                scenario === "absent"
+                  ? "No packages installed."
+                  : "User packages:\n  npm:pi-mcp-adapter\n",
+            };
+          }
+          if (key === "pi remove npm:pi-mcp-adapter") {
+            attempted = true;
+            return scenario === "retained" || scenario === "failed verification"
+              ? ok
+              : {
+                  ...ok,
+                  exitCode: 1,
+                  stderr: "No matching package found for npm:pi-mcp-adapter\n",
+                };
+          }
+          return { ...ok, exitCode: 1 };
+        }),
+      });
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
+      const blocked =
+        scenario === "failed list" || scenario === "global warning";
+      expect(attempted).toBe(!blocked);
+      expect(configs[file].includes("GitHits")).toBe(blocked);
+      expect(configs[file]).toContain("keep");
+      const removed = scenario === "absent" || scenario === "project only";
+      expect(process.exitCode).toBe(removed ? 0 : 1);
+      const output = getLogOutput().join("\n");
+      if (scenario === "retained" || scenario === "false absence") {
+        expect(output).toContain("Pi still lists pi-mcp-adapter after removal");
+        expect(output).toContain("pi list");
+        expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
+      }
+      if (!blocked && scenario !== "false absence")
+        expect(output).toContain("updated");
+    });
+  }
+
   it("removes Pi config and adapter package", async () => {
     const lookupCmd = lookupCommandFor();
     let piConfig = JSON.stringify({

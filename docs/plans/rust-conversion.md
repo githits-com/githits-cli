@@ -689,8 +689,8 @@ out of the transport-neutral tool library.
    uninstall caller and comparison script must use one exported check
    that inspects the individual steps for anything remaining. Preserve
    completed rows on failure. Name a retained pi-mcp-adapter and tell
-   the user to check pi list in the rendered failure. Keep the missing-executable and project
-   paths file-only. This assumes Pi is the only composite MCP host,
+   the user to check pi list in the rendered failure. Keep the missing
+   executable and project paths file-only. This assumes Pi is the only composite MCP host,
    verified against the catalog. Keep the pending recovery policy for a
    failed inspection or second setup check separate. Until it lands,
    failed list checks and global settings warnings block user removal
