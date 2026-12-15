@@ -323,6 +323,10 @@ fn update_command(user_agent: &str, exec_path: &str) -> &'static str {
 }
 
 pub(crate) async fn run(args: &[OsString], action: impl Future<Output = ExitCode>) -> ExitCode {
+    // Standalone builds have no npm release or shared deprecation state.
+    if crate::PREVIEW_VERSION.is_some() {
+        return action.await;
+    }
     let checked = policy(
         args,
         |name| env::var_os(name).map(|value| value.to_string_lossy().into_owned()),

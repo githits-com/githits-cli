@@ -200,12 +200,14 @@ invocation policy, stderr notices, and post-command flush windows with the
 TypeScript CLI. It enforces cached deprecation before parsing arguments or
 starting MCP. A blocked invocation exits before refreshing npm. The native
 checker uses `reqwest` with a one-second deadline through response consumption.
-Native stdio starts with `githits mcp start`.
+Native stdio starts with `githits mcp start`. Standalone [native previews](release-process.md#testing-a-native-preview)
+skip this entire check before reading the cache.
 
 ## Backend Compatibility Signals
 
-All backend requests already include `x-githits-client-version` and a
-`User-Agent`, so backend telemetry can identify old clients. Until the backend
+The TypeScript client sends `x-githits-client-version` and a versioned
+`User-Agent`. The native host identifies its build through
+`x-githits-client-version` on public API requests. Until the backend
 has a structured `CLIENT_UPDATE_REQUIRED` error, the CLI maps GraphQL schema
 validation failures such as `Cannot query field` to an `UPDATE_REQUIRED` error
 because they are strong evidence that the client query is incompatible with the

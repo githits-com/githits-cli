@@ -821,9 +821,17 @@ exit 0
 def main():
     if not __debug__:
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
+    native = [str(Path(sys.argv[1]).resolve(strict=True))]
+    if sys.argv[2:] == ["--preview"]:
+        setup = run(native, ["mcp"], True, True)
+        assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
+        assert b"npx" not in setup and b"https://" not in setup
+        hello, _ = run(native, ["mcp"], False, False)
+        assert hello["serverInfo"]["version"] == os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
+        print("PASS preview terminal setup and stdio discovery")
+        return
     node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
     typescript = [node, str(Path("dist/cli.js").resolve(strict=True))]
-    native = [str(Path(sys.argv[1]).resolve(strict=True))]
     cases = [(False, False)]
     if os.name != "nt":
         terms = ["settings", "terms", "accept"]

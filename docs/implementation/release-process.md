@@ -41,7 +41,7 @@ of those artifacts together or leave the fragment untouched. Include all-`none`
 repository and release-operation entries in the next `githits` release except
 for the native-only entries described below.
 
-While the native GitHits client has no public distribution, keep its native-only
+Until the native GitHits client ships through npm, keep its native-only
 fragments pending with `none` for both npm packages. For changes shared with a
 published package, record that package's impact and describe only the behavior it
 ships. Label native-only PRs `skip-changelog` to exclude them from GitHub's
@@ -147,7 +147,7 @@ For each artifact being released:
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
    entry from artifacts marked `none`. Include all-`none` repository entries in
-   the root `githits` section when they cover work outside the unreleased native
+   the root `githits` section when they cover work outside the standalone native
    client. Keep native-only entries pending and check that native-only PRs in the
    release range carry `skip-changelog`.
 5. Delete every consumed fragment. Leave fragments unrelated to the artifacts
@@ -239,6 +239,77 @@ The availability deadline is an operational bound, not a promise that npm will
 finish scanning within 20 minutes. Unit tests simulate pending uploads and error
 states with injected HTTP, process, and clock dependencies; workflow contract
 tests verify both downstream release paths depend on publication completion.
+
+## Testing a native preview
+
+Choose a `native-v…-pre.N` prerelease on the [Releases page](https://github.com/githits-com/githits-cli/releases).
+Download the archive and its matching `.sha256` file into an empty directory.
+These are test builds without publisher signatures or notarization. Checksums
+detect corruption, they do not establish publisher identity.
+
+```sh
+case "$(uname -s)" in
+  Linux) archive=githits-x86_64-unknown-linux-musl.tar.gz
+         sha256sum -c "$archive.sha256" ;;
+  Darwin) archive=githits-aarch64-apple-darwin.tar.gz
+          shasum -a 256 -c "$archive.sha256" ;;
+  *) false ;;
+esac &&
+  mkdir -p "$HOME/.local/githits-preview" &&
+  tar -xzf "$archive" -C "$HOME/.local/githits-preview"
+```
+
+On macOS, browser downloads may be quarantined. After verifying the checksum
+and deciding to trust the release, remove quarantine only from the extracted
+executable with `xattr -d com.apple.quarantine ~/.local/githits-preview/githits`
+if present. Downloads with command-line curl normally skip quarantine. The
+linker's ad-hoc signature permits native execution but Keychain can prompt
+again for each new build.
+
+```sh
+export PATH="$HOME/.local/githits-preview:$PATH"  # This shell only
+bin="$HOME/.local/githits-preview/githits"
+"$bin" --version
+"$bin" pkg info npm:express
+```
+
+The preview shares existing credentials and settings. Run `"$bin" login` if
+needed, including when a recovery message suggests npm login. Disable
+other GitHits servers for the test session and restart the agent after
+setup. For Claude Code, run this from the test project to keep the absolute
+path in your local settings.
+
+```sh
+claude mcp add --scope local githits-preview -- "$bin" mcp
+```
+
+For Codex, add this to `~/.codex/config.toml`, replacing `/path/githits`
+with the absolute path printed by `"$bin" mcp` in a terminal.
+
+```toml
+[mcp_servers.githits-preview]
+command = "/path/githits"
+args = ["mcp"]
+```
+
+Report the full `--version` output, platform and reproduction steps. The
+`<root>+native.N` version also appears in doctor, MCP server info and the
+`X-GitHits-Client-Version` request header. Previews skip npm update checks,
+cached deprecations and automatic installed skill updates. Download a newer
+preview manually. Compared with TypeScript, read can lack symbol suggestions
+and package vulnerability reports can lack per-artifact evidence. See the
+[parity plan](../plans/rust-conversion.md#public-api-parity).
+
+### Creating a preview
+
+Run **Native preview** on main with **publish** unchecked for Actions artifacts
+only. PRs changing the workflow, setup smoke test or target table also run
+these read-only checks. For each publication, obtain the repository owner's explicit approval
+in the release conversation for the main commit and its tag and prerelease.
+Check **publish** only for that approved dispatch. The run records the actor
+and commit. It uses the workflow run number N, keeps previous previews and
+never sets Latest. No npm package, registry entry or stable tag changes.
+Native-only fragments stay pending until the npm cutover.
 
 ## Unsigned native package staging
 

@@ -1,0 +1,136 @@
+name: Native preview
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/native-preview.yml
+      - src/cli/native-targets.mjs
+      - scripts/cli-smoke-setup.py
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create an approved GitHub prerelease from main
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  prepare:
+    permissions:
+      contents: read
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.preview.outputs.matrix }}
+      version: ${{ steps.preview.outputs.version }}
+      tag: ${{ steps.preview.outputs.tag }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: preview
+        run: |
+          node --input-type=module >> "$GITHUB_OUTPUT" <<'NODE'
+          import { targets } from "./src/cli/native-targets.mjs";
+          import { readFileSync } from "node:fs";
+          const include = ["linux-x64", "darwin-arm64"].map(platform => {
+            const target = targets.find(t => platform === t.os + "-" + t.cpu);
+            if (!target) throw new Error("Missing target for " + platform);
+            return target;
+          });
+          const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+          const run = process.env.GITHUB_RUN_NUMBER;
+          console.log("matrix=" + JSON.stringify({ include }));
+          console.log("version=" + version + "+native." + run);
+          console.log("tag=native-v" + version + "-pre." + run);
+          NODE
+
+  build:
+    permissions:
+      contents: read
+    needs: prepare
+    strategy:
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.triple }}
+      GITHITS_NATIVE_PREVIEW_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install musl compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Build and test preview identity and npm isolation
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo build --locked --release -p githits --target "$TARGET"
+          cargo test --locked --release -p githits --target "$TARGET" \
+            --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
+            pkg_info_uses_the_public_api_override cached_required_update
+      - name: Set up Python for terminal smoke tests
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Package and verify extracted executable
+        shell: bash
+        run: |
+          archive="githits-$TARGET.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "target/$TARGET/release" githits
+          shasum -a 256 "$archive" > "$archive.sha256"
+          shasum -a 256 -c "$archive.sha256"
+          mkdir "$RUNNER_TEMP/extracted"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/extracted"
+          bin="$RUNNER_TEMP/extracted/githits"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            readelf -ld "$bin" > "$RUNNER_TEMP/elf"
+            if grep -E 'INTERP|NEEDED' "$RUNNER_TEMP/elf"; then
+              echo 'Expected a static musl executable' >&2
+              exit 1
+            fi
+          else
+            lipo "$bin" -verify_arch arm64
+            codesign --verify --strict "$bin"
+            codesign -dv "$bin" 2>&1 | grep -Fx 'Signature=adhoc'
+          fi
+          test "$("$bin" --version)" = "githits $GITHITS_NATIVE_PREVIEW_VERSION"
+          python3 scripts/cli-smoke-setup.py "$bin" --preview
+      - name: Upload verified archive and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-${{ matrix.triple }}
+          path: githits-*.tar.gz*
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: preview-*
+          merge-multiple: true
+      - name: Create GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          sha256sum --check githits-*.tar.gz.sha256
+          gh release create "$TAG" githits-*.tar.gz* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "GitHits native preview $VERSION" \
+            --notes "Unsigned test builds from $GITHUB_SHA. [Verification, macOS quarantine and MCP setup]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/implementation/release-process.md#testing-a-native-preview)"

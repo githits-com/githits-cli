@@ -7,13 +7,20 @@ const pinnedBunVersion = '"1.4.4"';
 const matrixBunVersion = "$" + "{{ matrix.bun-version }}";
 const pinnedAction = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/;
 const versionComment = /^v\d+\.\d+\.\d+$/;
-const workflowsWithoutBun = new Set(["gitleaks.yml", "main.yml", "pr.yml"]);
+const workflowsWithoutBun = new Set([
+  "gitleaks.yml",
+  "main.yml",
+  "native-preview.yml",
+  "pr.yml",
+]);
 const privilegedJobs = new Map<string, string>([
   ["release.yml", "release"],
   ["mcp-release.yml", "publish"],
+  ["native-preview.yml", "publish"],
 ]);
 
 interface WorkflowJob {
+  if?: string;
   permissions?: Record<string, string>;
   uses?: string;
 }
@@ -42,6 +49,7 @@ describe("GitHub Actions supply-chain pins", () => {
       "gitleaks.yml",
       "main.yml",
       "mcp-release.yml",
+      "native-preview.yml",
       "native-rehearsal.yml",
       "pr.yml",
       "release.yml",
@@ -94,7 +102,12 @@ describe("GitHub Actions supply-chain pins", () => {
 
       const jobs = workflow.jobs ?? {};
       const privilegedJob = privilegedJobs.get(workflowName);
-      if (privilegedJob !== undefined) {
+      if (workflowName === "native-preview.yml") {
+        expect(jobs.publish?.permissions).toEqual({ contents: "write" });
+        expect(jobs.publish?.if).toBe(
+          "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish",
+        );
+      } else if (privilegedJob !== undefined) {
         expect(jobs[privilegedJob]?.permissions).toEqual({
           contents: "write",
           "id-token": "write",

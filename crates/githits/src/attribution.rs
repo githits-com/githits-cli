@@ -63,7 +63,7 @@ pub(crate) fn attach(client: ApiClient) -> Result<ApiClient, Failure> {
     client
         .with_attribution(ClientAttribution {
             client_name,
-            client_version: env!("CARGO_PKG_VERSION"),
+            client_version: crate::CLIENT_VERSION,
             session_id: session_id()?,
             agent: agent.as_deref(),
         })
