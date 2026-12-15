@@ -713,8 +713,9 @@ out of the transport-neutral tool library.
    Local user Codex checks run outside the project. Its alternate hosted
    route reads TOML. Pi combines a package list and file. Other supported
    hosts use a file for their setup check. Keep the actual failed check
-   from the original scan, alternate transport and verification. Use
-   existing checks without repeating commands for diagnostics.
+   from the original scan, alternate transport and verification. Detection
+   and picker reasons use the same source. Keep statuses and eligibility
+   unchanged. Never repeat a command just to diagnose it.
 
    - The check owns its source (resolved command or path) and safe parser
      location if available. Never echo parser input, command output or
@@ -726,14 +727,20 @@ out of the transport-neutral tool library.
      profile, guidance, JSON and uninstall options as applicable.
      After a change retain completed rows and give a direct check.
      Never imply success or no changes on partial completion. Show
-     Codex's user check outside a project and use the existing Pi command
-     quoting for discovered executables. Preserve Pi partial cleanup
+     Codex's user check outside a project as `codex mcp get githits`.
+     Keep `--json` internal because it can expose environment and header
+     values. Use the existing Pi quoting for discovered executables.
+     Include the Pi check between setup steps, naming the failed command
+     or file, preserving completed rows and showing the scoped retry.
+     Preserve Pi partial cleanup
      behavior, status, exit codes and approved special-case recovery.
    - Reuse the current staged native caller and TypeScript setup and
      removal flows. Preserve the same check source in the native removal
      executor for its future public caller. Compare isolated Pi list
      and file failures, local Codex, failed alternate TOML, file-backed
-     checks, post-change failures, narrow text and staged JSON. Keep the
+     checks, post-change failures, narrow text and staged JSON. Assert
+     the masked Codex command and compare Pi and Codex detection reasons
+     in text and JSON. Keep the
      existing parser and encoding safety tests. Include a CLI patch
      fragment and record the recovery contract in the setup output docs.
 
