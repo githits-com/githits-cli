@@ -1188,3 +1188,42 @@ it("retains positives and groups repeated release limitations in overviews", () 
   expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
   expect(text).not.toContain("Lengthy message");
 });
+
+it("shows security support near the selected identity even for a supported release", () => {
+  const summary = happyFixture();
+  const upstreamSupport = {
+    product: "Django",
+    line: "5.2",
+    status: "SUPPORTED",
+    endsOn: "2028-04-30",
+    stale: false,
+    securityEvidence: [
+      { source: "https://endoflife.date/django", observedAt: "2026-06-01" },
+    ],
+  };
+  summary.lifecycle = {
+    findings: [],
+    retainedWarnings: [],
+    contentSafety: { filtered: false },
+    upstreamSupport,
+  };
+  const text = formatPackageSummaryTerminal(summary, {
+    terminalWidth: 40,
+  }).replace(/\s+/g, " ");
+  expect(text).toContain("Django 5.2 security support ends 2028-04-30.");
+  expect(text).toContain("Source: endoflife.date");
+  expect(text.indexOf("security support")).toBeLessThan(
+    text.indexOf("Vulnerabilities"),
+  );
+  expect(buildPackageSummarySuccessPayload(summary).lifecycle).toEqual({
+    upstreamSupport,
+  });
+  expect(
+    formatPackageSummaryTerminal(summary, { terminalWidth: 24, verbose: true }),
+  ).toContain("https://endoflife.date/django");
+  upstreamSupport.stale = true;
+  const stale = formatPackageSummaryTerminal(summary);
+  expect(stale).toContain("unconfirmed");
+  expect(stale).not.toContain("support ends");
+  expect(stale).toContain("observed 2026-06-01");
+});

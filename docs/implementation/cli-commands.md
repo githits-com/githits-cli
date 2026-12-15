@@ -724,6 +724,12 @@ Without a selector the backend's read policy chooses the default and may explain
 a skipped registry latest. `cargo:` is an alias for `crates:`. See
 [registry input aliases](package-registry-aliases.md).
 
+When mapped, the overview shows upstream security support for the selected
+release near its name, including the end date and source. An end date can
+be disputed or stale. Registry notices are separate. Read
+`results[].info.lifecycle.upstreamSupport` in JSON. Missing evidence makes
+no claim about support or about which runtime a project uses.
+
 Compact output covers the selected release's publication date, license evidence,
 lifecycle and vulnerability assessment, and package-wide description, adoption,
 repository popularity and native advisory history. A historical selection
@@ -1042,6 +1048,10 @@ githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --verbose
 githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --changes important
 githits pkg upgrade-review npm:express@5.0.0 --to 5.2.1 --json
 ```
+
+An upstream support warning compares current and target releases before
+advisory detail. An unsupported target can still have zero known vulnerabilities.
+See [release support](pkg-upgrade-review.md#release-support) for evidence and JSON.
 
 Use `..` for positional and repeatable `--package` ranges. The legacy `->`
 delimiter is rejected with guidance to use `..`.

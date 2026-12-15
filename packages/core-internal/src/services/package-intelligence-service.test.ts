@@ -4534,9 +4534,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 91],
-    [true, false, 92],
-    [true, true, 90],
+    [false, false, 100],
+    [true, false, 109],
+    [true, true, 107],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4587,6 +4587,8 @@ describe("packageSummaryBatch", () => {
           : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
       expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
+      expect(query).toContain("upstreamSupport");
+      expect(query.includes("authority")).toBe(includeVerboseFields);
       // Static field counts are a growth alarm, not the server's weighted cost.
       // Count this operation's selections, excluding arguments, directives,
       // fragment type conditions and aliases.

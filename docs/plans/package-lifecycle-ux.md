@@ -15,8 +15,7 @@ Assume the existing CLI/MCP output contract and one-operation info batch remain
 required. Dependencies are the PkgSeer schema from
 [#5172](https://github.com/githits-com/pkgseer-backend/pull/5172),
 the [public API projection for Rust](https://github.com/githits-com/githits-public-api/pull/200) and the existing shared service providers.
-No open product decision. Deployment availability and later query budgets are
-external gates. No merge, release or deployment is part of implementation.
+No open product decision. Native integration depends on the public API rollout. No merge, release or deployment is part of implementation.
 
 ## Evidence and contracts
 
@@ -28,17 +27,9 @@ The pre-integration baseline at CLI main 7f19249 used dev GraphQL through the co
 - Official nodejs/node tags v20.19.0 and v24.0.0 carry publisher evidence at
   repositoryVulnerabilities.upstreamSupport, ending 2026-04-30 and 2028-04-30
   respectively. Both assessments are incomplete. npm:node@20.19.0 is unmapped.
-- Extended single vulnerability queries work in compact, verbose and details
-  modes and review selections work in text, JSON and triage. The full Django
-  range previously failed the independent changelog consistency check.
-  At 30 upgrades the baseline succeeds. With lifecycle, triage fits but detailed
-  text costs 539 and JSON 556 against 500. Upgrade complexity is 20 plus five
-  per package plus child selections. Both depend on [scoped pricing](https://github.com/githits-com/pkgseer-backend/pull/5192).
-- The existing 30-target info query succeeds. Adding full support costs 546
-  (text), 543 (compact JSON), 549 (verbose) against 500. Even three fields
-  cost 510 in verbose. Full verbose passes at 27 and fails at 28. PkgSeer's
-  PackageBatch.complexity scales child selections by target count. Preserve
-  all 30 positions including duplicates and the shared deadline.
+- [PkgSeer scoped pricing](https://github.com/githits-com/pkgseer-backend/pull/5192)
+  admits all 30 positions including duplicates for info and upgrade reviews.
+  Preserve the shared deadline and one-operation info batch.
 - Baseline dev REST exposes native info and review lifecycle only. Direct vulnerability
   fields=lifecycle is rejected and batch assessments omit lifecycle.
 
@@ -68,50 +59,13 @@ Reports preserve registry warnings, upstream support evidence and advisory
 coverage independently, including filtered zero results. Package errors retain
 the confirmed withdrawal reason.
 
-## 2. Show support in package info
+## 2. Package info and upgrade review
 
-Outcome: show line, end date and short source near the selected identity even
-when supported. Keep unmapped cases quiet. Explain mapped uncertainty and show
-native facts separately. Assume one operation with no evidence loss. Depends
-on PkgSeer admitting the complete 30-target info selection. Unknown until its scoped
-budget change is verified on dev. Check overlap with license PR #592.
-This and upgrade review can land independently in either order.
+The npm CLI and MCP share [selected release overviews](../implementation/mcp-cli-parity.md#pkg_info)
+and [current and target support](../implementation/pkg-upgrade-review.md#release-support).
+The 30-position limit is unchanged.
 
-Extend both overview and packageInfoBatch.info.selectedVersion.lifecycle
-selections. Reuse the shared projection in package-summary-response.ts and
-results[].info.lifecycle. Preserve standalone provider compatibility, fieldErrors,
-failed positions and throttling. Update support-only smoke invariants and help.
-Accept after mixed default/explicit and duplicate 30-target compact text, JSON
-and verbose requests fit, unchanged native warnings and partial results survive,
-and the existing built package-info batch smoke and parity tests pass.
-Do not split, retry, hide fields on large batches or lower the public limit.
-
-## 3. Compare current and target security support
-
-Outcome: users can tell when a target remains unsupported. Assume unchanged
-30-upgrade limits. Depends on admission of the full review query, independent
-of the info pricing rule. Blocked until the revised query budget is verified on dev. No open
-product decision.
-
-In package-intelligence-service.ts select reviews[].lifecycle.{current,target}
-for all initial review modes including triage, never statement continuations.
-Preserve nullable roots/sides. Carry through the Zod decoders and explicit
-review mapping. Leave unrelated transport, pagination and field errors intact.
-In package-upgrade-review-response.ts place support by the release identity
-before long security detail and in compact batch triage. Include the other
-side's support or say unconfirmed. Warn about an EOL target even when current
-is supported. Collapse both EOL sides into one warning. Avoid repeating it in
-verbose batch details. Prefer native specificity over coarse legacy
-deprecation in detailed and triage text, preserving independent publisher
-advice and legacy-only evidence. Keep skipped registry latest explanations
-about the skipped version. Keep upgrade unknownDetails.code and explain
-withdrawal once. Preserve unresolved endsOn through both stripNullProperties
-paths. Test transitions in text, JSON, triage and verbose batches. Accept when
-30 upgrades fit every view, the target cannot be confused with current, and
-both sides retain independent coverage. Update upgrade docs, smoke, help and
-run the targeted upgrade agent workload.
-
-## 4. Complete parity as dependent surfaces become available
+## 3. Complete parity as dependent surfaces become available
 
 TypeScript batches now use the same release evidence as direct reports.
 The widest selection succeeded on dev for 30 positions.
@@ -121,7 +75,11 @@ public API parity without direct GraphQL from Rust. Depends on gateway
 work. [Gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
 proposes selected_version.lifecycle for info, lifecycle for direct vulnerability
 and review requests, and assessment.lifecycle on batch results. Confirm final
-selectors and rollout on dev before native integration. Reorient against main before detailing each independent path.
+selectors and rollout on dev before native integration. Update the shared
+`pkg_info` and `pkg_upgrade_review` tool descriptions to advertise upstream
+support with native parity. Rust reads the generated MCP catalog too, so
+advertising the capability now would promise output absent from native clients.
+Regenerate the contract and run descriptor evaluations then. Reorient against main before detailing each independent path.
 
 ## Delivery and retirement
 

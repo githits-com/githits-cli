@@ -1,6 +1,6 @@
 import type { ReportLifecycle, UpstreamSupport } from "@githits/core-internal";
 import { toIsoDate } from "./format-date.js";
-import { wrapText } from "./terminal-text.js";
+import { wrapTerminalProse, wrapText } from "./terminal-text.js";
 
 export interface LeanLifecycleFinding {
   kind: string;
@@ -116,6 +116,13 @@ function lifecycleReason(
     : { reason: normalized };
 }
 
+/** Preserve copyable source and publisher URLs while wrapping ordinary long words. */
+function wrapLifecycleText(text: string, width: number): string[] {
+  return /https?:\/\//.test(text)
+    ? wrapTerminalProse(text.replace(/\s+/g, " "), width)
+    : wrapText(text, width).split("\n");
+}
+
 /** Default text shows concise warnings; verbose expands publisher/source evidence. */
 export function formatCompactLifecycle(
   lifecycle: LeanPackageLifecycle | undefined,
@@ -126,8 +133,7 @@ export function formatCompactLifecycle(
   const append = (label: string, detail: string): void => {
     const text = detail ? `${label}: ${detail}` : `${label}.`;
     lines.push(
-      wrapText(text, Math.max(1, width - 2))
-        .split("\n")
+      wrapLifecycleText(text, Math.max(1, width - 2))
         .map((line, index) => `${index === 0 ? "" : "  "}${line}`)
         .join("\n"),
     );
@@ -184,27 +190,28 @@ function lifecycleFindingLabel(kind: string, scope?: string): string {
 
 /** Explain publisher and source evidence without internal collection diagnostics. */
 export function formatLifecycle(
-  lifecycle: ReportLifecycle | undefined,
+  lifecycle: ReportLifecycle | LeanPackageLifecycle | undefined,
   width: number,
   selectedVersion: string | undefined,
+  heading = "Lifecycle",
 ): string {
   if (
     !lifecycle ||
-    (lifecycle.findings.length === 0 && lifecycle.retainedWarnings.length === 0)
+    (!lifecycle.findings?.length && !lifecycle.retainedWarnings?.length)
   )
     return "";
-  const lines: string[] = ["Lifecycle"];
+  const lines: string[] = heading ? [heading] : [];
   const append = (text: string, indent = 0): void => {
     const prefix = " ".repeat(Math.min(indent, width - 1));
     const continuation = " ".repeat(Math.min(indent + 2, width - 1));
-    const wrapped = wrapText(text, width - continuation.length).split("\n");
+    const wrapped = wrapLifecycleText(text, width - continuation.length);
     lines.push(
       wrapped
         .map((line, index) => `${index === 0 ? prefix : continuation}${line}`)
         .join("\n"),
     );
   };
-  for (const finding of lifecycle.findings) {
+  for (const finding of lifecycle.findings ?? []) {
     append(lifecycleFindingLabel(finding.kind, finding.scope));
     if (finding.reason) append(`Publisher reason: ${finding.reason}`, 2);
     if (
@@ -232,14 +239,16 @@ export function formatLifecycle(
     if (finding.reasonCodes?.length)
       append(`Publisher codes: ${finding.reasonCodes.join(", ")}`, 2);
   }
-  for (const warning of lifecycle.retainedWarnings) {
+  for (const warning of lifecycle.retainedWarnings ?? []) {
     const classification =
       warning.classification === "LEGACY_UNCLASSIFIED"
         ? "unclassified"
         : warning.classification;
-    append(`Publisher warning (${classification}): ${warning.reason}`);
+    append(
+      `Publisher warning (${classification})${warning.reason ? `: ${warning.reason}` : "."}`,
+    );
   }
-  if (lifecycle.contentSafety.filtered)
+  if (lifecycle.contentSafety?.filtered)
     append("Publisher text was filtered by the backend; it remains untrusted.");
   return lines.join("\n");
 }
@@ -249,9 +258,10 @@ export function formatSecuritySupport(
   support: UpstreamSupport | null | undefined,
   width: number,
   verbose: boolean,
+  overview = false,
 ): string {
   if (!support) return "";
-  const { product, line, status, endsOn, stale, securityEvidence } = support;
+  const { product, line, status, endsOn, stale } = support;
   const subject = `${product} ${line} security support`;
   const lines: string[] = [];
   if (status === "CONFLICTING") {
@@ -262,7 +272,7 @@ export function formatSecuritySupport(
         ? `WARNING: ${subject} is unconfirmed. Stale evidence last reported an end date of ${endsOn}.`
         : `WARNING: ${subject} ended ${endsOn}. Upstream security fixes may no longer arrive.`,
     );
-  } else if (!verbose) {
+  } else if (!verbose && !overview) {
     return "";
   } else if (status === "SUPPORTED" && endsOn && !stale) {
     lines.push(`${subject} ends ${endsOn}.`);
@@ -271,6 +281,14 @@ export function formatSecuritySupport(
       `${subject} is unconfirmed.${stale && endsOn ? ` Last reported end date: ${endsOn} (stale).` : ""}`,
     );
   }
+  return [...lines, ...supportEvidence(support, verbose)]
+    .flatMap((line) => wrapLifecycleText(line, width))
+    .join("\n");
+}
+
+function supportEvidence(support: UpstreamSupport, verbose: boolean): string[] {
+  const { securityEvidence, stale } = support;
+  const lines: string[] = [];
   if (verbose) {
     if (support.scope) lines.push(`Scope: ${support.scope}`);
     for (const claim of securityEvidence) {
@@ -300,7 +318,55 @@ export function formatSecuritySupport(
     if (sources.length)
       lines.push(`Source: ${[...new Set(sources)].join(", ")}`);
   }
-  return lines.map((line) => wrapText(line, width)).join("\n");
+  return lines;
+}
+
+/** Keep the two schedules attributable even when only one release is mapped. */
+export function formatUpgradeSupport(
+  current: UpstreamSupport | null | undefined,
+  target: UpstreamSupport | null | undefined,
+  width: number,
+  verbose: boolean,
+): string[] {
+  const sides = [current, target];
+  if (
+    !sides.some(
+      (s) =>
+        s &&
+        (verbose ||
+          s.status === "CONFLICTING" ||
+          (s.status === "END_OF_LIFE" && s.endsOn)),
+    )
+  )
+    return [];
+  const evidence = sides.map((s) => (s ? supportEvidence(s, verbose) : []));
+  const shared =
+    !verbose && evidence[0]?.length && evidence[0][0] === evidence[1]?.[0];
+  const lines: string[] = [];
+  const ended: string[] = [];
+  for (const [index, s] of sides.entries()) {
+    const label = index === 0 ? "Current" : "Target";
+    let fact = "unconfirmed";
+    if (s) {
+      if (s.status === "CONFLICTING") fact = "disputed (sources disagree)";
+      else if (s.stale && s.endsOn)
+        fact = `unconfirmed (stale end date ${s.endsOn})`;
+      else if (s.status === "END_OF_LIFE" && s.endsOn) {
+        fact = `ended ${s.endsOn}`;
+        ended.push(label.toLowerCase());
+      } else if (s.status === "SUPPORTED" && s.endsOn)
+        fact = `supported until ${s.endsOn}`;
+      fact = `${s.product} ${s.line} ${fact}`;
+    }
+    lines.push(`${label}: ${fact}`);
+    if (!shared) lines.push(...(evidence[index] ?? []));
+  }
+  if (shared) lines.push(...(evidence[0] ?? []));
+  if (ended.length)
+    lines.push(
+      `WARNING: Upstream security fixes may no longer arrive for ${ended.length === 2 ? "either release" : `the ${ended[0]} release`}.`,
+    );
+  return lines.flatMap((line) => wrapTerminalProse(line, width, "  "));
 }
 
 /** Render once per inspected release, independently of advisory coverage. */

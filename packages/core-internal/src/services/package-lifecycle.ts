@@ -78,17 +78,23 @@ const upstreamSupportSchema: z.ZodType<UpstreamSupport> = z.object({
 
 /** Request evidence for this release only. Compact JSON retains support provenance. */
 export function lifecycleSelection(view: "text" | "json" | "verbose"): string {
-  const fullSupport = view !== "text";
-  return `lifecycle {
+  return `lifecycle { ${lifecycleFields(view)} }`;
+}
+
+export function lifecycleFields(view: "text" | "json" | "verbose"): string {
+  return `
     findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
     retainedWarnings { classification reason }
     contentSafety { filtered }
-    upstreamSupport {
+    ${supportSelection(view !== "text")}`;
+}
+
+export function supportSelection(fullSupport: boolean): string {
+  return `upstreamSupport {
       product line status endsOn stale
       securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
       ${fullSupport ? "version scope gaps { source reason }" : ""}
-    }
-  }`;
+    }`;
 }
 
 /** Native findings and publisher/source evidence for the selected release. */

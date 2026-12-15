@@ -44,6 +44,7 @@ import {
   buildLifecyclePayload,
   formatCompactLifecycle,
   formatLifecycle,
+  formatSecuritySupport,
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import { SUPPORTED_VULN_REGISTRY_ARGS } from "./pkgseer-capabilities.js";
@@ -469,6 +470,18 @@ export function formatPackageSummaryTerminal(
   const difference = formatRegistryLatestDifference(lean);
   if (difference) sections.push(wrapText(difference, width));
 
+  const support = formatSecuritySupport(
+    summary.lifecycle?.upstreamSupport,
+    width,
+    options.verbose === true,
+    true,
+  );
+  if (support) sections.push(support);
+  const lifecycle = options.verbose
+    ? formatLifecycle(summary.lifecycle, width, summary.package.version)
+    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
+  if (support && lifecycle) sections.push(lifecycle);
+
   // Description, wrapped.
   if (lean.description) {
     sections.push(wrapText(lean.description, width));
@@ -495,11 +508,8 @@ export function formatPackageSummaryTerminal(
     options.verbose ?? false,
   );
   if (coverage) sections.push(coverage);
+  if (!support && lifecycle) sections.push(lifecycle);
 
-  const lifecycle = options.verbose
-    ? formatLifecycle(summary.lifecycle, width, summary.package.version)
-    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
-  if (lifecycle) sections.push(lifecycle);
   const metadataErrors = [
     lean.githubError,
     lean.provenanceError,

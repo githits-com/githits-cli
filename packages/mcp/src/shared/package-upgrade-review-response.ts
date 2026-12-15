@@ -23,6 +23,13 @@ import {
   type LeanChangelogStatements,
   normaliseChangelogStatements,
 } from "./package-changelog-response.js";
+import {
+  buildLifecyclePayload,
+  formatCompactLifecycle,
+  formatLifecycle,
+  formatUpgradeSupport,
+  type LeanPackageLifecycle,
+} from "./package-lifecycle-response.js";
 import type {
   PackageUpgradeReviewOptions,
   UpgradeChangelogSelection,
@@ -177,6 +184,7 @@ export interface UpgradeCompatibility {
 }
 
 export interface UpgradeReview {
+  lifecycle?: { current?: LeanPackageLifecycle; target?: LeanPackageLifecycle };
   registry: string;
   name: string;
   currentVersion: string;
@@ -226,6 +234,7 @@ export async function buildPackageUpgradeReview(
         currentVersion: pkg.currentVersion,
         targetVersion: pkg.targetVersion,
       })),
+      ...(options.verbose ? { verbose: true } : {}),
       changelogView: options.changelogView,
       statementTiers: options.statementTiers,
       includeTransitiveSecurity: options.includeTransitiveSecurity,
@@ -238,15 +247,26 @@ export async function buildPackageUpgradeReview(
   const result = normaliseBackendUpgradeReviewResponse(
     response,
     options.changesSelection,
+    options.verbose === true,
   );
   if (options.explicitChanges)
     result.filter = { changes: options.explicitChanges };
   return result;
 }
 
+function projectLifecycle(
+  pair: BackendPackageUpgradeReviewResponse["reviews"][number]["lifecycle"],
+  verbose: boolean,
+): Pick<UpgradeReview, "lifecycle"> {
+  const current = buildLifecyclePayload(pair?.current ?? undefined, verbose);
+  const target = buildLifecyclePayload(pair?.target ?? undefined, verbose);
+  return current || target ? { lifecycle: { current, target } } : {};
+}
+
 function normaliseBackendUpgradeReviewResponse(
   response: BackendPackageUpgradeReviewResponse,
   selection: UpgradeChangelogSelection,
+  verbose: boolean,
 ): UpgradeReviewResponse {
   return {
     summary: response.summary,
@@ -258,6 +278,7 @@ function normaliseBackendUpgradeReviewResponse(
       latestVersion: review.latestVersion,
       versionDelta: lowerEnum(review.versionDelta) as VersionDelta,
       migrationGuides: review.migrationGuides,
+      ...projectLifecycle(review.lifecycle, verbose),
       security: normaliseBackendSecurity(review.security),
       changelog: normaliseBackendChangelog(
         review.changelog,
@@ -562,6 +583,7 @@ export function formatPackageUpgradeReviewTerminal(
         useColors,
       ),
     );
+    appendSection(lines, formatReviewLifecycle(review, width, options));
     lines.push(...formatMigrationGuides(review, options));
     appendSection(
       lines,
@@ -698,6 +720,72 @@ function aggregateSummary(response: UpgradeReviewResponse): string {
   return clauses.join(" | ");
 }
 
+function formatReviewLifecycle(
+  review: UpgradeReview,
+  width: number,
+  {
+    verbose = false,
+    useColors = false,
+  }: FormatPackageUpgradeReviewTerminalOptions,
+  compactBatch = false,
+): string[] {
+  const pair = review.lifecycle;
+  if (!pair) return [];
+  const lines: string[] = [];
+  const indent = compactBatch ? "" : "  ";
+  const contentWidth = width - indent.length;
+  const section = (title: string, body: string[], registry = false): void => {
+    if (!body.length) return;
+    if (lines.length && !compactBatch) lines.push("");
+    lines.push(sectionTitle(title, useColors));
+    // The warning closes the support section, including its wrapped lines.
+    let highlightNotice = registry;
+    for (const line of body) {
+      highlightNotice ||= line.startsWith("WARNING:");
+      const text = indent + line;
+      lines.push(highlightNotice ? attentionLine(text, useColors) : text);
+    }
+  };
+  section(
+    "Upstream security support",
+    formatUpgradeSupport(
+      pair.current?.upstreamSupport,
+      pair.target?.upstreamSupport,
+      contentWidth,
+      verbose,
+    ),
+  );
+  const registryNotice = (side: "current" | "target"): string => {
+    const raw = pair[side];
+    if (!raw) return "";
+    const version =
+      side === "current" ? review.currentVersion : review.targetVersion;
+    return verbose
+      ? formatLifecycle(raw, contentWidth, version, "")
+      : formatCompactLifecycle(raw, contentWidth);
+  };
+  const current = registryNotice("current");
+  const target = registryNotice("target");
+  if (current && current === target)
+    section("Registry notice for both releases", current.split("\n"), true);
+  else {
+    if (current) section("Current registry notice", current.split("\n"), true);
+    if (target) section("Target registry notice", target.split("\n"), true);
+  }
+  return lines;
+}
+
+function hasRegistryNotice(
+  review: UpgradeReview,
+  side: "current" | "target",
+): boolean {
+  // Legacy deprecated also covers yanks, unlisting and unclassified warnings.
+  const lifecycle = review.lifecycle?.[side];
+  return Boolean(
+    lifecycle?.findings?.length || lifecycle?.retainedWarnings?.length,
+  );
+}
+
 function formatDeprecationLine(
   review: UpgradeReview,
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -706,20 +794,16 @@ function formatDeprecationLine(
   const target = review.security.target;
   const width = normaliseTerminalWidth(options.terminalWidth);
   const useColors = options.useColors === true;
-  const hasCurrentDeprecation = current?.deprecated === true;
-  const hasTargetDeprecation = target?.deprecated === true;
+  const hasCurrentDeprecation =
+    current?.deprecated === true && !hasRegistryNotice(review, "current");
+  const hasTargetDeprecation =
+    target?.deprecated === true && !hasRegistryNotice(review, "target");
   const targetDeprecationUnknown =
-    target === undefined || target.deprecated === undefined;
-  if (
-    !hasCurrentDeprecation &&
-    !hasTargetDeprecation &&
-    !targetDeprecationUnknown
-  )
-    return undefined;
+    !hasRegistryNotice(review, "target") && target?.deprecated === undefined;
   const lines = [sectionTitle("Deprecation", useColors)];
-  if (current?.deprecated === true)
+  if (hasCurrentDeprecation)
     lines.push(attentionLine("  Current: deprecated", useColors));
-  if (target?.deprecated === true) {
+  if (hasTargetDeprecation) {
     const reason = target.deprecationReason
       ? `deprecated: ${target.deprecationReason}`
       : "deprecated";
@@ -1241,8 +1325,9 @@ function formatBatchTriage(
   for (const review of reviews) {
     const c = review.changelog;
     const target = review.security.target;
-    const deprecation =
-      target?.deprecated === true
+    const deprecation = hasRegistryNotice(review, "target")
+      ? ""
+      : target?.deprecated === true
         ? "deprecated"
         : target?.deprecated === false
           ? "not deprecated"
@@ -1296,9 +1381,14 @@ function formatBatchTriage(
       : undefined;
     // Rows stay intact as a table; prose footers use the caller's width.
     lines.push(
-      `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact | ${deprecation} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
+      `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
     if (!options.verbose) {
+      lines.push(
+        ...formatReviewLifecycle(review, width - 4, options, true).map(
+          (line) => `    ${line}`,
+        ),
+      );
       appendCompactTargetAdvisories(
         lines,
         target?.advisories ?? [],

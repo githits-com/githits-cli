@@ -284,7 +284,8 @@ Batch accepts at most ${PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES} upgrades.
 
 Use .. for positional and repeatable --package ranges.
 
-The review checks current and target vulnerabilities, target deprecation metadata,
+The review checks current and target vulnerabilities, upstream security support,
+registry notices, target deprecation metadata,
 the changelog range, peer dependency changes, and optional transitive security /
 dependency-issue diffs. It reports facts only; the caller owns the final
 assessment. Use classified statements as a starting point to evaluate the impact

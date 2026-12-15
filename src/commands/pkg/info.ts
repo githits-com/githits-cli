@@ -113,8 +113,8 @@ const PKG_INFO_DESCRIPTION = `Package overview for dependency triage.
 Default output shows license, description, repository popularity
 (stars/forks/issues and [ARCHIVED] when applicable), downloads,
 publish age, selected-release affected count, and separate package-wide advisory
-history count, plus compact lifecycle warnings when present. Omitted warnings do
-not establish health. --verbose adds full publisher explanations and source
+history count. When available, it shows upstream security support dates and
+registry notices for the selected release. Missing evidence does not establish health. --verbose adds full publisher explanations and source
 evidence in text or JSON. Publisher replacements are advice, not upgrade
 recommendations. Verbose text also adds GitHub language/topics/last-pushed,
 published-version count, download refresh date, package-wide advisory history

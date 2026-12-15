@@ -1069,9 +1069,27 @@ async function runPkgInfoSmoke(
     assert(
       [lifecycle.findings, lifecycle.retainedWarnings].some(
         (entries) => Array.isArray(entries) && entries.length > 0,
-      ),
+      ) || lifecycle.upstreamSupport !== undefined,
       `pkg_info ${mode} empty lifecycle should be omitted`,
     );
+    if (lifecycle.upstreamSupport !== undefined) {
+      assertRecord(
+        lifecycle.upstreamSupport,
+        `pkg_info ${mode} lifecycle upstream support`,
+      );
+      assert(
+        typeof lifecycle.upstreamSupport.status === "string",
+        `pkg_info ${mode} lifecycle upstream support needs a status`,
+      );
+      assert(
+        typeof lifecycle.upstreamSupport.stale === "boolean",
+        `pkg_info ${mode} lifecycle upstream support needs a stale flag`,
+      );
+      assert(
+        Array.isArray(lifecycle.upstreamSupport.securityEvidence),
+        `pkg_info ${mode} lifecycle upstream support needs security evidence`,
+      );
+    }
     if (lifecycle.contentSafety !== undefined) {
       assertRecord(
         lifecycle.contentSafety,
