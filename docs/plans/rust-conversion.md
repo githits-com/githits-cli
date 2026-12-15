@@ -942,8 +942,8 @@ out of the transport-neutral tool library.
      explicit hosted substitution in the comparison harness and compare
      directly with native. Document the contract and add a CLI patch
      fragment.
-   - **Paired hosted key repair.** Both hosts currently choose local
-     transport when only the case of the hosted server key differs.
+   - **Paired hosted key repair.** Both hosts can choose local
+     transport on file routes when only the server key case differs.
      In preserve mode, select hosted transport when one matching key
      differs only in case and its value equals the full hosted shape
      for that scope. Keep the public check noncanonical so detection
@@ -954,16 +954,23 @@ out of the transport-neutral tool library.
        it during the existing parsed check using the catalog shape.
        Keep the distinction internal to alternate profile selection.
        Do not add a separate parser or a third file read.
-     - Apply to every hosted file route, including both Pi scopes,
+     - Consider alternate file routes only when the default transport
+       is local stdio. Cursor already repairs its hosted key in the
+       local-first profile. Retain all four skills and verify a no-op
+       rerun with guidance enabled. Cover both Pi scopes,
        Claude Code project setup, Amazon Q and Codex. Keep the Pi
        adapter check independent. Leave command-only targets, Claude
        Desktop, duplicates, disabled or malformed entries, custom
        values, explicit migrations, verification and removal unchanged.
+       In particular, Amazon Q entries with extra serialized default
+       fields are not exact matches. Test that control separately.
      - Codex user scope probes the canonical name through its CLI.
-       Assume a missing name can coexist with a differently cased
-       TOML key. On a clean absence in preserve mode only, inspect
+       An exact lookup can miss a differently cased TOML key. On a
+       clean absence in preserve mode only, inspect
        the hosted file for that exact key repair. Keep the command
-       result for all other cases. Never override a failing probe.
+       result for all other cases, discarding the extra file check's
+       diagnostics. Never override a failing command probe. Have the
+       stub read the current TOML so it sees the repaired key on rerun.
      - Compare isolated TypeScript and native detection, staged text,
        JSON, file bytes and a second run. Exercise JSON/JSONC, TOML
        and YAML, user and project routes, both Claude/Pi orders and
