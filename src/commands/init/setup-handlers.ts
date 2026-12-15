@@ -1247,10 +1247,8 @@ function inspectRemovalContent(
   }
 
   const hasEntry =
-    getMatchingServerKeys(
-      servers as Record<string, unknown>,
-      config.serverName,
-    ).length > 0;
+    getMatchingServerKeys(servers as Record<string, unknown>, config.serverName)
+      .length > 0;
   return { status: hasEntry ? "configured" : "not_configured" };
 }
 
