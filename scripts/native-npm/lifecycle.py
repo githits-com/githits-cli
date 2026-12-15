@@ -137,7 +137,7 @@ def stop(method):
                     # the command has exited. Never send input to a live MCP.
                     check_shutdown(entry)
                     output, _ = proc.communicate(b"Y\r\n", timeout=10)
-                    assert output == b"Terminate batch job (Y/N)? ", output
+                    assert output == b"Terminate batch job (Y/N)? Y\r\n", output
                     return proc.returncode
             else:
                 os.write(master, b"\x03")
