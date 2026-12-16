@@ -8656,6 +8656,42 @@ describe("initUninstallAction", () => {
     expect(text).not.toContain("completed with errors");
   });
 
+  for (const yes of [false, true]) {
+    it.skipIf(process.platform === "win32")(
+      `removes a shared entry when both tools are selected (yes: ${yes})`,
+      async () => {
+        const home = await mkdtemp(join(tmpdir(), "githits-shared-"));
+        try {
+          const fs = new FileSystemServiceImpl();
+          fs.getHomeDir = () => home;
+          const shared = join(home, "shared.json");
+          await writeFile(shared, CLAUDE_USER_CONFIG);
+          for (const path of [
+            join(home, ".cursor", "mcp.json"),
+            join(home, ".codeium", "windsurf", "mcp_config.json"),
+          ]) {
+            await mkdir(fs.getDirname(path), { recursive: true });
+            await symlink(shared, path);
+          }
+          await initUninstallAction(
+            { yes, keepGuidance: true },
+            {
+              fileSystemService: fs,
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+            },
+          );
+          expect(process.exitCode).not.toBe(1);
+          expect(JSON.parse(await readFile(shared, "utf8")).mcpServers).toEqual(
+            {},
+          );
+        } finally {
+          await rm(home, { recursive: true, force: true });
+        }
+      },
+    );
+  }
+
   it("protects the shared settings of an agent missing from PATH", async () => {
     const cursor = "/home/test/.cursor/mcp.json";
     const gemini = "/home/test/.gemini/settings.json";
@@ -8692,7 +8728,7 @@ describe("initUninstallAction", () => {
     });
     fs.getCwd = mock(() => "/repo");
     fs.realpath = mock(async (path: string) =>
-      path === linked ? cursor : path,
+      path === cursor ? linked : path,
     );
     const read = fs.readFile;
     fs.readFile = mock(async (path: string, mode?: "strict") => {
@@ -8709,7 +8745,7 @@ describe("initUninstallAction", () => {
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(normalizeHumanOutput()).toContain(
-      "Cursor config is the same file as your user Cursor config",
+      "Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
     );
   });
 

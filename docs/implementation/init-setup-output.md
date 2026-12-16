@@ -230,7 +230,8 @@ usable by any unselected detected tool is retained, including a shared skill or
 managed-block target also used by a selected tool. A selected tool also retains
 its guidance when its MCP removal fails. Non-interactive `--yes`,
 project uninstall, and user uninstall with no configured MCP targets continue
-to clean every verified guidance target in their chosen scope. Cleanup removes
+to clean the chosen scope. Project cleanup skips guidance whose removal
+would change user files and names the linked paths. Cleanup removes
 all four active skill files plus only the historical CLI-owned files
 `<scope>/.cline/skills/githits-mcp/SKILL.md` and
 `<scope>/.junie/skills/githits-mcp/SKILL.md`; including CLI skills present before remote setup; it preserves unrelated skills,

@@ -630,8 +630,8 @@ uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP
 removal fails. Non-interactive `--yes`, project uninstall, and user uninstall
-with no configured MCP targets clean every verified guidance target in the
-chosen scope. Cleanup removes all four active skill directories' declared files and the exact
+with no configured MCP targets clean the chosen scope subject to the
+project protections above. Cleanup removes all four active skill directories' declared files and the exact
 historical Cline/Junie files while preserving unrelated files and directories.
 The `--keep-guidance` option preserves active and historical guidance.
 CLI-only installs are cleaned when no MCP configuration remains. In mixed

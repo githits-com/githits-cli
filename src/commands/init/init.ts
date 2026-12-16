@@ -3413,7 +3413,10 @@ async function sharedUninstallEntry(
   selected: UninstallEntry[],
   retained: AgentDefinition[],
   fs: FileSystemService,
-): Promise<{ selected: string; retained: string; path: string } | undefined> {
+): Promise<
+  | { selected: string; retained: string; path: string; userPath: string }
+  | undefined
+> {
   if (!selected.length || !retained.length) return;
   const resolve = (path: string): Promise<string> =>
     fs.realpath(path).catch(() => path);
@@ -3436,6 +3439,7 @@ async function sharedUninstallEntry(
         selected: name,
         retained: other.name,
         path,
+        userPath: other.setup.configPath,
       };
   }
 }
@@ -3617,7 +3621,7 @@ async function runProjectMcpUninstall(
   );
   if (shared) {
     return rejectUninstall(
-      `This project's ${shared.selected} config is the same file as your user ${shared.retained} config (\`${formatConfigPath(shared.path, fileSystemService)}\`), so removing GitHits here would remove it everywhere.`,
+      `This project's ${shared.selected} config is the same file as your user ${shared.retained} config (\`${formatConfigPath(shared.userPath, fileSystemService)}\`), so removing GitHits here would remove it everywhere.`,
       "Give the project its own config file, then run in a terminal:",
       { ...options, project: true },
       useColors,
@@ -6603,10 +6607,12 @@ const INIT_UNINSTALL_DESCRIPTION = `Remove GitHits MCP server configuration from
 
 In interactive mode, asks whether to remove user-level coding-agent config or
 project-level MCP config. Removes only GitHits MCP/plugin entries with your
-confirmation. Interactive user guidance cleanup follows the tool selection and
-retains shared guidance usable by detected tools you keep; \`--yes\` and project
-cleanup are scope-wide. Cleanup includes all four canonical skills even after
-remote setup. Pass \`--keep-guidance\` to leave all guidance in place.
+confirmation. Interactive uninstall removes guidance only for the tools you
+select and keeps guidance that other detected tools still use. With --yes,
+it covers the whole chosen scope.
+Project uninstall never changes your user files.
+Cleanup includes all four canonical skills even after remote setup.
+Pass \`--keep-guidance\` to leave all guidance in place.
 Claude connector disconnection is managed in Claude; uninstall removes only
 legacy Desktop local configuration.
 Authentication tokens are not removed; use \`${INTERACTIVE_LOGOUT_COMMAND}\` to remove stored
