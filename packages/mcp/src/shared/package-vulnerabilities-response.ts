@@ -1789,7 +1789,12 @@ function packageUpgrades(
   return {
     verified: choices.some((choice) => choice.verified),
     lines: choices
-      .filter((choice) => !helps || choice.fixed > 0)
+      .filter(
+        (choice, index) =>
+          !helps ||
+          choice.fixed > 0 ||
+          guidance.candidates[index]?.status === "CHECKS_IN_PROGRESS",
+      )
       .map((choice) => choice.line),
   };
 }
@@ -1819,17 +1824,13 @@ function upstreamCounts(
     const label = !results
       ? "unknown"
       : results.size > 1
-        ? incomplete?.has(id)
-          ? "with differing results (incomplete check)"
-          : "with differing results"
-        : incomplete?.has(id)
-          ? "incomplete"
-          : (results.values().next().value ?? "unknown");
+        ? "with differing results"
+        : (results.values().next().value ?? "unknown");
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   if (counts.get("unknown") === ids.length) return "";
   let seenFix = false;
-  return [...counts]
+  const summary = [...counts]
     .filter(([, n]) => n)
     .map(([label, n]) => {
       const short = seenFix ? label.replace(/^fixed in /, "in ") : label;
@@ -1837,6 +1838,10 @@ function upstreamCounts(
       return `${n} ${short}`;
     })
     .join(", ");
+  // Gap IDs may only be samples. They qualify the checks, never the counts.
+  return ids.some((id) => outcomes.has(id) && incomplete?.has(id))
+    ? `${summary} (incomplete check)`
+    : summary;
 }
 
 /** Collapse repeated matches only within the installed component version. */

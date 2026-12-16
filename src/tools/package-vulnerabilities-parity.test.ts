@@ -1878,7 +1878,7 @@ describe("unified findings parity and exit status", () => {
             expect(text).not.toContain("GitHits could not check release tags.");
             expect(text).not.toContain("Request this report again.");
             expect(text).toContain(`Top: ${evidence.sourceId}`);
-            expect(text.includes("Upstream: 1 incomplete")).toBe(
+            expect(text.includes("(incomplete check)")).toBe(
               guidance.upstreamReleases.length > 0,
             );
           }
@@ -1954,7 +1954,7 @@ describe("unified findings parity and exit status", () => {
               expect(text).not.toContain(nextStep);
             }
           }
-          expect(text.split("Upstream ")[0]).not.toMatch(/fixed in/i);
+          expect(text.split(/Upstream[: ]/)[0]).not.toMatch(/fixed in/i);
           expect(text).not.toMatch(
             /Candidate fix version|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );

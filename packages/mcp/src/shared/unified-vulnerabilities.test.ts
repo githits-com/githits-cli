@@ -364,6 +364,8 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
     expect(render()).toContain("Vendor patches not checked for Other.");
     expect(render()).not.toContain("example 3");
+    guidance.candidates[1]!.status = "CHECKS_IN_PROGRESS";
+    expect(render()).toContain("Upgrade: example 3 checks in progress");
     guidance.candidates[0]!.components[1]!.unresolvedCandidateAdvisoryIds = [
       "A",
       "D",
@@ -815,7 +817,9 @@ describe("ordinary package and Related output", () => {
       );
     }
     guidance.coverageGaps = [{ ...gap, advisoryId: "CVE-a" }];
-    expect(render(80)).toContain("1 with differing results (incomplete check)");
+    expect(render(80)).toContain(
+      "2 with differing results, 3 unknown (incomplete check)",
+    );
     const scored = {
       ...second,
       componentAdvisories: second.componentAdvisories.map((row) => ({
@@ -859,7 +863,20 @@ describe("ordinary package and Related output", () => {
     );
     expect(render(80)).toContain("1 unknown");
     grouped.sampleAdvisoryIds = ["CVE-a"];
-    expect(render(80)).toContain("1 incomplete");
+    expect(render(80)).toContain(
+      "4 not fixed through 3.55.0, 1 unknown (incomplete check)",
+    );
+    const savedReleases = guidance.upstreamReleases;
+    guidance.upstreamReleases = [
+      { ...release, advisoryIds: ids, fixedRelease: "3.55.1" },
+    ];
+    for (const sample of [["CVE-a"], ids.slice(0, 3)]) {
+      grouped.sampleAdvisoryIds = sample;
+      expect(render(80)).toContain(
+        "Upstream: 6 fixed in 3.55.1 (incomplete check)",
+      );
+    }
+    guidance.upstreamReleases = savedReleases;
     // The sample is shorter than the gap. Every ID lacking a result still
     // needs a status in each group where it occurs.
     grouped.sampleAdvisoryIds = ["CVE-c", "CVE-d", "CVE-e"];
