@@ -232,10 +232,18 @@ Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
 selected connections. During user
-uninstall, unchanged guidance collapses to one summary line. Removed files
+uninstall, TypeScript omits unchanged guidance and absent tools from the
+results. Native can summarize unchanged guidance in one line. Removed files
 and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
 failure status but not MCP agent counts.
+
+In TypeScript, guidance failures name each affected path once and distinguish
+read failures, update failures and invalid UTF-8. A single repair command
+preserves the original scope and consent flags. After a picker selection,
+manual cleanup instructions replace a broader guidance retry, even when
+the last configured tool was removed. A remaining
+config retry uses `--keep-guidance`.
 
 ## Uninstall UX
 
@@ -302,8 +310,8 @@ Pi adapter removal command separate from the check and the uninstall retry.
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change
 is unchanged. Uninstall checks the effective configuration again. If the
-entry is absent, it shows the same “not configured” row as discovery,
-without a command detail. An entry still active in another layer fails
+entry is absent, TypeScript omits it like other absent tools. Native reports
+“not configured” without a command detail. An entry still active in another layer fails
 verification.
 
 ## Partial failures

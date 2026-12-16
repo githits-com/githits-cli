@@ -297,7 +297,6 @@ interface AgentUninstallOutcome {
 interface GuidanceUninstallOutcome {
   removedTargets: number;
   status: "removed" | "not_configured" | "failed" | "skipped";
-  message?: string;
   changes?: UninstallChange[];
   failures?: GuidanceUninstallFailure[];
   /** Selected target paths skipped because tools may still need them. */
@@ -307,7 +306,6 @@ interface GuidanceUninstallOutcome {
 
 interface GuidanceUninstallFailure {
   manual?: boolean;
-  path: string;
   reason: string;
 }
 
@@ -325,7 +323,6 @@ type UninstallInspectionResult =
 interface UninstallScanResult {
   configured: (typeof agentDefinitions)[number][];
   notConfigured: (typeof agentDefinitions)[number][];
-  notDetected: (typeof agentDefinitions)[number][];
   failed: AgentUninstallOutcome[];
 }
 
@@ -334,6 +331,7 @@ interface ProjectUninstallPlan {
 }
 
 interface ProjectUninstallFailure {
+  retry?: boolean;
   path: string;
   reason: string;
 }
@@ -3242,9 +3240,9 @@ function printSharedGuidanceRemovalVisibility(scope: InitSetupScope): void {
   printInitProse(
     scope === "project"
       ? "  `./.agents/skills` is shared, so other tools that read it no longer see these skills."
-      : "  GitHits removed shared skills from ~/.agents/skills/; this affects every compatible agent that reads that directory.",
+      : "  `~/.agents/skills` is shared, so other tools that read it no longer see these skills.",
   );
-  console.log();
+  if (scope === "project") console.log();
 }
 
 function printTerminalReload(scope: InitSetupScope): void {
@@ -3517,6 +3515,20 @@ async function cleanupLegacyProjectSetupState(
   }
 }
 
+function projectConfigFailure(
+  path: string,
+  failure: { message: string; invalidUtf8?: boolean },
+): ProjectUninstallFailure {
+  const repair = failure.message.replace(/, then run uninstall again\.$/, ".");
+  return {
+    path,
+    retry: failure.invalidUtf8 || repair !== failure.message,
+    reason: failure.invalidUtf8
+      ? "This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8."
+      : repair,
+  };
+}
+
 function projectFailureDetail(
   path: string,
   message: string,
@@ -3528,13 +3540,31 @@ function projectFailureDetail(
     : `${display}: ${message}`;
 }
 
+function printGuidanceRepairs(
+  failures: GuidanceUninstallFailure[],
+  retry?: string,
+): void {
+  const single = failures.length === 1 && retry !== undefined;
+  for (const { reason } of failures) {
+    printInitProse(`    - ${reason}${single ? ", then run this again:" : "."}`);
+  }
+  if (!retry) return;
+  if (!single) printInitProse("    Then run this again:");
+  console.log(`${single ? "        " : "      "}${retry}`);
+}
+
 function printProjectUninstallSummary(
   summary: ProjectUninstallSummary,
   fs: FileSystemService,
+  retry: string,
+  guidance?: GuidanceUninstallFailure[],
 ): void {
   const totalRemoved = summary.removed;
   const count = `${totalRemoved} item${totalRemoved === 1 ? "" : "s"}`;
-  if (!summary.failed.length) {
+  if (guidance) {
+    printInitProse(`  Removed ${count}. Could not finish:`);
+    printGuidanceRepairs(guidance, retry);
+  } else if (!summary.failed.length) {
     printInitProse(
       totalRemoved
         ? `  Done! Removed ${count} from this project.`
@@ -3550,6 +3580,10 @@ function printProjectUninstallSummary(
       console.log(
         `    - ${projectFailureDetail(failure.path, failure.reason, fs)}`,
       );
+    }
+    if (summary.failed.some((failure) => failure.retry)) {
+      printInitProse("    Then run this again:");
+      console.log(`      ${retry}`);
     }
   }
   console.log();
@@ -3604,11 +3638,7 @@ async function runProjectMcpUninstall(
     projectPlan.configRemovals.map(async ({ name, setup }) => ({
       name,
       setup,
-      check: await getConfigUninstallCheckStatus(
-        setup,
-        fileSystemService,
-        retryCommand,
-      ),
+      check: await getConfigUninstallCheckStatus(setup, fileSystemService),
     })),
   );
   const configured = checks.filter(
@@ -3629,22 +3659,20 @@ async function runProjectMcpUninstall(
   }
   console.log(`  Project: ${scope.projectPath}`);
 
-  const failedChecks = checks.filter(
-    (
-      entry,
-    ): entry is typeof entry & {
-      check: { status: "failed"; message: string };
-    } => entry.check.status === "failed",
+  const failedChecks = checks.flatMap(({ setup, check }) =>
+    check.status === "failed"
+      ? [projectConfigFailure(setup.configPath, check)]
+      : [],
   );
-  for (const { setup, check } of failedChecks) {
+  for (const failure of failedChecks) {
     printProjectUninstallRow(
       PROJECT_CONFIG_ROW_LABEL,
       "error",
       "failed",
-      setup.configPath,
+      failure.path,
       fileSystemService,
       useColors,
-      check.message,
+      failure.reason,
     );
   }
   const legacyStatePath = getLegacyProjectSetupStatePath(fileSystemService);
@@ -3660,12 +3688,7 @@ async function runProjectMcpUninstall(
   }
   const summary: ProjectUninstallSummary = {
     removed: 0,
-    failed: failedChecks
-      .map(({ setup, check }) => ({
-        path: setup.configPath,
-        reason: check.message,
-      }))
-      .concat(legacyProbeFailures),
+    failed: failedChecks.concat(legacyProbeFailures),
   };
 
   if (!configured.length && !hasLegacyState) {
@@ -3683,7 +3706,7 @@ async function runProjectMcpUninstall(
       for (const line of guidance?.retained.keptLinks ?? [])
         printInitProse(`    ${line}`);
       if (summary.failed.length) process.exitCode = 1;
-      printProjectUninstallSummary(summary, fileSystemService);
+      printProjectUninstallSummary(summary, fileSystemService, retryCommand);
       return;
     }
   }
@@ -3729,11 +3752,7 @@ async function runProjectMcpUninstall(
   }
 
   for (const { setup } of configured) {
-    const result = await executeConfigFileUninstall(
-      setup,
-      fileSystemService,
-      retryCommand,
-    );
+    const result = await executeConfigFileUninstall(setup, fileSystemService);
     if (result.status === "removed") {
       summary.removed++;
       printProjectUninstallRow(
@@ -3745,10 +3764,8 @@ async function runProjectMcpUninstall(
         useColors,
       );
     } else if (result.status === "failed") {
-      summary.failed.push({
-        path: setup.configPath,
-        reason: result.message,
-      });
+      const failure = projectConfigFailure(setup.configPath, result);
+      summary.failed.push(failure);
       printProjectUninstallRow(
         PROJECT_CONFIG_ROW_LABEL,
         "error",
@@ -3756,7 +3773,7 @@ async function runProjectMcpUninstall(
         setup.configPath,
         fileSystemService,
         useColors,
-        result.message,
+        failure.reason,
       );
     }
   }
@@ -3791,18 +3808,13 @@ async function runProjectMcpUninstall(
 
   const guidanceOutcome = options.keepGuidance
     ? null
-    : await uninstallGuidance(
-        agentDefinitions,
-        fileSystemService,
-        "project",
-        options.yes,
-      );
+    : await uninstallGuidance(agentDefinitions, fileSystemService, "project");
   if (guidanceOutcome) {
     printGuidanceUninstallOutcome(
       guidanceOutcome,
       fileSystemService,
       useColors,
-      "project",
+      PROJECT_UNINSTALL_LABEL_WIDTH,
     );
     summary.removed += guidanceOutcome.removedTargets;
     if (
@@ -3810,18 +3822,24 @@ async function runProjectMcpUninstall(
     ) {
       printSharedGuidanceRemovalVisibility("project");
     }
-    if (guidanceOutcome.status === "failed") {
-      summary.failed.push({
-        path: "GitHits guidance",
-        reason: guidanceOutcome.message ?? "Guidance cleanup failed",
-      });
-    }
   }
 
-  if (summary.failed.length > 0) {
-    process.exitCode = 1;
+  const failures = guidanceOutcome?.failures;
+  if (summary.failed.length || failures) process.exitCode = 1;
+  // Config and cleanup errors already have rows, but a failed marker probe
+  // would otherwise only appear in the summary replaced by repair steps.
+  if (failures) {
+    for (const failure of legacyProbeFailures)
+      printInitProse(
+        `    - ${projectFailureDetail(failure.path, failure.reason, fileSystemService)}`,
+      );
   }
-  printProjectUninstallSummary(summary, fileSystemService);
+  printProjectUninstallSummary(
+    summary,
+    fileSystemService,
+    retryCommand,
+    failures,
+  );
 }
 
 function printNonInteractiveUninstallGuidance(
@@ -4152,9 +4170,7 @@ async function uninstallSelectedAgents(
       changes: result.changes,
     };
     outcomes.push(outcome);
-    if (outcome.id === "codex-cli" && outcome.status === "not_configured") {
-      printNotConfiguredAgent(outcome.name, useColors);
-    } else {
+    if (outcome.status !== "not_configured" || outcome.warnings?.length) {
       printUninstallOutcome(
         outcome,
         fileSystemService,
@@ -4168,10 +4184,6 @@ async function uninstallSelectedAgents(
   return outcomes;
 }
 
-function printNotConfiguredAgent(name: string, useColors: boolean): void {
-  console.log(`    ${warning(`${name} — not configured`, useColors)}`);
-}
-
 async function runUserMcpUninstall(
   options: InitUninstallOptions,
   deps: InitDependencies,
@@ -4179,44 +4191,9 @@ async function runUserMcpUninstall(
 ): Promise<void> {
   const { fileSystemService, promptService, execService } = deps;
 
-  console.log(
-    `\n  ${colorize("Disconnect GitHits from your coding agents.", "bold", useColors)}`,
-  );
-  console.log(
-    `  ${colorize(options.keepGuidance ? "Removes GitHits MCP configuration." : "Removes GitHits MCP configuration and supporting guidance.", "dim", useColors)}\n`,
-  );
-
-  console.log("  Scanning for configured agents...\n");
   const scan = await scanAgentsForUninstall(fileSystemService, execService);
-
-  for (const agent of scan.configured) {
-    console.log(
-      `    ${colorize(`● ${agent.name} — configured`, "cyan", useColors)}`,
-    );
-  }
-  for (const agent of scan.notConfigured) {
-    printNotConfiguredAgent(agent.name, useColors);
-  }
-  for (const outcome of scan.failed) {
-    console.log(
-      `    ${errorFmt(`${outcome.name} — cannot inspect config`, useColors)}`,
-    );
-  }
-  for (const agent of scan.notDetected) {
-    console.log(
-      `    ${colorize(`${agent.name} — not detected`, "dim", useColors)}`,
-    );
-  }
-  console.log();
-
-  if (
-    scan.configured.length === 0 &&
-    scan.failed.length === 0 &&
-    options.keepGuidance
-  ) {
-    printInitProse(
-      "  No GitHits MCP configurations found. Nothing to uninstall.\n",
-    );
+  if (!scan.configured.length && !scan.failed.length && options.keepGuidance) {
+    printInitProse("  Nothing to uninstall.");
     return;
   }
 
@@ -4228,15 +4205,12 @@ async function runUserMcpUninstall(
   let toRemove: AgentDefinition[];
   if (options.yes || scan.configured.length === 0) {
     toRemove = scan.configured;
-    if (scan.configured.length > 0) {
-      printTask(
-        "success",
-        "Selected all configured tools",
-        options.yes ? "--yes" : undefined,
-        useColors,
+  } else {
+    for (const outcome of scan.failed) {
+      console.log(
+        `    ${errorFmt(`${outcome.name} — cannot inspect config`, useColors)}`,
       );
     }
-  } else {
     try {
       toRemove = await promptService.checkbox(
         "  Select which tools to remove GitHits from:",
@@ -4282,24 +4256,16 @@ async function runUserMcpUninstall(
   }
   const labelWidth = toRemove.reduce(
     (width, agent) => Math.max(width, agent.name.length),
-    0,
+    options.keepGuidance ? 0 : "GitHits guidance".length,
   );
-  if (toRemove.length > 0) {
-    console.log();
-  }
-  // scan.failed (could not inspect config) are already shown in the detection
-  // list above and the failure summary below; they carry into outcomes only
-  // for the counts.
-  const outcomes: AgentUninstallOutcome[] = [
-    ...scan.failed,
-    ...(await uninstallSelectedAgents(
-      toRemove,
-      fileSystemService,
-      execService,
-      useColors,
-      labelWidth,
-    )),
-  ];
+  const selectedOutcomes = await uninstallSelectedAgents(
+    toRemove,
+    fileSystemService,
+    execService,
+    useColors,
+    labelWidth,
+  );
+  const outcomes = [...scan.failed, ...selectedOutcomes];
   // Interactive checkbox consent scopes guidance cleanup too. Scope-wide
   // modes still clean orphaned guidance, while retained/failed agents protect
   // any guidance path they share with a selected agent.
@@ -4320,9 +4286,8 @@ async function runUserMcpUninstall(
         cleanupAllGuidance ? agentDefinitions : toRemove,
         fileSystemService,
         "user",
-        options.yes,
         cleanupAllGuidance
-          ? []
+          ? undefined
           : agentDefinitions.filter((agent) =>
               protectedGuidanceIds.has(agent.id),
             ),
@@ -4332,54 +4297,55 @@ async function runUserMcpUninstall(
       guidanceOutcome,
       fileSystemService,
       useColors,
+      labelWidth,
     );
     if (hasSharedGuidanceRemoval(guidanceOutcome, fileSystemService, "user")) {
       printSharedGuidanceRemovalVisibility("user");
     }
   }
-  console.log();
 
   const removed = outcomes.filter((o) => o.status === "removed").length;
-  const notConfigured =
-    outcomes.filter((o) => o.status === "not_configured").length +
-    scan.notConfigured.length;
   const failed = outcomes.filter((o) => o.status === "failed").length;
   const guidanceRemoved = guidanceOutcome?.status === "removed";
-  const guidanceNotConfigured = guidanceOutcome?.status === "not_configured";
   const guidanceFailed = guidanceOutcome?.status === "failed";
   const manualRepair = guidanceOutcome?.failures?.some(
     (failure) => failure.manual,
   );
 
+  if (
+    selectedOutcomes.some(
+      (o) => o.status !== "not_configured" || o.warnings?.length,
+    ) ||
+    guidanceOutcome?.removedTargets ||
+    manualRepair ||
+    guidanceOutcome?.protectedCount
+  )
+    console.log();
   if (failed > 0 || guidanceFailed) {
     process.exitCode = 1;
   } else if (removed > 0) {
     console.log("  Done! GitHits MCP configuration was removed.");
   } else if (guidanceRemoved) {
     console.log("  Done! GitHits guidance was removed.");
-  } else if (notConfigured > 0 || guidanceNotConfigured) {
-    console.log(
-      "  No GitHits MCP configurations were active. Nothing to uninstall.",
-    );
+  } else if (!guidanceOutcome?.protectedCount) {
+    printInitProse("  Nothing to uninstall.");
+    return;
   }
 
   if (removed > 0) {
-    console.log(`  ${removed} agent${removed !== 1 ? "s" : ""} removed.`);
-  }
-  if (notConfigured > 0) {
-    console.log(
-      `  ${notConfigured} agent${notConfigured !== 1 ? "s" : ""} not configured.`,
+    printInitProse(
+      `  Removed GitHits from ${removed} tool${removed !== 1 ? "s" : ""}.`,
     );
   }
   if (failed > 0) {
-    console.log(
-      `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
+    printInitProse(
+      `  Could not remove GitHits from ${failed} tool${failed !== 1 ? "s" : ""}:`,
     );
     const retry = uninstallCommand(
       manualRepair ? { ...options, keepGuidance: true } : options,
     );
     const sharedRetry =
-      manualRepair ||
+      guidanceFailed ||
       outcomes.filter((o) => o.checkRecovery || o.piRecovery || o.invalidUtf8)
         .length > 1;
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
@@ -4424,7 +4390,7 @@ async function runUserMcpUninstall(
             process.stdout.columns,
           ),
         );
-      } else if (manualRepair) {
+      } else if (guidanceFailed) {
         printInitProse(
           `    - ${outcome.name}: ${message.replace(/, then run uninstall again\.$/, ".")}${recovery}`,
         );
@@ -4436,19 +4402,13 @@ async function runUserMcpUninstall(
       }
     }
     if (sharedRetry) {
+      if (guidanceOutcome?.failures && !manualRepair)
+        printGuidanceRepairs(guidanceOutcome.failures);
       printInitProse("    Then run this again:");
       console.log(`      ${retry}`);
     }
-  }
-  if (guidanceFailed && !manualRepair) {
-    console.log(
-      `    - GitHits guidance: ${guidanceOutcome.message ?? "Unknown error"}`,
-    );
-    for (const failure of guidanceOutcome.failures ?? []) {
-      console.log(
-        `      - ${formatConfigPath(failure.path, fileSystemService)}: ${failure.reason}`,
-      );
-    }
+  } else if (guidanceOutcome?.failures && !manualRepair) {
+    printGuidanceRepairs(guidanceOutcome.failures, uninstallCommand(options));
   }
 
   if (failed > 0 || guidanceFailed) {
@@ -5165,7 +5125,7 @@ function printGuidanceUninstallOutcome(
   outcome: GuidanceUninstallOutcome,
   fileSystemService: FileSystemService,
   useColors: boolean,
-  scope: InitSetupScope = "user",
+  labelWidth: number,
 ): void {
   if (
     outcome.status === "skipped" &&
@@ -5182,33 +5142,9 @@ function printGuidanceUninstallOutcome(
       );
     }
   }
-  for (const failure of outcome.failures ?? []) {
-    if (failure.manual) continue;
-    rows.push({
-      tone: "error",
-      label: "GitHits guidance",
-      verb: "failed",
-      detail: `${formatConfigPath(failure.path, fileSystemService)}: ${failure.reason}`,
-    });
-  }
-  if (
-    rows.length === 0 &&
-    outcome.status === "failed" &&
-    !outcome.failures?.length
-  ) {
-    rows.push({
-      tone: "error",
-      label: "GitHits guidance",
-      verb: "failed",
-      detail: outcome.message ?? "Guidance cleanup failed",
-    });
-  }
   for (const line of renderChangeRows(rows, {
     useColors,
-    labelWidth:
-      scope === "project"
-        ? PROJECT_UNINSTALL_LABEL_WIDTH
-        : "GitHits guidance".length,
+    labelWidth,
     verbWidth: CHANGE_VERB_WIDTH,
   })) {
     console.log(line);
@@ -5220,19 +5156,6 @@ function printGuidanceUninstallOutcome(
   if (outcome.protectedCount) {
     printInitProse(
       `    Kept GitHits guidance in ${outcome.protectedCount} place${outcome.protectedCount === 1 ? "" : "s"} other tools may still use.`,
-    );
-  }
-  if (
-    scope === "user" &&
-    changes.some((change) => change.change === "unchanged")
-  ) {
-    printInitProse(
-      rows.length ||
-        outcome.protectedCount ||
-        outcome.keptLinks?.length ||
-        outcome.failures?.length
-        ? "    Other GitHits guidance unchanged."
-        : "    GitHits guidance unchanged.",
     );
   }
 }
@@ -5399,20 +5322,18 @@ async function uninstallGuidance(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
-  yes: boolean | undefined,
-  protectedAgents: AgentDefinition[] = [],
+  selectionProtections?: AgentDefinition[],
 ): Promise<GuidanceUninstallOutcome> {
   const { steps, retained } = await planGuidanceUninstall(
     agents,
     fileSystemService,
     scope,
-    protectedAgents,
+    selectionProtections,
   );
   if (steps.length === 0) {
     return {
       status: "skipped",
       removedTargets: 0,
-      message: "no guidance targets",
       ...retained,
     };
   }
@@ -5434,21 +5355,38 @@ async function uninstallGuidance(
     }
     if (result.status === "failed") {
       const path = result.failedPath ?? step.targetPath;
-      if (scope === "user" && !yes && protectedAgents.length > 0) {
-        const name = formatConfigPath(path, fileSystemService);
-        failures.push({
-          path,
-          manual: true,
-          reason: result.invalidUtf8
-            ? `\`${name}\` is not valid UTF-8 text. Remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-            : `Could not clean up GitHits guidance in \`${name}\`. Check file permissions and remove only the GitHits guidance manually.`,
-        });
+      const name = formatConfigPath(path, fileSystemService);
+      // Even the last configured tool can leave orphaned guidance outside
+      // the selection. A subsequent run without the picker would remove it.
+      if (selectionProtections) {
+        let reason: string;
+        if (step.method === "managed-block") {
+          const cause = result.invalidUtf8
+            ? `\`${name}\` is not valid UTF-8 text.`
+            : `Could not ${result.readFailed ? "read" : "update"} \`${name}\`. Check file permissions.`;
+          const action = result.readFailed
+            ? "If you find a GitHits block, remove only that block"
+            : "Remove only the GitHits block";
+          reason = `${cause} ${action} and the two \`${GITHITS_GUIDANCE_MARKER}\` lines around it. Keep all other text.`;
+        } else if (result.failedSkillOperation === "unlink") {
+          reason = `Could not remove the link at \`${name}\`. Check file permissions, then remove only the link. Keep its destination.`;
+        } else if (result.failedSkillOperation === "prune") {
+          reason = `Could not remove \`${name}\`. Check file permissions, then remove the folder only if it is empty.`;
+        } else {
+          // A reference failure can leave SKILL.md installed.
+          const folder = fileSystemService.getDirname(step.targetPath);
+          const target =
+            path === step.targetPath
+              ? name
+              : formatConfigPath(folder, fileSystemService);
+          reason = `Could not clean up GitHits guidance in \`${target}\`. Check file permissions and remove only the GitHits guidance manually.`;
+        }
+        failures.push({ manual: true, reason });
       } else {
         failures.push({
-          path,
           reason: result.invalidUtf8
-            ? `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${uninstallCommand({ project: scope === "project", yes })}\` again.`
-            : "guidance cleanup failed",
+            ? `\`${name}\` is not valid UTF-8 text. Save it as UTF-8`
+            : `Could not ${result.readFailed ? "read" : "update"} \`${name}\`. Check file permissions`,
         });
       }
       continue;
@@ -5459,7 +5397,6 @@ async function uninstallGuidance(
   if (failures.length > 0) {
     return {
       status: "failed",
-      message: "One or more GitHits guidance targets failed to uninstall.",
       changes,
       removedTargets,
       failures,
@@ -5470,7 +5407,6 @@ async function uninstallGuidance(
   if (removedTargets) {
     return {
       status: "removed",
-      message: "Guidance removed successfully",
       changes,
       removedTargets,
       ...retained,
@@ -5478,7 +5414,6 @@ async function uninstallGuidance(
   }
   return {
     status: anyNotConfigured ? "not_configured" : "skipped",
-    message: "GitHits guidance not configured",
     changes,
     removedTargets,
     ...retained,
@@ -5702,7 +5637,6 @@ async function scanAgentsForUninstall(
   const result: UninstallScanResult = {
     configured: [],
     notConfigured: [],
-    notDetected: setupScan.notDetected,
     failed: [],
   };
 
@@ -5786,7 +5720,6 @@ async function scanAgentsForUninstall(
         resolvedUninstallConfig: piConfigUninstall,
         skipUninstallVerification: true,
       });
-      result.notDetected = result.notDetected.filter((a) => a.id !== agent.id);
     } else if (check.status === "failed") {
       result.failed.push({
         id: agent.id,
