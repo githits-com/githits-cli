@@ -331,7 +331,7 @@ interface ProjectUninstallPlan {
 }
 
 interface ProjectUninstallFailure {
-  invalidUtf8?: boolean;
+  retry?: boolean;
   path: string;
   reason: string;
 }
@@ -3519,12 +3519,13 @@ function projectConfigFailure(
   path: string,
   failure: { message: string; invalidUtf8?: boolean },
 ): ProjectUninstallFailure {
+  const repair = failure.message.replace(/, then run uninstall again\.$/, ".");
   return {
     path,
-    invalidUtf8: failure.invalidUtf8,
+    retry: failure.invalidUtf8 || repair !== failure.message,
     reason: failure.invalidUtf8
       ? "This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8."
-      : failure.message,
+      : repair,
   };
 }
 
@@ -3580,7 +3581,7 @@ function printProjectUninstallSummary(
         `    - ${projectFailureDetail(failure.path, failure.reason, fs)}`,
       );
     }
-    if (summary.failed.some((failure) => failure.invalidUtf8)) {
+    if (summary.failed.some((failure) => failure.retry)) {
       printInitProse("    Then run this again:");
       console.log(`      ${retry}`);
     }
@@ -4205,6 +4206,11 @@ async function runUserMcpUninstall(
   if (options.yes || scan.configured.length === 0) {
     toRemove = scan.configured;
   } else {
+    for (const outcome of scan.failed) {
+      console.log(
+        `    ${errorFmt(`${outcome.name} — cannot inspect config`, useColors)}`,
+      );
+    }
     try {
       toRemove = await promptService.checkbox(
         "  Select which tools to remove GitHits from:",
@@ -4384,7 +4390,7 @@ async function runUserMcpUninstall(
             process.stdout.columns,
           ),
         );
-      } else if (manualRepair) {
+      } else if (guidanceFailed) {
         printInitProse(
           `    - ${outcome.name}: ${message.replace(/, then run uninstall again\.$/, ".")}${recovery}`,
         );
