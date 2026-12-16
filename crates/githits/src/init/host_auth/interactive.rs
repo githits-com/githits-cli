@@ -52,6 +52,45 @@ pub(super) async fn run(mut command: Command) -> io::Result<ExitStatus> {
 }
 
 #[cfg(windows)]
+pub(super) use tokio::signal::ctrl_c as recheck_interrupt;
+
+// Tokio broadcasts pending signals when the runtime drains its pipe. A
+// listener created after the child exits can still get the child's Ctrl-C.
+// Check the flag set at signal delivery, scoped to this recheck only.
+#[cfg(unix)]
+pub(super) fn recheck_interrupt() -> impl Future<Output = io::Result<()>> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::signal::unix::{SignalKind, signal};
+
+    struct Registration(signal_hook::SigId);
+    impl Drop for Registration {
+        fn drop(&mut self) {
+            signal_hook::low_level::unregister(self.0);
+        }
+    }
+
+    // Arm before select! polls either branch. The probe may spawn its
+    // child on its first poll.
+    let interrupts = signal(SignalKind::interrupt());
+    let received = Arc::new(AtomicBool::new(false));
+    let registration = signal_hook::flag::register(signal_hook::consts::SIGINT, received.clone())
+        .map(Registration);
+    async move {
+        let _registration = registration?;
+        let mut interrupts = interrupts?;
+        while interrupts.recv().await.is_some() {
+            if received.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
 #[test]
 fn windows_snapshot_keeps_stdin_open() {
     use std::io::{Read, Write};
@@ -76,4 +115,47 @@ fn windows_snapshot_keeps_stdin_open() {
         .unwrap();
     child.stdin.take().unwrap().write_all(b"next").unwrap();
     assert!(child.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn recheck_only_accepts_a_new_interrupt() {
+    use nix::sys::signal::{Signal, raise};
+    use tokio::signal::unix::{SignalKind, signal};
+
+    // Keep process-wide SIGINT notifications out of parallel tests.
+    const CHILD: &str = "GITHITS_RECHECK_SIGNAL_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "init::host_auth::interactive::recheck_only_accepts_a_new_interrupt",
+                "--nocapture",
+            ])
+            .env_clear()
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    // Raise while the current-thread driver cannot broadcast yet. The
+    // notification will arrive after the recheck begins, as with a host
+    // handling Ctrl-C and exiting before Tokio processes its signal pipe.
+    let mut witness = signal(SignalKind::interrupt()).unwrap();
+    raise(Signal::SIGINT).unwrap();
+    let interrupt = recheck_interrupt();
+    tokio::pin!(interrupt);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            biased;
+            _ = &mut interrupt => panic!("stale SIGINT cancelled the recheck"),
+            _ = witness.recv() => (),
+        }
+        raise(Signal::SIGINT).unwrap();
+        interrupt.await.unwrap();
+    })
+    .await
+    .unwrap();
 }

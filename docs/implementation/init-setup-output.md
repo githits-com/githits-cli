@@ -143,7 +143,17 @@ No host token file is read or copied by GitHits.
 Ctrl-C during the native command stops the sequence on signal termination,
 exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). A new interrupt
 during the post-login status check cancels that check and the sequence.
-TypeScript passes an AbortSignal to that probe and removes its SIGINT listener
+
+On Unix, the native CLI uses a `signal-hook` flag scoped to the recheck.
+Tokio broadcasts pending signals when its runtime processes the signal
+pipe. A newly subscribed listener can therefore receive a Ctrl-C that the
+previous command already handled. The flag records SIGINT at delivery and
+is unregistered when the check ends, including cancellation. The parent
+and host retain the same foreground group so the host can use the terminal
+immediately. A handled interrupt followed by an ordinary failure still
+gets a status check and leaves the next command available for consent.
+
+TypeScript passes an AbortSignal to the recheck and removes its SIGINT listener
 in a finally block. On abort it kills the captured process, closes its output
 pipes and waits for the process to close within the existing deadline. Neither
 host manages the full process tree. A detached descendant may keep the temporary

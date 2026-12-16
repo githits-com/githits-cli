@@ -337,7 +337,7 @@ impl<'a> Hosted<'a> {
                         return self.cancel(ui);
                     }
                     let status = tokio::select! {
-                        Ok(()) = tokio::signal::ctrl_c() => return self.cancel(ui),
+                        Ok(()) = interactive::recheck_interrupt() => return self.cancel(ui),
                         status = target.probe(&context) => status,
                     };
                     if exit.is_ok_and(|s| s.success()) && status == Status::Authenticated {
