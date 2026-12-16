@@ -28,12 +28,12 @@ export function getAppConfigDirForEnv(
 ): string {
   if (platform === "win32") {
     return fs.joinPath(
-      env.APPDATA ?? fs.joinPath(home, "AppData", "Roaming"),
+      env.APPDATA?.trim() || fs.joinPath(home, "AppData", "Roaming"),
       APP_DIR,
     );
   }
   return fs.joinPath(
-    env.XDG_CONFIG_HOME ?? fs.joinPath(home, ".config"),
+    env.XDG_CONFIG_HOME?.trim() || fs.joinPath(home, ".config"),
     APP_DIR,
   );
 }
