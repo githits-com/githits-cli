@@ -29,8 +29,9 @@ host MCP files as reviewable build artifacts, not authoring locations.
    or its authored posture block. Edit the retrieval workflow shared by the
    guide and the CLI code skill only in `packages/mcp/src/mcp/workflow.ts`.
    Generation refreshes the crate-local Rust contract, the body after the YAML
-   frontmatter in `skills/githits-mcp/SKILL.md`, and the section between the
-   `retrieval-workflow` markers in `skills/githits-code/SKILL.md`. `src/skills-packaging.test.ts` checks exact
+   frontmatter in `skills/githits-mcp/SKILL.md`, and the workflow section of
+   `skills/githits-code/SKILL.md`, which must stay byte-identical to the
+   benchmarked skill. Change workflow text only with a paired benchmark run. `src/skills-packaging.test.ts` checks exact
    guide parity. Local runtime appendices stay in `buildLocalMcpQuickStart()`.
    Route behavior-dependent guide changes through the public Agent Skill
    lifecycle.

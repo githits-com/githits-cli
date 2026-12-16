@@ -1,5 +1,5 @@
 import { EXTERNAL_CONTENT_POSTURE } from "../tools/guardrails.js";
-import { MCP_WORKFLOW_TERMS, renderRetrievalWorkflow } from "./workflow.js";
+import { renderMcpRetrievalWorkflow } from "./workflow.js";
 
 /**
  * Shared guide: cross-tool workflow and conventions that no single tool
@@ -42,7 +42,7 @@ Use canonical targets without resolution; follow resolver ambiguity rules for un
 
 Stop when enough is known; state material gaps.
 
-${renderRetrievalWorkflow(MCP_WORKFLOW_TERMS)}
+${renderMcpRetrievalWorkflow()}
 
 For usage/setup, an authoritative example or declaration may suffice. For implementation, cover requested behavior, comparison alternatives, and deciding conditions. Keep separate implementations, versions, and execution paths distinct; state which were not inspected. Preserve which function each source assigns behavior to. Establish imports, call shapes, and lifecycle steps required by your code.
 

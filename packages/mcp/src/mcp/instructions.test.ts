@@ -8,7 +8,7 @@ import {
   type LocalExperimentalToolGuidance,
 } from "./instructions.js";
 import { getMcpToolDescriptors } from "./server.js";
-import { MCP_WORKFLOW_TERMS, renderRetrievalWorkflow } from "./workflow.js";
+import { renderMcpRetrievalWorkflow } from "./workflow.js";
 
 const PROBE_TOOL: LocalExperimentalToolGuidance = {
   name: "probe",
@@ -96,7 +96,7 @@ describe("buildMcpQuickStart", () => {
         "use `get_example` for cross-project usage patterns",
         "usage patterns",
       ],
-      ["research", "start with `research`", "answer a question with sources"],
+      ["research", "ask `research`", "answer a question with sources"],
     ];
     for (const [tool, guideRule, reminder] of routes) {
       expect(guide, tool).toContain(guideRule);
@@ -105,12 +105,10 @@ describe("buildMcpQuickStart", () => {
   });
   it("carries the benchmark workflow and keeps research and examples routed", () => {
     const guide = normalized(buildMcpQuickStart());
-    expect(guide).toContain(
-      normalized(renderRetrievalWorkflow(MCP_WORKFLOW_TERMS)),
-    );
+    expect(guide).toContain(normalized(renderMcpRetrievalWorkflow()));
     for (const phrase of [
       '| An unknown declaration | `search` with `source: "symbol"` |',
-      "start with `research`; use `get_example` for cross-project usage patterns",
+      "ask `research`; use `get_example` for cross-project usage patterns",
     ])
       expect(guide).toContain(phrase);
   });

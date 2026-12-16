@@ -135,10 +135,14 @@ when to follow another declaration; it does not duplicate every argument rule.
 `src/skills-packaging.test.ts` enforces exact guide/skill parity.
 The retrieval workflow is authored once in `packages/mcp/src/mcp/workflow.ts`.
 The guide renders it with MCP tool names, and `bun run plugins:generate`
-renders it with CLI commands between the `retrieval-workflow` markers in
-`skills/githits-code/SKILL.md`. `plugins:check` and
-`scripts/generate-skill-workflow.test.ts` reject drift; the rule text is
-identical and only tool references differ. Other CLI code/package policy is
+renders it with CLI commands into the workflow section of
+`skills/githits-code/SKILL.md`, located by its fixed first and last lines.
+The CLI rendering is byte-identical to the benchmarked skill, including line
+wrapping and rule order; a test pins the skill's SHA-256. The MCP rendering
+unwraps the same rules and leads with the research rule as its own sentence.
+`plugins:check` and `scripts/generate-skill-workflow.test.ts` reject drift.
+Wording, order and layout changes have measurably changed agent cost, so
+change workflow text only with a paired benchmark run. Other CLI code/package policy is
 expressed independently with CLI spelling; the CLI skills do not require the
 MCP skill. This is
 guidance, not a host-enforced loading-order guarantee. Inspect actual execution
