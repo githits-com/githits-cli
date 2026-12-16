@@ -4,7 +4,8 @@
 
 `init` and the canonical `uninstall` command make setup auditable by reporting
 what changed at each selected target. `githits init uninstall` remains a
-compatibility alias for `githits uninstall`.
+compatibility alias for `githits uninstall`. The [native setup engine](native-init.md)
+produces the same change rows from the operations it executes.
 
 ## Structured and human output
 
@@ -30,7 +31,9 @@ that were already unnecessary. A failed outcome keeps visible changes and a
 failure row; it never fabricates a successful cleanup row.
 
 The install report prints per-target changes first, then configured,
-already-configured, and failed counts in the Install and verify section. The
+already-configured, and failed counts in the Install and verify section.
+Only failed MCP targets count as failed tools. A guidance failure keeps its
+own row and still makes setup exit 1, even if every MCP target succeeded. The
 Ready/Next Steps section follows those counts and contains readiness, host
 sign-in and reload guidance. Show the new-session reminder after a command
 ran or a file changed, including hosted setup and failed verification. Omit
@@ -77,6 +80,8 @@ with failed probes unchecked and shows the reason and recovery. Explicit
 selection, staged install requests and `--yes` report a failure for each
 blocked target. Unknown init actions honor `--json` with an `INVALID_ARGUMENT` error on stderr.
 
+Use the original failed check, including an alternate transport or a Pi
+check between steps. Keep the reason neutral when the cause is unknown.
 Recovery names the failed command or file, including the format and safe
 parser position when available. It never includes probe output or config
 contents. Codex checks use JSON internally, but recovery recommends the

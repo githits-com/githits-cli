@@ -6,7 +6,8 @@
 skills. MCP setup recommends supporting skills and instructions in a separate
 selector. This document records the shipped
 selection model, skill placement, migration behavior, and human-readable
-output contract.
+output contract. See [native setup and removal](native-init.md) for the
+Rust execution paths and comparison matrix.
 
 ## Host definitions
 
@@ -231,14 +232,14 @@ project removal use file-only cleanup.
 
 ## Configuration diagnostics
 
-The TypeScript file handlers report syntax errors with the path, format
+Both CLIs report file syntax errors with the path, format
 and available one-based line and column. JSON and JSONC share the final
 JSONC parser location. Omit the position when the parser supplies none.
 Parser messages and YAML warnings can quote unrelated settings, so keep
 them out of command output during detection, editing and verification.
-The earlier setup preflight still reports a generic failed check. Direct
-agent command failures name the command and retain its exit code and
-diagnostics.
+Use [check recovery](init-setup-output.md#structured-and-human-output) for
+preflight and verification. Direct agent command failures name the command
+and retain its exit code and diagnostics.
 
 ## JSON and JSONC configuration edits
 
