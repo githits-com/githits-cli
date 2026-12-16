@@ -613,7 +613,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
-    let paths = json!([path, "package/binding.so"]);
+    let paths = json!([path, "package/bind\ting.so"]);
     let more = json!(["lib/one.so", "lib/two.so", "lib/three.so"]);
     let mut regular = page(&[], 0, None, false);
     summary(&mut regular, 0, &["bundled"]);
@@ -637,7 +637,9 @@ async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
         color: false,
         width: 40,
     });
-    assert!(output.contains(&format!("    File: {path}\n    File: package/binding.so")));
+    assert!(output.contains(&format!(
+        "    File: {path}\n    File: package/bind\\ting.so"
+    )));
     assert!(!output.contains("lib/one.so"));
     assert!(output.contains("3 files (paths in JSON)"));
     let json = report.json();

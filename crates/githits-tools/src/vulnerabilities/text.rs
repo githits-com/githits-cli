@@ -5,7 +5,7 @@ use super::project::{
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::{sanitize, shell_quote};
+use crate::format::{escape_line_value, sanitize, shell_quote};
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -460,7 +460,7 @@ impl VulnerabilityOutcome {
                     lines.push(format!("    {members} files (paths in JSON)"));
                 } else {
                     for path in &group.member_paths {
-                        lines.push(format!("    File: {}", sanitize(path)));
+                        lines.push(format!("    File: {}", escape_line_value(path)));
                     }
                 }
                 let mut ranked = bundled_scores(group).collect::<Vec<_>>();
@@ -532,7 +532,7 @@ impl VulnerabilityOutcome {
         }
         lines
             .into_iter()
-            // Keep sanitized paths copyable, including embedded spaces.
+            // Keep each escaped path intact, including embedded spaces.
             .map(|line| {
                 if line.starts_with("    File: ") {
                     line

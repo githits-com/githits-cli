@@ -73,7 +73,11 @@ import type {
   PackageVulnerabilitiesFilterEcho,
 } from "./package-vulnerabilities-request.js";
 import { shellQuoteExact } from "./shell-quote.js";
-import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import {
+  escapeLineValue,
+  sanitizeTerminalText,
+  wrapTerminalProse,
+} from "./terminal-text.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import {
@@ -1815,7 +1819,7 @@ function formatBundledArtifacts(
         lines.push(`    ${paths.length} files (paths in JSON)`);
       else
         for (const path of paths)
-          lines.push(`    File: ${sanitizeIdentity(path)}`);
+          lines.push(`    File: ${escapeLineValue(path)}`);
       const ranked = [...(group.advisories ?? [])].sort(
         (a, b) =>
           (b.severityScore ?? -1) - (a.severityScore ?? -1) ||
@@ -2023,7 +2027,7 @@ function formatBundledGroups(
         : "Use --verbose for bundled advisory evidence.",
     );
   const text = lines
-    // A compact file line is a sanitized, copyable path, even with spaces.
+    // Keep each escaped path intact, including embedded spaces.
     .flatMap((line) =>
       line.startsWith("    File: ") ? [line] : wrapTerminalProse(line, width),
     )

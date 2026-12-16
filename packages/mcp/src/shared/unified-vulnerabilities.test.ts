@@ -378,7 +378,7 @@ describe("ordinary package and Related output", () => {
       matchBasis: "VERIFIED_NATIVE_IDENTITY",
       upstreamCommit: null,
       uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
-      memberPaths: [path, "package/binding.so"],
+      memberPaths: [path, "package/bind\ting.so"],
       advisoryCount: 1,
       componentAdvisories: [
         {
@@ -414,7 +414,9 @@ describe("ordinary package and Related output", () => {
         surface,
         terminalWidth: 40,
       });
-      expect(text).toContain(`    File: ${path}\n    File: package/binding.so`);
+      expect(text).toContain(
+        `    File: ${path}\n    File: package/bind\\ting.so`,
+      );
       expect(text).not.toContain("lib/one.so");
       expect(text).toContain("3 files (paths in JSON)");
       expect(text.indexOf(path)).toBeLessThan(text.indexOf("optional feature"));
