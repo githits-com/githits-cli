@@ -417,7 +417,7 @@ impl<'a> Removal<'a> {
                     Scope::Project => format!(
                         "This project's {name} config is the same file as your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
                         host.name,
-                        self.paths.display(&target)
+                        self.paths.display(&user.path)
                     ),
                     Scope::User => format!(
                         "{name} and {} share the GitHits entry in `{}`.",

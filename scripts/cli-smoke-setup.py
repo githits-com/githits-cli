@@ -1458,8 +1458,7 @@ def check_uninstall_terminal(commands):
             assert b"run in a terminal:" in text, text
             if scenario != "home":
                 assert b"Cursor config is the same file as your user Cursor config" in text, text
-                path = b"./.cursor/mcp.json" if scenario == "cross-reverse" else b"~/.cursor/mcp.json"
-                assert path in text and b"uninstall --project" in text, text
+                assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text
     for scenario in ("permission", "mixed"):
