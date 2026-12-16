@@ -460,11 +460,6 @@ impl VulnerabilityOutcome {
                     row.push_str(&uncertainty.join(", "));
                 }
                 lines.push(row);
-                if members > 2 {
-                    lines.push(format!("    {members} files (paths in JSON)"));
-                } else {
-                    lines.extend(files);
-                }
                 let mut ranked = bundled_scores(group).collect::<Vec<_>>();
                 ranked.sort_by(|(left_id, left), (right_id, right)| {
                     right

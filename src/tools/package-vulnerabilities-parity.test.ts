@@ -1704,10 +1704,12 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          expect(query).toContain(" memberPaths advisoryCount");
+          expect(query.includes(" memberPaths advisoryCount")).toBe(
+            !compactGuidance,
+          );
           expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
-            "upstreamReleases { component advisoryIds newestRelease fixedRelease checkedAt }",
+            `upstreamReleases { component advisoryIds newestRelease fixedRelease${compactGuidance ? "" : " checkedAt"} }`,
           );
           expect(query.split("bundledAdvisoryGroups {")[1]).not.toContain(
             "advisoryIds",
@@ -1786,6 +1788,13 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisoryGroups: [
                         {
                           ...group,
+                          ...(compactGuidance
+                            ? {
+                                memberPaths: undefined,
+                                matchBasis: undefined,
+                                artifactPath: undefined,
+                              }
+                            : {}),
                           componentAdvisories: [
                             {
                               advisoryId: evidence.sourceId,
@@ -1794,10 +1803,14 @@ describe("unified findings parity and exit status", () => {
                                 : {
                                     severityScore:
                                       componentSeverity.severityScore,
+                                    severityBand:
+                                      componentSeverity.severityBand,
                                   }),
                             },
                           ],
-                          componentSeveritySummary: severitySummary,
+                          componentSeveritySummary: compactGuidance
+                            ? undefined
+                            : severitySummary,
                           ...(query.includes("artifactDigest")
                             ? groupDetails
                             : {}),
@@ -1842,7 +1855,9 @@ describe("unified findings parity and exit status", () => {
             "0 regular package advisories affect this version",
           );
           expect(text).toContain(
-            "Potentially applicable advisories for bundled components",
+            verbose
+              ? "Potentially applicable advisories for bundled components"
+              : "Potentially affected bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
@@ -1862,22 +1877,23 @@ describe("unified findings parity and exit status", () => {
           } else {
             expect(text).not.toContain("GitHits could not check release tags.");
             expect(text).not.toContain("Request this report again.");
-            const outcome =
-              fixture.component === "SQLite"
-                ? "No upstream fix through 3.55.0 (incomplete check)"
-                : fixture.component === "OpenSSL"
-                  ? "Fixed upstream in 4.0.2 (incomplete check)"
-                  : "Upstream fix unknown";
-            expect(text).toContain(`${outcome}: ${evidence.sourceId}`);
+            expect(text).toContain(`Top: ${evidence.sourceId}`);
+            expect(text.includes("Upstream: 1 incomplete")).toBe(
+              guidance.upstreamReleases.length > 0,
+            );
           }
           expect(text.includes("high 8.5")).toBe(verbose);
           expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
           expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
-          expect(text).toContain("1 advisory: 1 high (highest 8.5)");
-          for (const phrase of fixture.proof.split(", "))
-            expect(text.includes(phrase)).toBe(
-              verbose || !phrase.startsWith("upstream commit"),
+          expect(text).toContain(
+            verbose
+              ? "1 advisory: 1 high (highest 8.5)"
+              : "1 advisory, 1 high (highest 8.5)",
+          );
+          for (const [index, phrase] of fixture.proof.split(", ").entries())
+            expect(text.toLowerCase().includes(phrase)).toBe(
+              verbose || (index > 0 && !phrase.startsWith("upstream commit")),
             );
           expect(
             text.includes(
@@ -1885,7 +1901,7 @@ describe("unified findings parity and exit status", () => {
             ),
           ).toBe(hasReplacement && verbose);
           for (const member of members) {
-            expect(text).toContain(`File: ${member.path}`);
+            expect(text.includes(`File: ${member.path}`)).toBe(verbose);
           }
           expect(text).not.toContain("package/.libs/other.so");
           expect(text.includes("Advisory coverage gaps")).toBe(

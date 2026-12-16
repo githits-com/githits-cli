@@ -377,13 +377,13 @@ export interface BundledAdvisoryGroup {
   platform: string;
   memberPaths?: string[];
   advisoryCount: number;
-  artifactPath: string;
-  matchBasis: string;
+  artifactPath?: string;
+  matchBasis?: string;
   uncertaintyFlags: string[];
   upstreamCommit?: string | null;
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
-  componentSeveritySummary: BundledComponentSeveritySummary;
+  componentSeveritySummary?: BundledComponentSeveritySummary;
 }
 
 export interface VulnerabilitySecurityDetails {

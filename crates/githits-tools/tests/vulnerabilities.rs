@@ -594,7 +594,6 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "Potentially applicable advisories for bundled components\n",
             "  Go standard library 1.22.10 (Linux x64)\n",
             "    1 advisory: 1 unscored\n",
-            "    File: package/bin/fixture\n",
             "    Advisories: bundled\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
@@ -610,7 +609,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
-async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
+async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
     let paths = json!([path, "package/bind\ting.so"]);
@@ -637,11 +636,8 @@ async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
         color: false,
         width: 40,
     });
-    assert!(output.contains(&format!(
-        "    File: {path}\n    File: package/bind\\ting.so"
-    )));
+    assert!(!output.contains("File:"));
     assert!(!output.contains("lib/one.so"));
-    assert!(output.contains("3 files (paths in JSON)"));
     let verbose = report.text(VulnerabilityTextOptions {
         syntax: VulnerabilitySyntax::Cli,
         verbose: true,

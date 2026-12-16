@@ -3,4 +3,4 @@
 "@githits/mcp": minor
 ---
 
-- **Bundled file paths** - Compact `githits pkg vulns` and `pkg_vulns` reports show which files each bundled advisory group covers. JSON includes every member path, and text shows the paths for groups of one or two files.
+- **Bundled vulnerability summaries** - `githits pkg vulns` and `pkg_vulns` show package upgrades first, count each advisory once per bundled component version, and highlight the most severe IDs. Use verbose output for file evidence. Both JSON views include every group's file paths.
