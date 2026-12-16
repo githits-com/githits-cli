@@ -2493,7 +2493,7 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
   );
   console.log(
     diff.known.length
-      ? `Known public API differences for ${context}: ${diff.known.join(", ")}`
+      ? `Known comparison differences for ${context}: ${diff.known.join(", ")}`
       : `Matched ${context}`,
   );
 }
@@ -2546,7 +2546,7 @@ export function compareUpgradeReviewText(
       "",
     );
   }
-  // The aggregate has no lifecycle or commit-generation selectors.
+  // Native reviews omit lifecycle. The aggregate omits commit-generation evidence.
   expected = expected
     .replace(/^Upstream security support\n(?: [^\n]*\n)+\n/gm, () => {
       known.add("lifecycle");

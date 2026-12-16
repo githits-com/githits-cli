@@ -52,6 +52,8 @@ pub enum ChangelogTier {
     ShouldKnow,
     NoImpact,
     Unclassified,
+    #[serde(other)]
+    Unknown,
 }
 
 impl ChangelogTier {
@@ -61,6 +63,7 @@ impl ChangelogTier {
             Self::ShouldKnow => "should_know",
             Self::NoImpact => "no_impact",
             Self::Unclassified => "unclassified",
+            Self::Unknown => "unknown",
         }
     }
 }

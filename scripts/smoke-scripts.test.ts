@@ -191,10 +191,14 @@ it("compares wrapped upgrade rows without ignoring ranking or quoted evidence", 
     "    3 act | 1 labeled",
     "    no impact",
     "    not deprecated",
+    "    GitHits hasn't checked all the release notes yet.",
+    "    For the target release, please retry later with githits pkg changelog npm:example@2",
   ].join("\n");
   const expected = [
     title,
     `${name} | 3 act | 1 labeled no impact | not deprecated`,
+    "    GitHits hasn't checked all the release notes yet. For the target release,",
+    "    please retry later with githits pkg changelog npm:example@2",
   ].join("\n");
   expect(compareUpgradeReviewText(actual, expected).unexpected).toEqual([]);
   expect(

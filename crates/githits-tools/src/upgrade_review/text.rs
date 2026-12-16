@@ -278,6 +278,28 @@ impl Text {
                 self.compact_target_advisories(&summary.advisories);
             }
             self.guides(review, "    ");
+            if review
+                .risk_coverage
+                .as_ref()
+                .is_some_and(|risk| risk.versions_not_assessed > 0)
+            {
+                let notice = crate::changelog::incomplete_notice(
+                    &review.registry,
+                    &review.name,
+                    &review.target_version,
+                );
+                if let Some(command) = notice.retry_command(self.options.syntax) {
+                    self.wrapped(
+                        "    ",
+                        &format!(
+                            "{} For the target release, please retry later with {command}",
+                            notice.message
+                        ),
+                        "    ",
+                        "",
+                    );
+                }
+            }
             for detail in &review.unknown_details {
                 self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
             }
@@ -306,14 +328,6 @@ impl Text {
             color: self.options.color,
         };
         if triage {
-            if !self.options.verbose && risk.versions_not_assessed > 0 {
-                let notice = crate::changelog::incomplete_notice(
-                    &review.registry,
-                    &review.name,
-                    &review.target_version,
-                );
-                render_notice(&mut self.lines, &notice, options);
-            }
             return;
         }
         let Some(items) = &block.items else { return };

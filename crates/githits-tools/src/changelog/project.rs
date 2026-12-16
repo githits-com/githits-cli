@@ -96,21 +96,30 @@ impl ChangelogOutcome {
 pub(crate) struct Notice<'a> {
     pub(crate) version: &'a str,
     kind: &'static str,
-    pub(super) message: &'static str,
+    pub(crate) message: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) retry: Option<Retry>,
+    retry: Option<Retry>,
+}
+
+impl Notice<'_> {
+    pub(crate) fn retry_command(&self, syntax: super::ChangelogSyntax) -> Option<String> {
+        self.retry.as_ref().map(|retry| match syntax {
+            super::ChangelogSyntax::Cli => retry.cli.clone(),
+            super::ChangelogSyntax::Mcp => format!("{} {}", retry.mcp.tool, retry.mcp.arguments),
+        })
+    }
 }
 
 #[derive(Serialize)]
-pub(super) struct Retry {
-    pub(super) cli: String,
-    pub(super) mcp: McpRetry,
+struct Retry {
+    cli: String,
+    mcp: McpRetry,
 }
 
 #[derive(Serialize)]
-pub(super) struct McpRetry {
-    pub(super) tool: &'static str,
-    pub(super) arguments: Value,
+struct McpRetry {
+    tool: &'static str,
+    arguments: Value,
 }
 
 fn project_entry(

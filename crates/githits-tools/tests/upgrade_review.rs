@@ -290,6 +290,12 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(!compact.contains("Remove old"));
         let compact_words = compact.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(compact_words.contains("npm:@fixture/example@2.0.0"));
+        assert!(compact_words.contains("For the target release, please retry later with"));
+        assert!(compact.contains("\n    GitHits hasn't checked"));
+        assert!(
+            compact.find("Migration guide available").unwrap()
+                < compact.find("GitHits hasn't checked").unwrap()
+        );
         assert!(!compact_words.contains("npm:@fixture/example@1.5"));
         assert!(!compact_words.contains("matching statements"));
         assert!(compact_words.contains("triage shows whole-range totals"));
@@ -611,6 +617,18 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .matches(&quote)
             .count(),
         2
+    );
+    row["changelog_statements"]["items"][1]["classification"]["tier"] = json!("unknown");
+    let unknown = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&row))
+        .await
+        .unwrap();
+    assert!(unknown.text(options).contains("[unclassified]"));
+    assert_eq!(
+        unknown.json()["reviews"][0]["changelog"]["statements"]["items"][1]["classification"]["tier"],
+        "unknown"
     );
     for invalid in [
         json!(null),

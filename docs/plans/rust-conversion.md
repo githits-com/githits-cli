@@ -367,10 +367,11 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Detailed text and JSON need
-publication records on introduced, fixed and unchanged direct advisories and
-on transitive package rows in the public aggregate. JSON also needs them on
-current-version advisories. The native hosts now use the
+up to two confirmed findings per target. Native detailed text and JSON still
+need to select the aggregate's `security.direct.all_publications` and
+`security.transitive.publications` for direct and transitive advisory links.
+The [lifecycle plan](package-lifecycle-ux.md) owns native integration of
+the existing `lifecycle` selector for upstream support dates and warnings. The native hosts now use the
 [public aggregate statement selectors](https://github.com/githits-com/githits-public-api/pull/208)
 for range evidence, risk counts, stable text ranking and migration guides.
 Compact batches request coverage without items. Detailed text and JSON share

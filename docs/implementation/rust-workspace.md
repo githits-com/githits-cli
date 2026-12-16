@@ -340,6 +340,9 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
+The gateway offers `lifecycle`, `security.direct.all_publications` and
+`security.transitive.publications`. Native reviews do not yet request these
+selectors, so they omit upstream support dates and end-of-support warnings.
 The native compact selector supplies `advisory_publications` only on target-version
 direct advisories. Detailed text and JSON also need original links on the
 introduced, fixed and unchanged lists and on transitive packages. Transitive

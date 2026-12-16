@@ -181,7 +181,7 @@ fn statement_summary(
         options.width,
     );
     if statements.items.iter().any(|item| {
-        matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier != ChangelogTier::Unclassified)
+        matches!(&item.classification, ChangelogClassification::Assessed(label) if !matches!(label.tier, ChangelogTier::Unclassified | ChangelogTier::Unknown))
     }) {
         prose(
             lines,
@@ -226,13 +226,7 @@ pub(crate) fn render_notice(
     options: ChangelogTextOptions,
 ) {
     prose(lines, notice.message, "  ", options.width);
-    if let Some(retry) = &notice.retry {
-        let command = match options.syntax {
-            ChangelogSyntax::Cli => retry.cli.clone(),
-            ChangelogSyntax::Mcp => {
-                format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
-            }
-        };
+    if let Some(command) = notice.retry_command(options.syntax) {
         prose(
             lines,
             &format!("Please retry later with {command}"),
@@ -361,6 +355,7 @@ fn annotation(label: &ChangelogClassification) -> (Option<String>, &'static str,
         _ => None,
     };
     let (marker, style) = match label.tier {
+        ChangelogTier::Unknown => (Some("[unclassified]".into()), "2"),
         ChangelogTier::NoImpact => (None, "36"),
         ChangelogTier::Unclassified => (Some("[too long to classify - read it]".into()), "36"),
         ChangelogTier::MustAct => (Some(format!("[!{}]", kind.unwrap_or_default())), "31"),
