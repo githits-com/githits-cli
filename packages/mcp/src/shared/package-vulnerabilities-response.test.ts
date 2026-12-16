@@ -3557,6 +3557,15 @@ describe("selected release security support", () => {
         claim,
         { ...claim, source: "second", endsOn: "2027-01-01" },
       ],
+      statusEvidence: [
+        {
+          source: "publisher.example",
+          status: "SUPPORTED",
+          observedAt: claim.observedAt,
+          authority: "PUBLISHER",
+          method: "MANUAL",
+        },
+      ],
       gaps: [{ source: "other", reason: "SCHEDULE_UNAVAILABLE" }],
     };
     const report = {
@@ -3565,6 +3574,7 @@ describe("selected release security support", () => {
     };
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain("disputed");
+    expect(text).toContain("publisher.example");
     expect(text).not.toContain("support ended");
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
@@ -3572,6 +3582,7 @@ describe("selected release security support", () => {
     for (const fact of [
       "2026-04-07",
       "2027-01-01",
+      "PUBLISHER | MANUAL | SUPPORTED",
       "AGGREGATOR",
       "INTEGRATION",
       "SCHEDULE_UNAVAILABLE",

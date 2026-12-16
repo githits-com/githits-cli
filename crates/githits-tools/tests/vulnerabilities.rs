@@ -935,6 +935,38 @@ async fn support_and_advisory_gaps_precede_the_findings() {
 }
 
 #[tokio::test]
+async fn older_gateway_identifies_only_the_date_gap_source() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    report["lifecycle"] = json!({"findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Fixture","line":"2","version":"2.0.0","scope":"Security",
+            "status":"end_of_life","ends_on":null,"stale":false,"security_evidence":[],
+            "gaps":[{"source":"https://example.org/a","reason":"security_date_unknown"}]}
+    });
+    let api = Fixture::new([Ok(report)]);
+    let outcome = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 40,
+    });
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("WARNING: Fixture 2 security support ended. End date unknown."),
+        "{words}"
+    );
+    assert!(words.contains("End date unavailable from example.org"));
+    assert!(!words.contains("Source:"));
+}
+
+#[tokio::test]
 async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut clear = page(&[], 0, None, false);
