@@ -1,11 +1,11 @@
 use super::{ChangelogQuery, changed, malformed};
 use crate::{Format, ToolError};
+use githits_api::ChangelogVersionCoverage;
 use githits_api::{
     ChangelogApi, ChangelogClassification, ChangelogEntry, ChangelogGroup, ChangelogRequest,
     ChangelogStatement, ChangelogStatementCoverage, ChangelogStatementPage, ChangelogTier,
     ChangelogTimeline,
 };
-use serde::Serialize;
 
 #[derive(Debug)]
 pub struct ChangelogStatements {
@@ -13,18 +13,6 @@ pub struct ChangelogStatements {
     pub total_count: u32,
     pub matching_count: u32,
     pub coverage: Vec<ChangelogVersionCoverage>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChangelogVersionCoverage {
-    pub version: String,
-    pub status: String,
-    pub statements_total: u32,
-    pub statements_assessed: u32,
-    pub statements_not_assessed: u32,
-    pub statements_no_impact: u32,
-    pub statements_unclassified: u32,
 }
 
 pub(super) async fn collect(

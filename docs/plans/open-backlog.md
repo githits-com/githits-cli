@@ -148,6 +148,24 @@ MCP clients can receive the complete selection and verify this batch through
 the SDK against CLI JSON without truncation or lost coverage. Verify hosted
 MCP result handling with the same 30-review request.
 
+## Native upgrade-review JSON memory
+
+The same 30 Django reviews with all statements and dependency issues produced
+41,280 items and 27.9 MB of CLI JSON from a 41.8 MB public API response.
+Moving the projected array into the envelope reduced median peak RSS from
+403 to 292 MB for the native CLI and from 426 to 293 MB for raw stdio MCP
+([release replay](https://github.com/githits-com/githits-cli/pull/821)).
+Both hosts still hold the typed batch, the full projected JSON tree and the
+output string together during serialization.
+
+To reduce peak memory further, have the shared upgrade-review formatter
+serialize one projected review at a time into the output buffer. This bounds
+temporary JSON trees by the largest review while preserving a single result.
+Replay the same input in fresh release processes and demonstrate lower peak
+RSS on both hosts with byte-identical JSON, including key order, duplicate
+reviews, complete statement text and coverage. This leaves the MCP client
+line limit above unchanged.
+
 ## MCP upgrade-review package coordinates
 
 `pkg_upgrade_review` still accepts structured package and version fields for

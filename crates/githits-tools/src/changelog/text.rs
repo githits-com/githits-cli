@@ -91,21 +91,7 @@ impl ChangelogOutcome {
                 .iter()
                 .filter(|notice| Some(notice.version) == version)
             {
-                prose(&mut lines, notice.message, "  ", options.width);
-                if let Some(retry) = &notice.retry {
-                    let command = match options.syntax {
-                        ChangelogSyntax::Cli => retry.cli.clone(),
-                        ChangelogSyntax::Mcp => {
-                            format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
-                        }
-                    };
-                    prose(
-                        &mut lines,
-                        &format!("Please retry later with {command}"),
-                        "  ",
-                        options.width,
-                    );
-                }
+                render_notice(&mut lines, notice, options);
             }
             let items = self.statements.as_ref().map(|block| {
                 block
@@ -114,7 +100,7 @@ impl ChangelogOutcome {
                     .filter(|item| Some(item.version.as_str()) == version)
             });
             if let Some(items) = items.filter(|items| items.clone().next().is_some()) {
-                render_statements(&mut lines, items, options);
+                render_statements(&mut lines, items, options, false);
                 continue;
             }
             if let Some(url) = entry.html_url.as_deref().filter(|url| !url.is_empty()) {
@@ -195,7 +181,7 @@ fn statement_summary(
         options.width,
     );
     if statements.items.iter().any(|item| {
-        matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier != ChangelogTier::Unclassified)
+        matches!(&item.classification, ChangelogClassification::Assessed(label) if !matches!(label.tier, ChangelogTier::Unclassified | ChangelogTier::Unknown))
     }) {
         prose(
             lines,
@@ -234,10 +220,27 @@ fn statement_summary(
     }
 }
 
-fn render_statements<'a>(
+pub(crate) fn render_notice(
+    lines: &mut Vec<String>,
+    notice: &super::project::Notice<'_>,
+    options: ChangelogTextOptions,
+) {
+    prose(lines, notice.message, "  ", options.width);
+    if let Some(command) = notice.retry_command(options.syntax) {
+        prose(
+            lines,
+            &format!("Please retry later with {command}"),
+            "  ",
+            options.width,
+        );
+    }
+}
+
+pub(crate) fn render_statements<'a>(
     lines: &mut Vec<String>,
     items: impl Iterator<Item = &'a ChangelogStatement>,
     options: ChangelogTextOptions,
+    compact_non_action: bool,
 ) {
     let mut source_index = None;
     let mut heading = None;
@@ -292,7 +295,17 @@ fn render_statements<'a>(
             prefix.push_str("(uncertain) ");
         }
         let start = lines.len();
-        render_quote(lines, &item.text, &prefix, options.width);
+        let action = matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier == ChangelogTier::MustAct);
+        let excerpt = (compact_non_action && !action)
+            .then(|| item.text.char_indices().nth(240))
+            .flatten()
+            .map(|(end, _)| format!("{}...", &item.text[..end]));
+        render_quote(
+            lines,
+            excerpt.as_deref().unwrap_or(&item.text),
+            &prefix,
+            options.width,
+        );
         if options.color
             && let Some(line) = lines.get_mut(start)
         {
@@ -306,6 +319,14 @@ fn render_statements<'a>(
             if ambiguous {
                 *line = line.replacen("(uncertain)", &paint("(uncertain)", "2", true), 1);
             }
+        }
+        if excerpt.is_some() {
+            prose(
+                lines,
+                "Excerpt; use verbose for the full bounded quote.",
+                "      ",
+                options.width,
+            );
         }
         if item.text_truncated {
             prose(
@@ -334,6 +355,7 @@ fn annotation(label: &ChangelogClassification) -> (Option<String>, &'static str,
         _ => None,
     };
     let (marker, style) = match label.tier {
+        ChangelogTier::Unknown => (Some("[unclassified]".into()), "2"),
         ChangelogTier::NoImpact => (None, "36"),
         ChangelogTier::Unclassified => (Some("[too long to classify - read it]".into()), "36"),
         ChangelogTier::MustAct => (Some(format!("[!{}]", kind.unwrap_or_default())), "31"),
@@ -434,7 +456,7 @@ fn source_label(source: Option<&str>) -> &str {
     }
 }
 
-fn date_label(value: &str) -> &str {
+pub(crate) fn date_label(value: &str) -> &str {
     let bytes = value.as_bytes();
     if bytes.len() >= 10
         && bytes[..10].iter().enumerate().all(|(index, byte)| {

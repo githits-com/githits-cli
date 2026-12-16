@@ -317,29 +317,41 @@ The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
 prepare and run the query with the host's public API client. The query accepts
 one pair or an ordered batch of up to 30 nonblank pairs. Requests preserve
-duplicates and select direct security, dependencies, compatibility and release
-metadata. Transitive security is selected by default, dependency issues are
-opt-in, and complete note bodies are selected for JSON. The shared outcome
-projects the available evidence and preserves missing-version notices within
-the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
-`pkg_upgrade_review`. Both use the same formatter, with caller width, color,
-verbosity and follow-up syntax supplied by the host. Text shows available
-security, compatibility and dependency evidence. It marks classification
-coverage and ranking unavailable and keeps batches in caller order. Compact
-batches select `security.direct.publications` and show up to two confirmed
+duplicates and select direct security, dependencies and compatibility.
+Transitive security is selected by default and dependency issues are opt-in.
+The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
+one formatter, with caller width, color, verbosity and follow-up syntax.
+
+Every request selects `risk_coverage` and `migration_guides`. The aggregate
+applies a single `changes` selection (focused by default) across the range.
+Compact batches select `changelog.statements.coverage` without items or
+release entries. Detailed text selects release metadata and
+`changelog.statements.classification`. JSON adds full statement and context
+text and release bodies. Statement coverage drives the release list even when
+the sampled entries omit a version. The standalone changelog and upgrade
+review share quote rendering, classification notices and item projection.
+Upgrade reviews need no changelog pagination. The JSON projection maps
+`items_no_impact` to `changelog.riskCoverage.unitsNoImpact` and preserves API
+order. Text ranks by descending confident action count across the unfiltered
+range, retaining input order for ties. Empty coverage cannot establish safety.
+
+Compact batches select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-The public selector supplies `advisory_publications` only on target-version
+The gateway offers `lifecycle`, `security.direct.all_publications` and
+`security.transitive.publications`. Native reviews do not yet request these
+selectors, so they omit upstream support dates and end-of-support warnings.
+The native compact selector supplies `advisory_publications` only on target-version
 direct advisories. Detailed text and JSON also need original links on the
 introduced, fixed and unchanged lists and on transitive packages. Transitive
 rows identify findings only by `advisory_ids`. JSON also needs links on
 current-version advisories. The host keeps the single aggregate request so
 evidence comes from one comparison.
 
-The aggregate currently lacks latest-version metadata, statement selection and
-coverage, migration guides, and per-advisory assessment status and reasons.
+The native review lacks latest-version metadata and per-advisory assessment
+status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
 unavailable for upgrade review.
