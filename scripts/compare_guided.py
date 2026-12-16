@@ -68,6 +68,8 @@ def drive(cli, home, args, prompts, width=80, shell=False):
                     start = len(output)
                     while not re.search(rb"\? +" + re.escape(label.encode()), output[start:]):
                         assert read(), (label, output[-500:])
+                    if label == "Continue with browser" and (home / "edit-skill").exists():
+                        (home / ".agents/skills/githits-package/references/package.md").write_text("edited")
                     os.write(master, key)
                 while read():
                     pass
@@ -92,6 +94,10 @@ def hosts(binaries):
 name=${0##*/}
 [ "$1" = --version ] && { echo fixture; exit 0; }
 echo "$name $*" >> "$HOME/calls"
+if [ -f "$HOME/initial" ] && [ "$3" = "$(/bin/cat "$HOME/initial")" ]; then
+    kill -INT "$PPID"
+    exit 1
+fi
 case "$*" in
   'mcp auth --help') echo "$name mcp auth list"; echo "$name mcp auth [name]";;
   'mcp auth list')
@@ -118,6 +124,8 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
         (binaries / "stty").symlink_to(shutil.which("stty"))
         if case.startswith("host"):
             hosts(binaries)
+            if "initial" in case:
+                (home / "initial").write_text("--help" if "help" in case else "list")
             if "interrupt" in case:
                 (home / "interrupt").touch()
             if "recheck" in case:
@@ -135,6 +143,11 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
             (home / ".cline/data/settings").mkdir(parents=True)
         if case in ("basic", "skills"):
             (home / ".cursor").mkdir()
+        if case == "verify-skills":
+            (home / ".cursor").mkdir()
+            (home / "edit-skill").touch()
+            for skill in ("githits-code", "githits-package"):
+                shutil.copytree(Path("skills") / skill, home / ".agents/skills" / skill)
         if case == "project":
             (home / ".kiro").mkdir()
         if case == "manual":
@@ -198,6 +211,9 @@ def compare_guided(commands):
     compare("skills", skip, [[*skills, (INSTALL, ENTER)], skills],
             [["references/code-and-docs.md", "references/package.md", "CLI skills installed"],
              ["CLI skills installed"]])
+    _, _, changed, _ = compare("verify-skills", [], [[*skills, ("Continue with browser", DOWN + ENTER)]],
+                               [["CLI skill verification failed."]], 1)
+    assert changed[Path("home/.agents/skills/githits-package/references/package.md")] == b"edited"
     compare("skills", ["--no-guidance", *skip], [skills[:1]],
             [["CLI setup requires supporting skills"]], 1, unchanged=True)
     compare("empty", skip, [skills[:2]], [["No coding agents with supported skill folders"]], unchanged=True)
@@ -216,6 +232,9 @@ def compare_guided(commands):
     assert "Sign-in skipped:" in text and "Retry sign in" not in text
     assert "Set `GITHITS_AUTH_STORAGE`" in text.split("Next Steps")[-1]
     assert text.count("npx -y githits@latest login") == 2
+    for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT), (DOWN * 2 + ENTER, 0)):
+        compare("bad-file", local, [[*tools, ("Authentication failed", key)]],
+                [["No changes made to your tools."]], status, unchanged=True)
     for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT)):
         for i, (label, _) in enumerate(default):
             compare("basic", skip, [[*default[:i], (label, key)]],
@@ -232,6 +251,13 @@ def compare_guided(commands):
                 assert calls.count(b"mcp auth GitHits") == int(len(before) == 2)
             code, text, _, _ = exercise(native, case, remote, [[*review, *before, (prompt, b"\x1b")]])[0]
             assert code == int(failed) and "Sign-in cancelled." in text
+        # TypeScript currently loses the setup result on Ctrl-C during
+        # initial checks. The login command and recheck are paired below.
+        for phase in ("initial-help", "initial-status"):
+            code, text, tree, _ = exercise(native, case + "-" + phase, remote, [review])[0]
+            assert code == int(failed) and "Sign-in cancelled." in text
+            assert "kilo mcp auth GitHits" in text and "opencode mcp auth GitHits" in text
+            assert b"mcp auth GitHits" not in tree[Path("home/calls")]
         for phase in ("interrupt", "recheck"):
             _, _, tree, _ = compare(case + "-" + phase, remote,
                                     [[*review, (HOST, ENTER), (RUN, ENTER)]],

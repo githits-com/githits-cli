@@ -7,7 +7,7 @@ use crate::init::{
 use crate::prompt::{self, Choice};
 use std::io;
 
-pub(super) fn exit(error: io::Error) -> ExitCode {
+fn exit(error: io::Error) -> ExitCode {
     if error.kind() == io::ErrorKind::Interrupted {
         ExitCode::from(130)
     } else {
@@ -16,27 +16,35 @@ pub(super) fn exit(error: io::Error) -> ExitCode {
     }
 }
 
-pub(super) fn cancel() -> ExitCode {
-    println!("\n  Setup cancelled. No changes made.\n");
+fn cancel(recovery: bool) -> ExitCode {
+    if recovery {
+        println!("\n  Setup cancelled. No changes made to your tools.\n");
+    } else {
+        println!("\n  Setup cancelled. No changes made.\n");
+    }
     ExitCode::SUCCESS
 }
 
 fn answer<T>(result: io::Result<Option<T>>) -> Result<T, ExitCode> {
+    reply(result, false)
+}
+
+fn reply<T>(result: io::Result<Option<T>>, recovery: bool) -> Result<T, ExitCode> {
     result
         .map_err(|e| {
             if e.kind() == io::ErrorKind::Interrupted {
-                let _ = cancel();
+                let _ = cancel(recovery);
             }
             exit(e)
         })?
-        .ok_or_else(cancel)
+        .ok_or_else(|| cancel(recovery))
 }
 
 pub(super) async fn confirm(label: &str, plain: bool) -> Result<(), ExitCode> {
     if answer(prompt::confirm(label, true, plain).await)? {
         Ok(())
     } else {
-        Err(cancel())
+        Err(cancel(false))
     }
 }
 
@@ -302,9 +310,12 @@ pub(super) async fn local(
         ),
     };
     let choices = vec![first, second, Choice::new("Cancel setup")];
-    match answer(prompt::select(label, choices, default, ui.options.no_color).await)? {
+    match reply(
+        prompt::select(label, choices, default, ui.options.no_color).await,
+        failure.is_some(),
+    )? {
         0 => Ok(true),
         1 => Ok(false),
-        _ => Err(cancel()),
+        _ => Err(cancel(failure.is_some())),
     }
 }

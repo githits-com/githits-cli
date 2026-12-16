@@ -452,13 +452,16 @@ storage is writable. If the failed write leaves a mismatched client and token,
 the next rejected refresh follows the normal sign-in recovery.
 See the [OAuth flow](../implementation/auth.md#oauth-pkce-flow) for the shared contract.
 
+Preserve HTTP 429 advice and `Retry-After` during native OAuth client
+registration and code exchange as TypeScript does.
+
 ### Interactive automatic sign-in
 
 The native CLI reuses standalone browser login for eligible interactive
 commands, including Settings after local validation and confirmation.
 See [Interactive automatic sign-in](../implementation/auth.md#interactive-automatic-sign-in)
 for the shared terminal, metadata, continuation, and error behavior. Init
-reuses the flow when the setup slice lands.
+uses the same browser flow after consent in guided setup.
 
 ### Settings and doctor
 
@@ -1426,7 +1429,8 @@ out of the transport-neutral tool library.
    - **Paired terminal corrections.** TypeScript still retries an invalid
      `GITHITS_AUTH_STORAGE` setting and repeats the tool name when a
      failed check is skipped. Match guided native recovery, update both
-     unattended paths for that setting and align the configuration summary
+     unattended paths for that setting, allow cancellation of the initial
+     hosted sign-in checks without losing remaining instructions and align the configuration summary
      checkmark in both hosts. Keep the detection and installation JSON.
      Then combine the guidance targets and supporting instructions lines
      in the interactive and unattended review in both hosts.

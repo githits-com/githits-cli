@@ -191,25 +191,35 @@ async fn execute<'a>(
     let shared = shared_guidance(&result, paths, &entries, scans);
     ui.summary(&result, shared);
     let mut hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
-    let mut interrupted = None;
+    let mut interrupted = false;
     if flow.guided && !flow.skip_login {
         hosts
             .authenticate(paths, options.scope, scans, ui, async |question| {
-                questions::hosted(question, options.no_color)
-                    .await
-                    .unwrap_or_else(|err| {
-                        interrupted = Some(questions::exit(err));
-                        super::host_auth::Choice::Cancel
-                    })
+                let answer = questions::hosted(question, options.no_color).await;
+                hosted_answer(answer, &mut interrupted)
             })
             .await;
     }
     ui.complete(&result, hosts, auth.as_ref());
-    Ok(interrupted.unwrap_or(if result.failed() {
+    Ok(if interrupted {
+        ExitCode::from(130)
+    } else if result.failed() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    }))
+    })
+}
+
+// Prompt I/O failure leaves hosted sign-in manual. Only Ctrl-C overrides
+// the status of the installation that has already finished.
+fn hosted_answer(
+    answer: std::io::Result<super::host_auth::Choice>,
+    interrupted: &mut bool,
+) -> super::host_auth::Choice {
+    answer.unwrap_or_else(|error| {
+        *interrupted = error.kind() == std::io::ErrorKind::Interrupted;
+        super::host_auth::Choice::Cancel
+    })
 }
 
 fn shared_guidance(
@@ -287,7 +297,7 @@ async fn login(
                 outcome,
                 Outcome::Failed(_)
                     | Outcome::LoginNotSaved(_)
-                    | Outcome::KeychainUnavailable(_)
+                    | Outcome::KeychainUnavailable { .. }
                     | Outcome::CallbackExpired { .. }
             )
         {
@@ -308,6 +318,19 @@ mod tests {
     use crate::auth::setup::Outcome;
     use crate::init::{Action, Scope};
     use std::fs;
+
+    #[test]
+    fn only_a_prompt_interrupt_overrides_the_install_status() {
+        use std::io::ErrorKind;
+        for kind in [ErrorKind::NotConnected, ErrorKind::Interrupted] {
+            let mut interrupted = false;
+            assert_eq!(
+                hosted_answer(Err(kind.into()), &mut interrupted),
+                crate::init::host_auth::Choice::Cancel
+            );
+            assert_eq!(interrupted, kind == ErrorKind::Interrupted);
+        }
+    }
 
     async fn cline_setup(
         guidance: bool,

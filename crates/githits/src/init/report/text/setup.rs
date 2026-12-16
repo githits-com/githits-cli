@@ -375,9 +375,13 @@ impl<'a> Terminal<'a> {
                 "Sign-in timed out after 5 minutes. The browser link has expired.",
                 "",
             ),
-            Outcome::KeychainUnavailable(_) => self.task(
+            Outcome::KeychainUnavailable { during_login, .. } => self.task(
                 "⚠",
-                "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
+                if *during_login {
+                    "Could not use the system keychain for GitHits sign-in."
+                } else {
+                    "Could not read your saved GitHits sign-in: the system keychain is unavailable."
+                },
                 "",
             ),
             Outcome::InvalidStorage(error) => {
@@ -489,7 +493,7 @@ impl<'a> Terminal<'a> {
                     | Outcome::InvalidOverride(_)
                     | Outcome::Unsaved(_)
                     | Outcome::LoginNotSaved(_)
-                    | Outcome::KeychainUnavailable(_)
+                    | Outcome::KeychainUnavailable { .. }
                     | Outcome::CallbackExpired { .. }
             )
         });
@@ -583,7 +587,7 @@ impl<'a> Terminal<'a> {
     fn correction(&self, outcome: &Outcome, indent: &str, prefix: &str) {
         let p = &self.p;
         match outcome {
-            Outcome::KeychainUnavailable(path) => {
+            Outcome::KeychainUnavailable { settings: path, .. } => {
                 self.keychain_options(indent, prefix, path.as_deref())
             }
             Outcome::CallbackExpired { no_browser, port } => {

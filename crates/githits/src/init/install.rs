@@ -617,6 +617,7 @@ pub(super) fn guidance(
     result: mutation::Outcome,
     paths: &Paths<'_>,
     retry_command: impl FnOnce() -> String,
+    verification_failure: &str,
     json: bool,
 ) -> Guidance {
     if result.changes.is_empty() && result.failures.is_empty() {
@@ -657,10 +658,7 @@ pub(super) fn guidance(
             retry = command;
             (Status::Failed, detail)
         }
-        Some(mutation::Failure::Verification) => (
-            Status::Failed,
-            "Guidance verification failed; historical skill files were left unchanged.".into(),
-        ),
+        Some(mutation::Failure::Verification) => (Status::Failed, verification_failure.into()),
         Some(first) => {
             let errors = std::iter::once(first)
                 .chain(failures)
@@ -722,6 +720,7 @@ pub(super) fn apply_guidance(
                 .join(",");
             options.command(Some(&ids))
         },
+        "Guidance verification failed; historical skill files were left unchanged.",
         json,
     );
     if guidance.status == Status::Skipped

@@ -106,6 +106,7 @@ pub(super) async fn run(
             }
             retry
         },
+        "CLI skill verification failed.",
         false,
     ));
     report::sections(catalog, paths, &result, &selected);

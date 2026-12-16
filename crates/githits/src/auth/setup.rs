@@ -15,8 +15,14 @@ pub(crate) enum Outcome {
     Unsaved(&'static str),
     LoginNotSaved(String),
     // A shell override takes precedence over any file setting.
-    KeychainUnavailable(Option<String>),
-    CallbackExpired { no_browser: bool, port: Option<u16> },
+    KeychainUnavailable {
+        settings: Option<String>,
+        during_login: bool,
+    },
+    CallbackExpired {
+        no_browser: bool,
+        port: Option<u16>,
+    },
     InvalidStorage(Failure),
     InvalidOverride(&'static str),
 }
@@ -67,10 +73,13 @@ pub(crate) async fn check() -> Result<Check, Failure> {
     classify(status, store)
 }
 
-fn keychain_problem(store: &LocalAuth, message: &str) -> Option<Outcome> {
-    store.unavailable_keychain_settings(message).map(|path| {
-        Outcome::KeychainUnavailable(super::env_storage_mode().is_none().then_some(path))
-    })
+fn keychain_problem(store: &LocalAuth, message: &str, during_login: bool) -> Option<Outcome> {
+    store
+        .unavailable_keychain_settings(message)
+        .map(|path| Outcome::KeychainUnavailable {
+            settings: super::env_storage_mode().is_none().then_some(path),
+            during_login,
+        })
 }
 
 fn classify(
@@ -93,7 +102,7 @@ fn classify(
                     | "RATE_LIMITED"
             ) =>
         {
-            if let Some(outcome) = keychain_problem(&store, &error.message) {
+            if let Some(outcome) = keychain_problem(&store, &error.message, false) {
                 Ok(Check::Done(outcome))
             } else {
                 recover(error)
@@ -127,7 +136,7 @@ impl Pending {
         // Login checks storage again after the user answers the question.
         if let Err(error) = &result
             && let Some(message) = super::login::storage_reason(&error.message)
-            && let Some(outcome) = keychain_problem(&self.0, message)
+            && let Some(outcome) = keychain_problem(&self.0, message, true)
         {
             return Ok(outcome);
         }
@@ -183,7 +192,13 @@ pub(crate) fn unavailable_keychain_fixture() -> Outcome {
     // Use the ordinary path resolver without opening a real keychain.
     let store = LocalAuth::open("fixture".into(), StorageMode::Keychain).unwrap();
     let result = classify(Err(refused_keychain_write()), Arc::new(store));
-    let Ok(Check::Done(outcome @ Outcome::KeychainUnavailable(_))) = result else {
+    let Ok(Check::Done(
+        outcome @ Outcome::KeychainUnavailable {
+            during_login: false,
+            ..
+        },
+    )) = result
+    else {
         panic!("missing keychain guidance")
     };
     outcome
@@ -237,7 +252,10 @@ mod tests {
         let error = crate::auth::login::storage_failure(refused_keychain_write());
         assert!(matches!(
             Pending(store).complete(true, None, Err(error)),
-            Ok(Outcome::KeychainUnavailable(_))
+            Ok(Outcome::KeychainUnavailable {
+                during_login: true,
+                ..
+            })
         ));
     }
 

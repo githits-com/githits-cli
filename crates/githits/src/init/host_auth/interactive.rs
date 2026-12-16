@@ -52,7 +52,7 @@ pub(super) async fn run(mut command: Command) -> io::Result<ExitStatus> {
 }
 
 #[cfg(windows)]
-pub(super) async fn recheck<T>(probe: impl Future<Output = T>) -> Option<T> {
+pub(super) async fn probe<T>(probe: impl Future<Output = T>) -> Option<T> {
     tokio::select! {
         Ok(()) = tokio::signal::ctrl_c() => None,
         result = probe => Some(result),
@@ -61,9 +61,9 @@ pub(super) async fn recheck<T>(probe: impl Future<Output = T>) -> Option<T> {
 
 // Tokio broadcasts pending signals when the runtime drains its pipe. A
 // listener created after the child exits can still get the child's Ctrl-C.
-// Check the flag set at signal delivery, scoped to this recheck only.
+// Check the flag set at signal delivery, scoped to this check only.
 #[cfg(unix)]
-pub(super) async fn recheck<T>(probe: impl Future<Output = T>) -> Option<T> {
+pub(super) async fn probe<T>(probe: impl Future<Output = T>) -> Option<T> {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -155,7 +155,7 @@ async fn recheck_only_accepts_a_new_interrupt() {
     let mut witness = signal(SignalKind::interrupt()).unwrap();
     raise(Signal::SIGINT).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let pending = recheck(std::future::pending::<()>());
+        let pending = probe(std::future::pending::<()>());
         tokio::pin!(pending);
         tokio::select! {
             biased;
@@ -170,7 +170,7 @@ async fn recheck_only_accepts_a_new_interrupt() {
 
     // A fresh interrupt can arrive on the final poll of the status check,
     // before Tokio has had a chance to notify any listeners.
-    let result = recheck(async {
+    let result = probe(async {
         raise(Signal::SIGINT).unwrap();
         true
     })
