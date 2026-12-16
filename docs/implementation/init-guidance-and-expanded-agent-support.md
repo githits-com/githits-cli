@@ -645,7 +645,7 @@ agent reading that root is affected.
 
 Human output lists created, updated, unchanged, removed, and failed skill files
 accurately. Uninstall failure reasons are sanitized while failed target paths
-remain visible; an all-absent user guidance cleanup collapses to one unchanged row.
+remain visible; only native may summarize unchanged user guidance in one row.
 Configured, already-configured, and failed counts appear in Install and verify
 before Ready/Next Steps. Natural-language init/uninstall prose wraps at the
 terminal width (80-column fallback, 40-column minimum); JSON, standalone

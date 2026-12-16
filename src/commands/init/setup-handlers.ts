@@ -773,6 +773,7 @@ export interface SetupResult {
 
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
+  readFailed?: boolean;
   failedPath?: string;
   invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
@@ -2787,6 +2788,7 @@ export async function executeManagedBlockUninstall(
         };
       return {
         status: "failed",
+        readFailed: true,
         message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,
       };
     }

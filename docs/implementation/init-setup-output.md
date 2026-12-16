@@ -232,10 +232,17 @@ Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
 selected connections. During user
-uninstall, unchanged guidance collapses to one summary line. Removed files
+uninstall, TypeScript omits unchanged guidance and absent tools from the
+results. Native can summarize unchanged guidance in one line. Removed files
 and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
 failure status but not MCP agent counts.
+
+In TypeScript, guidance failures name each affected path once and distinguish
+read failures, update failures and invalid UTF-8. A single repair command
+preserves the original scope and consent flags. With tools explicitly kept,
+manual cleanup instructions replace a broader guidance retry. A remaining
+config retry uses `--keep-guidance`.
 
 ## Uninstall UX
 
