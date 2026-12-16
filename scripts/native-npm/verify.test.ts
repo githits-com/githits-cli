@@ -11,21 +11,27 @@ const failed = {
 
 it("runs both cold launches and reports the Windows x64 Node floor limitation", async () => {
   const run = mock(async (_args: string[]) => ok).mockResolvedValueOnce(failed);
-  const report = await checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3");
+  const record = mock();
+  await checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3", record);
   expect(run.mock.calls).toEqual([[["--version"]], [["--version"]]]);
-  expect(report.status).toBe("failed");
-  expect(report.launches).toEqual([
-    { code: 1, versionMatches: false, tarEperm: true },
-    { code: 0, versionMatches: true, tarEperm: false },
-  ]);
-  expect(report.note).toContain("EPERM");
+  expect(record).toHaveBeenCalledWith({
+    check: "concurrent-cold-npx",
+    status: "failed",
+    launches: [
+      { code: 1, versionMatches: false, tarEperm: true },
+      { code: 0, versionMatches: true, tarEperm: false },
+    ],
+    note: expect.stringContaining("EPERM"),
+  });
 });
 
 it("reports success even when npm warns during a successful launch", async () => {
   const run = async () => ({ ...ok, stderr: failed.stderr });
-  expect(
-    (await checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3")).status,
-  ).toBe("passed");
+  const record = mock();
+  await checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3", record);
+  expect(record).toHaveBeenCalledWith(
+    expect.objectContaining({ status: "passed" }),
+  );
 });
 
 for (const [os, cpu, node] of [
@@ -37,9 +43,18 @@ for (const [os, cpu, node] of [
   it(`requires both exits and versions on ${os} ${cpu} Node ${node}`, async () => {
     for (const bad of [failed, { ...ok, stdout: "githits 1.2.2" }]) {
       const run = mock(async () => bad).mockResolvedValueOnce(ok);
+      const record = mock();
       await expect(
-        checkConcurrentNpx({ run }, { os, cpu }, node, "1.2.3"),
+        checkConcurrentNpx({ run }, { os, cpu }, node, "1.2.3", record),
       ).rejects.toThrow();
+      expect(record).toHaveBeenCalledWith({
+        check: "concurrent-cold-npx",
+        status: "failed",
+        launches: [
+          { code: 0, versionMatches: true, tarEperm: false },
+          { code: bad.code, versionMatches: false, tarEperm: bad === failed },
+        ],
+      });
     }
   });
 }
@@ -49,6 +64,6 @@ it("propagates launch exceptions even on the affected target", async () => {
     throw new Error("spawn failed");
   };
   await expect(
-    checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3"),
+    checkConcurrentNpx({ run }, windows, "20.18.1", "1.2.3", mock()),
   ).rejects.toThrow("spawn failed");
 });

@@ -30,7 +30,8 @@ export async function checkConcurrentNpx(
   target: Pick<Target, "os" | "cpu">,
   nodeVersion: string,
   candidate: string,
-): Promise<ConcurrentReport> {
+  record: (report: ConcurrentReport) => void,
+): Promise<void> {
   const results = await Promise.all([
     concurrent.run(["--version"]),
     concurrent.run(["--version"]),
@@ -38,18 +39,12 @@ export async function checkConcurrentNpx(
   const informational =
     target.os === "win32" && target.cpu === "x64" && nodeVersion === "20.18.1";
   const expected = `githits ${candidate}`;
-  const launches = results.map(({ code, stdout, stderr }) => {
-    if (!informational) {
-      assert.equal(code, 0, stderr);
-      assert.equal(stdout.trim(), expected);
-    }
-    return {
-      code,
-      versionMatches: stdout.trim() === expected,
-      tarEperm: /tar TAR_ENTRY_ERROR EPERM/.test(stderr),
-    };
-  });
-  return {
+  const launches = results.map(({ code, stdout, stderr }) => ({
+    code,
+    versionMatches: stdout.trim() === expected,
+    tarEperm: /tar TAR_ENTRY_ERROR EPERM/.test(stderr),
+  }));
+  record({
     check: "concurrent-cold-npx",
     status: launches.every(
       ({ code, versionMatches }) => code === 0 && versionMatches,
@@ -60,7 +55,13 @@ export async function checkConcurrentNpx(
     note: informational
       ? "On Windows x64 with Node 20.18.1, npm can fail to unpack files (EPERM) when two npx commands share an empty cache. Only this concurrent check is informational."
       : undefined,
-  };
+  });
+  if (!informational) {
+    for (const result of results) {
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.stdout.trim(), expected);
+    }
+  }
 }
 
 async function seed(
@@ -430,10 +431,12 @@ export async function verify(
       "npx",
     );
     Object.assign(concurrent.env, env);
-    console.log(
-      JSON.stringify(
-        await checkConcurrentNpx(concurrent, target, nodeVersion, candidate),
-      ),
+    await checkConcurrentNpx(
+      concurrent,
+      target,
+      nodeVersion,
+      candidate,
+      (report) => console.log(JSON.stringify(report)),
     );
     for (const version of [control, candidate]) {
       registry.setLatest(version);
