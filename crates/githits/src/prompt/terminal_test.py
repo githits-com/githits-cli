@@ -95,7 +95,7 @@ def unix(case):
         os.close(master)
 
 
-def windows(case):
+def windows(case, cwd=None):
     """Attach the Rust test child to a Windows console, even under redirected CI."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -148,29 +148,6 @@ def windows(case):
                 pass
 
         threading.Thread(target=drain, daemon=True).start()
-        def holders(label):
-            api.CreateFileW.restype = w.HANDLE
-            directory = w.HANDLE(api.CreateFileW(os.environ["HOME"], 128, 7, None, 3, 0x02000000, None))
-            check(directory.value != w.HANDLE(-1).value)
-            ios = (c.c_size_t * 2)()
-            ids = (c.c_size_t * 64)()
-            status = c.WinDLL("ntdll").NtQueryInformationFile(directory, ios, ids, c.sizeof(ids), 47)
-            check(api.CloseHandle(directory))
-            api.OpenProcess.restype = w.HANDLE
-            names = []
-            for pid in ids[1:1+ids[0]]:
-                proc = w.HANDLE(api.OpenProcess(0x1000, False, pid))
-                name = c.create_unicode_buffer(512)
-                if proc:
-                    api.QueryFullProcessImageNameW(proc, 0, name, c.byref(w.DWORD(512)))
-                    check(api.CloseHandle(proc))
-                names.append((pid, os.path.basename(name.value)))
-            print("ConPTY holders", label, status, names, file=sys.stderr, flush=True)
-
-        if case == "guided":
-            os.chdir(os.path.dirname(__file__))
-            holders("before Rust child")
-
         length = c.c_size_t()
         api.InitializeProcThreadAttributeList(None, 1, 0, c.byref(length))
         attrs = c.create_string_buffer(length.value)
@@ -195,7 +172,7 @@ def windows(case):
                 check(api.SetStdHandle(stream, None))
                 restore.callback(api.SetStdHandle, stream, w.HANDLE(previous))
             check(api.CreateProcessW(None, args, None, None, False, extended_startup,
-                                     None, os.environ["HOME"] if case == "guided" else None, c.byref(info), c.byref(child)))
+                                     None, cwd, c.byref(info), c.byref(child)))
         process = w.HANDLE(child.process)
         cleanup.callback(api.CloseHandle, process)
         api.CloseHandle(w.HANDLE(child.thread))
@@ -229,8 +206,6 @@ def windows(case):
             status = w.DWORD()
             check(api.GetExitCodeProcess(process, c.byref(status)))
             assert status.value == (130 if case == "guided" else 0), (case, status.value)
-            if case == "guided":
-                holders("after Rust child exit 130")
         finally:
             if api.WaitForSingleObject(process, 0) != 0:
                 api.TerminateProcess(process, 1)
@@ -250,11 +225,11 @@ for scenario in ["success", "escape", "ctrl-c", "eof", "child", "redraw", "queue
         windows(scenario)
 
 if sys.platform == "win32":
-    with tempfile.TemporaryDirectory() as root:
-        os.chdir(root)
-        os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
-                          GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
-        try:
-            windows("guided")
-        finally:
-            os.chdir(os.path.dirname(__file__))
+    # ConPTY's conhost.exe inherits the launcher's working directory and can
+    # hold it past ClosePseudoConsole. Only the Rust child should enter the
+    # temporary home. Each run must release its own directory immediately.
+    for _ in range(10):
+        with tempfile.TemporaryDirectory() as root:
+            os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
+                              GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
+            windows("guided", cwd=root)
