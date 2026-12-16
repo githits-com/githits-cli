@@ -80,6 +80,8 @@ describe("pkg vulns help", () => {
     );
     expect(description).toContain("'vcpkg:openssl@3.6.1#2'");
     expect(description).toContain("vcpkg advisory coverage is partial");
+    expect(singleLineDescription).toContain("Fixes can span branches");
+    expect(singleLineDescription).toContain("local build settings and patches");
     expect(singleLineDescription).toContain(
       "CLI text shows every selected direct and transitive advisory row",
     );

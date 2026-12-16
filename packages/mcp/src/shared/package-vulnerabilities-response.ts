@@ -34,6 +34,7 @@ import type {
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
+  UpstreamAdvisories,
   VulnerabilityCoverageGap,
   VulnerabilityCoverageGapCount,
   VulnerabilityDetail,
@@ -74,6 +75,7 @@ import type {
 import { shellQuoteExact } from "./shell-quote.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
+import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import {
   formatAdvisoryAssessment,
   formatAssessmentUncertainty,
@@ -276,6 +278,7 @@ export interface LeanVulnerabilityReport {
     | CompactBundledAdvisoryGroup
   )[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
+  upstreamAdvisories?: UpstreamAdvisories;
   upgradePaths?: string[];
   upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;
@@ -321,6 +324,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
       pkg.version,
     ),
   };
+  if (security?.upstreamAdvisories !== undefined)
+    payload.upstreamAdvisories = security.upstreamAdvisories;
   const lifecycle = buildLifecyclePayload(report.lifecycle, options.verbose);
   if (lifecycle) payload.lifecycle = lifecycle;
   if (!compactJson && report.sourceDetails !== undefined)
@@ -1362,6 +1367,9 @@ export function formatPackageVulnerabilitiesTerminal(
     : undefined;
   const publicationsBlock = publicationLinks.format(width).join("\n");
 
+  const upstream = upstreamAdvisoryLines(payload.upstreamAdvisories)
+    .flatMap((line) => wrapTerminalProse(line, width))
+    .join("\n");
   if (payload.summary.total === 0) {
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
@@ -1372,6 +1380,7 @@ export function formatPackageVulnerabilitiesTerminal(
     if (lifecycleNotice)
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
+    if (upstream) lines.push("", upstream);
     if (assessmentNotice) lines.push("", assessmentNotice);
     const evidence: string[] = [];
     if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
@@ -1459,6 +1468,7 @@ export function formatPackageVulnerabilitiesTerminal(
     headerBlock.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
   headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
+  if (upstream) blocks.push(upstream);
   if (assessmentNotice) blocks.push(assessmentNotice);
 
   if (directBlock) blocks.push(directBlock);
@@ -1843,6 +1853,8 @@ function formatNoAffectedVulnerabilitiesLine(
     (payload.summary.unknownVulnerabilityCount ?? 0) > 0 ||
     !isAssessmentStatusImplied(payload.summary.assessmentStatus, false)
   ) {
+    if (payload.upstreamAdvisories?.entries.length)
+      return "Port assessment incomplete. Check upstream evidence against your build.";
     return "No confirmed vulnerabilities affect this version.";
   }
   if (payload.filter?.advisoryScope === "non_affecting") {

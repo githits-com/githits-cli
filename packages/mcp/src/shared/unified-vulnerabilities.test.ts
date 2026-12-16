@@ -646,3 +646,56 @@ it.each(["cli", "mcp"] as const)(
     expect(payload.advisories?.[0]?.evidence).toEqual(before);
   },
 );
+
+it("shows upstream unknowns apart from package counts including zero affected", () => {
+  const report = fixture();
+  report.package.registry = "VCPKG";
+  const security = report.security!;
+  security.upstreamAdvisories = {
+    truncated: true,
+    entries: [
+      {
+        osvId: "CVE-example",
+        ghsaId: "GHSA-example",
+        sourceUrl: "https://example.org/advisory",
+        summary: "Optional component",
+        descriptionExcerpt: null,
+        descriptionTruncated: false,
+        repositoryUrl: "https://example.org/project",
+        commitSha: "a".repeat(40),
+        commitStatus: "UNKNOWN",
+        complete: false,
+        components: [
+          {
+            name: "codec",
+            ecosystem: null,
+            vulnerableVersionRange: null,
+            patchedVersions: null,
+          },
+        ],
+      },
+    ],
+  };
+  for (const count of [1, 0]) {
+    security.affectedVulnerabilityCount = count;
+    if (!count) security.vulnerabilities = [];
+    const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(payload.summary.total).toBe(count);
+    expect(payload.upstreamAdvisories).toEqual(security.upstreamAdvisories);
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("Git commit: unknown (incomplete)");
+    expect(text).toContain(
+      "codec | affected: unknown | source patches: not reported",
+    );
+    expect(text).toContain("Upstream advisory list truncated");
+  }
+  security.upstreamAdvisories = null;
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "Upstream advisory evidence unavailable",
+  );
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).upstreamAdvisories,
+  ).toBeNull();
+});

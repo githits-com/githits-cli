@@ -59,8 +59,11 @@ describe("createPackageVulnerabilitiesTool — metadata", () => {
     );
     expect(tool.name).toBe("pkg_vulns");
     expect(tool.description).toContain("NuGet, Maven, vcpkg, Packagist");
+    expect(tool.description).toContain("vcpkg advisory coverage is partial.");
+    expect(tool.description).toContain("Zig is unsupported.");
+    expect(tool.description).toContain("source-reported fixes");
     expect(tool.description).toContain(
-      "vcpkg advisory coverage is partial. Zig is unsupported.",
+      "Compare upstream advisory prerequisites with local build records.",
     );
     expect(tool.description).toContain(
       "Check package vulnerabilities and full advisory reports; never rely on memory.",
@@ -886,6 +889,8 @@ describe("direct vulnerability batches", () => {
   it("keeps incomplete evidence distinct from a checked nonmatch and retains all findings", async () => {
     const finding = {
       osvId: "GHSA-1",
+      summary: "Example title",
+      fixedInVersions: ["1.1", "1.5.2"],
       sourceUrl: "https://example.test/1",
       aliases: ["CVE-1"],
       severityScore: 8,
@@ -940,6 +945,8 @@ describe("direct vulnerability batches", () => {
       expect(text).toContain("GHSA-1 | unknown | CVSS 8 | malicious");
       expect(text.split("https://example.test/1")).toHaveLength(2);
       expect(text.includes("CVE-1")).toBe(verbose);
+      expect(text).toContain("Example title");
+      expect(text).toContain("Source-reported fixes: 1.1, 1.5.2");
       expect(text).toContain("Verified upgrades: 2.0");
       expect(text).toContain("Check upstream");
     }

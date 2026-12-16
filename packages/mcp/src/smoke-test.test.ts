@@ -2024,7 +2024,7 @@ function smokeJsonResponse(
         return jsonResult({
           results: args.targets.map((target) => ({
             target,
-            assessment: { assessmentComplete: true },
+            assessment: { assessmentComplete: true, findings: [] },
           })),
         });
       if (args.include_transitive === true) {

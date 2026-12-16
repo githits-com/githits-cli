@@ -86,6 +86,7 @@ import {
 } from "./runtime-diagnostics.js";
 import type { ServiceRequestOptions } from "./service-request-options.js";
 import type { TokenProvider } from "./token-provider.js";
+import type { UpstreamAdvisories } from "./upstream-advisories.js";
 import {
   parseVersionRefRecovery,
   type VersionRefRecovery,
@@ -383,6 +384,7 @@ export interface BundledAdvisoryGroup {
 }
 
 export interface VulnerabilitySecurityDetails {
+  upstreamAdvisories?: UpstreamAdvisories;
   latestAdvisoryModifiedAt?: string;
   nonAffectingExamples?: {
     id: string;
