@@ -687,18 +687,18 @@ evaluate codebase impact, with `pkg_changelog` / `pkg changelog` and `code_diff`
 Upgrade review returns filtered statement evidence without prescribing an
 assessment format.
 
-`changes` is a string filter: omitted or blank means `focused` (`MUST_ACT`,
-`SHOULD_KNOW`, and `UNCLASSIFIED`); `actionable` selects `MUST_ACT`, including
+`changes` is a string filter: omitted or blank means `focused`, which excludes
+only classified `NO_IMPACT` statements; `actionable` selects `MUST_ACT`, including
 uncertain labels; `important` selects `MUST_ACT` and `SHOULD_KNOW`; `all` includes
 all parsed statements, including no-impact, null-classification, and oversized
 units. Standalone `pkg_changelog` still defaults to all parsed statements.
 Filters select detailed quotes only. Compact batch triage fetches no statement
-pages, and its whole-range coverage counters and package ranking do not change
+items, and its whole-range coverage counters and package ranking do not change
 with the selected filter.
 
 The JSON envelope preserves `summary`, `reviews`, security/dependency evidence,
 and unknowns. Upgrade changelog JSON replaces `changelog.riskItems` with the
-paginated `changelog.statements` collection, including `count`, `totalCount`,
+complete selected `changelog.statements` collection, including `count`, `totalCount`,
 `matchingCount`, `selection`, `items`, and `coverage`; detailed results always
 include the effective `selection`. Statement items retain source positions,
 context, uncut `fullText` when distinct from text, and nullable classification with provenance. The
@@ -729,8 +729,8 @@ Changelog and their authoritative URLs. A defined zero-valued dependency compari
 counts; undefined evidence is omitted. Existing security/advisory sample caps
 remain unchanged. Dependency-issue locators are capped at five rows per
 category in default text with an explicit remainder; `verbose` expands them
-fully. Detailed `Changes` renders all matching statements from their paginated
-pages as source-ordered bullets with nearby source links and context, without
+fully. Detailed `Changes` renders all matching statements
+as source-ordered bullets with nearby source links and context, without
 tier headings, global numbered references, or duplicate sampled-note previews.
 `verbose` expands quotes only to backend-bounded text and adds full batch,
 security, and dependency detail; JSON contains uncut `fullText` when distinct from text and

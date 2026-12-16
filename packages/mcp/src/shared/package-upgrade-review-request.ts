@@ -1,4 +1,7 @@
-import type { PackageUpgradeDependencyProbeParams } from "@githits/core-internal";
+import type {
+  ChangelogStatementTier,
+  PackageUpgradeDependencyProbeParams,
+} from "@githits/core-internal";
 import {
   type PkgseerRegistry,
   parsePkgseerRegistryArg,
@@ -55,6 +58,7 @@ export interface PackageUpgradeReviewOptions {
   changelogView: "text" | "json" | "triage";
   changesSelection: UpgradeChangelogSelection;
   explicitChanges?: ChangelogChangesView;
+  statementTiers?: ChangelogStatementTier[];
   includeTransitiveSecurity: boolean;
   includeDependencyIssues: boolean;
   includeDependencyChanges: boolean;
@@ -123,6 +127,14 @@ export function buildPackageUpgradeReviewRequest(
     : undefined;
   const changesSelection: UpgradeChangelogSelection =
     explicitChanges ?? "focused";
+  // Injected MCP providers predating named selections still use these tiers.
+  // Leave focused unfiltered for them so unassessed statements survive.
+  const statementTiers: ChangelogStatementTier[] | undefined =
+    changesSelection === "actionable"
+      ? ["MUST_ACT"]
+      : changesSelection === "important"
+        ? ["MUST_ACT", "SHOULD_KNOW"]
+        : undefined;
   const changelogView =
     input.format === "json"
       ? "json"
@@ -137,6 +149,7 @@ export function buildPackageUpgradeReviewRequest(
       changelogView,
       changesSelection,
       explicitChanges,
+      statementTiers,
       includeTransitiveSecurity: input.includeTransitiveSecurity !== false,
       includeDependencyIssues: input.includeDependencyIssues === true,
       includeDependencyChanges: true,

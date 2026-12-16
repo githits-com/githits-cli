@@ -237,6 +237,7 @@ export async function buildPackageUpgradeReview(
       ...(options.verbose ? { verbose: true } : {}),
       changelogView: options.changelogView,
       changesSelection: options.changesSelection,
+      statementTiers: options.statementTiers,
       includeTransitiveSecurity: options.includeTransitiveSecurity,
       includeDependencyIssues: options.includeDependencyIssues,
       changelogLimit: options.changelogLimit,
@@ -469,12 +470,27 @@ function normaliseBackendChangelog(
   const statements = changelog.statements;
   const analysis =
     statements && buildChangelogAnalysisNotices(statements.coverage, identity);
+  // Legacy injected providers return every tier for focused requests.
+  const selected =
+    statements && selection === "focused"
+      ? statements.items.filter(
+          (item) => item.classification?.tier !== "NO_IMPACT",
+        )
+      : undefined;
   return {
     ...(analysis ? { analysis } : {}),
     ...(statements
       ? {
           statements: {
-            ...normaliseChangelogStatements(statements),
+            ...normaliseChangelogStatements(
+              selected
+                ? {
+                    ...statements,
+                    items: selected,
+                    matchingCount: selected.length,
+                  }
+                : statements,
+            ),
             selection,
           },
         }

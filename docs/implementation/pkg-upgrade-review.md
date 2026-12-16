@@ -156,6 +156,9 @@ unrequested arrays absent.
 The direct service retains its earlier unfiltered default and supports custom
 `statementTiers` subsets by filtering one complete ALL result when no named
 selection is supplied. CLI and MCP always supply their named selection.
+For injected MCP providers that only understand the original tier filter,
+the adapter still passes actionable and important tiers and removes no-impact
+statements from focused results.
 
 Background jobs can take seconds to a minute. Stored labels
 remain useful across classifier changes, so model/formulation can differ between

@@ -176,14 +176,26 @@ describe("buildPackageUpgradeReviewRequest", () => {
   });
 
   it.each([
-    ["omitted", undefined, "focused", undefined],
-    ["blank", "  ", "focused", undefined],
-    ["mixed-case actionable", "  AcTiOnAbLe  ", "actionable", "actionable"],
-    ["important", "important", "important", "important"],
-    ["all", "all", "all", "all"],
+    ["omitted", undefined, "focused", undefined, undefined],
+    ["blank", "  ", "focused", undefined, undefined],
+    [
+      "mixed-case actionable",
+      "  AcTiOnAbLe  ",
+      "actionable",
+      "actionable",
+      ["MUST_ACT"],
+    ],
+    [
+      "important",
+      "important",
+      "important",
+      "important",
+      ["MUST_ACT", "SHOULD_KNOW"],
+    ],
+    ["all", "all", "all", "all", undefined],
   ] as const)(
     "changelog filter selection: %s",
-    (_case, changes, changesSelection, explicitChanges) => {
+    (_case, changes, changesSelection, explicitChanges, statementTiers) => {
       const { options } = buildPackageUpgradeReviewRequest({
         registry: "npm",
         packageName: "express",
@@ -194,6 +206,9 @@ describe("buildPackageUpgradeReviewRequest", () => {
 
       expect(options.changesSelection).toBe(changesSelection);
       expect(options.explicitChanges).toBe(explicitChanges);
+      expect(options.statementTiers).toEqual(
+        statementTiers === undefined ? undefined : [...statementTiers],
+      );
     },
   );
 

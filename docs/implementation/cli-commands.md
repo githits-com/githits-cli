@@ -1082,8 +1082,8 @@ comparison remains visible. CLI and MCP text omit missing deprecation metadata.
 Missing target security assessments remain visible in the security comparison.
 The formatter reports evidence and makes no approval or safety decision.
 
-Detailed Changes output renders all matching statements from their paginated
-pages as source-ordered bullets with nearby source links and context. Known and
+Detailed Changes output renders all matching statements
+as source-ordered bullets with nearby source links and context. Known and
 kindless tiers use bracketed tags; ambiguous labels are marked uncertain. It
 has no tier headings, global numbered reference table, or duplicate sampled-note
 previews.
