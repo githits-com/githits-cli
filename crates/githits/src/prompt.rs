@@ -133,6 +133,13 @@ enum Action {
     Interrupt,
 }
 
+fn erase_word(input: &mut String) {
+    let end = input
+        .trim_end()
+        .trim_end_matches(|c: char| !c.is_whitespace());
+    input.truncate(end.len());
+}
+
 impl Prompt {
     fn checked(&self) -> impl Iterator<Item = usize> + '_ {
         self.choices
@@ -175,14 +182,9 @@ impl Prompt {
                 }
                 Key::Char(c) if !c.is_control() => input.push(c),
                 Key::Tab => input.push(' '),
-                Key::Char('\x15') => input.clear(), // Ctrl-U
-                Key::Char('\x17') => {
-                    // Ctrl-W erases trailing whitespace and the preceding word.
-                    let end = input
-                        .trim_end()
-                        .trim_end_matches(|c: char| !c.is_whitespace());
-                    input.truncate(end.len());
-                }
+                Key::Char('\x15') => input.clear(),     // Ctrl-U
+                Key::Char('\x17') => erase_word(input), // Ctrl-W
+                Key::UnknownEscSeq(seq) if seq == ['\x7f'] => erase_word(input), // Alt-Backspace
                 Key::Backspace => {
                     input.pop();
                 }

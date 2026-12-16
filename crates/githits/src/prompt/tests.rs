@@ -68,12 +68,16 @@ fn decoded_console_events_do_not_submit_on_cancel_or_typing() {
 
 #[test]
 fn confirmation_erases_the_previous_word_before_enter() {
-    for (text, expected) in [("yes", false), ("yes please  ", true)] {
+    for (text, key, expected) in [
+        ("yes", Key::Char('\x17'), false),
+        ("yes please  ", Key::Char('\x17'), true),
+        ("yes", Key::UnknownEscSeq(vec!['\x7f']), false),
+    ] {
         let mut p = fixture(Mode::confirmation(false));
         for c in text.chars() {
             p.key(Key::Char(c));
         }
-        assert!(matches!(p.key(Key::Char('\x17')), Action::Redraw));
+        assert!(matches!(p.key(key), Action::Redraw));
         assert!(matches!(p.key(Key::Enter), Action::Submit));
         assert_eq!(p.confirmed(), expected);
     }
