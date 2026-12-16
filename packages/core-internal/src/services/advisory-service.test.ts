@@ -1,10 +1,14 @@
 import { describe, expect, it, mock } from "bun:test";
 import {
+  type AdvisoryLookup,
   AdvisoryLookupError,
   AdvisoryServiceImpl,
   normalizeAdvisoryId,
 } from "./advisory-service.js";
-import { defaultAdvisoryLookup } from "./advisory-test-helpers.js";
+import {
+  canonicalAdvisoryLookup,
+  defaultAdvisoryLookup as legacyLookup,
+} from "./advisory-test-helpers.js";
 import {
   AuthenticationError,
   TermsAcceptanceRequiredError,
@@ -14,6 +18,24 @@ import {
   createStaticTokenProvider,
   type TokenProvider,
 } from "./token-provider.js";
+
+const defaultAdvisoryLookup = {
+  ...legacyLookup,
+  advisoryResult: {
+    status: "FOUND",
+    advisory: {
+      id: "OSV-example",
+      aliases: ["CVE-example"],
+      aliasesTruncated: false,
+      summary: "Source résumé with Unicode",
+      details: null,
+      detailsTruncated: false,
+      publishedAt: null,
+      modifiedAt: null,
+      advisoryPublications: { entries: [], truncated: false },
+    },
+  },
+};
 
 function success(ids = ["CVE-example"]) {
   return {
@@ -27,6 +49,77 @@ function success(ids = ["CVE-example"]) {
     },
   };
 }
+
+describe("canonical wire selection", () => {
+  it.each(["originalId", "sourcePublisher", "url", "state", "representative"])(
+    "requires publication %s even in compact data",
+    async (key) => {
+      const lookup = canonicalAdvisoryLookup();
+      const entry =
+        lookup.advisoryResult!.advisory!.advisoryPublications.entries[0]!;
+      Reflect.deleteProperty(entry, key);
+      const { service } = setup([
+        { body: { data: { vulnerabilityLookup: [lookup] } } },
+      ]);
+      await expect(
+        service.lookup([lookup.requestedId], false),
+      ).rejects.toMatchObject({ code: "UPSTREAM_ERROR" });
+    },
+  );
+  it.each([false, true])(
+    "decodes source-neutral evidence with bounded mode fields (verbose=%s)",
+    async (detailed) => {
+      const lookup = canonicalAdvisoryLookup();
+      const { service, requests } = setup([
+        { body: { data: { vulnerabilityLookup: [lookup] } } },
+      ]);
+      expect(await service.lookup([lookup.requestedId], detailed)).toEqual([
+        lookup,
+      ]);
+      const query = requests[0]!.query;
+      expect(query).toContain("advisoryResult { status advisory");
+      expect(query).toContain(
+        "originalId sourcePublisher url state representative",
+      );
+      expect(query).toContain("aliasesTruncated");
+      expect(requests[0]!.variables.first).toBe(5);
+      expect(
+        query.includes(
+          "severityTruncated referencesTruncated affectedTruncated",
+        ),
+      ).toBe(detailed);
+      expect(query.includes("versionRules")).toBe(detailed);
+      expect(query.includes("detailsTruncated")).toBe(detailed);
+      expect(query.includes("provider")).toBe(detailed);
+    },
+  );
+  it("rejects malformed or absent canonical data and omits it on continuation", async () => {
+    for (const outcome of [
+      undefined,
+      null,
+      { status: "FOUND", advisory: { id: "missing required metadata" } },
+    ]) {
+      const { service } = setup([
+        {
+          body: {
+            data: {
+              vulnerabilityLookup: [
+                { ...canonicalAdvisoryLookup(), advisoryResult: outcome },
+              ],
+            },
+          },
+        },
+      ]);
+      await expect(
+        service.lookup(["CVE-2026-69865"], false),
+      ).rejects.toMatchObject({ code: "UPSTREAM_ERROR" });
+    }
+    const { service, requests } = setup();
+    await service.lookup(["CVE-example"], true, "cursor");
+    expect(requests[0]!.query).not.toContain("advisoryResult");
+    expect(requests[0]!.query).not.toContain("advisoryPublications");
+  });
+});
 function failure(code: string) {
   return {
     body: {
@@ -130,8 +223,11 @@ describe("cohesive advisory lookup", () => {
     async (detailed, after, first, max) => {
       const { service, requests } = setup();
       const result = await service.lookup([" CVE-example "], detailed, after);
-      const expected = structuredClone(defaultAdvisoryLookup);
-      if (after !== undefined) delete expected.advisory;
+      const expected: AdvisoryLookup = structuredClone(defaultAdvisoryLookup);
+      if (after !== undefined) {
+        delete expected.advisory;
+        delete expected.advisoryResult;
+      }
       expect(result).toEqual([expected]);
       expect(requests[0]?.variables).toEqual({
         ids: ["CVE-example"],
@@ -141,7 +237,7 @@ describe("cohesive advisory lookup", () => {
       const query = requests[0]!.query;
       if (after === undefined) expect(query).toContain("osvId aliases");
       expect(query.match(/\baliases\b/g)).toHaveLength(
-        after === undefined ? 2 : 1,
+        after === undefined ? 3 : 1,
       );
       if (after !== undefined) expect(query).not.toContain("advisory {");
       expect(

@@ -771,7 +771,7 @@ When a new tool lands with both MCP and CLI surfaces:
   errors retain useful assessments: CLI exits 1; MCP returns the result
   without `isError`. When reports were requested and dependency occurrences
   are also present, text explains that embedded source details cover direct
-  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose`, or
+  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose --json`, or
   MCP `pkg_vulns` on the dependency's `registry:name@resolvedVersion` with
   `details: true`. Transitive-only results also advertise the native
   dependency report route without claiming source reports were already

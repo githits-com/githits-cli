@@ -156,7 +156,7 @@ describe("full package source evidence", () => {
     delete item.sourceDetails;
     expect(
       formatPackageVulnerabilitiesTerminal(item, { surface: "cli" }),
-    ).toContain("githits vulns --verbose -- 'OSV-example'");
+    ).toContain("githits vulns --verbose --json -- 'OSV-example'");
     const mcp = formatPackageVulnerabilitiesTerminal(item, { surface: "mcp" });
     expect(mcp).toContain("details=true");
     expect(mcp).not.toContain("--details");
@@ -204,7 +204,7 @@ it("offers a real advisory command and the details option in native text", () =>
     surface: "cli",
   }).replace(/\s+/g, " ");
   expect(cli).toContain(
-    `Full advisory report: githits vulns --verbose -- '${first}'`,
+    `Full advisory report: githits vulns --verbose --json -- '${first}'`,
   );
   expect(cli).toContain("--details");
   expect(cli).not.toContain("<id>");
@@ -306,7 +306,7 @@ it.each([
     terminalWidth: 160,
   });
   const quoted = `'${id.replaceAll("'", `'"'"'`)}'`;
-  expect(output).toContain(`githits vulns --verbose -- ${quoted}`);
+  expect(output).toContain(`githits vulns --verbose --json -- ${quoted}`);
 });
 
 it("links null-ID source outcomes only through recorded aliases", () => {

@@ -777,7 +777,7 @@ githits vulns CVE-2026-26996 --verbose
 githits vulns CVE-2026-26996 --json
 ```
 
-Looks up advisory IDs across packages with source-attributed affected ranges and
+Looks up advisory IDs across publishers and packages with source-attributed affected ranges and
 source-reported fixes. Exact source records and imported local associations remain
 separate; related CVE/GHSA records can contain different evidence. Package identity,
 alias membership, grouping and range derivation belong to PkgSeer. The CLI never
@@ -820,9 +820,20 @@ whitespace, control or format characters. Input order and duplicates survive.
 Invalid IDs produce per-input errors while other valid IDs run. Alias resolution
 is exact-first and backend-owned; requested and served IDs are shown separately.
 
+Canonical `advisoryResult` identifies the resolved advisory and attributed
+publications. Matching project records move into those publications; unmatched or
+differing observations remain in `githubProjectRecords`. Verbose OSV publications
+may use `detailsRef: "advisory"` for matching full source detail. This is a breaking
+JSON migration; package source indexes retain their meaning. Text leads with the
+canonical summary, publisher links and packages, then bounded source previews.
+Use `--verbose --json` for complete returned prose and original declarations. See
+[the advisory contract](advisory-lookup.md#canonical-publisher-outcome).
+
 Coverage describes independent live-source/local-corpus acquisition, not worldwide
 completeness. Checked empty mappings with an available source are successful,
-but never prove non-affectedness. Source/local acquisition, optional display and
+but never prove non-affectedness. Canonical FOUND/HISTORICAL succeeds despite an
+independent OSV NOT_FOUND or ambiguous alias; JSON keeps the source diagnostic.
+Other source/local acquisition, optional display and
 continuation failures retain usable evidence, mark partial/error and exit nonzero.
 An ambiguous source retains candidate IDs/truncation. A missing source plus failed
 local acquisition is an upstream failure, not NOT_FOUND. Auth/terms/access failures
@@ -868,9 +879,9 @@ so you avoid paying for successful lookups again.
 
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
-`githits vulns <advisory-id> --verbose` for one advisory report and original
+`githits vulns <advisory-id> --verbose --json` for one advisory report and original
 affected evidence. Add `--json` for complete normalized Markdown and typed source
-metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Compact `vulns` prints `Full advisory report: add --verbose.` once when any input resolves an advisory, including partial results. Package `--verbose` and `--json` alone do not add live source reads.
+metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Advisory lookup omits routine verbose footers; clipped source previews name `--verbose --json`. Package `--verbose` and `--json` alone do not add live source reads.
 
 ```
 githits pkg vulns npm:express

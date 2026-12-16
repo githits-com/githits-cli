@@ -1,4 +1,5 @@
 //! Build the CLI's public JSON projection once. Text renders the same report.
+mod publications;
 use super::{Lookup, diagnostic};
 use githits_tools::{advisory::*, parse_registry, supports_vulnerabilities, visible_summary};
 use regex::Regex;
@@ -8,8 +9,26 @@ use std::sync::LazyLock;
 pub(super) fn project(input: &str, mut lookup: Lookup, verbose: bool) -> Value {
     let mut result = json!({"inputId":input});
     let source = lookup.source.as_ref();
+    let resolved = lookup.canonical.as_ref().is_some_and(|r| {
+        r.advisory.is_some() && matches!(r.status.as_str(), "found" | "historical")
+    });
+    if let Some(c) = &lookup.canonical {
+        result["advisoryResult"] = canonical(c, verbose);
+        if !resolved && lookup.diagnostics.is_empty() {
+            lookup.diagnostics.push(diagnostic(
+                status(&c.status),
+                &format!("Advisory lookup outcome: {}.", status(&c.status)),
+                c.status == "incomplete",
+            ));
+        }
+    }
     let projects = !lookup.projects.is_empty();
-    let mut found = projects || source.is_some();
+    let mut found = projects
+        || source.is_some()
+        || lookup
+            .canonical
+            .as_ref()
+            .is_some_and(|r| r.advisory.is_some());
     let mut complete = false;
     if projects {
         result["githubProjectRecords"]=json!(lookup.projects.iter().map(|p|{
@@ -69,21 +88,36 @@ pub(super) fn project(input: &str, mut lookup: Lookup, verbose: bool) -> Value {
         found |= !packages.is_empty();
         let live = status(&c.coverage.source_status);
         let local = status(&c.coverage.imported_status);
-        complete = !c.page_info.has_next_page && live == "AVAILABLE" && local == "AVAILABLE";
+        complete = !c.page_info.has_next_page
+            && (live == "AVAILABLE" || (resolved && matches!(live, "NOT_FOUND" | "AMBIGUOUS")))
+            && local == "AVAILABLE";
         result["coverage"] = json!({"live":live,"local":local,"returned":packages.len(),"total":c.page_info.total_count,"complete":!c.page_info.has_next_page});
         result["packages"] = Value::Array(packages);
         if !sources.is_empty() {
             result["sources"] = Value::Array(sources);
         }
     }
-    if !complete && lookup.diagnostics.is_empty() {
+    let independent_identity = |d: &Value| {
+        resolved
+            && d["section"] == "ADVISORY"
+            && matches!(
+                d["code"].as_str(),
+                Some("NOT_FOUND" | "AMBIGUOUS_VULNERABILITY_ID")
+            )
+    };
+    let mut failed = lookup.diagnostics.iter().any(|d| !independent_identity(d));
+    if !complete && !failed {
         lookup.diagnostics.push(diagnostic(
             "INCOMPLETE_EVIDENCE",
             "Advisory evidence is incomplete; inspect coverage and package pagination.",
             false,
         ));
+        failed = true;
     }
-    result["status"] = json!(if lookup.diagnostics.is_empty() {
+    if lookup.canonical.is_some() && !resolved {
+        failed = true;
+    }
+    result["status"] = json!(if !failed {
         "success"
     } else if found {
         "partial"
@@ -94,18 +128,25 @@ pub(super) fn project(input: &str, mut lookup: Lookup, verbose: bool) -> Value {
         for d in &mut lookup.diagnostics {
             if d["code"] == "NOT_FOUND"
                 && d.get("hint").is_none()
-                && !(projects && d["section"] == "ADVISORY")
+                && !((projects || resolved) && d["section"] == "ADVISORY")
             {
-                d["hint"] = json!(not_found(input.trim()));
+                d["hint"] = json!(not_found(
+                    input.trim(),
+                    result["advisoryResult"]["status"] == "NOT_FOUND"
+                ));
             }
         }
         result["diagnostics"] = Value::Array(lookup.diagnostics);
     }
+    publications::compact(&mut result, verbose);
     result
 }
 
 fn status(s: &str) -> &str {
     match s {
+        "found" => "FOUND",
+        "historical" => "HISTORICAL",
+        "incomplete" => "INCOMPLETE",
         "not_found" => "NOT_FOUND",
         "available" => "AVAILABLE",
         "unavailable" => "UNAVAILABLE",
@@ -114,7 +155,48 @@ fn status(s: &str) -> &str {
     }
 }
 
-fn not_found(id: &str) -> String {
+fn canonical(c: &AdvisoryResult, verbose: bool) -> Value {
+    let mut out = json!({"status":status(&c.status)});
+    let Some(a) = &c.advisory else {
+        return out;
+    };
+    let entries: Vec<_> = a.advisory_publications.entries.iter().map(|p| {
+        let publisher = match p.source_publisher.as_str() { "osv" => "OSV", "cve_list" => "CVE_LIST", "github_project" => "GITHUB_PROJECT", "vcpkg" => "VCPKG", other => other };
+        let state = match p.state.as_str() { "active" => "ACTIVE", "withdrawn" => "WITHDRAWN", "rejected" => "REJECTED", "removed" => "REMOVED", other => other };
+        let mut item = json!({"originalId":p.original_id,"sourcePublisher":publisher,"url":p.url,"state":state,"representative":p.representative});
+        if verbose {
+            item["severity"] = json!(p.severity.iter().map(|s| {
+                let mut v = json!({"type":s.r#type});
+                v[if s.score.starts_with("CVSS:") || s.score.starts_with("AV:") { "vector" } else { "value" }] = json!(s.score);
+                optional(&mut v, "source", s.source.as_deref());
+                optional(&mut v, "provider", s.provider.as_deref());
+                v
+            }).collect::<Vec<_>>());
+            item["references"] = json!(p.references.iter().map(|r| json!({"type":r.r#type,"url":r.url})).collect::<Vec<_>>());
+            item["affected"] = json!(p.affected);
+            item["severityTruncated"] = json!(p.severity_truncated);
+            item["referencesTruncated"] = json!(p.references_truncated);
+            item["affectedTruncated"] = json!(p.affected_truncated);
+        }
+        item
+    }).collect();
+    let mut advisory = json!({"id":a.id,"aliases":a.aliases,"aliasesTruncated":a.aliases_truncated,"publications":{"entries":entries,"truncated":a.advisory_publications.truncated}});
+    optional(
+        &mut advisory,
+        "summary",
+        visible_summary(a.summary.as_deref()),
+    );
+    if verbose {
+        optional(&mut advisory, "explanation", a.details.as_deref());
+        advisory["detailsTruncated"] = json!(a.details_truncated);
+        optional(&mut advisory, "publishedAt", a.published_at.as_deref());
+        optional(&mut advisory, "modifiedAt", a.modified_at.as_deref());
+    }
+    out["advisory"] = advisory;
+    out
+}
+
+fn not_found(id: &str, canonical: bool) -> String {
     static CVE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^cve-[0-9]{4}-[0-9]+$").unwrap());
     static GHSA: LazyLock<Regex> =
@@ -128,6 +210,8 @@ fn not_found(id: &str) -> String {
     };
     if corrected != id {
         format!("IDs are case-sensitive; try {corrected}.")
+    } else if canonical {
+        "No retained publisher record was found for this ID or its recorded aliases.".into()
     } else {
         "Missing OSV details do not rule out an advisory. Check the original publication in pkg vulns.".into()
     }

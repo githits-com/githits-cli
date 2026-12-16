@@ -116,3 +116,57 @@ export const defaultAdvisoryLookup: AdvisoryLookup = {
   },
   unknownDetails: [],
 };
+
+/** Canonical CVE-only result alongside an independently checked OSV miss. */
+export function canonicalAdvisoryLookup(id = "CVE-2026-69865"): AdvisoryLookup {
+  return {
+    requestedId: id,
+    advisory: null,
+    advisoryResult: {
+      status: "FOUND",
+      advisory: {
+        id,
+        aliases: [],
+        aliasesTruncated: false,
+        summary: "Publisher summary",
+        details: "Publisher description",
+        detailsTruncated: false,
+        publishedAt: null,
+        modifiedAt: null,
+        advisoryPublications: {
+          truncated: false,
+          entries: [
+            {
+              originalId: id,
+              sourcePublisher: "CVE_LIST",
+              url: `https://www.cve.org/CVERecord?id=${id}`,
+              state: "ACTIVE",
+              representative: true,
+              severity: [],
+              references: [],
+              affected: [],
+              severityTruncated: false,
+              referencesTruncated: false,
+              affectedTruncated: false,
+            },
+          ],
+        },
+      },
+    },
+    affectedPackages: {
+      entries: [],
+      pageInfo: { totalCount: 0, hasNextPage: false, endCursor: null },
+      coverage: { sourceStatus: "NOT_FOUND", localStatus: "AVAILABLE" },
+    },
+    unknownDetails: [
+      {
+        section: "ADVISORY",
+        code: "NOT_FOUND",
+        message: "No OSV advisory was found.",
+        retryable: false,
+        candidateIds: null,
+        candidateIdsTruncated: null,
+      },
+    ],
+  };
+}

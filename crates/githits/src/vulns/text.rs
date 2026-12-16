@@ -1,4 +1,5 @@
 //! Render the public projection. Never parse ranges or infer a safe release.
+mod publications;
 use githits_tools::sanitize;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -40,6 +41,9 @@ fn natural_order(mut a: &[u8], mut b: &[u8]) -> Ordering {
 
 fn equivalent(source: &Value) -> bool {
     matches!(s(&source["relationship"]), "alias" | "advisory")
+}
+fn served_osv(publication: &Value, advisory: &Value) -> bool {
+    publication["sourcePublisher"] == "OSV" && publication["originalId"] == advisory["id"]
 }
 fn markers(source: &Value) -> String {
     let mut out = String::new();
@@ -90,10 +94,6 @@ pub(super) fn render(reports: &[Value], verbose: bool, width: usize) -> String {
             t.add("");
         }
         t.report(report);
-    }
-    if !verbose && reports.iter().any(|r| !r["advisory"].is_null()) {
-        t.add("");
-        t.add("Full advisory report: add --verbose.");
     }
     t.output
 }
@@ -169,9 +169,12 @@ impl Text {
             input
         };
         let a = &r["advisory"];
+        let canonical = &r["advisoryResult"]["advisory"];
         let sources = rows(&r["sources"]);
         let numbered = self.verbose || sources.len() != 1 || !equivalent(&sources[0]);
         let mut ids = vec![input, s(&a["id"])];
+        ids.push(s(&canonical["id"]));
+        ids.extend(strings(&canonical["aliases"]));
         ids.extend(
             sources
                 .iter()
@@ -185,9 +188,29 @@ impl Text {
         if let Some(n) = r["coverage"]["returned"].as_u64()
             && (rows(&r["githubProjectRecords"]).is_empty() || n > 0)
         {
-            title += &format!(" | {n} package{}", if n == 1 { "" } else { "s" });
+            if n == 0
+                && !canonical.is_null()
+                && r["coverage"]["complete"] == true
+                && ["live", "local"]
+                    .iter()
+                    .all(|k| matches!(r["coverage"][k].as_str(), Some("AVAILABLE" | "NOT_FOUND")))
+            {
+                title += " | no mapped packages";
+            } else {
+                title += &format!(" | {n} package{}", if n == 1 { "" } else { "s" });
+            }
         }
-        self.add(title + &markers(a));
+        if r["advisoryResult"]["status"] == "HISTORICAL" {
+            title += " [HISTORICAL]";
+        }
+        let marker = if canonical.is_null() {
+            markers(a)
+        } else if a["malicious"] == true {
+            " [MALICIOUS]".into()
+        } else {
+            String::new()
+        };
+        self.add(title + &marker);
         let mut scores = IndexMap::<String, Vec<usize>>::new();
         for (i, source) in sources.iter().enumerate() {
             if equivalent(source)
@@ -203,11 +226,15 @@ impl Text {
                 self.add(label);
             }
         }
-        if !a.is_null() && a["id"] != input {
+        if !canonical.is_null() && canonical["id"] != input {
+            self.add(format!("Resolved advisory: {}", s(&canonical["id"])));
+        } else if canonical.is_null() && !a.is_null() && a["id"] != input {
             self.add(format!("Resolved advisory: {}", s(&a["id"])));
         }
         let mut summary = s(&a["summary"]);
-        if !summary.is_empty() {
+        if let Some(text) = canonical["summary"].as_str() {
+            self.add(text);
+        } else if !summary.is_empty() {
             self.add(summary);
         } else if let Some(shared) = sources.first().and_then(|v| v["summary"].as_str())
             && sources
@@ -227,8 +254,9 @@ impl Text {
             };
             self.add(format!("{attribution}: {summary}"));
         }
+        self.publication_links(r);
         self.diagnostics(r);
-        for project in rows(&r["githubProjectRecords"]) {
+        for project in rows(&r["githubProjectRecords"]).iter() {
             self.add(format!(
                 "GitHub project original: {}{}",
                 s(&project["osvId"]),
@@ -259,9 +287,21 @@ impl Text {
             }
         }
         if !a.is_null() {
-            self.add(s(&a["url"]));
+            if !rows(&canonical["publications"]["entries"])
+                .iter()
+                .any(|p| served_osv(p, a))
+            {
+                self.add(s(&a["url"]));
+            }
             if let Some(date) = a["withdrawnAt"].as_str() {
-                self.add(format!("Withdrawn: {date}"));
+                self.add(format!(
+                    "{}: {date}",
+                    if canonical.is_null() {
+                        "Withdrawn"
+                    } else {
+                        "OSV original withdrawn"
+                    }
+                ));
             }
         }
         if !numbered {
@@ -281,6 +321,9 @@ impl Text {
                 self.source(sources, i, a, summary, &ids, true);
             }
         }
+        if self.verbose {
+            self.publication_details(r);
+        }
         if self.verbose && !a.is_null() {
             self.advisory(a, &ids);
         }
@@ -288,8 +331,23 @@ impl Text {
 
     fn diagnostics(&mut self, r: &Value) {
         let diagnostics = rows(&r["diagnostics"]);
+        let resolved = !r["advisoryResult"]["advisory"].is_null()
+            && matches!(s(&r["advisoryResult"]["status"]), "FOUND" | "HISTORICAL");
         for d in diagnostics {
-            let message = s(&d["message"]);
+            if resolved
+                && d["section"] == "ADVISORY"
+                && matches!(s(&d["code"]), "NOT_FOUND" | "AMBIGUOUS_VULNERABILITY_ID")
+            {
+                continue;
+            }
+            let message = if r["advisoryResult"]["status"] == "NOT_FOUND"
+                && d["section"] == "ADVISORY"
+                && d["code"] == "NOT_FOUND"
+            {
+                "No retained publisher record was found for this ID or its recorded aliases."
+            } else {
+                s(&d["message"])
+            };
             let location = d["packageIndex"]
                 .as_u64()
                 .map(|n| format!(" (package {})", n + 1))
@@ -344,7 +402,9 @@ impl Text {
         let explained = diagnostics.iter().any(|d| {
             (c["live"] == "AMBIGUOUS" && d["code"] == "AMBIGUOUS_VULNERABILITY_ID")
                 || (c["live"] == "NOT_FOUND"
-                    && (r["status"] == "error" || !rows(&r["githubProjectRecords"]).is_empty())
+                    && (resolved
+                        || r["status"] == "error"
+                        || !rows(&r["githubProjectRecords"]).is_empty())
                     && d["code"] == "NOT_FOUND")
         });
         let mut missing = Vec::new();
@@ -506,11 +566,7 @@ impl Text {
                     "    Showing {} of {} spans; {}",
                     rows(affected).len(),
                     e["affectedTotal"],
-                    if self.verbose {
-                        "raw evidence follows."
-                    } else {
-                        "add --verbose for raw evidence."
-                    }
+                    "complete raw evidence: --verbose --json."
                 ));
             }
             if display["truncated"] == true {
@@ -549,7 +605,17 @@ impl Text {
                     if rows(raw).is_empty() {
                         self.add(format!("      Raw affected: {}", absence(raw)));
                     } else {
-                        self.items("      Raw affected: ", raw, ";");
+                        self.items(
+                            "      Raw affected: ",
+                            &Value::Array(rows(raw).iter().take(3).cloned().collect()),
+                            ";",
+                        );
+                        if rows(raw).len() > 3 {
+                            self.add(format!(
+                                "      {} more raw ranges; use --verbose --json.",
+                                rows(raw).len() - 3
+                            ));
+                        }
                     }
                 }
                 self.detail(d, "      ", &[], &Value::Null);
@@ -560,6 +626,23 @@ impl Text {
     fn advisory(&mut self, a: &Value, ids: &[&str]) {
         self.add("");
         self.add(format!("Details: {}", s(&a["id"])));
+        let counts: Vec<_> = [
+            ("relatedIds", "related IDs"),
+            ("upstreamIds", "upstream IDs"),
+            ("credits", "credits"),
+            ("severity", "severity reports"),
+            ("references", "references"),
+        ]
+        .iter()
+        .filter(|(k, _)| rows(&a[k]).len() > 3)
+        .map(|(k, label)| format!("3 of {} {label}", rows(&a[k]).len()))
+        .collect();
+        if !counts.is_empty() {
+            self.add(format!(
+                "  Source detail preview: {}; use --verbose --json.",
+                counts.join("; ")
+            ));
+        }
         let mut metadata = |text: String| self.prose(&text.replace(['\n', '\r', '\t'], " "), 0);
         if let Some(schema) = a["schemaVersion"].as_str().filter(|v| !v.is_empty()) {
             metadata(format!("  OSV schema: {schema}"));
@@ -569,38 +652,49 @@ impl Text {
             ("upstreamIds", "Upstream IDs"),
         ] {
             if !rows(&a[key]).is_empty() {
-                metadata(format!("  {label}: {}", strings(&a[key]).join(", ")));
+                metadata(format!(
+                    "  {label}: {}",
+                    strings(&a[key])
+                        .into_iter()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
             }
         }
         if !rows(&a["credits"]).is_empty() {
             metadata("  Credits:".into());
-            for c in rows(&a["credits"]) {
+            for c in rows(&a["credits"]).iter().take(3) {
                 let kind = c["type"]
                     .as_str()
                     .map(|t| format!(" [{t}]"))
                     .unwrap_or_default();
                 metadata(format!("    {}{kind}", s(&c["name"])));
-                for contact in strings(&c["contact"]).into_iter().filter(|c| !c.is_empty()) {
+                for contact in strings(&c["contact"])
+                    .into_iter()
+                    .filter(|c| !c.is_empty())
+                    .take(3)
+                {
                     metadata(format!("      {contact}"));
+                }
+                if rows(&c["contact"]).len() > 3 {
+                    metadata(format!(
+                        "      {} more contacts; use --verbose --json.",
+                        rows(&c["contact"]).len() - 3
+                    ));
                 }
             }
         }
         if let Some(body) = a["explanation"].as_str() {
             self.add("  Advisory text:");
-            for line in body.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-                let clean = sanitize(&line.replace('\t', "    "));
-                if !clean.is_empty() {
-                    self.output.push_str("  ");
-                }
-                self.line(&clean);
-            }
+            self.markdown(body);
         } else {
             self.add("  No advisory text supplied by source.");
         }
         self.severity(a, "  ");
         self.detail(a, "  ", ids, &Value::Null);
         let mut references = IndexMap::<&str, IndexSet<Option<&str>>>::new();
-        for r in rows(&a["references"]) {
+        for r in rows(&a["references"]).iter().take(3) {
             references
                 .entry(s(&r["type"]))
                 .or_default()
@@ -619,8 +713,30 @@ impl Text {
             }
         }
     }
+
+    fn markdown(&mut self, body: &str) {
+        let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
+        let shown: String = normalized
+            .split('\n')
+            .take(12)
+            .collect::<Vec<_>>()
+            .join("\n")
+            .chars()
+            .take(800)
+            .collect();
+        for line in shown.split('\n') {
+            let clean = sanitize(&line.replace('\t', "    "));
+            if !clean.is_empty() {
+                self.output.push_str("  ");
+            }
+            self.line(&clean);
+        }
+        if shown.len() < normalized.len() {
+            self.add("  Text preview; use --verbose --json for the complete returned text.");
+        }
+    }
     fn severity(&mut self, v: &Value, indent: &str) {
-        for entry in rows(&v["severity"]) {
+        for entry in rows(&v["severity"]).iter().take(3) {
             let kind = s(&entry["type"]);
             let label = match kind {
                 "CVSS_V2" | "CVSS_V3" | "CVSS_V4" => kind.replace("_V", " v"),
@@ -629,17 +745,24 @@ impl Text {
             let score = entry["vector"]
                 .as_str()
                 .unwrap_or_else(|| s(&entry["value"]));
-            let vector = if score.starts_with("CVSS:") {
+            let vector = if entry["vector"].is_string() {
                 " vector"
             } else {
                 ""
             };
             let source = entry["source"]
                 .as_str()
-                .map(|url| format!(" ({url})"))
+                .map(|s| format!(" ({s})"))
                 .unwrap_or_default();
-            self.add(format!("{indent}{label}{vector}: {score}{source}"));
+            let provider = entry["provider"]
+                .as_str()
+                .map(|s| format!(" | provider: {s}"))
+                .unwrap_or_default();
+            self.add(format!(
+                "{indent}{label}{vector}: {score}{provider}{source}"
+            ));
         }
+        self.preview_more(rows(&v["severity"]).len(), "severity reports", indent);
     }
     fn detail(&mut self, d: &Value, indent: &str, ids: &[&str], root: &Value) {
         let aliases: Vec<_> = strings(&d["aliases"])
@@ -647,8 +770,17 @@ impl Text {
             .filter(|id| !ids.contains(id))
             .collect();
         if !aliases.is_empty() {
-            self.add(format!("{indent}Aliases: {}", aliases.join(", ")));
+            self.add(format!(
+                "{indent}Aliases: {}",
+                aliases
+                    .iter()
+                    .take(3)
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
+        self.preview_more(aliases.len(), "aliases", indent);
         let published = d["publishedAt"]
             .as_str()
             .filter(|v| root["publishedAt"] != *v);
@@ -663,7 +795,9 @@ impl Text {
         }
         let mut previous = None;
         let mut seen = std::collections::HashSet::new();
-        for entry in rows(&d["originalAffected"]) {
+        let originals = rows(&d["originalAffected"]);
+        self.preview_more(originals.len(), "original declarations", indent);
+        for entry in originals.iter().take(3) {
             if !seen.insert(entry) {
                 continue;
             }
@@ -684,20 +818,36 @@ impl Text {
             }
             previous = Some(p);
             self.severity(entry, &format!("{indent}  "));
-            let versions = self.ordered(&entry["versions"]);
+            let shown_versions =
+                Value::Array(rows(&entry["versions"]).iter().take(3).cloned().collect());
+            let versions = self.ordered(&shown_versions);
             if !versions.is_empty() {
                 self.add(format!(
                     "{indent}  Affected versions/tags: {}",
                     versions.join(", ")
                 ));
             }
-            for range in ranges {
+            self.preview_more(
+                rows(&entry["versions"]).len(),
+                "versions/tags",
+                &format!("{indent}  "),
+            );
+            self.preview_more(ranges.len(), "ranges", &format!("{indent}  "));
+            for range in ranges.iter().take(3) {
                 let mut label = format!("{indent}  {}", s(&range["type"]));
                 if let Some(repo) = range["repo"].as_str() {
                     label += &format!(" {repo}");
                 }
+                let source_events = rows(&range["events"]);
+                if source_events.len() > 10 {
+                    self.add(format!(
+                        "{label}: {} events omitted as one sequence; use --verbose --json.",
+                        source_events.len()
+                    ));
+                    continue;
+                }
                 let mut events = vec![];
-                for event in rows(&range["events"]) {
+                for event in source_events {
                     for (key, value) in event.as_object().unwrap() {
                         let field = if key == "lastAffected" {
                             "last affected"
@@ -743,6 +893,67 @@ impl Text {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn canonical_publication_identity_preserves_attribution_and_prints_osv_detail_once() {
+        let publication = serde_json::json!({"sourcePublisher":"OSV", "originalId":"GHSA-fixture", "url":"https://github.com/example/security/advisories/GHSA-fixture", "state":"ACTIVE", "representative":true,
+            "detailsRef":"advisory"});
+        let mut project = publication.clone();
+        project["sourcePublisher"] = serde_json::json!("GITHUB_PROJECT");
+        project["representative"] = serde_json::json!(false);
+        project.as_object_mut().unwrap().remove("detailsRef");
+        project["affected"] = serde_json::json!([{"package":{"ecosystem":"npm","name":"demo"},"vulnerableVersionRange":"project-only-range","patchedVersions":"2"}]);
+        project["severity"] = serde_json::json!([]);
+        project["references"] = serde_json::json!([]);
+        let report = serde_json::json!({"inputId":"GHSA-fixture","status":"success",
+            "advisoryResult":{"status":"FOUND","advisory":{"id":"GHSA-fixture","aliases":["CVE-known"],"aliasesTruncated":false,"detailsTruncated":true,"publications":{"entries":[publication,project],"truncated":false}}},
+            "advisory":{"id":"GHSA-fixture","url":"https://osv.dev/vulnerability/GHSA-fixture","explanation":"Full source explanation.\n\nLast paragraph.","aliases":["CVE-known"],"publishedAt":"2026-01-01","modifiedAt":"2026-02-01","severity":[{"type":"CVSS_V3","vector":"CVSS:3.1/AV:N"}],"references":[{"type":"WEB","url":"https://example.test/reference"}]}});
+        let compact = super::render(std::slice::from_ref(&report), false, 80);
+        assert_eq!(
+            compact.matches("project-only-range").count(),
+            1,
+            "{compact}"
+        );
+        assert!(!compact.contains("https://osv.dev/vulnerability/GHSA-fixture"));
+        let text = super::render(&[report], true, 80);
+        for unique in [
+            "Advisory text:",
+            "CVSS:3.1/AV:N",
+            "https://example.test/reference",
+            "Published: 2026-01-01",
+            "Updated: 2026-02-01",
+        ] {
+            assert_eq!(text.matches(unique).count(), 1, "{unique}: {text}");
+        }
+        assert!(text.contains("Last paragraph."));
+        assert!(!text.contains("Description truncated"));
+        assert!(!text.contains("Aliases: CVE-known"));
+    }
+
+    #[test]
+    fn differing_bounded_description_keeps_its_notice_with_referenced_inventories() {
+        let report = serde_json::json!({"inputId":"CVE-fixture","status":"success","advisory":{"id":"CVE-fixture","explanation":"Full source text"},"advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-fixture","explanation":"Different bounded description","detailsTruncated":true,"publications":{"entries":[{"sourcePublisher":"OSV","originalId":"CVE-fixture","url":"https://example.test/osv","representative":true,"detailsRef":"advisory"}]}}}});
+        let text = super::render(&[report], true, 120);
+        assert!(text.contains("Different bounded description"));
+        assert!(text.contains("Description truncated; open OSV CVE-fixture"));
+        assert!(text.contains("Full source text"));
+    }
+
+    #[test]
+    fn active_canonical_header_does_not_inherit_legacy_withdrawal() {
+        let report = serde_json::json!({"inputId":"CVE-fixture","status":"success","advisory":{"id":"OSV-fixture","url":"https://osv.dev/vulnerability/OSV-fixture","withdrawnAt":"2026-01-02","malicious":true},"advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-fixture","aliases":[],"publications":{"entries":[],"truncated":false}}}});
+        let text = super::render(&[report], false, 80);
+        assert!(!text.lines().next().unwrap().contains("WITHDRAWN"));
+        assert!(text.lines().next().unwrap().contains("MALICIOUS"));
+        assert!(text.contains("OSV original withdrawn: 2026-01-02"));
+    }
+
+    #[test]
+    fn canonical_miss_text_describes_all_retained_publishers() {
+        let report = serde_json::json!({"inputId":"CVE-fixture","status":"error","advisoryResult":{"status":"NOT_FOUND"},"diagnostics":[{"code":"NOT_FOUND","section":"ADVISORY","message":"No OSV original.","hint":"No retained publisher record was found for this ID or its recorded aliases."}]});
+        let text = super::render(&[report], false, 80);
+        assert_eq!(text.matches("No retained publisher record").count(), 1);
+        assert!(!text.contains("No OSV"));
+    }
+    #[test]
     fn verbose_advisory_orders_numbers_and_keeps_equal_labels_in_source_order() {
         let labels = serde_json::json!([
             "v10",
@@ -761,11 +972,91 @@ mod tests {
             "advisory":{"id":"CVE-valid","originalAffected":[{"versions":labels}]}
         });
         let text = super::render(std::slice::from_ref(&report), true, 200);
-        assert!(text.contains("Affected versions/tags: 1.0+build, 1.0-rc, V2, v02, v2, v10, V99999999999999999999, v100000000000000000000, é2, É10"), "{text}");
+        assert!(
+            text.contains("Affected versions/tags: V2, v02, v10"),
+            "{text}"
+        );
+        assert!(text.contains("7 more versions/tags; use --verbose --json"));
         assert_eq!(
             report["advisory"]["originalAffected"][0]["versions"],
             labels
         );
+    }
+
+    #[test]
+    fn legacy_source_inventories_are_previews_without_mutating_json() {
+        let values = |key: &str| {
+            (0..8)
+                .map(|i| serde_json::json!({key: format!("marker-{i}"), "type":"WEB"}))
+                .collect::<Vec<_>>()
+        };
+        let mut report = serde_json::json!({"inputId":"CVE-fixture","status":"success","advisory":{"id":"CVE-fixture","references":values("url"),"severity":values("value"),"credits":values("name")}});
+        report["advisory"]["credits"][0]["contact"] =
+            serde_json::json!(["contact-0", "contact-1", "contact-2", "contact-3"]);
+        report["advisory"]["aliases"] =
+            serde_json::json!(["alias-0", "alias-1", "alias-2", "alias-3"]);
+        report["advisory"]["originalAffected"] = serde_json::json!([{"severity":[{"type":"CVSS_V3","vector":"nested-0"},{"type":"CVSS_V3","vector":"nested-1"},{"type":"CVSS_V3","vector":"nested-2"},{"type":"CVSS_V3","vector":"nested-3"}]}]);
+        let text = super::render(std::slice::from_ref(&report), true, 120);
+        assert_eq!(text.matches("marker-2").count(), 3, "{text}");
+        assert!(!text.contains("marker-3"));
+        assert!(text.contains("3 of 8 references"));
+        for label in ["contacts", "aliases", "severity reports"] {
+            assert!(
+                text.contains(&format!("1 more {label}; use --verbose --json")),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            report["advisory"]["credits"][0]["contact"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        for key in ["references", "severity", "credits"] {
+            assert_eq!(report["advisory"][key].as_array().unwrap().len(), 8);
+        }
+    }
+
+    #[test]
+    fn event_sequences_stay_whole_in_both_source_previews() {
+        for count in [4, 11] {
+            let events: Vec<_> = (0..count).map(|i| serde_json::json!({if i % 2 == 0 {"introduced"} else {"fixed"}:format!("sequence-{i}")})).collect();
+            let changes: Vec<_> = (0..count)
+                .map(|i| serde_json::json!({"at":format!("change-{i}"),"status":"affected"}))
+                .collect();
+            let affected = serde_json::json!([{"versionRules":[{"changes":changes}],"ranges":[{"type":"GIT","repo":"https://example.test/repo","events":events}]}]);
+            let report = serde_json::json!({"inputId":"CVE-fixture","status":"success","advisory":{"id":"CVE-fixture","originalAffected":affected},"advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-fixture","publications":{"entries":[{"sourcePublisher":"CVE_LIST","originalId":"CVE-fixture","state":"ACTIVE","affected":affected}]}}}});
+            let text = super::render(std::slice::from_ref(&report), true, 120);
+            if count == 4 {
+                assert_eq!(text.matches("fixed: sequence-3").count(), 2, "{text}");
+                assert!(text.contains("At change-3: affected"));
+            } else {
+                assert_eq!(
+                    text.matches("11 events omitted as one sequence").count(),
+                    2,
+                    "{text}"
+                );
+                assert!(!text.contains("sequence-0"));
+                assert!(text.contains("11 changes omitted as one sequence"));
+                assert!(!text.contains("At change-0"));
+            }
+            assert_eq!(
+                report["advisory"]["originalAffected"][0]["ranges"][0]["events"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                count
+            );
+        }
+    }
+
+    #[test]
+    fn unavailable_package_source_does_not_claim_empty_mapping() {
+        let report = serde_json::json!({"inputId":"CVE-fixture","status":"partial","coverage":{"returned":0,"complete":true,"live":"NOT_FOUND","local":"UNAVAILABLE"},"advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-fixture","publications":{"entries":[]}}}});
+        let text = super::render(&[report], false, 80);
+        assert!(text.contains("0 packages"));
+        assert!(!text.contains("no mapped packages"));
     }
 
     #[test]

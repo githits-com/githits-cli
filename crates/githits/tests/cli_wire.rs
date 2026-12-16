@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -5482,6 +5482,80 @@ fn advisory_startup_configuration_errors_use_stderr_before_lookup() {
             serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
             "INVALID_ARGUMENT"
         );
+    }
+}
+
+#[test]
+fn canonical_advisory_succeeds_with_independent_osv_miss_or_ambiguity() {
+    for (historical, ambiguous, verbose, json_output) in [
+        (false, false, false, false),
+        (false, false, false, true),
+        (true, false, true, false),
+        (true, false, true, true),
+        (false, true, false, false),
+        (false, true, false, true),
+    ] {
+        let mut page: Value = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/unified-advisory.json"
+        ))
+        .unwrap();
+        page["advisory"] = Value::Null;
+        page["affected_packages"]["entries"] = json!([]);
+        page["affected_packages"]["page_info"]["total_count"] = json!(0);
+        page["affected_packages"]["coverage"]["source_status"] =
+            json!(if ambiguous { "ambiguous" } else { "not_found" });
+        page["advisory_result"]["status"] = json!(if historical { "historical" } else { "found" });
+        page["advisory_result"]["advisory"]["advisory_publications"]["entries"][0]["state"] =
+            json!(if historical { "withdrawn" } else { "active" });
+        page["diagnostics"] = json!([{"section":"advisory", "code":if ambiguous {"AMBIGUOUS_VULNERABILITY_ID"} else {"NOT_FOUND"}, "message":"Independent OSV identity unavailable", "retryable":false, "candidate_ids":["GHSA-one","RUSTSEC-two"], "candidate_ids_truncated":false, "path":null}]);
+        let (api, server) = api_fixture_server("200 OK", page.to_string());
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", api)
+            .args(["vulns", "CVE-2026-26996"]);
+        if verbose {
+            command.arg("--verbose");
+        }
+        if json_output {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(output.stderr.is_empty());
+        if json_output {
+            let result = &serde_json::from_slice::<Value>(&output.stdout).unwrap()["results"][0];
+            assert_eq!(result["status"], "success");
+            assert_eq!(
+                result["advisoryResult"]["status"],
+                if historical { "HISTORICAL" } else { "FOUND" }
+            );
+            let p = &result["advisoryResult"]["advisory"]["publications"]["entries"][0];
+            assert_eq!(p["sourcePublisher"], "OSV");
+            assert_eq!(p["state"], if historical { "WITHDRAWN" } else { "ACTIVE" });
+            assert!(result["diagnostics"][0].get("hint").is_none());
+            assert_eq!(p.get("severity").is_some(), verbose);
+            if verbose {
+                assert!(p["severity"][0]["vector"].is_string());
+                assert!(p["severity"][0].get("score").is_none());
+            }
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.lines().any(|line| line.starts_with("OSV")), "{text}");
+            assert!(text.contains("https://osv.dev/vulnerability/CVE-2026-26996"));
+            assert!(!text.contains("Independent OSV identity unavailable"));
+            assert!(!text.contains("Missing evidence"));
+            assert!(!text.contains("Choose"));
+            if historical {
+                assert!(text.contains("[HISTORICAL]"));
+                assert!(text.contains("[WITHDRAWN]"));
+            }
+        }
+        server.join().unwrap();
     }
 }
 
