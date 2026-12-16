@@ -10,6 +10,7 @@ use super::{
     terminal::Selection,
 };
 use indexmap::IndexMap;
+use interactive::Interrupts;
 use regex::Regex;
 use status::Status;
 use std::path::PathBuf;
@@ -282,10 +283,11 @@ impl<'a> Hosted<'a> {
             return;
         };
         let mut checked = Vec::new();
+        let mut interrupts = Interrupts::new();
         for target in targets {
-            // Watch each command on its own. Watching the whole loop could
-            // start the next host's command before noticing Ctrl-C.
-            match interactive::probe(target.supported(&context)).await {
+            // Watch each command, not the whole loop, which could start the
+            // next host's command before noticing Ctrl-C.
+            match interrupts.watch(target.supported(&context)).await {
                 None => return self.cancel(ui),
                 Some(false) => continue,
                 Some(true) => (),
@@ -293,7 +295,7 @@ impl<'a> Hosted<'a> {
             if target.family == Family::Claude {
                 self.claude_login = Some(target.preview());
             }
-            let Some(status) = interactive::probe(target.probe(&context)).await else {
+            let Some(status) = interrupts.watch(target.probe(&context)).await else {
                 return self.cancel(ui);
             };
             if status == Status::Authenticated {
@@ -301,6 +303,8 @@ impl<'a> Hosted<'a> {
             }
             checked.push((target, status));
         }
+        // The prompts below handle their own Ctrl-C.
+        drop(interrupts);
         if checked.is_empty() {
             return;
         }
@@ -342,7 +346,9 @@ impl<'a> Hosted<'a> {
                     {
                         return self.cancel(ui);
                     }
-                    let Some(status) = interactive::probe(target.probe(&context)).await else {
+                    // Ctrl-C handled by the sign-in command must not cancel its recheck.
+                    let mut interrupts = Interrupts::new();
+                    let Some(status) = interrupts.watch(target.probe(&context)).await else {
                         return self.cancel(ui);
                     };
                     if exit.is_ok_and(|s| s.success()) && status == Status::Authenticated {
