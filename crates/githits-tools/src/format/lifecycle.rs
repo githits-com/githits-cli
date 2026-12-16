@@ -3,7 +3,7 @@ use super::{date, text::format_lifecycle, wrap};
 use githits_api::{Lifecycle, UpstreamSupport, Url};
 use serde_json::{Value, json};
 
-pub(super) fn support_json(s: &UpstreamSupport) -> Value {
+pub(super) fn support_json(s: &UpstreamSupport, verbose: bool) -> Value {
     let mut support = json!({
         "product":s.product, "line":s.line, "version":s.version, "scope":s.scope,
         "status":s.status.to_ascii_uppercase(), "endsOn":s.ends_on, "stale":s.stale,
@@ -13,11 +13,19 @@ pub(super) fn support_json(s: &UpstreamSupport) -> Value {
         })).collect::<Vec<_>>(),
         "gaps":s.gaps.iter().map(|g|json!({"source":g.source,"reason":g.reason.to_ascii_uppercase()})).collect::<Vec<_>>()
     });
-    if let Some(claims) = &s.status_evidence {
-        support["statusEvidence"] = Value::Array(claims.iter().map(|c|json!({
-            "source":c.source,"observedAt":c.observed_at,"status":c.status.to_ascii_uppercase(),
-            "authority":c.authority.to_ascii_uppercase(),"method":c.method.to_ascii_uppercase()
-        })).collect());
+    if let Some(claims) = s
+        .status_evidence
+        .as_ref()
+        .filter(|claims| verbose || !claims.is_empty())
+    {
+        support["statusEvidence"] = Value::Array(claims.iter().map(|c| {
+            let mut claim=json!({"source":c.source,"observedAt":c.observed_at,"status":c.status.to_ascii_uppercase()});
+            if verbose {
+                claim["authority"]=json!(c.authority.to_ascii_uppercase());
+                claim["method"]=json!(c.method.to_ascii_uppercase());
+            }
+            claim
+        }).collect());
     }
     support
 }
@@ -61,11 +69,11 @@ pub(crate) fn release_sections(
                 "WARNING: {subject} is unconfirmed. Stale evidence last reported end of life."
             )),
             ("end_of_life", None, false) => Some(format!(
-                "WARNING: {subject} ended. End date unknown. Upstream security fixes may no longer arrive."
+                "WARNING: {subject} ended. Upstream security fixes may no longer arrive."
             )),
             _ if !verbose && !overview => None,
             ("supported", Some(end), false) => Some(format!("{subject} ends {end}.")),
-            ("supported", None, false) => Some(format!("{subject} is active. End date unknown.")),
+            ("supported", None, false) => Some(format!("{subject} is active.")),
             (_, Some(end), true) => Some(format!(
                 "{subject} is unconfirmed. Last reported end date: {end} (stale)."
             )),
@@ -152,10 +160,9 @@ fn evidence(s: &UpstreamSupport, verbose: bool, upgrade: bool) -> Vec<String> {
                 .map(|c| (&c.source, &c.observed_at));
             for (source, at) in dated.chain(undated) {
                 let mut label = short_source(source);
-                if s.stale || s.ends_on.is_none() {
+                if s.stale {
                     let observed = date(Some(at)).unwrap_or_else(|| at.clone());
-                    let qualifier = if s.stale { "stale, " } else { "" };
-                    label.push_str(&format!(" ({qualifier}observed {observed})"));
+                    label.push_str(&format!(" (stale, observed {observed})"));
                 }
                 add(label);
             }
@@ -206,12 +213,9 @@ pub(crate) fn upgrade_support(
             ("end_of_life", None, true) => "unconfirmed (stale end-of-life report)".into(),
             ("end_of_life", end, false) => {
                 ended.push(label.to_ascii_lowercase());
-                end.map_or_else(
-                    || "ended (date unknown)".into(),
-                    |end| format!("ended {end}"),
-                )
+                end.map_or_else(|| "ended".into(), |end| format!("ended {end}"))
             }
-            ("supported", None, false) => "supported (end date unknown)".into(),
+            ("supported", None, false) => "supported".into(),
             ("supported", Some(end), false) => format!("supported until {end}"),
             _ => "unconfirmed".into(),
         };

@@ -1492,10 +1492,20 @@ function overviewCorpusFields(
     : CORPUS_FIELDS;
 }
 
+function overviewSupportView(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): "text" | "json" | "verbose" {
+  return params.includeVerboseFields === false
+    ? "text"
+    : params.compactJson
+      ? "json"
+      : "verbose";
+}
+
 function packageInfoOverviewQuery(
   explicitSelection: boolean,
   corpusFields: string,
-  fullSupport: boolean,
+  supportView: "text" | "json" | "verbose",
 ): string {
   return `
 query PackageInfoOverview(
@@ -1538,7 +1548,7 @@ query PackageInfoOverview(
         status @include(if: $includeVerboseFields)
       }
       lifecycle {
-        ${supportSelection(fullSupport)}
+        ${supportSelection(supportView)}
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
         retainedWarnings { classification reason }
         contentSafety { filtered }
@@ -1631,7 +1641,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           status @include(if: $includeVerboseFields)
         }
         lifecycle {
-          ${supportSelection(params.includeVerboseFields !== false)}
+          ${supportSelection(overviewSupportView(params))}
           findings {
             kind
             scope
@@ -3570,7 +3580,7 @@ export class PackageIntelligenceServiceImpl
       packageInfoOverviewQuery(
         params.version !== undefined,
         overviewCorpusFields(params),
-        params.includeVerboseFields !== false,
+        overviewSupportView(params),
       ),
       {
         registry: params.registry,

@@ -106,18 +106,18 @@ export function lifecycleFields(
     findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
     retainedWarnings { classification reason }
     contentSafety { filtered }
-    ${supportSelection(view === "json" || view === "verbose", view === "review")}`;
+    ${supportSelection(view)}`;
 }
 
 export function supportSelection(
-  fullSupport: boolean,
-  includeGaps = false,
+  view: "text" | "json" | "verbose" | "review",
 ): string {
+  const fullSupport = view === "json" || view === "verbose";
   return `upstreamSupport {
       product line status endsOn stale
-      statusEvidence { source observedAt ${fullSupport ? "status authority method" : ""} }
+      statusEvidence { source observedAt ${view === "verbose" ? "status authority method" : view === "json" ? "status" : ""} }
       securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
-      ${fullSupport ? "version scope gaps { source reason }" : includeGaps ? "gaps { source reason }" : ""}
+      ${fullSupport ? "version scope gaps { source reason }" : view === "review" ? "gaps { source reason }" : ""}
     }`;
 }
 

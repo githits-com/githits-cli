@@ -1488,7 +1488,9 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
       typeof support.status === "string" &&
       typeof support.stale === "boolean" &&
       Array.isArray(support.securityEvidence) &&
-      Array.isArray(support.statusEvidence) &&
+      (!("statusEvidence" in support) ||
+        (Array.isArray(support.statusEvidence) &&
+          support.statusEvidence.length > 0)) &&
       Array.isArray(support.gaps),
     "missing selected release support evidence",
   );

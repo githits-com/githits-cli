@@ -606,8 +606,8 @@ describe("package upgrade review response", () => {
     expect(text.indexOf("Security")).toBeLessThan(
       text.indexOf("Changelog statements"),
     );
-    expect(text.indexOf("Changelog statements")).toBeLessThan(
-      text.indexOf("Unknown evidence"),
+    expect(text.indexOf("Unknown evidence")).toBeLessThan(
+      text.indexOf("Changelog statements"),
     );
   });
 
@@ -974,6 +974,7 @@ describe("complete upgrade statement presentation", () => {
     const o = unit(6, "unclassified");
     const text = formatPackageUpgradeReviewTerminal(
       formatterResponse([statementReview([a, b, c, d, n, u, o], "all")]),
+      { verbose: true },
     );
     expect(text).toContain("* [!behavior] Evidence 0");
     expect(text).toContain("* [behavior] (uncertain) Evidence 1");
@@ -1096,6 +1097,29 @@ describe("complete upgrade statement presentation", () => {
     expect(text).not.toContain("\x07");
     expect(text).not.toContain("\x1b");
     expect(JSON.stringify(response)).toContain("\\u001b");
+  });
+  it("bounds the preview, reserves space for actions and keeps full JSON and verbose evidence", () => {
+    const row = statementReview(
+      Array.from({ length: 7 }, (_, i) =>
+        unit(i, i === 6 ? "must_act" : "should_know"),
+      ),
+    );
+    const response = formatterResponse([row]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageUpgradeReviewTerminal(response, {
+        surface,
+        terminalWidth: 40,
+      }).replace(/\s+/g, " ");
+      expect(text).toContain("Showing 5 of 7 changes");
+      expect(text).toContain(surface === "cli" ? "--verbose" : "verbose=true");
+      expect(text).toContain("Evidence 6");
+      expect(text).not.toContain("Evidence 5");
+      expect(text.match(/Evidence [0-6]/g)).toHaveLength(5);
+    }
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("Evidence 5");
+    expect(row.changelog.statements!.items).toHaveLength(7);
   });
   it("uses whole-range counters for batch ranking and never mutates JSON order", () => {
     const first = statementReview([unit()]);
@@ -1503,14 +1527,10 @@ describe("selected release support in upgrade reviews", () => {
       expect(text.match(/WARNING:/g)?.length ?? 0).toBe(a || b ? 1 : 0);
       if (!a && !b) return expect(text).not.toContain("expressjs.com");
       expect(text).toContain(
-        a
-          ? "Current: Express 3 ended (date unknown)"
-          : "Current: Express 4 supported (end date unknown)",
+        a ? "Current: Express 3 ended" : "Current: Express 4 supported",
       );
       expect(text).toContain(
-        b
-          ? "Target: Express 3 ended (date unknown)"
-          : "Target: Express 4 supported (end date unknown)",
+        b ? "Target: Express 3 ended" : "Target: Express 4 supported",
       );
       expect(text).toContain(
         a && b
@@ -1520,6 +1540,8 @@ describe("selected release support in upgrade reviews", () => {
             : "the target release",
       );
       expect(text.match(/expressjs.com/g)).toHaveLength(1);
+      expect(text).not.toContain("date unknown");
+      expect(text).not.toContain("observed 2026-12-16");
     },
   );
   it("does not turn a stale or missing schedule into a confirmed end", () => {

@@ -344,10 +344,10 @@ async fn overview_preserves_support_and_registry_evidence_independently() {
             "end_of_life",
             false,
             None,
-            "security support ended. End date unknown.",
+            "security support ended. Upstream security fixes",
         ),
         ("end_of_life", true, None, "is unconfirmed. Stale evidence"),
-        ("supported", false, None, "is active. End date unknown."),
+        ("supported", false, None, "is active."),
         ("supported", true, None, "is unconfirmed."),
         ("future_status", false, None, "is unconfirmed."),
     ] {
@@ -380,7 +380,7 @@ async fn overview_preserves_support_and_registry_evidence_independently() {
         if end.is_none() {
             assert_eq!(
                 support["statusEvidence"][0],
-                json!({"source":"https://example.org/a","observedAt":"2026-01-02T03:04:05Z","authority":"PUBLISHER","method":"MANUAL","status":status.to_ascii_uppercase()})
+                json!({"source":"https://example.org/a","observedAt":"2026-01-02T03:04:05Z","status":status.to_ascii_uppercase()})
             );
         } else {
             assert!(support.get("statusEvidence").is_none());

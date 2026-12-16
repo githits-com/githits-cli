@@ -914,7 +914,7 @@ async fn support_and_advisory_gaps_precede_the_findings() {
                 support["status_evidence"] = json!([{"status":"end_of_life","source":"https://example.org/a","observed_at":"2026-01-02","authority":"publisher","method":"manual"}]);
                 report
             },
-            "security support ended. End date unknown.",
+            "security support ended. Upstream security fixes",
         ),
         (scoped, filtered, "severity >= medium"),
     ] {
@@ -959,7 +959,7 @@ async fn older_gateway_identifies_only_the_date_gap_source() {
     });
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        words.contains("WARNING: Fixture 2 security support ended. End date unknown."),
+        words.contains("WARNING: Fixture 2 security support ended. Upstream security fixes"),
         "{words}"
     );
     assert!(words.contains("End date unavailable from example.org"));

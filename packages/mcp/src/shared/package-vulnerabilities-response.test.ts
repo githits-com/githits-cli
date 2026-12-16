@@ -3522,9 +3522,10 @@ describe("selected release security support", () => {
         ["END_OF_LIFE", "CONFLICTING"].includes(status),
       );
       if (status === "END_OF_LIFE") {
-        expect(text).toContain("support ended. End date unknown.");
-        expect(text).toContain("observed 2026-04-08");
+        expect(text).toContain("support ended. Upstream security fixes");
+        expect(text).not.toContain("observed");
         upstreamSupport.stale = true;
+        expect(render(false)).toContain("stale, observed 2026-04-08");
         expect(render(false)).toContain("unconfirmed");
         expect(render(false)).not.toContain("fixes may");
       }
@@ -3535,7 +3536,20 @@ describe("selected release security support", () => {
         buildPackageVulnerabilitiesSuccessPayload(report, {
           compactJson: true,
         }),
-      ).toMatchObject({ lifecycle: { upstreamSupport } });
+      ).toMatchObject({
+        lifecycle: {
+          upstreamSupport: {
+            ...upstreamSupport,
+            statusEvidence: [
+              {
+                source: claim.source,
+                observedAt: claim.observedAt,
+                status: "END_OF_LIFE",
+              },
+            ],
+          },
+        },
+      });
     },
   );
   it("qualifies stale EOL even when there are no findings", () => {
@@ -3590,8 +3604,8 @@ describe("selected release security support", () => {
     ])
       expect(verbose).toContain(fact);
     expect(
-      buildPackageVulnerabilitiesSuccessPayload(report).lifecycle
-        ?.upstreamSupport,
+      buildPackageVulnerabilitiesSuccessPayload(report, { verbose: true })
+        .lifecycle?.upstreamSupport,
     ).toEqual(upstreamSupport);
   });
   it.each(["SUPPORTED", "UNKNOWN", "FUTURE_STATUS"])(

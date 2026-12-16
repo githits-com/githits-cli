@@ -32,8 +32,8 @@ Each review requests `lifecycle.current` and `lifecycle.target`
 alongside the reviewed versions. No
 additional package lookup is needed. A fresh end-of-life status, dated or undated,
 triggers one warning naming the affected side or both. Text includes the
-other side for comparison, even if unconfirmed. An unknown end date is explicit for both
-ended and supported releases. Stale reports and disputes remain qualified.
+other side for comparison, even if unconfirmed. Only known end dates are printed.
+Compact text shares a common source and dates stale observations. Stale reports and disputes remain qualified.
 Supported and unmapped pairs stay quiet in compact text.
 A mapped line with an explicit `SCHEDULE_UNAVAILABLE` gap identifies the
 unavailable schedule and its source without asserting an end date. Missing
@@ -110,6 +110,22 @@ for an implicit default, and echoes only an explicitly supplied filter in the
 top-level `filter.changes`. Compact batch text explains an explicit filter applies
 to detailed reports.
 
+## Compact JSON for triage
+
+From the checkout root, filter a single report or batch with
+[upgrade-summary.jq](upgrade-summary.jq) and jq 1.6 or later.
+
+```sh
+githits pkg upgrade-review npm:express@3.21.2..4.21.2 --json |
+  jq -c -f docs/implementation/upgrade-summary.jq
+```
+
+This optional local projection keeps release identities, registry notices,
+support, direct and transitive counts, changelog coverage, migration links
+and unknowns. It omits individual advisories, dependency diffs and notes.
+Use the original JSON for those details. Filtering does not reduce the
+server response or change the CLI's JSON contract.
+
 ## Backend operation and projections
 
 Use `packageUpgradeReview` directly. Never compose package summary,
@@ -167,8 +183,12 @@ items. Missing or unparseable notes are never evidence of no risk.
 
 ## Text evidence
 
-Security precedes Changes; compatibility, dependencies, dependency issues and
-unknowns retain their existing sections. Changes leads with whole-range confident
+Unknown evidence follows lifecycle notices so incomplete checks are visible
+before advisory details. Compact single-package text shows at most two
+examples per direct advisory or transitive package group and five matching
+changelog statements. Reserve slots for action items, then fill remaining
+slots in source order. Keep the original display order and full counts.
+Verbose text expands these examples. JSON keeps all matches. Changes leads with whole-range confident
 and uncertain counts and classified/not-assessed/without-notes coverage. Versions
 and sources follow backend order, with authoritative URLs beside their bullets.
 There is no duplicate sampled-note dump or global numbered source table.

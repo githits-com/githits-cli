@@ -4536,7 +4536,7 @@ describe("packageSummaryBatch", () => {
   it.each([
     [false, false, 103],
     [true, false, 115],
-    [true, true, 113],
+    [true, true, 111],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4588,8 +4588,9 @@ describe("packageSummaryBatch", () => {
       );
       expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
       expect(query).toContain("statusEvidence { source observedAt");
+      expect(query.includes("observedAt status")).toBe(includeVerboseFields);
       expect(query.includes("observedAt status authority method")).toBe(
-        includeVerboseFields,
+        includeVerboseFields && !compactJson,
       );
       expect(query.includes("authority")).toBe(includeVerboseFields);
       // Static field counts are a growth alarm, not the server's weighted cost.

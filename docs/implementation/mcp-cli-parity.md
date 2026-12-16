@@ -672,8 +672,8 @@ When a new tool lands with both MCP and CLI surfaces:
   request. Backend classification and content-safety normalization remain
   authoritative. The service omits an independently failed lifecycle facet.
   Default text includes the selected line, status, any known
-  end date and short source when upstream support is mapped. For undated
-  support the observed date identifies when a source was checked. Both
+  end date and short source when upstream support is mapped. Compact text shows
+  observation dates only for stale evidence. Both
   clients rely on the returned status and freshness. GraphQL requires
   `statusEvidence` on the server. A schema mismatch follows the standard
   error path without a second package lookup. Both JSON modes preserve

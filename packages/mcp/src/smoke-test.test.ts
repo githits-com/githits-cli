@@ -2015,7 +2015,6 @@ function smokeJsonResponse(
               line: "4.2",
               status: "UNKNOWN",
               stale: false,
-              statusEvidence: [],
               securityEvidence: [],
               gaps: [],
             },
