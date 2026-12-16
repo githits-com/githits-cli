@@ -32,7 +32,7 @@ pub(crate) enum Failure {
 pub(crate) struct Outcome {
     pub changes: Vec<Change>,
     pub failures: Vec<Failure>,
-    pub protected: usize,
+    pub protected: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Outcome {
@@ -47,9 +47,9 @@ impl Outcome {
     fn clean(&mut self, targets: &[Target], protected: &[Target], links: &HashSet<PathBuf>) {
         let protected = links::Protected::new(protected);
         for target in targets {
-            if protected.contains(target) {
+            if let Some(owner) = protected.retained_by(target) {
                 if target.has_guidance().unwrap_or(false) {
-                    self.protected += 1;
+                    self.protected.push((target.path.clone(), owner.to_owned()));
                 }
                 continue;
             }
@@ -117,6 +117,16 @@ impl Plan {
                 }),
                 Kind::Block { .. } => target.has_guidance().unwrap_or(true),
             })
+    }
+
+    pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
+        let mut result = Outcome::default();
+        result.clean(
+            &Self::removal(ids, Scope::Project, project),
+            &Self::removal(ids, Scope::User, home),
+            &links::instruction_targets(Scope::Project, project),
+        );
+        result
     }
 
     pub(crate) fn uninstall(

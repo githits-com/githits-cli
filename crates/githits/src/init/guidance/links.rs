@@ -1,6 +1,6 @@
 //! Protect each file and directory needed to reach retained guidance.
 use super::{GUIDANCE, Kind, Scope, Target, catalog_path};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,19 +48,22 @@ fn entry(path: &Path) -> PathBuf {
 }
 
 #[derive(Default)]
-pub(super) struct Protected(HashSet<PathBuf>);
+pub(super) struct Protected<'a>(HashMap<PathBuf, &'a Path>);
 
-impl Protected {
-    pub(super) fn new(targets: &[Target]) -> Self {
+impl<'a> Protected<'a> {
+    pub(super) fn new(targets: &'a [Target]) -> Self {
         let mut paths = Self::default();
         for target in targets {
             match target.kind {
                 Kind::Skill(_, files) => {
                     for (name, _) in files {
-                        paths.keep(&target.path.with_file_name(catalog_path(name)));
+                        paths.keep(
+                            &target.path.with_file_name(catalog_path(name)),
+                            &target.path,
+                        );
                     }
                 }
-                Kind::Block { .. } => paths.keep(&target.path),
+                Kind::Block { .. } => paths.keep(&target.path, &target.path),
             }
         }
         paths
@@ -68,46 +71,50 @@ impl Protected {
 
     // Canonicalization alone loses intermediate aliases. Follow each link
     // from its physical parent and stop at already visited entries.
-    fn keep(&mut self, path: &Path) {
+    fn keep(&mut self, path: &Path, owner: &'a Path) {
         for part in path.ancestors().filter(|p| p.file_name().is_some()) {
             let name = entry(part);
-            if self.0.insert(name.clone())
+            if self.0.insert(name.clone(), owner).is_none()
                 && let Ok(dest) = fs::read_link(&name)
             {
-                self.keep(&name.parent().unwrap().join(dest));
+                self.keep(&name.parent().unwrap().join(dest), owner);
             }
         }
     }
 
     // A case variant is an alias only if this volume resolves both names
     // to the same entry. Do not infer this from the operating system.
-    fn has_entry(&self, name: &Path) -> bool {
-        self.0.contains(name)
-            || self.0.iter().any(|other| {
-                other.as_os_str().eq_ignore_ascii_case(name.as_os_str())
+    fn owner(&self, name: &Path) -> Option<&'a Path> {
+        self.0.get(name).copied().or_else(|| {
+            self.0.iter().find_map(|(other, owner)| {
+                (other.as_os_str().eq_ignore_ascii_case(name.as_os_str())
                     && name.canonicalize().is_ok_and(|resolved| {
                         other.canonicalize().is_ok_and(|path| path == resolved)
-                    })
+                    }))
+                .then_some(*owner)
             })
+        })
     }
 
-    pub(super) fn contains(&self, target: &Target) -> bool {
+    pub(super) fn retained_by(&self, target: &Target) -> Option<&'a Path> {
         if self.0.is_empty() {
-            return false;
+            return None;
         }
         let path = &target.path;
         match target.kind {
-            Kind::Block { .. } => {
-                self.has_entry(&entry(path))
-                    || path.canonicalize().is_ok_and(|full| self.has_entry(&full))
-            }
+            Kind::Block { .. } => self
+                .owner(&entry(path))
+                .or_else(|| self.owner(&path.canonicalize().ok()?)),
             Kind::Skill(_, files) => {
                 let dir = path.parent().unwrap();
-                self.has_entry(&entry(dir))
-                    || (!linked(dir)
-                        && files
-                            .iter()
-                            .any(|(name, _)| self.has_entry(&entry(&dir.join(catalog_path(name))))))
+                self.owner(&entry(dir)).or_else(|| {
+                    if linked(dir) {
+                        return None;
+                    }
+                    files
+                        .iter()
+                        .find_map(|(name, _)| self.owner(&entry(&dir.join(catalog_path(name)))))
+                })
             }
         }
     }

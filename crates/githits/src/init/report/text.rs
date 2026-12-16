@@ -62,7 +62,7 @@ impl Printer {
                     format!("  - {}, then run this again:", reason.trim_end_matches('.'))
                 }
                 Recovery::Retry if problems.len() == 1 => {
-                    format!("  - {reason} Then run this again:")
+                    format!("  - {reason} Run this again:")
                 }
                 _ => format!("  - {reason}"),
             };

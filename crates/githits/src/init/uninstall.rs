@@ -586,11 +586,14 @@ impl<'a> Removal<'a> {
     }
 
     fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
-        let result = guidance::Plan::uninstall(ids, protected, scope, base);
+        let result = match scope {
+            Scope::Project => guidance::Plan::uninstall_project(ids, base, self.paths.home),
+            Scope::User => guidance::Plan::uninstall(ids, protected, scope, base),
+        };
         let shared = base.join(".agents/skills");
         if self.reported
             && result.failures.is_empty()
-            && result.protected == 0
+            && result.protected.is_empty()
             && result
                 .changes
                 .iter()
@@ -612,12 +615,42 @@ impl<'a> Removal<'a> {
                 );
             }
         }
-        if result.protected > 0 {
-            self.printer.prose(&format!(
-                "  Kept GitHits guidance in {} place{} other tools may still use.",
-                result.protected,
-                if result.protected == 1 { "" } else { "s" }
-            ));
+        if !result.protected.is_empty() {
+            if scope == Scope::Project {
+                // Several skills can be reached through a single linked folder.
+                let mut shown = std::collections::BTreeSet::new();
+                for (path, owner) in &result.protected {
+                    let link = path
+                        .ancestors()
+                        .take_while(|part| *part != base)
+                        .find(|part| part.is_symlink())
+                        .unwrap_or(path);
+                    if !shown.insert(link) {
+                        continue;
+                    }
+                    let name = self.paths.display(link);
+                    if link.is_symlink()
+                        && let Ok(target) = link.canonicalize()
+                    {
+                        let kind = if target.is_dir() { "folder" } else { "file" };
+                        self.printer.prose(&format!(
+                            "  Kept `{name}`: it links to your user {kind} `{}`.",
+                            self.paths.display(&target)
+                        ));
+                    } else {
+                        self.printer.prose(&format!(
+                            "  Kept `{name}`: your user file `{}` links to it.",
+                            self.paths.display(owner)
+                        ));
+                    }
+                }
+            } else {
+                let count = result.protected.len();
+                self.printer.prose(&format!(
+                    "  Kept GitHits guidance in {count} place{} other tools may still use.",
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
             self.reported = true;
         }
         if removed_shared {

@@ -1309,6 +1309,19 @@ def check_uninstall_terminal(commands):
                 path.write_bytes(b"cli")
             if scenario == "mcp-only":
                 (home / skill).unlink()
+            if scenario in ("linked-guidance", "reverse-guidance"):
+                (cwd / skill).unlink()
+                (cwd / skill).parent.rmdir()
+                (cwd / ".agents/skills").rmdir()
+                (cwd / ".agents/skills").symlink_to(home / ".agents/skills")
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "linked-guidance":
+                    (cwd / "CLAUDE.md").symlink_to(agent)
+                else:
+                    agent.rename(cwd / "CLAUDE.md")
+                    agent.symlink_to(cwd / "CLAUDE.md")
             before = snapshot(base)
             master, slave = terminal(stack)
             output = bytearray()
@@ -1414,6 +1427,15 @@ def check_uninstall_terminal(commands):
         assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
     code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
     assert code == 0 and b"Kept GitHits guidance" not in output, output
+    for scenario in ("linked-guidance", "reverse-guidance"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project", "--yes"], [], scenario)
+        assert code == 0 and {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {Path("project/.mcp.json")}, output
+        text = b" ".join(output.split())
+        if scenario == "linked-guidance":
+            assert b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`." in text, text
+        else:
+            assert b"Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it." in text, text
+        assert b"Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`." in text, text
     for scenario in ("cross", "cross-invalid", "home"):
         for args, steps in [(["uninstall", "--project", "--yes"], []),
                             (["uninstall"], [(scope, b"\x1b[B\r")])]:
@@ -1437,7 +1459,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+16} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+18} cases)")
 
 
 def compare_terminal_yes(commands):
