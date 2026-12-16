@@ -712,6 +712,20 @@ failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
 refresh held only in memory.
 
+The CLI's `prompt` module provides select, multi-select and confirmation
+for guided setup and removal. Command handlers own the options, defaults,
+consent and cancellation messages. Check `terminal::can_prompt()` only for
+paths that need keyboard input. Windows input must accept console events.
+Await one prompt at a time. Cancellation returns `None`, distinct from a
+negative answer or an empty selection. Selection indices refer to the
+original list and exclude disabled rows. Each question runs on a blocking
+thread so the runtime can continue the update check. Console reads Ctrl-C
+as a key and restores the terminal mode between reads. On Unix the reader
+temporarily masks SIGCHLD so the exit of a background process cannot be
+mistaken for a cancellation. A split escape sequence can be read as Escape.
+The caller must await the prompt through cleanup before handing off the
+terminal to another process.
+
 The native `init::host_auth` adapter implements the
 [guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
 with injected consent. The public `--yes` and staged routes use manual

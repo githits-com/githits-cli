@@ -17,3 +17,21 @@ pub(crate) fn stderr_width(fallback_width: usize) -> usize {
 fn columns(size: Option<(Width, Height)>, fallback_width: usize) -> usize {
     size.map_or(fallback_width, |(Width(width), _)| width.into())
 }
+
+/// Only interactive choices require key events. A command with no questions
+/// (including init --yes) can still work in an MSYS terminal backed by pipes.
+pub(crate) fn can_prompt() -> bool {
+    #[cfg(windows)]
+    let input = console_input();
+    #[cfg(not(windows))]
+    let input = std::io::stdin().is_terminal();
+    input && stdout().is_terminal()
+}
+
+#[cfg(windows)]
+fn console_input() -> bool {
+    use winsafe::{HSTD, co};
+    HSTD::GetStdHandle(co::STD_HANDLE::INPUT)
+        .and_then(|mut handle| handle.leak().GetConsoleMode())
+        .is_ok()
+}

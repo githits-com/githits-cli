@@ -1,0 +1,190 @@
+"""Drive the unit test executable only. No CLI command or agent runs."""
+import os
+import subprocess
+import sys
+import time
+
+command = [sys.argv[1], "--exact", sys.argv[2], "--nocapture"]
+os.environ["NO_COLOR"] = "1"
+
+
+def exercise(case, send, receive):
+    if case == "success":
+        receive(b"cancel")
+        for key in [b"\x1b[B", b"k"]:
+            send(key)
+            receive(b"cancel")
+        send(b"\r")
+        receive(b"cancel")
+        for key in [b"j", b" "]:
+            send(key)
+            receive(b"cancel")
+        send(b"\r")
+        receive(b"(Y/n)")
+        send(b"n")
+        receive(b"(Y/n) n")
+        send(b"\r")
+    else:
+        receive(b"cancel")
+        if case == "child":
+            time.sleep(0.35)  # let the short-lived child exit during the read
+        send({"escape": b"\x1b", "ctrl-c": b"\x03", "eof": b"\x04", "child": b"\r"}[case])
+
+
+def unix(case):
+    import pty
+    import select
+    import termios
+    import tty
+
+    master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (24, 80))
+    # macOS sets PENDIN on a canonical-mode transition, including a plain
+    # tcsetattr restore. Establish the baseline after the same transition.
+    original = termios.tcgetattr(slave)
+    tty.setraw(slave, termios.TCSADRAIN)
+    termios.tcsetattr(slave, termios.TCSADRAIN, original)
+    before = termios.tcgetattr(slave)
+    output = bytearray()
+
+    def receive(text):
+        start = len(output)
+        while text not in output[start:]:
+            assert select.select([master], [], [], 4)[0], (text, output[-500:])
+            output.extend(os.read(master, 8192))
+
+    def send(data):
+        deadline = time.monotonic() + 4
+        while termios.tcgetattr(slave)[3] & termios.ICANON:
+            assert time.monotonic() < deadline, (case, output[-500:])
+            time.sleep(0.001)
+        os.write(master, data)
+
+    try:
+        with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
+            try:
+                exercise(case, send, receive)
+                assert child.wait(timeout=5) == 0, case
+                while select.select([master], [], [], 0)[0]:
+                    output.extend(os.read(master, 8192))
+                assert before == termios.tcgetattr(slave)
+                assert output.count(b"\x1b[?25l") == output.count(b"\x1b[?25h") > 0
+                assert b"\x1b[1;36m" not in output
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+def windows(case):
+    """Attach the Rust test child to a Windows console, even under redirected CI."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    from contextlib import ExitStack
+    import msvcrt
+    import queue
+    import threading
+
+    class StartupInfoEx(c.Structure):
+        _fields_ = [
+            ("cb", w.DWORD), ("reserved", w.LPWSTR), ("desktop", w.LPWSTR),
+            ("title", w.LPWSTR), ("dimensions", w.DWORD * 7), ("show", w.WORD),
+            ("reserved_size", w.WORD), ("reserved_data", c.c_void_p),
+            ("stdin", w.HANDLE), ("stdout", w.HANDLE), ("stderr", w.HANDLE),
+            ("attributes", c.c_void_p),
+        ]
+
+    class ProcessInfo(c.Structure):
+        _fields_ = [("process", w.HANDLE), ("thread", w.HANDLE),
+                    ("pid", w.DWORD), ("tid", w.DWORD)]
+
+    api = c.WinDLL("kernel32", use_last_error=True)
+
+    def check(ok):
+        if not ok:
+            raise c.WinError(c.get_last_error())
+
+    with ExitStack() as cleanup:
+        reader, writer = os.pipe()
+        output, console_out = os.pipe()
+        for fd in [reader, writer, output, console_out]:
+            cleanup.callback(os.close, fd)
+        console = w.HANDLE()
+        size = 100 | (24 << 16)  # COORD passed by value
+        result = api.CreatePseudoConsole(
+            size, w.HANDLE(msvcrt.get_osfhandle(reader)),
+            w.HANDLE(msvcrt.get_osfhandle(console_out)), 0, c.byref(console))
+        assert result == 0, hex(result)
+        cleanup.callback(api.ClosePseudoConsole, console)
+
+        # ConPTY can block during close unless its output is drained concurrently.
+        data = queue.Queue()
+
+        def drain():
+            try:
+                while chunk := os.read(output, 8192):
+                    data.put(chunk)
+            except OSError:
+                pass
+
+        threading.Thread(target=drain, daemon=True).start()
+        length = c.c_size_t()
+        api.InitializeProcThreadAttributeList(None, 1, 0, c.byref(length))
+        attrs = c.create_string_buffer(length.value)
+        check(api.InitializeProcThreadAttributeList(attrs, 1, 0, c.byref(length)))
+        cleanup.callback(api.DeleteProcThreadAttributeList, attrs)
+        pseudo_console_attribute = 0x00020016
+        check(api.UpdateProcThreadAttribute(attrs, 0, pseudo_console_attribute,
+                                            console, c.sizeof(console), None, None))
+        info = StartupInfoEx()
+        info.cb = c.sizeof(info)
+        info.attributes = c.addressof(attrs)
+        child = ProcessInfo()
+        args = c.create_unicode_buffer(subprocess.list2cmdline(command))
+        extended_startup = 0x00080000
+        check(api.CreateProcessW(None, args, None, None, False, extended_startup,
+                                 None, None, c.byref(info), c.byref(child)))
+        process = w.HANDLE(child.process)
+        cleanup.callback(api.CloseHandle, process)
+        api.CloseHandle(w.HANDLE(child.thread))
+        transcript = bytearray()
+
+        def receive(text):
+            start = len(transcript)
+            while text not in transcript[start:]:
+                try:
+                    transcript.extend(data.get(timeout=5))
+                except queue.Empty:
+                    raise AssertionError((case, text, transcript[-500:])) from None
+
+        try:
+            receive(b"cancel")
+            if case == "success":
+                # ConPTY sends only changed cells on redraw. Synchronize on the
+                # following question instead of expecting duplicate hint lines.
+                os.write(writer, b"\x1b[Bk\r")
+                receive(b"Space to toggle")
+                os.write(writer, b"j \r")
+                receive(b"(Y/n)")
+                os.write(writer, b"n\r")
+            else:
+                os.write(writer, {"escape": b"\x1b", "ctrl-c": b"\x03"}[case])
+            assert api.WaitForSingleObject(process, 5000) == 0, case
+            status = w.DWORD()
+            check(api.GetExitCodeProcess(process, c.byref(status)))
+            assert status.value == 0, (case, status.value)
+        finally:
+            if api.WaitForSingleObject(process, 0) != 0:
+                api.TerminateProcess(process, 1)
+
+
+for scenario in ["success", "escape", "ctrl-c", "eof", "child", "pipe"]:
+    os.environ["GITHITS_PROMPT_TEST_CHILD"] = scenario
+    if scenario == "pipe":
+        subprocess.run(command, stdin=subprocess.PIPE, timeout=5, check=True)
+    elif sys.platform != "win32":
+        unix(scenario)
+    elif scenario in ("success", "escape", "ctrl-c"):
+        windows(scenario)

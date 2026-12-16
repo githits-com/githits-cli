@@ -1,0 +1,272 @@
+//! Shared terminal questions. Callers await one prompt at a time and decide
+//! what cancellation means at that stage of setup.
+mod render;
+#[cfg(test)]
+mod tests;
+
+use console::{Key, Term};
+use std::io;
+
+#[derive(Default)]
+pub(crate) struct Choice {
+    pub label: String,
+    pub short: Option<String>,
+    pub description: Option<String>,
+    pub disabled: Option<String>,
+    pub checked: bool,
+}
+
+impl Choice {
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
+
+    fn answer(&self) -> &str {
+        self.short.as_deref().unwrap_or(&self.label)
+    }
+}
+
+enum Mode {
+    Select,
+    Multi,
+    Confirm { default: bool, input: Option<bool> },
+}
+
+struct Prompt {
+    question: String,
+    choices: Vec<Choice>,
+    focus: usize,
+    mode: Mode,
+    color: bool,
+}
+
+/// A cancelled prompt returns None. Indices always refer to the original list.
+pub(crate) async fn select(
+    question: &str,
+    choices: Vec<Choice>,
+    default: usize,
+    no_color: bool,
+) -> io::Result<Option<usize>> {
+    Ok(ask(question, choices, default, Mode::Select, no_color)
+        .await?
+        .map(|p| p.focus))
+}
+
+/// An empty selection is Some(vec![]), distinct from cancellation.
+pub(crate) async fn multi_select(
+    question: &str,
+    choices: Vec<Choice>,
+    no_color: bool,
+) -> io::Result<Option<Vec<usize>>> {
+    Ok(ask(question, choices, 0, Mode::Multi, no_color)
+        .await?
+        .map(|p| p.checked().collect()))
+}
+
+pub(crate) async fn confirm(
+    question: &str,
+    default: bool,
+    no_color: bool,
+) -> io::Result<Option<bool>> {
+    let mode = Mode::Confirm {
+        default,
+        input: None,
+    };
+    Ok(ask(question, vec![], 0, mode, no_color)
+        .await?
+        .map(|p| p.confirmed()))
+}
+
+async fn ask(
+    question: &str,
+    choices: Vec<Choice>,
+    default: usize,
+    mode: Mode,
+    no_color: bool,
+) -> io::Result<Option<Prompt>> {
+    if !crate::terminal::can_prompt() {
+        return Err(io::Error::from(io::ErrorKind::NotConnected));
+    }
+    let focus = if matches!(mode, Mode::Confirm { .. }) {
+        0
+    } else {
+        choices
+            .get(default)
+            .filter(|c| c.disabled.is_none())
+            .map(|_| default)
+            .or_else(|| choices.iter().position(|c| c.disabled.is_none()))
+            .ok_or(io::ErrorKind::InvalidInput)?
+    };
+    let prompt = Prompt {
+        question: question.to_owned(),
+        choices,
+        focus,
+        mode,
+        color: !no_color && crate::terminal::stdout_color(),
+    };
+    tokio::task::spawn_blocking(move || prompt.run()).await?
+}
+
+enum Action {
+    Redraw,
+    Ignore,
+    Submit,
+    Cancel,
+}
+
+impl Prompt {
+    fn checked(&self) -> impl Iterator<Item = usize> + '_ {
+        self.choices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.checked && c.disabled.is_none()).then_some(i))
+    }
+
+    fn confirmed(&self) -> bool {
+        let Mode::Confirm { default, input } = self.mode else {
+            unreachable!()
+        };
+        input.unwrap_or(default)
+    }
+
+    fn key(&mut self, key: Key) -> Action {
+        match key {
+            Key::CtrlC | Key::Escape | Key::Char('\x04') => return Action::Cancel,
+            Key::Enter => return Action::Submit,
+            _ => {}
+        }
+        if let Mode::Confirm { input, .. } = &mut self.mode {
+            *input = match key {
+                Key::Char('y' | 'Y') => Some(true),
+                Key::Char('n' | 'N') => Some(false),
+                Key::Backspace => None,
+                _ => return Action::Ignore,
+            };
+            return Action::Redraw;
+        }
+        let multi = matches!(self.mode, Mode::Multi);
+        match key {
+            Key::ArrowUp | Key::ArrowDown | Key::Char('j' | 'k') => {
+                let n = self.choices.len();
+                let step = if matches!(key, Key::ArrowUp | Key::Char('k')) {
+                    n - 1
+                } else {
+                    1
+                };
+                loop {
+                    self.focus = (self.focus + step) % n;
+                    if self.choices[self.focus].disabled.is_none() {
+                        break;
+                    }
+                }
+            }
+            Key::Char(' ') if multi => {
+                let c = &mut self.choices[self.focus];
+                c.checked = !c.checked;
+            }
+            Key::Char('a' | 'i') if multi => {
+                let all = self
+                    .choices
+                    .iter()
+                    .all(|c| c.checked || c.disabled.is_some());
+                for c in self.choices.iter_mut().filter(|c| c.disabled.is_none()) {
+                    c.checked = if key == Key::Char('a') {
+                        !all
+                    } else {
+                        !c.checked
+                    };
+                }
+            }
+            _ => return Action::Ignore,
+        }
+        Action::Redraw
+    }
+
+    fn run(mut self) -> io::Result<Option<Self>> {
+        #[cfg(unix)]
+        let _mask = ChildMask::block()?;
+        let mut screen = Screen {
+            term: Term::stdout(),
+            lines: 0,
+        };
+        screen.term.hide_cursor()?;
+        loop {
+            let (rows, cols) = screen.term.size();
+            let frame = self.frame(rows.into(), cols.into());
+            screen.show(&frame)?;
+            loop {
+                let key = match screen.term.read_key_raw() {
+                    Ok(key) => key,
+                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+                    Err(e) => return Err(e),
+                };
+                match self.key(key) {
+                    Action::Ignore => continue,
+                    Action::Redraw => break,
+                    Action::Cancel => return Ok(None),
+                    Action::Submit => {
+                        screen.clear()?;
+                        screen
+                            .term
+                            .write_line(&self.answer(screen.term.size().1.into()))?;
+                        return Ok(Some(self));
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Screen {
+    term: Term,
+    lines: usize,
+}
+
+impl Screen {
+    fn clear(&mut self) -> io::Result<()> {
+        if self.lines > 0 {
+            self.term.clear_last_lines(self.lines)?;
+            self.lines = 0;
+        }
+        Ok(())
+    }
+
+    fn show(&mut self, frame: &[String]) -> io::Result<()> {
+        self.clear()?;
+        self.term.write_line(&frame.join("\n"))?;
+        self.lines = frame.len();
+        Ok(())
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.clear();
+        let _ = self.term.show_cursor();
+    }
+}
+
+// Console maps an interrupted read to Ctrl-C. A probe exiting after its
+// deadline must not cancel an unrelated question on this thread.
+#[cfg(unix)]
+struct ChildMask(nix::sys::signal::SigSet);
+
+#[cfg(unix)]
+impl ChildMask {
+    fn block() -> io::Result<Self> {
+        use nix::sys::signal::{SigSet, SigmaskHow, Signal};
+        let mut set = SigSet::empty();
+        set.add(Signal::SIGCHLD);
+        Ok(Self(set.thread_swap_mask(SigmaskHow::SIG_BLOCK)?))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ChildMask {
+    fn drop(&mut self) {
+        let _ = self.0.thread_set_mask();
+    }
+}
