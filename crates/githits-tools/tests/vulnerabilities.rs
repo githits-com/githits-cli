@@ -1601,20 +1601,35 @@ async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
     let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
     guidance["status"] = json!("checks_in_progress");
     guidance["candidates"] = json!([]);
-    let outcome = input("npm:fixture@2.0.0", Format::Text)
-        .prepare()
-        .unwrap()
-        .run(&Fixture::new([Ok(regular)]))
-        .await
-        .unwrap();
-    let text = outcome.text(githits_tools::VulnerabilityTextOptions {
-        syntax: githits_tools::VulnerabilitySyntax::Cli,
-        verbose: true,
-        color: false,
-        width: 80,
-    });
+    let render = async |data: Value| {
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(data)]))
+            .await
+            .unwrap();
+        outcome.text(githits_tools::VulnerabilityTextOptions {
+            syntax: githits_tools::VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 80,
+        })
+    };
+    let text = render(regular.clone()).await;
     assert!(text.contains("No release result: D"));
     assert!(text.contains("GitHits has not finished checking newer package releases"));
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"A","advisory_count":null,"sample_advisory_ids":null,"retry_at":null,"message":"Tags unavailable.","next_step":"Retry."}]);
+    guidance["upstream_releases"] = json!([]);
+    let text = render(regular.clone()).await;
+    assert!(text.contains("No release result: B, C, D"), "{text}");
+    assert!(text.contains("Not determined: A. Tags unavailable. Retry."));
+    let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
+    regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
+        json!([release(vec!["A"]), release(vec!["B", "C"])]);
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"));
+    assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
 }
 
 #[tokio::test]

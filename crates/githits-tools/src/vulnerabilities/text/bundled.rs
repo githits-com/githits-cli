@@ -507,6 +507,56 @@ fn upstream(ids: &[&str], releases: &[&Release], gaps: &HashSet<&String>) -> Opt
     Some(format!("{}{qualifier}", summary.join(", ")))
 }
 
+// A gap can describe a sample across components. Only move it under a
+// component when its complete set of IDs identifies exactly one owner.
+fn gap_owner<'a>(
+    gap: &githits_api::VulnerabilityUpgradeGap,
+    groups: &'a [Group],
+) -> Option<&'a str> {
+    let ids = gap
+        .advisory_id
+        .iter()
+        .chain(gap.sample_advisory_ids.iter().flatten())
+        .collect::<Vec<_>>();
+    if ids.is_empty()
+        || gap
+            .advisory_count
+            .is_some_and(|count| count != ids.len() as u64)
+    {
+        return None;
+    }
+    let components = unique(groups.iter().map(|g| g.component.as_str()));
+    let mut owners = components.into_iter().filter(|component| {
+        ids.iter().all(|id| {
+            groups
+                .iter()
+                .any(|g| g.component == *component && g.advisory_ids.contains(id))
+        })
+    });
+    let first = owners.next()?;
+    owners.next().is_none().then_some(first)
+}
+
+fn gap_detail(gap: &githits_api::VulnerabilityUpgradeGap, partial: bool) -> String {
+    let label = if partial {
+        "Incomplete check"
+    } else {
+        "Not determined"
+    };
+    let id = gap
+        .advisory_id
+        .as_ref()
+        .map_or_else(String::new, |id| format!("{}. ", sanitize(id)));
+    let retry = gap.retry_at.as_ref().map_or_else(String::new, |time| {
+        format!(" Scheduled retry: {}.", sanitize(time))
+    });
+    format!(
+        "{label}: {id}{} {}{retry}",
+        prose(&gap.message),
+        prose(&gap.next_step)
+    )
+}
+
 pub(super) fn release_details(
     guidance: &githits_api::VulnerabilityUpgradeGuidance,
     component: &str,
@@ -519,7 +569,12 @@ pub(super) fn release_details(
         .iter()
         .filter(|r| r.component == component)
         .collect::<Vec<_>>();
-    if !rows.is_empty() {
+    let gaps = guidance
+        .coverage_gaps
+        .iter()
+        .filter(|gap| gap_owner(gap, groups) == Some(component))
+        .collect::<Vec<_>>();
+    if !rows.is_empty() || !gaps.is_empty() {
         rows.sort_by_cached_key(|r| r.fixed_release.as_deref().map(version_key));
         let dates = unique(
             rows.iter()
@@ -531,7 +586,8 @@ pub(super) fn release_details(
             String::new()
         };
         lines.push(format!("  Upstream {} releases{date}", prose(component)));
-        for row in rows {
+        let mut outcomes = Vec::<(String, String, Vec<&str>)>::new();
+        for row in &rows {
             let mut notes = Vec::new();
             let label = match &row.fixed_release {
                 Some(v) => format!("Fixed in {}", sanitize(v)),
@@ -551,10 +607,34 @@ pub(super) fn release_details(
             } else {
                 format!(" ({})", notes.join(", "))
             };
-            lines.push(format!(
-                "    {label}: {}{suffix}",
-                super::list(&row.advisory_ids)
-            ));
+            if let Some((_, _, ids)) = outcomes
+                .iter_mut()
+                .find(|(key, note, _)| *key == label && *note == suffix)
+            {
+                ids.extend(row.advisory_ids.iter().map(String::as_str));
+            } else {
+                outcomes.push((
+                    label,
+                    suffix,
+                    row.advisory_ids.iter().map(String::as_str).collect(),
+                ));
+            }
+        }
+        for (label, suffix, ids) in outcomes {
+            let names = unique(ids.into_iter())
+                .into_iter()
+                .map(sanitize)
+                .collect::<Vec<_>>()
+                .join(", ");
+            lines.push(format!("    {label}: {names}{suffix}"));
+        }
+        for gap in gaps {
+            let partial = gap
+                .advisory_id
+                .iter()
+                .chain(gap.sample_advisory_ids.iter().flatten())
+                .any(|id| rows.iter().any(|row| row.advisory_ids.contains(id)));
+            lines.push(format!("    {}", gap_detail(gap, partial)));
         }
         let sampled = guidance.coverage_gaps.iter().any(|gap| {
             gap.advisory_count.unwrap_or_default()
@@ -697,21 +777,17 @@ fn component_upgrade(candidate: &Candidate, component: &str, name: &str) -> Stri
     format!("{prefix} {verdict}{notes}{platform}")
 }
 
-pub(super) fn guidance_notes(guidance: &githits_api::VulnerabilityUpgradeGuidance) -> Vec<String> {
-    let mut lines = vec![];
-    for gap in &guidance.coverage_gaps {
-        let id = gap
-            .advisory_id
-            .as_ref()
-            .map_or_else(String::new, |id| format!("{}. ", sanitize(id)));
-        let retry = gap.retry_at.as_ref().map_or_else(String::new, |time| {
-            format!(" Scheduled retry: {}.", sanitize(time))
-        });
-        lines.push(format!(
-            "  Incomplete check: {id}{} {}{retry}",
-            prose(&gap.message),
-            prose(&gap.next_step)
-        ));
+pub(super) fn guidance_notes(
+    guidance: &githits_api::VulnerabilityUpgradeGuidance,
+    groups: &[Group],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for gap in guidance
+        .coverage_gaps
+        .iter()
+        .filter(|gap| gap_owner(gap, groups).is_none())
+    {
+        lines.push(format!("  {}", gap_detail(gap, true)));
     }
     if guidance.status == "checks_in_progress"
         && !guidance

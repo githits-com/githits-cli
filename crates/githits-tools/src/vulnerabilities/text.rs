@@ -520,7 +520,7 @@ impl VulnerabilityOutcome {
             }
         }
         if let Some(guidance) = &self.guidance {
-            lines.extend(bundled::guidance_notes(guidance));
+            lines.extend(bundled::guidance_notes(guidance, &self.bundled));
         }
         lines
             .into_iter()
