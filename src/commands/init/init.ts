@@ -19,6 +19,7 @@ import {
 } from "../../container.js";
 import {
   AuthConfigError,
+  invalidStorageMessage,
   overrideProblem,
   overrideStatus,
 } from "../../services/auth-config.js";
@@ -358,6 +359,7 @@ type InitAuthStartChoice = "sign_in" | "skip" | "cancel";
 type InitAuthRecoveryChoice = "retry" | "continue_without_auth" | "cancel";
 
 type InitRecovery =
+  | { kind: "storage"; setting: string }
   | { kind: "override" }
   | { kind: "keychain"; path?: string }
   | { kind: "expired"; browser?: boolean; port?: number }
@@ -2906,7 +2908,7 @@ async function runInitAuthentication(
   promptService: PromptService,
   createLoginDeps: InitDependencies["createLoginDeps"],
   useColors: boolean,
-  hasCursorTarget: boolean,
+  target: "skills" | "mcp" | "mcp-with-cursor",
   fs: FileSystemService,
 ): Promise<InitAuthStatus> {
   if (options.skipLogin) {
@@ -2923,6 +2925,10 @@ async function runInitAuthentication(
     return "unavailable";
   }
 
+  const cancel = (): "cancelled" => {
+    printInitProse("\n  Setup cancelled. No changes made to your tools.\n");
+    return "cancelled";
+  };
   while (true) {
     let loginResult: LoginFlowResult;
     let correction: InitRecovery | undefined;
@@ -2949,7 +2955,7 @@ async function runInitAuthentication(
       if (loginDeps.hasValidToken) {
         printTask(
           "success",
-          hasCursorTarget
+          target === "mcp-with-cursor"
             ? "Already signed in (local CLI auth only)"
             : "Already signed in",
           undefined,
@@ -2971,8 +2977,7 @@ async function runInitAuthentication(
           );
         } catch (err) {
           if (err instanceof ExitPromptError) {
-            console.log("\n  Setup cancelled. No changes made.\n");
-            return "cancelled";
+            return cancel();
           }
           throw err;
         }
@@ -2987,10 +2992,7 @@ async function runInitAuthentication(
           return "skipped";
         }
         if (authChoice === "cancel") {
-          console.log(
-            `\n  Setup cancelled. No changes made.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
-          );
-          return "cancelled";
+          return cancel();
         }
       }
 
@@ -3009,6 +3011,20 @@ async function runInitAuthentication(
         error instanceof ServiceUrlConfigError
       )
         throw error;
+      if (error instanceof AuthConfigError && error.invalidStorageSetting) {
+        const setting = error.invalidStorageSetting;
+        printTask(
+          "warning",
+          `Sign-in skipped: ${invalidStorageMessage(setting)}`,
+          undefined,
+          useColors,
+        );
+        printInitProse('      Set it to "keychain" or "file", then sign in:');
+        console.log(
+          `\n        ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`,
+        );
+        return { kind: "storage", setting };
+      }
       const message = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message };
       if (error instanceof AuthStoragePolicyError && error.keychainSettingsPath)
@@ -3021,7 +3037,7 @@ async function runInitAuthentication(
     if (loginResult.status === "already_authenticated") {
       printTask(
         "success",
-        hasCursorTarget
+        target === "mcp-with-cursor"
           ? "Already signed in (local CLI auth only)"
           : "Already signed in",
         undefined,
@@ -3032,7 +3048,7 @@ async function runInitAuthentication(
     if (loginResult.status === "success") {
       printTask(
         "success",
-        hasCursorTarget
+        target === "mcp-with-cursor"
           ? "Signed in successfully (local CLI auth only)"
           : "Signed in successfully",
         undefined,
@@ -3082,7 +3098,7 @@ async function runInitAuthentication(
       printTask("warning", warning, undefined, useColors);
       console.log();
       if (loginResult.action) printInitProse(`    ${loginResult.action}\n`);
-      else printAuthRecoveryHint(useColors);
+      else printAuthRecoveryHint(useColors, target === "skills");
     }
     if (options.yes) {
       if (correction) return correction;
@@ -3105,8 +3121,7 @@ async function runInitAuthentication(
       );
     } catch (err) {
       if (err instanceof ExitPromptError) {
-        printInitProse("\n  Setup cancelled. No changes made to your tools.\n");
-        return "cancelled";
+        return cancel();
       }
       throw err;
     }
@@ -3116,12 +3131,7 @@ async function runInitAuthentication(
       continue;
     }
     if (choice === "cancel") {
-      printInitProse(
-        correction
-          ? "\n  Setup cancelled. No changes made to your tools.\n"
-          : `\n  Setup cancelled. No changes made to your tools.\n  Run \`${AGENT_LOGIN_COMMAND}\` to authenticate.\n`,
-      );
-      return "cancelled";
+      return cancel();
     }
 
     if (correction) return correction;
@@ -3260,6 +3270,10 @@ function printSignInRecovery(
   const prose = (text: string) => printInitProse(indent + text);
   const command = (cmd: string) => formatCommand(cmd, useColors);
   switch (recovery.kind) {
+    case "storage":
+      prose(`Set ${recovery.setting} to "keychain" or "file", then sign in:`);
+      console.log(`\n${indent}  ${command(AGENT_LOGIN_COMMAND)}`);
+      return;
     case "unsaved":
       prose("Once credential storage works, sign in again:");
       console.log(`\n${indent}  ${command(loginCommands("unsaved").command)}`);
@@ -4862,10 +4876,11 @@ function printMcpServerSummary(
       hostNames,
     );
     for (const [lineIndex, line] of lines.entries()) {
-      console.log(lineIndex === 0 ? success(line.slice(2), useColors) : line);
+      console.log(
+        lineIndex === 0 ? `  ${success(line.slice(4), useColors)}` : line,
+      );
     }
   }
-  console.log();
 }
 
 async function installSelectedAgents(
@@ -5875,7 +5890,7 @@ async function runCliSkillsSetup(
     prompts,
     createLoginDeps,
     useColors,
-    false,
+    "skills",
     fs,
   );
   if (auth === "cancelled") return;
@@ -5908,12 +5923,7 @@ async function runCliSkillsSetup(
   };
   if (result.retrySetup) {
     guidance.message += ", then run setup again:";
-    const retry = [INTERACTIVE_CLI, "init"];
-    if (scope === "project") retry.push("--project");
-    if (options.skipLogin) retry.push("--skip-login");
-    if (options.browser === false) retry.push("--no-browser");
-    if (options.port !== undefined) retry.push("--port", String(options.port));
-    guidance.retryCommand = retry.join(" ");
+    guidance.retryCommand = interactiveRetry(options, scope);
   }
   printInstallOutcomeSections([], [], guidance, fs, useColors, scope, selected);
   const reload = setupChanged([], guidance);
@@ -5960,6 +5970,21 @@ async function runCliSkillsSetup(
     console.log();
     printInitProse(reminder);
   }
+}
+
+function interactiveRetry(
+  options: InitOptions,
+  scope: InitSetupScope,
+  profile?: InitSetupMode,
+): string {
+  const retry = [AGENT_SAFE_CLI, "init"];
+  if (scope === "project") retry.push("--project");
+  if (profile && profile !== "preserve") retry.push(`--${profile}`);
+  if (options.guidance === false) retry.push("--no-guidance");
+  if (options.skipLogin) retry.push("--skip-login");
+  if (options.browser === false) retry.push("--no-browser");
+  if (options.port !== undefined) retry.push("--port", String(options.port));
+  return retry.join(" ");
 }
 
 /**
@@ -6052,7 +6077,7 @@ export async function initAction(
     }
     if (intent === "later") {
       console.log(
-        "\n  No changes made. Run `npx githits@latest init` whenever you're ready.\n",
+        "\n  No changes made. Run `npx -y githits@latest init` whenever you're ready.\n",
       );
       return;
     }
@@ -6183,8 +6208,18 @@ export async function initAction(
       entry.status === "needs_setup" &&
       entry.reason &&
       !selectedIds.includes(entry.id)
-    )
-      printInitProse(`  ${entry.name}: ${entry.reason}`);
+    ) {
+      const prefix = `Could not check ${entry.name}. `;
+      const detail = entry.reason.startsWith(prefix)
+        ? entry.reason.slice(prefix.length)
+        : entry.reason;
+      printInitProse(
+        `  Skipped ${entry.name}: ${detail.replace(/\.$/, "")}, then run setup again:`,
+      );
+      console.log(
+        `\n    ${formatCommand(interactiveRetry(options, setupScope, setupProfile), useColors)}`,
+      );
+    }
   }
   let selection = getInteractiveInitSelection(
     detection,
@@ -6320,7 +6355,9 @@ export async function initAction(
       promptService,
       createLoginDeps,
       useColors,
-      selection.mcpAgents.some((agent) => agent.id === "cursor"),
+      selection.mcpAgents.some((agent) => agent.id === "cursor")
+        ? "mcp-with-cursor"
+        : "mcp",
       fileSystemService,
     );
     if (authStatus === "cancelled") {
@@ -6545,9 +6582,11 @@ export async function initUninstallAction(
   await runUserMcpUninstall(options, deps, useColors);
 }
 
-function printAuthRecoveryHint(useColors: boolean): void {
+function printAuthRecoveryHint(useColors: boolean, skills: boolean): void {
   printInitProse(
-    "    You can still configure MCP, but GitHits tools will require auth.",
+    skills
+      ? "    You can still install the CLI skills, but GitHits commands will require sign-in."
+      : "    You can still configure MCP, but GitHits tools will require auth.",
   );
   printInitProse("    Recovery steps:");
   console.log(`      ${formatCommand(CHECK_SIGN_IN, useColors)}`);
@@ -6737,9 +6776,11 @@ function printRemoteInstructions(agents: AgentDefinition[]): boolean {
   ];
   if (!remote.length) return false;
   const useColors = shouldUseColors();
-  console.log("\n  Complete sign-in in each tool:\n");
+  const target = remote.length === 1 ? remote[0]!.name : "each tool";
+  console.log(`\n  Complete sign-in in ${target}:\n`);
   for (const agent of remote) {
-    console.log(`  ${colorize(agent.name, "bold", useColors)}`);
+    if (remote.length > 1)
+      console.log(`  ${colorize(agent.name, "bold", useColors)}`);
     if (agent.id === "cursor") {
       printInitProse(`    ${CURSOR_MCP_UI_INSTRUCTION}`);
       printInitProse("    Or, if you use Cursor CLI:");

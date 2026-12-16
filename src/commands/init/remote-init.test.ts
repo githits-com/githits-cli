@@ -1805,7 +1805,7 @@ describe("authentication block context", () => {
     expect(output).toContain("1 tool failed to configure.");
     expect(output).toContain("Setup completed with errors.");
     expect(output).toContain("Open a new coding agent session");
-    expect(output).toContain("Complete sign-in in each tool:");
+    expect(output).toContain("Complete sign-in in Cursor:");
     expect(process.exitCode).toBe(1);
   });
   it("introduces sign-in actions after a setup error", async () => {
@@ -1818,9 +1818,7 @@ describe("authentication block context", () => {
     expect(output).toContain(
       "Setup completed with errors.\n\n  Next Steps\n  ----------\n  Open a new coding agent session",
     );
-    expect(output).toContain(
-      "\n\n  Complete sign-in in each tool:\n\n  Cursor\n",
-    );
+    expect(output).toContain("\n\n  Complete sign-in in Cursor:\n\n");
     expect(output).toContain("TROUBLESHOOTING.md");
     const skillNotice = output.indexOf("GitHits skills in");
     const errorCount = output.indexOf("1 tool failed to configure.");

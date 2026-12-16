@@ -96,6 +96,11 @@ def hosts(binaries):
 name=${0##*/}
 [ "$1" = --version ] && { echo fixture; exit 0; }
 echo "$name $*" >> "$HOME/calls"
+if [ -f "$HOME/confirmed" ] && [ "$name" = opencode ] && [ "$3" = list ]; then
+    echo 'GitHits authenticated'
+    echo 'https://mcp.githits.com'
+    exit 0
+fi
 if [ -f "$HOME/initial" ] && [ "$3" = "$(/bin/cat "$HOME/initial")" ]; then
     kill -INT "$PPID"
     exit 1
@@ -128,6 +133,8 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
             hosts(binaries)
             if "initial" in case:
                 (home / "initial").write_text("--help" if "help" in case else "list")
+            if "confirmed" in case:
+                (home / "confirmed").touch()
             if "interrupt" in case:
                 (home / "interrupt").touch()
             if "recheck" in case:
@@ -213,11 +220,13 @@ def compare_guided(commands):
             [["Nothing selected"]], unchanged=True)
     compare("basic", skip, [[*default[:-1], (CONFIRM, b"n\r")]],
             [["Setup cancelled. No changes made."]], unchanged=True)
+    compare("basic", skip, [[(ROUTE, DOWN * 3 + ENTER)]],
+            [["npx -y githits@latest init"]], unchanged=True)
     compare("empty", skip, [default[:2]], [["No supported AI coding tools"]], unchanged=True)
     compare("manual", skip, [default[:3]], [["External action required"]], unchanged=True)
     compare("manual", skip, [[*default[:2], (PICK, b" \r")]], [["Nothing selected"]], unchanged=True)
     _, skipped, _, _ = compare("blocked", remote + skip, [tools],
-                                [["settings unreadable", "Fix the file", "1 tool configured"]])
+                                [["settings unreadable", "Skipped Cursor: `~/.cursor/mcp.json`", "Fix the file, then run setup again:", "npx -y githits@latest init --remote --no-guidance --skip-login", "1 tool configured"]])
     assert "Skipped Cursor:" in skipped and "Cursor: Could not check Cursor" not in skipped
     compare("project", ["--remote", "--project", *skip], [default[2:]],
             [["Scope: Project", "Kiro", "project config"]])
@@ -238,27 +247,20 @@ def compare_guided(commands):
     compare("unreadable", local, [[*tools, ("Authentication failed", ENTER),
                                  ("Authentication failed", DOWN + ENTER)]],
             [["Retry sign in", "Continue setup without signing in"]])
-    # Interim difference: TS offers retry for invalid settings. Native
-    # explains how to fix each setting and installs the same files.
     for case in ("recovery", "bad-file", "bad-type"):
-        ts, _, expected, _ = exercise(typescript, case, local,
-                                      [[*tools, ("Authentication failed", DOWN + ENTER)]])[0]
-        rs, text, tree, _ = exercise(native, case, local, [tools])[0]
-        assert rs == ts == 0 and tree == expected
         setting = "`GITHITS_AUTH_STORAGE`" if case == "recovery" else "`auth.storage` in `~/.config/githits/config.toml`"
-        assert f"Sign-in skipped: {setting}" in text and "Retry sign in" not in text
-        assert 'Set it to "keychain" or "file"' in text.split("Install and verify")[0]
-        assert f'Set {setting} to "keychain" or "file"' in " ".join(text.split("Next Steps")[-1].split())
-        assert text.count("npx -y githits@latest login") == 2
-    # TS still mentions MCP on the skills-only route and uses the
-    # pre-auth cancellation message after checking saved sign-in.
+        for flags, prompts in ((local, tools), ([*local, "--yes"], [])):
+            _, text, _, _ = compare(case, flags, [prompts],
+                [[f"Sign-in skipped: {setting}", 'Set it to "keychain" or "file"',
+                  f'Set {setting} to "keychain" or "file"', "1 tool configured"]])
+            assert "Retry sign in" not in text and text.count("npx -y githits@latest login") == 2
     _, recovery, _, _ = compare("skills-recovery", [], [[*skills, (INSTALL, ENTER),
                                     ("Authentication failed", DOWN + ENTER)]],
-                               [["Retry sign in", "CLI skills installed"]])
+                               [["Retry sign in", "You can still install the CLI skills", "CLI skills installed"]])
     assert "You can still install the CLI skills" in recovery and "still configure MCP" not in recovery
     for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT), (DOWN * 2 + ENTER, 0)):
         _, cancellation, after, before = compare("local", local, [[*tools, ("Continue with browser", key)]],
-                                                  [["Setup cancelled."]], status)
+                                                  [["Setup cancelled. No changes made to your tools."]], status)
         # Both session checks can create the empty storage directory.
         after.pop(Path("home/.githits"), None)
         assert after == before
@@ -281,12 +283,12 @@ def compare_guided(commands):
                 assert calls.count(b"mcp auth GitHits") == int(len(before) == 2)
             code, text, _, _ = exercise(native, case, remote, [[*review, *before, (prompt, b"\x1b")]])[0]
             assert code == int(failed) and "Sign-in cancelled." in text
-        # TypeScript currently loses the setup result on Ctrl-C during
-        # initial checks. The login command and recheck are paired below.
-        for phase in ("initial-help", "initial-status"):
-            code, text, tree, _ = exercise(native, case + "-" + phase, remote, [review])[0]
-            assert code == int(failed) and "Sign-in cancelled." in text
-            assert "kilo mcp auth GitHits" in text and "opencode mcp auth GitHits" in text
+        for phase in ("initial-help", "initial-status", "initial-confirmed"):
+            _, text, tree, _ = compare(case + "-" + phase, remote, [review],
+                                        [["Sign-in cancelled.", "kilo mcp auth GitHits"]], int(failed))
+            pending = "Kilo Code" if phase == "initial-confirmed" else "each tool"
+            assert f"Complete sign-in in {pending}:" in text
+            assert ("opencode mcp auth GitHits" in text) == (phase != "initial-confirmed")
             assert b"mcp auth GitHits" not in tree[Path("home/calls")]
         for phase in ("interrupt", "recheck"):
             _, _, tree, _ = compare(case + "-" + phase, remote,

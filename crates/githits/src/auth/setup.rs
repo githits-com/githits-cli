@@ -45,7 +45,7 @@ fn recover(error: Failure) -> Result<Check, Failure> {
     }
 }
 
-pub(crate) async fn check(guided: bool) -> Result<Check, Failure> {
+pub(crate) async fn check() -> Result<Check, Failure> {
     // Storage settings are local and recoverable. The service settings below
     // are validated only after setup has selected a local sign-in target.
     let token = override_status();
@@ -53,7 +53,7 @@ pub(crate) async fn check(guided: bool) -> Result<Check, Failure> {
         match session::blocking(|| Ok(LocalAuth::resolve(auth_scope()).map(Arc::new))).await? {
             Ok(store) => Some(store),
             Err(error) => {
-                if guided && let Some(setting) = error.invalid_setting() {
+                if let Some(setting) = error.invalid_setting() {
                     return Ok(Check::Done(Outcome::InvalidStorage {
                         error: StorageMode::invalid(setting.clone()),
                         setting,

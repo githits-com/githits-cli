@@ -1731,7 +1731,7 @@ def main():
                 steps.append((prompt, b"\r"))
             cancel_prompt(typescript, ["init", "--local", "--no-guidance"],
                           [*steps, (b"Continue with browser sign-in", key)],
-                          b"Setup cancelled. No changes made.", status)
+                          b"Setup cancelled. No changes made to your tools.", status)
             cancel_prompt(typescript, ["uninstall"],
                           [(b"What should GitHits be removed from?", key)],
                           b"Uninstall cancelled. No changes made.", status)
