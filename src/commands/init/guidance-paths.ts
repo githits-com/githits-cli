@@ -4,6 +4,11 @@ import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 import { hasManagedBlock } from "./guidance-block.js";
 
+interface ProtectedEntry {
+  path: string;
+  owner: string;
+}
+
 type Target = SkillSetup | ManagedBlockSetup;
 
 function files(step: Target, fs: FileSystemService): string[] {
@@ -87,8 +92,8 @@ export async function partitionGuidance<T extends Target>(
   selected: T[],
   retained: Target[],
   fs: FileSystemService,
-): Promise<{ removable: T[]; protectedBy: Map<T, string> }> {
-  const protectedBy = new Map<T, string>();
+): Promise<{ removable: T[]; protectedBy: Map<T, ProtectedEntry> }> {
+  const protectedBy = new Map<T, ProtectedEntry>();
   if (!selected.length || !retained.length)
     return { removable: selected, protectedBy };
   const kept = new Map<string, string>();
@@ -120,20 +125,23 @@ export async function partitionGuidance<T extends Target>(
     }
   }
   for (const step of retained)
-    for (const path of files(step, fs)) await keep(path, step.targetPath);
-  async function ownerOf(step: T): Promise<string | undefined> {
+    for (const path of files(step, fs)) await keep(path, path);
+  async function ownerOf(step: T): Promise<ProtectedEntry | undefined> {
     if (step.method === "managed-block") {
-      return (
-        (await protectedEntry(step.targetPath)) ??
-        protectedEntry(await resolve(step.targetPath))
-      );
+      const path = step.targetPath;
+      const owner =
+        (await protectedEntry(path)) ??
+        (await protectedEntry(await resolve(path)));
+      return owner ? { path, owner } : undefined;
     }
     const dir = fs.getDirname(step.targetPath);
     const owner = await protectedEntry(dir);
-    if (owner || (await fs.isSymbolicLink(dir).catch(() => false)))
-      return owner;
-    const owners = await Promise.all(files(step, fs).map(protectedEntry));
-    return owners.find(Boolean);
+    if (owner) return { path: dir, owner };
+    if (await fs.isSymbolicLink(dir).catch(() => false)) return;
+    for (const path of files(step, fs)) {
+      const retainedPath = await protectedEntry(path);
+      if (retainedPath) return { path, owner: retainedPath };
+    }
   }
   const removable: T[] = [];
   for (const step of selected) {

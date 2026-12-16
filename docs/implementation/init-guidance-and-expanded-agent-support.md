@@ -615,9 +615,12 @@ Before any removal, compare the resolved config file, server map and
 case-insensitive server name. A selected tool cannot remove an entry shared
 with a retained tool. Selecting both authorizes the shared edit. Project
 removal rejects the home directory and entries shared with user config,
-including with `--yes`. Project removal preserves guidance linked to user files
-in either direction and identifies the linked file or folder. Other project
-files remain eligible for cleanup. If guidance cleanup fails with retained tools, give
+including with `--yes`. Project removal preserves guidance when editing it
+would change user files, including managed instructions linked in either
+direction and skills under a shared parent. It names the linked file or
+folder. A project-only skill file or skill directory link can still be
+unlinked without editing its destination. Other project files remain
+eligible for cleanup. If guidance cleanup fails with retained tools, give
 manual repair instructions for the affected file and keep `--keep-guidance`
 on any config retry. Otherwise a later run after the last MCP removal could
 clean guidance for every tool.

@@ -3413,10 +3413,7 @@ async function sharedUninstallEntry(
   selected: UninstallEntry[],
   retained: AgentDefinition[],
   fs: FileSystemService,
-): Promise<
-  | { selected: string; retained: string; path: string; userPath: string }
-  | undefined
-> {
+): Promise<{ selected: string; retained: string; path: string } | undefined> {
   if (!selected.length || !retained.length) return;
   const resolve = (path: string): Promise<string> =>
     fs.realpath(path).catch(() => path);
@@ -3439,7 +3436,6 @@ async function sharedUninstallEntry(
         selected: name,
         retained: other.name,
         path,
-        userPath: other.setup.configPath,
       };
   }
 }
@@ -3592,7 +3588,7 @@ async function runProjectMcpUninstall(
   if ((await resolve(home)) === (await resolve(scope.projectPath))) {
     return rejectUninstall(
       "Your home folder is not a project: its config files are your user config.",
-      "To remove GitHits from your tools, run:",
+      "To remove GitHits from your tools, run in a terminal:",
       { keepGuidance: options.keepGuidance },
       useColors,
     );
@@ -3621,8 +3617,8 @@ async function runProjectMcpUninstall(
   );
   if (shared) {
     return rejectUninstall(
-      `This project's ${shared.selected} config links to your user ${shared.retained} config (\`${formatConfigPath(shared.userPath, fileSystemService)}\`), so removing GitHits here would remove it everywhere.`,
-      "Give the project its own config file, then run:",
+      `This project's ${shared.selected} config is the same file as your user ${shared.retained} config (\`${formatConfigPath(shared.path, fileSystemService)}\`), so removing GitHits here would remove it everywhere.`,
+      "Give the project its own config file, then run in a terminal:",
       { ...options, project: true },
       useColors,
     );
@@ -5422,12 +5418,10 @@ async function uninstallGuidance(
   );
   let protectedCount = 0;
   const keptLinks = new Set<string>();
-  for (const [step, owner] of protectedBy) {
+  for (const [step, { path, owner }] of protectedBy) {
     if (!(await containsGuidance(step, fileSystemService))) continue;
     if (scope === "project")
-      keptLinks.add(
-        await keptProjectLink(step.targetPath, owner, fileSystemService),
-      );
+      keptLinks.add(await keptProjectLink(path, owner, fileSystemService));
     else protectedCount++;
   }
   const retained = { protectedCount, keptLinks: [...keptLinks] };

@@ -7281,11 +7281,24 @@ describe("initUninstallAction", () => {
           const skill = join(skills, "githits-code", "SKILL.md");
           await mkdir(join(skills, "githits-code"), { recursive: true });
           await writeFile(skill, "installed");
-          await symlink(skills, join(project, ".agents", "skills"));
+          if (reverse) {
+            const refs = join(skills, "githits-code", "references");
+            await mkdir(refs);
+            await writeFile(join(refs, "code-and-docs.md"), "kept");
+            const local = join(project, ".agents", "skills", "githits-code");
+            await mkdir(local, { recursive: true });
+            await writeFile(join(local, "SKILL.md"), "local");
+            await symlink(refs, join(local, "references"));
+          } else {
+            await symlink(skills, join(project, ".agents", "skills"));
+          }
           const userFile = join(home, ".claude", "CLAUDE.md");
           const projectFile = join(project, "CLAUDE.md");
           const text = "keep\n<!-- githits -->\nold\n<!-- githits -->\n";
-          await writeFile(reverse ? projectFile : userFile, text);
+          const bytes = reverse
+            ? Buffer.from(text)
+            : Buffer.from("\ufeff" + text, "utf16le");
+          await writeFile(reverse ? projectFile : userFile, bytes);
           await symlink(
             reverse ? projectFile : userFile,
             reverse ? userFile : projectFile,
@@ -7300,7 +7313,7 @@ describe("initUninstallAction", () => {
               execService: createMockExecService(),
             },
           );
-          expect(await readFile(userFile, "utf8")).toBe(text);
+          expect(await readFile(userFile)).toEqual(bytes);
           expect(await readFile(skill, "utf8")).toBe("installed");
           expect(JSON.parse(await readFile(config, "utf8")).mcpServers).toEqual(
             {},
@@ -7311,7 +7324,9 @@ describe("initUninstallAction", () => {
               : "Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`.",
           );
           expect(normalizeHumanOutput()).toContain(
-            "Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`.",
+            reverse
+              ? "Kept `./.agents/skills/githits-code/references`: it links to your user folder `~/.agents/skills/githits-code/references`."
+              : "Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`.",
           );
         } finally {
           await rm(root, { recursive: true, force: true });
@@ -8694,7 +8709,7 @@ describe("initUninstallAction", () => {
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(normalizeHumanOutput()).toContain(
-      "Cursor config links to your user Cursor config",
+      "Cursor config is the same file as your user Cursor config",
     );
   });
 
@@ -8724,7 +8739,7 @@ describe("initUninstallAction", () => {
       expect(fs.deleteFile).not.toHaveBeenCalled();
       expect(promptService.confirm).not.toHaveBeenCalled();
       expect(normalizeHumanOutput()).toContain(
-        "This project's Cursor config links to your user Cursor config (`~/.cursor/mcp.json`)",
+        "This project's Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
       );
       expect(normalizeHumanOutput()).toContain(
         "npx -y githits@latest uninstall --project No changes made.",
