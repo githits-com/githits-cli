@@ -159,34 +159,6 @@ root help inventory.
 
 ## Phase 5: Host features
 
-### Explicit logout
-
-Both clients must report incomplete logout in keychain mode, including
-fallback after invalid settings. The storage layers already try both
-keychain entries and every canonical, legacy and metadata file under
-the auth lock. Report the active keychain problem and every failed file with one
-retry command. Missing entries succeed. Preserve read deadline handling.
-On failed deletion, say what may remain, explain how to restore service
-or grant access and give the logout command. On Linux also explain
-how to remove duplicate matches. Preserve one-shot environment overrides
-by asking users to repeat the same command. When inactive cleanup needs
-consent and a file failed, verify one keychain-mode retry clears both.
-Reject invalid UTF-8 before rewriting an unrelated session.
-After successful Linux keychain logout with neither a session bus address
-nor a runtime bus socket, remind users to repeat logout on the desktop.
-Do not connect to check availability or change missing-entry success.
-Never print stored values.
-Keep file mode, inactive keychain handling, probes and automatic cleanup
-unchanged. Gate the TypeScript change on `confirmPlaintextRemoval`.
-
-Test refused, unavailable and duplicate keychain entries, successful removal
-followed by invalid files, metadata failures, combined errors and a
-probe with failed metadata cleanup. Use synthetic stores and a private
-Linux Secret Service. Verify remaining cleanup, document preservation,
-exit 1, no success output or logout diagnostic and missing-entry success.
-Update [authentication](../implementation/auth.md) and add a CLI patch
-fragment with no MCP release impact.
-
 ### Init and setup
 
 Build on the [native setup engine](../implementation/native-init.md).
