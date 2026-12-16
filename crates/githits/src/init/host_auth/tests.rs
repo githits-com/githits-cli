@@ -93,6 +93,7 @@ mod unix {
         install::{Agent, Auth, Status as Installed},
         status::{Check, State},
     };
+    use nix::sys::signal::{SigSet, SigmaskHow, Signal};
     use nix::sys::termios::tcgetattr;
     use std::{env, os::unix::fs::PermissionsExt, process::Stdio};
 
@@ -100,7 +101,12 @@ mod unix {
     // is a PTY so stty changes cannot affect the developer's terminal.
     #[test]
     fn consent_and_terminal() {
+        let mut interrupt = SigSet::empty();
+        interrupt.add(Signal::SIGINT);
         if let Ok(case) = env::var("GITHITS_STUB_CASE") {
+            if case == "handled" {
+                interrupt.thread_unblock().unwrap();
+            }
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -130,7 +136,8 @@ mod unix {
             let home = temp.path().canonicalize().unwrap();
             let tty = nix::pty::openpty(None, None).unwrap();
             let before = tcgetattr(&tty.slave).unwrap();
-            let output = std::process::Command::new(env::current_exe().unwrap())
+            let mut child = std::process::Command::new(env::current_exe().unwrap());
+            child
                 .args([
                     "--exact",
                     "init::host_auth::tests::unix::consent_and_terminal",
@@ -143,8 +150,18 @@ mod unix {
                 .env("PATH", &home)
                 .env("GITHITS_STUB_CASE", case)
                 .stdin(Stdio::from(tty.slave.try_clone().unwrap()))
-                .output()
-                .unwrap();
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            // Unlike the CLI, libtest runs setup on a worker. Keep the harness
+            // thread from receiving the stub's SIGINT after the worker has
+            // started the recheck. Only the runtime thread unblocks it.
+            let previous = (case == "handled")
+                .then(|| interrupt.thread_swap_mask(SigmaskHow::SIG_BLOCK).unwrap());
+            let spawned = child.spawn();
+            if let Some(mask) = previous {
+                mask.thread_set_mask().unwrap();
+            }
+            let output = spawned.unwrap().wait_with_output().unwrap();
             assert!(
                 output.status.success(),
                 "{case} {}",
