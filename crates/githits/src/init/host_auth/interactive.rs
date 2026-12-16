@@ -51,51 +51,85 @@ pub(super) async fn run(mut command: Command) -> io::Result<ExitStatus> {
     result
 }
 
+/// Ctrl-C during a series of captured commands. Keep one value for the whole
+/// series: a Ctrl-C that lands between two commands still stops the next one.
 #[cfg(windows)]
-pub(super) async fn probe<T>(probe: impl Future<Output = T>) -> Option<T> {
-    tokio::select! {
-        Ok(()) = tokio::signal::ctrl_c() => None,
-        result = probe => Some(result),
+pub(super) struct Interrupts(Option<tokio::signal::windows::CtrlC>);
+
+#[cfg(windows)]
+impl Interrupts {
+    pub fn new() -> Self {
+        Self(tokio::signal::windows::ctrl_c().ok())
+    }
+
+    /// Returns None, without polling an unstarted command, after Ctrl-C.
+    pub async fn watch<T>(&mut self, command: impl Future<Output = T>) -> Option<T> {
+        let Some(interrupts) = &mut self.0 else {
+            return Some(command.await);
+        };
+        // The console sends Ctrl-C to the command too, so both are often ready.
+        tokio::select! {
+            biased;
+            Some(()) = interrupts.recv() => None,
+            result = command => Some(result),
+        }
     }
 }
 
 // Tokio broadcasts pending signals when the runtime drains its pipe. A
-// listener created after the child exits can still get the child's Ctrl-C.
-// Check the flag set at signal delivery, scoped to this check only.
+// listener created after a child exits can still get that child's Ctrl-C.
+// Check the flag set at signal delivery, scoped to this series only.
 #[cfg(unix)]
-pub(super) async fn probe<T>(probe: impl Future<Output = T>) -> Option<T> {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-    use tokio::signal::unix::{SignalKind, signal};
+pub(super) struct Interrupts(Option<Watch>);
 
-    struct Registration(signal_hook::SigId);
-    impl Drop for Registration {
-        fn drop(&mut self) {
-            signal_hook::low_level::unregister(self.0);
-        }
+#[cfg(unix)]
+struct Watch {
+    interrupts: tokio::signal::unix::Signal,
+    received: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    id: signal_hook::SigId,
+}
+
+#[cfg(unix)]
+impl Drop for Watch {
+    fn drop(&mut self) {
+        signal_hook::low_level::unregister(self.id);
+    }
+}
+
+#[cfg(unix)]
+impl Interrupts {
+    pub fn new() -> Self {
+        use tokio::signal::unix::{SignalKind, signal};
+        let received = std::sync::Arc::default();
+        let watch = signal(SignalKind::interrupt()).ok().and_then(|interrupts| {
+            let flag = std::sync::Arc::clone(&received);
+            let id = signal_hook::flag::register(signal_hook::consts::SIGINT, flag).ok()?;
+            Some(Watch {
+                interrupts,
+                received,
+                id,
+            })
+        });
+        Self(watch)
     }
 
-    let received = Arc::new(AtomicBool::new(false));
-    let Ok(mut interrupts) = signal(SignalKind::interrupt()) else {
-        return Some(probe.await);
-    };
-    let Ok(id) = signal_hook::flag::register(signal_hook::consts::SIGINT, received.clone()) else {
-        return Some(probe.await);
-    };
-    let _registration = Registration(id);
-    tokio::pin!(probe);
-    loop {
-        tokio::select! {
-            Some(()) = interrupts.recv() => {
-                if received.load(Ordering::SeqCst) {
-                    return None;
+    /// Returns None, without polling an unstarted command, after Ctrl-C.
+    pub async fn watch<T>(&mut self, command: impl Future<Output = T>) -> Option<T> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(watch) = &mut self.0 else {
+            return Some(command.await);
+        };
+        tokio::pin!(command);
+        while !watch.received.load(SeqCst) {
+            tokio::select! {
+                Some(()) = watch.interrupts.recv() => (),
+                // The command can finish before Tokio broadcasts a fresh signal.
+                result = &mut command => {
+                    return (!watch.received.load(SeqCst)).then_some(result);
                 }
             }
-            // The probe can finish before Tokio broadcasts a fresh signal.
-            result = &mut probe => return (!received.load(Ordering::SeqCst)).then_some(result),
         }
+        None
     }
 }
 
@@ -155,7 +189,8 @@ async fn recheck_only_accepts_a_new_interrupt() {
     let mut witness = signal(SignalKind::interrupt()).unwrap();
     raise(Signal::SIGINT).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let pending = probe(std::future::pending::<()>());
+        let mut interrupts = Interrupts::new();
+        let pending = interrupts.watch(std::future::pending::<()>());
         tokio::pin!(pending);
         tokio::select! {
             biased;
@@ -170,10 +205,19 @@ async fn recheck_only_accepts_a_new_interrupt() {
 
     // A fresh interrupt can arrive on the final poll of the status check,
     // before Tokio has had a chance to notify any listeners.
-    let result = probe(async {
-        raise(Signal::SIGINT).unwrap();
-        true
-    })
-    .await;
+    let mut interrupts = Interrupts::new();
+    let result = interrupts
+        .watch(async {
+            raise(Signal::SIGINT).unwrap();
+            true
+        })
+        .await;
     assert_eq!(result, None);
+
+    // An interrupt between two commands stops the second before it starts.
+    let mut interrupts = Interrupts::new();
+    assert_eq!(interrupts.watch(async { 1 }).await, Some(1));
+    raise(Signal::SIGINT).unwrap();
+    let next = interrupts.watch(async { panic!("started a command after Ctrl-C") });
+    assert_eq!(next.await, None::<()>);
 }

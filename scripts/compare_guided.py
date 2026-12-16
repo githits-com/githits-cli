@@ -202,7 +202,8 @@ def compare_guided(commands):
             assert ts == rs == status, (case, i, ts, rs, output[-240:])
             differences = [p for p in actual.keys() | expected.keys()
                            if actual.get(p, False) != expected.get(p, False)]
-            assert not differences, (case, i, differences)
+            assert not differences, (case, i, [
+                (str(p), expected.get(p), actual.get(p)) for p in differences])
             if unchanged:
                 assert actual == original, case
             for marker in markers[i]:

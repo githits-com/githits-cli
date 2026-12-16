@@ -575,12 +575,12 @@ for file locations and [Rust host compatibility](auth.md#rust-host-compatibility
 for interoperability.
 
 The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
-CLI and its release-mode test binary. The wrapper starts an unlocked disposable
+CLI and its test binary. The wrapper starts an unlocked disposable
 Secret Service on a private session bus. The native CLI reads a TypeScript
 fixture, refreshes it against loopback OAuth, and logs out after TypeScript
-checks the rotated record. A release-mode test also creates a native item for
-the TypeScript reader. The Windows Test job runs the same fixture in the fresh
-hosted runner's Credential Manager and checks replacement across the chunk
+checks the rotated record. A Rust test also creates a native item for
+the TypeScript reader. The Windows Test job runs the same fixture in its
+disposable runner's Credential Manager and checks replacement across the chunk
 limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
@@ -854,7 +854,7 @@ without `--yes` give instructions instead of accepting consent.
 ## Local checks
 
 With Bun and workspace dependencies installed, run
-`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+`cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored`
 to compare discovery, command execution, guidance changes and JSON, JSONC,
 TOML and YAML file edits against TypeScript. The
 command comparisons launch both implementations with separate temporary
@@ -870,6 +870,11 @@ both spellings, setup-option rejection, ordered tool calls, failure recovery
 and the resulting file bytes and links.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
+
+Both suites run independent cases in parallel because nearly all their time
+goes to starting the TypeScript CLI. Give each new case its own temporary home
+and add it to the case list rather than to a sequential loop.
+`scripts/parallel_cases.py` owns the shared limit for the Python suites.
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
@@ -920,6 +925,23 @@ The search subset compares pinned package code, repository symbols and mixed
 package and hosted documentation in CLI and MCP text and JSON. It also checks
 pagination, an empty result, and status polling when indexing returns a retained
 reference.
+
+## CI
+
+The `Rust` job and the Windows `Test` job in `.github/workflows/ci.yml` run on
+Avrea runners. TypeScript-only jobs stay on GitHub runners.
+
+- sccache stores compiler output in Avrea's cache, shared by all branches of
+  this repository. The runner presets the storage, so the workflow only
+  installs sccache and sets `RUSTC_WRAPPER`.
+- `rust-cache` restores Cargo downloads and built dependencies. Only `main`
+  saves it. A cache saved by a pull request is invisible to other pull
+  requests and pushes useful entries out.
+- Build test binaries with the `test` profile and `--workspace`, so later steps
+  reuse what nextest built. The release profile is for the shipped executable.
+
+Anyone whose pull request runs can write to the sccache storage. Workflows that
+publish or attest native binaries must therefore compile without it.
 
 ## Generated examples
 
