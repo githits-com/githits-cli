@@ -1523,3 +1523,69 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
         assert!(text.contains("Upstream:"));
     }
 }
+
+#[tokio::test]
+async fn review_target_prefers_package_paths_then_a_single_helpful_bundled_candidate() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = guidance_report();
+    let report = &mut regular["vulnerabilities"];
+    report["advisories"] =
+        page(&[row("package")], 1, None, false)["vulnerabilities"]["advisories"].clone();
+    report["summary"]["regular_affected_vulnerability_count"] = json!(1);
+    let first = report["upgrade_guidance"]["candidates"][0].clone();
+    let mut another = first.clone();
+    another["version"] = json!("2.2");
+    let mut blocked = first.clone();
+    blocked["package_check"] = json!("affected");
+    for (candidates, paths, cli, mcp) in [
+        (
+            json!([first]),
+            json!([]),
+            "--to '2.1'",
+            "target_version=\"2.1\"",
+        ),
+        (
+            json!([first, another]),
+            json!([]),
+            "--to TARGET",
+            "target_version=\"TARGET\"",
+        ),
+        (
+            json!([blocked]),
+            json!([]),
+            "--to TARGET",
+            "target_version=\"TARGET\"",
+        ),
+        (
+            json!([first]),
+            json!(["3"]),
+            "--to '3'",
+            "target_version=\"3\"",
+        ),
+    ] {
+        let mut data = regular.clone();
+        data["vulnerabilities"]["upgrade_guidance"]["candidates"] = candidates;
+        data["vulnerabilities"]["upgrade_paths"] = paths.clone();
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(data)]))
+            .await
+            .unwrap();
+        for (syntax, expected) in [
+            (VulnerabilitySyntax::Cli, cli),
+            (VulnerabilitySyntax::Mcp, mcp),
+        ] {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            assert!(text.contains(expected), "{text}");
+        }
+        if paths == json!([]) {
+            assert!(outcome.json().get("upgradePaths").is_none());
+        }
+    }
+}

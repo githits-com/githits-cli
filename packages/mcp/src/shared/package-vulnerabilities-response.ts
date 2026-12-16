@@ -1486,7 +1486,7 @@ export function formatPackageVulnerabilitiesTerminal(
   if (assessmentNotice) blocks.push(assessmentNotice);
 
   if (directBlock) blocks.push(directBlock);
-  if (bundledBlock) blocks.push(bundledBlock);
+  if (bundledBlock) blocks.push(bundledBlock.text);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (upgradeFooter || payload.advisories?.some((a) => a.fixEvidence)) {
@@ -1511,7 +1511,7 @@ export function formatPackageVulnerabilitiesTerminal(
       inlineDetails
         ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
         : undefined,
-      upgradeReviewAction(payload, surface, width),
+      upgradeReviewAction(payload, surface, width, bundledBlock?.reviewTarget),
     ].filter(Boolean);
     if (actions.length) blocks.push(actions.join("\n"));
   }
@@ -1673,7 +1673,7 @@ function packageUpgrades(
   name: string,
   groups: Map<string, LeanBundledAdvisoryGroup[]>,
   guidance: LeanVulnerabilityReport["bundledUpgradeGuidance"],
-): { lines: string[]; verified: boolean } {
+): { lines: string[]; verified: boolean; reviewTarget?: string } {
   if (!guidance) return { lines: [], verified: false };
   const installed = new Map(
     [...groups].map(([component, rows]) => [
@@ -1786,7 +1786,15 @@ function packageUpgrades(
     };
   });
   const helps = choices.some((choice) => choice.fixed > 0);
+  const reviewable = guidance.candidates.filter(
+    (candidate, index) =>
+      (choices[index]?.fixed ?? 0) > 0 &&
+      candidate.packageCheck === "NON_AFFECTING" &&
+      (candidate.status === "VERIFIED" || candidate.status === "PARTIAL") &&
+      !candidate.requiredGlibcVersion,
+  );
   return {
+    reviewTarget: reviewable.length === 1 ? reviewable[0]?.version : undefined,
     verified: choices.some((choice) => choice.verified),
     lines: choices
       .filter(
@@ -2019,7 +2027,7 @@ function formatBundledGroups(
   surface: VulnerabilitiesTextSurface,
   width: number,
   publications: AdvisoryPublicationLinks,
-): string | undefined {
+): { text: string; reviewTarget?: string } | undefined {
   const groups = payload.bundledAdvisoryGroups?.filter(
     (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
   );
@@ -2093,12 +2101,10 @@ function formatBundledGroups(
   const platforms = new Set(groups.map((row) => bundledPlatform(row.platform)));
   const sharedPlatform = platforms.size === 1;
   const noFix = new Set<string>();
-  let verified = false;
+  const packageDecision = packageUpgrades(payload.name, byComponent, guidance);
   if (!verbose) {
     lines[0] = `Potentially affected bundled components${sharedPlatform ? ` (${[...platforms][0]})` : ""}`;
-    const upgrades = packageUpgrades(payload.name, byComponent, guidance);
-    verified = upgrades.verified;
-    lines.push(...upgrades.lines);
+    lines.push(...packageDecision.lines);
     if (guidance && !guidance.candidates.length) {
       for (const [component, rows] of byComponent) {
         const ids = new Set(
@@ -2160,7 +2166,7 @@ function formatBundledGroups(
             sharedPlatform,
             releases,
             gapIds,
-            !!guidance && !verified && !noFix.has(component),
+            !!guidance && !packageDecision.verified && !noFix.has(component),
           ),
         );
       }
@@ -2241,7 +2247,10 @@ function formatBundledGroups(
         width,
       )
     : undefined;
-  return sources ? `${text}\n\n${sources}` : text;
+  return {
+    text: sources ? `${text}\n\n${sources}` : text,
+    reviewTarget: packageDecision.reviewTarget,
+  };
 }
 
 const BUNDLED_MATCH_WORDING = new Map([
@@ -3529,15 +3538,20 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // Upgrade footer
 // --------------------------------------------------------------------
 
-/** Prefill a sole report candidate, never a fix from an individual advisory. */
+/** Prefer explicit package paths. A sole useful bundled candidate is a review target only. */
 function upgradeReviewAction(
   payload: LeanVulnerabilityReport,
   surface: VulnerabilitiesTextSurface,
   width: number,
+  reviewTarget?: string,
 ): string | undefined {
   const { registry, name, version, upgradePaths } = payload;
   if (!registry || !version) return undefined;
-  const target = upgradePaths?.length === 1 ? upgradePaths[0] : undefined;
+  const target = !upgradePaths?.length
+    ? reviewTarget
+    : upgradePaths.length === 1
+      ? upgradePaths[0]
+      : undefined;
   if (surface === "cli")
     return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
   return wrapTerminalProse(

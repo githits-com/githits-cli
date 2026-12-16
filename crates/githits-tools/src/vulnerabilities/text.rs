@@ -203,6 +203,7 @@ impl VulnerabilityOutcome {
             {
                 let target = match paths.as_slice() {
                     [only] => Some(*only),
+                    [] if show_bundled => bundled::review_target(&choices),
                     _ => None,
                 };
                 guidance.push(match options.syntax {

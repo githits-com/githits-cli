@@ -17,6 +17,20 @@ pub(super) struct Decision<'a> {
     line: String,
 }
 
+pub(super) fn review_target<'a>(choices: &[Decision<'a>]) -> Option<&'a str> {
+    let mut eligible = choices.iter().filter(|row| {
+        row.fixed > 0
+            && row.candidate.package_check == "non_affecting"
+            && matches!(row.candidate.status.as_str(), "verified" | "partial")
+            && row.candidate.required_glibc_version.is_none()
+    });
+    let first = eligible.next()?;
+    eligible
+        .next()
+        .is_none()
+        .then_some(first.candidate.version.as_str())
+}
+
 impl VulnerabilityOutcome {
     pub(super) fn decisions(&self) -> Vec<Decision<'_>> {
         let Some(guidance) = &self.guidance else {
