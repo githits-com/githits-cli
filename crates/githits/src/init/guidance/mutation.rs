@@ -80,6 +80,18 @@ impl Outcome {
 }
 
 impl Plan {
+    // A verification-only review did not authorize any writes.
+    pub(crate) fn verify_skills(&self) -> Outcome {
+        let mut result = Outcome::default();
+        for target in &self.active {
+            result.record(target, Effect::Unchanged);
+        }
+        if !self.current() {
+            result.failures.push(Failure::Verification);
+        }
+        result
+    }
+
     pub(crate) fn install(&self) -> Outcome {
         let mut result = Outcome::default();
         for target in &self.active {
@@ -94,7 +106,7 @@ impl Plan {
     }
 
     pub(super) fn finish(&self, result: &mut Outcome) {
-        if !self.active.iter().all(Target::current) {
+        if !self.current() {
             result.failures.push(Failure::Verification);
         } else {
             result.clean(&self.historical, &self.active, &HashSet::new());

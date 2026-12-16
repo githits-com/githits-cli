@@ -5,7 +5,11 @@ mod render;
 mod tests;
 
 use console::{Key, Term};
+#[cfg(unix)]
+use nix::sys::termios::{self, SetArg};
 use std::io;
+#[cfg(windows)]
+use winsafe::{HSTD, co};
 
 #[derive(Default)]
 pub(crate) struct Choice {
@@ -235,11 +239,7 @@ impl Prompt {
     fn run(mut self) -> io::Result<Option<Self>> {
         #[cfg(unix)]
         let _mask = ChildMask::block()?;
-        let mut screen = Screen {
-            term: Term::stdout(),
-            lines: 0,
-        };
-        screen.term.hide_cursor()?;
+        let mut screen = Screen::open()?;
         loop {
             let (rows, cols) = screen.term.size();
             let frame = self.frame(rows.into(), cols.into());
@@ -252,8 +252,9 @@ impl Prompt {
                     tcflush(io::stdin(), FlushArg::TCIFLUSH)?;
                 }
                 #[cfg(windows)]
-                winsafe::HSTD::GetStdHandle(winsafe::co::STD_HANDLE::INPUT)
-                    .and_then(|mut input| input.leak().FlushConsoleInputBuffer())
+                screen
+                    .input
+                    .FlushConsoleInputBuffer()
                     .map_err(io::Error::other)?;
             }
             screen.show(&frame)?;
@@ -284,13 +285,53 @@ impl Prompt {
 struct Screen {
     term: Term,
     lines: usize,
+    #[cfg(unix)]
+    original: termios::Termios,
+    #[cfg(windows)]
+    input: HSTD,
+    #[cfg(windows)]
+    original: co::CONSOLE,
 }
 
 impl Screen {
+    fn open() -> io::Result<Self> {
+        // Console restores the saved mode after each key. Keep Ctrl-C a
+        // key through redraws too, until the cursor is visible again.
+        #[cfg(unix)]
+        let original = {
+            use termios::LocalFlags as Flags;
+            let original = termios::tcgetattr(io::stdin())?;
+            let mut keys = original.clone();
+            keys.local_flags
+                .remove(Flags::ISIG | Flags::ICANON | Flags::ECHO | Flags::ECHONL);
+            termios::tcsetattr(io::stdin(), SetArg::TCSANOW, &keys)?;
+            original
+        };
+        #[cfg(windows)]
+        let (input, original) = {
+            // The process owns the standard handle.
+            let input = HSTD::GetStdHandle(co::STD_HANDLE::INPUT)
+                .map_err(io::Error::other)?
+                .leak();
+            let original = input.GetConsoleMode().map_err(io::Error::other)?;
+            input
+                .SetConsoleMode(original & !co::CONSOLE::ENABLE_PROCESSED_INPUT)
+                .map_err(io::Error::other)?;
+            (input, original)
+        };
+        let screen = Self {
+            original,
+            #[cfg(windows)]
+            input,
+            term: Term::stdout(),
+            lines: 0,
+        };
+        screen.term.hide_cursor()?;
+        Ok(screen)
+    }
+
     fn clear(&mut self) -> io::Result<()> {
         if self.lines > 0 {
-            // Between key reads the terminal may echo a key below the frame.
-            self.term.clear_line()?;
             self.term.clear_last_lines(self.lines)?;
             self.lines = 0;
         }
@@ -309,6 +350,10 @@ impl Drop for Screen {
     fn drop(&mut self) {
         let _ = self.clear();
         let _ = self.term.show_cursor();
+        #[cfg(unix)]
+        let _ = termios::tcsetattr(io::stdin(), SetArg::TCSANOW, &self.original);
+        #[cfg(windows)]
+        let _ = self.input.SetConsoleMode(self.original);
     }
 }
 

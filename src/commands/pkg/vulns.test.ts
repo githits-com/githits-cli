@@ -371,6 +371,7 @@ describe("pkgVulnsAction", () => {
       includeTransitive?: boolean;
       includeTransitiveAdvisoryDetails?: boolean;
       includeVulnerabilityEvidence?: boolean;
+      bundledGuidanceView?: "text" | "json";
       compactJson?: boolean;
       compactEvidence?: boolean;
     };
@@ -383,6 +384,7 @@ describe("pkgVulnsAction", () => {
       includeTransitive: true,
       advisoryScope: "ALL",
       includeTransitiveAdvisoryDetails: true,
+      bundledGuidanceView: "json",
       includeVulnerabilityEvidence: false,
       compactJson: true,
       compactEvidence: true,

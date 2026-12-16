@@ -15,8 +15,18 @@ pub(crate) enum Outcome {
     Unsaved(&'static str),
     LoginNotSaved(String),
     // A shell override takes precedence over any file setting.
-    KeychainUnavailable(Option<String>),
-    CallbackExpired { no_browser: bool, port: Option<u16> },
+    KeychainUnavailable {
+        settings: Option<String>,
+        during_login: bool,
+    },
+    CallbackExpired {
+        no_browser: bool,
+        port: Option<u16>,
+    },
+    InvalidStorage {
+        error: Failure,
+        setting: String,
+    },
     InvalidOverride(&'static str),
 }
 
@@ -35,14 +45,22 @@ fn recover(error: Failure) -> Result<Check, Failure> {
     }
 }
 
-pub(crate) async fn check() -> Result<Check, Failure> {
+pub(crate) async fn check(guided: bool) -> Result<Check, Failure> {
     // Storage settings are local and recoverable. The service settings below
     // are validated only after setup has selected a local sign-in target.
     let token = override_status();
     let store = if token.is_none() {
-        match session::blocking(|| LocalAuth::configured(auth_scope()).map(Arc::new)).await {
+        match session::blocking(|| Ok(LocalAuth::resolve(auth_scope()).map(Arc::new))).await? {
             Ok(store) => Some(store),
-            Err(error) => return recover(error),
+            Err(error) => {
+                if guided && let Some(setting) = error.invalid_setting() {
+                    return Ok(Check::Done(Outcome::InvalidStorage {
+                        error: StorageMode::invalid(setting.clone()),
+                        setting,
+                    }));
+                }
+                return recover(error.into_failure());
+            }
         }
     } else {
         None
@@ -61,6 +79,15 @@ pub(crate) async fn check() -> Result<Check, Failure> {
         .await
         .and_then(staged_session_status);
     classify(status, store)
+}
+
+fn keychain_problem(store: &LocalAuth, message: &str, during_login: bool) -> Option<Outcome> {
+    store
+        .unavailable_keychain_settings(message)
+        .map(|path| Outcome::KeychainUnavailable {
+            settings: super::env_storage_mode().is_none().then_some(path),
+            during_login,
+        })
 }
 
 fn classify(
@@ -83,10 +110,8 @@ fn classify(
                     | "RATE_LIMITED"
             ) =>
         {
-            if let Some(path) = store.unavailable_keychain_settings(&error) {
-                Ok(Check::Done(Outcome::KeychainUnavailable(
-                    super::env_storage_mode().is_none().then_some(path),
-                )))
+            if let Some(outcome) = keychain_problem(&store, &error.message, false) {
+                Ok(Check::Done(outcome))
             } else {
                 recover(error)
             }
@@ -104,14 +129,26 @@ impl Pending {
         port: Option<u16>,
         write: impl Fn(&str),
     ) -> Result<Outcome, Failure> {
-        finish(
-            self.0.mode,
-            no_browser,
-            port,
-            LoginArgs::for_setup(no_browser, port)
-                .sign_in(self.0, write)
-                .await,
-        )
+        let result = LoginArgs::for_setup(no_browser, port)
+            .sign_in(self.0.clone(), write)
+            .await;
+        self.complete(no_browser, port, result)
+    }
+
+    fn complete(
+        self,
+        no_browser: bool,
+        port: Option<u16>,
+        result: Result<LoginOutcome, Failure>,
+    ) -> Result<Outcome, Failure> {
+        // Login checks storage again after the user answers the question.
+        if let Err(error) = &result
+            && let Some(message) = super::login::storage_reason(&error.message)
+            && let Some(outcome) = keychain_problem(&self.0, message, true)
+        {
+            return Ok(outcome);
+        }
+        finish(self.0.mode, no_browser, port, result)
     }
 }
 
@@ -163,7 +200,13 @@ pub(crate) fn unavailable_keychain_fixture() -> Outcome {
     // Use the ordinary path resolver without opening a real keychain.
     let store = LocalAuth::open("fixture".into(), StorageMode::Keychain).unwrap();
     let result = classify(Err(refused_keychain_write()), Arc::new(store));
-    let Ok(Check::Done(outcome @ Outcome::KeychainUnavailable(_))) = result else {
+    let Ok(Check::Done(
+        outcome @ Outcome::KeychainUnavailable {
+            during_login: false,
+            ..
+        },
+    )) = result
+    else {
         panic!("missing keychain guidance")
     };
     outcome
@@ -209,6 +252,19 @@ mod tests {
         result: Result<LoginOutcome, Failure>,
     ) -> Result<Outcome, Failure> {
         super::finish(mode, false, None, result)
+    }
+
+    #[test]
+    fn storage_recheck_keeps_keychain_recovery_after_consent() {
+        let (_home, store, _) = crate::auth::storage::tests::session_fixture_with_keychain_faults();
+        let error = crate::auth::login::storage_failure(refused_keychain_write());
+        assert!(matches!(
+            Pending(store).complete(true, None, Err(error)),
+            Ok(Outcome::KeychainUnavailable {
+                during_login: true,
+                ..
+            })
+        ));
     }
 
     #[test]
