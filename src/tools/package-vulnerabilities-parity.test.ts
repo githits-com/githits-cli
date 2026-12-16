@@ -1313,7 +1313,9 @@ it.each([false, true])(
     expect(
       cli.includes("Source results cover selected direct advisories."),
     ).toBe(directRows);
-    expect(cli).toContain("githits vulns --verbose -- 'GHSA-body-parser'");
+    expect(cli).toContain(
+      "githits vulns --verbose --json -- 'GHSA-body-parser'",
+    );
     expect(
       mcp.includes("Source results cover selected direct advisories."),
     ).toBe(directRows);
@@ -1376,7 +1378,7 @@ it.each([undefined, true])(
     }
     const cli = stripVTControlCharacters(writes.join("")).replace(/\s+/g, " ");
     expect(cli).toContain(
-      "Full dependency advisory report: githits vulns --verbose -- 'GHSA-body-parser'",
+      "Full dependency advisory report: githits vulns --verbose --json -- 'GHSA-body-parser'",
     );
     expect(cli).not.toContain("Source results cover");
     expect(cli).not.toContain("--details");
