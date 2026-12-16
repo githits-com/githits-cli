@@ -370,14 +370,14 @@ request original publication links for target advisories and display links for
 up to two confirmed findings per target. Detailed text and JSON need
 publication records on introduced, fixed and unchanged direct advisories and
 on transitive package rows in the public aggregate. JSON also needs them on
-current-version advisories. Latest version, advisory assessment, statement
-evidence, ranking, migration guides and Pub admission remain public API gaps.
-Standalone changelog statements differ from upgrade review's range analysis.
-The backend now serves [complete statement evidence](../implementation/pkg-upgrade-review.md#backend-operation-and-projections)
-on dev. The public API still needs to expose that selection in the aggregate
-so the Rust CLI and MCP can show the same evidence. Verify both hosts and the
-public API relay with the [30-review Django batch](open-backlog.md#mcp-output-size-for-large-upgrade-reviews),
-including peak memory and completion within the existing timeouts.
+current-version advisories. The native hosts now use the
+[public aggregate statement selectors](https://github.com/githits-com/githits-public-api/pull/208)
+for range evidence, risk counts, stable text ranking and migration guides.
+Compact batches request coverage without items. Detailed text and JSON share
+the standalone changelog renderer and projection without paging or a second
+request. See the [native contract](../implementation/rust-workspace.md)
+and the [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews).
+Latest version, advisory assessment and Pub admission remain gaps.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and

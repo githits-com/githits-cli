@@ -95,12 +95,13 @@ it("reports upgrade review gaps without deleting supported JSON fields", () => {
     ],
   };
   expect(compareUpgradeReviewJson(native, expected)).toEqual({
-    known: ["reviews.0.latestVersion", "reviews.0.changelog.statements"],
-    unexpected: [],
+    known: ["reviews.0.latestVersion"],
+    unexpected: ["reviews.0.changelog.statements"],
   });
   const drift = { reviews: [{ name: "test", changelog: { totalEntries: 2 } }] };
   expect(compareUpgradeReviewJson(drift, expected).unexpected).toEqual([
     "reviews.0.changelog.totalEntries",
+    "reviews.0.changelog.statements",
   ]);
   expect(compareUpgradeReviewJson(expected, expected)).toEqual({
     known: [],
@@ -121,20 +122,13 @@ it("retains dependency layout and advisory identity around known upgrade review 
       "    - EXAMPLE-1 high",
       "",
       "Changelog statements",
-      "  Statement evidence and classification coverage are",
-      "  unavailable.",
-      "  Changes filter: important (statement evidence",
-      "  unavailable).",
-      "  See pkg changelog npm:example@1..2 --changes important",
-      "  for standalone changelog evidence.",
+      "  2 require action",
       "",
       dependencies,
     ].join("\n");
   const expected =
     beginning +
     [
-      "  Migration guide available at https://example.test/guide",
-      "    (Guide)",
       "",
       "Security",
       "  Still present direct advisories",
@@ -148,11 +142,7 @@ it("retains dependency layout and advisory identity around known upgrade review 
       "",
       dependencies,
     ].join("\n");
-  const known = [
-    "changelog statements and classification coverage",
-    "migration guides",
-    "advisory publications",
-  ];
+  const known = ["advisory publications"];
   expect(compareUpgradeReviewText(native, expected)).toEqual({
     known,
     unexpected: [],
@@ -173,62 +163,22 @@ it("retains dependency layout and advisory identity around known upgrade review 
   });
 });
 
-it("compares whole upgrade rows when only the reference can rank statements", () => {
-  const title = "Upgrade review - 2 packages";
-  const a = "  npm:a 1 -> 2 (major)";
-  const b = "  npm:b 1 -> 2 (major)";
-  const rows = " | not deprecated | 0 unknowns";
-  const native = [
-    title,
-    "",
-    "Batch triage",
-    a + rows,
-    b + rows,
-    "  Classification coverage and ranking are unavailable. Rows follow input order.",
-    "",
-    "  Use verbose for full per-package evidence.",
-  ].join("\n");
-  const counts =
-    " | 1 act | 1 know | 0 too long to classify | versions: 1 classified | 0 labeled no impact";
+it("rejects missing guide links, statement counts and reordered triage rows", () => {
+  const rows = ["  npm:a 1 -> 2 (major)", "  npm:b 1 -> 2 (major)"];
   const expected = [
-    title,
-    "",
-    "Batch triage - statement totals",
-    b + counts + rows,
-    a + counts + rows,
-    "  Counts separate backend-confident statements from uncertain ones; ranking uses",
-    "  only confident action totals. Totals cover the whole range independently of the",
-    "  detailed statement filter.",
-    "  Counts reflect available agent classifications. Missing or unparseable notes are",
-    "  not evidence of no risk. Use verbose for full per-package quotes and evidence.",
+    ...rows,
+    "  2 require action",
+    "  Migration guide: https://example.test",
   ].join("\n");
-  expect(compareUpgradeReviewText(native, expected)).toEqual({
-    known: ["batch classification and ranking"],
-    unexpected: [],
-  });
-  expect(
-    compareUpgradeReviewText(
-      native.replace("  Use verbose for full per-package evidence.", ""),
-      expected,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
-  const detail = "\n\nnpm:a 1 -> 2 (major)\n\nSecurity\n  Direct: none";
-  const verbose = native.replace(
-    "\n\n  Use verbose for full per-package evidence.",
-    "",
-  );
-  expect(
-    compareUpgradeReviewText(verbose + detail, expected + detail).unexpected,
-  ).toEqual([]);
-  expect(
-    compareUpgradeReviewText(native + detail, expected + detail).unexpected,
-  ).toEqual(["terminal text"]);
-  expect(
-    compareUpgradeReviewText(
-      native.replace("not deprecated", "deprecated"),
-      expected,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
+  for (const actual of [
+    expected.replace("2 require", "1 require"),
+    expected.replace(rows.join("\n"), [...rows].reverse().join("\n")),
+    expected.split("  Migration guide")[0]!,
+  ]) {
+    expect(compareUpgradeReviewText(actual, expected).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
 });
 
 it("keeps resolver replay gaps and numeric transport precision explicit", () => {

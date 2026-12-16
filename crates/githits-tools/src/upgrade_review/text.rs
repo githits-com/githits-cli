@@ -6,11 +6,8 @@ use githits_api::{
     UpgradeSecurity, UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity, Url,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum UpgradeReviewSyntax {
-    Cli,
-    Mcp,
-}
+pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
+use crate::changelog::{analysis_notices, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -18,7 +15,6 @@ pub struct UpgradeReviewTextOptions {
     pub width: usize,
     pub color: bool,
     pub verbose: bool,
-    pub changelog_action: bool,
 }
 
 impl UpgradeReviewOutcome {
@@ -29,7 +25,15 @@ impl UpgradeReviewOutcome {
             advisory_links: Vec::new(),
             options,
         };
-        let reviews = &self.batch.reviews;
+        let mut reviews: Vec<_> = self.batch.reviews.iter().collect();
+        reviews.sort_by_key(|review| {
+            std::cmp::Reverse(
+                review
+                    .risk_coverage
+                    .as_ref()
+                    .map(|risk| risk.items_must_act_confident),
+            )
+        });
         let batch = reviews.len() > 1;
         report.line(
             &format!(
@@ -40,7 +44,7 @@ impl UpgradeReviewOutcome {
             "1",
         );
         if batch {
-            report.batch(self);
+            report.batch(self, &reviews);
         }
         if !batch || options.verbose {
             for review in reviews {
@@ -107,8 +111,7 @@ impl Text {
         }
     }
 
-    fn batch(&mut self, outcome: &UpgradeReviewOutcome) {
-        let reviews = &outcome.batch.reviews;
+    fn batch(&mut self, outcome: &UpgradeReviewOutcome, reviews: &[&UpgradeReview]) {
         let summary = outcome.summary();
         let with_transitive = reviews
             .iter()
@@ -152,36 +155,21 @@ impl Text {
         );
         self.section("Batch triage", "1");
         for review in reviews {
-            self.triage(review);
+            self.triage(review, outcome);
         }
         self.wrapped(
             "  ",
-            "Classification coverage and ranking are unavailable. Rows follow input order.",
+            "Ranked by confident action counts across the full range, before filtering. Uncertain counts are separate.",
             "  ",
             "",
         );
         if !self.options.verbose {
-            self.changes_filter(outcome);
             self.lines.push(String::new());
             self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
         }
     }
 
-    fn changes_filter(&mut self, outcome: &UpgradeReviewOutcome) {
-        if let Some(changes) = outcome.changes {
-            self.wrapped(
-                "  ",
-                &format!(
-                    "Changes filter: {} (statement evidence unavailable).",
-                    changes.name()
-                ),
-                "  ",
-                "",
-            );
-        }
-    }
-
-    fn triage(&mut self, review: &UpgradeReview) {
+    fn triage(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
         let security = review.security.as_ref();
         let current = security.and_then(|value| value.current.as_ref());
         let target = security.and_then(|value| value.target.as_ref());
@@ -254,21 +242,215 @@ impl Text {
             .dependency_issues
             .as_ref()
             .map(|value| issue_count(value) as u64);
-        self.line(&format!(
-            "  {} | {deprecation} | {direct} | {transitive} | {} peer dependency changes | {} compatibility notes | {} direct dependency changes | {} dependency issues | {} unknowns",
-            identity(review),
+        self.lines.push(String::new());
+        self.wrapped("  ", &identity(review), "    ", "1;36");
+        self.evidence(review, outcome, true);
+        self.wrapped("    ", &format!(
+            "{deprecation} | {direct} | {transitive} | {} peer dependency changes | {} compatibility notes | {} direct dependency changes | {} dependency issues | {} unknowns",
             display_count(peer, "not checked"),
             display_count(notes, "not checked"),
             display_count(dependency_count, "not checked"),
             display_count(issues, "not checked"),
             review.unknown_details.len(),
-        ), "");
+        ), "    ", "");
         if !self.options.verbose {
             if let Some(summary) = target {
                 self.compact_target_advisories(&summary.advisories);
             }
             for detail in &review.unknown_details {
                 self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
+            }
+        }
+    }
+
+    fn evidence(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome, triage: bool) {
+        let indent = if triage { "    " } else { "  " };
+        if !triage || !self.options.verbose {
+            self.guides(review, indent);
+        }
+        let Some(block) = &review.changelog_statements else {
+            self.wrapped(indent, "Statement evidence unavailable.", indent, "");
+            return;
+        };
+        if block.coverage.is_empty() {
+            self.wrapped(indent, "No release coverage available.", indent, "");
+            return;
+        }
+        if let Some(risk) = &review.risk_coverage {
+            self.risk_counts(risk, indent);
+        }
+        let selection = outcome.selection();
+        self.wrapped(
+            indent,
+            &format!(
+                "Selection: {selection} | {} matching statements of {} parsed.",
+                block.matching_count, block.total_count
+            ),
+            indent,
+            "",
+        );
+        let options = crate::ChangelogTextOptions {
+            syntax: self.options.syntax,
+            width: self.options.width,
+            color: self.options.color,
+        };
+        if triage {
+            if !self.options.verbose
+                && let Some(notice) =
+                    analysis_notices(&block.coverage, &review.registry, &review.name).first()
+            {
+                render_notice(&mut self.lines, notice, options);
+            }
+            return;
+        }
+        let Some(items) = &block.items else { return };
+        let unassessed: u64 = block
+            .coverage
+            .iter()
+            .map(|release| u64::from(release.statements_not_assessed))
+            .sum();
+        if unassessed > 0 {
+            self.wrapped(
+                indent,
+                &format!("{unassessed} statements not yet assessed."),
+                indent,
+                "",
+            );
+        }
+        let excluded = match selection {
+            "focused" => "Filter excludes no-impact statements.",
+            "actionable" => {
+                "Only action items. Excludes should-know, no-impact, unassessed and oversized statements."
+            }
+            "important" => "Filter excludes no-impact, unassessed and oversized statements.",
+            _ => "",
+        };
+        if !excluded.is_empty() {
+            self.wrapped(indent, excluded, indent, "");
+        }
+        if !items.is_empty() {
+            self.wrapped(
+                indent,
+                "! requires action | kind tags: should know | plain: no impact identified",
+                indent,
+                "",
+            );
+        }
+        self.releases(review, &block.coverage, items, options);
+    }
+
+    fn guides(&mut self, review: &UpgradeReview, indent: &str) {
+        for guide in review.migration_guides.iter().flatten() {
+            let label = guide.label.trim();
+            let label = if label == guide.url
+                || matches!(
+                    label.to_ascii_lowercase().as_str(),
+                    "" | "migration guide" | "upgrade guide"
+                ) {
+                String::new()
+            } else {
+                format!(" ({label})")
+            };
+            self.wrapped(
+                indent,
+                &format!("Migration guide{label}: {}", guide.url),
+                indent,
+                "",
+            );
+        }
+    }
+
+    fn risk_counts(&mut self, risk: &githits_api::UpgradeRiskCoverage, indent: &str) {
+        let act = tier_count(
+            "require action",
+            risk.items_must_act_confident,
+            risk.items_must_act_ambiguous,
+        );
+        let know = tier_count(
+            "should know",
+            risk.items_should_know_confident,
+            risk.items_should_know_ambiguous,
+        );
+        self.wrapped(
+            indent,
+            &format!(
+                "{act} | {know} | {} too long to classify | {} labeled no impact",
+                risk.items_unclassified, risk.items_no_impact
+            ),
+            indent,
+            "",
+        );
+        self.wrapped(
+            indent,
+            &format!(
+                "Versions: {} classified | {} not assessed | {} without notes | {} unparseable",
+                risk.versions_classified,
+                risk.versions_not_assessed,
+                risk.versions_without_notes,
+                risk.versions_unparseable
+            ),
+            indent,
+            "",
+        );
+        if risk.versions_without_notes > 0 || risk.versions_unparseable > 0 {
+            self.wrapped(
+                indent,
+                "Missing or unparseable notes are not evidence of no risk.",
+                indent,
+                "",
+            );
+        }
+    }
+
+    fn releases(
+        &mut self,
+        review: &UpgradeReview,
+        coverage: &[crate::ChangelogVersionCoverage],
+        items: &[githits_api::ChangelogStatement],
+        options: crate::ChangelogTextOptions,
+    ) {
+        let notices = analysis_notices(coverage, &review.registry, &review.name);
+        let mut items = items.iter().peekable();
+        for release in coverage {
+            let has_items = items
+                .peek()
+                .is_some_and(|item| item.version == release.version);
+            let notice = notices
+                .iter()
+                .find(|notice| notice.version == release.version);
+            if !has_items && release.statements_total > 0 && notice.is_none() {
+                continue;
+            }
+            let entry = review.changelog.as_ref().and_then(|log| {
+                log.entries
+                    .iter()
+                    .find(|entry| entry.version.as_ref() == Some(&release.version))
+            });
+            let mut title = release.version.clone();
+            if let Some(date) = entry.and_then(|entry| entry.published_at.as_deref()) {
+                title.push_str(&format!(" ({})", crate::changelog::date_label(date)));
+            }
+            self.lines.push(String::new());
+            self.wrapped("  ", &title, "  ", "1");
+            if let Some(notice) = notice {
+                render_notice(&mut self.lines, notice, options);
+            }
+            if has_items {
+                render_statements(
+                    &mut self.lines,
+                    std::iter::from_fn(|| items.next_if(|item| item.version == release.version)),
+                    options,
+                );
+            } else {
+                if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
+                    self.wrapped("    ", url, "    ", "");
+                }
+                let message = match release.status.as_str() {
+                    "without_notes" => "Upstream release notes unavailable.",
+                    "unparseable" => "Upstream notes contain no parsed statements.",
+                    _ => "No statements match this filter.",
+                };
+                self.wrapped("    ", message, "    ", "");
             }
         }
     }
@@ -280,37 +462,7 @@ impl Text {
         }
         self.deprecation(review.security.as_ref());
         self.section("Changelog statements", "1");
-        self.wrapped(
-            "  ",
-            "Statement evidence and classification coverage are unavailable.",
-            "  ",
-            "",
-        );
-        self.changes_filter(outcome);
-        if self.options.changelog_action {
-            let target = format!(
-                "{}:{}@{}..{}",
-                review.registry, review.name, review.current_version, review.target_version
-            );
-            let mut action = match self.options.syntax {
-                UpgradeReviewSyntax::Cli => format!("pkg changelog {target}"),
-                UpgradeReviewSyntax::Mcp => format!("pkg_changelog target={target:?}"),
-            };
-            if let Some(changes) = outcome.changes {
-                let name = changes.name();
-                let filter = match self.options.syntax {
-                    UpgradeReviewSyntax::Cli => format!(" --changes {name}"),
-                    UpgradeReviewSyntax::Mcp => format!(" changes={name:?}"),
-                };
-                action.push_str(&filter);
-            }
-            self.wrapped(
-                "  ",
-                &format!("See {action} for standalone changelog evidence."),
-                "  ",
-                "",
-            );
-        }
+        self.evidence(review, outcome, false);
         if review
             .changelog
             .as_ref()
@@ -730,6 +882,14 @@ impl Text {
                 "",
             );
         }
+    }
+}
+
+fn tier_count(label: &str, confident: u32, uncertain: u32) -> String {
+    if uncertain == 0 {
+        format!("{confident} {label}")
+    } else {
+        format!("{confident} {label} (+{uncertain} uncertain)")
     }
 }
 

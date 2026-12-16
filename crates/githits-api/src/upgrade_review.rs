@@ -16,6 +16,8 @@ pub struct UpgradeReviewRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_severity: Option<VulnerabilitySeverity>,
     #[serde(skip)]
+    pub changes: Option<&'a str>,
+    #[serde(skip)]
     pub fields: &'a [UpgradeReviewGroup],
 }
 
@@ -38,6 +40,11 @@ pub enum UpgradeReviewGroup {
     Compatibility,
     Changelog,
     ChangelogBody,
+    StatementClassification,
+    StatementFullText,
+    StatementCoverage,
+    RiskCoverage,
+    MigrationGuides,
 }
 
 impl UpgradeReviewGroup {
@@ -52,6 +59,11 @@ impl UpgradeReviewGroup {
             Self::Compatibility => "compatibility",
             Self::Changelog => "changelog",
             Self::ChangelogBody => "changelog.body",
+            Self::StatementClassification => "changelog.statements.classification",
+            Self::StatementFullText => "changelog.statements.full_text",
+            Self::StatementCoverage => "changelog.statements.coverage",
+            Self::RiskCoverage => "risk_coverage",
+            Self::MigrationGuides => "migration_guides",
         }
     }
 }
@@ -75,6 +87,40 @@ pub struct UpgradeReview {
     pub dependency_issues: Option<UpgradeDependencyIssues>,
     pub compatibility: Option<UpgradeCompatibility>,
     pub changelog: Option<UpgradeChangelog>,
+    pub changelog_statements: Option<UpgradeChangelogStatements>,
+    pub risk_coverage: Option<UpgradeRiskCoverage>,
+    pub migration_guides: Option<Vec<UpgradeMigrationGuide>>,
+}
+
+/// Complete range, independent of the sampled release entries.
+#[derive(Debug, Deserialize)]
+pub struct UpgradeChangelogStatements {
+    pub total_count: u32,
+    pub matching_count: u32,
+    pub coverage: Vec<crate::ChangelogVersionCoverage>,
+    pub items: Option<Vec<crate::ChangelogStatement>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct UpgradeRiskCoverage {
+    pub versions_classified: u32,
+    pub versions_not_assessed: u32,
+    pub versions_without_notes: u32,
+    pub versions_unparseable: u32,
+    #[serde(rename(serialize = "unitsNoImpact"))]
+    pub items_no_impact: u32,
+    pub items_must_act_confident: u32,
+    pub items_must_act_ambiguous: u32,
+    pub items_should_know_confident: u32,
+    pub items_should_know_ambiguous: u32,
+    pub items_unclassified: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct UpgradeMigrationGuide {
+    pub url: String,
+    pub label: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -237,6 +283,9 @@ impl UpgradeReviewApi for ApiClient {
                 .collect::<Vec<_>>()
                 .join(",");
             http_request = http_request.query(&[("fields", selectors)]);
+        }
+        if let Some(changes) = request.changes {
+            http_request = http_request.query(&[("changes", changes)]);
         }
         let response = self.send(http_request, "POST", url.path()).await?;
         if !response.status.is_success() {

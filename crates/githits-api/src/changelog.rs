@@ -158,6 +158,18 @@ pub struct ChangelogStatementCoverage {
     pub statements_unclassified: Option<u32>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct ChangelogVersionCoverage {
+    pub version: String,
+    pub status: String,
+    pub statements_total: u32,
+    pub statements_assessed: u32,
+    pub statements_not_assessed: u32,
+    pub statements_no_impact: u32,
+    pub statements_unclassified: u32,
+}
+
 impl ChangelogApi for ApiClient {
     async fn package_changelog(
         &self,

@@ -31,7 +31,7 @@ pub(crate) struct UpgradeReviewArgs {
     /// Minimum direct advisory severity: low, medium, high, or critical.
     #[arg(long)]
     min_severity: Option<String>,
-    /// Detailed changelog filter: actionable, important, or all.
+    /// Detailed changelog filter: actionable, important, or all (default: focused).
     #[arg(long)]
     changes: Option<String>,
     /// Show full batch reports and expand dependency change examples.
@@ -49,7 +49,6 @@ impl UpgradeReviewArgs {
             width: terminal::stdout_width(80),
             color: terminal::stdout_color(),
             verbose: self.verbose,
-            changelog_action: true,
         };
         let format = if self.json {
             Format::Json
@@ -226,7 +225,6 @@ pub(crate) async fn execute(input: UpgradeReviewInput) -> Result<String, Failure
         width: 80,
         color: false,
         verbose: input.verbose == Some(true),
-        changelog_action: true,
     };
     let query = input.prepare()?;
     let environment = Environment::from_env()?;

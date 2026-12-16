@@ -68,39 +68,11 @@ impl ChangelogOutcome {
 
     pub(super) fn notices(&self) -> Vec<Notice<'_>> {
         if let Some(statements) = &self.statements {
-            statements
-                .coverage
-                .iter()
-                .filter(|coverage| {
-                    coverage.status == "not_assessed" || coverage.statements_not_assessed > 0
-                })
-                .map(|coverage| {
-                    let target = format!(
-                        "{}:{}@{}",
-                        self.query.target.registry, self.query.target.name, coverage.version
-                    );
-                    let operand = if target
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"_:@/.-".contains(&byte))
-                    {
-                        target.clone()
-                    } else {
-                        crate::format::shell_quote(&target)
-                    };
-                    Notice {
-                        version: &coverage.version,
-                        kind: "classification_incomplete",
-                        message: INCOMPLETE_CHANGELOG_ANALYSIS,
-                        retry: Some(Retry {
-                            cli: format!("githits pkg changelog {operand}"),
-                            mcp: McpRetry {
-                                tool: "pkg_changelog",
-                                arguments: json!({"target": target}),
-                            },
-                        }),
-                    }
-                })
-                .collect()
+            analysis_notices(
+                &statements.coverage,
+                self.query.target.registry,
+                &self.query.target.name,
+            )
         } else if self.query.mode() == ChangelogMode::Exact
             && self.query.view == ChangelogView::Statements
             && self.has_changelog != Some(false)
@@ -121,8 +93,8 @@ impl ChangelogOutcome {
 }
 
 #[derive(Serialize)]
-pub(super) struct Notice<'a> {
-    pub(super) version: &'a str,
+pub(crate) struct Notice<'a> {
+    pub(crate) version: &'a str,
     kind: &'static str,
     pub(super) message: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -161,7 +133,43 @@ fn project_entry(
     result
 }
 
-fn project_statement(item: &ChangelogStatement) -> Value {
+pub(crate) fn analysis_notices<'a>(
+    coverage: &'a [super::ChangelogVersionCoverage],
+    registry: &str,
+    name: &str,
+) -> Vec<Notice<'a>> {
+    coverage
+        .iter()
+        .filter(|coverage| {
+            coverage.status == "not_assessed" || coverage.statements_not_assessed > 0
+        })
+        .map(|coverage| {
+            let target = format!("{}:{}@{}", registry, name, coverage.version);
+            let operand = if target
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_:@/.-".contains(&byte))
+            {
+                target.clone()
+            } else {
+                crate::format::shell_quote(&target)
+            };
+            Notice {
+                version: &coverage.version,
+                kind: "classification_incomplete",
+                message: INCOMPLETE_CHANGELOG_ANALYSIS,
+                retry: Some(Retry {
+                    cli: format!("githits pkg changelog {operand}"),
+                    mcp: McpRetry {
+                        tool: "pkg_changelog",
+                        arguments: json!({"target": target}),
+                    },
+                }),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
     let mut result = json!({
         "version": item.version,
         "position": item.position,

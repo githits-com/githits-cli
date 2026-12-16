@@ -23,7 +23,7 @@ impl UpgradeReviewOutcome {
     pub fn json(&self) -> Value {
         let mut result = json!({
             "summary": self.summary(),
-            "reviews": self.batch.reviews.iter().map(project_review).collect::<Vec<_>>(),
+            "reviews": self.batch.reviews.iter().map(|review| project_review(review, self.selection())).collect::<Vec<_>>(),
         });
         optional(
             &mut result,
@@ -80,7 +80,7 @@ pub(super) fn has_changes(group: &UpgradeChangeGroup) -> bool {
     !group.added.is_empty() || !group.removed.is_empty() || !group.changed.is_empty()
 }
 
-fn project_review(review: &UpgradeReview) -> Value {
+fn project_review(review: &UpgradeReview, selection: &str) -> Value {
     let mut result = json!({
         "registry": review.registry,
         "name": review.name,
@@ -94,6 +94,35 @@ fn project_review(review: &UpgradeReview) -> Value {
         &mut result,
         "changelog",
         review.changelog.as_ref().map(project_changelog),
+    );
+    if let Some(risk) = &review.risk_coverage {
+        result["changelog"]["riskCoverage"] = json!(risk);
+    }
+    if let Some(block) = &review.changelog_statements {
+        let statements = &mut result["changelog"]["statements"];
+        *statements = json!({
+            "selection": selection,
+            "totalCount": block.total_count,
+            "matchingCount": block.matching_count,
+            "coverage": block.coverage,
+        });
+        if let Some(items) = &block.items {
+            statements["count"] = json!(items.len());
+            statements["items"] = items
+                .iter()
+                .map(crate::changelog::project_statement)
+                .collect();
+        }
+        let notices =
+            crate::changelog::analysis_notices(&block.coverage, &review.registry, &review.name);
+        if !notices.is_empty() {
+            result["changelog"]["analysis"] = json!(notices);
+        }
+    }
+    optional(
+        &mut result,
+        "migrationGuides",
+        review.migration_guides.as_ref(),
     );
     optional(
         &mut result,

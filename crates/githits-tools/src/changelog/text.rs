@@ -91,21 +91,7 @@ impl ChangelogOutcome {
                 .iter()
                 .filter(|notice| Some(notice.version) == version)
             {
-                prose(&mut lines, notice.message, "  ", options.width);
-                if let Some(retry) = &notice.retry {
-                    let command = match options.syntax {
-                        ChangelogSyntax::Cli => retry.cli.clone(),
-                        ChangelogSyntax::Mcp => {
-                            format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
-                        }
-                    };
-                    prose(
-                        &mut lines,
-                        &format!("Please retry later with {command}"),
-                        "  ",
-                        options.width,
-                    );
-                }
+                render_notice(&mut lines, notice, options);
             }
             let items = self.statements.as_ref().map(|block| {
                 block
@@ -234,7 +220,29 @@ fn statement_summary(
     }
 }
 
-fn render_statements<'a>(
+pub(crate) fn render_notice(
+    lines: &mut Vec<String>,
+    notice: &super::project::Notice<'_>,
+    options: ChangelogTextOptions,
+) {
+    prose(lines, notice.message, "  ", options.width);
+    if let Some(retry) = &notice.retry {
+        let command = match options.syntax {
+            ChangelogSyntax::Cli => retry.cli.clone(),
+            ChangelogSyntax::Mcp => {
+                format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
+            }
+        };
+        prose(
+            lines,
+            &format!("Please retry later with {command}"),
+            "  ",
+            options.width,
+        );
+    }
+}
+
+pub(crate) fn render_statements<'a>(
     lines: &mut Vec<String>,
     items: impl Iterator<Item = &'a ChangelogStatement>,
     options: ChangelogTextOptions,
@@ -434,7 +442,7 @@ fn source_label(source: Option<&str>) -> &str {
     }
 }
 
-fn date_label(value: &str) -> &str {
+pub(crate) fn date_label(value: &str) -> &str {
     let bytes = value.as_bytes();
     if bytes.len() >= 10
         && bytes[..10].iter().enumerate().all(|(index, byte)| {

@@ -60,6 +60,12 @@ pub struct UpgradeReviewOutcome {
     changes: Option<Changes>,
 }
 
+impl UpgradeReviewOutcome {
+    fn selection(&self) -> &'static str {
+        self.changes.map_or("focused", Changes::name)
+    }
+}
+
 impl UpgradeReviewInput {
     pub fn prepare(self) -> Result<UpgradeReviewQuery, ToolError> {
         self.prepare_with_version_fields("current_version", "target_version")
@@ -178,25 +184,30 @@ impl UpgradeReviewQuery {
     pub async fn run(self, api: &impl UpgradeReviewApi) -> Result<UpgradeReviewOutcome, ToolError> {
         use UpgradeReviewGroup::{
             Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
-            DirectSecurity, DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
+            DirectSecurity, DirectSecurityPublications, MigrationGuides, RiskCoverage,
+            StatementClassification, StatementCoverage, StatementFullText, TransitiveDependencies,
+            TransitiveSecurity,
         };
-        let direct_security =
-            if self.packages.len() > 1 && self.format == Format::Text && !self.verbose {
-                DirectSecurityPublications
-            } else {
-                DirectSecurity
-            };
+        let compact = self.packages.len() > 1 && self.format == Format::Text && !self.verbose;
+        let direct_security = if compact {
+            DirectSecurityPublications
+        } else {
+            DirectSecurity
+        };
         let mut fields = vec![
             direct_security,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
         ];
-        fields.push(if self.format == Format::Json {
-            ChangelogBody
+        if compact {
+            fields.push(StatementCoverage);
+        } else if self.format == Format::Json {
+            fields.extend([ChangelogBody, StatementClassification, StatementFullText]);
         } else {
-            Changelog
-        });
+            fields.extend([Changelog, StatementClassification]);
+        }
+        fields.extend([RiskCoverage, MigrationGuides]);
         if self.include_transitive_security {
             fields.push(TransitiveSecurity);
         }
@@ -218,6 +229,7 @@ impl UpgradeReviewQuery {
                 packages: &packages,
                 min_severity: self.min_severity,
                 fields: &fields,
+                changes: Some(self.changes.map_or("focused", Changes::name)),
             })
             .await
             .map_err(ToolError::from_batch_api)?;

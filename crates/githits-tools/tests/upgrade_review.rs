@@ -7,13 +7,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use UpgradeReviewGroup::{
     Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies, DirectSecurity,
-    DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
+    DirectSecurityPublications, MigrationGuides, RiskCoverage, StatementClassification,
+    StatementCoverage, StatementFullText, TransitiveDependencies, TransitiveSecurity,
 };
 
 struct Fixture {
     calls: AtomicUsize,
     response: Value,
     expected_pairs: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+    expected_changes: &'static str,
     expected_fields: &'static [UpgradeReviewGroup],
     expected_severity: Option<VulnerabilitySeverity>,
 }
@@ -37,6 +39,7 @@ impl UpgradeReviewApi for Fixture {
             })
             .collect::<Vec<_>>();
         assert_eq!(pairs, self.expected_pairs);
+        assert_eq!(request.changes, Some(self.expected_changes));
         assert_eq!(request.fields, self.expected_fields);
         assert_eq!(request.min_severity, self.expected_severity);
         Ok(serde_json::from_value(self.response.clone()).unwrap())
@@ -60,7 +63,7 @@ fn review(registry: &str, name: &str, from: &str, to: &str) -> Value {
 }
 
 #[tokio::test]
-async fn projects_security_and_changelog_evidence_without_synthesizing_classification() {
+async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let pair = json!({"registry":" NPM ", "package_name":" @fixture/example ",
         "current_version":"1.0.0","target_version":"2.0.0"});
     let go = json!({"registry":"go","package_name":"example.org/project",
@@ -111,6 +114,20 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         "section":"current_vulnerabilities","code":"vulnerability_checks_incomplete",
         "message":"Some checks are still running.","retryable":true
     }]);
+    npm["risk_coverage"] = risk(1, 2);
+    npm["migration_guides"] = json!([{"label":"Moving to v2","url":"https://example.org/v2"}]);
+    npm["changelog_statements"] = json!({
+        "matching_count":1,"total_count":8,
+        "coverage":[{"version":"1.5","status":"not_assessed","statements_total":8,
+            "statements_assessed":7,"statements_not_assessed":1,"statements_no_impact":4,
+            "statements_unclassified":0}],
+        "items":[{"version":"1.5","position":2,"source_index":0,"source_position":2,
+            "source":"github_release","url":"https://example.org/1.5","heading":"Breaking",
+            "text":"Remove old","text_truncated":true,"full_text":"Remove old interface.",
+            "context":{"text":"Before","text_truncated":true,"full_text":"Before upgrading"},
+            "classification":{"tier":"must_act","kind":"removes_or_renames_api","tier_confidence":0.95,
+                "model":"fixture","formulation":"v1","ambiguous":false}}]
+    });
     let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
     let api = Fixture {
         calls: AtomicUsize::new(0),
@@ -126,9 +143,14 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             TransitiveDependencies,
             Compatibility,
             ChangelogBody,
+            StatementClassification,
+            StatementFullText,
+            RiskCoverage,
+            MigrationGuides,
             TransitiveSecurity,
             DependencyIssues,
         ],
+        expected_changes: "important",
         expected_severity: Some(VulnerabilitySeverity::High),
     };
     let outcome = input(json!({"packages":[pair,blank,go,pair],"format":"json",
@@ -198,9 +220,16 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         supported["changelog"]["entries"][0],
         json!({"version":null,"detailSource":"changelog_file","body":"Original notes","headline":"Notes"})
     );
-    for absent in ["statements", "riskCoverage", "sampledEntries", "analysis"] {
-        assert!(supported["changelog"].get(absent).is_none());
-    }
+    let log = &supported["changelog"];
+    assert_eq!(log["riskCoverage"]["unitsNoImpact"], 4);
+    assert_eq!(log["statements"]["selection"], "important");
+    assert_eq!(log["statements"]["coverage"][0]["statementsNotAssessed"], 1);
+    let item = &log["statements"]["items"][0];
+    assert_eq!(item["fullText"], "Remove old interface.");
+    assert_eq!(item["classification"]["tierConfidence"], 0.95);
+    assert_eq!(item["context"]["fullText"], "Before upgrading");
+    assert_eq!(log["analysis"][0]["version"], "1.5");
+    assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
     assert!(supported.get("latestVersion").is_none());
     assert!(
         supported["security"]["introduced"][0]
@@ -212,12 +241,12 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         (
             UpgradeReviewSyntax::Cli,
             "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.0.0..2.0.0 --changes important",
+            "pkg changelog npm:@fixture/example@1.5",
         ),
         (
             UpgradeReviewSyntax::Mcp,
             r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
-            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0" changes="important""#,
+            r#"pkg_changelog {"target":"npm:@fixture/example@1.5"}"#,
         ),
     ] {
         let text = outcome.text(UpgradeReviewTextOptions {
@@ -225,30 +254,25 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             width: 54,
             color: false,
             verbose: true,
-            changelog_action: true,
         });
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(text.starts_with("Upgrade review - 3 packages\n"));
         assert!(!text.contains('\x1b'));
-        assert!(words.contains(
-            "Classification coverage and ranking are unavailable. Rows follow input order."
-        ));
-        assert!(words.contains("Statement evidence and classification coverage are unavailable."));
+        assert!(words.contains("1 require action (+2 uncertain)"));
+        assert!(words.contains("[!removal] Remove old"));
+        assert!(words.contains("Migration guide (Moving to v2): https://example.org/v2"));
         assert!(words.contains(advisory_action));
-        assert!(words.contains(&format!(
-            "See {changelog_action} for standalone changelog evidence."
-        )));
-        assert!(words.contains("Changes filter: important (statement evidence unavailable)."));
+        assert!(words.contains(changelog_action));
+        assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
         assert!(!words.contains("Use verbose for full per-package evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,
             color: false,
             verbose: false,
-            changelog_action: false,
         });
         assert!(compact.contains("  Use verbose for full per-package evidence."));
-        assert!(!compact.contains(changelog_action));
+        assert!(!compact.contains("Remove old"));
         assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
@@ -263,6 +287,13 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
                     .unwrap()
         );
     }
+}
+
+fn risk(confident: u32, uncertain: u32) -> Value {
+    json!({"versions_classified":1,"versions_not_assessed":0,"versions_without_notes":0,
+        "versions_unparseable":0,"items_no_impact":4,"items_must_act_confident":confident,
+        "items_must_act_ambiguous":uncertain,"items_should_know_confident":0,
+        "items_should_know_ambiguous":0,"items_unclassified":0})
 }
 
 #[tokio::test]
@@ -284,6 +315,15 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
     });
+    confirmed["risk_coverage"] = risk(0, 5);
+    partial["risk_coverage"] = risk(1, 0);
+    partial["migration_guides"] =
+        json!([{"url":"https://example.org/guide","label":"Migration guide"}]);
+    for row in [&mut confirmed, &mut partial] {
+        row["changelog_statements"] = json!({"total_count":9,"matching_count":5,"coverage":[
+            {"version":"2","status":"classified","statements_total":9,"statements_assessed":9,
+            "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
+    }
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -293,9 +333,12 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
-            Changelog,
+            StatementCoverage,
+            RiskCoverage,
+            MigrationGuides,
             TransitiveSecurity,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let outcome = input(json!({"packages": [
@@ -307,13 +350,15 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         width: 72,
         color: false,
         verbose: false,
-        changelog_action: false,
     };
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(
         "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
     ));
+    assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
+    assert!(words.contains("Migration guide: https://example.org/guide"));
+    assert!(words.contains("0 require action (+5 uncertain)"));
     assert!(words.contains("1 without a verified fix"));
     assert!(words.contains("target: assessment incomplete"));
     assert_eq!(text.matches("Open on target:").count(), 1);
@@ -371,8 +416,11 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
-            Changelog,
+            StatementCoverage,
+            RiskCoverage,
+            MigrationGuides,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let mut batch = json!({"skip_transitive_security": true, "packages": [
@@ -391,7 +439,6 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             width: 72,
             color: false,
             verbose: false,
-            changelog_action: false,
         });
         let (body, footer) = text.split_once("Advisory sources\n").unwrap();
         let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
@@ -418,6 +465,9 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
         ],
         ..api
     };
@@ -441,7 +491,11 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
             TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let projected = input(
@@ -458,9 +512,8 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
         width: 54,
         color: false,
         verbose: false,
-        changelog_action: false,
     });
-    assert!(text.contains("Statement evidence and classification coverage"));
+    assert!(text.contains("Statement evidence unavailable"));
     assert!(!text.contains("pkg_changelog"));
     let projected = projected.json();
     assert!(projected.get("filter").is_none());
@@ -483,8 +536,12 @@ async fn rejects_an_inconsistent_batch_count() {
             TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
             TransitiveSecurity,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let outcome = input(

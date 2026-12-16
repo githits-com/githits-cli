@@ -2499,7 +2499,7 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|migrationGuides|changelog\.(?:analysis|riskCoverage|sampledEntries|statements)|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:latestVersion|changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
@@ -2510,8 +2510,6 @@ export function compareUpgradeReviewJson(
   );
 }
 
-const UPGRADE_REVIEW_HEADING = /^\S+:\S+ \S+ -> \S+ \([^)]+\)$/;
-
 export function compareUpgradeReviewText(
   actual: string,
   expected: string,
@@ -2521,91 +2519,7 @@ export function compareUpgradeReviewText(
   actual = `${actual.trimEnd()}\n`;
   expected = `${expected.trimEnd()}\n`;
   const known = new Set<string>();
-  let foldBatchSummary = false;
   let foldSecurity = false;
-  const edit = (pattern: RegExp, replacement: string, label: string): void => {
-    const next = expected.replace(pattern, replacement);
-    if (next !== expected) known.add(label);
-    expected = next;
-  };
-
-  const missingStatements =
-    /^ {2}Statement evidence and classification coverage are\s+unavailable\.\n/gm;
-  const unavailableFilter =
-    /^ {2}Changes\s+filter:\s+(?:actionable|important|all)\s+\(statement\s+evidence\s+unavailable\)\.\n/gm;
-  if (actual.match(missingStatements)) {
-    const removed = expected.replace(
-      /^Changelog statements\n(?:(?:[ \t][^\n]*)?\n)*/gm,
-      (section) => {
-        known.add("changelog statements and classification coverage");
-        return section
-          .replace(/\s+/g, " ")
-          .includes("Using package-version metadata for the release list.")
-          ? "Changelog statements\n  Using package-version metadata for the release list.\n\n"
-          : "Changelog statements\n\n";
-      },
-    );
-    if (removed !== expected) {
-      expected = removed;
-      actual = actual
-        .replace(missingStatements, "")
-        .replace(unavailableFilter, "")
-        .replace(
-          /^ {2}See\s+(?:pkg\s+changelog\s+\S+(?:\s+--changes\s+\w+)?|pkg_changelog\s+target="[^"]+"(?:\s+changes="\w+")?)\s+for\s+standalone\s+changelog\s+evidence\.\n/gm,
-          "",
-        );
-    }
-  }
-
-  const unranked =
-    /^ {2}Classification coverage and ranking are unavailable\.\s+Rows follow input order\.\n?/m;
-  if (
-    unranked.test(actual) &&
-    expected.includes("Batch triage - statement totals")
-  ) {
-    actual = actual.replace(unranked, "").replace(unavailableFilter, "");
-    foldBatchSummary = true;
-    edit(
-      /^Batch triage - statement totals$/gm,
-      "Batch triage",
-      "batch classification and ranking",
-    );
-    edit(
-      /^ {2}(\S+:\S+ [^\n|]+?) \| \d+ act[^\n]*? \| \d+ labeled no impact(?= \| )/gm,
-      "  $1",
-      "batch classification and ranking",
-    );
-    edit(
-      /\s*\|\s*\d+ with\s+classification\s+coverage\s+gaps/g,
-      "",
-      "batch classification and ranking",
-    );
-    edit(
-      new RegExp(
-        "^ {2}" +
-          [
-            "Counts separate backend-confident statements from uncertain ones; ranking uses only confident action totals.",
-            "Totals cover the whole range independently of the detailed statement filter.",
-            "Counts reflect available agent classifications.",
-            "Missing or unparseable notes are not evidence of no risk.",
-            "Use verbose for full per-package quotes and evidence.",
-          ]
-            .join(" ")
-            .replaceAll(".", "\\.")
-            .replaceAll(" ", "\\s+"),
-        "gm",
-      ),
-      expected.split("\n").some((line) => UPGRADE_REVIEW_HEADING.test(line))
-        ? ""
-        : "\n  Use verbose for full per-package evidence.",
-      "batch classification and ranking",
-    );
-  }
-  edit(
-    /^ {2}Migration guide available at(?: +https?:\/\/\S+)?[^\S\n]*\n(?: {4}[^\n]*(?:\n|$))*/gm,
-    "",
-    "migration guides",
-  );
   const withoutSources = expected.replace(
     /^Advisory sources\n(?:(?:[ \t][^\n]*)?\n)*/gm,
     "",
@@ -2620,16 +2534,9 @@ export function compareUpgradeReviewText(
   }
   const comparable = (value: string): string => {
     const sections = value.trimEnd().split(/\n{2,}/);
-    return (
-      foldBatchSummary ? orderUnrankedUpgradeSections(sections) : sections
-    )
+    return sections
       .map((section) => {
-        if (
-          (foldSecurity && section.startsWith("Security\n")) ||
-          (foldBatchSummary &&
-            section.startsWith("Upgrade review - ") &&
-            section.includes("\nAcross packages: "))
-        ) {
+        if (foldSecurity && section.startsWith("Security\n")) {
           // Removing the gap words changes wrapping inside these sections only.
           return section.replace(/\s+/g, " ");
         }
@@ -2642,38 +2549,6 @@ export function compareUpgradeReviewText(
     unexpected:
       comparable(actual) === comparable(expected) ? [] : ["terminal text"],
   };
-}
-
-function orderUnrankedUpgradeSections(sections: string[]): string[] {
-  const detailStart = sections.findIndex((section) =>
-    UPGRADE_REVIEW_HEADING.test(section),
-  );
-  const leading = (
-    detailStart < 0 ? sections : sections.slice(0, detailStart)
-  ).map((section) => {
-    if (!section.startsWith("Batch triage\n")) return section;
-    // Preserve each row and its attached unknown-evidence lines as one unit.
-    const [heading, ...rows] = section.split(/\n(?= {2}\S+:\S+ [^\n]+? \| )/);
-    return [heading, ...rows.sort()].join("\n");
-  });
-  if (detailStart < 0) return leading;
-  const reports: string[][] = [];
-  let footer: string | undefined;
-  for (const section of sections.slice(detailStart)) {
-    if (UPGRADE_REVIEW_HEADING.test(section)) {
-      reports.push([section]);
-    } else if (section.startsWith("Advisory sources\n")) {
-      footer = section;
-    } else {
-      reports.at(-1)?.push(section);
-    }
-  }
-  reports.sort(([left = ""], [right = ""]) => left.localeCompare(right));
-  return [
-    ...leading,
-    ...reports.flat(),
-    ...(footer === undefined ? [] : [footer]),
-  ];
 }
 
 async function runUpgradeReviewCliSubset(
@@ -2857,6 +2732,23 @@ async function runUpgradeReviewCliSubset(
           actual.summary.total === identities.length,
           `${context}: incorrect review count`,
         );
+        if (options.target.kind === "native") {
+          for (const review of actual.reviews) {
+            assertRecord(review, context);
+            assertRecord(review.changelog, context);
+            assertRecord(review.changelog.riskCoverage, context);
+            assert(Array.isArray(review.migrationGuides), context);
+            const statements = review.changelog.statements;
+            assertRecord(statements, context);
+            assert(
+              statements.selection === (mcp.changes ?? "focused") &&
+                Array.isArray(statements.coverage) &&
+                Array.isArray(statements.items) &&
+                statements.items.length === statements.matchingCount,
+              `${context}: incomplete statement selection`,
+            );
+          }
+        }
         if (label === "unknown version") {
           const details = asComparisonRecord(actual.reviews[0])?.unknownDetails;
           assert(
@@ -2875,17 +2767,26 @@ async function runUpgradeReviewCliSubset(
         );
         if (options.target.kind === "native") {
           assert(
-            /classification coverage/i.test(actual) &&
-              actual.includes("unavailable"),
+            actual.includes("Selection:") ||
+              actual.includes("No release coverage available."),
             `${context}: missing coverage guidance`,
           );
           if (identities.length > 1) {
-            assertDeepEqual(
-              [...actual.matchAll(/^ {2}[^ :]+:([^ ]+) [^\n|]+ \| /gm)].map(
-                (match) => match[1],
+            const rows = [
+              ...actual.matchAll(
+                /^ {2}[^ :]+:([^ ]+) [^\n]+? \(\w+\)\n {4}(\d+) require action/gm,
               ),
-              identities,
-              `${context}: triage pair order or duplicates changed`,
+            ];
+            assertDeepEqual(
+              rows.map((match) => match[1]).sort(),
+              [...identities].sort(),
+              `${context}: triage pairs or duplicates changed`,
+            );
+            const counts = rows.map((match) => Number(match[2]));
+            assertDeepEqual(
+              counts,
+              [...counts].sort((a, b) => b - a),
+              `${context}: incorrect ranking`,
             );
           }
         }
