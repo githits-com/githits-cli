@@ -281,26 +281,26 @@ impl<'a> Hosted<'a> {
         let Ok(context) = Context::new(paths, scope) else {
             return;
         };
-        let checks = async {
-            let mut checked = Vec::new();
-            for target in targets {
-                if !target.supported(&context).await {
-                    continue;
-                }
-                if target.family == Family::Claude {
-                    self.claude_login = Some(target.preview());
-                }
-                let status = target.probe(&context).await;
-                if status == Status::Authenticated {
-                    self.confirm(target.id);
-                }
-                checked.push((target, status));
+        let mut checked = Vec::new();
+        for target in targets {
+            // Watch each command on its own. Watching the whole loop could
+            // start the next host's command before noticing Ctrl-C.
+            match interactive::probe(target.supported(&context)).await {
+                None => return self.cancel(ui),
+                Some(false) => continue,
+                Some(true) => (),
             }
-            checked
-        };
-        let Some(checked) = interactive::probe(checks).await else {
-            return self.cancel(ui);
-        };
+            if target.family == Family::Claude {
+                self.claude_login = Some(target.preview());
+            }
+            let Some(status) = interactive::probe(target.probe(&context)).await else {
+                return self.cancel(ui);
+            };
+            if status == Status::Authenticated {
+                self.confirm(target.id);
+            }
+            checked.push((target, status));
+        }
         if checked.is_empty() {
             return;
         }

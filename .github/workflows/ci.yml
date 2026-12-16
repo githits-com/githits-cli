@@ -287,6 +287,9 @@ jobs:
       - name: Test release CLI against Windows Credential Manager
         if: runner.os == 'Windows'
         timeout-minutes: 2
+        env:
+          # This runner is a disposable VM with an empty Credential Manager.
+          GITHITS_KEYCHAIN_SMOKE: windows
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
       - name: Compare TypeScript and native MCP setup on Windows

@@ -575,12 +575,12 @@ for file locations and [Rust host compatibility](auth.md#rust-host-compatibility
 for interoperability.
 
 The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
-CLI and its release-mode test binary. The wrapper starts an unlocked disposable
+CLI and its test binary. The wrapper starts an unlocked disposable
 Secret Service on a private session bus. The native CLI reads a TypeScript
 fixture, refreshes it against loopback OAuth, and logs out after TypeScript
-checks the rotated record. A release-mode test also creates a native item for
-the TypeScript reader. The Windows Test job runs the same fixture in the fresh
-hosted runner's Credential Manager and checks replacement across the chunk
+checks the rotated record. A Rust test also creates a native item for
+the TypeScript reader. The Windows Test job runs the same fixture in its
+disposable runner's Credential Manager and checks replacement across the chunk
 limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
