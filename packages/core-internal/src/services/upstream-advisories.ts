@@ -9,7 +9,29 @@ export const UPSTREAM_ADVISORIES = `upstreamAdvisories {
   }
 }`;
 
-export const upstreamAdvisoriesSchema = z
+export interface UpstreamAdvisories {
+  truncated: boolean;
+  entries: {
+    osvId: string;
+    ghsaId: string;
+    sourceUrl: string;
+    summary: string;
+    descriptionExcerpt: string | null;
+    descriptionTruncated: boolean;
+    repositoryUrl: string;
+    commitSha: string;
+    commitStatus: "AFFECTED" | "NON_AFFECTING" | "UNKNOWN";
+    complete: boolean;
+    components: {
+      name: string | null;
+      ecosystem: string | null;
+      vulnerableVersionRange: string | null;
+      patchedVersions: string | null;
+    }[];
+  }[];
+}
+
+export const upstreamAdvisoriesSchema: z.ZodType<UpstreamAdvisories | null> = z
   .object({
     truncated: z.boolean(),
     entries: z.array(
@@ -36,5 +58,3 @@ export const upstreamAdvisoriesSchema = z
     ),
   })
   .nullable();
-
-export type UpstreamAdvisories = z.infer<typeof upstreamAdvisoriesSchema>;

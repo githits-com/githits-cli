@@ -2,7 +2,7 @@ import type { UpstreamAdvisories } from "@githits/core-internal";
 
 /** Keep source claims and Git matches separate from distribution findings. */
 export function upstreamAdvisoryLines(
-  page: UpstreamAdvisories | undefined,
+  page: UpstreamAdvisories | null | undefined,
   excerpts?: Map<string, number>,
   position = 1,
 ): string[] {

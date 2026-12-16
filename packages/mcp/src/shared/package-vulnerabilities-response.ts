@@ -278,7 +278,7 @@ export interface LeanVulnerabilityReport {
     | CompactBundledAdvisoryGroup
   )[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
-  upstreamAdvisories?: UpstreamAdvisories;
+  upstreamAdvisories?: UpstreamAdvisories | null;
   upgradePaths?: string[];
   upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;

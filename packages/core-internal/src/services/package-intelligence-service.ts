@@ -384,7 +384,7 @@ export interface BundledAdvisoryGroup {
 }
 
 export interface VulnerabilitySecurityDetails {
-  upstreamAdvisories?: UpstreamAdvisories;
+  upstreamAdvisories?: UpstreamAdvisories | null;
   latestAdvisoryModifiedAt?: string;
   nonAffectingExamples?: {
     id: string;
