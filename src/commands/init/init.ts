@@ -6610,7 +6610,7 @@ project-level MCP config. Removes only GitHits MCP/plugin entries with your
 confirmation. Interactive uninstall removes guidance only for the tools you
 select and keeps guidance that other detected tools still use. With --yes,
 it covers the whole chosen scope.
-Project uninstall never changes your user files.
+Project uninstall leaves your user-level tool config and guidance unchanged.
 Cleanup includes all four canonical skills even after remote setup.
 Pass \`--keep-guidance\` to leave all guidance in place.
 Claude connector disconnection is managed in Claude; uninstall removes only
