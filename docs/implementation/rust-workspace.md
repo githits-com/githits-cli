@@ -730,7 +730,13 @@ consent and cancellation messages. Check `terminal::can_prompt()` only for
 paths that need keyboard input. Windows input must accept console events.
 Await one prompt at a time. Each question discards pending input just
 before its first frame so an earlier Enter cannot grant consent. Redraws
-keep input queued within the question. Escape, Ctrl-D and EOF return `Ok(None)`,
+keep input queued within the question. A confirmation parses the whole
+trimmed answer on Enter. It accepts `y`, `yes`, `n` and `no` regardless of
+case. An empty answer uses the default. Other answers leave the question
+open with one correction hint. In selectors, arrows and j/k move the
+focus. In multi-select, Space toggles a choice, a toggles all and i
+inverts the selection. Only Enter submits.
+Escape, Ctrl-D and EOF return `Ok(None)`,
 distinct from a negative answer or an empty selection. Ctrl-C returns
 `ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
 status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the

@@ -32,7 +32,21 @@ impl Choice {
 enum Mode {
     Select,
     Multi,
-    Confirm { default: bool, input: Option<bool> },
+    Confirm {
+        answer: bool,
+        input: String,
+        invalid: bool,
+    },
+}
+
+impl Mode {
+    fn confirmation(default: bool) -> Self {
+        Self::Confirm {
+            answer: default,
+            input: String::new(),
+            invalid: false,
+        }
+    }
 }
 
 struct Prompt {
@@ -75,10 +89,7 @@ pub(crate) async fn confirm(
     default: bool,
     no_color: bool,
 ) -> io::Result<Option<bool>> {
-    let mode = Mode::Confirm {
-        default,
-        input: None,
-    };
+    let mode = Mode::confirmation(default);
     Ok(ask(question, vec![], 0, mode, no_color)
         .await?
         .map(|p| p.confirmed()))
@@ -131,30 +142,50 @@ impl Prompt {
     }
 
     fn confirmed(&self) -> bool {
-        let Mode::Confirm { default, input } = self.mode else {
+        let Mode::Confirm { answer, .. } = self.mode else {
             unreachable!()
         };
-        input.unwrap_or(default)
+        answer
     }
 
     fn key(&mut self, key: Key) -> Action {
         match key {
             Key::CtrlC => return Action::Interrupt,
             Key::Escape | Key::Char('\x04') => return Action::Cancel,
-            Key::Enter => return Action::Submit,
             _ => {}
         }
-        if let Mode::Confirm { input, .. } = &mut self.mode {
-            *input = match key {
-                Key::Char('y' | 'Y') => Some(true),
-                Key::Char('n' | 'N') => Some(false),
-                Key::Backspace => None,
+        if let Mode::Confirm {
+            answer,
+            input,
+            invalid,
+        } = &mut self.mode
+        {
+            match key {
+                Key::Enter => {
+                    match input.trim().to_ascii_lowercase().as_str() {
+                        "" => (),
+                        "y" | "yes" => *answer = true,
+                        "n" | "no" => *answer = false,
+                        _ => {
+                            *invalid = true;
+                            return Action::Redraw;
+                        }
+                    }
+                    return Action::Submit;
+                }
+                Key::Char(c) if !c.is_control() => input.push(c),
+                Key::Tab => input.push(' '),
+                Key::Backspace => {
+                    input.pop();
+                }
                 _ => return Action::Ignore,
-            };
+            }
+            *invalid = false;
             return Action::Redraw;
         }
         let multi = matches!(self.mode, Mode::Multi);
         match key {
+            Key::Enter => return Action::Submit,
             Key::ArrowUp | Key::ArrowDown | Key::Char('j' | 'k') => {
                 let n = self.choices.len();
                 let step = if matches!(key, Key::ArrowUp | Key::Char('k')) {
