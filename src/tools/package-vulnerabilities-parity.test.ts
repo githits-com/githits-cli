@@ -1847,18 +1847,30 @@ describe("unified findings parity and exit status", () => {
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
-          expect(text).toContain(
-            `${guidance.upstreamReleases.length ? "Incomplete check" : "Not determined"}: ${evidence.sourceId}. GitHits could not check release tags. Request this report again.`,
-          );
-          if (fixture.component === "SQLite")
+          if (verbose) {
             expect(text).toContain(
-              `Upstream SQLite releases (checked 2026-12-15) No fix yet: ${evidence.sourceId} (newest release 3.55.0)`,
+              `${guidance.upstreamReleases.length ? "Incomplete check" : "Not determined"}: ${evidence.sourceId}. GitHits could not check release tags. Request this report again.`,
             );
-          else if (fixture.component === "OpenSSL")
-            expect(text).toContain(
-              `Upstream OpenSSL releases (checked 2026-12-15) Fixed in 4.0.2: ${evidence.sourceId}`,
-            );
-          else expect(text).not.toContain("Fixed in");
+            if (fixture.component === "SQLite")
+              expect(text).toContain(
+                `Upstream SQLite releases (checked 2026-12-15) No fix yet: ${evidence.sourceId} (newest release 3.55.0)`,
+              );
+            else if (fixture.component === "OpenSSL")
+              expect(text).toContain(
+                `Upstream OpenSSL releases (checked 2026-12-15) Fixed in 4.0.2: ${evidence.sourceId}`,
+              );
+            else expect(text).not.toContain("Fixed in");
+          } else {
+            expect(text).not.toContain("GitHits could not check release tags.");
+            expect(text).not.toContain("Request this report again.");
+            const outcome =
+              fixture.component === "SQLite"
+                ? "No upstream fix through 3.55.0 (incomplete check)"
+                : fixture.component === "OpenSSL"
+                  ? "Fixed upstream in 4.0.2 (incomplete check)"
+                  : "Upstream fix unknown";
+            expect(text).toContain(`${outcome}: ${evidence.sourceId}`);
+          }
           expect(text.includes("high 8.5")).toBe(verbose);
           expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
