@@ -1259,7 +1259,18 @@ def check_uninstall_terminal(commands):
             for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
-            if scenario == "cross":
+            if scenario in ("gemini", "claude"):
+                path = home / (".gemini/settings.json" if scenario == "gemini" else ".claude.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(home / cursor)
+                if scenario == "claude":
+                    (home / cursor).write_text('{"mcpServers":{"githits":{"command":42}}}')
+                    stub = binaries / "claude"
+                    stub.write_bytes(b"#!/bin/sh\nexit 0\n")
+                    stub.chmod(0o755)
+            if scenario == "cross-invalid":
+                (home / cursor).write_bytes(b'{"other":"\xff","mcpServers":{"githits":{}}}')
+            if scenario in ("cross", "cross-invalid"):
                 (cwd / ".cursor").mkdir()
                 (cwd / cursor).symlink_to(home / cursor)
             if scenario == "home":
@@ -1296,6 +1307,8 @@ def check_uninstall_terminal(commands):
             for path in {home / skill, cwd / skill}:
                 path.parent.mkdir(parents=True)
                 path.write_bytes(b"cli")
+            if scenario == "mcp-only":
+                (home / skill).unlink()
             before = snapshot(base)
             master, slave = terminal(stack)
             output = bytearray()
@@ -1363,7 +1376,7 @@ def check_uninstall_terminal(commands):
         native = results[1][1]
         assert b"private-sentinel" not in native
         if changed == [windsurf]:
-            assert b"Kept GitHits guidance in 4 places other tools may still use." in b" ".join(native.split()), native
+            assert b"Kept GitHits guidance in 1 place other tools may still use." in b" ".join(native.split()), native
             assert after[Path("home") / skill] == before[Path("home") / skill]
         if status == 1:
             assert b"Kiro (cannot inspect config)" in native, native
@@ -1395,14 +1408,20 @@ def check_uninstall_terminal(commands):
             [(project, text + b"\r"), (b"Type y or n, then press Enter.", b"\x04")])
         assert code == 0 and before == after, output
         assert b"Uninstall cancelled. No changes made." in output, output
-    for scenario in ("cross", "home"):
+    for scenario, name in [("gemini", b"Gemini CLI"), ("claude", b"Claude Code")]:
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and before == after, output
+        assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
+    code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
+    assert code == 0 and b"Kept GitHits guidance" not in output, output
+    for scenario in ("cross", "cross-invalid", "home"):
         for args, steps in [(["uninstall", "--project", "--yes"], []),
                             (["uninstall"], [(scope, b"\x1b[B\r")])]:
             code, output, before, after = execute(commands[1], args, steps, scenario)
             assert code == 1 and before == after, output
             text = b" ".join(output.split())
             assert text.endswith(b"No changes made."), text
-            if scenario == "cross":
+            if scenario != "home":
                 assert b"Cursor config links to your user Cursor config" in text, text
                 assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
@@ -1418,7 +1437,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+11} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+16} cases)")
 
 
 def compare_terminal_yes(commands):

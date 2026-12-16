@@ -148,12 +148,6 @@ impl UninstallArgs {
     }
 }
 
-fn same_entry(target: &Path, route: &super::Route<'_>, other: &super::Route<'_>) -> bool {
-    route.key == other.key
-        && route.server_name.eq_ignore_ascii_case(other.server_name)
-        && fs::canonicalize(&other.path).is_ok_and(|path| path == target)
-}
-
 struct UserPlans<'a> {
     plans: Vec<Plan<'a>>,
     detected: Vec<&'a str>,
@@ -201,29 +195,20 @@ impl<'a> Removal<'a> {
         let marker = cwd.join(".githits/init/project-setup.json");
         let mut plans = Vec::new();
         for plan in catalog.project_removals(paths) {
-            match file::has_entry(&plan.route) {
-                Ok(true) => plans.push(plan),
-                Ok(false) => (),
-                Err(error) => self.file_failure(&plan.route.path, &error),
-            }
-        }
-        // Project consent never covers the matching user entry, even with --yes.
-        for plan in &plans {
-            let Ok(target) = fs::canonicalize(&plan.route.path) else {
+            let entry = file::has_entry(&plan.route);
+            if matches!(entry, Ok(false)) {
                 continue;
-            };
-            for host in catalog.hosts.values() {
-                let Some(user) = catalog.route(host, paths, Scope::User, Profile::Local) else {
-                    continue;
-                };
-                if same_entry(&target, &plan.route, &user) {
-                    return self.reject(
-                        &format!("This project's {} config links to your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
-                            catalog.hosts[plan.id].name, host.name, paths.display(&user.path)),
-                        "Give the project its own config file, then run:",
-                        &args.command(false),
-                    );
-                }
+            }
+            if let Some(reason) = self.shared_entry(&plan, Scope::Project, &[]) {
+                return self.reject(
+                    &reason,
+                    "Give the project its own config file, then run:",
+                    &args.command(false),
+                );
+            }
+            match entry {
+                Ok(_) => plans.push(plan),
+                Err(error) => self.file_failure(&plan.route.path, &error),
             }
         }
         let legacy = match marker.try_exists() {
@@ -354,7 +339,12 @@ impl<'a> Removal<'a> {
                 other => return cancelled(&self.printer, other.err()),
             }
         };
-        if let Some(reason) = self.shared_entry(&plans, selected.as_deref()) {
+        if let Some(reason) = selected.as_ref().and_then(|ids| {
+            plans
+                .iter()
+                .filter(|plan| ids.contains(&plan.id))
+                .find_map(|plan| self.shared_entry(plan, Scope::User, ids))
+        }) {
             return self.reject(&reason,
                 "To remove GitHits from only one tool, give them separate config files.\nTo choose again, run:",
                 &self.retry);
@@ -403,28 +393,38 @@ impl<'a> Removal<'a> {
         }
     }
 
-    // Two logical paths can link to the same entry via a third file. Check
-    // the whole selection before any command or file mutation.
-    fn shared_entry(&self, plans: &[Plan<'_>], selected: Option<&[&str]>) -> Option<String> {
-        let selected = selected?;
-        let retained: Vec<_> = plans.iter().filter(|p| !selected.contains(&p.id)).collect();
-        if retained.is_empty() {
-            return None;
-        }
-        for plan in plans.iter().filter(|p| selected.contains(&p.id)) {
-            let Ok(path) = fs::canonicalize(&plan.route.path) else {
+    // A tool missing from PATH or failing inspection can still share this entry.
+    fn shared_entry(&self, plan: &Plan<'_>, scope: Scope, selected: &[&str]) -> Option<String> {
+        let target = fs::canonicalize(&plan.route.path).ok()?;
+        for (id, host) in &self.catalog.hosts {
+            if selected.contains(&id.as_str()) {
+                continue;
+            }
+            let Some(user) = self
+                .catalog
+                .route(host, self.paths, Scope::User, Profile::Local)
+            else {
                 continue;
             };
-            if let Some(other) = retained
-                .iter()
-                .find(|other| same_entry(&path, &plan.route, &other.route))
+            if user.key == plan.route.key
+                && user
+                    .server_name
+                    .eq_ignore_ascii_case(plan.route.server_name)
+                && fs::canonicalize(&user.path).is_ok_and(|path| path == target)
             {
-                return Some(format!(
-                    "{} and {} share the GitHits entry in `{}`.",
-                    self.catalog.hosts[plan.id].name,
-                    self.catalog.hosts[other.id].name,
-                    self.paths.display(&path)
-                ));
+                let name = &self.catalog.hosts[plan.id].name;
+                return Some(match scope {
+                    Scope::Project => format!(
+                        "This project's {name} config links to your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
+                        host.name,
+                        self.paths.display(&user.path)
+                    ),
+                    Scope::User => format!(
+                        "{name} and {} share the GitHits entry in `{}`.",
+                        host.name,
+                        self.paths.display(&target)
+                    ),
+                });
             }
         }
         None
