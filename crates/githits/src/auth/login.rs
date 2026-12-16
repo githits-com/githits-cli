@@ -238,17 +238,7 @@ impl LoginArgs {
                     return Err(error);
                 }
                 if matches!(error.failure.code, "TIMEOUT" | "NETWORK") {
-                    let reason = if error.failure.code == "NETWORK" {
-                        "The GitHits sign-in service could not be reached."
-                    } else {
-                        &error.failure.message
-                    };
-                    return Err(finish_failure(Failure {
-                        details: Some(serde_json::json!({
-                            "action": "Check your connection and proxy settings, then try again."
-                        })),
-                        ..protocol_error(reason)
-                    }));
+                    return Err(exchange_transport_failure(*error.failure));
                 }
                 if login_action(&error.failure).is_some() {
                     return Err(finish_failure(*error.failure));
@@ -324,7 +314,7 @@ pub(super) fn final_save_failure(error: Failure) -> Failure {
     protocol_error(message)
 }
 
-fn storage_failure(error: Failure) -> Failure {
+pub(super) fn storage_failure(error: Failure) -> Failure {
     if error.code == super::keychain::READ_TIMEOUT_CODE {
         return error;
     }
@@ -332,6 +322,25 @@ fn storage_failure(error: Failure) -> Failure {
         "{STORAGE_FAILURE_PREFIX}: {}",
         bounded_line(&error.message)
     ))
+}
+
+fn exchange_transport_failure(mut error: Failure) -> Failure {
+    if error.code == "NETWORK" {
+        error.message = "The GitHits sign-in service could not be reached.".into();
+    }
+    error.details = Some(
+        serde_json::json!({"action":"Check your connection and proxy settings, then try again."}),
+    );
+    finish_failure(error)
+}
+
+#[test]
+fn exchange_transport_failures_keep_the_retry_action() {
+    for code in ["TIMEOUT", "NETWORK"] {
+        let failure = exchange_transport_failure(Failure::new(code, "fixture", true));
+        assert!(failure.retryable);
+        assert!(login_action(&failure).is_some());
+    }
 }
 
 fn finish_failure(mut error: Failure) -> Failure {
@@ -397,6 +406,12 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
         error.code,
         super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
     )
+}
+
+pub(super) fn storage_reason(message: &str) -> Option<&str> {
+    message
+        .strip_prefix(STORAGE_FAILURE_PREFIX)?
+        .strip_prefix(": ")
 }
 
 pub(super) fn final_save_reason(message: &str) -> Option<&str> {

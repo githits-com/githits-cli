@@ -7,6 +7,8 @@ import {
   buildMcpQuickStart,
   type LocalExperimentalToolGuidance,
 } from "./instructions.js";
+import { getMcpToolDescriptors } from "./server.js";
+import { renderMcpRetrievalWorkflow } from "./workflow.js";
 
 const PROBE_TOOL: LocalExperimentalToolGuidance = {
   name: "probe",
@@ -29,7 +31,10 @@ function normalized(text: string): string {
 describe("buildMcpQuickStart", () => {
   it("keeps the task guide compact and routes before navigation", () => {
     const guide = buildMcpQuickStart();
-    expect(guide.split(/\s+/).length).toBeLessThan(950);
+    // The shared retrieval workflow (workflow.ts) is the same text as the CLI
+    // code skill's; benchmark runs showed those rules cut lookups more than
+    // they cost.
+    expect(guide.split(/\s+/).length).toBeLessThan(1200);
     expect(guide.indexOf("## Choose a tool")).toBeLessThan(
       guide.indexOf("## Depth and symbol following"),
     );
@@ -47,12 +52,63 @@ describe("buildMcpQuickStart", () => {
       "Use canonical targets without resolution",
       "follow resolver ambiguity rules",
       "Stop when enough is known; state material gaps",
-      "Read known symbols with `read` selector before searching",
+      "Known API: `read` with `selector`",
       "reuse definitions already read",
       "a call site alone does not establish",
       "Read omitted deciding conditions or bodies",
       "avoid repeated small windows",
-      "Batch independent calls",
+      "Batch independent known lookups",
+    ])
+      expect(guide).toContain(phrase);
+  });
+  it("keeps tool routing reminders aligned with the guide", () => {
+    const guide = normalized(buildMcpQuickStart());
+    const descriptions = new Map(
+      getMcpToolDescriptors().map(({ name, description }) => [
+        name,
+        normalized(description),
+      ]),
+    );
+    // Each pair: the guide rule and the short reminder its tool description repeats.
+    const routes: [string, string, string][] = [
+      [
+        "read",
+        "Known API: `read` with `selector`",
+        "Read known declarations before searching",
+      ],
+      [
+        "search",
+        '| An unknown declaration | `search` with `source: "symbol"` |',
+        "set source to symbol for an unknown declaration",
+      ],
+      [
+        "grep",
+        "Exact text, regex patterns, or call sites | `grep`",
+        "find an unknown declaration with search and source symbol",
+      ],
+      [
+        "list",
+        "File names or directory structure | `list`",
+        "skip it when a usable path or symbol is known",
+      ],
+      [
+        "get_example",
+        "use `get_example` for cross-project usage patterns",
+        "usage patterns",
+      ],
+      ["research", "ask `research`", "answer a question with sources"],
+    ];
+    for (const [tool, guideRule, reminder] of routes) {
+      expect(guide, tool).toContain(guideRule);
+      expect(descriptions.get(tool), tool).toContain(reminder);
+    }
+  });
+  it("carries the benchmark workflow and keeps research and examples routed", () => {
+    const guide = normalized(buildMcpQuickStart());
+    expect(guide).toContain(normalized(renderMcpRetrievalWorkflow()));
+    for (const phrase of [
+      '| An unknown declaration | `search` with `source: "symbol"` |',
+      "ask `research`; use `get_example` for cross-project usage patterns",
     ])
       expect(guide).toContain(phrase);
   });

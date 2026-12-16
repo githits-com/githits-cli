@@ -23,6 +23,7 @@ export {
   getMcpToolDescriptors,
   registerMcpTools,
 } from "./mcp/server.js";
+export { MCP_SERVER_INSTRUCTIONS } from "./mcp/server-instructions.js";
 export { loadGitHitsSkill } from "./mcp/skill.js";
 export type {
   NarrowingCell,

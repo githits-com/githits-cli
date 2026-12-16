@@ -25,10 +25,13 @@ mod executor;
 #[cfg(test)]
 mod executor_tests;
 mod guidance;
+mod host_auth;
 mod install;
 mod report;
 mod status;
 mod terminal;
+mod uninstall;
+pub(crate) use uninstall::UninstallArgs;
 #[cfg(test)]
 mod tests;
 

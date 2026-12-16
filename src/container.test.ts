@@ -14,6 +14,7 @@ import {
   createAuthCommandDependencies,
   createAuthStatusDependencies,
   createContainer,
+  createInitAuthDependencies,
   createLogoutCommandDependencies,
   loadAutoLoginAuthSessionMetadata,
   readStagedSignIn,
@@ -664,75 +665,105 @@ describe("createContainer", () => {
     },
   );
 
-  it("passes the non-throwing stored refresh policy to the token manager", async () => {
-    const storageRoot = await mkdtemp(join(tmpdir(), "githits-init-auth-"));
-    const authDir = join(storageRoot, "githits", "auth");
-    const originalFetch = globalThis.fetch;
-    const fetchFn = mock(() =>
-      Promise.reject(new Error("network access was not expected")),
-    );
-    globalThis.fetch = fetchFn as unknown as typeof fetch;
-
-    try {
-      await mkdir(authDir, { recursive: true });
-      await writeFile(
-        join(authDir, "auth.json"),
-        JSON.stringify({
+  it.each(["GITHITS_API_URL", "GITHITS_CODE_NAV_URL"])(
+    "only direct requests validate %s before touching a saved sign-in",
+    async (key) => {
+      const home = await mkdtemp(join(tmpdir(), "githits-init-auth-"));
+      const authDir = join(home, "githits", "auth");
+      const originalFetch = globalThis.fetch;
+      const fetchFn = mock(async () => {
+        throw new Error("unexpected request");
+      });
+      globalThis.fetch = fetchFn as unknown as typeof fetch;
+      try {
+        const scope = "https://mcp.githits.com";
+        const expired = createValidTokenData({
+          createdAt: new Date(Date.now() - 7200_000).toISOString(),
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        });
+        const session = JSON.stringify({
           version: 1,
-          tokens: {
-            "https://mcp.githits.com": {
-              accessToken: "expired-access-token",
-              refreshToken: "retained-refresh-token",
-              expiresAt: new Date(Date.now() - 60_000).toISOString(),
-              createdAt: new Date(Date.now() - 7200_000).toISOString(),
+          tokens: { [scope]: expired },
+        });
+        const client = JSON.stringify({
+          version: 1,
+          clients: { [scope]: defaultClientRegistration },
+        });
+        const metadata = JSON.stringify({
+          version: 1,
+          sessions: {
+            [scope]: {
+              createdAt: expired.createdAt,
+              expiresAt: expired.expiresAt,
+              updatedAt: expired.createdAt,
             },
           },
-        }),
-      );
+        });
+        const authPath = join(authDir, "auth.json");
+        const clientPath = join(authDir, "client.json");
+        const hintPath = join(authDir, "metadata.json");
+        await mkdir(authDir, { recursive: true });
+        await writeFile(authPath, session);
+        await writeFile(clientPath, client);
+        await writeFile(hintPath, metadata);
+        await withoutProxyEnv(() =>
+          withEnvVars(
+            {
+              HOME: home,
+              USERPROFILE: home,
+              XDG_CONFIG_HOME: home,
+              APPDATA: home,
+              GITHITS_ENV: "prod",
+              GITHITS_API_TOKEN: undefined,
+              GITHITS_AUTH_STORAGE: "file",
+              GITHITS_MCP_URL: undefined,
+              GITHITS_API_URL: undefined,
+              GITHITS_CODE_NAV_URL: undefined,
+              [key]: "invalid",
+            },
+            async () => {
+              await expect(createContainer()).rejects.toThrow(key);
+              expect(fetchFn).not.toHaveBeenCalled();
+              expect(await readFile(authPath, "utf8")).toBe(session);
+              expect(await readFile(clientPath, "utf8")).toBe(client);
+              expect(await readFile(hintPath, "utf8")).toBe(metadata);
+              await rm(clientPath);
+              await withEnvVars({ [key]: undefined }, async () => {
+                await expect(createContainer()).rejects.toThrow(
+                  "saved sign-in details are missing or unreadable",
+                );
+              });
+              expect(await loadAutoLoginAuthSessionMetadata()).not.toBeNull();
+              const setup = await createInitAuthDependencies({
+                refreshFailureMode: "return-undefined",
+              });
+              expect(setup.hasValidToken).toBe(false);
+              expect(await loadAutoLoginAuthSessionMetadata()).toBeNull();
+              expect(fetchFn).not.toHaveBeenCalled();
+            },
+          ),
+        );
+      } finally {
+        globalThis.fetch = originalFetch;
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+    20_000,
+  );
 
-      const configEnv =
-        process.platform === "win32"
-          ? {
-              APPDATA: storageRoot,
-              XDG_CONFIG_HOME: undefined,
-              USERPROFILE: storageRoot,
-              HOME: storageRoot,
-            }
-          : {
-              APPDATA: undefined,
-              XDG_CONFIG_HOME: storageRoot,
-              USERPROFILE: undefined,
-              HOME: storageRoot,
-            };
-
-      await withoutProxyEnv(async () =>
+  it.each(["GITHITS_MCP_URL", "GITHITS_ENV"])(
+    "terminal sign-in still checks %s",
+    async (key) => {
+      await withoutProxyEnv(() =>
         withEnvVars(
-          {
-            ...configEnv,
-            GITHITS_ENV: "prod",
-            GITHITS_API_TOKEN: undefined,
-            GITHITS_AUTH_STORAGE: "file",
-            GITHITS_MCP_URL: undefined,
-          },
+          { GITHITS_API_TOKEN: "fixture", [key]: "invalid" },
           async () => {
-            await expect(createContainer()).rejects.toThrow(
-              "saved sign-in details are missing or unreadable",
-            );
-
-            const deps = await createContainer({
-              refreshFailureMode: "return-undefined",
-            });
-            expect(deps.hasValidToken).toBe(false);
-            expect(deps.apiToken).toBeUndefined();
-            expect(fetchFn).not.toHaveBeenCalled();
+            await expect(createInitAuthDependencies()).rejects.toThrow(key);
           },
         ),
       );
-    } finally {
-      globalThis.fetch = originalFetch;
-      await rm(storageRoot, { recursive: true, force: true });
-    }
-  }, 20_000);
+    },
+  );
 
   it("rejects insecure service URLs before constructing authenticated clients", async () => {
     await withEnvVars(

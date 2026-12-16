@@ -105,6 +105,9 @@ def stop(method):
         options = dict(pass_fds=(slave,), preexec_fn=attach)
     else:
         options = {}
+    if windows:
+        # Never pass the driver's ignore-Ctrl-C flag to a new child.
+        assert kernel.SetConsoleCtrlHandler(None, False)
     proc = subprocess.Popen([*command, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **options)
     try:
         proc.stdin.write(json.dumps({
@@ -117,7 +120,17 @@ def stop(method):
         entry = observed(args)
         if method == "terminal":
             if windows:
+                # Ignore the broadcast in the driver only after spawning the
+                # command, so the wrapper and its children receive Ctrl-C.
+                assert kernel.SetConsoleCtrlHandler(None, True)
                 assert kernel.GenerateConsoleCtrlEvent(0, 0)
+                if kind == "npx":
+                    # npx.cmd asks for confirmation on the MCP pipes once
+                    # the command has exited. Never send input to a live MCP.
+                    check_shutdown(entry)
+                    output, _ = proc.communicate(b"Y\r\n", timeout=10)
+                    assert output == b"Terminate batch job (Y/N)? Y\r\n", output
+                    return proc.returncode
             else:
                 os.write(master, b"\x03")
         elif method == "outer":
@@ -191,7 +204,6 @@ if windows:
     # Own the console before generating Ctrl-C so the runner cannot receive it.
     kernel.FreeConsole()
     assert kernel.AllocConsole()
-    signal.signal(signal.SIGINT, lambda *_: None)
     if kind == "npx":
         command[0] = shutil.which("npx.cmd")
 args = ["--version", "two words", "café", "a;b", "literal!"]

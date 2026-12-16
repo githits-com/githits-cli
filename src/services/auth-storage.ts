@@ -1,4 +1,5 @@
 import { getAuthFileStorageDir } from "./app-config-paths.js";
+import { formatSettingsPath } from "./config-diagnostics.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 /**
@@ -166,21 +167,13 @@ export class AuthStorageImpl implements AuthStorage {
   }
 
   async clearTokens(baseUrl: string, confirmReadable = false): Promise<void> {
-    const stored = await this.loadAuthFile(confirmReadable);
-    const key = normalizeBaseUrl(baseUrl);
-    if (!stored || !Object.hasOwn(stored.tokens, key)) return;
-
-    delete stored.tokens[key];
-
-    if (Object.keys(stored.tokens).length === 0) {
-      await this.fs.deleteFile(this.authPath);
-    } else {
-      await this.fs.atomicWriteFile(
-        this.authPath,
-        JSON.stringify(stored, null, 2),
-        FILE_MODE,
-      );
-    }
+    await clearAuthDocument(
+      this.fs,
+      this.authPath,
+      "tokens",
+      baseUrl,
+      confirmReadable,
+    );
   }
 
   async clearTokensIfUnchanged(
@@ -208,21 +201,13 @@ export class AuthStorageImpl implements AuthStorage {
   }
 
   async clearClient(baseUrl: string, confirmReadable = false): Promise<void> {
-    const stored = await this.loadClientFile(confirmReadable);
-    const key = normalizeBaseUrl(baseUrl);
-    if (!stored || !Object.hasOwn(stored.clients, key)) return;
-
-    delete stored.clients[key];
-
-    if (Object.keys(stored.clients).length === 0) {
-      await this.fs.deleteFile(this.clientPath);
-    } else {
-      await this.fs.atomicWriteFile(
-        this.clientPath,
-        JSON.stringify(stored, null, 2),
-        FILE_MODE,
-      );
-    }
+    await clearAuthDocument(
+      this.fs,
+      this.clientPath,
+      "clients",
+      baseUrl,
+      confirmReadable,
+    );
   }
 
   async saveClient(baseUrl: string, data: ClientRegistration): Promise<void> {
@@ -264,24 +249,12 @@ export class AuthStorageImpl implements AuthStorage {
     );
   }
 
-  private loadAuthFile(requiredForClear = false): Promise<StoredAuth | null> {
-    return readAuthDocument<StoredAuth>(
-      this.fs,
-      this.authPath,
-      "tokens",
-      requiredForClear,
-    );
+  private loadAuthFile(): Promise<StoredAuth | null> {
+    return readAuthDocument<StoredAuth>(this.fs, this.authPath, "tokens");
   }
 
-  private loadClientFile(
-    requiredForClear = false,
-  ): Promise<StoredClients | null> {
-    return readAuthDocument<StoredClients>(
-      this.fs,
-      this.clientPath,
-      "clients",
-      requiredForClear,
-    );
+  private loadClientFile(): Promise<StoredClients | null> {
+    return readAuthDocument<StoredClients>(this.fs, this.clientPath, "clients");
   }
 }
 
@@ -295,10 +268,12 @@ export async function readAuthDocument<T extends { version: 1 }>(
   if (!requiredForClear && !(await fs.exists(path))) return null;
   let content: string;
   try {
-    content = await fs.readFile(path);
+    content = requiredForClear
+      ? await fs.readFile(path, "strict")
+      : await fs.readFile(path);
   } catch (error) {
     if (requiredForClear && (error as NodeJS.ErrnoException)?.code !== "ENOENT")
-      throw unconfirmedCredentialRemoval(path);
+      throw new Error("Cannot read sign-in data.");
     return null;
   }
   try {
@@ -314,14 +289,61 @@ export async function readAuthDocument<T extends { version: 1 }>(
   } catch {
     // Preserve the document. Logout cannot prove the selected session is gone.
   }
-  if (requiredForClear) throw unconfirmedCredentialRemoval(path);
+  if (requiredForClear) throw new Error("Cannot read sign-in data.");
   return null;
 }
 
-function unconfirmedCredentialRemoval(path: string): Error {
-  return new Error(
-    `Cannot clear credential file ${JSON.stringify(path)}. Check its permissions or move the unreadable file aside, then retry logout.`,
-  );
+/** Only user-safe logout problems can be combined into the final diagnostic. */
+export class LogoutError extends Error {
+  constructor(
+    message: string,
+    readonly needsKeychain = false,
+  ) {
+    super(message);
+  }
+
+  static combine(first: unknown, next: unknown): unknown {
+    if (first instanceof LogoutError && next instanceof LogoutError) {
+      return new LogoutError(`${first.message}\n${next.message}`);
+    }
+    return first ?? next;
+  }
+}
+
+/** All three versioned documents use the same remove-or-rewrite operation. */
+export async function clearAuthDocument<
+  F extends "tokens" | "clients" | "sessions",
+>(
+  fs: FileSystemService,
+  path: string,
+  field: F,
+  baseUrl: string,
+  confirm = false,
+): Promise<void> {
+  try {
+    const stored = await readAuthDocument<
+      { version: 1 } & Record<F, Record<string, unknown>>
+    >(fs, path, field, confirm);
+    const key = normalizeBaseUrl(baseUrl);
+    if (!stored || !Object.hasOwn(stored[field], key)) return;
+    delete stored[field][key];
+    if (Object.keys(stored[field]).length === 0) {
+      await fs.deleteFile(path);
+    } else {
+      await fs.atomicWriteFile(
+        path,
+        JSON.stringify(stored, null, 2),
+        FILE_MODE,
+      );
+    }
+  } catch (error) {
+    if (!confirm) throw error;
+    const label =
+      field === "sessions" ? "sign-in metadata" : "your saved sign-in";
+    throw new LogoutError(
+      `Could not remove ${label} from \`${formatSettingsPath(path, fs)}\`. Check that the file is valid and writable.`,
+    );
+  }
 }
 
 /**
@@ -359,7 +381,7 @@ export async function clearAuthSessionBestEffort(
   try {
     await clearClient();
   } catch (error) {
-    firstError ??= error;
+    firstError = LogoutError.combine(firstError, error);
   }
   if (firstError) throw firstError;
 }

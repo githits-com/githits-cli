@@ -31,6 +31,7 @@ async function launch() {
   // A preserved extensionless npm symlink may start under the CommonJS
   // loader. Dynamic imports work under either loader.
   const { spawn } = await import("node:child_process");
+  const { isatty } = await import("node:tty");
   const { readFileSync, realpathSync } = await import("node:fs");
   const { createRequire } = await import("node:module");
   const { dirname, join } = await import("node:path");
@@ -78,7 +79,13 @@ async function launch() {
       },
     },
   );
-  const interrupt = () => child.kill("SIGINT");
+  // A terminal sends Ctrl-C to the whole foreground group. Forwarding it
+  // again can cancel the next operation after the child handled the key.
+  // Keep the listener so the launcher waits for the child's exit status.
+  const forwardInterrupt = process.platform !== "win32" && !isatty(0);
+  const interrupt = () => {
+    if (forwardInterrupt) child.kill("SIGINT");
+  };
   const terminate = () => child.kill("SIGTERM");
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);

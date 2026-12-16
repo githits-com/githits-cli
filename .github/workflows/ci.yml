@@ -9,9 +9,13 @@ permissions: {}
 jobs:
   rust:
     name: Rust
-    runs-on: ubuntu-latest
+    runs-on: avrea-ubuntu-24.04-8-vcpu-16gb
+    timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      # Avrea runners preset sccache's storage. See docs/implementation/rust-workspace.md#ci.
+      RUSTC_WRAPPER: sccache
 
     steps:
       - name: Checkout
@@ -20,13 +24,17 @@ jobs:
       - name: Set up Rust
         run: rustup toolchain install
 
-      - name: Cache Cargo dependencies and build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Install sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          version: v0.21.0
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          # Pull requests restore main's copy. sccache covers what changed since.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Verify the locked native CLI version before compilation
         shell: bash
@@ -52,13 +60,14 @@ jobs:
       - name: Check dependencies
         run: cargo deny --locked check
 
-      - name: Build release CLI and Linux keychain test
+      - name: Build release CLI and locate the keychain test
         shell: bash
         run: |
           cargo build --locked --release -p githits
           git rev-parse HEAD
           sha256sum target/release/githits
-          cargo test --locked --release -p githits --bin githits --no-run --message-format=json > "$RUNNER_TEMP/keychain-test-artifacts.json"
+          # The nextest step already built this binary with the same features.
+          cargo test --locked --workspace --bin githits --no-run --message-format=json > "$RUNNER_TEMP/keychain-test-artifacts.json"
 
       - name: Verify native HTTPS trust with a private CA
         run: python3 scripts/cli-smoke-native-tls.py target/release/githits
@@ -105,7 +114,7 @@ jobs:
         run: |
           bun run build
           python3 scripts/cli-smoke-setup.py target/release/githits
-          cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored
+          cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored
 
       - name: Test file-mode logout with locked Linux keychain credentials
         run: /usr/bin/python3 scripts/cli-smoke-linux-logout.py target/release/githits dist/cli.js
@@ -199,13 +208,19 @@ jobs:
 
   test:
     name: Test / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # The required checks match on the os names.
+        include:
+          - os: ubuntu-latest
+            runner: ubuntu-latest
+          - os: windows-latest
+            runner: avrea-windows-2025-8-vcpu
 
     steps:
       - name: Checkout
@@ -243,9 +258,24 @@ jobs:
           no_proxy: ""
         run: bun test
 
-      - name: Set up Rust for Windows keychain smoke
+      - name: Set up Rust on Windows
         if: runner.os == 'Windows'
-        run: rustup toolchain install
+        run: |
+          rustup toolchain install
+          "RUSTC_WRAPPER=sccache" >> $env:GITHUB_ENV
+
+      - name: Install sccache on Windows
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+
+      - name: Cache Cargo dependencies on Windows
+        if: runner.os == 'Windows'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build Windows release CLI
         if: runner.os == 'Windows'
@@ -257,6 +287,9 @@ jobs:
       - name: Test release CLI against Windows Credential Manager
         if: runner.os == 'Windows'
         timeout-minutes: 2
+        env:
+          # This runner is a disposable VM with an empty Credential Manager.
+          GITHITS_KEYCHAIN_SMOKE: windows
         run: bun scripts/cli-smoke-keychain.ts target/release/githits.exe
 
       - name: Compare TypeScript and native MCP setup on Windows
@@ -264,17 +297,17 @@ jobs:
         run: |
           bun run build
           python scripts/cli-smoke-setup.py target/release/githits.exe
-          cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored
+          cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored
 
       - name: Test TypeScript and native session attribution on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 2
         run: bun scripts/cli-smoke-session.ts --cli-bin target/release/githits.exe
 
-      - name: Test Windows auth lock identity and MCP skill upkeep
+      - name: Run all native CLI unit tests on Windows
         if: runner.os == 'Windows'
-        run: |
-          cargo test --locked --release -p githits --bin githits -- auth::lock::tests::windows_process_ mcp_skill:: init::guidance::
+        timeout-minutes: 2
+        run: cargo test --locked --workspace --bin githits
 
   compat:
     name: Compat / ${{ matrix.runtime }}

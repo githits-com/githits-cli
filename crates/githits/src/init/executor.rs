@@ -28,13 +28,7 @@ pub(super) enum Outcome {
         source: status::FailedCheck,
         after: bool,
     },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "native uninstall will report the failed package check"
-        )
-    )]
+    PiStillInstalled(String),
     PiUnchecked {
         binary: String,
         settings: Option<String>,
@@ -101,10 +95,11 @@ pub(super) struct Plan<'a> {
     alias: Option<&'a HostedAlias>,
     catalog: &'a Catalog,
     paths: &'a Paths<'a>,
-    id: &'a str,
+    pub(super) id: &'a str,
     profile: Profile,
     scope: Scope,
-    route: Route<'a>,
+    pub(super) route: Route<'a>,
+    pub(super) adapter_present: bool,
     action: Action,
     steps: Vec<Step<'a>>,
 }
@@ -142,6 +137,7 @@ impl Catalog {
         } else {
             scan.command_alias.as_ref()
         };
+        let mut adapter_present = false;
         let steps = match route.method {
             Method::ConfigFile => vec![Step::File],
             Method::Cli => {
@@ -158,20 +154,19 @@ impl Catalog {
                 let binary = binary?;
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
                 let name = binary.to_str()?;
-                if removing && let Err(failure) = status::inspect_pi(binary, scope).await {
-                    if !file::has_entry(&route) {
-                        return None;
+                let adapter = |verb: &str| {
+                    Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]))
+                };
+                if removing {
+                    match status::inspect_pi(binary, scope).await {
+                        Ok(check) => {
+                            adapter_present = check == Check::Configured;
+                            vec![Step::File, adapter("remove")]
+                        }
+                        Err(failure) => vec![Step::FileWithoutAdapter(name, failure)],
                     }
-                    vec![Step::FileWithoutAdapter(name, failure)]
                 } else {
-                    let verb = if removing { "remove" } else { "install" };
-                    let adapter =
-                        Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]));
-                    if removing {
-                        vec![Step::File, adapter]
-                    } else {
-                        vec![adapter, Step::File]
-                    }
+                    vec![adapter("install"), Step::File]
                 }
             }
         };
@@ -184,15 +179,12 @@ impl Catalog {
             scope,
             route,
             action,
+            adapter_present,
             steps,
         })
     }
 
     /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "project uninstall is wired separately")
-    )]
     pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
         let mut seen = HashSet::new();
         self.hosts
@@ -213,6 +205,7 @@ impl Catalog {
                     scope: Scope::Project,
                     route,
                     action: Action::Remove,
+                    adapter_present: false,
                     steps: vec![Step::File],
                 })
             })
@@ -311,6 +304,17 @@ fn cli_commands(
 }
 
 impl Plan<'_> {
+    pub(super) fn unchecked_pi(&self) -> Option<(&str, Option<String>)> {
+        let [Step::FileWithoutAdapter(binary, failure)] = self.steps.as_slice() else {
+            return None;
+        };
+        let settings = matches!(failure, status::PiListFailure::Settings).then(|| {
+            self.paths
+                .display(&self.route.path.with_file_name("settings.json"))
+        });
+        Some((binary, settings))
+    }
+
     pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
         self.steps.iter().map(|step| match step {
             Step::File | Step::FileWithoutAdapter(..) => Preview::File(&self.route.path),
@@ -389,11 +393,10 @@ impl Plan<'_> {
                         path: path.to_owned(),
                         change,
                     });
-                    if let Step::FileWithoutAdapter(binary, failure) = step {
+                    if let Some((binary, settings)) = self.unchecked_pi() {
                         result.outcome = Outcome::PiUnchecked {
-                            binary: (*binary).to_owned(),
-                            settings: matches!(failure, status::PiListFailure::Settings)
-                                .then(|| self.paths.display(&path.with_file_name("settings.json"))),
+                            binary: binary.to_owned(),
+                            settings,
                         };
                         return result;
                     }
@@ -489,11 +492,9 @@ impl Plan<'_> {
                 };
             }
         }
-        // Codex can still see the server in a different configuration layer.
-        if self.route.method == Method::Composite
-            || self.id == "codex-cli"
-            || !matches!(result.outcome, Outcome::Absent)
-        {
+        // A tool can report absence while its effective configuration still
+        // lists GitHits. Verify unchanged commands as well as successful ones.
+        if self.route.method != Method::ConfigFile || self.action == Action::Install {
             let state = if self.action == Action::Remove && self.route.method != Method::Cli {
                 // File steps verify their own writes. A missing entry alone would mask a stale adapter.
                 let Some(Step::Command(binary, _)) = self.steps.last() else {
@@ -506,6 +507,26 @@ impl Plan<'_> {
                         after: true,
                     };
                     return result;
+                }
+                if check == Check::Configured {
+                    result.outcome = Outcome::PiStillInstalled((*binary).to_owned());
+                    return result;
+                }
+                // The package command runs after the file transaction and may
+                // have restored the entry. Verify both parts of Pi removal.
+                if check == Check::NotConfigured {
+                    match file::has_entry(&self.route) {
+                        Ok(false) => (),
+                        Ok(true) => {
+                            result.outcome =
+                                Outcome::VerificationFailed(State::Checked(Check::Configured));
+                            return result;
+                        }
+                        Err(error) => {
+                            result.outcome = Outcome::FileFailed(error);
+                            return result;
+                        }
+                    }
                 }
                 State::Checked(check)
             } else {
@@ -720,14 +741,14 @@ static ABSENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 #[cfg(not(windows))]
-fn command(binary: &str, args: &[String]) -> Command {
+pub(super) fn command(binary: &str, args: &[String]) -> Command {
     let mut cmd = Command::new(binary);
     cmd.args(args);
     cmd
 }
 
 #[cfg(windows)]
-fn command(binary: &str, args: &[String]) -> Command {
+pub(super) fn command(binary: &str, args: &[String]) -> Command {
     // Match normalizeSpawnCommand for npm .cmd shims. The catalog supplies bare names.
     let mut cmd = Command::new(std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into()));
     cmd.args(["/d", "/s", "/c"])

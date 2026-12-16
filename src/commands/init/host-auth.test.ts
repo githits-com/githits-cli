@@ -123,7 +123,9 @@ function fixture(
 describe("guided native host authentication", () => {
   it("checks, obtains two explicit choices, hands off terminal then rechecks", async () => {
     const f = fixture();
+    const listeners = process.listeners("SIGINT");
     const result = await f.run();
+    expect(process.listeners("SIGINT")).toEqual(listeners);
     expect(result.authenticatedIds).toEqual(["codex-cli"]);
     expect(result.remaining).toEqual([]);
     expect(f.prompts.select).toHaveBeenCalledTimes(2);
@@ -284,6 +286,86 @@ describe("guided native host authentication", () => {
         else process.env.CODEX_HOME = oldHome;
       }
     });
+  it.each([-1073741510, 3221225786])(
+    "stops after a Windows Ctrl-C status of %i",
+    async (exitCode) => {
+      const f = fixture(
+        ["claude-code", "codex-cli"],
+        ["sign_in", "run", "run"],
+      );
+      f.exec.execInteractive = mock(async () => ({ exitCode, signal: null }));
+      const result = await f.run();
+      expect(result.cancelled).toBe(true);
+      expect(result.remaining).toHaveLength(2);
+      expect(f.prompts.select).toHaveBeenCalledTimes(2);
+      expect(f.exec.execInteractive).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["--help", "list"])(
+    "stops at the second host's %s check and keeps the first signed in",
+    async (step) => {
+      const f = fixture(["claude-code", "codex-cli", "opencode"]);
+      const listeners = process.listeners("SIGINT");
+      const exec = f.exec.exec;
+      let interrupted = false;
+      f.exec.exec = mock(async (command, args, options) => {
+        if (command === "claude" && args.includes("get"))
+          return { exitCode: 0, stdout: claude("✔ Connected"), stderr: "" };
+        if (command === "codex" && args.includes(step)) {
+          const handler = process
+            .listeners("SIGINT")
+            .find((fn) => !listeners.includes(fn));
+          handler?.("SIGINT");
+          interrupted = options?.signal?.aborted === true;
+          throw new Error("private status data");
+        }
+        return exec(command, args, options);
+      });
+      const result = await f.run();
+      expect(interrupted).toBe(true);
+      expect(process.listeners("SIGINT")).toEqual(listeners);
+      expect(f.fs.deleteDirIfEmpty).toHaveBeenCalledWith(ISOLATED_CWD);
+      expect(result.cancelled).toBe(true);
+      expect(result.authenticatedIds).toEqual(["claude-code"]);
+      expect(result.remaining.map((agent) => agent.id)).toEqual([
+        "codex-cli",
+        "opencode",
+      ]);
+      expect(f.exec.exec).toHaveBeenCalledTimes(step === "--help" ? 3 : 4);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(f.exec.execInteractive).not.toHaveBeenCalled();
+    },
+  );
+
+  it("cancels the recheck, restores listeners and leaves both sign-ins unresolved", async () => {
+    const f = fixture(["claude-code", "codex-cli"], ["sign_in", "run", "run"]);
+    const listeners = process.listeners("SIGINT");
+    const exec = f.exec.exec;
+    let interrupted = false;
+    f.exec.exec = mock(async (command, args, options) => {
+      if (!options?.signal || !f.order.some((call) => call.startsWith("RUN ")))
+        return exec(command, args, options);
+      const handler = process
+        .listeners("SIGINT")
+        .find((fn) => !listeners.includes(fn));
+      handler?.("SIGINT");
+      interrupted = options.signal.aborted;
+      throw new Error("private status data");
+    });
+    const result = await f.run();
+    expect(interrupted).toBe(true);
+    expect(process.listeners("SIGINT")).toEqual(listeners);
+    expect(f.fs.deleteDirIfEmpty).toHaveBeenCalledWith(ISOLATED_CWD);
+    expect(result.cancelled).toBe(true);
+    expect(result.remaining).toHaveLength(2);
+    expect(f.prompts.select).toHaveBeenCalledTimes(2);
+    expect(f.exec.execInteractive).toHaveBeenCalledTimes(1);
+    expect(output.mock.calls.flat().join()).toContain("Sign-in cancelled");
+    expect(output.mock.calls.flat().join()).not.toContain(
+      "private status data",
+    );
+  });
   it("signal cancellation stops later tools and preserves unresolved targets", async () => {
     const f = fixture(["claude-code", "codex-cli"], ["sign_in", "run"]);
     f.exec.execInteractive = mock(async () => ({
@@ -315,6 +397,9 @@ describe("guided native host authentication", () => {
     const f = fixture(["claude-code", "codex-cli"], ["sign_in", "skip", "run"]);
     f.exec.execInteractive = mock(async () => ({ exitCode: 1, signal: null }));
     const result = await f.run();
+    expect(output.mock.calls.flat().join(" ")).toContain(
+      "Sign-in is not complete yet. See Next Steps below.",
+    );
     expect(f.prompts.select).toHaveBeenCalledTimes(3);
     expect(f.exec.execInteractive).toHaveBeenCalledTimes(1);
     expect(result.remaining).toHaveLength(2);

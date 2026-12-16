@@ -47,6 +47,7 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
+    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
 ];
 const DETAILED: &[DataGroup] = &[
@@ -55,6 +56,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
+    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
     DataGroup::ChangelogBody,
 ];
@@ -211,6 +213,7 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
             ..TextOptions::default()
         },
     );
+    assert!(text.contains("Native history: 5 known advisories across all versions"));
     assert!(text.contains("Registry latest"));
     assert!(text.contains("Inspect unresolved advisories: fixture action npm:express@4.21.2"));
     let without_action = format_text(&result, TextOptions::default());
@@ -322,6 +325,81 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
             .unwrap()
             .contains_key("reasonTruncated")
     );
+}
+
+#[tokio::test]
+async fn overview_preserves_support_and_registry_evidence_independently() {
+    let mut fixture: Value = serde_json::from_str(CORE_JS).unwrap();
+    let target = Target::parse("npm:core-js@2.6.12").unwrap();
+    for (status, stale, end, expected) in [
+        (
+            "end_of_life",
+            true,
+            Some("2026-03-01"),
+            "is unconfirmed. Stale evidence",
+        ),
+        ("supported", false, Some("2028-03-01"), "ends 2028-03-01."),
+        ("conflicting", false, None, "is disputed."),
+        (
+            "end_of_life",
+            false,
+            None,
+            "security support ended. Upstream security fixes",
+        ),
+        ("end_of_life", true, None, "is unconfirmed. Stale evidence"),
+        ("supported", false, None, "is active."),
+        ("supported", true, None, "is unconfirmed."),
+        ("future_status", false, None, "is unconfirmed."),
+    ] {
+        fixture["selected_version"]["lifecycle"]["upstream_support"] = json!({
+            "product":"Fixture","line":"2","version":"2.6.12","scope":"Security",
+            "status":status,"ends_on":end,"stale":stale,
+            "security_evidence":[{"source":"https://example.org/a","observed_at":"2026-01-02T03:04:05Z",
+                "ends_on":"2026-03-01","authority":"publisher","method":"manual"}],
+            "gaps":[{"source":"https://other.example.org","reason":"lookup_failed"}]
+        });
+        if end.is_none() {
+            let support = &mut fixture["selected_version"]["lifecycle"]["upstream_support"];
+            support["security_evidence"] = json!([]);
+            support["status_evidence"] = json!([{"source":"https://example.org/a","observed_at":"2026-01-02T03:04:05Z","authority":"publisher","method":"manual","status":status}]);
+        }
+        let result = target
+            .run(
+                &TestApi {
+                    groups: DETAILED,
+                    fixture: &fixture.to_string(),
+                },
+                Format::Json,
+                false,
+            )
+            .await
+            .unwrap();
+        let data = format_json(&result);
+        let support = &data["lifecycle"]["upstreamSupport"];
+        assert_eq!(support["endsOn"], json!(end));
+        if end.is_none() {
+            assert_eq!(
+                support["statusEvidence"][0],
+                json!({"source":"https://example.org/a","observedAt":"2026-01-02T03:04:05Z","status":status.to_ascii_uppercase()})
+            );
+        } else {
+            assert!(support.get("statusEvidence").is_none());
+        }
+        assert_eq!(support["stale"], stale);
+        assert_eq!(support["gaps"][0]["reason"], "LOOKUP_FAILED");
+        let text = format_text(
+            &result,
+            TextOptions {
+                width: 40,
+                ..Default::default()
+            },
+        );
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains(expected), "{words}");
+        assert_eq!(words.contains("stale, observed 2026-01-02"), stale);
+        assert_eq!(text.matches("Deprecated:").count(), 1);
+        assert!(!words.contains("ended 2026-03-01"));
+    }
 }
 
 #[tokio::test]

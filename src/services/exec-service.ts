@@ -77,6 +77,7 @@ export interface ExecResult {
 }
 
 export interface ExecOptions {
+  signal?: AbortSignal;
   /** Explicit child-only environment overrides; inherited values remain available. */
   env?: Record<string, string>;
   timeoutMs?: number;
@@ -209,6 +210,10 @@ export class ExecServiceImpl implements ExecService {
       const spawnCommand = normalizeSpawnCommand(command, args);
       const child = spawn(spawnCommand.command, spawnCommand.args, {
         stdio: ["ignore", "pipe", "pipe"],
+        ...(options.signal && {
+          signal: options.signal,
+          killSignal: "SIGKILL" as const,
+        }),
         env: { ...process.env, ...options?.env },
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(spawnCommand.shell !== undefined && { shell: spawnCommand.shell }),
@@ -219,6 +224,15 @@ export class ExecServiceImpl implements ExecService {
 
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
+      // Spawn stops watching the signal at exit, but a launcher can leave
+      // inherited capture pipes open until well after its exit.
+      const closePipes = (): void => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      };
+      if (options.signal?.aborted) closePipes();
+      else
+        options.signal?.addEventListener("abort", closePipes, { once: true });
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -227,6 +241,7 @@ export class ExecServiceImpl implements ExecService {
           return;
         }
         settled = true;
+        options.signal?.removeEventListener("abort", closePipes);
         if (timeout) {
           clearTimeout(timeout);
         }
@@ -238,6 +253,7 @@ export class ExecServiceImpl implements ExecService {
         timeout = setTimeout(() => {
           settle(() => {
             child.kill("SIGTERM");
+            if (options.signal) closePipes();
             reject(new ExecTimeoutError(command, args, timeoutMs));
           });
         }, timeoutMs);
@@ -246,12 +262,19 @@ export class ExecServiceImpl implements ExecService {
       child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
 
+      // Spawn reports an abort before the process has released its cwd.
+      // Keep the timeout active and let close finish cancellation.
       child.on("error", (error) => {
+        if (options.signal?.aborted && error.name === "AbortError") return;
         settle(() => reject(error));
       });
 
       child.on("close", (code) => {
         settle(() => {
+          if (options.signal?.aborted) {
+            reject(options.signal.reason);
+            return;
+          }
           const exitCode = code ?? 1;
           const stderr = Buffer.concat(stderrChunks).toString("utf-8");
           if (isWindowsCommandNotFound(exitCode, stderr)) {

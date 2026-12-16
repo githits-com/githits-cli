@@ -101,6 +101,8 @@ pub enum ApiError {
     TermsAcceptanceRequired(Box<PublicProblem>),
     #[error("Package not found.")]
     PackageNotFound,
+    #[error("Package withdrawn from the registry.")]
+    RegistryWithdrawn { detail: Option<String> },
     #[error("Version not found.")]
     VersionNotFound {
         available_versions: Vec<String>,
@@ -171,6 +173,7 @@ impl ApiError {
         struct Problem {
             code: String,
             detail: Option<String>,
+            reason: Option<String>,
             #[serde(default)]
             available_package_versions: Vec<String>,
             latest_version: Option<String>,
@@ -191,6 +194,13 @@ impl ApiError {
             401 => Self::Unauthenticated,
             404 => match problem {
                 Some(problem) => match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND"
+                        if problem.reason.as_deref() == Some("registry_withdrawn") =>
+                    {
+                        Self::RegistryWithdrawn {
+                            detail: problem.detail,
+                        }
+                    }
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
                     "VERSION_NOT_FOUND" => Self::VersionNotFound {
                         available_versions: problem.available_package_versions,

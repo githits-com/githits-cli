@@ -3,14 +3,23 @@ use crate::terminal;
 use regex::Regex;
 use std::env;
 
-struct Printer {
+pub(in crate::init) enum Recovery {
+    Manual,
+    Verify,
+    Retry,
+    InlineCheck,
+    Check(String),
+    Pi(String),
+}
+
+pub(in crate::init) struct Printer {
     width: usize,
     tokens: Regex,
     depth: u8,
 }
 
 impl Printer {
-    fn new(catalog: &Catalog, no_color: bool) -> Self {
+    pub(in crate::init) fn new(catalog: &Catalog, no_color: bool) -> Self {
         let names = catalog
             .hosts
             .values()
@@ -36,11 +45,64 @@ impl Printer {
         }
     }
 
-    fn prose(&self, text: &str) {
+    pub(in crate::init) fn prose(&self, text: &str) {
         for line in self.wrap(text) {
             println!("{line}");
         }
     }
+
+    pub(in crate::init) fn problems(&self, problems: &[(String, Recovery)], retry: &str) -> String {
+        let mut lines = Vec::new();
+        for (reason, fix) in problems {
+            let item = match fix {
+                Recovery::Verify if problems.len() == 1 => {
+                    format!("  - {reason} If it is still listed, run uninstall again:")
+                }
+                Recovery::InlineCheck if problems.len() == 1 => {
+                    format!("  - {}, then run this again:", reason.trim_end_matches('.'))
+                }
+                Recovery::Retry if problems.len() == 1 => {
+                    format!("  - {reason} Run this again:")
+                }
+                _ => format!("  - {reason}"),
+            };
+            lines.extend(self.wrap(&item));
+            let check = match fix {
+                Recovery::Manual | Recovery::Verify | Recovery::Retry | Recovery::InlineCheck => {
+                    continue;
+                }
+                Recovery::Check(text) => text.clone(),
+                Recovery::Pi(binary) => {
+                    let pi = pi_executable(binary);
+                    lines.push(format!(
+                        "      {}",
+                        self.command(&format!("{pi} remove npm:pi-mcp-adapter"))
+                    ));
+                    format!("Check that `{pi} list` no longer shows it under User packages")
+                }
+            };
+            let end = if problems.len() == 1 {
+                ", then run this again:"
+            } else {
+                "."
+            };
+            lines.extend(self.wrap(&format!("    {check}{end}")));
+        }
+        if problems
+            .iter()
+            .all(|(_, fix)| matches!(fix, Recovery::Manual))
+        {
+            return lines.join("\n");
+        }
+        if problems.len() == 1 {
+            lines.push(format!("      {}", self.command(retry)));
+        } else {
+            lines.push("  Then run this again:".into());
+            lines.push(format!("    {}", self.command(retry)));
+        }
+        lines.join("\n")
+    }
+
     fn wrap(&self, text: &str) -> Vec<String> {
         let mut lines = Vec::new();
         let body = text.trim_start();
@@ -86,7 +148,7 @@ impl Printer {
         format!("{emphasis}\x1b[{code}m{text}\x1b[0m")
     }
 
-    fn command(&self, command: &str) -> String {
+    pub(in crate::init) fn command(&self, command: &str) -> String {
         self.paint(command, 4, true)
     }
 
@@ -139,21 +201,39 @@ impl Printer {
     }
 
     fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
-        let mut found = false;
-        for (id, name) in entries {
-            if !found {
-                println!("\n  Complete sign-in in each tool:\n");
-                found = true;
-            }
-            if self.depth > 0 {
-                println!("  \x1b[1m{}\x1b[0m", name);
-            } else {
-                println!("  {}", name);
+        self.remote_with_login(entries, None)
+    }
+
+    fn remote_with_login<'a>(
+        &self,
+        entries: impl Iterator<Item = (&'a str, &'a str)>,
+        claude_login: Option<&str>,
+    ) -> bool {
+        let entries: Vec<_> = entries.collect();
+        let target = match entries.as_slice() {
+            [] => return false,
+            [(_, name)] => *name,
+            _ => "each tool",
+        };
+        println!();
+        self.prose(&format!("  Complete sign-in in {target}:"));
+        println!();
+        for &(id, name) in &entries {
+            if entries.len() > 1 {
+                if self.depth > 0 {
+                    println!("  \x1b[1m{}\x1b[0m", name);
+                } else {
+                    println!("  {}", name);
+                }
             }
             if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
                 self.prose("    Or, if you use Cursor CLI:");
                 println!("      {}", self.command(CURSOR_LOGIN));
+            } else if id == "claude-code"
+                && let Some(cmd) = claude_login
+            {
+                println!("    {}", self.command(cmd));
             } else {
                 let instruction = action(id, name);
                 if let Some(cmd) = instruction
@@ -167,7 +247,7 @@ impl Printer {
             }
             println!();
         }
-        found
+        true
     }
 
     fn shared_skills(&self, project: bool) {
@@ -445,39 +525,24 @@ pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String 
     printer.wrap(text).join("\n")
 }
 
-// The uninstall presenter supplies the retry command, including the user's original flags.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native uninstall will consume this summary")
-)]
-pub(in crate::init) fn pi_unchecked(
-    catalog: &Catalog,
-    binary: &str,
-    settings: Option<&str>,
-    retry: &str,
-) -> (&'static str, String) {
-    let printer = Printer::new(catalog, true);
+pub(in crate::init) fn pi_unchecked(binary: &str, settings: Option<&str>) -> (String, Recovery) {
     let command = pi_executable(binary);
     let (reason, recovery) = if let Some(path) = settings {
         (
             format!(
                 "Pi could not read `{path}`. GitHits left the pi-mcp-adapter package unchanged."
             ),
-            format!("Fix the file and run `{command} list` to check it, then run this again:"),
+            format!("Fix the file and run `{command} list` to check it"),
         )
     } else {
         (
             format!(
-                "Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
+                "Pi: Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
             ),
-            format!("Run `{command} list` to see the error, then run this again:"),
+            format!("Run `{command} list` to see the error"),
         )
     };
-    let mut lines = printer.wrap(&format!("    - Pi: {reason}"));
-    lines.push(String::new());
-    lines.extend(printer.wrap(&recovery));
-    lines.push(format!("\n  {retry}"));
-    ("pi-mcp-adapter left unchanged", lines.join("\n"))
+    (reason, Recovery::Check(recovery))
 }
 
 mod install;

@@ -1,6 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
 import { z } from "zod";
-import { QUICK_START_PREREQUISITE } from "../tools/quick-start.js";
 import type { McpToolServices } from "../tools/tool-services.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
@@ -395,11 +394,9 @@ describe("MCP tool description catalog", () => {
         expect(descriptor.description).not.toContain("code_grep");
       }
 
-      if (descriptor.name === "quick_start") {
-        expect(descriptor.description).not.toContain(QUICK_START_PREREQUISITE);
-      } else {
-        expect(descriptor.description).toEndWith(QUICK_START_PREREQUISITE);
-      }
+      expect(descriptor.description).not.toContain(
+        "Load the GitHits guide once per session",
+      );
     }
 
     expect(

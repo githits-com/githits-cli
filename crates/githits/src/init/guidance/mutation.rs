@@ -22,20 +22,25 @@ pub(crate) struct Change {
 }
 
 #[derive(Debug)]
+pub(crate) enum Cleanup {
+    Block,
+    SkillFile(PathBuf),
+    Link,
+    Folder,
+}
+
+#[derive(Debug)]
 pub(crate) enum Failure {
     Install(PathBuf, file::Error),
     Verification,
-    Cleanup(
-        PathBuf,
-        #[cfg_attr(not(test), expect(dead_code, reason = "uninstall diagnostics"))] file::Error,
-    ),
+    Cleanup(PathBuf, file::Error, Cleanup),
 }
 
 #[derive(Default, Debug)]
 pub(crate) struct Outcome {
     pub changes: Vec<Change>,
     pub failures: Vec<Failure>,
-    pub protected: usize,
+    pub protected: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Outcome {
@@ -50,12 +55,14 @@ impl Outcome {
     fn clean(&mut self, targets: &[Target], protected: &[Target], links: &HashSet<PathBuf>) {
         let protected = links::Protected::new(protected);
         for target in targets {
-            if protected.contains(target) {
-                self.protected += 1;
+            if let Some(pair) = protected.retained_by(target) {
+                if target.has_guidance().unwrap_or(false) {
+                    self.protected.push(pair);
+                }
                 continue;
             }
             let mut removed = Vec::new();
-            let mut at = target.path.clone();
+            let mut at = (target.path.clone(), Cleanup::Block);
             match target.remove(&mut removed, &mut at, links) {
                 // Skill files are removed in reverse order, entrypoint last.
                 Ok(true) => match removed.pop() {
@@ -73,7 +80,7 @@ impl Outcome {
                         skill: true,
                         effect: Effect::Removed,
                     }));
-                    self.failures.push(Failure::Cleanup(at, error));
+                    self.failures.push(Failure::Cleanup(at.0, error, at.1));
                 }
             }
         }
@@ -81,6 +88,18 @@ impl Outcome {
 }
 
 impl Plan {
+    // A verification-only review did not authorize any writes.
+    pub(crate) fn verify_skills(&self) -> Outcome {
+        let mut result = Outcome::default();
+        for target in &self.active {
+            result.record(target, Effect::Unchanged);
+        }
+        if !self.current() {
+            result.failures.push(Failure::Verification);
+        }
+        result
+    }
+
     pub(crate) fn install(&self) -> Outcome {
         let mut result = Outcome::default();
         for target in &self.active {
@@ -95,14 +114,13 @@ impl Plan {
     }
 
     pub(super) fn finish(&self, result: &mut Outcome) {
-        if !self.active.iter().all(Target::current) {
+        if !self.current() {
             result.failures.push(Failure::Verification);
         } else {
             result.clean(&self.historical, &self.active, &HashSet::new());
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
     fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
         let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
         let mut plan = Self::new(&agents, scope, base, false);
@@ -110,7 +128,42 @@ impl Plan {
         plan.active
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
+    pub(crate) fn has_removals(ids: &[&str], scope: Scope, base: &Path) -> bool {
+        Self::removal(ids, scope, base)
+            .iter()
+            .any(Target::needs_removal)
+    }
+
+    /// Return the kept links only if no project guidance requires consent.
+    pub(crate) fn kept_only(
+        ids: &[&str],
+        project: &Path,
+        home: &Path,
+    ) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let protected = links::Protected::new(&Self::removal(ids, Scope::User, home));
+        let mut kept = Vec::new();
+        for target in Self::removal(ids, Scope::Project, project) {
+            if let Some(pair) = protected.retained_by(&target) {
+                if target.has_guidance().unwrap_or(false) {
+                    kept.push(pair);
+                }
+            } else if target.needs_removal() {
+                return None;
+            }
+        }
+        Some(kept)
+    }
+
+    pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
+        let mut result = Outcome::default();
+        result.clean(
+            &Self::removal(ids, Scope::Project, project),
+            &Self::removal(ids, Scope::User, home),
+            &links::instruction_targets(Scope::Project, project),
+        );
+        result
+    }
+
     pub(crate) fn uninstall(
         ids: &[&str],
         protected: &[&str],
@@ -136,6 +189,30 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, file::Error> {
 }
 
 impl Target {
+    fn needs_removal(&self) -> bool {
+        match self.kind {
+            Kind::Skill(_, files) => files.iter().any(|(relative, _)| {
+                links::present(&self.path.with_file_name(catalog_path(relative)))
+            }),
+            Kind::Block { .. } => self.has_guidance().unwrap_or(true),
+        }
+    }
+
+    // Cleanup must surface a read error. A count of kept guidance needs positive evidence.
+    fn has_guidance(&self) -> Result<bool, file::Error> {
+        Ok(match self.kind {
+            Kind::Skill(_, files) => files
+                .iter()
+                .any(|(relative, _)| self.path.with_file_name(catalog_path(relative)).is_file()),
+            Kind::Block { vscode } => {
+                read(&self.path)?.is_some_and(|bytes| match std::str::from_utf8(&bytes) {
+                    Ok(text) => block::remove(text, vscode).is_some(),
+                    Err(_) => invalid_has_block(&bytes, vscode),
+                })
+            }
+        })
+    }
+
     fn install(&self, result: &mut Outcome, at: &mut PathBuf) -> Result<(), file::Error> {
         match self.kind {
             Kind::Block { vscode } => {
@@ -208,7 +285,7 @@ impl Target {
     fn remove(
         &self,
         removed: &mut Vec<PathBuf>,
-        at: &mut PathBuf,
+        at: &mut (PathBuf, Cleanup),
         links: &HashSet<PathBuf>,
     ) -> Result<bool, file::Error> {
         match self.kind {
@@ -222,8 +299,7 @@ impl Target {
                 let Ok(text) = std::str::from_utf8(&bytes) else {
                     // A UTF-16 BOM and interleaved NULs can hide ASCII markers.
                     // This view can establish absence only, never supply a write.
-                    let probe = String::from_utf8_lossy(&bytes).replace('\0', "");
-                    if block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some() {
+                    if invalid_has_block(&bytes, vscode) {
                         return Err(file::Error::InvalidUtf8);
                     }
                     return Ok(false);
@@ -248,6 +324,11 @@ impl Target {
     }
 }
 
+fn invalid_has_block(bytes: &[u8], vscode: bool) -> bool {
+    let probe = String::from_utf8_lossy(bytes).replace('\0', "");
+    block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some()
+}
+
 fn prune(dir: &Path) -> io::Result<()> {
     match fs::remove_dir(dir) {
         Err(err)
@@ -266,16 +347,19 @@ fn remove_skill(
     path: &Path,
     files: super::Files,
     removed: &mut Vec<PathBuf>,
-    at: &mut PathBuf,
+    at: &mut (PathBuf, Cleanup),
 ) -> io::Result<bool> {
     let dir = path.parent().unwrap();
+    // A reference failure stops cleanup before the entrypoint. Keep the
+    // entrypoint for manual repair and the exact path for scoped retries.
+    at.1 = Cleanup::SkillFile(path.to_owned());
     if links::linked(dir) {
-        *at = dir.to_owned();
+        at.0 = dir.to_owned();
         if dir.try_exists()? {
             let mut found = false;
             for &(name, _) in files {
-                *at = dir.join(catalog_path(name));
-                match at.symlink_metadata() {
+                at.0 = dir.join(catalog_path(name));
+                match at.0.symlink_metadata() {
                     Ok(_) => {
                         found = true;
                         break;
@@ -291,8 +375,8 @@ fn remove_skill(
             if !found {
                 return Ok(false);
             }
-            *at = dir.to_owned();
         }
+        *at = (dir.to_owned(), Cleanup::Link);
         links::unlink(dir)?;
         removed.push(dir.to_owned());
         return Ok(true);
@@ -300,7 +384,7 @@ fn remove_skill(
     for &(relative, _) in files.iter().rev() {
         let file = dir.join(catalog_path(relative));
         let parent = file.parent().unwrap();
-        at.clone_from(&file);
+        at.0.clone_from(&file);
         match links::unlink(&file) {
             Ok(()) => removed.push(file.clone()),
             Err(err)
@@ -314,12 +398,12 @@ fn remove_skill(
             Err(err) => return Err(err),
         }
         if parent != dir && !links::linked(parent) {
-            *at = parent.to_owned();
+            at.0 = parent.to_owned();
             prune(parent)?;
         }
     }
     if !removed.is_empty() {
-        *at = dir.to_owned();
+        *at = (dir.to_owned(), Cleanup::Folder);
         prune(dir)?;
     }
     Ok(!removed.is_empty())

@@ -75,6 +75,7 @@ import {
   supportSelection,
 } from "./package-lifecycle.js";
 import {
+  type BundledUpgradeGuidance,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
 } from "./package-vulnerability-report.js";
@@ -86,6 +87,7 @@ import {
 } from "./runtime-diagnostics.js";
 import type { ServiceRequestOptions } from "./service-request-options.js";
 import type { TokenProvider } from "./token-provider.js";
+import type { UpstreamAdvisories } from "./upstream-advisories.js";
 import {
   parseVersionRefRecovery,
   type VersionRefRecovery,
@@ -305,6 +307,8 @@ export interface PackageSummary {
 }
 
 export interface PackageVulnerabilitiesParams {
+  /** Select upstream evidence for the single-report host projection. */
+  bundledGuidanceView?: "text" | "json";
   /** Opt in to full current OSV explanations on bounded direct advisory pages. */
   includeSourceDetails?: boolean;
   /** Expanded per-finding provenance, consumed by verbose text or JSON. */
@@ -402,13 +406,14 @@ export interface BundledAdvisoryGroup {
   artifactPath: string;
   matchBasis: string;
   uncertaintyFlags: string[];
-  upstreamCommit: string | null;
+  upstreamCommit?: string | null;
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary: BundledComponentSeveritySummary;
 }
 
 export interface VulnerabilitySecurityDetails {
+  upstreamAdvisories?: UpstreamAdvisories | null;
   latestAdvisoryModifiedAt?: string;
   nonAffectingExamples?: {
     id: string;
@@ -431,6 +436,7 @@ export interface VulnerabilitySecurityDetails {
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
   bundledAdvisoryGroups?: BundledAdvisoryGroup[];
+  bundledUpgradeGuidance?: BundledUpgradeGuidance;
   upgradePaths?: string[];
 }
 
@@ -531,6 +537,9 @@ export interface PackageUpgradeReviewParams {
   verbose?: boolean;
   /** Host projection; compact batch text skips statement retrieval entirely. */
   changelogView?: "text" | "json" | "triage";
+  /** CLI and MCP always supply the effective selection. */
+  changesSelection?: "focused" | "actionable" | "important" | "all";
+  /** Legacy direct service callers can still select arbitrary tier subsets. */
   statementTiers?: ChangelogStatementTier[];
   packages: PackageUpgradeReviewPackageParams[];
   includeTransitiveSecurity: boolean;
@@ -1602,9 +1611,18 @@ function overviewCorpusFields(
     : CORPUS_FIELDS;
 }
 
+function overviewSupportView(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): "text" | "json" | "verbose" {
+  return params.includeVerboseFields === false
+    ? "text"
+    : params.compactJson
+      ? "json"
+      : "verbose";
+}
+
 function packageInfoOverviewQuery(params: PackageSummaryParams): string {
   const explicitSelection = params.version !== undefined;
-  const fullSupport = params.includeVerboseFields !== false;
   return `
 query PackageInfoOverview(
   $registry: Registry!
@@ -1647,7 +1665,7 @@ query PackageInfoOverview(
         ${licenseEvidenceFields(params)}
       }
       lifecycle {
-        ${supportSelection(fullSupport)}
+        ${supportSelection(overviewSupportView(params))}
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
         retainedWarnings { classification reason }
         contentSafety { filtered }
@@ -1741,7 +1759,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           ${licenseEvidenceFields(params)}
         }
         lifecycle {
-          ${supportSelection(params.includeVerboseFields !== false)}
+          ${supportSelection(overviewSupportView(params))}
           findings {
             kind
             scope
@@ -2739,11 +2757,14 @@ const changelogStatementCoverageSchema = z.object({
     })
     .nullable(),
 });
-const changelogStatementPageSchema = z.object({
+const changelogEvidenceSchema = z.object({
   items: z.array(changelogStatementSchema),
   coverage: z.array(changelogStatementCoverageSchema),
   totalCount: z.number().int().nonnegative(),
   matchingCount: z.number().int().nonnegative(),
+});
+type ChangelogEvidence = z.infer<typeof changelogEvidenceSchema>;
+const changelogStatementPageSchema = changelogEvidenceSchema.extend({
   remainingCount: z.number().int().nonnegative(),
   nextOffset: z.number().int().nonnegative().nullable(),
   hasMore: z.boolean(),
@@ -2751,7 +2772,7 @@ const changelogStatementPageSchema = z.object({
 type ChangelogStatementPage = z.infer<typeof changelogStatementPageSchema>;
 
 const packageUpgradeChangelogSchema = z.object({
-  statements: changelogStatementPageSchema.optional(),
+  statements: changelogEvidenceSchema.optional(),
   riskCoverage: packageUpgradeChangelogRiskCoverageSchema,
   source: z.string().nullable().optional(),
   fallback: z.string().nullable().optional(),
@@ -2870,25 +2891,21 @@ const packageUpgradeReviewGraphQLResponseSchema = z.object({
 /** Upgrade projections share statement fields with standalone changelog. */
 export function packageUpgradeReviewQuery(
   params: PackageUpgradeReviewParams,
-  continuation = false,
 ): string {
   const view = params.changelogView ?? "text";
   const statements =
-    view === "triage" ? "" : changelogStatementSelection(view === "json", true);
-  if (continuation)
-    return `query PackageUpgradeReviewStatements(
-    $packages: [PackageUpgradeReviewPackageInput!]! $offset: Int! $tiers: [ChangelogStatementTier!]
-  ) {
-    packageUpgradeReview(packages: $packages, includeTransitiveSecurity: false, changelogLimit: 1) {
-      reviews { registry name currentVersion targetVersion changelog { ${statements} } }
-    }
-  }`;
+    view === "triage"
+      ? ""
+      : `statements: evidence(selection: $selection) {
+      totalCount matchingCount
+      ${changelogEvidenceFields(view === "json", true)}
+    }`;
   const lifecycle = lifecycleFields(
     params.verbose ? "verbose" : view === "json" ? "json" : "review",
   );
   return `
 query PackageUpgradeReview(
-  ${view !== "triage" ? "$offset: Int! $tiers: [ChangelogStatementTier!]" : ""}
+  ${view !== "triage" ? "$selection: UpgradeEvidenceSelection!" : ""}
   $packages: [PackageUpgradeReviewPackageInput!]!
   $includeTransitiveSecurity: Boolean!
   $includeDependencyIssues: Boolean!
@@ -3142,48 +3159,19 @@ const exactChangelogGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-function changelogStatementSelection(
-  json: boolean,
-  assessment: boolean,
-): string {
-  return `statements(first: 100, offset: $offset, tiers: $tiers) {
-    totalCount matchingCount remainingCount nextOffset hasMore
+function changelogEvidenceFields(json: boolean, assessment: boolean): string {
+  return `
     coverage { version status statementsTotal generation { status reason } ${assessment ? "statementsAssessed statementsNotAssessed statementsNoImpact statementsUnclassified" : ""} }
     items {
       version position sourceIndex heading source url text textTruncated
       ${json ? "commits { sha url } sourcePosition fullText" : ""}
       context { heading text textTruncated ${json ? "fullText" : ""} }
       classification { tier ambiguous kind ${json ? "tierConfidence kindConfidence model formulation" : ""} }
-    }
-  }`;
+    }`;
 }
 
-const upgradeStatementContinuationSchema = z.object({
-  data: z
-    .object({
-      packageUpgradeReview: z
-        .object({
-          reviews: z.array(
-            z.object({
-              registry: z.string(),
-              name: z.string(),
-              currentVersion: z.string(),
-              targetVersion: z.string(),
-              changelog: z.object({ statements: changelogStatementPageSchema }),
-            }),
-          ),
-        })
-        .nullable()
-        .optional(),
-    })
-    .nullable()
-    .optional(),
-  errors: z.array(graphQLErrorSchema).optional(),
-});
-
-function validateChangelogStatementPage(
-  page: ChangelogStatementPage,
-  offset: number,
+function validateChangelogEvidenceFields(
+  page: ChangelogEvidence,
   json: boolean,
 ): void {
   if (
@@ -3204,6 +3192,14 @@ function validateChangelogStatementPage(
     throw new MalformedPackageIntelligenceResponseError(
       "Missing selected changelog statement evidence fields.",
     );
+}
+
+function validateChangelogStatementPage(
+  page: ChangelogStatementPage,
+  offset: number,
+  json: boolean,
+): void {
+  validateChangelogEvidenceFields(page, json);
   const next = offset + page.items.length;
   if (
     page.items.length > 100 ||
@@ -3238,7 +3234,7 @@ function changelogCoverageSignature(
 function validateUpgradeStatementCounts(
   statements: ChangelogStatements,
   counters: ChangelogRiskCoverage,
-  tiers?: ChangelogStatementTier[],
+  selection: NonNullable<PackageUpgradeReviewParams["changesSelection"]>,
 ): void {
   const coverage = statements.coverage;
   const versionCounts = [
@@ -3253,9 +3249,8 @@ function validateUpgradeStatementCounts(
     counters.versionsWithoutNotes,
     counters.versionsUnparseable,
   ];
-  const selected = tiers?.length
-    ? tiers
-    : ["MUST_ACT", "SHOULD_KNOW", "UNCLASSIFIED", "NO_IMPACT"];
+  const actionable = selection === "actionable";
+  const broad = selection === "focused" || selection === "all";
   const count = (tier: ChangelogStatementTier, ambiguous: boolean): number =>
     statements.items.filter(
       (item) =>
@@ -3266,20 +3261,25 @@ function validateUpgradeStatementCounts(
     JSON.stringify(versionCounts) !== JSON.stringify(expectedVersions) ||
     coverage.reduce((sum, c) => sum + c.statementsNoImpact, 0) !==
       counters.unitsNoImpact ||
-    (selected.includes("MUST_ACT") &&
-      (count("MUST_ACT", false) !== counters.itemsMustActConfident ||
-        count("MUST_ACT", true) !== counters.itemsMustActAmbiguous)) ||
-    (selected.includes("SHOULD_KNOW") &&
+    count("MUST_ACT", false) !== counters.itemsMustActConfident ||
+    count("MUST_ACT", true) !== counters.itemsMustActAmbiguous ||
+    (!broad &&
+      statements.items.some(
+        ({ classification }) =>
+          classification?.tier !== "MUST_ACT" &&
+          (actionable || classification?.tier !== "SHOULD_KNOW"),
+      )) ||
+    (!actionable &&
       (count("SHOULD_KNOW", false) !== counters.itemsShouldKnowConfident ||
         count("SHOULD_KNOW", true) !== counters.itemsShouldKnowAmbiguous)) ||
-    (selected.includes("UNCLASSIFIED") &&
+    (broad &&
       statements.items.filter(
         (item) => item.classification?.tier === "UNCLASSIFIED",
       ).length !== counters.itemsUnclassified) ||
-    (!tiers?.length &&
+    (broad &&
       statements.items.filter(
         (item) => item.classification?.tier === "NO_IMPACT",
-      ).length !== counters.unitsNoImpact)
+      ).length !== (selection === "all" ? counters.unitsNoImpact : 0))
   )
     throw new MalformedPackageIntelligenceResponseError(
       "Upgrade statement evidence disagrees with whole-range counters.",
@@ -3296,7 +3296,10 @@ function packageChangelogQuery(
   const firstPage = offset === 0;
   const entry = `${params.version === undefined ? "version" : ""} ${json ? "normalizedVersion" : ""} htmlUrl publishedAt ${params.view === "verbatim" ? "body" : ""}`;
   const statements = statementView
-    ? changelogStatementSelection(json, Boolean(params.statementTiers?.length))
+    ? `statements(first: 100, offset: $offset, tiers: $tiers) {
+      totalCount matchingCount remainingCount nextOffset hasMore
+      ${changelogEvidenceFields(json, Boolean(params.statementTiers?.length))}
+    }`
     : "";
   const pageVars = statementView
     ? "$offset: Int! $tiers: [ChangelogStatementTier!]"
@@ -3339,9 +3342,10 @@ function normaliseChangelogStatement(
 
 /** Collect current evidence, without treating arriving labels as parse changes. */
 function collectChangelogStatements(
-  pages: ChangelogStatementPage[],
-  filtered: boolean,
+  pages: ChangelogEvidence[],
+  mode: "all" | "focused" | "tiers",
 ): ChangelogStatements {
+  const filtered = mode !== "all";
   const first = pages[0];
   if (!first)
     throw new MalformedPackageIntelligenceResponseError(
@@ -3387,7 +3391,7 @@ function collectChangelogStatements(
       "Inconsistent changelog statement counts.",
     );
   const finalCoverage: ChangelogStatementCoverage[] = coverage.map((c) => {
-    if (filtered) {
+    if (mode === "tiers") {
       if (
         c.statementsAssessed === undefined ||
         c.statementsNotAssessed === undefined ||
@@ -3406,13 +3410,16 @@ function collectChangelogStatements(
       } as ChangelogStatementCoverage;
     }
     const releaseItems = items.filter((item) => item.version === c.version);
-    if (releaseItems.length !== c.statementsTotal)
+    // Focused omits exactly the assessed no-impact statements for each version.
+    const omitted =
+      mode === "focused" ? c.statementsTotal - releaseItems.length : 0;
+    if (releaseItems.length + omitted !== c.statementsTotal)
       throw new MalformedPackageIntelligenceResponseError(
         "Incomplete changelog release statements.",
       );
-    const assessed = releaseItems.filter(
-      (item) => item.classification !== null,
-    ).length;
+    const assessed =
+      omitted +
+      releaseItems.filter((item) => item.classification !== null).length;
     return {
       version: c.version,
       statementsTotal: c.statementsTotal,
@@ -3426,9 +3433,10 @@ function collectChangelogStatements(
             : "NOT_ASSESSED",
       statementsAssessed: assessed,
       statementsNotAssessed: c.statementsTotal - assessed,
-      statementsNoImpact: releaseItems.filter(
-        (item) => item.classification?.tier === "NO_IMPACT",
-      ).length,
+      statementsNoImpact:
+        omitted +
+        releaseItems.filter((item) => item.classification?.tier === "NO_IMPACT")
+          .length,
       statementsUnclassified: releaseItems.filter(
         (item) => item.classification?.tier === "UNCLASSIFIED",
       ).length,
@@ -4427,6 +4435,7 @@ export class PackageIntelligenceServiceImpl
     params: PackageUpgradeReviewParams,
     signal: AbortSignal | undefined,
   ): Promise<PackageUpgradeReviewResponse> {
+    const selection = params.changesSelection ?? "all";
     let response: PkgseerGraphqlResponse;
     try {
       response = await postPkgseerGraphql({
@@ -4436,7 +4445,7 @@ export class PackageIntelligenceServiceImpl
         variables: {
           ...((params.changelogView ?? "text") === "triage"
             ? {}
-            : { offset: 0, tiers: params.statementTiers }),
+            : { selection: selection.toUpperCase() }),
           packages: params.packages,
           includeTransitiveSecurity: params.includeTransitiveSecurity,
           includeDependencyIssues: params.includeDependencyIssues,
@@ -4501,67 +4510,29 @@ export class PackageIntelligenceServiceImpl
       reviews: [],
     };
     for (const review of reviews) {
-      const page = review.changelog.statements;
+      const evidence = review.changelog.statements;
       if (
-        !page ||
+        !evidence ||
         !review.changelog.entries ||
         !review.changelog.sampledEntries
       )
         throw new MalformedPackageIntelligenceResponseError(
           "Missing selected upgrade changelog evidence.",
         );
-      const pages: ChangelogStatementPage[] = [];
-      let current = page;
-      let offset = 0;
-      while (true) {
-        if (
-          current.items.some(
-            (item) =>
-              params.statementTiers?.length &&
-              (!item.classification ||
-                !params.statementTiers.includes(item.classification.tier)),
-          )
-        )
-          throw new MalformedPackageIntelligenceResponseError(
-            "Statement does not match selected tiers.",
-          );
-        if (
-          current.totalCount !== page.totalCount ||
-          current.matchingCount !== page.matchingCount ||
-          changelogCoverageSignature(current.coverage) !==
-            changelogCoverageSignature(page.coverage)
-        )
-          throw new PackageIntelligenceBackendError(
-            "Changelog evidence changed during retrieval; classification or note generation may still be in progress. Rerun to retrieve the current view.",
-            undefined,
-            undefined,
-            true,
-          );
-        validateChangelogStatementPage(
-          current,
-          offset,
-          params.changelogView === "json",
-        );
-        pages.push(current);
-        if (current.nextOffset === null) break;
-        offset = current.nextOffset;
-        current = await this.fetchUpgradeStatementPage(
-          token,
-          params,
-          review,
-          offset,
-          signal,
-        );
-      }
-      // Upgrade counters were read on page one, so even unfiltered assessment
-      // coverage must stay stable; standalone all deliberately tolerates arrival.
+      validateChangelogEvidenceFields(
+        evidence,
+        params.changelogView === "json",
+      );
       const collected = collectChangelogStatements(
-        pages,
-        Boolean(params.statementTiers?.length),
+        [evidence],
+        selection === "actionable" || selection === "important"
+          ? "tiers"
+          : selection,
       );
       if (
+        (selection === "all" || selection === "focused") &&
         changelogCoverageSignature(collected.coverage) !==
-        changelogCoverageSignature(page.coverage)
+          changelogCoverageSignature(evidence.coverage)
       )
         throw new MalformedPackageIntelligenceResponseError(
           "Upgrade statement assessment coverage disagrees with collected evidence.",
@@ -4569,80 +4540,22 @@ export class PackageIntelligenceServiceImpl
       validateUpgradeStatementCounts(
         collected,
         review.changelog.riskCoverage,
-        params.statementTiers,
+        selection,
       );
+      // The public service predates named selections and accepts arbitrary tiers.
+      const tiers = params.statementTiers;
+      if (!params.changesSelection && tiers?.length) {
+        collected.items = collected.items.filter(
+          (item) =>
+            item.classification && tiers.includes(item.classification.tier),
+        );
+        collected.matchingCount = collected.items.length;
+      }
       const normalizedReview = normalize(review);
       normalizedReview.changelog.statements = collected;
       result.reviews.push(normalizedReview);
     }
     return result;
-  }
-
-  private async fetchUpgradeStatementPage(
-    token: string,
-    params: PackageUpgradeReviewParams,
-    identity: Pick<
-      PackageUpgradeReview,
-      "registry" | "name" | "currentVersion" | "targetVersion"
-    >,
-    offset: number,
-    signal: AbortSignal | undefined,
-  ): Promise<ChangelogStatementPage> {
-    let response: PkgseerGraphqlResponse;
-    try {
-      response = await postPkgseerGraphql({
-        endpointUrl: this.endpointUrl,
-        token,
-        query: packageUpgradeReviewQuery(params, true),
-        variables: {
-          packages: [
-            {
-              registry: identity.registry,
-              name: identity.name,
-              currentVersion: identity.currentVersion,
-              targetVersion: identity.targetVersion,
-            },
-          ],
-          offset,
-          tiers: params.statementTiers,
-        },
-        signal,
-        fetchFn: this.fetchFn,
-        clientHeaders: this.runtime.clientHeaders,
-        userAgent: this.runtime.userAgent,
-        diagnostics: this.runtime.diagnostics,
-      });
-    } catch (cause) {
-      if (cause instanceof PkgseerTransportError)
-        throw this.createTransportError(cause);
-      throw cause;
-    }
-    if (response.status < 200 || response.status >= 300)
-      throw this.createHttpError(response);
-    const parsed = upgradeStatementContinuationSchema.safeParse(
-      response.parsedBody,
-    );
-    if (!parsed.success)
-      throw new MalformedPackageIntelligenceResponseError(
-        "Malformed upgrade statement continuation.",
-      );
-    if (parsed.data.errors?.length)
-      throw this.createGraphQLError(parsed.data.errors);
-    const reviews = parsed.data.data?.packageUpgradeReview?.reviews;
-    const review = reviews?.[0];
-    if (
-      reviews?.length !== 1 ||
-      !review ||
-      ["registry", "name", "currentVersion", "targetVersion"].some(
-        (key) =>
-          review[key as keyof typeof identity] !==
-          identity[key as keyof typeof identity],
-      )
-    )
-      throw new MalformedPackageIntelligenceResponseError(
-        "Upgrade statement continuation identity mismatch.",
-      );
-    return review.changelog.statements;
   }
 
   private async executePackageUpgradeDependencyProbe(
@@ -5167,7 +5080,7 @@ export class PackageIntelligenceServiceImpl
     if ((params.view ?? "statements") === "statements") {
       report.statements = collectChangelogStatements(
         pages,
-        Boolean(params.statementTiers?.length),
+        params.statementTiers?.length ? "tiers" : "all",
       );
       const versions = report.entries.map((entry) => entry.version);
       if (

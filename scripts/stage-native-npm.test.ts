@@ -12,11 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
+import { withCleanup } from "./smoke-cleanup.ts";
 import { stageLauncher } from "./stage-native-npm.ts";
 
 it("launches the matching optional package locally with unchanged streams, argv, caller and exit", async () => {
   const root = await mkdtemp(join(tmpdir(), "native cli "));
-  try {
+  async function checkLauncher(): Promise<void> {
     const manifest = await stageLauncher(root);
     const target = targets.find(
       (t) => t.os === process.platform && t.cpu === process.arch,
@@ -106,6 +107,11 @@ it("launches the matching optional package locally with unchanged streams, argv,
     });
     await copyFile(node, join(dir, target.executable));
     if (process.platform !== "win32") {
+      execFileSync(
+        "python3",
+        [join(import.meta.dir, "native-npm/launcher_signals.py"), node, entry],
+        { cwd: root, env: { HOME: root, PATH: process.env.PATH } },
+      );
       const link = join(root, "consumer", "node_modules", ".bin", "githits");
       await mkdir(join(root, "consumer", "node_modules", ".bin"), {
         recursive: true,
@@ -128,14 +134,18 @@ it("launches the matching optional package locally with unchanged streams, argv,
     const child = launch(
       entry,
       "-e",
-      `console.error("stderr");console.log(JSON.stringify([require("fs").readFileSync(0,"utf8"),process.argv.slice(1),process.env.npm_lifecycle_event,process.env.GITHITS_LAUNCHER_PIDS,process.ppid,process.cwd()]));process.exitCode=23`,
+      `console.error("stderr");console.log(JSON.stringify([require("fs").readFileSync(0,"utf8"),process.argv.slice(1),process.env.npm_lifecycle_event,process.env.GITHITS_LAUNCHER_PIDS,process.ppid,process.cwd(),process.pid]));process.exitCode=23`,
       "--",
       ...args,
     );
     expect(child.stderr.trim()).toBe("stderr");
     expect(child.status).toBe(23);
-    const [input, argv, event, pids, parent, dirName] = JSON.parse(
+    const [input, argv, event, pids, parent, dirName, pid] = JSON.parse(
       child.stdout,
+    );
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
     );
     expect([input, argv, event, pids, dirName]).toEqual([
       "from stdin",
@@ -147,9 +157,20 @@ it("launches the matching optional package locally with unchanged streams, argv,
         encoding: "utf8",
       }).trim(),
     ]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
+  await withCleanup(checkLauncher, async () => {
+    if (process.platform !== "win32")
+      return rm(root, { recursive: true, force: true });
+    // Windows reported EBUSY here. Separate traced launches left no child.
+    // Bun 1.4.4 ignored recursive rm retries on a locked directory. Node
+    // honored the same bounds and still failed when the lock persisted.
+    execFileSync("node", [
+      "--unhandled-rejections=strict",
+      "-e",
+      'require("node:fs/promises").rm(process.argv[1], {recursive: true, force: true, maxRetries: 3, retryDelay: 100})',
+      root,
+    ]);
+  });
 }, 20000);
 
 it.skipIf(process.platform === "win32")(

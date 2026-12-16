@@ -6,7 +6,8 @@
 skills. MCP setup recommends supporting skills and instructions in a separate
 selector. This document records the shipped
 selection model, skill placement, migration behavior, and human-readable
-output contract.
+output contract. See [native setup and removal](native-init.md) for the
+Rust execution paths and comparison matrix.
 
 ## Host definitions
 
@@ -78,8 +79,9 @@ An unchanged skills install skips review/writes but still checks CLI auth.
 Authentication cancellation precedes writes; skipping or continuing without
 sign-in installs skills and prints login next steps without claiming readiness.
 Missing auth dependencies warn. Write/verification failures return nonzero.
-Ready requires both verified files and authenticated CLI. Shared-root visibility
-is disclosed, and a new agent session loads the installed skills.
+The success row requires verified skill files and CLI sign-in. It makes no
+claim about service readiness. Setup discloses shared-root visibility, and a
+new agent session loads the installed skills.
 
 `--remote` and `--local` are mutually exclusive profile selectors and bypass
 that profile prompt. `--remote --no-guidance` configures hosted MCP without
@@ -213,7 +215,7 @@ permission bits even under a restrictive umask. New configs use mode 0600.
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
 true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
-affects both hosts. Other scopes and unrelated server entries are preserved.
+affects both tools. Other scopes and unrelated server entries are preserved.
 
 In preserve mode, Pi selects the transport from the MCP file independently
 of adapter availability. A missing adapter still requires setup. Installing
@@ -230,14 +232,14 @@ project removal use file-only cleanup.
 
 ## Configuration diagnostics
 
-The TypeScript file handlers report syntax errors with the path, format
+Both CLIs report file syntax errors with the path, format
 and available one-based line and column. JSON and JSONC share the final
 JSONC parser location. Omit the position when the parser supplies none.
 Parser messages and YAML warnings can quote unrelated settings, so keep
 them out of command output during detection, editing and verification.
-The earlier setup preflight still reports a generic failed check. Direct
-agent command failures name the command and retain its exit code and
-diagnostics.
+Use [check recovery](init-setup-output.md#structured-and-human-output) for
+preflight and verification. Direct agent command failures name the command
+and retain its exit code and diagnostics.
 
 ## JSON and JSONC configuration edits
 
@@ -604,13 +606,33 @@ After successful cleanup, another guided run is a no-op for that migration.
 
 The canonical command is `githits uninstall`; `githits init uninstall` remains
 a compatibility alias with identical `--yes`, `--project`, and
-`--keep-guidance` behavior. Without `--keep-guidance`, interactive user
+`--keep-guidance` behavior. The alias inherits only `--yes` and `--project`
+from `init`. It rejects setup options on either side of `uninstall` before
+scanning or changing files. In particular, `--install-agents` cannot limit
+removal to a subset of tools. Recovery commands preserve scope and guidance
+choices and omit `--yes` on invalid input.
+
+Before any removal, compare the resolved config file, server map and
+case-insensitive server name. A selected tool cannot remove an entry shared
+with a retained tool. Selecting both authorizes the shared edit. Project
+removal rejects the home directory and entries shared with user config,
+including with `--yes`. Project removal preserves guidance when editing it
+would change user files, including managed instructions linked in either
+direction and skills under a shared parent. It names the linked file or
+folder. A project-only skill file or skill directory link can still be
+unlinked without editing its destination. Other project files remain
+eligible for cleanup. If guidance cleanup fails after a tool selection, give
+manual repair instructions for the affected file and keep `--keep-guidance`
+on any config retry. Otherwise a later run after the last MCP removal could
+clean guidance for every tool.
+
+Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP
 removal fails. Non-interactive `--yes`, project uninstall, and user uninstall
-with no configured MCP targets clean every verified guidance target in the
-chosen scope. Cleanup removes all four active skill directories' declared files and the exact
+with no configured MCP targets clean the chosen scope subject to the
+project protections above. Cleanup removes all four active skill directories' declared files and the exact
 historical Cline/Junie files while preserving unrelated files and directories.
 The `--keep-guidance` option preserves active and historical guidance.
 CLI-only installs are cleaned when no MCP configuration remains. In mixed
@@ -623,7 +645,7 @@ agent reading that root is affected.
 
 Human output lists created, updated, unchanged, removed, and failed skill files
 accurately. Uninstall failure reasons are sanitized while failed target paths
-remain visible; an all-absent guidance cleanup collapses to one unchanged row.
+remain visible; only native may summarize unchanged user guidance in one row.
 Configured, already-configured, and failed counts appear in Install and verify
 before Ready/Next Steps. Natural-language init/uninstall prose wraps at the
 terminal width (80-column fallback, 40-column minimum); JSON, standalone

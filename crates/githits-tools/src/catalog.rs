@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
 /// A tool catalog entry independent of any protocol SDK.
@@ -9,6 +9,8 @@ pub struct ToolDefinition {
     pub description: &'static str,
     pub input_schema: Value,
     pub annotations: ToolAnnotations,
+    /// MCP `_meta` a host publishes with the tool in `tools/list`, when present.
+    pub meta: Option<&'static Map<String, Value>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -27,7 +29,7 @@ pub struct ToolAnnotations {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Contract {
-    session_prerequisite: String,
+    server_instructions: String,
     quick_start: String,
     tools: Vec<Descriptor>,
     skill: McpSkill,
@@ -50,6 +52,8 @@ struct Descriptor {
     description: String,
     input_schema: Value,
     annotations: ToolAnnotations,
+    #[serde(rename = "_meta", default)]
+    meta: Option<Map<String, Value>>,
 }
 
 static CONTRACT: LazyLock<Contract> = LazyLock::new(|| {
@@ -67,6 +71,7 @@ pub fn tool_definition(name: &str) -> Option<ToolDefinition> {
             description: &tool.description,
             input_schema: tool.input_schema.clone(),
             annotations: tool.annotations,
+            meta: tool.meta.as_ref(),
         })
 }
 
@@ -107,14 +112,14 @@ pub fn grep_definition() -> ToolDefinition {
     tool_definition("grep").expect("grep descriptor")
 }
 
+/// Server instructions a GitHits MCP host advertises at initialization and discovery.
+pub fn mcp_server_instructions() -> &'static str {
+    &CONTRACT.server_instructions
+}
+
 /// Stable guidance returned by quick_start.
 pub fn quick_start_guide() -> &'static str {
     &CONTRACT.quick_start
-}
-
-/// Guidance appended by MCP hosts that offer the quick-start tool.
-pub fn mcp_session_prerequisite() -> &'static str {
-    &CONTRACT.session_prerequisite
 }
 
 /// Canonical skill catalog entry and resource content for a host to serve.
@@ -352,8 +357,35 @@ mod tests {
     #[test]
     fn embedded_tools_can_be_used_without_session_guidance() {
         for tool in definitions() {
-            assert!(!tool.description.contains(mcp_session_prerequisite()));
+            assert!(
+                !tool
+                    .description
+                    .contains("Load the GitHits guide once per session")
+            );
         }
         assert!(tool_definition("read").is_some());
+    }
+
+    #[test]
+    fn server_instructions_fit_host_limits() {
+        let instructions = mcp_server_instructions();
+        let first_line = instructions.lines().next().expect("first line");
+        assert!(first_line.chars().count() <= 250);
+        assert!(instructions.chars().count() < 4096);
+        assert!(instructions.contains("quick_start"));
+    }
+
+    #[test]
+    fn only_quick_start_loads_up_front() {
+        let quick_start = tool_definition("quick_start").expect("quick-start descriptor");
+        assert_eq!(
+            quick_start
+                .meta
+                .and_then(|meta| meta.get("anthropic/alwaysLoad")),
+            Some(&Value::Bool(true))
+        );
+        for tool in definitions() {
+            assert!(tool.meta.is_none(), "{} must stay deferred", tool.name);
+        }
     }
 }

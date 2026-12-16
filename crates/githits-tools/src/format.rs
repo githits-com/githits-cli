@@ -1,3 +1,4 @@
+pub(crate) mod lifecycle;
 pub(crate) mod source;
 mod text;
 
@@ -112,10 +113,9 @@ pub fn format_json(result: &PackageResult) -> Value {
         })
     });
     let advisory_history = report
-        .security
+        .advisory_history
         .as_ref()
-        .and_then(|security| security.package_vulnerability_count)
-        .map(|total| json!({"total": total}));
+        .map(|history| json!({"total": history.total}));
     let downloads = package.downloads.as_ref().and_then(|data| {
         nonempty_object(json!({
             "lastMonth": data.last_month,
@@ -144,27 +144,7 @@ pub fn format_json(result: &PackageResult) -> Value {
                 "entry": changelog_entry(notes, &release.resolved_version)
             })
         });
-    let lifecycle = release
-        .lifecycle
-        .as_ref()
-        .filter(|data| !data.findings.is_empty() || !data.retained_warnings.is_empty())
-        .map(|data| {
-            let findings = data
-                .findings
-                .iter()
-                .map(|finding| finding_json(finding, result.verbose))
-                .collect::<Vec<_>>();
-            let warnings = data
-                .retained_warnings
-                .iter()
-                .map(|warning| warning_json(warning, result.verbose))
-                .collect::<Vec<_>>();
-            without_nulls(json!({
-                "findings": (!findings.is_empty()).then_some(findings),
-                "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
-                "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),
-            }))
-        });
+    let lifecycle = lifecycle_json(release.lifecycle.as_ref(), result.verbose);
 
     without_nulls(json!({
         "registry": package.registry,
@@ -185,6 +165,29 @@ pub fn format_json(result: &PackageResult) -> Value {
         "vulnerabilities": vulnerabilities,
         "lifecycle": lifecycle,
         "selectedChangelog": changelog,
+    }))
+}
+
+pub(crate) fn lifecycle_json(raw: Option<&githits_api::Lifecycle>, verbose: bool) -> Option<Value> {
+    let data = raw?;
+    if data.upstream_support.is_none() && !lifecycle::has_notice(data) {
+        return None;
+    }
+    let findings = data
+        .findings
+        .iter()
+        .map(|finding| finding_json(finding, verbose))
+        .collect::<Vec<_>>();
+    let warnings = data
+        .retained_warnings
+        .iter()
+        .map(|warning| warning_json(warning, verbose))
+        .collect::<Vec<_>>();
+    nonempty_object(json!({
+        "upstreamSupport": data.upstream_support.as_ref().map(|support|lifecycle::support_json(support,verbose)),
+        "findings": (!findings.is_empty()).then_some(findings),
+        "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
+        "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),
     }))
 }
 

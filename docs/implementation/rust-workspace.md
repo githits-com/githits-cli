@@ -66,8 +66,8 @@ embedded frontmatter, byte size and SHA-256 digest agree with TypeScript.
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
-also expose `quick_start` can return `quick_start_guide()` and append
-`mcp_session_prerequisite()` to their operational tool descriptions. A host
+also expose `quick_start` can return `quick_start_guide()`, advertise
+`mcp_server_instructions()`, and publish each definition's `meta`. A host
 can obtain the skill catalog entry and Markdown through `mcp_skill()`. The Rust
 suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
 against native input support.
@@ -317,29 +317,43 @@ The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
 prepare and run the query with the host's public API client. The query accepts
 one pair or an ordered batch of up to 30 nonblank pairs. Requests preserve
-duplicates and select direct security, dependencies, compatibility and release
-metadata. Transitive security is selected by default, dependency issues are
-opt-in, and complete note bodies are selected for JSON. The shared outcome
-projects the available evidence and preserves missing-version notices within
-the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
-`pkg_upgrade_review`. Both use the same formatter, with caller width, color,
-verbosity and follow-up syntax supplied by the host. Text shows available
-security, compatibility and dependency evidence. It marks classification
-coverage and ranking unavailable and keeps batches in caller order. Compact
-batches select `security.direct.publications` and show up to two confirmed
+duplicates and select direct security, dependencies and compatibility.
+Transitive security is selected by default and dependency issues are opt-in.
+The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
+one formatter, with caller width, color, verbosity and follow-up syntax.
+
+Every request selects `risk_coverage` and `migration_guides`. The aggregate
+applies a single `changes` selection (focused by default) across the range.
+Compact batches select `changelog.statements.coverage` without items or
+release entries. Detailed text selects release metadata and
+`changelog.statements.classification`. JSON adds full statement and context
+text and release bodies. Statement coverage drives the release list even when
+the sampled entries omit a version. The standalone changelog and upgrade
+review share quote rendering, classification notices and item projection.
+Upgrade reviews need no changelog pagination. The JSON projection maps
+`items_no_impact` to `changelog.riskCoverage.unitsNoImpact` and preserves API
+order. Text ranks by descending confident action count across the unfiltered
+range, retaining input order for ties. Empty coverage cannot establish safety.
+
+Compact batches select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-The public selector supplies `advisory_publications` only on target-version
-direct advisories. Detailed text and JSON also need original links on the
-introduced, fixed and unchanged lists and on transitive packages. Transitive
-rows identify findings only by `advisory_ids`. JSON also needs links on
-current-version advisories. The host keeps the single aggregate request so
-evidence comes from one comparison.
+Every review selects `lifecycle` for current and target releases independently
+of security assessment availability. The shared formatter presents
+[release support and registry notices](pkg-upgrade-review.md#release-support).
+Single reviews, verbose batches and JSON select `security.direct.all_publications`
+and, when transitive checks are enabled, `security.transitive.publications`.
+Direct findings own their original links. On transitive rows, match a
+publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
+identifies the original publication. Include linked finding IDs omitted from the
+dependency's display list on that same row. Direct IDs may be null. Preserve
+that distinction instead of attributing a publication to an alias. JSON retains
+every returned publication, including those outside the text preview.
 
-The aggregate currently lacks latest-version metadata, statement selection and
-coverage, migration guides, and per-advisory assessment status and reasons.
+The native review lacks latest-version metadata and per-advisory assessment
+status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
 unavailable for upgrade review.
@@ -380,11 +394,24 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts and lifecycle. For JSON or verbose text with an
+metadata, security counts, `advisory_history` and `selected_version.lifecycle`. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to
 derive a short summary. Optional public API data is omitted from JSON when
-unavailable. The package-wide advisory count and selected-release affected
-count retain their separate meanings.
+unavailable. Only `advisory_history.total` counts active OSV advisories across
+releases. The release assessment's `security.package_vulnerability_count` includes
+shipped code and all verdicts, so it cannot substitute for package history.
+
+The native hosts share lifecycle projection and formatting in `githits-tools`.
+The upstream schedule comes from the inspected release. Info shows the support
+overview, and vulnerability reports and upgrade reviews emphasize end-of-life
+and disputed schedules in compact text. All JSON views retain claims, freshness
+and gaps separately from registry notices and advisory coverage.
+The gateway supplies dated `security_evidence` and undated `status_evidence`.
+Both use the same release verdict even when `ends_on` is null. The native
+client omits absent `statusEvidence`. Compact JSON also omits empty
+observations and keeps source, status and observation time for each claim.
+Verbose JSON preserves empty arrays, authority and collection method. A date gap identifies only the source
+of a missing date.
 
 ### Grep
 
@@ -554,12 +581,12 @@ for file locations and [Rust host compatibility](auth.md#rust-host-compatibility
 for interoperability.
 
 The Linux Rust CI job runs `scripts/linux-keychain-smoke.sh` with the release
-CLI and its release-mode test binary. The wrapper starts an unlocked disposable
+CLI and its test binary. The wrapper starts an unlocked disposable
 Secret Service on a private session bus. The native CLI reads a TypeScript
 fixture, refreshes it against loopback OAuth, and logs out after TypeScript
-checks the rotated record. A release-mode test also creates a native item for
-the TypeScript reader. The Windows Test job runs the same fixture in the fresh
-hosted runner's Credential Manager and checks replacement across the chunk
+checks the rotated record. A Rust test also creates a native item for
+the TypeScript reader. The Windows Test job runs the same fixture in its
+disposable runner's Credential Manager and checks replacement across the chunk
 limit in both directions. The no-libdbus check inspects the Linux release ELF
 and runs help, version and a loopback API request in a pinned stock image.
 
@@ -703,14 +730,68 @@ produces a scoped failure. Claude Desktop gets a manual directory handoff.
 An unchanged target can still need guidance. When nothing needs work,
 setup reports already configured targets without checking sign-in.
 
-The auth module checks local sign-in before setup writes, only for
-actionable local MCP changes without `--skip-login`. Only it sees the
-session and can start the existing browser flow. Hosted sign-in stays
-manual. A service configuration error or early keychain read timeout
+Guided `init` asks for the profile first, defaulting to hosted MCP.
+Explicit profile and project flags bypass those questions. The terminal
+controller uses the same scan for the picker, review and installation.
+Disabled or unreadable tools can be selected explicitly. Unselected tools
+stay out of the review and sign-in instructions. Direct CLI skills check
+availability without reading MCP configuration. The guidance plan supplies
+the file list for review and verifies both skills and their references.
+A verification-only review never grants permission to write.
+
+The auth module checks local sign-in before setup writes for actionable
+local MCP changes and direct CLI skills, including repeat skill installs.
+`--skip-login` suppresses both local and hosted sign-in. Only auth sees the
+session and can start the existing browser flow. Guided setup requires
+consent and offers retries before changing agent files. A service configuration error or early keychain read timeout
 stops setup. Invalid storage settings, ordinary login failures and a
 failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
 refresh held only in memory.
+
+The CLI's `prompt` module provides select, multi-select and confirmation
+for guided setup and removal. Command handlers own the options, defaults,
+consent and cancellation messages. Check `terminal::can_prompt()` only for
+paths that need keyboard input. Windows input must accept console events.
+Await one prompt at a time. Each question discards pending input just
+before its first frame so an earlier Enter cannot grant consent. Redraws
+keep input queued within the question. A confirmation parses the whole
+trimmed answer on Enter. It accepts `y`, `yes`, `n` and `no` regardless of
+case. Backspace removes one character, Ctrl-W or Alt-Backspace
+(ESC DEL) deletes the previous word and Ctrl-U clears the answer.
+An empty answer uses the default. Other answers leave the question
+open with one correction hint. In selectors, arrows and j/k move the
+focus. In multi-select, Space toggles a choice, a toggles all and i
+inverts the selection. Only Enter submits.
+Escape, Ctrl-D and EOF return `Ok(None)`,
+distinct from a negative answer or an empty selection. Ctrl-C returns
+`ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
+status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the
+original list and exclude disabled rows. Each question runs on a blocking
+thread so the runtime can continue the update check. The prompt screen
+keeps Ctrl-C in key mode between reads, including during redraws, until
+the cursor is visible again. On Unix it disables canonical input, echo and
+terminal signals. On Windows it disables processed input. Both restore
+the original mode when the question ends. On Unix the reader
+temporarily masks SIGCHLD so the exit of a background process cannot be
+mistaken for a cancellation. A split escape sequence can be read as Escape.
+The caller must await the prompt through cleanup before handing off the
+terminal to another process.
+
+The native `init::host_auth` adapter implements the
+[guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
+with an asynchronous chooser. Guided setup checks eligible hosts after
+the summary and asks before running each displayed command. The public `--yes` and staged routes use manual
+instructions and never invoke its checks. Setup owns the eligible host list,
+the capability and status probes and the order of login commands. The
+agent owns its credentials. Only the interactive child inherits the terminal.
+The adapter restores terminal modes after each command and leaves the
+borrowed Windows stdin handle open. Tokio keeps Ctrl-C handling installed
+after the first foreground command. The child determines cancellation during
+that command, and a new interrupt cancels a recheck. Subsequent input must
+handle interruption explicitly. Confirmed connections are removed
+from the remaining instructions. A fully confirmed hosted-only selection can report sign-in
+complete for the checked tools.
 
 Both hosts read the marker, block, instruction destinations and historical
 skill roots from `crates/githits/data/init-guidance.json`. Active roots and
@@ -750,10 +831,36 @@ to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
 bytes. On removal drop at most one preceding blank separator at EOF or
 before another blank line. Keep the paragraph break before following text.
 
+### Uninstall
+
+Both `uninstall` and `init uninstall` use the same removal coordinator. It
+rejects setup flags before discovery, inspects project files without probing
+tools, and runs user removals through the same file and command transactions
+as setup. After removing the Pi adapter, verify both the package list and
+the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
+independent of how consent is collected. Without `--yes`, a terminal offers user
+or project scope unless `--project` already chose the latter. The shared
+prompt layer collects the tool selection or a single default-no project
+confirmation before any writes. If a selected and a retained tool share
+the same entry in one physical config file, reject the selection before
+running any removal. Selecting both tools authorizes the shared change.
+Project removal rejects the home directory and any project entry that
+resolves to the same entry in user config, even with `--yes`. When cleanup
+would change user guidance through links in either direction, preserve the
+guidance and name the linked file or folder. A project-only skill file or
+skill directory link can still be unlinked without editing its destination.
+Independent project cleanup still proceeds.
+Interactive retries omit `--yes`. When the last MCP entry was removed,
+a new uninstall could clean guidance for every tool. For every guidance failure
+after a picker selection, show how to clean the affected file by hand,
+even if no other tool was detected. Keep
+`--keep-guidance` on any remaining config retry. Redirected sessions
+without `--yes` give instructions instead of accepting consent.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
-`cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
+`cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored`
 to compare discovery, command execution, guidance changes and JSON, JSONC,
 TOML and YAML file edits against TypeScript. The
 command comparisons launch both implementations with separate temporary
@@ -764,12 +871,21 @@ After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
 root. It compares setup output, exit codes, agent detection and stdio
 discovery in isolated homes and projects. Detection cases also compare
-the files before and after each invocation.
+the files before and after each invocation. Uninstall comparisons check
+both spellings, setup-option rejection, ordered tool calls, failure recovery
+and the resulting file bytes and links.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
 
+Both suites run independent cases in parallel because nearly all their time
+goes to starting the TypeScript CLI. Give each new case its own temporary home
+and add it to the case list rather than to a sequential loop.
+`scripts/parallel_cases.py` owns the shared limit for the Python suites.
+
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
+The prompt tests use Python 3.8 or later (`python3` on Unix, `python` on Windows)
+to drive a pseudoterminal using only the standard library.
 
 ```sh
 cargo build --locked --workspace --release
@@ -815,6 +931,23 @@ The search subset compares pinned package code, repository symbols and mixed
 package and hosted documentation in CLI and MCP text and JSON. It also checks
 pagination, an empty result, and status polling when indexing returns a retained
 reference.
+
+## CI
+
+The `Rust` job and the Windows `Test` job in `.github/workflows/ci.yml` run on
+Avrea runners. TypeScript-only jobs stay on GitHub runners.
+
+- sccache stores compiler output in Avrea's cache, shared by all branches of
+  this repository. The runner presets the storage, so the workflow only
+  installs sccache and sets `RUSTC_WRAPPER`.
+- `rust-cache` restores Cargo downloads and built dependencies. Only `main`
+  saves it. A cache saved by a pull request is invisible to other pull
+  requests and pushes useful entries out.
+- Build test binaries with the `test` profile and `--workspace`, so later steps
+  reuse what nextest built. The release profile is for the shipped executable.
+
+Anyone whose pull request runs can write to the sccache storage. Workflows that
+publish or attest native binaries must therefore compile without it.
 
 ## Generated examples
 

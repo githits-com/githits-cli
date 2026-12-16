@@ -8,9 +8,31 @@ use serde::Serialize;
 use serde_json::json;
 use std::{env, process::ExitCode};
 
+#[derive(clap::Subcommand)]
+enum ActionCommand {
+    /// Remove GitHits MCP configuration and supporting guidance.
+    #[command(mut_args = |arg| match arg.get_id().as_str() {
+        "yes"|"project"|"keep_guidance" => arg,
+        _ => arg.hide(true),
+    })]
+    Uninstall {
+        #[command(flatten)]
+        removal: super::UninstallArgs,
+        // Parse setup options after the alias solely to reject them, without
+        // advertising them as valid removal options in --help.
+        #[command(flatten)]
+        setup: SetupFlags,
+        // Diagnose extra operands here, with both parent and child JSON flags.
+        #[arg(hide = true)]
+        extra: Vec<String>,
+    },
+}
+
 #[derive(Args)]
-#[command(args_override_self = true)]
+#[command(args_override_self = true, disable_help_subcommand = true)]
 pub(crate) struct InitArgs {
+    #[command(subcommand)]
+    command: Option<ActionCommand>,
     #[arg(hide = true)]
     actions: Vec<String>,
     #[arg(long, hide = true)]
@@ -18,6 +40,15 @@ pub(crate) struct InitArgs {
     /// Skip prompts and configure all detected tools in a terminal.
     #[arg(short = 'y', long)]
     yes: bool,
+    /// Set up GitHits for the current project.
+    #[arg(long)]
+    project: bool,
+    #[command(flatten)]
+    setup: SetupFlags,
+}
+
+#[derive(Args)]
+struct SetupFlags {
     /// Skip authentication.
     #[arg(long)]
     skip_login: bool,
@@ -27,9 +58,6 @@ pub(crate) struct InitArgs {
     /// Port for the local sign-in callback.
     #[arg(long,value_name="port",value_parser=auth::parse_port,allow_hyphen_values=true)]
     port: Option<u16>,
-    /// Set up GitHits for the current project.
-    #[arg(long)]
-    project: bool,
     /// Use hosted MCP.
     #[arg(long)]
     remote: bool,
@@ -53,12 +81,9 @@ pub(crate) struct InitArgs {
     json: bool,
 }
 
-fn invalid(message: &str, json: bool, parser: bool) -> ExitCode {
+pub(super) fn invalid(message: &str, json: bool) -> ExitCode {
     if json {
-        let mut value = json!({"error":message,"code":"INVALID_ARGUMENT"});
-        if parser {
-            value["retryable"] = json!(false);
-        }
+        let value = json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false});
         eprintln!("{value}");
     } else {
         eprintln!("{message}");
@@ -208,6 +233,7 @@ pub(super) fn entry<'a>(
     scan: &Scan,
     options: Options,
     paths: &Paths<'_>,
+    detection: bool,
 ) -> Entry<'a> {
     let base = if options.scope == Scope::Project {
         paths.cwd
@@ -243,7 +269,7 @@ pub(super) fn entry<'a>(
         )
     });
     let shared = options.scope == Scope::Project && matches!(id, "claude-code" | "pi");
-    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
+    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
     Entry {
         id,
         name: &host.name,
@@ -270,7 +296,9 @@ pub(super) fn entry<'a>(
                     .as_ref()
                     .and_then(|error| report::file_issue(path, error, paths, None))
                 {
-                    if conflict {
+                    if !detection {
+                        format!("{issue}.")
+                    } else if conflict {
                         format!("{issue}, then run detection again.")
                     } else {
                         format!("{issue}. Rerun detection after resolving it.")
@@ -281,7 +309,11 @@ pub(super) fn entry<'a>(
                     } else {
                         report::disabled(&name)
                     };
-                    format!("{reason} Rerun detection after resolving it.")
+                    if detection {
+                        format!("{reason} Rerun detection after resolving it.")
+                    } else {
+                        reason
+                    }
                 };
                 Some(recovery)
             }
@@ -290,41 +322,103 @@ pub(super) fn entry<'a>(
     }
 }
 
+impl SetupFlags {
+    fn supplied(&self) -> Option<&'static str> {
+        let flags = [
+            (self.skip_login, "--skip-login"),
+            (self.no_browser, "--no-browser"),
+            (self.port.is_some(), "--port"),
+            (self.remote, "--remote"),
+            (self.local, "--local"),
+            (self.guidance, "--guidance"),
+            (self.no_guidance, "--no-guidance"),
+            (self.detect_agents, "--detect-agents"),
+            (self.install_agents.is_some(), "--install-agents"),
+        ];
+        flags
+            .into_iter()
+            .find_map(|(set, flag)| set.then_some(flag))
+    }
+}
+
 impl InitArgs {
     pub(crate) async fn run(self) -> ExitCode {
-        if self.actions.len() > 1 {
+        let json = self.setup.json
+            || matches!(&self.command,Some(ActionCommand::Uninstall{setup,..}) if setup.json);
+        let count = self.actions.len() + usize::from(self.command.is_some());
+        if count > 1 {
             return invalid(
                 &format!(
-                    "error: too many arguments for 'init'. Expected 1 argument but got {}.",
-                    self.actions.len()
+                    "error: too many arguments for 'init'. Expected 1 argument but got {count}."
                 ),
-                self.json,
-                true,
+                json,
             );
         }
+        let reject = |mut reason: String, retry: String| {
+            if !json {
+                reason = githits_tools::wrap_terminal_prose(
+                    &reason,
+                    crate::terminal::stderr_width(80).max(40),
+                );
+            }
+            invalid(&format!("{reason}\n  {retry}"), json)
+        };
         if let Some(action) = self.actions.first() {
-            return invalid(
-                &format!(
-                    "Unknown init action: {action}. Use \"githits uninstall\" to remove GitHits MCP config."
-                ),
-                self.json,
-                false,
+            return reject(
+                format!("Unknown init action: {action}.\nTo remove GitHits from your tools, run:"),
+                super::uninstall::command(self.project, false, false),
             );
         }
-        let staged = self.install_agents.is_some() || self.detect_agents;
-        let error = if self.remote && self.local {
+        if let Some(ActionCommand::Uninstall {
+            mut removal,
+            setup,
+            extra,
+        }) = self.command
+        {
+            if !extra.is_empty() {
+                return invalid(
+                    &format!(
+                        "error: too many arguments for 'uninstall'. Expected 0 arguments but got {}.",
+                        extra.len()
+                    ),
+                    json,
+                );
+            }
+            removal.yes |= self.yes;
+            removal.project |= self.project;
+            removal.no_color |= self.no_color;
+            if let Some(flag) = self
+                .setup
+                .supplied()
+                .or_else(|| setup.supplied())
+                .or(json.then_some("--json"))
+            {
+                let next = if removal.project {
+                    removal.project_instruction()
+                } else {
+                    "To choose which tools to remove GitHits from, run in a terminal:"
+                };
+                return reject(
+                    format!("{flag} only applies to setup. No changes made.\n{next}"),
+                    removal.command(false),
+                );
+            }
+            return removal.run().await;
+        }
+        let staged = self.setup.install_agents.is_some() || self.setup.detect_agents;
+        let error = if self.setup.remote && self.setup.local {
             Some("Use only one setup profile: --remote or --local.")
-        } else if self.detect_agents && self.install_agents.is_some() {
+        } else if self.setup.detect_agents && self.setup.install_agents.is_some() {
             Some("Use only one staged init mode: --detect-agents or --install-agents.")
         } else if self.yes && staged {
             Some("--yes cannot be combined with --detect-agents or --install-agents.")
-        } else if self.json && !staged {
+        } else if self.setup.json && !staged {
             Some("--json is only supported with --detect-agents or --install-agents.")
         } else {
             None
         };
         if let Some(message) = error {
-            return invalid(message, self.json, false);
+            return invalid(message, self.setup.json);
         }
         let options = Options {
             scope: if self.project {
@@ -332,14 +426,14 @@ impl InitArgs {
             } else {
                 Scope::User
             },
-            profile: if self.remote {
+            profile: if self.setup.remote {
                 Some(Profile::Remote)
-            } else if self.local {
+            } else if self.setup.local {
                 Some(Profile::Local)
             } else {
                 None
             },
-            guidance: !self.no_guidance,
+            guidance: !self.setup.no_guidance,
             no_color: self.no_color,
         };
         let catalog = Catalog::load();
@@ -348,16 +442,13 @@ impl InitArgs {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return report::plain(&catalog, options, self.yes);
             }
-            if !self.yes {
-                eprintln!(
-                    "Interactive setup is unavailable in this native build. Run `githits init --detect-agents` to inspect installed tools."
-                );
-                return ExitCode::FAILURE;
+            if !self.yes && !crate::terminal::can_prompt() {
+                return report::plain(&catalog, options, false);
             }
         }
         let fail = |message| {
             let error = crate::Failure::new("UNKNOWN", message, false);
-            if self.json {
+            if self.setup.json {
                 eprintln!("{}", error.json());
             } else {
                 eprintln!("{error}");
@@ -380,21 +471,26 @@ impl InitArgs {
                 &catalog,
                 &paths,
                 options,
-                self.skip_login,
-                self.no_browser,
-                self.port,
+                super::terminal::Flow {
+                    guided: !self.yes,
+                    ask_guidance: !self.yes && !self.setup.guidance && !self.setup.no_guidance,
+                    skip_login: self.setup.skip_login,
+                    no_browser: self.setup.no_browser,
+                    port: self.setup.port,
+                },
             )
             .await;
         }
         let scans = scan(&catalog, &paths, options, |_| {}).await;
-        if let Some(ids) = self.install_agents {
-            return super::install::run(&catalog, &paths, options, &scans, &ids, self.json).await;
+        if let Some(ids) = self.setup.install_agents {
+            return super::install::run(&catalog, &paths, options, &scans, &ids, self.setup.json)
+                .await;
         }
         let entries: Vec<_> = scans
             .into_iter()
-            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths))
+            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths, true))
             .collect();
-        if self.json {
+        if self.setup.json {
             report::json(&entries, options);
         } else {
             report::text(&catalog, &entries, options);

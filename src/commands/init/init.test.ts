@@ -8,8 +8,17 @@ import {
   spyOn,
 } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { getSystemErrorMap } from "node:util";
 import { ServiceUrlConfigError } from "@githits/core-internal";
 import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
@@ -20,9 +29,14 @@ import type {
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
-import { InvalidUtf8Error } from "../../services/filesystem-service.js";
+import {
+  FileSystemServiceImpl,
+  InvalidUtf8Error,
+} from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
+import { AuthStorageLockTimeoutError } from "../../services/locked-auth-storage.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
+import { AuthStoragePolicyError } from "../../services/mode-aware-file-auth-storage.js";
 import type {
   ConfirmChoice,
   PromptService,
@@ -36,7 +50,9 @@ import {
   createMockFileSystemService,
   createMockPromptService,
   createValidTokenData,
+  defaultClientRegistration,
 } from "../../services/test-helpers.js";
+import { TokenManager } from "../../services/token-manager.js";
 import type { LoginDependencies } from "../login.js";
 import {
   GITHITS_GUIDANCE_BLOCK,
@@ -289,7 +305,11 @@ function normalizeHumanOutput(logCalls: string[] = getLogOutput()): string {
 function expectCursorRemoteNextSteps(logCalls: string[]): void {
   const output = normalizeHumanOutput(logCalls);
   expect(logCalls.some((msg) => msg.includes("Next Steps"))).toBe(true);
-  expect(logCalls.some((msg) => msg.trim() === "Cursor")).toBe(true);
+  expect(
+    logCalls.some((msg) =>
+      ["Cursor", "Complete sign-in in Cursor:"].includes(msg.trim()),
+    ),
+  ).toBe(true);
   expect(output).toContain(
     "open Customize > MCPs, select GitHits and follow the sign-in prompts",
   );
@@ -306,9 +326,9 @@ function expectAuthNotCheckedNextSteps(logCalls: string[]): void {
   expect(logCalls.some((msg) => msg.includes("Sign-in was not checked"))).toBe(
     true,
   );
-  expect(logCalls.some((msg) => msg.includes("npx githits@latest login"))).toBe(
-    true,
-  );
+  expect(
+    logCalls.some((msg) => msg.includes("npx -y githits@latest login")),
+  ).toBe(true);
 }
 
 function createProjectScopeSelectMock(): PromptService["select"] {
@@ -1387,6 +1407,7 @@ describe("initAction", () => {
     expect(process.exitCode).toBe(1);
     const payload = JSON.parse(getErrorOutput()[0] ?? "{}");
     expect(payload.code).toBe("INVALID_ARGUMENT");
+    expect(payload.retryable).toBe(false);
     expect(payload.error).toContain("cannot use project-level install");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -3262,7 +3283,9 @@ describe("initAction", () => {
 
     expect(createLoginDeps).not.toHaveBeenCalled();
     expect(deleteCalls).toEqual([legacyPath]);
-    expect(getLogOutput().join("\n")).toContain("Guidance targets: Cline");
+    expect(getLogOutput().join("\n")).toContain(
+      "Skills and instructions: Cline",
+    );
     expect(getLogOutput().join("\n")).toContain("removed");
   });
 
@@ -3786,7 +3809,7 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("No changes made"))).toBe(true);
     expect(
       logCalls.some((msg) =>
-        msg.includes("Run `npx githits@latest init` whenever you're ready"),
+        msg.includes("Run `npx -y githits@latest init` whenever you're ready"),
       ),
     ).toBe(true);
     expect(execService.exec).not.toHaveBeenCalled();
@@ -4006,10 +4029,14 @@ describe("initAction", () => {
       expect(normalizedOutput.includes("MCP tools to configure: Cursor")).toBe(
         true,
       );
-      expect(normalizedOutput.includes("Guidance targets: None")).toBe(true);
-      expect(
-        normalizedOutput.includes("Supporting instructions: Do not install"),
-      ).toBe(true);
+      expect(normalizedOutput.includes("Skills and instructions: none")).toBe(
+        true,
+      );
+      expect(normalizedOutput).toContain(
+        "MCP transport: remote MCP at https://mcp.githits.com Skills and instructions: none",
+      );
+      expect(normalizedOutput).not.toContain("Supporting instructions:");
+      expect(normalizedOutput).not.toContain("Guidance targets:");
       return Promise.resolve(true);
     }) as PromptService["confirm"];
 
@@ -4066,7 +4093,7 @@ describe("initAction", () => {
       if (message.includes("Continue with GitHits setup")) {
         const output = getLogOutput().join("\n");
         expect(output).toContain("MCP tools to configure: Claude Desktop");
-        expect(output).toContain("Guidance targets: None");
+        expect(output).toContain("Skills and instructions: none");
         return Promise.resolve(false);
       }
       return Promise.resolve(true);
@@ -4093,7 +4120,7 @@ describe("initAction", () => {
     const confirm = mock((message: string) => {
       if (message.includes("Continue with GitHits setup")) {
         const guidanceLine = getLogOutput().find((line) =>
-          line.includes("Guidance targets:"),
+          line.includes("Skills and instructions:"),
         );
         expect(guidanceLine).toContain("Cursor");
         expect(guidanceLine).not.toContain("Claude Desktop");
@@ -4303,8 +4330,8 @@ describe("initAction", () => {
 
     const output = getLogOutput().join("\n");
     expect(output).toContain("GitHits queries and public package");
-    expect(output).toContain("MCP tools to configure: None");
-    expect(output).toContain("Guidance targets: None");
+    expect(output).toContain("MCP tools to configure: none");
+    expect(output).toContain("Skills and instructions: none");
     expect(createLoginDeps).not.toHaveBeenCalled();
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -4357,8 +4384,8 @@ describe("initAction", () => {
       expect.any(String),
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("MCP tools to configure: None");
-    expect(output).toContain("Guidance targets: Cursor");
+    expect(output).toContain("MCP tools to configure: none");
+    expect(output).toContain("Skills and instructions: Cursor");
     expect(output).toContain("Cursor skill");
   });
 
@@ -4404,7 +4431,7 @@ describe("initAction", () => {
       "GitHits MCP was unchanged; supporting guidance was repaired.",
     );
     expect(output).toContain("Open a new coding agent session");
-    expect(output).not.toContain("npx githits@latest login");
+    expect(output).not.toContain("npx -y githits@latest login");
   });
 
   it("does not suggest local login after project-level guidance-only repair", async () => {
@@ -4460,7 +4487,7 @@ describe("initAction", () => {
       "GitHits MCP was unchanged for this project; supporting guidance was repaired.",
     );
     expect(output).toContain("loads the project config");
-    expect(output).not.toContain("npx githits@latest login");
+    expect(output).not.toContain("npx -y githits@latest login");
   });
 
   it("does not retarget unselected guidance or Cursor during OpenCode setup", async () => {
@@ -6122,6 +6149,321 @@ describe("initAction", () => {
   });
 
   describe("login integration", () => {
+    it.each([-60000, 60000])(
+      "keeps refresh recovery in setup with expiry offset %d",
+      async (offset) => {
+        const deps = await createUnauthLoginDeps()();
+        const tokens = createValidTokenData({
+          createdAt: new Date(Date.now() - 7200_000).toISOString(),
+          expiresAt: new Date(Date.now() + offset).toISOString(),
+        });
+        const authStorage = createMockAuthStorage({
+          loadTokens: mock(async () => tokens),
+          loadClient: mock(async () => defaultClientRegistration),
+          saveTokens: mock(async () => {
+            throw new AuthStoragePolicyError("unavailable");
+          }),
+        });
+        const createLoginDeps = mock(() =>
+          createInitLoginDependencies(
+            { refreshFailureMode: "return-undefined" },
+            async (options) => {
+              const manager = new TokenManager({
+                ...deps,
+                authStorage,
+                ...options,
+              });
+              return {
+                ...deps,
+                authStorage,
+                hasValidToken: !!(await manager.getToken()),
+              };
+            },
+          ),
+        );
+        await initAction(
+          { yes: true, guidance: false },
+          {
+            fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+            promptService: createMockPromptService(),
+            execService: createMockExecService(),
+            createLoginDeps,
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(
+          output.match(/Could not save your refreshed GitHits sign-in/g),
+        ).toHaveLength(1);
+        expect(
+          output.match(/npx -y githits@latest login --force/g),
+        ).toHaveLength(1);
+        expect(output).not.toContain("Ready");
+        expect(getErrorOutput()).toEqual([]);
+        expect(deps.authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+        expect(createLoginDeps).toHaveBeenCalledTimes(1);
+      },
+    );
+    it.each([false, true])(
+      "offers storage choices for unavailable keychain (shell override %s)",
+      async (shell) => {
+        const previous = process.env.GITHITS_AUTH_STORAGE;
+        if (shell) process.env.GITHITS_AUTH_STORAGE = "keychain";
+        else delete process.env.GITHITS_AUTH_STORAGE;
+        try {
+          await initAction(
+            { yes: true, guidance: false },
+            {
+              fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+              createLoginDeps: async () => {
+                throw new AuthStoragePolicyError(
+                  "private-path",
+                  "/home/test/.config/githits/config.toml",
+                );
+              },
+            },
+          );
+          const output = normalizeHumanOutput();
+          expect(output).toContain("Could not read your saved GitHits sign-in");
+          expect(output).toContain(
+            shell
+              ? "GITHITS_AUTH_STORAGE=file"
+              : "~/.config/githits/config.toml",
+          );
+          expect(output).not.toContain(
+            shell ? "[auth]" : "GITHITS_AUTH_STORAGE=file",
+          );
+          if (!shell)
+            expect(output).toContain(
+              "If the section already exists, update it.",
+            );
+          expect(output).not.toMatch(
+            /Login failed|private-path|Ready|Continuing without/,
+          );
+          expect(output.match(/npx -y githits@latest login/g)).toHaveLength(1);
+        } finally {
+          if (previous === undefined) delete process.env.GITHITS_AUTH_STORAGE;
+          else process.env.GITHITS_AUTH_STORAGE = previous;
+        }
+      },
+    );
+    it.each(["retry", "cancel"])(
+      "keeps guided %s after keychain read failure",
+      async (choice) => {
+        const fs = createFsWithDetection(["/home/test/.cline"]);
+        const promptService = createLocalFirstPromptService({
+          select: mock((message, choices, defaultValue) =>
+            Promise.resolve(
+              String(message).trim() === "What would you like to do?"
+                ? choice
+                : (defaultValue ?? choices[0]?.value),
+            ),
+          ),
+        });
+        let attempt = 0;
+        await initAction(
+          { guidance: false },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps: async () => {
+              if (++attempt === 1)
+                throw new AuthStoragePolicyError(
+                  "unavailable",
+                  "/home/test/.config/githits/config.toml",
+                );
+              return {
+                ...(await createUnauthLoginDeps()()),
+                hasValidToken: true,
+              };
+            },
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(output).toContain("Could not read your saved GitHits sign-in");
+        expect(output).not.toContain("Unlock or fix");
+        if (choice === "cancel")
+          expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+        else expect(output).toContain("Ready");
+      },
+    );
+    it.each([true, false])(
+      "retains callback port and browser choice after timeout (browser %s)",
+      async (browser) => {
+        const deps = await createUnauthLoginDeps()();
+        deps.authService.startCallbackServer = mock(async () => ({
+          result: new Promise<never>(() => {}),
+          close: async () => {},
+        }));
+        const original = setTimeout;
+        globalThis.setTimeout = ((callback: () => void, delay: number) =>
+          original(
+            callback,
+            delay === 300_000 ? 0 : delay,
+          )) as typeof setTimeout;
+        try {
+          await initAction(
+            { yes: true, guidance: false, port: 9001, browser },
+            {
+              fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+              createLoginDeps: async () => deps,
+            },
+          );
+          const output = normalizeHumanOutput();
+          expect(output).toContain("The browser link has expired.");
+          expect(output).toContain(
+            "npx -y githits@latest login --no-browser --port 9001",
+          );
+          expect(
+            output.includes("npx -y githits@latest login --port 9001"),
+          ).toBe(browser);
+          expect(output).not.toMatch(/Ready|Continuing without|Login failed/);
+        } finally {
+          globalThis.setTimeout = original;
+        }
+      },
+    );
+    it("keeps the override correction when MCP installation fails", async () => {
+      const fs = createFsWithDetection(["/home/test/.cline"]);
+      fs.atomicWriteFile = mock(async () => {
+        throw new Error("Read-only folder");
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            ...(await createUnauthLoginDeps()()),
+            envApiToken: "fixture\nline",
+            hasValidToken: true,
+          }),
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(normalizeHumanOutput()).toContain(
+        "GITHITS_API_TOKEN contains a line break",
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "npx -y githits@latest auth status",
+      );
+      expect(normalizeHumanOutput()).not.toMatch(
+        /Ready|MCP is configured|fixture|login/,
+      );
+    });
+    it("reports an unavailable client during early refresh instead of Ready", async () => {
+      const deps = await createUnauthLoginDeps()();
+      const tokens = createValidTokenData({
+        createdAt: new Date(Date.now() - 7200_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () => tokens),
+        loadClient: mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        }),
+      });
+      const manager = new TokenManager({
+        ...deps,
+        authStorage,
+        refreshFailureMode: "return-undefined",
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            ...deps,
+            hasValidToken: !!(await manager.getToken()),
+          }),
+        },
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "Could not read your saved GitHits sign-in",
+      );
+      expect(normalizeHumanOutput()).not.toContain("Ready");
+      expect(deps.authService.refreshAccessToken).not.toHaveBeenCalled();
+      const requestManager = new TokenManager({ ...deps, authStorage });
+      expect(await requestManager.getToken()).toBeDefined();
+    });
+
+    it("preserves lock timeout recovery when the final save fails", async () => {
+      const deps = await createUnauthLoginDeps()();
+      deps.authStorage.saveAuthSession = mock(async (baseUrl: string) => {
+        if (!baseUrl.includes("__githits_storage_probe__"))
+          throw new AuthStorageLockTimeoutError(
+            "Timed out waiting for GitHits auth storage lock at ~/.githits/auth.lock. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
+          );
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => deps,
+        },
+      );
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        "Timed out waiting for GitHits auth storage lock",
+      );
+      expect(output).toContain("remove this directory and retry.");
+      expect(output).toContain("npx -y githits@latest login --force");
+    });
+    it.each(["cancel", "continue_without_auth"])(
+      "keeps keychain recovery after confirming browser sign-in (%s)",
+      async (choice) => {
+        const fs = createFsWithDetection(["/home/test/.cline"]);
+        const deps = await createUnauthLoginDeps()();
+        deps.authStorage.loadTokens = mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        });
+        const promptService = createLocalFirstPromptService({
+          select: mock((message, choices, defaultValue) => {
+            if (String(message).trim() === "What would you like to do?") {
+              expect(JSON.stringify(choices)).not.toContain(
+                "githits@latest login",
+              );
+              return Promise.resolve(choice);
+            }
+            return Promise.resolve(defaultValue ?? choices[0]?.value);
+          }),
+        });
+        await initAction(
+          { guidance: false },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps: async () => deps,
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(output).toContain("Could not read your saved GitHits sign-in");
+        expect(deps.browserService.open).not.toHaveBeenCalled();
+        expect(output.match(/githits@latest login/g) ?? []).toHaveLength(
+          choice === "cancel" ? 0 : 1,
+        );
+        if (choice === "cancel") {
+          expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+          expect(output).not.toContain("Next Steps");
+        } else expect(output).toContain("Unlock or fix your system keychain");
+      },
+    );
     it("runs login flow and proceeds when already authenticated", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6517,14 +6859,17 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("indents the storage error and prompts to continue when login cannot save credentials", async () => {
+    it("keeps hosted steps and gives one forced-login action after a guided save failure", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
         "/home/test/.codeium/windsurf",
       ]);
       const promptService = createLocalFirstPromptService({
         select: mock((message, choices, defaultValue) => {
-          if (String(message).includes("Authentication failed")) {
+          if (String(message).trim() === "What would you like to do?") {
+            expect(JSON.stringify(choices)).not.toContain(
+              "githits@latest login",
+            );
             return Promise.resolve("continue_without_auth");
           }
           return Promise.resolve(defaultValue ?? choices[0]?.value);
@@ -6537,7 +6882,13 @@ describe("initAction", () => {
             saveAuthSession: mock((baseUrl: string) =>
               baseUrl.includes("__githits_storage_probe__")
                 ? Promise.resolve()
-                : Promise.reject(new Error("keychain write failed")),
+                : Promise.reject(
+                    Object.assign(new Error("ENOSPC: private-path"), {
+                      errno: [...getSystemErrorMap()].find(
+                        ([, [code]]) => code === "ENOSPC",
+                      )?.[0],
+                    }),
+                  ),
             ),
           }),
           browserService: createMockBrowserService(),
@@ -6555,28 +6906,20 @@ describe("initAction", () => {
         },
       );
 
-      const logCalls = getLogOutput();
-      expect(logCalls.join("\n")).toContain("Login failed: Sign-in completed");
-      expect(logCalls).toContain("    keychain write failed");
-      expect(
-        logCalls.some((msg) =>
-          msg.includes("Continuing without authentication"),
-        ),
-      ).toBe(true);
-      expect(
-        logCalls.some((msg) => msg.trim() === "npx githits@latest auth status"),
-      ).toBe(true);
-      expect(
-        logCalls.some(
-          (msg) => msg.trim() === "npx githits@latest login --force",
-        ),
-      ).toBe(true);
-      expect(logCalls.some((msg) => msg.trim() === "githits auth status")).toBe(
-        false,
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        "Sign-in completed, but GitHits could not save it. No space left on device.",
       );
-      expect(
-        logCalls.some((msg) => msg.trim() === "githits login --force"),
-      ).toBe(false);
+      expect(output).not.toContain("private-path");
+      expect(output).not.toContain("Continuing without authentication");
+      expect(output).toContain("Complete sign-in in Cursor:");
+      expect(output).toContain(
+        "GitHits CLI (local integrations) Once credential storage works",
+      );
+      expect(output.match(/npx -y githits@latest login --force/g)).toHaveLength(
+        1,
+      );
+      expect(output).not.toContain("auth status");
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
@@ -6672,9 +7015,9 @@ describe("initAction", () => {
       );
       expect(
         logCalls.some((msg) =>
-          msg.includes("Run `npx githits@latest login` to authenticate."),
+          msg.includes("Run `npx -y githits@latest login` to authenticate."),
         ),
-      ).toBe(true);
+      ).toBe(false);
       expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     });
 
@@ -6931,6 +7274,77 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
 
+  for (const reverse of [false, true]) {
+    it.skipIf(process.platform === "win32")(
+      `preserves project links to user guidance (reverse: ${reverse})`,
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), "githits-guidance-"));
+        try {
+          const home = join(root, "home");
+          const project = join(root, "project");
+          const fs = new FileSystemServiceImpl();
+          fs.getHomeDir = () => home;
+          fs.getCwd = () => project;
+          await mkdir(join(home, ".claude"), { recursive: true });
+          await mkdir(join(project, ".agents"), { recursive: true });
+          const skills = join(home, ".agents", "skills");
+          const skill = join(skills, "githits-code", "SKILL.md");
+          await mkdir(join(skills, "githits-code"), { recursive: true });
+          await writeFile(skill, "installed");
+          if (reverse) {
+            const refs = join(skills, "githits-code", "references");
+            await mkdir(refs);
+            await writeFile(join(refs, "code-and-docs.md"), "kept");
+            const local = join(project, ".agents", "skills", "githits-code");
+            await mkdir(local, { recursive: true });
+            await writeFile(join(local, "SKILL.md"), "local");
+            await symlink(refs, join(local, "references"));
+          } else {
+            await symlink(skills, join(project, ".agents", "skills"));
+          }
+          const userFile = join(home, ".claude", "CLAUDE.md");
+          const projectFile = join(project, "CLAUDE.md");
+          const text = "keep\n<!-- githits -->\nold\n<!-- githits -->\n";
+          const bytes = reverse
+            ? Buffer.from(text)
+            : Buffer.from("\ufeff" + text, "utf16le");
+          await writeFile(reverse ? projectFile : userFile, bytes);
+          await symlink(
+            reverse ? projectFile : userFile,
+            reverse ? userFile : projectFile,
+          );
+          const config = join(project, ".mcp.json");
+          await writeFile(config, CLAUDE_USER_CONFIG);
+          await initUninstallAction(
+            { project: true, yes: true },
+            {
+              fileSystemService: fs,
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+            },
+          );
+          expect(await readFile(userFile)).toEqual(bytes);
+          expect(await readFile(skill, "utf8")).toBe("installed");
+          expect(JSON.parse(await readFile(config, "utf8")).mcpServers).toEqual(
+            {},
+          );
+          expect(normalizeHumanOutput()).toContain(
+            reverse
+              ? "Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it."
+              : "Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`.",
+          );
+          expect(normalizeHumanOutput()).toContain(
+            reverse
+              ? "Kept `./.agents/skills/githits-code/references`: it links to your user folder `~/.agents/skills/githits-code/references`."
+              : "Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`.",
+          );
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
+  }
+
   it("does not write project uninstall when config is missing", async () => {
     const fs = createFsWithDetection(["/repo"]);
     fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
@@ -6948,6 +7362,10 @@ describe("initUninstallAction", () => {
     expect(promptService.confirm).not.toHaveBeenCalled();
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(fs.deleteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).not.toContain("Config:");
+    expect(normalizeHumanOutput()).toContain(
+      "Nothing to uninstall in this project.",
+    );
     expect(process.exitCode).toBe(0);
   });
 
@@ -7043,11 +7461,34 @@ describe("initUninstallAction", () => {
     expect(configFiles["/repo/AGENTS.md"]).toBe("Existing\n");
     const output = normalizeHumanOutput();
     expect(output).toContain(
-      "Done! GitHits guidance was removed from this project.",
+      `Done! Removed ${GITHITS_SKILL_CATALOG.length + 1} items from this project.`,
     );
     expect(output).toContain(
-      "GitHits removed shared skills from .agents/skills/; this affects every compatible agent",
+      "`./.agents/skills` is shared, so other tools that read it no longer see these skills.",
     );
+  });
+
+  it("asks only about config when the user keeps project guidance", async () => {
+    const fs = createFsWithDetection(["/repo"], {
+      "/repo/.mcp.json": '{"mcpServers":{"GitHits":{}}}',
+    });
+    fs.getCwd = () => "/repo";
+    const promptService = createMockPromptService({
+      confirm: mock(async () => false),
+    });
+    await initUninstallAction(
+      { project: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService,
+        execService: createMockExecService(),
+      },
+    );
+    expect(promptService.confirm).toHaveBeenCalledWith(
+      "Remove GitHits MCP config from this project?",
+      false,
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
   it("preserves project guidance-only state with --keep-guidance", async () => {
@@ -7117,8 +7558,14 @@ describe("initUninstallAction", () => {
 
     const output = normalizeHumanOutput();
     expect(process.exitCode).toBe(1);
-    expect(output).toContain("AGENTS.md");
-    expect(output).toContain("guidance cleanup failed");
+    expect(output).toContain(
+      "Removed 0 items. Could not finish: - Could not read `./AGENTS.md`. Check file permissions, then run this again:",
+    );
+    expect(output.split("AGENTS.md")).toHaveLength(2);
+    expect(output).not.toContain("guidance targets failed");
+    expect(getLogOutput()).toContain(
+      "        npx -y githits@latest uninstall --project --yes",
+    );
     expect(output).not.toContain("guidance secret failure");
   });
 
@@ -7154,7 +7601,7 @@ describe("initUninstallAction", () => {
       "Existing\n",
     );
     expect(normalizeHumanOutput()).toContain(
-      "Done! GitHits guidance was removed from this project.",
+      "Done! Removed 1 item from this project.",
     );
   });
 
@@ -7179,10 +7626,49 @@ describe("initUninstallAction", () => {
     );
     expect(process.exitCode).toBe(1);
     expect(getLogOutput().join("\n")).toContain(
-      "githits uninstall --project --yes --keep-guidance",
+      "npx -y githits@latest uninstall --project --yes --keep-guidance",
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "prints a single project retry after both config and guidance repairs (encoding: %s)",
+    async (encoding) => {
+      const fs = createFsWithDetection(["/repo"], {
+        "/repo/.cursor/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+        "/repo/AGENTS.md": "<!-- githits -->\nexisting\n<!-- githits -->\n",
+      });
+      fs.getCwd = mock(() => "/repo");
+      const read = fs.readFile;
+      fs.readFile = mock(async (path: string, decoding?: "strict") => {
+        if (!encoding && path === "/repo/.mcp.json") return "{";
+        if (path === "/repo/.mcp.json" || path === "/repo/AGENTS.md") {
+          if (decoding) throw new InvalidUtf8Error(path);
+          return path.endsWith(".json")
+            ? '{"other":"�","mcpServers":{"GitHits":{}}}'
+            : "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n";
+        }
+        return read(path);
+      });
+      await initUninstallAction(
+        { project: true, yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+        },
+      );
+      const output = normalizeHumanOutput();
+      const [repairs, end] = output.split(
+        "npx -y githits@latest uninstall --project --yes",
+      );
+      expect(repairs).toContain(".mcp.json");
+      expect(output).not.toContain("then run uninstall again");
+      expect(repairs).toContain("AGENTS.md");
+      expect(end?.trim()).toBe("");
+      expect(process.exitCode).toBe(1);
+    },
+  );
 
   it("keeps the successful config and scoped retry when project instructions are invalid", async () => {
     const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
@@ -7220,9 +7706,16 @@ describe("initUninstallAction", () => {
     expect(payload.guidance.message).toEndWith(
       "init --project --install-agents cursor --remote --json",
     );
+    const previous = getLogOutput().length;
     await initUninstallAction({ project: true, yes: true }, deps);
-    expect(getLogOutput().join("\n")).toContain(
-      "githits uninstall --project --yes",
+    const lines = getLogOutput().slice(previous);
+    expect(process.exitCode).toBe(1);
+    expect(normalizeHumanOutput(lines)).toContain(
+      "`./AGENTS.md` is not valid UTF-8 text. Save it as UTF-8, then run this again:",
+    );
+    expect(lines.join("\n").split("AGENTS.md")).toHaveLength(2);
+    expect(lines).toContain(
+      "        npx -y githits@latest uninstall --project --yes",
     );
   });
 
@@ -7248,37 +7741,42 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
 
-  it("does not uninstall project config in non-interactive mode without --yes", async () => {
-    const fs = createFsWithDetection(["/repo"], {
-      "/repo/.mcp.json": JSON.stringify({
-        mcpServers: {
-          GitHits: {
-            command: "npx",
-            args: ["-y", "githits@latest", "mcp", "start"],
+  it.each([false, true])(
+    "keeps project uninstall non-interactive without --yes (keep guidance: %s)",
+    async (keepGuidance) => {
+      const fs = createFsWithDetection(["/repo"], {
+        "/repo/.mcp.json": JSON.stringify({
+          mcpServers: {
+            GitHits: {
+              command: "npx",
+              args: ["-y", "githits@latest", "mcp", "start"],
+            },
           },
+        }),
+      });
+      fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+
+      await initUninstallAction(
+        { project: true, keepGuidance },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          isInteractive: false,
         },
-      }),
-    });
-    fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+      );
 
-    await initUninstallAction(
-      { project: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService: createMockExecService(),
-        isInteractive: false,
-      },
-    );
-
-    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
-    expect(fs.deleteFile).not.toHaveBeenCalled();
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes("githits uninstall --project --yes"),
-      ),
-    ).toBe(true);
-  });
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(fs.deleteFile).not.toHaveBeenCalled();
+      expect(
+        getLogOutput().some(
+          (msg) =>
+            msg.trim() ===
+            `npx -y githits@latest uninstall --project --yes${keepGuidance ? " --keep-guidance" : ""}`,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("prompts for project scope and removes project config without scanning global agents", async () => {
     let currentConfig = JSON.stringify({
@@ -7327,11 +7825,6 @@ describe("initUninstallAction", () => {
       "/repo/.mcp.json",
       expect.any(String),
     );
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes("Scanning for configured agents"),
-      ),
-    ).toBe(false);
   });
 
   it("does not run Pi cleanup for shared config without ownership marker", async () => {
@@ -7786,14 +8279,14 @@ describe("initUninstallAction", () => {
     const logCalls = getLogOutput();
     expect(
       logCalls.some((msg) =>
-        msg.includes("Removed legacy GitHits project setup marker"),
+        msg.includes("Done! Removed 1 item from this project."),
       ),
     ).toBe(true);
     expect(
       logCalls.some(
         (msg) =>
           msg.includes("Legacy project setup marker") &&
-          msg.includes("updated") &&
+          msg.includes("removed") &&
           msg.includes("./.githits/init/project-setup.json"),
       ),
     ).toBe(true);
@@ -7852,60 +8345,73 @@ describe("initUninstallAction", () => {
     expect(logCalls.some((msg) => msg.includes("Done!"))).toBe(false);
   });
 
-  it("still removes project config when legacy marker probe fails", async () => {
-    let cursorConfig = JSON.stringify({
-      mcpServers: {
-        GitHits: {
-          command: "npx",
-          args: ["-y", "githits@latest", "mcp", "start"],
+  it.each([false, true])(
+    "reports legacy marker probe failure alongside project cleanup (guidance failure: %s)",
+    async (guidanceFailure) => {
+      let cursorConfig = JSON.stringify({
+        mcpServers: {
+          GitHits: {
+            command: "npx",
+            args: ["-y", "githits@latest", "mcp", "start"],
+          },
         },
-      },
-    });
-    const fs = createFsWithDetection(["/repo"], {
-      "/repo/.cursor/mcp.json": cursorConfig,
-    });
-    fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
-    (fs.readFile as ReturnType<typeof mock>).mockImplementation(
-      async (path: string) => {
-        if (path === "/repo/.cursor/mcp.json") return cursorConfig;
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      },
-    );
-    (fs.atomicWriteFile as ReturnType<typeof mock>).mockImplementation(
-      async (path: string, content: string) => {
-        if (path === "/repo/.cursor/mcp.json") cursorConfig = content;
-      },
-    );
-    (fs.exists as ReturnType<typeof mock>).mockImplementation(async (path) => {
-      if (path === "/repo/.githits/init/project-setup.json") {
-        throw new Error("marker stat failed");
+      });
+      const fs = createFsWithDetection(["/repo"], {
+        "/repo/.cursor/mcp.json": cursorConfig,
+      });
+      fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+      (fs.readFile as ReturnType<typeof mock>).mockImplementation(
+        async (path: string) => {
+          if (guidanceFailure && path === "/repo/AGENTS.md")
+            throw new Error("unreadable");
+          if (path === "/repo/.cursor/mcp.json") return cursorConfig;
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      );
+      (fs.atomicWriteFile as ReturnType<typeof mock>).mockImplementation(
+        async (path: string, content: string) => {
+          if (path === "/repo/.cursor/mcp.json") cursorConfig = content;
+        },
+      );
+      (fs.exists as ReturnType<typeof mock>).mockImplementation(
+        async (path) => {
+          if (path === "/repo/.githits/init/project-setup.json") {
+            throw new Error("marker stat failed");
+          }
+          return false;
+        },
+      );
+
+      await initUninstallAction(
+        { project: true, yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+        },
+      );
+
+      expect(process.exitCode).toBe(1);
+      expect(fs.atomicWriteFile).toHaveBeenCalledWith(
+        "/repo/.cursor/mcp.json",
+        expect.any(String),
+      );
+      expect(JSON.parse(cursorConfig).mcpServers?.GitHits).toBeUndefined();
+      const logCalls = getLogOutput();
+      expect(logCalls.some((msg) => msg.includes("marker stat failed"))).toBe(
+        true,
+      );
+      if (guidanceFailure) {
+        expect(normalizeHumanOutput()).toContain(
+          "Could not read `./AGENTS.md`",
+        );
+      } else {
+        expect(
+          logCalls.some((msg) => msg.includes("completed with errors")),
+        ).toBe(true);
       }
-      return false;
-    });
-
-    await initUninstallAction(
-      { project: true, yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService: createMockExecService(),
-      },
-    );
-
-    expect(process.exitCode).toBe(1);
-    expect(fs.atomicWriteFile).toHaveBeenCalledWith(
-      "/repo/.cursor/mcp.json",
-      expect.any(String),
-    );
-    expect(JSON.parse(cursorConfig).mcpServers?.GitHits).toBeUndefined();
-    const logCalls = getLogOutput();
-    expect(logCalls.some((msg) => msg.includes("marker stat failed"))).toBe(
-      true,
-    );
-    expect(logCalls.some((msg) => msg.includes("completed with errors"))).toBe(
-      true,
-    );
-  });
+    },
+  );
 
   it("does not write when uninstall scope prompt is cancelled", async () => {
     const fs = createFsWithDetection(["/home/test/.cursor"], {
@@ -7960,11 +8466,18 @@ describe("initUninstallAction", () => {
 
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     const logCalls = getLogOutput();
+    expect(logCalls.join(" ")).toContain(
+      "all configured tools for your user account",
+    );
     expect(
-      logCalls.some((msg) => msg.includes("githits uninstall --yes")),
+      logCalls.some((msg) =>
+        msg.includes("npx -y githits@latest uninstall --yes"),
+      ),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("githits uninstall --project --yes")),
+      logCalls.some((msg) =>
+        msg.includes("npx -y githits@latest uninstall --project --yes"),
+      ),
     ).toBe(true);
   });
 
@@ -8017,17 +8530,22 @@ describe("initUninstallAction", () => {
     expect(parsed.mcpServers.GitHits).toBeUndefined();
     expect(parsed.mcpServers.other).toEqual({ command: "other" });
     const logCalls = getLogOutput();
-    expect(logCalls).toContain(
-      "  Removes GitHits MCP configuration and supporting guidance.\n",
-    );
-    expect(logCalls.join("\n")).not.toContain(
-      "Removes the local GitHits MCP configuration",
+    const cursor = logCalls.find((line) => line.includes("Cursor"))!;
+    const guidance = logCalls.find((line) =>
+      line.includes("GitHits guidance"),
+    )!;
+    expect(cursor.indexOf("updated")).toBeGreaterThan(0);
+    expect(cursor.indexOf("updated")).toBe(guidance.indexOf("removed"));
+    expect(logCalls.join("\n")).not.toMatch(
+      /not detected|not configured|\n\n\n/,
     );
     expect(logCalls.some((msg) => msg.includes("Done!"))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("1 agent removed."))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("2 agents removed."))).toBe(
-      false,
-    );
+    expect(
+      logCalls.some((msg) => msg.includes("Removed GitHits from 1 tool.")),
+    ).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("Removed GitHits from 2 tools.")),
+    ).toBe(false);
     expect(
       logCalls.some(
         (msg) =>
@@ -8186,6 +8704,188 @@ describe("initUninstallAction", () => {
     );
   });
 
+  it("rejects a partial selection sharing an MCP entry before removing anything", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const windsurf = "/home/test/.codeium/windsurf/mcp_config.json";
+    const fs = createFsWithDetection(
+      ["/home/test/.cursor", "/home/test/.codeium/windsurf"],
+      { [cursor]: CLAUDE_USER_CONFIG, [windsurf]: CLAUDE_USER_CONFIG },
+    );
+    fs.realpath = mock(async (path: string) =>
+      [cursor, windsurf].includes(path) ? "/home/test/shared.json" : path,
+    );
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("windsurf"),
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(1);
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(fs.deleteFile).not.toHaveBeenCalled();
+    const text = normalizeHumanOutput();
+    expect(text).toContain(
+      "Windsurf and Cursor share the GitHits entry in `~/shared.json`.",
+    );
+    expect(text).toContain(
+      "To choose again, run: npx -y githits@latest uninstall No changes made.",
+    );
+    expect(text).not.toContain("completed with errors");
+  });
+
+  for (const yes of [false, true]) {
+    it.skipIf(process.platform === "win32")(
+      `removes a shared entry when both tools are selected (yes: ${yes})`,
+      async () => {
+        const home = await mkdtemp(join(tmpdir(), "githits-shared-"));
+        try {
+          const fs = new FileSystemServiceImpl();
+          fs.getHomeDir = () => home;
+          const shared = join(home, "shared.json");
+          await writeFile(shared, CLAUDE_USER_CONFIG);
+          for (const path of [
+            join(home, ".cursor", "mcp.json"),
+            join(home, ".codeium", "windsurf", "mcp_config.json"),
+          ]) {
+            await mkdir(fs.getDirname(path), { recursive: true });
+            await symlink(shared, path);
+          }
+          await initUninstallAction(
+            { yes, keepGuidance: true },
+            {
+              fileSystemService: fs,
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+            },
+          );
+          expect(process.exitCode).not.toBe(1);
+          expect(JSON.parse(await readFile(shared, "utf8")).mcpServers).toEqual(
+            {},
+          );
+        } finally {
+          await rm(home, { recursive: true, force: true });
+        }
+      },
+    );
+  }
+
+  it("protects the shared settings of an agent missing from PATH", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const gemini = "/home/test/.gemini/settings.json";
+    const fs = createFsWithDetection(["/home/test/.cursor"], {
+      [cursor]: CLAUDE_USER_CONFIG,
+      [gemini]: CLAUDE_USER_CONFIG,
+    });
+    fs.realpath = mock(async (path: string) =>
+      path === gemini ? cursor : path,
+    );
+    await initUninstallAction(
+      { keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("cursor"),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).toContain(
+      "Cursor and Gemini CLI share the GitHits entry",
+    );
+    expect(normalizeHumanOutput()).toContain(
+      "uninstall --keep-guidance No changes made.",
+    );
+  });
+
+  it("checks a linked project entry before writing siblings even when decoding fails", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const linked = "/repo/.cursor/mcp.json";
+    const fs = createFsWithDetection(["/repo"], {
+      "/repo/.mcp.json": CLAUDE_USER_CONFIG,
+      [linked]: '{"note":"�","mcpServers":{"GitHits":{}}}',
+    });
+    fs.getCwd = mock(() => "/repo");
+    fs.realpath = mock(async (path: string) =>
+      path === cursor ? linked : path,
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path === linked && mode) throw new InvalidUtf8Error(path);
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).toContain(
+      "Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
+    );
+  });
+
+  for (const yes of [false, true]) {
+    it(`rejects project removal through a linked user config before writes (yes: ${yes})`, async () => {
+      const cursor = "/home/test/.cursor/mcp.json";
+      const fs = createFsWithDetection(["/repo"], {
+        "/repo/.mcp.json": CLAUDE_USER_CONFIG,
+        "/repo/.cursor/mcp.json": CLAUDE_USER_CONFIG,
+        [cursor]: CLAUDE_USER_CONFIG,
+      });
+      fs.getCwd = mock(() => "/repo");
+      fs.realpath = mock(async (path: string) =>
+        path === "/repo/.cursor/mcp.json" ? cursor : path,
+      );
+      const promptService = createMockPromptService();
+      await initUninstallAction(
+        { project: true, yes },
+        {
+          fileSystemService: fs,
+          promptService,
+          execService: createMockExecService(),
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(fs.deleteFile).not.toHaveBeenCalled();
+      expect(promptService.confirm).not.toHaveBeenCalled();
+      expect(normalizeHumanOutput()).toContain(
+        "This project's Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "npx -y githits@latest uninstall --project No changes made.",
+      );
+    });
+
+    it(`rejects home as project before removing user files (yes: ${yes})`, async () => {
+      const fs = createFsWithDetection(["/home/test"], {
+        "/home/test/.cursor/mcp.json": CLAUDE_USER_CONFIG,
+      });
+      fs.getCwd = fs.getHomeDir;
+      await initUninstallAction(
+        { project: true, yes },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(fs.deleteFile).not.toHaveBeenCalled();
+      expect(normalizeHumanOutput()).toContain(
+        "Your home folder is not a project",
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "npx -y githits@latest uninstall No changes made.",
+      );
+    });
+  }
+
   it("removes all selected tools without per-agent prompts", async () => {
     let cursorConfig = JSON.stringify({
       mcpServers: {
@@ -8343,6 +9043,31 @@ describe("initUninstallAction", () => {
     ).toBe(false);
   });
 
+  it("does not claim to keep guidance for MCP-only installs", async () => {
+    const fs = createFsWithDetection(
+      [
+        "/home/test/.cursor",
+        "/home/test/.codeium/windsurf",
+        "/home/test/.cline",
+      ],
+      {
+        "/home/test/.cursor/mcp.json": CLAUDE_USER_CONFIG,
+        "/home/test/.cline/data/settings/cline_mcp_settings.json":
+          CLAUDE_USER_CONFIG,
+      },
+    );
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = normalizeHumanOutput();
+    expect(output).not.toContain("Kept GitHits guidance");
+  });
+
   it("preserves shared guidance usable by an unselected detected tool", async () => {
     const githitsConfig = JSON.stringify({
       mcpServers: {
@@ -8388,7 +9113,7 @@ describe("initUninstallAction", () => {
       expect(configFiles[path]).toBe(content);
     }
     expect(normalizeHumanOutput()).toContain(
-      "GitHits guidance unchanged 4 guidance targets skipped because tools may still use them",
+      "Kept GitHits guidance in 4 places other tools may still use.",
     );
   });
 
@@ -8438,7 +9163,7 @@ describe("initUninstallAction", () => {
       expect(configFiles[path]).toBe(content);
     }
     expect(normalizeHumanOutput()).toContain(
-      "GitHits guidance unchanged 4 guidance targets skipped because tools may still use them",
+      "Kept GitHits guidance in 4 places other tools may still use.",
     );
   });
 
@@ -8541,7 +9266,8 @@ describe("initUninstallAction", () => {
       },
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("1 agent removed.");
+    expect(output).toContain("Removed GitHits from 1 tool.");
+    expect(output).toContain("Could not remove GitHits from 1 tool:");
     expect(output).toContain("This file was left unchanged.");
     expect(output).not.toContain("Nothing was changed.");
   });
@@ -8570,27 +9296,158 @@ describe("initUninstallAction", () => {
       },
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("githits uninstall --yes --keep-guidance");
-    expect(output).toContain("Kiro — not configured");
+    expect(output).toContain(
+      "npx -y githits@latest uninstall --yes --keep-guidance",
+    );
+    expect(output).not.toContain("Kiro — not configured");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
-  it("explains how to finish partial guidance removal without disturbing retained agents", async () => {
+  it.each([false, true])(
+    "keeps retained guidance safe after partial cleanup (invalid second config: %s)",
+    async (mixed) => {
+      const path = "/home/test/.kiro/steering/AGENTS.md";
+      const files: Record<string, string> = {
+        "/home/test/.kiro/settings/mcp.json":
+          '{"mcpServers":{"GitHits":{"command":"old"}}}',
+        "/home/test/.cursor/mcp.json":
+          '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
+        [path]:
+          "caf�\n<!-- githits -->\nuser notes\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+      };
+      if (mixed) files["/home/test/.qwen/settings.json"] = "{";
+      const fs = createFsWithDetection(
+        ["/home/test/.cursor", "/home/test/.kiro", "/home/test/.qwen"],
+        files,
+      );
+      const read = fs.readFile;
+      fs.readFile = mock(async (file: string, mode?: "strict") => {
+        if (file === path && mode) throw new InvalidUtf8Error(file);
+        return read(file);
+      });
+      const promptService = createAgentSelectionPromptService("kiro");
+      const choose = promptService.checkbox;
+      promptService.checkbox = async (...args) => {
+        if (mixed)
+          expect(normalizeHumanOutput()).toContain(
+            "Qwen Code — cannot inspect config",
+          );
+        return choose(...args);
+      };
+      await initUninstallAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService,
+          execService: createMockExecService(),
+        },
+      );
+      const output = getLogOutput().join("\n");
+      expect(normalizeHumanOutput().trim()).toEndWith(
+        "Uninstall completed with errors.",
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "the two `<!-- githits -->` lines around it. Keep all other text.",
+      );
+      if (mixed)
+        expect(output).toContain(
+          "npx -y githits@latest uninstall --keep-guidance",
+        );
+      else expect(output).not.toContain("npx -y githits@latest uninstall");
+      expect(files["/home/test/.cursor/mcp.json"]).toContain("GitHits");
+      expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
+        "GitHits",
+      );
+    },
+  );
+
+  it.each([true, false])(
+    "names the failed skill operation after a picker selection (link: %s)",
+    async (link) => {
+      const dir = "/home/test/.kiro/skills/githits-code";
+      const file = `${dir}/SKILL.md`;
+      const files: Record<string, string> = {
+        "/home/test/.kiro/settings/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+        [file]: "installed",
+      };
+      const fs = createFsWithDetection(["/home/test/.kiro"], files);
+      fs.isSymbolicLink = mock(async (path: string) => link && path === dir);
+      fs.deleteFile = mock(async (path: string) => {
+        if (path === dir) throw new Error("blocked unlink");
+        delete files[path];
+      });
+      fs.deleteDirIfEmpty = mock(async (path: string) => {
+        if (path === dir) throw new Error("blocked prune");
+      });
+      await initUninstallAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService: createAgentSelectionPromptService("kiro"),
+          execService: createMockExecService(),
+        },
+      );
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        link
+          ? "remove only the link. Keep its destination."
+          : "remove the folder only if it is empty.",
+      );
+      expect(output).toContain("`~/.kiro/skills/githits-code`");
+      expect(output).not.toContain("npx -y githits@latest uninstall");
+      expect(file in files).toBe(link);
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  it.each([true, false])(
+    "names the skill folder after a nested picker failure (pruning: %s)",
+    async (prune) => {
+      const dir = "/home/test/.kiro/skills/githits-code";
+      const ref = `${dir}/references/code-and-docs.md`;
+      const files: Record<string, string> = {
+        "/home/test/.kiro/settings/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+        [`${dir}/SKILL.md`]: "installed",
+        [ref]: "reference",
+      };
+      const fs = createFsWithDetection(["/home/test/.kiro"], files);
+      fs.deleteFile = mock(async (path: string) => {
+        if (!prune && path === ref) throw new Error("blocked unlink");
+        delete files[path];
+      });
+      fs.deleteDirIfEmpty = mock(async (path: string) => {
+        if (path === `${dir}/references`) throw new Error("blocked prune");
+      });
+      await initUninstallAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService: createAgentSelectionPromptService("kiro"),
+          execService: createMockExecService(),
+        },
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "Could not clean up GitHits guidance in `~/.kiro/skills/githits-code`.",
+      );
+      expect(files[`${dir}/SKILL.md`]).toBe("installed");
+      expect(ref in files).toBe(!prune);
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  it("does not suggest a broader retry after the last selected MCP entry is removed", async () => {
     const path = "/home/test/.kiro/steering/AGENTS.md";
+    const orphan = "/home/test/.claude/skills/githits-mcp/SKILL.md";
     const files: Record<string, string> = {
       "/home/test/.kiro/settings/mcp.json":
         '{"mcpServers":{"GitHits":{"command":"old"}}}',
-      "/home/test/.cursor/mcp.json":
-        '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
-      [path]: "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+      [path]: "my own instructions",
+      [orphan]: "unselected",
     };
-    const fs = createFsWithDetection(
-      ["/home/test/.cursor", "/home/test/.kiro"],
-      files,
-    );
+    const fs = createFsWithDetection(["/home/test/.kiro"], files);
     const read = fs.readFile;
-    fs.readFile = mock(async (file: string, mode?: "strict") => {
-      if (file === path && mode) throw new InvalidUtf8Error(file);
+    fs.readFile = mock(async (file: string) => {
+      if (file === path) throw new Error("unreadable");
       return read(file);
     });
     await initUninstallAction(
@@ -8601,12 +9458,15 @@ describe("initUninstallAction", () => {
         execService: createMockExecService(),
       },
     );
-    const output = getLogOutput().join("\n");
-    expect(output).toContain("including both lines");
-    expect(files["/home/test/.cursor/mcp.json"]).toContain("GitHits");
+    const output = normalizeHumanOutput();
+    expect(output).not.toContain("npx -y githits@latest uninstall");
+    expect(output).toContain("Could not read `~/.kiro/steering/AGENTS.md`");
+    expect(output).toContain("If you find a GitHits block");
+    expect(files[orphan]).toBe("unselected");
     expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
       "GitHits",
     );
+    expect(process.exitCode).toBe(1);
   });
 
   it("preserves selected tool guidance when its MCP uninstall fails", async () => {
@@ -8880,7 +9740,7 @@ describe("initUninstallAction", () => {
       getLogOutput().some(
         (msg) => msg.includes("Claude Code") && msg.includes("not configured"),
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   for (const scenario of [
@@ -8982,14 +9842,20 @@ describe("initUninstallAction", () => {
       const output = getLogOutput().join("\n");
       if (scenario === "invalid encoding")
         expect(output).toContain(
-          "Save it as UTF-8, then run `githits uninstall --yes` again.",
+          "Save it as UTF-8, then run `npx -y githits@latest uninstall --yes` again.",
         );
       if (scenario === "retained" || scenario === "false absence") {
         expect(output).toContain(
-          "Pi still lists pi-mcp-adapter under User packages after removal",
+          "Pi still lists pi-mcp-adapter under User packages. Remove it:",
         );
         expect(output).toContain("pi list");
-        expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
+        expect(output).toContain("\n        pi remove npm:pi-mcp-adapter");
+        expect(output.replace(/\s+/g, " ")).toContain(
+          "Check that `pi list` no longer shows it under User packages, then run this again:",
+        );
+        expect(output).toContain(
+          "\n        npx -y githits@latest uninstall --yes",
+        );
       }
       if (scenario === "failed verification") {
         expect(output).toContain("Could not confirm GitHits removal from Pi");
@@ -9007,14 +9873,14 @@ describe("initUninstallAction", () => {
             "Could not check the pi-mcp-adapter package because `pi list` failed.",
           );
           expect(output).toContain(
-            "\n\nRun `pi list` to see the error, then run this again:\n\n  githits uninstall --yes",
+            "\n\nRun `pi list` to see the error, then run this again:\n\n  npx -y githits@latest uninstall --yes",
           );
         } else {
           expect(summary).toContain(
             "Pi could not read `~/.pi/agent/settings.json`. GitHits left the pi-mcp-adapter package unchanged.",
           );
           expect(output).toContain(
-            "\n\n  githits uninstall --yes --keep-guidance",
+            "\n\n  npx -y githits@latest uninstall --yes --keep-guidance",
           );
         }
       }
@@ -9295,9 +10161,6 @@ describe("initUninstallAction", () => {
     expect(
       logCalls.some((msg) => msg.includes("Pi") && msg.includes("updated")),
     ).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("Pi — not detected"))).toBe(
-      false,
-    );
   });
 
   it("removes stale Pi config from PI_CODING_AGENT_DIR when Pi CLI is missing", async () => {
@@ -9610,7 +10473,7 @@ describe("initUninstallAction", () => {
       ),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("still configured after uninstall")),
+      logCalls.some((msg) => msg.includes("still lists GitHits after removal")),
     ).toBe(false);
     expect(checkCalls).toBe(2);
   });
@@ -9750,7 +10613,7 @@ describe("initUninstallAction", () => {
       logCalls.some(
         (msg) => msg.includes("Gemini CLI") && msg.includes("not configured"),
       ),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       logCalls.some((msg) => msg.includes("Could not check Gemini CLI")),
     ).toBe(false);
@@ -9796,7 +10659,7 @@ describe("initUninstallAction", () => {
 
     const logCalls = getLogOutput();
     expect(
-      logCalls.some((msg) => msg.includes("still configured after uninstall")),
+      logCalls.some((msg) => msg.includes("still lists GitHits after removal")),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Warning:"))).toBe(true);
     expect(logCalls.some((msg) => msg.includes("boom"))).toBe(true);
@@ -9871,6 +10734,101 @@ describe("initUninstallAction", () => {
     ).toBe(true);
   });
 
+  it("gives each remaining tool its own check and one shared retry", async () => {
+    const fs = createFsWithDetection([], {
+      [CLAUDE_USER_CONFIG_PATH]: CLAUDE_USER_CONFIG,
+      "/home/test/.gemini/settings.json": CLAUDE_USER_CONFIG,
+    });
+    const execService = createMockExecService({
+      exec: mock(async (cmd: string, args: string[]) => {
+        if (
+          cmd === lookupCommandFor() &&
+          ["gemini", "claude", "codex", "pi"].includes(args[0] ?? "")
+        ) {
+          return { exitCode: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: "" };
+        }
+        return {
+          exitCode: cmd === "claude" || cmd === "gemini" ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        };
+      }),
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("Check `~/.claude.json` for the GitHits entry.");
+    expect(output).toContain(
+      "Check `~/.gemini/settings.json` for the GitHits entry.",
+    );
+    expect(output).toContain("Could not check Codex CLI.");
+    expect(output).toContain("Run `pi list` to see the error.");
+    expect(
+      output.match(/npx -y githits@latest uninstall --yes --keep-guidance/g),
+    ).toHaveLength(1);
+  });
+
+  it.each(["stale", "absent", "unrelated encoding error"])(
+    "verifies Gemini settings when both removals report absence (%s)",
+    async (scenario) => {
+      const stillConfigured = scenario === "stale";
+      const settings = "/home/test/.gemini/settings.json";
+      const files = { [settings]: CLAUDE_USER_CONFIG };
+      const fs = createFsWithDetection([], files);
+      const read = fs.readFile;
+      fs.readFile = mock(async (path: string, mode?: "strict") => {
+        if (path === settings && mode && files[settings]!.includes("note"))
+          throw new InvalidUtf8Error(path);
+        return read(path);
+      });
+      const execService = createMockExecService({
+        exec: mock(async (cmd: string, args: string[]) => {
+          const key = `${cmd} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} gemini`) {
+            return { exitCode: 0, stdout: "/usr/bin/gemini\n", stderr: "" };
+          }
+          if (
+            key === "gemini mcp remove --scope user githits" &&
+            !stillConfigured
+          ) {
+            files[settings] = scenario === "absent" ? "{}" : '{"note":"�"}';
+          }
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: cmd === "gemini" ? "Unknown server githits" : "",
+          };
+        }),
+      });
+
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
+
+      expect(execService.exec).toHaveBeenCalledWith("gemini", [
+        "extensions",
+        "uninstall",
+        "githits",
+      ]);
+      expect(process.exitCode).toBe(stillConfigured ? 1 : 0);
+      expect(
+        getLogOutput().join("\n").includes("still lists GitHits after removal"),
+      ).toBe(stillConfigured);
+    },
+  );
+
   it.each([true, false])(
     "verifies Codex absence when removal finds no entry (still configured: %s)",
     async (stillConfigured) => {
@@ -9924,7 +10882,7 @@ describe("initUninstallAction", () => {
       const logCalls = getLogOutput();
       if (stillConfigured) {
         expect(logCalls.join("\n")).toContain(
-          "still configured after uninstall",
+          "still lists GitHits after removal",
         );
         expect(logCalls.join("\n")).not.toContain("Codex CLI — not configured");
         return;
@@ -9933,13 +10891,9 @@ describe("initUninstallAction", () => {
       expect(logCalls.join("\n")).not.toContain("codex mcp remove");
       expect(
         logCalls.some((msg) => msg.includes("Codex CLI — not configured")),
-      ).toBe(true);
+      ).toBe(false);
       expect(
-        logCalls.some((msg) =>
-          msg.includes(
-            "No GitHits MCP configurations were active. Nothing to uninstall.",
-          ),
-        ),
+        logCalls.some((msg) => msg.includes("Nothing to uninstall.")),
       ).toBe(true);
       expect(
         logCalls.some((msg) =>
@@ -10133,17 +11087,19 @@ describe("initUninstallAction", () => {
         msg.includes("Done! GitHits guidance was removed."),
       ),
     ).toBe(true);
-    expect(logCalls.join("\n")).not.toMatch(/\b\d+ agents? removed\./);
-    expect(normalizeHumanOutput(logCalls)).toContain(
-      "GitHits removed shared skills from ~/.agents/skills/; this affects every compatible agent",
+    expect(logCalls.join("\n")).not.toMatch(
+      /Removed GitHits from \d+ tools?\./,
     );
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("~/.claude/skills/githits-code/SKILL.md") &&
-          msg.includes("unchanged"),
-      ),
-    ).toBe(true);
+    expect(normalizeHumanOutput(logCalls)).toContain(
+      "`~/.agents/skills` is shared, so other tools that read it no longer see these skills.",
+    );
+    const unchanged = logCalls.filter(
+      (msg) => msg.includes("guidance") && msg.includes("unchanged"),
+    );
+    expect(unchanged).toHaveLength(0);
+    expect(logCalls.join("\n")).toContain(
+      "~/.agents/skills/githits-code/SKILL.md",
+    );
   });
 
   it("preserves active and historical user guidance with --keep-guidance", async () => {
@@ -10263,92 +11219,100 @@ describe("initUninstallAction", () => {
     expect(configFiles[clineLegacyPath]).toBeUndefined();
     expect(configFiles[junieLegacyPath]).toBeUndefined();
     expect(normalizeHumanOutput()).toContain(
-      "GitHits removed shared skills from .agents/skills/; this affects every compatible agent",
+      "`./.agents/skills` is shared, so other tools that read it no longer see these skills.",
     );
   });
 
-  it("continues guidance cleanup after multiple target failures", async () => {
-    const firstSkillPath = "/home/test/.claude/skills/githits-mcp/SKILL.md";
-    const sharedSkillPath = "/home/test/.agents/skills/githits-mcp/SKILL.md";
-    const laterSkillPath = "/home/test/.cline/skills/githits-mcp/SKILL.md";
-    const managedBlockPath = "/home/test/.claude/CLAUDE.md";
-    const configFiles: Record<string, string> = {
-      [firstSkillPath]: "first skill",
-      [sharedSkillPath]: "shared skill",
-      [laterSkillPath]: "later skill",
-      [managedBlockPath]: [
-        "Existing",
-        "",
-        "<!-- githits -->",
-        "old guidance",
-        "<!-- githits -->",
-        "",
-      ].join("\n"),
-    };
-    const fs = createFsWithDetection([], configFiles);
-    const deleteCalls: string[] = [];
-    fs.deleteFile = mock(async (path: string) => {
-      deleteCalls.push(path);
-      if (path === firstSkillPath || path === sharedSkillPath) {
-        throw new Error("guidance secret failure");
+  it.each([true, false])(
+    "continues guidance cleanup after multiple target failures (malformed config: %s)",
+    async (malformed) => {
+      const firstSkillPath = "/home/test/.claude/skills/githits-mcp/SKILL.md";
+      const sharedSkillPath = "/home/test/.agents/skills/githits-mcp/SKILL.md";
+      const laterSkillPath = "/home/test/.cline/skills/githits-mcp/SKILL.md";
+      const managedBlockPath = "/home/test/.claude/CLAUDE.md";
+      const configFiles: Record<string, string> = {
+        [firstSkillPath]: "first skill",
+        [sharedSkillPath]: "shared skill",
+        [laterSkillPath]: "later skill",
+        [managedBlockPath]: [
+          "Existing",
+          "",
+          "<!-- githits -->",
+          "old guidance",
+          "<!-- githits -->",
+          "",
+        ].join("\n"),
+      };
+      if (malformed) configFiles["/home/test/.qwen/settings.json"] = "{";
+      const fs = createFsWithDetection(
+        malformed ? ["/home/test/.qwen"] : [],
+        configFiles,
+      );
+      const deleteCalls: string[] = [];
+      fs.deleteFile = mock(async (path: string) => {
+        deleteCalls.push(path);
+        if (path === firstSkillPath || path === sharedSkillPath) {
+          throw new Error("guidance secret failure");
+        }
+        delete configFiles[path];
+      }) as typeof fs.deleteFile;
+      fs.atomicWriteFile = mock(async (path: string, content: string) => {
+        configFiles[path] = content;
+      }) as typeof fs.atomicWriteFile;
+
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+        },
+      );
+
+      expect(deleteCalls).toContain(firstSkillPath);
+      expect(deleteCalls).toContain(sharedSkillPath);
+      expect(deleteCalls).toContain(laterSkillPath);
+      expect(configFiles[laterSkillPath]).toBeUndefined();
+      expect(configFiles[managedBlockPath]).toBe("Existing\n");
+      const logCalls = getLogOutput();
+      expect(
+        logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
+      ).toBe(true);
+      expect(logCalls.join("\n")).not.toMatch(
+        /not detected|not configured|guidance unchanged|\n\n\n/,
+      );
+      const text = normalizeHumanOutput(logCalls);
+      for (const dir of [".claude", ".agents"]) {
+        const path = `~/${dir}/skills/githits-mcp/SKILL.md`;
+        expect(text.split(path)).toHaveLength(2);
+        expect(text).toContain(
+          `Could not update \`${path}\`. Check file permissions.`,
+        );
       }
-      delete configFiles[path];
-    }) as typeof fs.deleteFile;
-    fs.atomicWriteFile = mock(async (path: string, content: string) => {
-      configFiles[path] = content;
-    }) as typeof fs.atomicWriteFile;
-
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService: createMockExecService(),
-      },
-    );
-
-    expect(deleteCalls).toContain(firstSkillPath);
-    expect(deleteCalls).toContain(sharedSkillPath);
-    expect(deleteCalls).toContain(laterSkillPath);
-    expect(configFiles[laterSkillPath]).toBeUndefined();
-    expect(configFiles[managedBlockPath]).toBe("Existing\n");
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
-    ).toBe(true);
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("~/.claude/skills/githits-mcp/SKILL.md") &&
-          msg.includes("guidance cleanup failed"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("~/.agents/skills/githits-mcp/SKILL.md") &&
-          msg.includes("guidance cleanup failed"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("~/.cline/skills/githits-mcp/SKILL.md"),
-      ),
-    ).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("~/.claude/CLAUDE.md"))).toBe(
-      true,
-    );
-    expect(
-      logCalls.some((msg) => msg.includes("guidance secret failure")),
-    ).toBe(false);
-    expect(normalizeHumanOutput(logCalls)).not.toContain(
-      "GitHits removed shared skills from ~/.agents/skills/",
-    );
-    expect(logCalls.join("\n")).not.toMatch(
-      /\b\d+ agents? failed to uninstall\./,
-    );
-    expect(process.exitCode).toBe(1);
-  });
+      expect(text).not.toContain("guidance targets failed");
+      expect(text.split("npx -y githits@latest uninstall")).toHaveLength(2);
+      expect(logCalls).toContain("      npx -y githits@latest uninstall --yes");
+      expect(
+        logCalls.some((msg) =>
+          msg.includes("~/.cline/skills/githits-mcp/SKILL.md"),
+        ),
+      ).toBe(true);
+      expect(logCalls.some((msg) => msg.includes("~/.claude/CLAUDE.md"))).toBe(
+        true,
+      );
+      expect(
+        logCalls.some((msg) => msg.includes("guidance secret failure")),
+      ).toBe(false);
+      expect(normalizeHumanOutput(logCalls)).not.toContain(
+        "GitHits removed shared skills from ~/.agents/skills/",
+      );
+      expect(text).not.toContain("then run uninstall again");
+      expect(text.includes("Could not remove GitHits from 1 tool:")).toBe(
+        malformed,
+      );
+      expect(process.exitCode).toBe(1);
+    },
+  );
 
   it("shows nothing to uninstall when no GitHits configs are found", async () => {
     const fs = createFsWithDetection([]);
@@ -10363,19 +11327,9 @@ describe("initUninstallAction", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(logCalls.some((msg) => msg.includes("Nothing to uninstall"))).toBe(
-      true,
-    );
-    const guidanceRows = logCalls.filter((msg) =>
-      msg.includes("GitHits guidance"),
-    );
-    expect(guidanceRows).toHaveLength(1);
-    expect(guidanceRows[0]).toContain("unchanged");
-    expect(guidanceRows[0]).not.toContain("SKILL.md");
-    expect(guidanceRows[0]).not.toContain("AGENTS.md");
-    expect(normalizeHumanOutput(logCalls)).not.toContain(
-      "GitHits removed shared skills from",
-    );
+    expect(
+      logCalls.filter((line) => line.trim()).map((line) => line.trim()),
+    ).toEqual(["Nothing to uninstall."]);
   });
 });
 
@@ -10463,6 +11417,7 @@ describe("registerInitCommand", () => {
 
     expect(result).toBe(deps);
     expect(containerFactory).toHaveBeenCalledWith({
+      onUnsavedRefresh: expect.any(Function),
       refreshFailureMode: "return-undefined",
     });
   });
@@ -10483,7 +11438,9 @@ describe("registerInitCommand", () => {
     );
 
     expect(result).toBe(deps);
-    expect(containerFactory).toHaveBeenCalledWith({});
+    expect(containerFactory).toHaveBeenCalledWith({
+      onUnsavedRefresh: expect.any(Function),
+    });
   });
 
   it("registers staged agent-safe init options", () => {
@@ -10540,14 +11497,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) => msg.includes("Scanning for configured agents")),
-    ).toBe(false);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
   });
 
   it("routes init uninstall --project to project uninstall", async () => {
@@ -10556,14 +11506,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) => msg.includes("Scanning for configured agents")),
-    ).toBe(false);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
     expect(
       logCalls.some((msg) =>
         msg.includes("Project uninstall needs confirmation"),
@@ -10577,14 +11520,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
-    expect(
-      logCalls.some((msg) => msg.includes("Scanning for configured agents")),
-    ).toBe(false);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
   });
 
   it("routes init uninstall --yes without non-interactive guidance", async () => {
@@ -10601,11 +11537,7 @@ describe("registerInitCommand", () => {
         msg.includes("Project uninstall needs confirmation"),
       ),
     ).toBe(false);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
   });
 
   it("returns an argument error as JSON for an unknown action", async () => {
@@ -10613,8 +11545,31 @@ describe("registerInitCommand", () => {
     expect(process.exitCode).toBe(1);
     expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
       code: "INVALID_ARGUMENT",
+      retryable: false,
       error: expect.stringContaining("Unknown init action: foo"),
     });
+  });
+
+  it("preserves project scope and wraps an unknown action without wrapping the command", async () => {
+    const width = Object.getOwnPropertyDescriptor(process.stderr, "columns");
+    Object.defineProperty(process.stderr, "columns", {
+      configurable: true,
+      value: 40,
+    });
+    try {
+      await parseRegisteredInit([
+        "init",
+        "--project",
+        "uninstall-project-now",
+        "--yes",
+      ]);
+      const lines = getErrorOutput().join("").split("\n");
+      expect(lines.pop()).toBe("  npx -y githits@latest uninstall --project");
+      expect(lines.every((line) => line.length <= 40)).toBe(true);
+    } finally {
+      if (width) Object.defineProperty(process.stderr, "columns", width);
+      else Reflect.deleteProperty(process.stderr, "columns");
+    }
   });
 
   it("rejects unknown init action with generic guidance", async () => {
@@ -10625,9 +11580,11 @@ describe("registerInitCommand", () => {
     expect(
       errorCalls.some((msg) => msg.includes("Unknown init action: foo")),
     ).toBe(true);
-    expect(errorCalls.some((msg) => msg.includes('githits uninstall"'))).toBe(
-      true,
-    );
+    expect(
+      errorCalls.some((msg) =>
+        msg.includes("\n  npx -y githits@latest uninstall"),
+      ),
+    ).toBe(true);
     expect(errorCalls.some((msg) => msg.includes("--project"))).toBe(false);
   });
 

@@ -51,6 +51,13 @@ export interface UpstreamSupport {
     authority?: string;
     method?: string;
   }[];
+  statusEvidence?: {
+    source: string;
+    observedAt: string;
+    status?: string;
+    authority?: string;
+    method?: string;
+  }[];
   gaps?: { source: string; reason: string }[];
 }
 
@@ -71,6 +78,17 @@ const upstreamSupportSchema: z.ZodType<UpstreamSupport> = z.object({
       method: z.string().optional(),
     }),
   ),
+  statusEvidence: z
+    .array(
+      z.object({
+        source: z.string(),
+        observedAt: z.string(),
+        status: z.string().optional(),
+        authority: z.string().optional(),
+        method: z.string().optional(),
+      }),
+    )
+    .optional(),
   gaps: z
     .array(z.object({ source: z.string(), reason: z.string() }))
     .optional(),
@@ -88,17 +106,18 @@ export function lifecycleFields(
     findings { kind scope reason replacement ${view === "verbose" ? "source reasonCodes sourceVersion observedAt" : ""} }
     retainedWarnings { classification reason }
     contentSafety { filtered }
-    ${supportSelection(view === "json" || view === "verbose", view === "review")}`;
+    ${supportSelection(view)}`;
 }
 
 export function supportSelection(
-  fullSupport: boolean,
-  includeGaps = false,
+  view: "text" | "json" | "verbose" | "review",
 ): string {
+  const fullSupport = view === "json" || view === "verbose";
   return `upstreamSupport {
       product line status endsOn stale
+      statusEvidence { source observedAt ${view === "verbose" ? "status authority method" : view === "json" ? "status" : ""} }
       securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
-      ${fullSupport ? "version scope gaps { source reason }" : includeGaps ? "gaps { source reason }" : ""}
+      ${fullSupport ? "version scope gaps { source reason }" : view === "review" ? "gaps { source reason }" : ""}
     }`;
 }
 

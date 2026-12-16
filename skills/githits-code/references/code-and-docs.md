@@ -208,19 +208,19 @@ For line reads, omit `--lines` unless the range is known for that exact file and
 
 ### read
 
-Read known symbols directly with `--selector`. Include only a known declaration file. Follow helpers/re-exports when their behavior matters; reuse definitions. After failed resolution, read a returned range or literal-grep the exact identifier. Bounds do not disambiguate symbols.
+When the missing fact requires a known symbol's body, read it with `--selector`. Include only a known declaration file. Follow helpers/re-exports when their behavior matters; reuse definitions. After failed resolution, read a returned range or literal-grep the exact identifier. Bounds do not disambiguate symbols.
 
 Use `--lines N` for one line or `N-M` for a range. Cover the needed declaration/section rather than repeatedly extending small windows. Hosted docs are mutable; repository docs address snapshots. Preserve docs locators; explicit bounds override heading selection. Use list for directories.
 
 ### search
 
-Discover unknown code/docs locations. Read known symbols directly. Keep queries focused on missing information, without redundant target/version terms. Use sufficient results directly; read omitted deciding code before relying on it. Follow returned read actions. Use active `search-status` continuations only when remaining results matter; do not repeat search to poll.
+Discover unknown code/docs locations. Reuse known locations directly when more content is needed. Keep queries focused on missing information, without redundant target/version terms. Use sufficient results directly; read omitted deciding code before relying on it. Follow returned read actions. Use active `search-status` continuations only when remaining results matter; do not repeat search to poll.
 
 ### grep
 
 Use `-F` for exact identifiers/text. Defaults are RE2 regex, case-sensitive, zero context. Alternation is `|`; `\|` matches a pipe. Lookaround/backreferences are unsupported. Content-index regex needs literal text; a single exact-file route accepts anchorless regex. A path selector alone does not guarantee that route.
 
-Use `githits read <target> --selector <name>` for known definitions; grep for occurrences or unresolved definitions. Pass paths with `--path-prefix`; extra positional operands are targets. Context flags accept nonnegative safe integers; values above 10 are capped per side. Use read for larger sections. `--limit` is a global page cap. Use `--` before leading-dash patterns.
+Use `githits read <target> --selector <name>` when a known definition's body is needed; grep for a declaration, occurrences or unresolved definitions. Pass paths with `--path-prefix`; extra positional operands are targets. Context flags accept nonnegative safe integers; values above 10 are capped per side. Use read for larger sections. `--limit` is a global page cap. Use `--` before leading-dash patterns.
 
 ### list
 

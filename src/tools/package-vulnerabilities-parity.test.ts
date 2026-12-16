@@ -457,6 +457,7 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
+          bundledGuidanceView: "json",
           includeVulnerabilityEvidence: false,
           compactJson: true,
           compactEvidence: true,
@@ -472,6 +473,7 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
+          bundledGuidanceView: "json",
           includeVulnerabilityEvidence: false,
           compactJson: true,
           compactEvidence: true,
@@ -515,6 +517,7 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
+          bundledGuidanceView: "json",
           includeVulnerabilityEvidence: false,
           compactJson: true,
           compactEvidence: true,
@@ -530,6 +533,7 @@ describe("package_vulnerabilities parity", () => {
           includeTransitive: undefined,
           advisoryScope: undefined,
           includeTransitiveAdvisoryDetails: true,
+          bundledGuidanceView: "json",
           includeVulnerabilityEvidence: false,
           compactJson: true,
           compactEvidence: true,
@@ -1638,6 +1642,39 @@ describe("unified findings parity and exit status", () => {
         entries: [],
         pageInfo: { ...pageInfo, totalCount: 0 },
       };
+      const guidance = {
+        candidates: [],
+        status:
+          fixture.component === "SQLite"
+            ? "NO_FIXED_UPSTREAM_RELEASE"
+            : "FUTURE_STATUS",
+        upstreamReleases:
+          fixture.component === "Go standard library"
+            ? []
+            : [
+                {
+                  component: fixture.component,
+                  advisoryIds: [evidence.sourceId],
+                  newestRelease:
+                    fixture.component === "SQLite" ? "3.55.0" : "4.0.3",
+                  fixedRelease: fixture.component === "SQLite" ? null : "4.0.2",
+                  checkedAt: "2026-12-15T21:22:58Z",
+                },
+              ],
+        coverageGaps: [
+          {
+            check: "bundled_upgrade_guidance",
+            reason: "upstream_release_tags_unavailable",
+            message: "GitHits could not check release tags.",
+            nextStep: "Request this report again.",
+            advisoryId: evidence.sourceId,
+            advisoryCount: null,
+            sampleAdvisoryIds: null,
+            retryAt: null,
+            divergedFixBoundary: null,
+          },
+        ],
+      };
       const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
         const { query, variables } = JSON.parse(String(init?.body));
         expect(variables).toMatchObject(packageIdentity);
@@ -1661,14 +1698,21 @@ describe("unified findings parity and exit status", () => {
           );
           expect(query).toContain("replacement { version path sha512 }");
         } else {
-          expect(query).toContain(
-            "artifactPath matchBasis uncertaintyFlags upstreamCommit",
-          );
+          expect(
+            query.includes(
+              "artifactPath matchBasis uncertaintyFlags upstreamCommit",
+            ),
+          ).toBe(!compactGuidance);
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
           expect(query.includes("memberPaths")).toBe(!compactGroups);
-          expect(query).not.toContain("advisoryIds");
+          expect(query).toContain(
+            "upstreamReleases { component advisoryIds newestRelease fixedRelease checkedAt }",
+          );
+          expect(query.split("bundledAdvisoryGroups {")[1]).not.toContain(
+            "advisoryIds",
+          );
           if (compactGaps) {
             expect(query).not.toMatch(
               /evidence\(|registryRepository|sourceModifiedNs/,
@@ -1739,6 +1783,7 @@ describe("unified findings parity and exit status", () => {
                               retryAt: gap.retryAt ?? null,
                             })),
                           }),
+                      bundledUpgradeGuidance: guidance,
                       bundledAdvisoryGroups: [
                         {
                           ...compactGroup,
@@ -1805,13 +1850,39 @@ describe("unified findings parity and exit status", () => {
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
+          if (verbose) {
+            expect(text).toContain(
+              `${guidance.upstreamReleases.length ? "Incomplete check" : "Not determined"}: ${evidence.sourceId}. GitHits could not check release tags. Request this report again.`,
+            );
+            if (fixture.component === "SQLite")
+              expect(text).toContain(
+                `Upstream SQLite releases (checked 2026-12-15) No fix yet: ${evidence.sourceId} (newest release 3.55.0)`,
+              );
+            else if (fixture.component === "OpenSSL")
+              expect(text).toContain(
+                `Upstream OpenSSL releases (checked 2026-12-15) Fixed in 4.0.2: ${evidence.sourceId}`,
+              );
+            else expect(text).not.toContain("Fixed in");
+          } else {
+            expect(text).not.toContain("GitHits could not check release tags.");
+            expect(text).not.toContain("Request this report again.");
+            const outcome =
+              fixture.component === "SQLite"
+                ? "No upstream fix through 3.55.0 (incomplete check)"
+                : fixture.component === "OpenSSL"
+                  ? "Fixed upstream in 4.0.2 (incomplete check)"
+                  : "Upstream fix unknown";
+            expect(text).toContain(`${outcome}: ${evidence.sourceId}`);
+          }
           expect(text.includes("high 8.5")).toBe(verbose);
           expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
           expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
           expect(text).toContain("1 advisory: 1 high (highest 8.5)");
           for (const phrase of fixture.proof.split(", "))
-            expect(text).toContain(phrase);
+            expect(text.includes(phrase)).toBe(
+              verbose || !phrase.startsWith("upstream commit"),
+            );
           expect(
             text.includes(
               "Verified fix for this advisory on Linux x64: 1.53.0.",
@@ -1871,8 +1942,9 @@ describe("unified findings parity and exit status", () => {
               expect(text).not.toContain(nextStep);
             }
           }
+          expect(text.split("Upstream ")[0]).not.toMatch(/fixed in/i);
           expect(text).not.toMatch(
-            /Candidate fix version|fixed in|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
+            /Candidate fix version|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
         }
       }
@@ -1919,6 +1991,7 @@ describe("unified findings parity and exit status", () => {
       }
       const { upstreamCommit: compactCommit, ...compactIdentity } =
         compactGroup;
+      expect(compact).toHaveProperty("bundledUpgradeGuidance", guidance);
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...compactIdentity,
@@ -1953,6 +2026,7 @@ describe("unified findings parity and exit status", () => {
       } else {
         expect(cli).not.toHaveProperty("summary.coverageGaps");
       }
+      expect(cli).toHaveProperty("bundledUpgradeGuidance", guidance);
       expect(cli).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...group,

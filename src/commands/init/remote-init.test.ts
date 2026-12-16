@@ -516,7 +516,7 @@ describe("remote init profile", () => {
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
     f.files[CLINE] = "{}";
     process.exitCode = 0;
     f.deps.promptService.checkbox = defaultCheckbox;
@@ -531,6 +531,8 @@ describe("remote init profile", () => {
       throw new Error("Read-only skill folder");
     });
     const output = await f.run({ remote: true, guidance: true });
+    expect(output).not.toContain("failed to configure.");
+    expect(output).toContain("Read-only skill folder");
     expect(output).toContain("Setup completed with errors");
     expect(output).not.toContain("Open a new coding agent session");
     expect(output).toContain("codex mcp login githits");
@@ -1064,7 +1066,7 @@ describe("Desktop directory handoff", () => {
       "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.",
     );
     expect(normalizedOutput).toContain(
-      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.",
+      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.",
     );
     expect(normalizedOutput).toContain(
       "The connector needs action in Claude; do not retry CLI installation to activate it.",
@@ -1286,7 +1288,7 @@ describe("remote next-step disclosures", () => {
       "Open a new agent session and verify that GitHits tools are available.",
     );
     expect(output).toContain(
-      "If your agent asks you to sign in, run: npx githits@latest login",
+      "If your agent asks you to sign in, run: npx -y githits@latest login",
     );
     expectNoReadyClaim(output);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
@@ -1459,7 +1461,7 @@ describe("native hosted route regressions", () => {
     });
     const p = f.json();
     expect(p.instructions.join(" ")).toContain(
-      "changing it affects both hosts",
+      "changing it affects both tools",
     );
     expect(
       p.agents.find((agent: { id: string }) => agent.id === "claude-code")
@@ -1475,7 +1477,7 @@ describe("native hosted route regressions", () => {
     });
     await f.run({ remote: true, project: true, guidance: false });
     expect(review.replace(/\s+/g, " ")).toContain(
-      "changing it affects both hosts",
+      "changing it affects both tools",
     );
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     expect(JSON.parse(f.files["/repo/.mcp.json"]!).mcpServers.GitHits).toEqual({
@@ -1774,7 +1776,7 @@ describe("authentication block context", () => {
       expect(nextSteps).toContain("GitHits CLI (local integrations)");
       expect(nextSteps).toContain("Sign-in was not checked");
       expect(nextSteps).toContain("agent mcp login GitHits");
-      expect(nextSteps).toContain("npx githits@latest login");
+      expect(nextSteps).toContain("npx -y githits@latest login");
       const lines = nextSteps.split("\n").filter((line: string) => line.trim());
       expect(lines.slice(-2).join(" ").replace(/\s+/g, " ").trim()).toBe(
         "Troubleshooting: https://github.com/githits-com/githits-cli/blob/main/TROUBLESHOOTING.md",
@@ -1786,6 +1788,26 @@ describe("authentication block context", () => {
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }
+  it("counts only the failed host when supporting guidance also fails", async () => {
+    const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
+    f.deps.promptService.checkbox = mock(async () => [
+      "cursor",
+      "cline",
+    ]) as typeof f.deps.promptService.checkbox;
+    const write = f.fs.atomicWriteFile;
+    f.fs.atomicWriteFile = mock(async (path: string, contents: string) => {
+      if (path.endsWith("/SKILL.md")) throw new Error("Read-only skill folder");
+      await write(path, contents);
+    });
+    const output = await f.run({ remote: true, guidance: true });
+    expect(output).toContain("Read-only skill folder");
+    expect(output).toContain("1 tool configured.");
+    expect(output).toContain("1 tool failed to configure.");
+    expect(output).toContain("Setup completed with errors.");
+    expect(output).toContain("Open a new coding agent session");
+    expect(output).toContain("Complete sign-in in Cursor:");
+    expect(process.exitCode).toBe(1);
+  });
   it("introduces sign-in actions after a setup error", async () => {
     const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
     f.deps.promptService.checkbox = mock(async () => [
@@ -1796,9 +1818,7 @@ describe("authentication block context", () => {
     expect(output).toContain(
       "Setup completed with errors.\n\n  Next Steps\n  ----------\n  Open a new coding agent session",
     );
-    expect(output).toContain(
-      "\n\n  Complete sign-in in each tool:\n\n  Cursor\n",
-    );
+    expect(output).toContain("\n\n  Complete sign-in in Cursor:\n\n");
     expect(output).toContain("TROUBLESHOOTING.md");
     const skillNotice = output.indexOf("GitHits skills in");
     const errorCount = output.indexOf("1 tool failed to configure.");
@@ -1842,6 +1862,23 @@ describe("interactive hosted authentication integration", () => {
     });
     return { statuses };
   }
+  it("keeps the configured host and its sign-in instructions after Windows Ctrl-C", async () => {
+    const f = fixture(["codex-cli"]);
+    enableCodexAuth(f);
+    f.deps.execService.execInteractive = mock(async () => ({
+      exitCode: 0xc000013a,
+      signal: null,
+    }));
+    const output = await f.run({ remote: true, guidance: false });
+    expect(output).toContain(
+      "Sign-in cancelled. Your GitHits configuration is saved.",
+    );
+    expect(output.slice(output.lastIndexOf("Next Steps"))).toContain(
+      "codex mcp login githits",
+    );
+    expect(output).not.toContain("Sign-in is complete");
+    expect(process.exitCode).toBe(0);
+  });
   it("finishes sign-in, then rerun reports already signed in without another command", async () => {
     const f = fixture(["codex-cli"]);
     const auth = enableCodexAuth(f);

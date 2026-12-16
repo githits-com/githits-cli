@@ -25,6 +25,7 @@ pub enum DataGroup {
     Downloads,
     GithubRepository,
     Security,
+    AdvisoryHistory,
     ChangelogMetadata,
     ChangelogBody,
     RecentChangelogs,
@@ -40,6 +41,7 @@ impl DataGroup {
             Self::Downloads => "package.downloads",
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
+            Self::AdvisoryHistory => "advisory_history",
             Self::ChangelogMetadata => "selected_version.changelog",
             Self::ChangelogBody => "selected_version.changelog.body",
             Self::RecentChangelogs => "selected_version.recent_changelogs",
@@ -54,6 +56,13 @@ pub struct PackageInfo {
     pub package: Package,
     pub selected_version: SelectedVersion,
     pub security: Option<Security>,
+    pub advisory_history: Option<PackageAdvisoryHistory>,
+}
+
+/// Active package advisories across releases, distinct from release-level checks.
+#[derive(Debug, Deserialize)]
+pub struct PackageAdvisoryHistory {
+    pub total: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,9 +127,48 @@ pub struct ChangelogEntry {
 
 #[derive(Debug, Deserialize)]
 pub struct Lifecycle {
+    pub upstream_support: Option<UpstreamSupport>,
     pub findings: Vec<LifecycleFinding>,
     pub retained_warnings: Vec<LifecycleWarning>,
     pub content_safety: ContentSafety,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpstreamSupport {
+    pub product: String,
+    pub line: String,
+    pub version: String,
+    pub scope: String,
+    pub status: String,
+    pub ends_on: Option<String>,
+    pub stale: bool,
+    pub security_evidence: Vec<SupportClaim>,
+    pub status_evidence: Option<Vec<SupportStatusClaim>>,
+    pub gaps: Vec<SupportGap>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SupportClaim {
+    pub source: String,
+    pub observed_at: String,
+    pub ends_on: String,
+    pub authority: String,
+    pub method: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SupportStatusClaim {
+    pub source: String,
+    pub observed_at: String,
+    pub status: String,
+    pub authority: String,
+    pub method: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SupportGap {
+    pub source: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Deserialize)]

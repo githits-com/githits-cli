@@ -72,10 +72,24 @@ export function buildLifecyclePayload(
     !lifecycle.upstreamSupport
   )
     return undefined;
+  let upstreamSupport = lifecycle.upstreamSupport;
+  if (!verbose && upstreamSupport?.statusEvidence) {
+    const { statusEvidence, ...support } = upstreamSupport;
+    upstreamSupport = statusEvidence.length
+      ? {
+          ...support,
+          statusEvidence: statusEvidence.map(
+            ({ source, observedAt, status }) => ({
+              source,
+              observedAt,
+              status,
+            }),
+          ),
+        }
+      : support;
+  }
   return {
-    ...(lifecycle.upstreamSupport
-      ? { upstreamSupport: lifecycle.upstreamSupport }
-      : {}),
+    ...(upstreamSupport ? { upstreamSupport } : {}),
     ...(findings.length > 0 ? { findings } : {}),
     ...(retainedWarnings.length > 0 ? { retainedWarnings } : {}),
     ...(lifecycle.contentSafety.filtered
@@ -265,17 +279,17 @@ export function formatSecuritySupport(
   const subject = `${product} ${line} security support`;
   const lines: string[] = [];
   if (status === "CONFLICTING") {
-    lines.push(`${subject} is disputed. Sources disagree on the end date.`);
-  } else if (status === "END_OF_LIFE" && endsOn) {
+    lines.push(`${subject} is disputed. Sources disagree on status or dates.`);
+  } else if (status === "END_OF_LIFE") {
     lines.push(
       stale
-        ? `WARNING: ${subject} is unconfirmed. Stale evidence last reported an end date of ${endsOn}.`
-        : `WARNING: ${subject} ended ${endsOn}. Upstream security fixes may no longer arrive.`,
+        ? `WARNING: ${subject} is unconfirmed. Stale evidence last reported ${endsOn ? `an end date of ${endsOn}` : "end of life"}.`
+        : `WARNING: ${subject} ended${endsOn ? ` ${endsOn}` : ""}. Upstream security fixes may no longer arrive.`,
     );
   } else if (!verbose && !overview) {
     return "";
-  } else if (status === "SUPPORTED" && endsOn && !stale) {
-    lines.push(`${subject} ends ${endsOn}.`);
+  } else if (status === "SUPPORTED" && !stale) {
+    lines.push(endsOn ? `${subject} ends ${endsOn}.` : `${subject} is active.`);
   } else {
     lines.push(
       `${subject} is unconfirmed.${stale && endsOn ? ` Last reported end date: ${endsOn} (stale).` : ""}`,
@@ -291,17 +305,19 @@ function shortSource(source: string): string {
 }
 
 function supportEvidence(support: UpstreamSupport, verbose: boolean): string[] {
-  const { securityEvidence, stale } = support;
+  const { securityEvidence, statusEvidence = [], stale } = support;
   const lines: string[] = [];
   if (verbose) {
     if (support.scope) lines.push(`Scope: ${support.scope}`);
-    for (const claim of securityEvidence) {
+    for (const claim of [...securityEvidence, ...statusEvidence]) {
       lines.push(`Source: ${claim.source}`);
       lines.push(
         [
           claim.authority,
           claim.method,
-          claim.endsOn && `end ${claim.endsOn}`,
+          "status" in claim
+            ? claim.status
+            : "endsOn" in claim && claim.endsOn && `end ${claim.endsOn}`,
           `observed ${claim.observedAt}`,
         ]
           .filter(Boolean)
@@ -311,12 +327,14 @@ function supportEvidence(support: UpstreamSupport, verbose: boolean): string[] {
     for (const gap of support.gaps ?? [])
       lines.push(`Support gap: ${gap.source} (${gap.reason})`);
   } else {
-    const sources = securityEvidence.map(({ source, observedAt }) => {
-      const label = shortSource(source);
-      return stale
-        ? `${label} (stale, observed ${toIsoDate(observedAt) ?? observedAt})`
-        : label;
-    });
+    const sources = [...securityEvidence, ...statusEvidence].map(
+      ({ source, observedAt }) => {
+        const label = shortSource(source);
+        return stale
+          ? `${label} (stale, observed ${toIsoDate(observedAt) ?? observedAt})`
+          : label;
+      },
+    );
     if (sources.length)
       lines.push(`Source: ${[...new Set(sources)].join(", ")}`);
   }
@@ -344,7 +362,7 @@ export function formatUpgradeSupport(
         (verbose ||
           missingSchedules[i]?.length ||
           s.status === "CONFLICTING" ||
-          (s.status === "END_OF_LIFE" && s.endsOn)),
+          s.status === "END_OF_LIFE"),
     )
   )
     return [];
@@ -370,11 +388,13 @@ export function formatUpgradeSupport(
       else if (s.status === "CONFLICTING") fact = "disputed (sources disagree)";
       else if (s.stale && s.endsOn)
         fact = `unconfirmed (stale end date ${s.endsOn})`;
-      else if (s.status === "END_OF_LIFE" && s.endsOn) {
-        fact = `ended ${s.endsOn}`;
+      else if (s.stale && s.status === "END_OF_LIFE")
+        fact = "unconfirmed (stale end-of-life report)";
+      else if (!s.stale && s.status === "END_OF_LIFE") {
+        fact = s.endsOn ? `ended ${s.endsOn}` : "ended";
         ended.push(label.toLowerCase());
-      } else if (s.status === "SUPPORTED" && s.endsOn)
-        fact = `supported until ${s.endsOn}`;
+      } else if (!s.stale && s.status === "SUPPORTED")
+        fact = s.endsOn ? `supported until ${s.endsOn}` : "supported";
       fact = `${s.product} ${s.line} ${fact}`;
     }
     lines.push(`${label}: ${fact}`);
@@ -397,7 +417,7 @@ export function formatVulnerabilityLifecycle(
   verbose: boolean,
 ): string {
   return [
-    formatSecuritySupport(compact?.upstreamSupport, width, verbose),
+    formatSecuritySupport(raw?.upstreamSupport, width, verbose),
     verbose
       ? formatLifecycle(raw, width, version)
       : formatCompactLifecycle(compact, width),

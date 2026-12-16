@@ -110,8 +110,8 @@ after the frontmatter is an exact copy of `buildMcpQuickStart()` from
 `packages/mcp/src/mcp/instructions.ts`, enforced by `src/skills-packaging.test.ts`.
 The guide states that it is both the skill and the `quick_start` result, so
 plain MCP clients call `quick_start` and clients with the loaded skill skip it.
-Every evidence descriptor repeats the same prerequisite at MCP composition time;
-there are no tool-specific exceptions. Runtime-only `buildLocalMcpQuickStart()`
+MCP server instructions and the up-front `quick_start` carry the bootstrap
+rule; tool descriptions do not repeat it. Runtime-only `buildLocalMcpQuickStart()`
 appendices are excluded from the public skill and do not change the bootstrap
 rule. The skill metadata asks agents to read the guide before evidence-tool
 discovery.
@@ -133,8 +133,18 @@ and site paths. The guide explains when to read a known symbol directly and
 when to follow another declaration; it does not duplicate every argument rule.
 `src/commands/mcp-instructions.test.ts` checks the division, and
 `src/skills-packaging.test.ts` enforces exact guide/skill parity.
-CLI code/package skills express equivalent common policy
-independently with CLI spelling; they do not require the MCP skill. This is
+The retrieval workflow is authored once in `packages/mcp/src/mcp/workflow.ts`.
+The guide renders it with MCP tool names, and `bun run plugins:generate`
+renders it with CLI commands into the workflow section of
+`skills/githits-code/SKILL.md`, located by its fixed first and last lines.
+The CLI rendering is byte-identical to the benchmarked skill, including line
+wrapping and rule order; a test pins the skill's SHA-256. The MCP rendering
+unwraps the same rules and leads with the research rule as its own sentence.
+`plugins:check` and `scripts/generate-skill-workflow.test.ts` reject drift.
+Wording, order and layout changes have measurably changed agent cost, so
+change workflow text only with a paired benchmark run. Other CLI code/package policy is
+expressed independently with CLI spelling; the CLI skills do not require the
+MCP skill. This is
 guidance, not a host-enforced loading-order guarantee. Inspect actual execution
 when evaluating compliance.
 

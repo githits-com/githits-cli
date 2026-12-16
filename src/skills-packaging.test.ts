@@ -463,7 +463,10 @@ describe("agent skills packaging", () => {
       join(root, "skills", "githits-code", "references", "code-and-docs.md"),
     );
     expectContainsAll(content, [
-      "For a known API, use `read --selector`",
+      "Known API: `read --selector`",
+      "look things up to make a change, not to find changes to make",
+      "implementation source only when an observed error",
+      "`research`; use `example` for cross-project usage patterns",
       "Reuse returned read commands: target, ref and path belong together",
       "Batch independent known lookups",
       "Stop when the question is answered",
@@ -471,7 +474,7 @@ describe("agent skills packaging", () => {
       "references/code-and-docs.md",
     ]);
     expectContainsAll(reference, [
-      "Read known symbols directly with `--selector`",
+      "read it with `--selector`",
       "literal-grep the exact identifier",
       "reuse returned heading IDs",
       "Current hosted docs do not establish historical behavior",
@@ -482,7 +485,9 @@ describe("agent skills packaging", () => {
       "Repository docs remain snapshot-addressed",
     ]);
     expect(reference).not.toMatch(/githits docs (?:list|read)/);
-    expect(content.split(/\s+/).length).toBeLessThan(600);
+    // Benchmark-optimized per-agent variants ran 560-773 words; keep the
+    // combined skill within that range rather than at the shortest variant.
+    expect(content.split(/\s+/).length).toBeLessThan(740);
   });
 
   it("requires generated plugin asset validation before package creation", async () => {

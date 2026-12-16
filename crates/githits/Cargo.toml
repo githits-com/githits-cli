@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 base64 = "0.23"
 clap = { version = "4.6", features = ["derive"] }
+console = { version = "0.16.8", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 githits-tools.workspace = true
@@ -44,11 +45,15 @@ uuid = { version = "1", features = ["v4"] }
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.31", features = ["pthread"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["poll", "signal"] }
+nix = { version = "0.31", features = ["poll", "signal", "term"] }
+signal-hook = { version = "0.3.18", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"

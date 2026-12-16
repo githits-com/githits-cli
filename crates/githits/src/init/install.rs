@@ -78,7 +78,7 @@ fn validate<'a>(
         if json {
             eprintln!(
                 "{}",
-                json!({"error":message,"code":"INVALID_ARGUMENT","detectedIds":detected})
+                json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false,"detectedIds":detected})
             );
         } else {
             eprintln!("{message}");
@@ -602,7 +602,10 @@ pub(super) async fn install_agent<'a>(
             agent.retry = command;
             Some(message)
         }
-        Outcome::Absent | Outcome::Removed | Outcome::PiUnchecked { .. } => unreachable!("install"),
+        Outcome::Absent
+        | Outcome::Removed
+        | Outcome::PiStillInstalled(_)
+        | Outcome::PiUnchecked { .. } => unreachable!("install"),
     };
     if agent.message.is_some() {
         agent.status = Status::Failed;
@@ -610,14 +613,13 @@ pub(super) async fn install_agent<'a>(
     agent
 }
 
-fn guidance(
-    agents: &[(&str, Profile)],
+pub(super) fn guidance(
+    result: mutation::Outcome,
     paths: &Paths<'_>,
-    options: Options,
-    base: &Path,
+    retry_command: impl FnOnce() -> String,
+    verification_failure: &str,
     json: bool,
 ) -> Guidance {
-    let result = guidance::Plan::new(agents, options.scope, base, false).install();
     if result.changes.is_empty() && result.failures.is_empty() {
         return Guidance {
             status: Status::Skipped,
@@ -645,31 +647,23 @@ fn guidance(
     let mut retry = None;
     let (status, message) = match failures.next() {
         Some(mutation::Failure::Install(path, err)) => {
-            let ids = agents
-                .iter()
-                .map(|(id, _)| *id)
-                .collect::<Vec<_>>()
-                .join(",");
             let (detail, command) = file_failure(
                 &path,
                 &err,
                 paths,
-                options.command(Some(&ids)),
+                retry_command(),
                 "This file was left unchanged.",
                 json,
             );
             retry = command;
             (Status::Failed, detail)
         }
-        Some(mutation::Failure::Verification) => (
-            Status::Failed,
-            "Guidance verification failed; historical skill files were left unchanged.".into(),
-        ),
+        Some(mutation::Failure::Verification) => (Status::Failed, verification_failure.into()),
         Some(first) => {
             let errors = std::iter::once(first)
                 .chain(failures)
                 .filter_map(|failure| match failure {
-                    mutation::Failure::Cleanup(path, _) => {
+                    mutation::Failure::Cleanup(path, ..) => {
                         Some(format!("{}: guidance cleanup failed", path.display()))
                     }
                     _ => None,
@@ -714,7 +708,21 @@ pub(super) fn apply_guidance(
     json: bool,
 ) {
     let options = result.options;
-    let mut guidance = guidance(targets, paths, options, result.base(paths), json);
+    let plan = guidance::Plan::new(targets, options.scope, result.base(paths), false);
+    let mut guidance = guidance(
+        plan.install(),
+        paths,
+        || {
+            let ids = targets
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>()
+                .join(",");
+            options.command(Some(&ids))
+        },
+        "Guidance verification failed; historical skill files were left unchanged.",
+        json,
+    );
     if guidance.status == Status::Skipped
         && result.agents.iter().any(|a| {
             a.conflict

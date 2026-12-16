@@ -1,20 +1,27 @@
 use super::*;
 use crate::auth::setup::Outcome;
 use crate::init::{
+    host_auth::Hosted,
     status::{Check, Scan, State},
-    terminal::Selection,
+    terminal::{LocalTarget, Selection},
 };
 use indexmap::IndexMap;
 use std::cell::Cell;
 use std::io::Write;
 
-const LOGIN: &str = "npx githits@latest login";
-const FORCE: &str = "npx githits@latest login --force";
+const LOGIN: &str = "npx -y githits@latest login";
+const FORCE: &str = "npx -y githits@latest login --force";
+
+fn login_command(no_browser: bool, port: Option<u16>) -> String {
+    let flag = if no_browser { " --no-browser" } else { "" };
+    let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
+    format!("{LOGIN}{flag}{port}")
+}
 
 pub(in crate::init) struct Terminal<'a> {
     catalog: &'a Catalog,
-    options: Options,
-    p: Printer,
+    pub options: Options,
+    pub p: Printer,
     scanned: Cell<usize>,
 }
 
@@ -49,7 +56,7 @@ impl<'a> Terminal<'a> {
         wrapped
     }
 
-    fn task(&self, glyph: &str, label: &str, detail: &str) {
+    pub fn task(&self, glyph: &str, label: &str, detail: &str) {
         let p = &self.p;
         let lines = self.task_lines(label);
         let first = lines[0].trim_start();
@@ -75,8 +82,11 @@ impl<'a> Terminal<'a> {
         }
     }
 
-    pub fn start(&self) {
+    pub fn intro(&self) {
         self.p.intro();
+    }
+
+    pub fn start(&self) {
         if self.options.scope == Scope::Project {
             println!();
             for (i, line) in self
@@ -214,13 +224,19 @@ impl<'a> Terminal<'a> {
         supported != 0
     }
 
-    pub fn chosen(&self, entries: &[Entry<'_>], selection: &Selection<'_>) {
-        self.heading("Choose tools");
+    pub fn chosen(
+        &self,
+        entries: &[Entry<'_>],
+        selection: &Selection<'_>,
+        picked: Option<&[&str]>,
+    ) {
         let manual = entries
             .iter()
-            .find(|e| e.status == "manual_action_required")
+            .find(|e| {
+                e.status == "manual_action_required" && picked.is_none_or(|ids| ids.contains(&e.id))
+            })
             .and_then(|e| e.manual_action.as_ref());
-        if selection.no_actions() {
+        if picked.is_none() && selection.no_actions() {
             self.task(
                 "✓",
                 "No tool changes needed",
@@ -230,7 +246,7 @@ impl<'a> Terminal<'a> {
                     "all detected tools are configured"
                 },
             );
-        } else {
+        } else if picked.is_none() {
             self.task("✓", "Selected tools needing setup", "--yes");
         }
         if let Some(action) = manual {
@@ -247,6 +263,7 @@ impl<'a> Terminal<'a> {
         entries: &[Entry<'_>],
         selected: &Selection<'_>,
         scans: &IndexMap<&str, Scan>,
+        guided: bool,
     ) {
         let p = &self.p;
         for notice in entries
@@ -266,7 +283,7 @@ impl<'a> Terminal<'a> {
         let name = |id: &str| self.catalog.hosts[id].name.as_str();
         let list = |ids: &[&str]| {
             if ids.is_empty() {
-                "None".into()
+                "none".into()
             } else {
                 ids.iter().map(|id| name(id)).collect::<Vec<_>>().join(", ")
             }
@@ -284,9 +301,10 @@ impl<'a> Terminal<'a> {
                     local.push(name(id));
                 }
             }
+            let mixed = !local.is_empty() && !remote.is_empty();
             p.prose(&format!(
                 "    MCP transport: {}",
-                install::transport(local, remote)
+                install::transport(local, remote, mixed)
             ));
             let mut replace = Vec::new();
             for &id in &selected.mcp {
@@ -307,7 +325,7 @@ impl<'a> Terminal<'a> {
             }
         }
         p.prose(&format!(
-            "    Guidance targets: {}",
+            "    Skills and instructions: {}",
             list(&selected.guidance.iter().map(|g| g.0).collect::<Vec<_>>())
         ));
         if !selected.unchanged.is_empty() {
@@ -316,11 +334,6 @@ impl<'a> Terminal<'a> {
                 list(&selected.unchanged)
             ));
         }
-        p.prose(if self.options.guidance {
-            "    Supporting instructions: Install"
-        } else {
-            "    Supporting instructions: Do not install"
-        });
         println!();
         for item in REVIEW {
             p.prose(&format!("    • {item}"));
@@ -328,7 +341,7 @@ impl<'a> Terminal<'a> {
         println!();
         if selected.no_actions() {
             self.task("✓", "Nothing to change", "verification only");
-        } else {
+        } else if !guided {
             self.task("✓", "Setup acknowledged", "--yes");
         }
     }
@@ -347,7 +360,7 @@ impl<'a> Terminal<'a> {
         println!();
     }
 
-    pub fn login_result(&self, outcome: &Outcome, cursor: bool) {
+    pub fn login_result(&self, outcome: &Outcome, target: LocalTarget, guided: bool) {
         let p = &self.p;
         match outcome {
             Outcome::SignedIn | Outcome::AlreadySignedIn => {
@@ -356,7 +369,11 @@ impl<'a> Terminal<'a> {
                 } else {
                     "Already signed in"
                 };
-                let suffix = if cursor { " (local CLI auth only)" } else { "" };
+                let suffix = if matches!(target, LocalTarget::Mcp { cursor: true }) {
+                    " (local CLI auth only)"
+                } else {
+                    ""
+                };
                 self.task("✓", &format!("{label}{suffix}"), "");
             }
             Outcome::CallbackExpired { .. } => self.task(
@@ -364,11 +381,28 @@ impl<'a> Terminal<'a> {
                 "Sign-in timed out after 5 minutes. The browser link has expired.",
                 "",
             ),
-            Outcome::KeychainUnavailable(_) => self.task(
+            Outcome::KeychainUnavailable { during_login, .. } => self.task(
                 "⚠",
-                "Could not read your saved GitHits sign-in: the system keychain is unavailable.",
+                if *during_login {
+                    "Could not use the system keychain for GitHits sign-in."
+                } else {
+                    "Could not read your saved GitHits sign-in: the system keychain is unavailable."
+                },
                 "",
             ),
+            Outcome::InvalidStorage {
+                error,
+                no_browser,
+                port,
+                ..
+            } => {
+                self.task("⚠", &format!("Sign-in skipped: {}", error.message), "");
+                p.prose(r#"      Set it to "keychain" or "file", then sign in:"#);
+                println!(
+                    "\n        {}",
+                    p.command(&login_command(*no_browser, *port))
+                );
+            }
             Outcome::InvalidOverride(reason) => self.task("⚠", &invalid_override(reason), ""),
             Outcome::Unsaved(reason) => self.task(
                 "⚠",
@@ -394,30 +428,41 @@ impl<'a> Terminal<'a> {
                 if let Some(action) = error.details.as_ref().and_then(|d| d["action"].as_str()) {
                     p.prose(&format!("    {action}"));
                 } else {
-                    p.prose(
-                        "    You can still configure MCP, but GitHits tools will require auth.",
-                    );
+                    p.prose(match target{
+                        LocalTarget::Mcp{..}=>"    You can still configure MCP, but GitHits tools will require auth.",
+                        LocalTarget::Skills=>"    You can still install the CLI skills, but GitHits commands will require sign-in.",
+                    });
                     p.prose("    Recovery steps:");
                     println!(
                         "      {}\n      {}",
-                        p.command("npx githits@latest auth status"),
+                        p.command(CHECK_SIGN_IN),
                         p.command(FORCE)
                     );
                     p.prose("    For CI or locked-down machines, set GITHITS_API_TOKEN.");
                     p.prose("    If your system keychain is unavailable, set GITHITS_AUTH_STORAGE=file after accepting plaintext storage.");
                 }
-                println!("\n    Continuing without authentication...\n");
+                if !guided {
+                    println!("\n    Continuing without authentication...\n");
+                }
             }
         }
     }
 
-    pub fn complete(
-        &self,
-        result: &Install<'_>,
-        selected: &Selection<'_>,
-        auth: Option<&Outcome>,
-        shared: bool,
-    ) {
+    pub fn host_heading(&self, label: &str) {
+        println!("\n  {}", self.p.style(label, 1));
+    }
+
+    pub fn host_cancelled(&self) {
+        println!();
+        self.p
+            .prose("  Sign-in cancelled. Your GitHits configuration is saved.");
+    }
+
+    pub fn host_line(&self, name: &str, message: &str) {
+        self.p.prose(&format!("  {name}: {message}"));
+    }
+
+    pub fn summary(&self, result: &Install<'_>, shared: bool) {
         let p = &self.p;
         let count = |status| result.agents.iter().filter(|a| a.status == status).count();
         let configured = count(Status::Success);
@@ -445,22 +490,25 @@ impl<'a> Terminal<'a> {
         } else if !result.agents.is_empty() {
             install::summary(p, self.catalog, result, configured > 0);
         }
-        let mut remote: IndexSet<_> = result.remote().map(|a| (a.id, a.name)).collect();
-        for &(id, profile) in &selected.guidance {
-            let host = &self.catalog.hosts[id];
-            if !selected.mcp.contains(&id) && host.http(profile) {
-                remote.insert((id, &host.name));
-            }
-        }
+    }
+
+    pub fn complete(&self, result: &Install<'_>, hosts: Hosted<'_>, auth: Option<&Outcome>) {
+        let p = &self.p;
+        let failed = result.failed();
+        let project = self.options.scope == Scope::Project;
+        let remote = hosts.remaining;
         let local = result.agents.iter().any(|a| !a.hosted);
-        let ready = matches!(auth, Some(Outcome::AlreadySignedIn | Outcome::SignedIn));
+        let hosted_ready = !hosts.authenticated.is_empty() && remote.is_empty() && !local;
+        let ready =
+            hosted_ready || matches!(auth, Some(Outcome::AlreadySignedIn | Outcome::SignedIn));
         let correction = auth.filter(|outcome| {
             matches!(
                 outcome,
-                Outcome::InvalidOverride(_)
+                Outcome::InvalidStorage { .. }
+                    | Outcome::InvalidOverride(_)
                     | Outcome::Unsaved(_)
                     | Outcome::LoginNotSaved(_)
-                    | Outcome::KeychainUnavailable(_)
+                    | Outcome::KeychainUnavailable { .. }
                     | Outcome::CallbackExpired { .. }
             )
         });
@@ -482,8 +530,15 @@ impl<'a> Terminal<'a> {
             }
         }
         let login_failed = matches!(auth, Some(Outcome::Failed(_)));
-        let hosted = p.remote(remote.into_iter());
+        let hosted = p.remote_with_login(
+            remote.into_iter().map(|(id, h)| (id, h.name.as_str())),
+            hosts.claude_login.as_deref(),
+        );
         if let Some(outcome) = correction {
+            if hosted {
+                println!("  {}", p.style("GitHits CLI (local integrations)", 1));
+            }
+            let indent = if hosted { "    " } else { "  " };
             let prefix = if failed || hosted {
                 ""
             } else if project {
@@ -491,32 +546,7 @@ impl<'a> Terminal<'a> {
             } else {
                 "GitHits MCP is configured. "
             };
-            match outcome {
-                Outcome::KeychainUnavailable(path) => {
-                    self.keychain_options(prefix, path.as_deref())
-                }
-                Outcome::CallbackExpired { no_browser, port } => {
-                    let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
-                    let login =
-                        |flag: &str| p.command(&format!("npx -y githits@latest login{flag}{port}"));
-                    p.prose(&format!("  {prefix}To get a new sign-in link, run:"));
-                    if !no_browser {
-                        println!("\n    {}\n", login(""));
-                        p.prose("  If the browser did not open or you are using SSH, run:");
-                    }
-                    println!("\n    {}", login(" --no-browser"));
-                }
-                Outcome::InvalidOverride(_) => {
-                    p.prose(&format!(
-                        "  {prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
-                    ));
-                    println!("\n    {}", p.command(CHECK_SIGN_IN));
-                }
-                _ => {
-                    p.prose("  Once credential storage works, sign in again:");
-                    println!("\n    {}", p.command("npx -y githits@latest login --force"));
-                }
-            }
+            self.correction(outcome, indent, prefix);
             if hosted {
                 println!();
             }
@@ -539,7 +569,10 @@ impl<'a> Terminal<'a> {
             p.troubleshooting();
         } else if !failed && correction.is_none() {
             let location = if project { " for this project" } else { "" };
-            if !local {
+            if hosted_ready {
+                p.prose("  GitHits sign-in is complete for the checked tools.");
+                p.troubleshooting();
+            } else if !local {
                 p.prose(&format!(
                     "  GitHits MCP was unchanged{location}; supporting guidance was repaired."
                 ));
@@ -566,26 +599,137 @@ impl<'a> Terminal<'a> {
         println!();
     }
 
-    fn keychain_options(&self, prefix: &str, path: Option<&str>) {
+    fn correction(&self, outcome: &Outcome, indent: &str, prefix: &str) {
+        let p = &self.p;
+        match outcome {
+            Outcome::KeychainUnavailable { settings: path, .. } => {
+                self.keychain_options(indent, prefix, path.as_deref())
+            }
+            Outcome::CallbackExpired { no_browser, port } => {
+                let login = |manual| p.command(&login_command(manual, *port));
+                p.prose(&format!("{indent}{prefix}To get a new sign-in link, run:"));
+                if !no_browser {
+                    println!("\n{indent}  {}\n", login(false));
+                    p.prose(&format!(
+                        "{indent}If the browser did not open or you are using SSH, run:"
+                    ));
+                }
+                println!("\n{indent}  {}", login(true));
+            }
+            Outcome::InvalidStorage {
+                setting,
+                no_browser,
+                port,
+                ..
+            } => {
+                p.prose(&format!(
+                    r#"{indent}Set {setting} to "keychain" or "file", then sign in:"#
+                ));
+                println!(
+                    "\n{indent}  {}",
+                    p.command(&login_command(*no_browser, *port))
+                );
+            }
+            Outcome::InvalidOverride(_) => {
+                p.prose(&format!(
+                    "{indent}{prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
+                ));
+                println!("\n{indent}  {}", p.command(CHECK_SIGN_IN));
+            }
+            _ => {
+                p.prose(&format!(
+                    "{indent}Once credential storage works, sign in again:"
+                ));
+                println!("\n{indent}  {}", p.command(FORCE));
+            }
+        }
+    }
+
+    pub fn skills_complete(
+        &self,
+        result: &Install<'_>,
+        shared: bool,
+        auth: Option<&Outcome>,
+        skipped: bool,
+    ) {
+        let p = &self.p;
+        if shared {
+            p.shared_skills(self.options.scope == Scope::Project);
+        }
+        let reload = || p.prose("  Open a new coding agent session to load the CLI skills.");
+        let correction = auth.filter(|o| {
+            !matches!(
+                o,
+                Outcome::Failed(_) | Outcome::SignedIn | Outcome::AlreadySignedIn
+            )
+        });
+        if result.failed() || correction.is_some() {
+            if result.changed() || correction.is_some() {
+                self.heading("Next Steps");
+            }
+            if result.changed() {
+                reload();
+                println!();
+            }
+            if let Some(outcome) = correction {
+                self.correction(outcome, "  ", "");
+            }
+            return;
+        }
+        if matches!(auth, Some(Outcome::SignedIn | Outcome::AlreadySignedIn)) {
+            self.task(
+                "✓",
+                "CLI skills installed. You are signed in to GitHits.",
+                "",
+            );
+        } else {
+            self.task(
+                "⚠",
+                if skipped {
+                    "CLI skills installed; sign-in was not checked"
+                } else {
+                    "CLI skills installed; sign-in is still required"
+                },
+                "",
+            );
+            println!("\n      {}", p.command(LOGIN));
+        }
+        if result.changed() {
+            println!();
+            reload();
+            println!();
+        }
+    }
+
+    fn keychain_options(&self, indent: &str, prefix: &str, path: Option<&str>) {
         let p = &self.p;
         p.prose(&format!(
-            "  {prefix}GitHits can sign in once it can store your sign-in. Choose one:"
+            "{indent}{prefix}GitHits can sign in once it can store your sign-in. Choose one:"
         ));
         println!();
-        p.prose("  1. Unlock or fix your system keychain, then sign in:");
-        println!("\n       {}\n", p.command("npx -y githits@latest login"));
-        p.prose("  2. For CI or automation, set GITHITS_API_TOKEN.");
+        p.prose(&format!(
+            "{indent}1. Unlock or fix your system keychain, then sign in:"
+        ));
+        println!(
+            "\n{indent}     {}\n",
+            p.command("npx -y githits@latest login")
+        );
+        p.prose(&format!(
+            "{indent}2. For CI or automation, set GITHITS_API_TOKEN."
+        ));
         println!();
         if let Some(path) = path {
             p.prose(&format!(
-                "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
+                "{indent}3. To store your sign-in unencrypted on disk, set `storage` in the `[auth]` section of `{path}` as shown below, then sign in. If the section already exists, update it."
             ));
-            println!("\n       [auth]\n       storage = \"file\"\n");
+            println!("\n{indent}     [auth]\n{indent}     storage = \"file\"\n");
         } else {
-            p.prose("  3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.");
+            p.prose(&format!("{indent}3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in."));
             println!();
         }
-        p.prose("     File storage is plaintext; use it only where local file access is trusted.");
+        p.prose(&format!(
+            "{indent}   File storage is plaintext; use it only where local file access is trusted."
+        ));
     }
 
     fn ready(&self) {

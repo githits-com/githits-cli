@@ -4,7 +4,7 @@ use githits_tools::{
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
     ResearchInput, ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions,
     TextOptions, code_diff_retry, definitions, format_code_diff_error, format_grep_error,
-    format_list_error, mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition,
+    format_list_error, mcp_server_instructions, mcp_skill, quick_start_guide, search_definition,
     tool_definition,
 };
 use rmcp::model::{
@@ -108,6 +108,7 @@ where
                 .build(),
         )
         .with_server_info(server_info())
+        .with_instructions(mcp_server_instructions())
     }
 
     #[allow(deprecated)] // Modern clients set the threshold in request metadata.
@@ -254,15 +255,7 @@ where
         let tools = std::iter::once(quick_start)
             .chain(definitions())
             .map(|definition| {
-                let description = if definition.name == "quick_start" {
-                    Cow::Borrowed(definition.description)
-                } else {
-                    Cow::Owned(format!(
-                        "{}\n\n{}",
-                        definition.description.trim_end(),
-                        mcp_session_prerequisite()
-                    ))
-                };
+                let description = Cow::Borrowed(definition.description);
                 let Value::Object(schema) = definition.input_schema else {
                     unreachable!("tool catalog schemas are objects");
                 };
@@ -274,8 +267,10 @@ where
                     Some(hints.idempotent),
                     Some(hints.open_world),
                 );
-                Tool::new_with_raw(definition.name, Some(description), schema)
-                    .with_annotations(annotations)
+                let mut tool = Tool::new_with_raw(definition.name, Some(description), schema)
+                    .with_annotations(annotations);
+                tool.meta = definition.meta.cloned().map(model::MetaObject::from);
+                tool
             })
             .collect();
         Ok(ListToolsResult::with_all_items(tools))
@@ -1586,6 +1581,7 @@ mod tests {
                     assert!(result["capabilities"]["tools"].is_object());
                     assert_eq!(result["serverInfo"]["name"], "githits");
                     assert_eq!(result["serverInfo"]["version"], crate::CLIENT_VERSION);
+                    assert_eq!(result["instructions"], mcp_server_instructions());
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
@@ -1611,6 +1607,8 @@ mod tests {
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
+                    assert_eq!(quick_start["_meta"], json!({"anthropic/alwaysLoad": true}));
+                    assert!(tools[1..].iter().all(|tool| tool.get("_meta").is_none()));
                     assert_eq!(grep["name"], "grep");
                     let descriptor = tool_definition("research").unwrap();
                     assert_eq!(research["name"], "research");
@@ -1643,14 +1641,7 @@ mod tests {
                     assert_eq!(list["annotations"]["readOnlyHint"], true);
                     let descriptor = tool_definition("code_diff").unwrap();
                     assert_eq!(diff["name"], "code_diff");
-                    assert_eq!(
-                        diff["description"],
-                        format!(
-                            "{}\n\n{}",
-                            descriptor.description,
-                            mcp_session_prerequisite()
-                        ),
-                    );
+                    assert_eq!(diff["description"], descriptor.description);
                     assert_eq!(diff["inputSchema"], descriptor.input_schema);
                     assert_eq!(
                         diff["annotations"],
@@ -1698,11 +1689,9 @@ mod tests {
                         package["inputSchema"]["properties"]["targets"]["type"],
                         "array"
                     );
-                    assert!(
-                        package["description"]
-                            .as_str()
-                            .unwrap()
-                            .ends_with(mcp_session_prerequisite())
+                    assert_eq!(
+                        package["description"],
+                        tool_definition("pkg_info").unwrap().description
                     );
                 }
                 3 => {

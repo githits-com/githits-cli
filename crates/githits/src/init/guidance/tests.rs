@@ -106,7 +106,7 @@ fn repair_and_cleanup_wait_for_verification() {
     assert!(stale.exists());
     let out = plan.install();
     assert!(
-        matches!(out.failures.as_slice(),[Failure::Cleanup(path,Error::Write(_))] if *path==blocked)
+        matches!(out.failures.as_slice(),[Failure::Cleanup(path,Error::Write(_),_)] if *path==blocked)
     );
     assert!(!stale.exists());
     fs::remove_dir(blocked).unwrap();
@@ -173,7 +173,7 @@ fn failed_instruction_step_preserves_earlier_changes() {
     let out = Plan::uninstall(&["cursor"], &[], Project, base);
     assert!(matches!(
         out.failures.as_slice(),
-        [Failure::Cleanup(_, Error::InvalidUtf8)]
+        [Failure::Cleanup(_, Error::InvalidUtf8, _)]
     ));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
@@ -196,7 +196,7 @@ fn linked_skill_migration_and_protection() {
     let claude = base.join(".claude/skills/githits-mcp");
     link_dir(&shared, &claude);
     let out = Plan::uninstall(&["codex-cli"], &["claude-code"], User, base);
-    assert_eq!(out.protected, 1);
+    assert_eq!(out.protected.len(), 1);
     assert!(skill.exists());
     success(Plan::uninstall(
         &["claude-code"],
@@ -419,7 +419,7 @@ fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
     let uninstall = || Plan::uninstall(&["cursor"], &[], Project, base);
     assert!(matches!(
         uninstall().failures.as_slice(),
-        [Failure::Cleanup(_, Error::InvalidUtf8)]
+        [Failure::Cleanup(_, Error::InvalidUtf8, _)]
     ));
     assert_eq!(fs::read(&file).unwrap(), utf16);
     write(&file, format!("  \n{text}"));
@@ -649,7 +649,9 @@ fn resolved_instruction_destinations_respect_volume_case_rules() {
     std::os::unix::fs::symlink(&disk, &selected.path).unwrap();
     let insensitive = retained.path.exists();
     assert_eq!(
-        links::Protected::new(&[retained]).contains(&selected),
+        links::Protected::new(&[retained])
+            .retained_by(&selected)
+            .is_some(),
         insensitive
     );
 }

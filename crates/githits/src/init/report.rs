@@ -5,7 +5,7 @@ use super::{
     Catalog, Paths, Profile, Scope, guidance,
     install::{Auth, Change, Install, Status},
 };
-use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus, invalid_override};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
@@ -13,7 +13,7 @@ use std::process::ExitCode;
 pub(super) mod text;
 pub(super) use text::{Terminal, completion, plain, sections, text, wrap_validation};
 
-const REVIEW: [&str; 3] = [
+pub(super) const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
     "Setup does not upload your local workspace.",
     "After setup, open a new coding agent session to load any changes. You do not need to restart the terminal or machine.",
@@ -31,7 +31,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
         "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.".into(),
     ];
     if legacy {
-        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.".into());
+        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.".into());
     }
     instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.".into());
     Manual { url, instructions }
@@ -317,12 +317,6 @@ fn guidance_instruction(result: &Install<'_>) -> String {
     }
 }
 
-fn invalid_override(reason: &str) -> String {
-    format!(
-        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
-    )
-}
-
 const CHECK_SIGN_IN: &str = "npx -y githits@latest auth status";
 
 fn configuration_advice(reason: &str) -> String {
@@ -498,6 +492,19 @@ fn pi_executable(binary: &str) -> String {
     }
 }
 
+pub(super) fn codex_check(paths: &Paths<'_>) -> String {
+    let location = (paths.variable)("CODEX_HOME")
+        .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
+        .map(|home| {
+            format!(
+                " with `CODEX_HOME` set to `{}`,",
+                super::join(paths.cwd, &home).display()
+            )
+        })
+        .unwrap_or_default();
+    format!("From your home folder,{location} run `codex mcp get githits`")
+}
+
 pub(super) fn check_failure(
     host: &str,
     paths: &Paths<'_>,
@@ -511,21 +518,7 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
-        FailedCheck::Codex => {
-            let location = (paths.variable)("CODEX_HOME")
-                .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
-                .map(|home| {
-                    format!(
-                        " with `CODEX_HOME` set to `{}`,",
-                        super::join(paths.cwd, &home).display()
-                    )
-                })
-                .unwrap_or_default();
-            (
-                format!("From your home folder,{location} run `codex mcp get githits`"),
-                "to check the GitHits entry",
-            )
-        }
+        FailedCheck::Codex => (codex_check(paths), "to check the GitHits entry"),
         FailedCheck::Pi(binary, scope) => (
             format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
             if *scope == Scope::User {

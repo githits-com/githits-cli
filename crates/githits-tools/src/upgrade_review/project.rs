@@ -21,10 +21,14 @@ pub(super) struct Summary {
 impl UpgradeReviewOutcome {
     /// Project the available aggregate evidence into the shared upgrade review envelope.
     pub fn json(&self) -> Value {
-        let mut result = json!({
-            "summary": self.summary(),
-            "reviews": self.batch.reviews.iter().map(project_review).collect::<Vec<_>>(),
-        });
+        let mut result = json!({"summary": self.summary()});
+        // Move the projected values into the envelope. json! would serialize them again.
+        result["reviews"] = self
+            .batch
+            .reviews
+            .iter()
+            .map(|review| project_review(review, self.selection(), self.verbose))
+            .collect();
         optional(
             &mut result,
             "filter",
@@ -80,7 +84,7 @@ pub(super) fn has_changes(group: &UpgradeChangeGroup) -> bool {
     !group.added.is_empty() || !group.removed.is_empty() || !group.changed.is_empty()
 }
 
-fn project_review(review: &UpgradeReview) -> Value {
+fn project_review(review: &UpgradeReview, selection: &str, verbose: bool) -> Value {
     let mut result = json!({
         "registry": review.registry,
         "name": review.name,
@@ -90,10 +94,46 @@ fn project_review(review: &UpgradeReview) -> Value {
         "unknowns": review.unknown_details.iter().map(|detail| &detail.message).collect::<Vec<_>>(),
         "unknownDetails": review.unknown_details.iter().map(project_unknown).collect::<Vec<_>>(),
     });
+    if let Some(pair) = &review.lifecycle {
+        for (key, side) in [("current", &pair.current), ("target", &pair.target)] {
+            if let Some(value) = crate::format::lifecycle_json(side.as_ref(), verbose) {
+                result["lifecycle"][key] = value;
+            }
+        }
+    }
     optional(
         &mut result,
         "changelog",
         review.changelog.as_ref().map(project_changelog),
+    );
+    if let Some(risk) = &review.risk_coverage {
+        result["changelog"]["riskCoverage"] = json!(risk);
+    }
+    if let Some(block) = &review.changelog_statements {
+        let statements = &mut result["changelog"]["statements"];
+        *statements = json!({
+            "selection": selection,
+            "totalCount": block.total_count,
+            "matchingCount": block.matching_count,
+            "coverage": block.coverage,
+        });
+        if let Some(items) = &block.items {
+            statements["count"] = json!(items.len());
+            statements["items"] = items
+                .iter()
+                .map(crate::changelog::project_statement)
+                .collect();
+        }
+        let notices =
+            crate::changelog::analysis_notices(&block.coverage, &review.registry, &review.name);
+        if !notices.is_empty() {
+            result["changelog"]["analysis"] = json!(notices);
+        }
+    }
+    optional(
+        &mut result,
+        "migrationGuides",
+        review.migration_guides.as_ref(),
     );
     optional(
         &mut result,
@@ -189,6 +229,13 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
         "aliases": advisory.aliases,
         "fixedIn": advisory.fixed_in,
     });
+    if !advisory.advisory_publications.is_empty() {
+        result["advisoryPublications"] = advisory
+            .advisory_publications
+            .iter()
+            .map(|p| publication_json(advisory.id.as_deref(), p))
+            .collect();
+    }
     optional(&mut result, "id", advisory.id.as_deref());
     optional(&mut result, "summary", advisory.summary.as_deref());
     optional(&mut result, "severity", advisory.severity);
@@ -202,6 +249,20 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
     );
     optional(&mut result, "isMalicious", advisory.is_malicious);
     result
+}
+
+pub(super) fn publisher(source: &str) -> &str {
+    match source {
+        "osv" => "OSV",
+        "vcpkg" => "VCPKG",
+        "github_project" => "GITHUB_PROJECT",
+        "cve_list" => "CVE_LIST",
+        other => other,
+    }
+}
+
+fn publication_json(id: Option<&str>, p: &githits_api::UpgradeAdvisoryPublication) -> Value {
+    json!({"advisoryId":id,"originalId":p.advisory_id,"sourcePublisher":publisher(&p.source),"url":p.advisory_url})
 }
 
 fn project_transitive(security: &UpgradeTransitiveSecurity) -> Value {
@@ -234,6 +295,13 @@ fn project_transitive_package(package: &UpgradeTransitivePackage) -> Value {
         "affectedCount": package.affected_count,
         "advisoryIds": package.advisory_ids,
     });
+    if !package.advisory_publications.is_empty() {
+        result["advisoryPublications"] = package
+            .advisory_publications
+            .iter()
+            .map(|p| publication_json(Some(&p.finding_id), &p.publication))
+            .collect();
+    }
     optional(&mut result, "maxSeverityScore", package.max_severity_score);
     optional(
         &mut result,

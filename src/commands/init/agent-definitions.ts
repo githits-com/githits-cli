@@ -535,6 +535,14 @@ export function agentServerName(id: string, scope: InitSetupScope): string {
   return serverName(hosts[id as keyof typeof hosts], scope);
 }
 
+/** Include the backing file even for hosts normally managed by a CLI. */
+export function userConfigFile(
+  agent: AgentDefinition,
+  fs: FileSystemService,
+): ConfigFileSetup {
+  return fileConfig(fs, hosts[agent.id as keyof typeof hosts], "user");
+}
+
 function fileConfig(
   fs: FileSystemService,
   host: HostSpec,
@@ -1673,7 +1681,7 @@ function resolveInitAgent(
   };
   if (agent.id === "claude-code" || agent.id === "pi")
     result.projectSharedConfigNotice =
-      "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
+      "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
   if (host.directoryUrl) result.directoryUrl = host.directoryUrl;
   if (remote && !host.directoryUrl) {
     if (host.remoteMethod) result.setupMethod = host.remoteMethod;

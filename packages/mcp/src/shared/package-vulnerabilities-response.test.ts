@@ -3486,6 +3486,72 @@ describe("selected release security support", () => {
       expect(text).not.toContain("\n\n\n");
     },
   );
+  it.each(["END_OF_LIFE", "SUPPORTED", "UNKNOWN", "CONFLICTING"])(
+    "respects undated %s with zero matches and incomplete coverage",
+    (status) => {
+      const report = zeroVulnsFixture();
+      report.security!.assessmentComplete = false;
+      const upstreamSupport = {
+        ...support,
+        status,
+        endsOn: null,
+        securityEvidence: [],
+        statusEvidence: [
+          {
+            source: claim.source,
+            observedAt: claim.observedAt,
+            authority: "PUBLISHER",
+            method: "MANUAL",
+            status: "END_OF_LIFE",
+          },
+        ],
+        gaps: [{ source: claim.source, reason: "SECURITY_DATE_UNKNOWN" }],
+      };
+      report.lifecycle = { ...lifecycle, upstreamSupport };
+      const render = (verbose: boolean): string =>
+        formatPackageVulnerabilitiesTerminal(report, {
+          terminalWidth: 40,
+          verbose,
+        }).replace(/\s+/g, " ");
+      const text = render(false);
+      expect(text).toContain("Some advisory results could not be determined.");
+      expect(text.includes("fixes may no longer arrive")).toBe(
+        status === "END_OF_LIFE",
+      );
+      expect(text.includes("example.org")).toBe(
+        ["END_OF_LIFE", "CONFLICTING"].includes(status),
+      );
+      if (status === "END_OF_LIFE") {
+        expect(text).toContain("support ended. Upstream security fixes");
+        expect(text).not.toContain("observed");
+        upstreamSupport.stale = true;
+        expect(render(false)).toContain("stale, observed 2026-04-08");
+        expect(render(false)).toContain("unconfirmed");
+        expect(render(false)).not.toContain("fixes may");
+      }
+      expect(render(true)).toContain(
+        "PUBLISHER | MANUAL | END_OF_LIFE | observed",
+      );
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report, {
+          compactJson: true,
+        }),
+      ).toMatchObject({
+        lifecycle: {
+          upstreamSupport: {
+            ...upstreamSupport,
+            statusEvidence: [
+              {
+                source: claim.source,
+                observedAt: claim.observedAt,
+                status: "END_OF_LIFE",
+              },
+            ],
+          },
+        },
+      });
+    },
+  );
   it("qualifies stale EOL even when there are no findings", () => {
     const text = formatPackageVulnerabilitiesTerminal({
       ...zeroVulnsFixture(),
@@ -3505,6 +3571,15 @@ describe("selected release security support", () => {
         claim,
         { ...claim, source: "second", endsOn: "2027-01-01" },
       ],
+      statusEvidence: [
+        {
+          source: "publisher.example",
+          status: "SUPPORTED",
+          observedAt: claim.observedAt,
+          authority: "PUBLISHER",
+          method: "MANUAL",
+        },
+      ],
       gaps: [{ source: "other", reason: "SCHEDULE_UNAVAILABLE" }],
     };
     const report = {
@@ -3513,6 +3588,7 @@ describe("selected release security support", () => {
     };
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain("disputed");
+    expect(text).toContain("publisher.example");
     expect(text).not.toContain("support ended");
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
@@ -3520,6 +3596,7 @@ describe("selected release security support", () => {
     for (const fact of [
       "2026-04-07",
       "2027-01-01",
+      "PUBLISHER | MANUAL | SUPPORTED",
       "AGGREGATOR",
       "INTEGRATION",
       "SCHEDULE_UNAVAILABLE",
@@ -3527,8 +3604,8 @@ describe("selected release security support", () => {
     ])
       expect(verbose).toContain(fact);
     expect(
-      buildPackageVulnerabilitiesSuccessPayload(report).lifecycle
-        ?.upstreamSupport,
+      buildPackageVulnerabilitiesSuccessPayload(report, { verbose: true })
+        .lifecycle?.upstreamSupport,
     ).toEqual(upstreamSupport);
   });
   it.each(["SUPPORTED", "UNKNOWN", "FUTURE_STATUS"])(
