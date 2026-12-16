@@ -161,6 +161,17 @@ root help inventory.
 
 ### Init and setup
 
+In the Unix hosted sign-in test, direct the stub's process SIGINT to the
+thread running setup. The CLI runs its current-thread runtime on the main
+thread. The test binary runs it on a worker while the test harness can
+receive the signal after the worker starts the recheck. For the handled
+interrupt fixture, block SIGINT on the spawning thread before spawning the
+test child, restore the original mask immediately after spawn, and unblock
+it on the child's runtime thread before launching stub commands. Keep real
+signals, the ordinary failure recheck, the later tool and terminal assertions.
+Verify repeated Linux runs and the full Unix fixture. No production changes,
+retries, delays or deadline changes.
+
 Build on the [native setup engine](../implementation/native-init.md).
 The [selection and transport rules](../implementation/init-guidance-and-expanded-agent-support.md)
 and [reporting contract](../implementation/init-setup-output.md) apply to
