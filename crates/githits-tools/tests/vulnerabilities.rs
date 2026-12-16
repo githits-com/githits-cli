@@ -642,6 +642,16 @@ async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     )));
     assert!(!output.contains("lib/one.so"));
     assert!(output.contains("3 files (paths in JSON)"));
+    let verbose = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 40,
+    });
+    assert!(verbose.contains(&format!(
+        "    File: {path}\n    File: package/bind\\ting.so"
+    )));
+    assert!(verbose.contains("    File: lib/one.so\n    File: lib/two.so\n    File: lib/three.so"));
     let json = report.json();
     assert_eq!(json["bundledAdvisoryGroups"][0]["memberPaths"], paths);
     assert_eq!(json["bundledAdvisoryGroups"][1]["memberPaths"], more);

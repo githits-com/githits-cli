@@ -392,6 +392,10 @@ impl VulnerabilityOutcome {
                 sanitize(&group.platform)
             };
             let members = group.member_paths.len() as u64;
+            let files = group
+                .member_paths
+                .iter()
+                .map(|path| format!("    File: {}", escape_line_value(path)));
             let count = group.advisory_count;
             let noun = plural(count, "advisory", "advisories");
             let distribution = bundled_severity_counts(group)
@@ -459,9 +463,7 @@ impl VulnerabilityOutcome {
                 if members > 2 {
                     lines.push(format!("    {members} files (paths in JSON)"));
                 } else {
-                    for path in &group.member_paths {
-                        lines.push(format!("    File: {}", escape_line_value(path)));
-                    }
+                    lines.extend(files);
                 }
                 let mut ranked = bundled_scores(group).collect::<Vec<_>>();
                 ranked.sort_by(|(left_id, left), (right_id, right)| {
@@ -495,6 +497,7 @@ impl VulnerabilityOutcome {
                 "{line} | artifact {}",
                 sanitize(&group.artifact_path)
             ));
+            lines.extend(files);
             let scores: HashMap<_, _> = bundled_scores(group).collect();
             for id in &group.advisory_ids {
                 let summary = self

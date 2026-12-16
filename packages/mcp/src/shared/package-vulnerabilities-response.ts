@@ -1666,6 +1666,7 @@ function compactArtifacts(
     const key = advisories.some(({ id }) => statuses.has(id))
       ? JSON.stringify([
           group.componentVersion,
+          [...(group.memberPaths ?? [])].sort(),
           advisories.map(({ id, severityScore }) => [id, severityScore]),
           group.componentSeveritySummary,
           group.matchBasis,
@@ -1856,7 +1857,7 @@ function formatBundledArtifacts(
         for (const member of match.members) {
           const symbols = member.symbols.length;
           lines.push(
-            `      File: ${sanitizeIdentity(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`,
+            `      File: ${escapeLineValue(member.path)}${symbols ? ` (${symbols} matching ${symbols === 1 ? "symbol" : "symbols"})` : ""}`,
           );
         }
         if (match.replacement)
@@ -2029,7 +2030,9 @@ function formatBundledGroups(
   const text = lines
     // Keep each escaped path intact, including embedded spaces.
     .flatMap((line) =>
-      line.startsWith("    File: ") ? [line] : wrapTerminalProse(line, width),
+      line.startsWith("    File: ") || line.startsWith("      File: ")
+        ? [line]
+        : wrapTerminalProse(line, width),
     )
     .join("\n");
   const sources = payload.bundledSourceDetails?.length

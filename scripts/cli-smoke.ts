@@ -3878,6 +3878,18 @@ export function compareVulnerabilityText(
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
+    // Native lists paths per group. TypeScript repeats them per advisory.
+    const paths = new Set(
+      Array.from(expected.matchAll(/^ {6}File: .*$/gm), ([line]) =>
+        line
+          .slice("      File: ".length)
+          .replace(/ \(\d+ matching symbols?\)$/, ""),
+      ),
+    );
+    actual = actual.replace(
+      /\n {4}File: ([^\n]*)/g,
+      (line: string, path: string) => (paths.has(path) ? "" : line),
+    );
     expected = expected.replace(
       /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
       "",

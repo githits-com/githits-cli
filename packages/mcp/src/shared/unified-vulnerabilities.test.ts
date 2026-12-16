@@ -425,12 +425,39 @@ describe("ordinary package and Related output", () => {
         text.indexOf("optional feature"),
       );
     }
+    report.security!.bundledUpgradeGuidance = {
+      status: "CHECKS_IN_PROGRESS",
+      coverageGaps: [],
+      upstreamReleases: [
+        {
+          component: "SQLite",
+          advisoryIds: ["CVE-example"],
+          newestRelease: "3.55.0",
+          fixedRelease: null,
+          checkedAt: "2026-12-15T20:01:00Z",
+        },
+      ],
+    };
+    report.security!.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        platform: "macOS",
+        memberPaths: [...group.memberPaths].reverse(),
+      },
+      { ...group, platform: "windows", memberPaths: ["lib/other.dll"] },
+    ];
+    const merged = formatPackageVulnerabilitiesTerminal(report);
+    expect(merged).toContain("(Linux x64, macOS)");
+    expect(merged).toContain("File: lib/other.dll");
+    expect(merged.match(/No upstream fix through/g)).toHaveLength(2);
   });
 
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;
     security.regularAffectedVulnerabilityCount = 1;
+    const first = "package/native libraries/first\\build\\bin\\app\tfile";
     const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
     const group = {
       component: "Go standard library",
@@ -440,7 +467,7 @@ describe("ordinary package and Related output", () => {
       artifactDigest: "sha512:example",
       ...proof,
       upstreamCommit: null,
-      memberPaths: ["package/bin/first"],
+      memberPaths: [first],
       advisoryCount: 1,
       componentAdvisories: [
         {
@@ -487,7 +514,7 @@ describe("ordinary package and Related output", () => {
                 platform: group.platform,
                 members: [
                   {
-                    path: "package/bin/first",
+                    path: first,
                     version: "1.22.10",
                     symbols: ["net/http.First"],
                     upstreamCommit: null,
@@ -515,6 +542,13 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
     expect(text.match(/1 advisory: 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
+    const verbose = formatPackageVulnerabilitiesTerminal(report, {
+      verbose: true,
+      terminalWidth: 40,
+    });
+    expect(verbose).toContain(
+      "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+    );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
       payload.bundledAdvisoryGroups?.map((row) =>
@@ -524,7 +558,7 @@ describe("ordinary package and Related output", () => {
       [
         {
           sourceId: "GO-original",
-          members: [{ path: "package/bin/first", symbols: ["net/http.First"] }],
+          members: [{ path: first, symbols: ["net/http.First"] }],
         },
       ],
       [
