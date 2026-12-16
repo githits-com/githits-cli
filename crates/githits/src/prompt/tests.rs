@@ -192,6 +192,7 @@ fn terminal_driver() {
         ))
         .arg(std::env::current_exe().unwrap())
         .arg(CHILD)
+        .stderr(Stdio::inherit())
         .stdin(Stdio::null())
         .output()
         .unwrap();

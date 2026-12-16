@@ -148,6 +148,29 @@ def windows(case):
                 pass
 
         threading.Thread(target=drain, daemon=True).start()
+        def holders(label):
+            api.CreateFileW.restype = w.HANDLE
+            directory = w.HANDLE(api.CreateFileW(os.environ["HOME"], 128, 7, None, 3, 0x02000000, None))
+            check(directory.value != w.HANDLE(-1).value)
+            ios = (c.c_size_t * 2)()
+            ids = (c.c_size_t * 64)()
+            status = c.WinDLL("ntdll").NtQueryInformationFile(directory, ios, ids, c.sizeof(ids), 47)
+            check(api.CloseHandle(directory))
+            api.OpenProcess.restype = w.HANDLE
+            names = []
+            for pid in ids[1:1+ids[0]]:
+                proc = w.HANDLE(api.OpenProcess(0x1000, False, pid))
+                name = c.create_unicode_buffer(512)
+                if proc:
+                    api.QueryFullProcessImageNameW(proc, 0, name, c.byref(w.DWORD(512)))
+                    check(api.CloseHandle(proc))
+                names.append((pid, os.path.basename(name.value)))
+            print("ConPTY holders", label, status, names, file=sys.stderr, flush=True)
+
+        if case == "guided":
+            os.chdir(os.path.dirname(__file__))
+            holders("before Rust child")
+
         length = c.c_size_t()
         api.InitializeProcThreadAttributeList(None, 1, 0, c.byref(length))
         attrs = c.create_string_buffer(length.value)
@@ -172,7 +195,7 @@ def windows(case):
                 check(api.SetStdHandle(stream, None))
                 restore.callback(api.SetStdHandle, stream, w.HANDLE(previous))
             check(api.CreateProcessW(None, args, None, None, False, extended_startup,
-                                     None, None, c.byref(info), c.byref(child)))
+                                     None, os.environ["HOME"] if case == "guided" else None, c.byref(info), c.byref(child)))
         process = w.HANDLE(child.process)
         cleanup.callback(api.CloseHandle, process)
         api.CloseHandle(w.HANDLE(child.thread))
@@ -206,6 +229,8 @@ def windows(case):
             status = w.DWORD()
             check(api.GetExitCodeProcess(process, c.byref(status)))
             assert status.value == (130 if case == "guided" else 0), (case, status.value)
+            if case == "guided":
+                holders("after Rust child exit 130")
         finally:
             if api.WaitForSingleObject(process, 0) != 0:
                 api.TerminateProcess(process, 1)
