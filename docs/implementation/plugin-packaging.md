@@ -110,8 +110,8 @@ after the frontmatter is an exact copy of `buildMcpQuickStart()` from
 `packages/mcp/src/mcp/instructions.ts`, enforced by `src/skills-packaging.test.ts`.
 The guide states that it is both the skill and the `quick_start` result, so
 plain MCP clients call `quick_start` and clients with the loaded skill skip it.
-Every evidence descriptor repeats the same prerequisite at MCP composition time;
-there are no tool-specific exceptions. Runtime-only `buildLocalMcpQuickStart()`
+MCP server instructions and the up-front `quick_start` carry the bootstrap
+rule; tool descriptions do not repeat it. Runtime-only `buildLocalMcpQuickStart()`
 appendices are excluded from the public skill and do not change the bootstrap
 rule. The skill metadata asks agents to read the guide before evidence-tool
 discovery.

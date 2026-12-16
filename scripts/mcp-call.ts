@@ -33,7 +33,7 @@ function resultText(result: ToolCallResult, context: string): string {
 
 export async function readMcpContract(
   client: Client,
-): Promise<{ tools: Tool[]; guide: string }> {
+): Promise<{ tools: Tool[]; guide: string; instructions: string | undefined }> {
   const { tools, nextCursor } = await client.listTools();
   assert(!nextCursor, "MCP contract requires a complete catalogue");
   const result = await client.callTool({ name: "quick_start", arguments: {} });
@@ -46,6 +46,7 @@ export async function readMcpContract(
   return {
     tools,
     guide: resultText({ content: result.content }, "quick_start"),
+    instructions: client.getInstructions(),
   };
 }
 

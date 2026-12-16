@@ -66,8 +66,8 @@ embedded frontmatter, byte size and SHA-256 digest agree with TypeScript.
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
-also expose `quick_start` can return `quick_start_guide()` and append
-`mcp_session_prerequisite()` to their operational tool descriptions. A host
+also expose `quick_start` can return `quick_start_guide()`, advertise
+`mcp_server_instructions()`, and publish each definition's `meta`. A host
 can obtain the skill catalog entry and Markdown through `mcp_skill()`. The Rust
 suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
 against native input support.

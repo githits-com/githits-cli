@@ -14,7 +14,6 @@ import {
   createMockReadService,
   defaultCodeDiffResult,
 } from "../services/test-helpers.js";
-import { QUICK_START_PREREQUISITE } from "../tools/quick-start.js";
 import { buildLocalMcpQuickStart, buildMcpQuickStart } from "./instructions.js";
 import {
   createLocalMcpServer,
@@ -22,6 +21,7 @@ import {
   type LocalExperimentalToolDefinition,
   type LocalMcpToolServices,
 } from "./local-server.js";
+import { MCP_SERVER_INSTRUCTIONS } from "./server-instructions.js";
 
 const EXPECTED_STABLE_NAMES = [
   "quick_start",
@@ -202,11 +202,10 @@ describe("createLocalMcpServer", () => {
       expect(registeredToolNames(server)).toContain("read");
       expect(registeredToolNames(server)).not.toContain("code_read");
       expect(registeredToolNames(server)).not.toContain("docs_read");
-      expect(serverInstructions(server)).toBeUndefined();
+      expect(serverInstructions(server)).toBe(MCP_SERVER_INSTRUCTIONS);
       for (const name of EXPECTED_STABLE_NAMES) {
-        if (name === "quick_start") continue;
-        expect(registeredTools(server)[name]?.description).toEndWith(
-          QUICK_START_PREREQUISITE,
+        expect(registeredTools(server)[name]?.description).not.toContain(
+          "Load the GitHits guide once per session",
         );
       }
       const result = await registeredTools(server).quick_start!.handler(
@@ -225,7 +224,7 @@ describe("createLocalMcpServer", () => {
     });
 
     expect(registeredToolNames(server)).toEqual([...EXPECTED_STABLE_NAMES]);
-    expect(serverInstructions(server)).toBeUndefined();
+    expect(serverInstructions(server)).toBe(MCP_SERVER_INSTRUCTIONS);
     const result = await registeredTools(server).quick_start!.handler(
       {},
       undefined,
@@ -272,9 +271,9 @@ describe("createLocalMcpServer", () => {
       ...EXPECTED_STABLE_NAMES,
       "experimental_probe",
     ]);
-    expect(registeredTools(enabled).experimental_probe?.description).toEndWith(
-      QUICK_START_PREREQUISITE,
-    );
+    expect(
+      registeredTools(enabled).experimental_probe?.description,
+    ).not.toContain("Load the GitHits guide once per session");
     const result = await registeredTools(enabled).quick_start!.handler(
       {},
       undefined,
@@ -337,7 +336,7 @@ describe("createLocalMcpServer", () => {
     expect(grepSchema.properties?.targets).toMatchObject({ type: "array" });
   });
 
-  it("omits server instructions without changing stable tool registrations", () => {
+  it("publishes default server instructions without changing stable tool registrations", () => {
     const options = {
       metadata: { name: "local-githits", version: "0.0.0" },
       services: createServices(),
@@ -346,8 +345,8 @@ describe("createLocalMcpServer", () => {
     const defaultServer = createLocalMcpServer(options);
     const descriptorServer = createLocalMcpServer(options);
 
-    expect(serverInstructions(defaultServer)).toBeUndefined();
-    expect(serverInstructions(descriptorServer)).toBeUndefined();
+    expect(serverInstructions(defaultServer)).toBe(MCP_SERVER_INSTRUCTIONS);
+    expect(serverInstructions(descriptorServer)).toBe(MCP_SERVER_INSTRUCTIONS);
     expect(registeredToolNames(descriptorServer)).toEqual([
       ...EXPECTED_STABLE_NAMES,
     ]);
