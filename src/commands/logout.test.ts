@@ -1,4 +1,7 @@
 import { describe, expect, it, mock, spyOn } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
@@ -6,10 +9,26 @@ import {
 import { MigratingAuthStorage } from "../services/migrating-auth-storage.js";
 import { createMockAuthStorage } from "../services/test-helpers.js";
 import { logoutRetry } from "../shared/auth-namespace.js";
-import { logoutAction } from "./logout.js";
+import { logoutAction, noSessionBus } from "./logout.js";
 
 describe("logoutAction", () => {
   const mcpUrl = "https://mcp.githits.com";
+
+  it("checks only local bus hints for desktop logout advice", () => {
+    expect(noSessionBus({})).toBe(true);
+    expect(noSessionBus({ DBUS_SESSION_BUS_ADDRESS: "" })).toBe(true);
+    expect(
+      noSessionBus({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/missing" }),
+    ).toBe(false);
+    const dir = mkdtempSync(join(tmpdir(), "logout-runtime-"));
+    try {
+      expect(noSessionBus({ XDG_RUNTIME_DIR: dir })).toBe(true);
+      writeFileSync(join(dir, "bus"), "");
+      expect(noSessionBus({ XDG_RUNTIME_DIR: dir })).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
 
   it("never offers a retry against a different server or storage mode", () => {
     for (const env of [
@@ -38,7 +57,7 @@ describe("logoutAction", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const authStorage = createMockAuthStorage();
 
-    await logoutAction({ authStorage, mcpUrl });
+    await logoutAction({ storageMode: "keychain", authStorage, mcpUrl });
 
     expect(authStorage.loadTokens).not.toHaveBeenCalled();
     expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
@@ -55,7 +74,12 @@ describe("logoutAction", () => {
       load: mock(() => Promise.resolve(null)),
     };
 
-    await logoutAction({ authStorage, mcpUrl, authDiagnostics });
+    await logoutAction({
+      storageMode: "keychain",
+      authStorage,
+      mcpUrl,
+      authDiagnostics,
+    });
 
     expect(authDiagnostics.recordClear).toHaveBeenCalledWith(mcpUrl, "logout");
     consoleSpy.mockRestore();
@@ -65,7 +89,7 @@ describe("logoutAction", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const authStorage = createMockAuthStorage();
 
-    await logoutAction({ authStorage, mcpUrl });
+    await logoutAction({ storageMode: "keychain", authStorage, mcpUrl });
 
     // Idempotent cleanup removes orphaned client registrations.
     expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
@@ -112,7 +136,12 @@ describe("logoutAction", () => {
       };
       try {
         await expect(
-          logoutAction({ authStorage, mcpUrl, authDiagnostics }),
+          logoutAction({
+            storageMode: "keychain",
+            authStorage,
+            mcpUrl,
+            authDiagnostics,
+          }),
         ).rejects.toThrow(
           failed === "keychain"
             ? "You may still be signed in."
@@ -140,7 +169,7 @@ describe("logoutAction", () => {
     const legacy = createMockAuthStorage();
     const authStorage = new MigratingAuthStorage(primary, file, legacy, "file");
     try {
-      await logoutAction({ authStorage, mcpUrl });
+      await logoutAction({ storageMode: "file", authStorage, mcpUrl });
       expect(file.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
         confirmPlaintextRemoval: true,
       });
@@ -161,9 +190,9 @@ describe("logoutAction", () => {
       ),
     });
 
-    await expect(logoutAction({ authStorage, mcpUrl })).rejects.toThrow(
-      KeychainUnavailableError,
-    );
+    await expect(
+      logoutAction({ storageMode: "keychain", authStorage, mcpUrl }),
+    ).rejects.toThrow(KeychainUnavailableError);
     expect(authStorage.loadTokens).not.toHaveBeenCalled();
     expect(authStorage.clearAuthSession).toHaveBeenCalledWith(mcpUrl, {
       confirmPlaintextRemoval: true,

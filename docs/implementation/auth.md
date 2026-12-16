@@ -306,7 +306,14 @@ and direct the user to remove all matching entries for that server in their
 keychain manager.
 The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
 path. Both clients use the kernel keyring for cleanup when the Secret Service
-connection fails.
+connection fails. A successful kernel keyring cleanup can leave a desktop
+sign-in intact. After successful Linux keychain-mode logout, both CLIs remind
+the user to repeat logout from the desktop when the session bus address is
+unset or empty and there is no `$XDG_RUNTIME_DIR/bus`. This is a local hint,
+not a connectivity check. A stale bus address, stale socket or unavailable
+provider on a running bus can suppress the reminder even when the desktop
+sign-in remains. Missing entries still count as success.
+
 In keychain mode, explicit logout fails if either keychain record cannot be
 removed. A missing entry counts as cleared. If the Linux keychain service
 is unavailable and the kernel keyring cannot be used, start a Secret Service

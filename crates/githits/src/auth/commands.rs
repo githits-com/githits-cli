@@ -272,10 +272,9 @@ fn cleanup_target(scope: &str) -> &str {
 pub(crate) async fn logout() -> ExitCode {
     let scope = auth_scope();
     let target_scope = scope.clone();
-    let outcome = match session::blocking(move || {
-        Ok(Arc::new(LocalAuth::for_logout(target_scope)?)
-            .acquire()?
-            .logout())
+    let (mode, outcome) = match session::blocking(move || {
+        let session = Arc::new(LocalAuth::for_logout(target_scope)?).acquire()?;
+        Ok((session.mode(), session.logout()))
     })
     .await
     {
@@ -336,7 +335,41 @@ pub(crate) async fn logout() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    print_result(Ok("Logged out.\n".into()))
+    let mut message = String::from("Logged out.\n");
+    if cfg!(target_os = "linux")
+        && mode == super::StorageMode::Keychain
+        && no_session_bus(
+            std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+            std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        )
+    {
+        message.push_str(&githits_tools::wrap_terminal_prose(
+            "This session has no desktop keychain. If you also signed in from the desktop, run logout there too.",
+            crate::terminal::stdout_width(80),
+        ));
+        message.push('\n');
+    }
+    print_result(Ok(message))
+}
+
+fn no_session_bus(address: Option<&std::ffi::OsStr>, runtime: Option<&std::ffi::OsStr>) -> bool {
+    address.is_none_or(|value| value.is_empty())
+        && !runtime
+            .is_some_and(|dir| !dir.is_empty() && std::path::Path::new(dir).join("bus").exists())
+}
+
+#[test]
+fn desktop_logout_advice_checks_only_the_session_address_and_runtime_bus() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Some(dir.path().as_os_str());
+    assert!(no_session_bus(None, None));
+    assert!(no_session_bus(Some("".as_ref()), runtime));
+    assert!(!no_session_bus(
+        Some("unix:path=/missing".as_ref()),
+        runtime
+    ));
+    std::fs::write(dir.path().join("bus"), "").unwrap();
+    assert!(!no_session_bus(None, runtime));
 }
 
 fn logout_retry(

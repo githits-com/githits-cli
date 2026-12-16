@@ -172,6 +172,9 @@ how to remove duplicate matches. Preserve one-shot environment overrides
 by asking users to repeat the same command. When inactive cleanup needs
 consent and a file failed, verify one keychain-mode retry clears both.
 Reject invalid UTF-8 before rewriting an unrelated session.
+After successful Linux keychain logout with neither a session bus address
+nor a runtime bus socket, remind users to repeat logout on the desktop.
+Do not connect to check availability or change missing-entry success.
 Never print stored values.
 Keep file mode, inactive keychain handling, probes and automatic cleanup
 unchanged. Gate the TypeScript change on `confirmPlaintextRemoval`.
