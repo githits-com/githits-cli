@@ -1017,8 +1017,16 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
         let error = store.acquire().unwrap().logout().result.unwrap_err();
-        assert!(error.message.contains(&legacy.display().to_string()));
-        assert!(error.message.contains("then retry"));
+        assert!(
+            error
+                .message
+                .contains(&super::super::settings_path(&legacy).display().to_string())
+        );
+        assert!(
+            error
+                .message
+                .contains("Check that the file is valid and writable.")
+        );
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
     }
 
