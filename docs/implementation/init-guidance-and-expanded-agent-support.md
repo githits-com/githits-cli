@@ -621,7 +621,7 @@ would change user files, including managed instructions linked in either
 direction and skills under a shared parent. It names the linked file or
 folder. A project-only skill file or skill directory link can still be
 unlinked without editing its destination. Other project files remain
-eligible for cleanup. If guidance cleanup fails with retained tools, give
+eligible for cleanup. If guidance cleanup fails after a tool selection, give
 manual repair instructions for the affected file and keep `--keep-guidance`
 on any config retry. Otherwise a later run after the last MCP removal could
 clean guidance for every tool.

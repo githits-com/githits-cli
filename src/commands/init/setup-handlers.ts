@@ -1206,7 +1206,6 @@ export async function absentForRemoval(
 export async function getConfigUninstallCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
-  retryCommand?: string,
 ): Promise<ConfigUninstallCheckResult> {
   try {
     const content = await fs.readFile(config.configPath, "strict");
@@ -1222,7 +1221,7 @@ export async function getConfigUninstallCheckStatus(
       invalidUtf8: err instanceof InvalidUtf8Error,
       message:
         err instanceof InvalidUtf8Error
-          ? removalEncodingMessage(err.path, fs, retryCommand)
+          ? encodingMessage(err.path, fs)
           : `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
@@ -2175,17 +2174,6 @@ function encodingMessage(
   );
 }
 
-function removalEncodingMessage(
-  path: string,
-  fs: FileSystemService,
-  projectRetry?: string,
-): string {
-  // Project summaries already prefix each failure with its path.
-  if (projectRetry)
-    return `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${projectRetry}\` again.`;
-  return encodingMessage(path, fs);
-}
-
 export async function linkProblem(
   path: string,
   fs: FileSystemService,
@@ -2607,7 +2595,6 @@ export async function executeCompositeSetup(
 export async function executeConfigFileUninstall(
   setup: ConfigFileSetup,
   fs: FileSystemService,
-  retryCommand?: string,
 ): Promise<UninstallResult> {
   try {
     let existingContent = "";
@@ -2634,7 +2621,7 @@ export async function executeConfigFileUninstall(
         return {
           status: "failed",
           invalidUtf8: true,
-          message: removalEncodingMessage(err.path, fs, retryCommand),
+          message: encodingMessage(err.path, fs),
         };
       return {
         status: "failed",

@@ -331,6 +331,7 @@ interface ProjectUninstallPlan {
 }
 
 interface ProjectUninstallFailure {
+  invalidUtf8?: boolean;
   path: string;
   reason: string;
 }
@@ -3514,6 +3515,19 @@ async function cleanupLegacyProjectSetupState(
   }
 }
 
+function projectConfigFailure(
+  path: string,
+  failure: { message: string; invalidUtf8?: boolean },
+): ProjectUninstallFailure {
+  return {
+    path,
+    invalidUtf8: failure.invalidUtf8,
+    reason: failure.invalidUtf8
+      ? "This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8."
+      : failure.message,
+  };
+}
+
 function projectFailureDetail(
   path: string,
   message: string,
@@ -3541,13 +3555,14 @@ function printGuidanceRepairs(
 function printProjectUninstallSummary(
   summary: ProjectUninstallSummary,
   fs: FileSystemService,
-  guidance?: { failures: GuidanceUninstallFailure[]; retry: string },
+  retry: string,
+  guidance?: GuidanceUninstallFailure[],
 ): void {
   const totalRemoved = summary.removed;
   const count = `${totalRemoved} item${totalRemoved === 1 ? "" : "s"}`;
   if (guidance) {
     printInitProse(`  Removed ${count}. Could not finish:`);
-    printGuidanceRepairs(guidance.failures, guidance.retry);
+    printGuidanceRepairs(guidance, retry);
   } else if (!summary.failed.length) {
     printInitProse(
       totalRemoved
@@ -3564,6 +3579,10 @@ function printProjectUninstallSummary(
       console.log(
         `    - ${projectFailureDetail(failure.path, failure.reason, fs)}`,
       );
+    }
+    if (summary.failed.some((failure) => failure.invalidUtf8)) {
+      printInitProse("    Then run this again:");
+      console.log(`      ${retry}`);
     }
   }
   console.log();
@@ -3618,11 +3637,7 @@ async function runProjectMcpUninstall(
     projectPlan.configRemovals.map(async ({ name, setup }) => ({
       name,
       setup,
-      check: await getConfigUninstallCheckStatus(
-        setup,
-        fileSystemService,
-        retryCommand,
-      ),
+      check: await getConfigUninstallCheckStatus(setup, fileSystemService),
     })),
   );
   const configured = checks.filter(
@@ -3643,22 +3658,20 @@ async function runProjectMcpUninstall(
   }
   console.log(`  Project: ${scope.projectPath}`);
 
-  const failedChecks = checks.filter(
-    (
-      entry,
-    ): entry is typeof entry & {
-      check: { status: "failed"; message: string };
-    } => entry.check.status === "failed",
+  const failedChecks = checks.flatMap(({ setup, check }) =>
+    check.status === "failed"
+      ? [projectConfigFailure(setup.configPath, check)]
+      : [],
   );
-  for (const { setup, check } of failedChecks) {
+  for (const failure of failedChecks) {
     printProjectUninstallRow(
       PROJECT_CONFIG_ROW_LABEL,
       "error",
       "failed",
-      setup.configPath,
+      failure.path,
       fileSystemService,
       useColors,
-      check.message,
+      failure.reason,
     );
   }
   const legacyStatePath = getLegacyProjectSetupStatePath(fileSystemService);
@@ -3674,12 +3687,7 @@ async function runProjectMcpUninstall(
   }
   const summary: ProjectUninstallSummary = {
     removed: 0,
-    failed: failedChecks
-      .map(({ setup, check }) => ({
-        path: setup.configPath,
-        reason: check.message,
-      }))
-      .concat(legacyProbeFailures),
+    failed: failedChecks.concat(legacyProbeFailures),
   };
 
   if (!configured.length && !hasLegacyState) {
@@ -3697,7 +3705,7 @@ async function runProjectMcpUninstall(
       for (const line of guidance?.retained.keptLinks ?? [])
         printInitProse(`    ${line}`);
       if (summary.failed.length) process.exitCode = 1;
-      printProjectUninstallSummary(summary, fileSystemService);
+      printProjectUninstallSummary(summary, fileSystemService, retryCommand);
       return;
     }
   }
@@ -3743,11 +3751,7 @@ async function runProjectMcpUninstall(
   }
 
   for (const { setup } of configured) {
-    const result = await executeConfigFileUninstall(
-      setup,
-      fileSystemService,
-      retryCommand,
-    );
+    const result = await executeConfigFileUninstall(setup, fileSystemService);
     if (result.status === "removed") {
       summary.removed++;
       printProjectUninstallRow(
@@ -3759,10 +3763,8 @@ async function runProjectMcpUninstall(
         useColors,
       );
     } else if (result.status === "failed") {
-      summary.failed.push({
-        path: setup.configPath,
-        reason: result.message,
-      });
+      const failure = projectConfigFailure(setup.configPath, result);
+      summary.failed.push(failure);
       printProjectUninstallRow(
         PROJECT_CONFIG_ROW_LABEL,
         "error",
@@ -3770,7 +3772,7 @@ async function runProjectMcpUninstall(
         setup.configPath,
         fileSystemService,
         useColors,
-        result.message,
+        failure.reason,
       );
     }
   }
@@ -3805,12 +3807,7 @@ async function runProjectMcpUninstall(
 
   const guidanceOutcome = options.keepGuidance
     ? null
-    : await uninstallGuidance(
-        agentDefinitions,
-        fileSystemService,
-        "project",
-        options.yes,
-      );
+    : await uninstallGuidance(agentDefinitions, fileSystemService, "project");
   if (guidanceOutcome) {
     printGuidanceUninstallOutcome(
       guidanceOutcome,
@@ -3839,7 +3836,8 @@ async function runProjectMcpUninstall(
   printProjectUninstallSummary(
     summary,
     fileSystemService,
-    failures ? { failures, retry: retryCommand } : undefined,
+    retryCommand,
+    failures,
   );
 }
 
@@ -4282,9 +4280,8 @@ async function runUserMcpUninstall(
         cleanupAllGuidance ? agentDefinitions : toRemove,
         fileSystemService,
         "user",
-        options.yes,
         cleanupAllGuidance
-          ? []
+          ? undefined
           : agentDefinitions.filter((agent) =>
               protectedGuidanceIds.has(agent.id),
             ),
@@ -4330,11 +4327,13 @@ async function runUserMcpUninstall(
   }
 
   if (removed > 0) {
-    console.log(`  ${removed} agent${removed !== 1 ? "s" : ""} removed.`);
+    printInitProse(
+      `  Removed GitHits from ${removed} tool${removed !== 1 ? "s" : ""}.`,
+    );
   }
   if (failed > 0) {
-    console.log(
-      `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
+    printInitProse(
+      `  Could not remove GitHits from ${failed} tool${failed !== 1 ? "s" : ""}:`,
     );
     const retry = uninstallCommand(
       manualRepair ? { ...options, keepGuidance: true } : options,
@@ -5317,14 +5316,13 @@ async function uninstallGuidance(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
-  yes: boolean | undefined,
-  protectedAgents: AgentDefinition[] = [],
+  selectionProtections?: AgentDefinition[],
 ): Promise<GuidanceUninstallOutcome> {
   const { steps, retained } = await planGuidanceUninstall(
     agents,
     fileSystemService,
     scope,
-    protectedAgents,
+    selectionProtections,
   );
   if (steps.length === 0) {
     return {
@@ -5352,14 +5350,18 @@ async function uninstallGuidance(
     if (result.status === "failed") {
       const path = result.failedPath ?? step.targetPath;
       const name = formatConfigPath(path, fileSystemService);
-      if (scope === "user" && !yes && protectedAgents.length > 0) {
+      // Even the last configured tool can leave orphaned guidance outside
+      // the selection. A subsequent run without the picker would remove it.
+      if (selectionProtections) {
         failures.push({
           manual: true,
           reason: result.invalidUtf8
             ? `\`${name}\` is not valid UTF-8 text. Remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-            : step.method === "managed-block"
-              ? `Could not update \`${name}\`. Check file permissions, then remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-              : `Could not clean up GitHits guidance in \`${name}\`. Check file permissions and remove only the GitHits guidance manually.`,
+            : result.readFailed
+              ? `Could not read \`${name}\`. Check file permissions. If you find a GitHits block, remove it manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
+              : step.method === "managed-block"
+                ? `Could not update \`${name}\`. Check file permissions, then remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
+                : `Could not clean up GitHits guidance in \`${name}\`. Check file permissions and remove only the GitHits guidance manually.`,
         });
       } else {
         failures.push({

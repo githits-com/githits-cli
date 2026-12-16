@@ -7625,6 +7625,40 @@ describe("initUninstallAction", () => {
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
 
+  it("prints a single project retry after both config and guidance repairs", async () => {
+    const fs = createFsWithDetection(["/repo"], {
+      "/repo/.cursor/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+      "/repo/AGENTS.md": "<!-- githits -->\nexisting\n<!-- githits -->\n",
+    });
+    fs.getCwd = mock(() => "/repo");
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, decoding?: "strict") => {
+      if (path === "/repo/.mcp.json" || path === "/repo/AGENTS.md") {
+        if (decoding) throw new InvalidUtf8Error(path);
+        return path.endsWith(".json")
+          ? '{"other":"�","mcpServers":{"GitHits":{}}}'
+          : "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n";
+      }
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = normalizeHumanOutput();
+    const [repairs, end] = output.split(
+      "npx -y githits@latest uninstall --project --yes",
+    );
+    expect(repairs).toContain(".mcp.json");
+    expect(repairs).toContain("AGENTS.md");
+    expect(end?.trim()).toBe("");
+    expect(process.exitCode).toBe(1);
+  });
+
   it("keeps the successful config and scoped retry when project instructions are invalid", async () => {
     const fs = createFsWithDetection(["/repo", "/home/test/.cursor"]);
     fs.getCwd = mock(() => "/repo");
@@ -8500,10 +8534,12 @@ describe("initUninstallAction", () => {
       /not detected|not configured|\n\n\n/,
     );
     expect(logCalls.some((msg) => msg.includes("Done!"))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("1 agent removed."))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("2 agents removed."))).toBe(
-      false,
-    );
+    expect(
+      logCalls.some((msg) => msg.includes("Removed GitHits from 1 tool.")),
+    ).toBe(true);
+    expect(
+      logCalls.some((msg) => msg.includes("Removed GitHits from 2 tools.")),
+    ).toBe(false);
     expect(
       logCalls.some(
         (msg) =>
@@ -9224,7 +9260,8 @@ describe("initUninstallAction", () => {
       },
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("1 agent removed.");
+    expect(output).toContain("Removed GitHits from 1 tool.");
+    expect(output).toContain("Could not remove GitHits from 1 tool:");
     expect(output).toContain("This file was left unchanged.");
     expect(output).not.toContain("Nothing was changed.");
   });
@@ -9307,6 +9344,40 @@ describe("initUninstallAction", () => {
       );
     },
   );
+
+  it("does not suggest a broader retry after the last selected MCP entry is removed", async () => {
+    const path = "/home/test/.kiro/steering/AGENTS.md";
+    const orphan = "/home/test/.claude/skills/githits-mcp/SKILL.md";
+    const files: Record<string, string> = {
+      "/home/test/.kiro/settings/mcp.json":
+        '{"mcpServers":{"GitHits":{"command":"old"}}}',
+      [path]: "my own instructions",
+      [orphan]: "unselected",
+    };
+    const fs = createFsWithDetection(["/home/test/.kiro"], files);
+    const read = fs.readFile;
+    fs.readFile = mock(async (file: string) => {
+      if (file === path) throw new Error("unreadable");
+      return read(file);
+    });
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("kiro"),
+        execService: createMockExecService(),
+      },
+    );
+    const output = normalizeHumanOutput();
+    expect(output).not.toContain("npx -y githits@latest uninstall");
+    expect(output).toContain("Could not read `~/.kiro/steering/AGENTS.md`");
+    expect(output).toContain("If you find a GitHits block");
+    expect(files[orphan]).toBe("unselected");
+    expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
+      "GitHits",
+    );
+    expect(process.exitCode).toBe(1);
+  });
 
   it("preserves selected tool guidance when its MCP uninstall fails", async () => {
     const kiroConfigPath = "/home/test/.kiro/settings/mcp.json";
@@ -10929,7 +11000,9 @@ describe("initUninstallAction", () => {
         msg.includes("Done! GitHits guidance was removed."),
       ),
     ).toBe(true);
-    expect(logCalls.join("\n")).not.toMatch(/\b\d+ agents? removed\./);
+    expect(logCalls.join("\n")).not.toMatch(
+      /Removed GitHits from \d+ tools?\./,
+    );
     expect(normalizeHumanOutput(logCalls)).toContain(
       "`~/.agents/skills` is shared, so other tools that read it no longer see these skills.",
     );
@@ -11141,7 +11214,7 @@ describe("initUninstallAction", () => {
       "GitHits removed shared skills from ~/.agents/skills/",
     );
     expect(logCalls.join("\n")).not.toMatch(
-      /\b\d+ agents? failed to uninstall\./,
+      /Could not remove GitHits from \d+ tools?:/,
     );
     expect(process.exitCode).toBe(1);
   });
