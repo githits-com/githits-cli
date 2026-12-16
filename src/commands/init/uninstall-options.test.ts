@@ -18,34 +18,28 @@ for (const flag of [
   "--no-browser",
   "--port 4321",
 ]) {
-  it(`rejects ${flag} on either side of uninstall before touching any tool`, async () => {
-    const root = await mkdtemp(join(tmpdir(), "uninstall-options-"));
-    const home = join(root, "home");
-    const cwd = join(root, "project");
-    const config = '{"mcpServers":{"GitHits":{"command":"npx"}}}\n';
-    const files = [
-      join(home, ".cursor/mcp.json"),
-      join(home, ".kiro/settings/mcp.json"),
-      join(cwd, ".mcp.json"),
-    ];
-    try {
-      for (const file of files) {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, config);
-      }
-      const option = flag.split(" ");
-      for (const args of [
-        [...option, "uninstall", "--yes"],
-        ["uninstall", ...option, "--yes"],
-        [
-          "--project",
-          "--yes",
-          "uninstall",
-          ...option,
-          "--keep-guidance",
-          "--json",
-        ],
-      ]) {
+  // Give each isolated CLI launch its own test budget and filesystem.
+  const option = flag.split(" ");
+  for (const args of [
+    [...option, "uninstall", "--yes"],
+    ["uninstall", ...option, "--yes"],
+    ["--project", "--yes", "uninstall", ...option, "--keep-guidance", "--json"],
+  ]) {
+    it(`rejects init ${args.join(" ")} before touching any tool`, async () => {
+      const root = await mkdtemp(join(tmpdir(), "uninstall-options-"));
+      const home = join(root, "home");
+      const cwd = join(root, "project");
+      const config = '{"mcpServers":{"GitHits":{"command":"npx"}}}\n';
+      const files = [
+        join(home, ".cursor/mcp.json"),
+        join(home, ".kiro/settings/mcp.json"),
+        join(cwd, ".mcp.json"),
+      ];
+      try {
+        for (const file of files) {
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(file, config);
+        }
         const child = Bun.spawn([process.execPath, cli, "init", ...args], {
           cwd,
           stdin: "ignore",
@@ -88,9 +82,9 @@ for (const flag of [
             retryable: false,
           });
         else expect(err.trimEnd()).toBe(message);
+      } finally {
+        await rm(root, { recursive: true, force: true });
       }
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+    });
+  }
 }
