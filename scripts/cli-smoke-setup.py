@@ -1373,7 +1373,12 @@ def check_uninstall_terminal(commands):
     assert b"Windsurf and Cursor share the GitHits entry in `~/shared.json`." in text, text
     assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
     assert b"completed with errors" not in text and b"--yes" not in text, text
-    print(f"PASS interactive uninstall ({len(cases)+3} cases)")
+    for text in (b"not today", b"yes please"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project"],
+            [(project, text + b"\r"), (b"Type y or n, then press Enter.", b"\x04")])
+        assert code == 0 and before == after, output
+        assert b"Uninstall cancelled. No changes made." in output, output
+    print(f"PASS interactive uninstall ({len(cases)+5} cases)")
 
 
 def compare_terminal_yes(commands):
