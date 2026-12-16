@@ -825,9 +825,11 @@ confirmation before any writes. If a selected and a retained tool share
 the same entry in one physical config file, reject the selection before
 running any removal. Selecting both tools authorizes the shared change.
 Project removal rejects the home directory and any project entry that
-resolves to the same entry in user config, even with `--yes`. Keep project
-guidance shared with user files through links in either direction and name
-the linked file or folder. Independent project cleanup still proceeds.
+resolves to the same entry in user config, even with `--yes`. When cleanup
+would change user guidance through links in either direction, preserve the
+guidance and name the linked file or folder. A project-only skill file or
+skill directory link can still be unlinked without editing its destination.
+Independent project cleanup still proceeds.
 Interactive retries omit `--yes`. When the last MCP entry was removed,
 a new uninstall could clean guidance for every tool. For guidance failures
 with retained tools, show how to clean the affected file by hand. Keep

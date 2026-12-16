@@ -47,9 +47,9 @@ impl Outcome {
     fn clean(&mut self, targets: &[Target], protected: &[Target], links: &HashSet<PathBuf>) {
         let protected = links::Protected::new(protected);
         for target in targets {
-            if let Some(owner) = protected.retained_by(target) {
+            if let Some(pair) = protected.retained_by(target) {
                 if target.has_guidance().unwrap_or(false) {
-                    self.protected.push((target.path.clone(), owner.to_owned()));
+                    self.protected.push(pair);
                 }
                 continue;
             }

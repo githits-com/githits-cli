@@ -1268,6 +1268,10 @@ def check_uninstall_terminal(commands):
                     stub = binaries / "claude"
                     stub.write_bytes(b"#!/bin/sh\nexit 0\n")
                     stub.chmod(0o755)
+            if scenario == "cross-reverse":
+                (cwd / ".cursor").mkdir()
+                (home / cursor).rename(cwd / cursor)
+                (home / cursor).symlink_to(cwd / cursor)
             if scenario == "cross-invalid":
                 (home / cursor).write_bytes(b'{"other":"\xff","mcpServers":{"githits":{}}}')
             if scenario in ("cross", "cross-invalid"):
@@ -1309,6 +1313,11 @@ def check_uninstall_terminal(commands):
                 path.write_bytes(b"cli")
             if scenario == "mcp-only":
                 (home / skill).unlink()
+            if scenario == "references":
+                refs = (home / skill).parent / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("keep")
+                ((cwd / skill).parent / "references").symlink_to(refs)
             if scenario in ("linked-guidance", "reverse-guidance"):
                 (cwd / skill).unlink()
                 (cwd / skill).parent.rmdir()
@@ -1427,25 +1436,30 @@ def check_uninstall_terminal(commands):
         assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
     code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
     assert code == 0 and b"Kept GitHits guidance" not in output, output
-    for scenario in ("linked-guidance", "reverse-guidance"):
+    for scenario in ("linked-guidance", "reverse-guidance", "references"):
         code, output, before, after = execute(commands[1], ["uninstall", "--project", "--yes"], [], scenario)
         assert code == 0 and {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {Path("project/.mcp.json")}, output
         text = b" ".join(output.split())
+        if scenario == "references":
+            assert b"Kept `./.agents/skills/githits-code/references`: it links to your user folder `~/.agents/skills/githits-code/references`." in text, text
+            continue
         if scenario == "linked-guidance":
             assert b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`." in text, text
         else:
             assert b"Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it." in text, text
         assert b"Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`." in text, text
-    for scenario in ("cross", "cross-invalid", "home"):
+    for scenario in ("cross", "cross-invalid", "cross-reverse", "home"):
         for args, steps in [(["uninstall", "--project", "--yes"], []),
                             (["uninstall"], [(scope, b"\x1b[B\r")])]:
             code, output, before, after = execute(commands[1], args, steps, scenario)
             assert code == 1 and before == after, output
             text = b" ".join(output.split())
             assert text.endswith(b"No changes made."), text
+            assert b"run in a terminal:" in text, text
             if scenario != "home":
-                assert b"Cursor config links to your user Cursor config" in text, text
-                assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
+                assert b"Cursor config is the same file as your user Cursor config" in text, text
+                path = b"./.cursor/mcp.json" if scenario == "cross-reverse" else b"~/.cursor/mcp.json"
+                assert path in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text
     for scenario in ("permission", "mixed"):
@@ -1459,7 +1473,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+18} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+21} cases)")
 
 
 def compare_terminal_yes(commands):

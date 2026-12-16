@@ -188,7 +188,7 @@ impl<'a> Removal<'a> {
         {
             return self.reject(
                 "Your home folder is not a project: its config files are your user config.",
-                "To remove GitHits from your tools, run:",
+                "To remove GitHits from your tools, run in a terminal:",
                 &command(false, false, args.keep_guidance),
             );
         }
@@ -202,7 +202,7 @@ impl<'a> Removal<'a> {
             if let Some(reason) = self.shared_entry(&plan, Scope::Project, &[]) {
                 return self.reject(
                     &reason,
-                    "Give the project its own config file, then run:",
+                    "Give the project its own config file, then run in a terminal:",
                     &args.command(false),
                 );
             }
@@ -415,9 +415,9 @@ impl<'a> Removal<'a> {
                 let name = &self.catalog.hosts[plan.id].name;
                 return Some(match scope {
                     Scope::Project => format!(
-                        "This project's {name} config links to your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
+                        "This project's {name} config is the same file as your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
                         host.name,
-                        self.paths.display(&user.path)
+                        self.paths.display(&target)
                     ),
                     Scope::User => format!(
                         "{name} and {} share the GitHits entry in `{}`.",
