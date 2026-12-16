@@ -415,6 +415,8 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(parsed.query).toContain(
       "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
     );
+    expect(parsed.query).toContain("identifiedExpression");
+    expect(parsed.query).not.toContain("publishedArtifacts");
     expect(parsed.query).not.toContain("packageSummary");
     expect(parsed.query).toContain(
       "recentChangelogs(limit: 3) @include(if: $includeVerboseFields)",
@@ -457,6 +459,9 @@ describe("PackageIntelligenceServiceImpl", () => {
     });
 
     const parsed = JSON.parse(capturedBody ?? "{}");
+    expect(parsed.query).not.toMatch(
+      /identifiedExpression|publisherEvidence|publishedArtifacts/,
+    );
     expect(parsed.variables.includeVerboseFields).toBe(false);
     expect(parsed.query).toContain(
       "versionCount @include(if: $includeVerboseFields)",
@@ -4535,8 +4540,8 @@ describe("packageSummaryBatch", () => {
 
   it.each([
     [false, false, 103],
-    [true, false, 115],
-    [true, true, 111],
+    [true, false, 148],
+    [true, true, 136],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4587,6 +4592,19 @@ describe("packageSummaryBatch", () => {
           : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
       expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
+      expect(query.includes("identifiedExpression")).toBe(includeVerboseFields);
+      expect(query.includes("publisherEvidence")).toBe(includeVerboseFields);
+      expect(query.includes("readTarget")).toBe(includeVerboseFields);
+      expect(query.includes("fileSelection { blockers { path } }")).toBe(
+        includeVerboseFields,
+      );
+      expect(query.includes("publishedArtifacts")).toBe(
+        includeVerboseFields && !compactJson,
+      );
+      expect(query).not.toMatch(
+        /\b(content|originalText|bytesBase64|escapedText)\b/,
+      );
+      expect(query).toContain("upstreamSupport");
       expect(query).toContain("statusEvidence { source observedAt");
       expect(query.includes("observedAt status")).toBe(includeVerboseFields);
       expect(query.includes("observedAt status authority method")).toBe(
@@ -4631,6 +4649,91 @@ describe("packageSummaryBatch", () => {
       ).toEqual(["5.2.1", "4.21.2", "2.32.5", "4.21.2"]);
     },
   );
+
+  it("keeps unresolved publisher links and exact archive retrieval coordinates on their releases", async () => {
+    const unresolved = {
+      displayValue: "See license URL",
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              scope: "RELEASE",
+              field: "licenseUrl",
+              statements: ["https://example.org/license"],
+            },
+          },
+        ],
+      },
+      repositoryInspectionAttempt: {
+        state: "failed",
+        cause: ["version_not_resolved"],
+      },
+      limitations: [
+        {
+          code: "REFERENCE_UNREAD",
+          source: "PUBLISHER",
+          message: "Unread reference.",
+        },
+      ],
+    };
+    const archive = {
+      identifiedExpression: "zlib-acknowledgement",
+      kind: "PUBLISHED_ARTIFACT",
+      publishedArtifacts: [
+        {
+          archiveUrl: "https://example.org/nunit.nupkg",
+          files: [
+            {
+              originalAvailable: true,
+              retrieval: {
+                path: "./license.txt",
+                archiveSha256: "a".repeat(64),
+                readerRevision: 1,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const targets = [
+      { registry: "NUGET", packageName: "log4net", version: "2.0.3" },
+      { registry: "NUGET", packageName: "NUnit", version: "2.6.4" },
+    ] as const;
+    const wire = mock(() =>
+      Promise.resolve(
+        jsonResponse({
+          data: {
+            packageInfoBatch: targets.map(
+              ({ packageName, version }, index) => ({
+                info: {
+                  package: { name: packageName },
+                  selectedVersion: {
+                    resolvedVersion: version,
+                    isLatest: false,
+                    licenseInfo: [unresolved, archive][index],
+                  },
+                },
+              }),
+            ),
+          },
+        }),
+      ),
+    );
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      asFetchFn(wire),
+    );
+    const results = await service.packageSummaryBatch({
+      targets,
+      includeVerboseFields: true,
+    });
+    expect(results).toMatchObject([
+      { info: { package: { version: "2.0.3", licenseInfo: unresolved } } },
+      { info: { package: { version: "2.6.4", licenseInfo: archive } } },
+    ]);
+  });
 
   it("keeps typed withdrawal, lookup, validation and nullable evidence errors at their index", async () => {
     const selected = {

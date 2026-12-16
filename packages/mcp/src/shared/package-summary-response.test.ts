@@ -668,6 +668,150 @@ describe("formatPackageSummaryTerminal", () => {
 });
 
 describe("selected release and registry pointer", () => {
+  it("distinguishes unresolved links from release assertions on both surfaces", () => {
+    const fixture = happyFixture();
+    fixture.requestedVersion = fixture.package.version;
+    const url = "https://example.org/actual-publisher-license";
+    fixture.package.licenseInfo = {
+      displayValue: "See license URL",
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              scope: "RELEASE",
+              field: "licenseUrl",
+              statements: [url],
+            },
+          },
+        ],
+      },
+      repositoryInspectionAttempt: {
+        state: "failed",
+        cause: ["version_not_resolved"],
+      },
+      limitations: [
+        {
+          code: "REFERENCE_UNREAD",
+          source: "PUBLISHER",
+          message: "The publisher reference has not been inspected.",
+        },
+      ],
+    };
+    const json = buildPackageSummarySuccessPayload(fixture);
+    expect(json.license).toBeUndefined();
+    expect(json.licenseInfo?.identifiedExpression).toBeNull();
+    expect(formatPackageSummaryTerminal(fixture)).not.toContain(url);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose: true,
+        terminalWidth: 45,
+      });
+      expect(text).toContain("Identified expression: unresolved");
+      expect(text).toContain(url);
+      expect(text).toContain("version_not_resolved");
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "The publisher reference has not been inspected.",
+      );
+    }
+  });
+
+  it("keeps long publisher text in JSON and exposes blocking paths and complete links in text", () => {
+    const fixture = happyFixture();
+    const statement = "BSD License ".repeat(120) + "End of terms";
+    const url = "https://example.org/" + "a".repeat(220);
+    fixture.package.licenseInfo = {
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              field: "license",
+              scope: "RELEASE",
+              statements: [statement, url],
+            },
+          },
+        ],
+      },
+      repositoryEvidence: {
+        repositoryUrl: "https://github.com/pandas-dev/pandas",
+        commitSha: "f".repeat(40),
+        status: "unclassified",
+        files: [],
+        fileSelection: { blockers: [{ path: "LICENSES" }] },
+      },
+    };
+    expect(
+      buildPackageSummarySuccessPayload(fixture).licenseInfo?.publisherEvidence
+        ?.observations[0]?.observation.statements,
+    ).toEqual([statement, url]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose: true,
+        terminalWidth: 60,
+      });
+      expect(text).toContain("BSD License");
+      expect(text).not.toContain("End of terms");
+      expect(text).toContain(surface === "cli" ? "--json" : 'format="json"');
+      expect(text).toContain(url);
+      expect(text).toContain('Blocking path: "LICENSES"');
+    }
+  });
+
+  it("keeps the original archive member and repository read target distinct", () => {
+    const fixture = happyFixture();
+    const commitSha = "ea549b790ae9903f9bf455d0ae4ac31257e89ba1";
+    const target = `github:senchalabs/connect@${commitSha}`;
+    fixture.package.licenseInfo = {
+      identifiedExpression: "MIT",
+      kind: "REPOSITORY_DETECTION",
+      repositoryEvidence: {
+        repositoryUrl: "https://github.com/senchalabs/connect",
+        commitSha,
+        status: "classified",
+        fileSelection: null,
+        files: [
+          { readTarget: { target, path: "LICENSE" } },
+          { readTarget: { target, path: "licenses/\tNOTICE" } },
+        ],
+      },
+    };
+    const text = formatPackageSummaryTerminal(fixture, { verbose: true });
+    expect(text).toContain("Identified expression: MIT");
+    expect(text).toContain(`githits read '${target}' 'LICENSE'`);
+
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose: true, surface: "mcp" }),
+    ).toContain(`read target="${target}" path="LICENSE"`);
+    fixture.package.licenseInfo = {
+      identifiedExpression: "zlib-acknowledgement",
+      kind: "PUBLISHED_ARTIFACT",
+      publishedArtifacts: [
+        {
+          archiveUrl: "https://example.org/nunit.nupkg",
+          files: [
+            {
+              originalAvailable: true,
+              retrieval: {
+                path: "./License  Terms.txt",
+                archiveSha256: "b".repeat(64),
+                readerRevision: 1,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const archive = formatPackageSummaryTerminal(fixture, { verbose: true });
+    expect(archive).toContain("Identified expression: zlib-acknowledgement");
+    expect(archive).toContain('"./License  Terms.txt"');
+    expect(archive).toContain("b".repeat(64));
+    expect(archive).not.toContain(target);
+    expect(text).toContain(`githits read '${target}' $'licenses/\\x09NOTICE'`);
+  });
+
   it("preserves the unpinned license label and scopes pinned license context", () => {
     const fixture = happyFixture();
     fixture.package.license = "Apache-2.0";

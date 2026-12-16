@@ -197,7 +197,16 @@ describe("package summary release selection", () => {
       expect(request.query).toMatch(
         /\blatestVersion\s+latestVersionPublishedAt @include/,
       );
-      expect(request.query).not.toMatch(/\b(htmlUrl|statements)\b/);
+      // Publisher statements are independent of changelog statements.
+      expect(request.query.split("changelog @include")[1]).not.toMatch(
+        /\b(htmlUrl|statements)\b/,
+      );
+      expect(request.query.includes("publishedArtifacts")).toBe(
+        includeVerboseFields,
+      );
+      expect(request.query).not.toMatch(
+        /\b(content|originalText|bytesBase64|escapedText)\b/,
+      );
     },
   );
 
