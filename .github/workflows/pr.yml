@@ -6,6 +6,11 @@ on:
 
 permissions: {}
 
+# A newer push to the same pull request supersedes the run in progress.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml

@@ -5,6 +5,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::fs;
 use std::process::Command as Process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn test_bun() -> PathBuf {
     env::split_paths(&env::var_os("PATH").unwrap())
@@ -38,26 +39,19 @@ fn compare_init_hosts_alias_removal() {
 #[ignore = "requires Bun and the TypeScript workspace"]
 fn compare_init_hosts_commands() {
     let bun = test_bun();
+    let catalog = Catalog::load();
+    let mut cases = Vec::new();
     for scenario in ["failed-inspection", "settings-warning", "project-adapter"] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "install",
-            scenario,
-        );
+        cases.push(("pi", "pi", Profile::Local, Scope::User, "install", scenario));
     }
-    compare(
-        &bun,
+    cases.push((
         "pi",
         "pi",
         Profile::Local,
         Scope::Project,
         "install",
         "project-adapter",
-    );
+    ));
     for scenario in [
         "project-adapter",
         "settings-warning",
@@ -66,17 +60,8 @@ fn compare_init_hosts_commands() {
         "failed-verification",
         "failed-inspection",
     ] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "remove",
-            scenario,
-        );
+        cases.push(("pi", "pi", Profile::Local, Scope::User, "remove", scenario));
     }
-    let catalog = Catalog::load();
     for (id, host) in &catalog.hosts {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths {
@@ -103,7 +88,7 @@ fn compare_init_hosts_commands() {
                     ("remove", "missing"),
                     ("remove", "stale"),
                 ] {
-                    compare(&bun, id, binary, profile, scope, action, scenario);
+                    cases.push((id, binary, profile, scope, action, scenario));
                 }
             }
         }
@@ -128,17 +113,9 @@ fn compare_init_hosts_commands() {
         ("amazon-q-cli", "qchat", "install", "fresh"),
         ("amazon-q-cli", "qchat", "remove", "replace"),
     ] {
-        compare(&bun, id, binary, Profile::Local, Scope::User, action, case);
+        cases.push((id, binary, Profile::Local, Scope::User, action, case));
     }
-    compare(
-        &bun,
-        "pi",
-        "pi",
-        Profile::Local,
-        Scope::User,
-        "install",
-        "global",
-    );
+    cases.push(("pi", "pi", Profile::Local, Scope::User, "install", "global"));
     for profile in [Profile::Local, Profile::Remote] {
         for scope in [Scope::User, Scope::Project] {
             for scenario in [
@@ -151,39 +128,23 @@ fn compare_init_hosts_commands() {
                 "malformed",
                 "lost-probe",
             ] {
-                compare(&bun, "pi", "pi", profile, scope, "install", scenario);
+                cases.push(("pi", "pi", profile, scope, "install", scenario));
             }
-            compare(&bun, "pi", "pi", profile, scope, "remove", "both");
+            cases.push(("pi", "pi", profile, scope, "remove", "both"));
         }
         for order in ["pi-first", "claude-first"] {
-            compare(&bun, "pi", "pi", profile, Scope::Project, "install", order);
+            cases.push(("pi", "pi", profile, Scope::Project, "install", order));
         }
         for (id, binary) in [
             ("claude-code", "claude"),
             ("codex-cli", "codex"),
             ("gemini-cli", "gemini"),
         ] {
-            compare(
-                &bun,
-                id,
-                binary,
-                profile,
-                Scope::Project,
-                "install",
-                "fresh",
-            );
+            cases.push((id, binary, profile, Scope::Project, "install", "fresh"));
         }
     }
     for (id, binary) in [("amazon-q-cli", "qchat"), ("codex-cli", "codex")] {
-        compare(
-            &bun,
-            id,
-            binary,
-            Profile::Remote,
-            Scope::User,
-            "install",
-            "fresh",
-        );
+        cases.push((id, binary, Profile::Remote, Scope::User, "install", "fresh"));
     }
     for scenario in [
         "file-only",
@@ -194,16 +155,26 @@ fn compare_init_hosts_commands() {
         "bad-entry",
         "lost-probe",
     ] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "remove",
-            scenario,
-        );
+        cases.push(("pi", "pi", Profile::Local, Scope::User, "remove", scenario));
     }
+    // Each case has its own home and keeps two Bun processes busy: the CLI and
+    // the stub it probes. One case per two cores stays within the 5 s probe limit.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism()
+            .unwrap()
+            .get()
+            .div_ceil(2)
+        {
+            scope.spawn(|| {
+                while let Some((id, binary, profile, scope, action, scenario)) =
+                    cases.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    compare(&bun, id, binary, *profile, *scope, action, scenario);
+                }
+            });
+        }
+    });
 }
 
 fn compare(

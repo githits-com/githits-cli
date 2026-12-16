@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from parallel_cases import each_case
+
 
 def snapshot(base):
     tree = {}
@@ -193,7 +195,8 @@ def compare_uninstall(commands):
                    "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated",
                    "command-claude-case", "pi-settings", "pi-stale", "command-codex-absent",
                    "command-gemini-absent", "command-codex-stale", "command-claude-stale", "command-q-stale")]
-    for flags, scenario in cases:
+
+    def check(flags, scenario):
         args = flags.split()
         control, native = [exercise(cli, args, scenario) for cli in commands]
         status, out, err, before, after = native
@@ -267,4 +270,6 @@ def compare_uninstall(commands):
                 assert "githits-code" in out and "shared" in out, out
             if not status and "--yes" not in args and scenario != "empty":
                 assert "npx -y githits@latest uninstall" in out and "--yes" in out
+
+    each_case(check, cases)
     print(f"PASS uninstall comparisons ({len(cases)} cases)")
