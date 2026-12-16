@@ -373,10 +373,11 @@ on transitive package rows in the public aggregate. JSON also needs them on
 current-version advisories. Latest version, advisory assessment, statement
 evidence, ranking, migration guides and Pub admission remain public API gaps.
 Standalone changelog statements differ from upgrade review's range analysis.
-Complete statement evidence in the aggregate waits on the planned single-call
-backend field described in the
-[open backlog](open-backlog.md#single-call-statement-evidence); the public API
-replaces its per-package paging prerequisite with that field.
+The backend now serves [complete statement evidence](../implementation/pkg-upgrade-review.md#backend-operation-and-projections)
+on dev. The public API still needs to expose that selection in the aggregate
+so the Rust CLI and MCP can show the same evidence. Verify both hosts and the
+public API relay with the [30-review Django batch](open-backlog.md#mcp-output-size-for-large-upgrade-reviews),
+including peak memory and completion within the existing timeouts.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and

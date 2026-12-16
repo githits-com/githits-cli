@@ -127,8 +127,8 @@ export function buildPackageUpgradeReviewRequest(
     : undefined;
   const changesSelection: UpgradeChangelogSelection =
     explicitChanges ?? "focused";
-  // The API excludes null classifications under every tier filter. Keep them
-  // in the implicit focused view and omit known no-impact items at presentation.
+  // Injected MCP providers predating named selections still use these tiers.
+  // Leave focused unfiltered for them so unassessed statements survive.
   const statementTiers: ChangelogStatementTier[] | undefined =
     changesSelection === "actionable"
       ? ["MUST_ACT"]

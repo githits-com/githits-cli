@@ -211,6 +211,7 @@ describe("package_upgrade_review parity", () => {
             ...params.packages[1]!,
           });
         } else {
+          // Simulate an injected provider that only knows the original tier filter.
           const items = params.statementTiers
             ? []
             : [null, { tier: "NO_IMPACT" as const, ambiguous: false }].map(

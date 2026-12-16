@@ -1057,7 +1057,7 @@ Use `..` for positional and repeatable `--package` ranges. The legacy `->`
 delimiter is rejected with guidance to use `..`.
 
 `--changes <view>` accepts `actionable`, `important`, or `all`. Omitted or blank
-input selects `focused` (`MUST_ACT`, `SHOULD_KNOW`, and `UNCLASSIFIED`).
+input selects `focused`, which excludes only classified `NO_IMPACT` statements.
 `actionable` selects `MUST_ACT`, including uncertain labels; `important` selects
 `MUST_ACT` and `SHOULD_KNOW`; `all` includes every parsed statement, including
 no-impact, null-classification, and oversized units. This upgrade-review default
@@ -1066,17 +1066,14 @@ is focused; standalone `pkg changelog` still defaults to all parsed statements.
 The human-readable CLI and MCP `pkg_upgrade_review` output use one shared
 formatter. It starts with `Upgrade review - N package(s)`, adds one
 `Across packages:` line and a triage table only for batches. Compact batch text
-does not fetch statement pages. Its coverage counters and row ranking use
+does not fetch statements. Its coverage counters and row ranking use
 whole-range evidence, regardless of `--changes`; default rows are sorted by
 confident action-statement totals and include classification coverage,
 peer-change, and compatibility-note counts.
 
-The public 30-package limit and one initial aggregate request remain; detailed
-reports continue only matching statement pages. Dev-only
-measurements put 30-package JSON at 475 units and triage at 391, both below the
-500-unit limit. The new aggregate statement field passes on dev; production availability must
-be confirmed before releasing this migration.
-See [Upgrade review](pkg-upgrade-review.md) for evidence.
+One aggregate request covers up to 30 packages, including all matching
+statement evidence for detailed reports. See [Upgrade review](pkg-upgrade-review.md)
+for the projections and backend requirements.
 
 Single-package and verbose batch reports show identity, security, deprecation,
 Changes, compatibility, dependencies, dependency issues, and unknown evidence.
@@ -1085,8 +1082,8 @@ comparison remains visible. CLI and MCP text omit missing deprecation metadata.
 Missing target security assessments remain visible in the security comparison.
 The formatter reports evidence and makes no approval or safety decision.
 
-Detailed Changes output renders all matching statements from their paginated
-pages as source-ordered bullets with nearby source links and context. Known and
+Detailed Changes output renders all matching statements
+as source-ordered bullets with nearby source links and context. Known and
 kindless tiers use bracketed tags; ambiguous labels are marked uncertain. It
 has no tier headings, global numbered reference table, or duplicate sampled-note
 previews.
