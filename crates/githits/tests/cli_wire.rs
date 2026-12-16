@@ -5113,6 +5113,12 @@ mod vulnerability_batch {
                 ] {
                     assert!(text.contains(expected), "{text}");
                 }
+                let check = text.find("1 unresolved advisory check").unwrap();
+                let finding = text.find("GHSA-example | unknown").unwrap();
+                assert!(
+                    text.find(SPECS[1]).unwrap() < check && check < finding,
+                    "{text}"
+                );
                 assert_eq!(text.matches("No known").count(), 2, "{text}");
                 assert_eq!(text.matches("Fixture 1 security support ended").count(), 2);
             }
