@@ -28,13 +28,6 @@ pub(super) enum Outcome {
         source: status::FailedCheck,
         after: bool,
     },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "native uninstall will report the failed package check"
-        )
-    )]
     PiUnchecked {
         binary: String,
         settings: Option<String>,
@@ -101,10 +94,11 @@ pub(super) struct Plan<'a> {
     alias: Option<&'a HostedAlias>,
     catalog: &'a Catalog,
     paths: &'a Paths<'a>,
-    id: &'a str,
+    pub(super) id: &'a str,
     profile: Profile,
     scope: Scope,
-    route: Route<'a>,
+    pub(super) route: Route<'a>,
+    pub(super) adapter_present: bool,
     action: Action,
     steps: Vec<Step<'a>>,
 }
@@ -142,6 +136,7 @@ impl Catalog {
         } else {
             scan.command_alias.as_ref()
         };
+        let mut adapter_present = false;
         let steps = match route.method {
             Method::ConfigFile => vec![Step::File],
             Method::Cli => {
@@ -158,20 +153,22 @@ impl Catalog {
                 let binary = binary?;
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
                 let name = binary.to_str()?;
-                if removing && let Err(failure) = status::inspect_pi(binary, scope).await {
-                    if !file::has_entry(&route) {
-                        return None;
+                let adapter = |verb: &str| {
+                    Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]))
+                };
+                if removing {
+                    match status::inspect_pi(binary, scope).await {
+                        Ok(check) => {
+                            adapter_present = check == Check::Configured;
+                            vec![Step::File, adapter("remove")]
+                        }
+                        Err(failure) if matches!(file::has_entry(&route), Ok(true)) => {
+                            vec![Step::FileWithoutAdapter(name, failure)]
+                        }
+                        Err(_) => return None,
                     }
-                    vec![Step::FileWithoutAdapter(name, failure)]
                 } else {
-                    let verb = if removing { "remove" } else { "install" };
-                    let adapter =
-                        Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]));
-                    if removing {
-                        vec![Step::File, adapter]
-                    } else {
-                        vec![adapter, Step::File]
-                    }
+                    vec![adapter("install"), Step::File]
                 }
             }
         };
@@ -184,15 +181,12 @@ impl Catalog {
             scope,
             route,
             action,
+            adapter_present,
             steps,
         })
     }
 
     /// Project uninstall walks the catalog without discovery. Claude and Pi share one entry.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "project uninstall is wired separately")
-    )]
     pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
         let mut seen = HashSet::new();
         self.hosts
@@ -213,6 +207,7 @@ impl Catalog {
                     scope: Scope::Project,
                     route,
                     action: Action::Remove,
+                    adapter_present: false,
                     steps: vec![Step::File],
                 })
             })
@@ -506,6 +501,22 @@ impl Plan<'_> {
                         after: true,
                     };
                     return result;
+                }
+                // The package command runs after the file transaction and may
+                // have restored the entry. Verify both parts of Pi removal.
+                if check == Check::NotConfigured {
+                    match file::has_entry(&self.route) {
+                        Ok(false) => (),
+                        Ok(true) => {
+                            result.outcome =
+                                Outcome::VerificationFailed(State::Checked(Check::Configured));
+                            return result;
+                        }
+                        Err(error) => {
+                            result.outcome = Outcome::FileFailed(error);
+                            return result;
+                        }
+                    }
                 }
                 State::Checked(check)
             } else {

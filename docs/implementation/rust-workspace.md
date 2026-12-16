@@ -764,6 +764,17 @@ to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
 bytes. On removal drop at most one preceding blank separator at EOF or
 before another blank line. Keep the paragraph break before following text.
 
+### Uninstall
+
+Both `uninstall` and `init uninstall` use the same removal coordinator. It
+rejects setup flags before discovery, inspects project files without probing
+tools, and runs user removals through the same file and command transactions
+as setup. After removing the Pi adapter, verify both the package list and
+the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
+independent of how consent is collected. The staged binary supports redirected
+sessions and `--yes`. Interactive removal without `--yes` exits with an
+explanation before discovery until the shared prompts are available.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
@@ -778,7 +789,9 @@ After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
 root. It compares setup output, exit codes, agent detection and stdio
 discovery in isolated homes and projects. Detection cases also compare
-the files before and after each invocation.
+the files before and after each invocation. Uninstall comparisons check
+both spellings, setup-option rejection, ordered tool calls, failure recovery
+and the resulting file bytes and links.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
 

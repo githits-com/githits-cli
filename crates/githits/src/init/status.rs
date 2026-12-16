@@ -251,6 +251,14 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
                 Err(_) => (Status(Check::ProbeFailed), None),
             }
         }
+        Err(error)
+            if error.kind() == io::ErrorKind::InvalidData
+                && selection.is_none()
+                && route.method == Method::Cli
+                && matches!(config::file::has_entry(route), Ok(false)) =>
+        {
+            (Status(Check::NotConfigured), None)
+        }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             detail = Some(config::file::Diagnostic::Encoding);
             (Status(Check::ProbeFailed), Some(FileError::InvalidUtf8))

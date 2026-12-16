@@ -11,7 +11,6 @@ pub(super) fn linked(path: &Path) -> bool {
 
 // A link may belong to a tool omitted from this uninstall. Its target
 // must remain usable even when the last managed block goes away.
-#[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
 pub(super) fn instruction_targets(scope: Scope, base: &Path) -> HashSet<PathBuf> {
     GUIDANCE
         .instructions

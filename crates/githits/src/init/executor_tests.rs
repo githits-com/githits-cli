@@ -453,12 +453,19 @@ fn compare(
                     assert_eq!(result["outcome"], "failed", "{result}");
                     assert_eq!(result["changes"].as_array().unwrap().len(), 1);
                     let summary = result["error"].as_str().unwrap();
-                    assert!(summary.ends_with("\n\n  npx -y githits@latest uninstall --yes"));
+                    let indent = if native { "\n      " } else { "\n\n  " };
+                    assert!(
+                        summary
+                            .ends_with(&format!("{indent}npx -y githits@latest uninstall --yes"))
+                    );
                     if scenario == "settings-warning" {
                         assert!(summary.contains("settings.json`"));
                     } else {
                         assert!(summary.contains("`pi list` failed."));
                     }
+                    // The native list nests recovery under the failed item.
+                    result["error"] =
+                        json!(summary.split_whitespace().collect::<Vec<_>>().join(" "));
                     assert!(!fs::read_to_string(&target).unwrap().contains("old"));
                     assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
@@ -616,14 +623,10 @@ async fn isolated_commands() {
                 ("failed", Some(summary.as_str()))
             }
             Outcome::PiUnchecked { binary, settings } => {
-                let row;
-                (row, summary) = report::text::pi_unchecked(
-                    &catalog,
-                    binary,
-                    settings.as_deref(),
+                summary = report::text::Printer::new(&catalog, true).problems(
+                    &[report::text::pi_unchecked(binary, settings.as_deref())],
                     "npx -y githits@latest uninstall --yes",
                 );
-                assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))
             }
             Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
