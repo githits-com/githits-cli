@@ -43,7 +43,7 @@ struct Prompt {
     color: bool,
 }
 
-/// Return the original index. Esc and EOF return None. Ctrl-C returns
+/// Return the original index. Esc, Ctrl-D and EOF return None. Ctrl-C returns
 /// ErrorKind::Interrupted after cleanup so the caller can preserve exit status.
 pub(crate) async fn select(
     question: &str,
@@ -56,7 +56,7 @@ pub(crate) async fn select(
         .map(|p| p.focus))
 }
 
-/// An empty selection is Some(vec![]). Esc and EOF return None.
+/// An empty selection is Some(vec![]). Esc, Ctrl-D and EOF return None.
 /// Ctrl-C returns ErrorKind::Interrupted after cleanup.
 pub(crate) async fn multi_select(
     question: &str,
@@ -68,7 +68,7 @@ pub(crate) async fn multi_select(
         .map(|p| p.checked().collect()))
 }
 
-/// A decline is Some(false). Esc and EOF return None.
+/// A decline is Some(false). Esc, Ctrl-D and EOF return None.
 /// Ctrl-C returns ErrorKind::Interrupted after cleanup.
 pub(crate) async fn confirm(
     question: &str,
@@ -235,6 +235,8 @@ struct Screen {
 impl Screen {
     fn clear(&mut self) -> io::Result<()> {
         if self.lines > 0 {
+            // Between key reads the terminal may echo a key below the frame.
+            self.term.clear_line()?;
             self.term.clear_last_lines(self.lines)?;
             self.lines = 0;
         }

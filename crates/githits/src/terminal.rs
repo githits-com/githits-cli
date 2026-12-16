@@ -7,7 +7,12 @@ pub(crate) fn stdout_width(fallback_width: usize) -> usize {
 }
 
 pub(crate) fn stdout_color() -> bool {
-    stdout().is_terminal() && env::var_os("NO_COLOR").is_none()
+    let color = stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
+    // A Windows console can be a TTY with ANSI processing disabled.
+    // Console enables it when supported, otherwise use plain text.
+    #[cfg(windows)]
+    let color = color && console::Term::stdout().features().colors_supported();
+    color
 }
 
 pub(crate) fn stderr_width(fallback_width: usize) -> usize {

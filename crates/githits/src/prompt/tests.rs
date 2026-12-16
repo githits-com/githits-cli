@@ -166,6 +166,18 @@ async fn interactive_child() {
     #[cfg(windows)]
     let before = input_mode();
     #[cfg(unix)]
+    if case == "echo" {
+        let mut screen = Screen {
+            term: Term::stdout(),
+            lines: 0,
+        };
+        screen.term.hide_cursor().unwrap();
+        screen.show(&["A question".into()]).unwrap();
+        // Simulate an arrow echoed in canonical mode between key reads.
+        screen.term.write_str("^[[B").unwrap();
+        return;
+    }
+    #[cfg(unix)]
     if case == "child" {
         use nix::sys::signal::{SigSet, Signal};
         let before = SigSet::thread_get_mask().unwrap();
@@ -190,6 +202,19 @@ async fn interactive_child() {
         );
         child.wait().await.unwrap();
         return;
+    }
+    #[cfg(windows)]
+    let output_mode = || {
+        use winsafe::{HSTD, co};
+        let output = HSTD::GetStdHandle(co::STD_HANDLE::OUTPUT).unwrap().leak();
+        (output, co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+    };
+    #[cfg(windows)]
+    if case == "color" {
+        let (output, vt) = output_mode();
+        output
+            .SetConsoleMode(output.GetConsoleMode().unwrap() & !vt)
+            .unwrap();
     }
     if case == "success" {
         let mut choices = vec![
@@ -230,6 +255,11 @@ async fn interactive_child() {
     }
     #[cfg(windows)]
     assert_eq!(input_mode(), before);
+    #[cfg(windows)]
+    if case == "color" {
+        let (output, vt) = output_mode();
+        assert_eq!(output.GetConsoleMode().unwrap() & vt, vt);
+    }
 }
 
 #[test]

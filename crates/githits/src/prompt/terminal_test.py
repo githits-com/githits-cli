@@ -32,13 +32,15 @@ def exercise(case, send, receive):
 
 
 def unix(case):
+    import fcntl
+    import struct
     import pty
     import select
     import termios
     import tty
 
     master, slave = pty.openpty()
-    termios.tcsetwinsize(slave, (24, 80))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     # macOS sets PENDIN on a canonical-mode transition, including a plain
     # tcsetattr restore. Establish the baseline after the same transition.
     original = termios.tcgetattr(slave)
@@ -63,13 +65,16 @@ def unix(case):
     try:
         with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
-                exercise(case, send, receive)
+                if case != "echo":
+                    exercise(case, send, receive)
                 assert child.wait(timeout=5) == 0, case
                 while select.select([master], [], [], 0)[0]:
                     output.extend(os.read(master, 8192))
                 assert before == termios.tcgetattr(slave)
                 assert output.count(b"\x1b[?25l") == output.count(b"\x1b[?25h") > 0
                 assert b"\x1b[1;36m" not in output
+                if case == "echo":
+                    assert b"^[[B\r\x1b[2K" in output, output[-500:]
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -170,7 +175,7 @@ def windows(case):
                 receive(b"(Y/n)")
                 os.write(writer, b"n\r")
             else:
-                os.write(writer, {"escape": b"\x1b", "ctrl-c": b"\x03"}[case])
+                os.write(writer, {"escape": b"\x1b", "color": b"\x1b", "ctrl-c": b"\x03"}[case])
             assert api.WaitForSingleObject(process, 5000) == 0, case
             status = w.DWORD()
             check(api.GetExitCodeProcess(process, c.byref(status)))
@@ -180,9 +185,13 @@ def windows(case):
                 api.TerminateProcess(process, 1)
 
 
-for scenario in ["success", "escape", "ctrl-c", "eof", "child", "pipe"]:
+for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "pipe", "color"]:
     os.environ["GITHITS_PROMPT_TEST_CHILD"] = scenario
-    if scenario == "pipe":
+    if scenario == "color":
+        if sys.platform == "win32":
+            os.environ.pop("NO_COLOR")
+            windows(scenario)
+    elif scenario == "pipe":
         subprocess.run(command, stdin=subprocess.PIPE, timeout=5, check=True)
     elif sys.platform != "win32":
         unix(scenario)

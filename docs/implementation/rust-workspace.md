@@ -800,6 +800,8 @@ pseudo-terminals additionally cover terminal help and mixed input/output.
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
+The prompt tests use Python 3.8 or later (`python3` on Unix, `python` on Windows)
+to drive a pseudoterminal using only the standard library.
 
 ```sh
 cargo build --locked --workspace --release
