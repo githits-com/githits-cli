@@ -224,9 +224,9 @@ const DESCRIPTION_ROUTING: Record<
     ],
   },
   pkg_upgrade_review: {
-    prefix: /^Review package upgrades for upstream security support/,
+    prefix: /^Compare package releases for advisories, breaking changes/,
     exactPrefix:
-      "Review package upgrades for upstream security support, advisories, and changes. ",
+      "Compare package releases for advisories, breaking changes and upstream support. ",
     body: [
       "facts only",
       "not package-level risk or an accept decision",

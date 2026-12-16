@@ -77,7 +77,7 @@ fn package_support_descriptors_preserve_their_first_sentences_and_prefixes() {
         ),
         (
             "pkg_upgrade_review",
-            "Review package upgrades for upstream security support, advisories, and changes.",
+            "Compare package releases for advisories, breaking changes and upstream support.",
         ),
     ] {
         let tool = tools.iter().find(|tool| tool.name == name).unwrap();

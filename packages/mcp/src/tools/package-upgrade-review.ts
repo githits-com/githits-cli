@@ -111,9 +111,9 @@ const schema: ZodRawShape = {
 };
 
 const DESCRIPTION =
-  "Review package upgrades for upstream security support, advisories, and changes. " +
-  "Compare current and target releases for vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
-  "Check whether an upgrade leaves an unsupported release line. Use verbose for support dates and sources when available. " +
+  "Compare package releases for advisories, breaking changes and upstream support. " +
+  "Check whether the current and target releases still receive security fixes. Use verbose for support dates and sources when available. " +
+  "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
   "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
