@@ -1320,8 +1320,8 @@ out of the transport-neutral tool library.
        on the single-thread runtime. On Unix, block SIGCHLD on the reading
        thread only and restore the old mask before returning to the pool.
        Otherwise a late child exit can interrupt the read and look like
-       Ctrl-C. Keep SIGINT unmasked. The library restores input modes
-       after each key. Restore cursor visibility and clear the active
+       Ctrl-C. Keep SIGINT unmasked. Between key reads, keep Ctrl-C
+       in key mode until the question closes. Restore cursor visibility and clear the active
        prompt on every return. Esc and EOF (including Ctrl-D) return
        `Ok(None)` and leave status 0. Ctrl-C returns `ErrorKind::Interrupted`
        so callers can finish cleanup before SIGINT on POSIX or exit 130
@@ -1355,7 +1355,9 @@ out of the transport-neutral tool library.
      Use the shared prompt controls. Keep the existing staged validation,
      redirected-stream instructions, bare MCP entry and terminal `--yes`
      path independent of keyboard input. Uninstall owns its own dispatch.
-     - Resolve the route before detection. Offer hosted MCP by default,
+     - Gate questions with `terminal::can_prompt()` so redirected streams
+       and unsupported Windows consoles get noninteractive instructions.
+       Resolve the route before detection. Offer hosted MCP by default,
        local-first, CLI skills and exit. Respect explicit profile, project
        and guidance flags. Default scope to user. Reject CLI skills with
        `--no-guidance` before probing. Explain project files before review.
@@ -1363,7 +1365,8 @@ out of the transport-neutral tool library.
        from the same catalog-ordered scan used for installation. Unavailable
        tools stay hidden, unsupported or complete rows stay disabled,
        manual targets and missing guidance start checked, and blocked rows
-       stay selectable but unchecked with their reason. Recalculate the
+       stay selectable but unchecked with their reason, omitting staged
+       detection retry advice. Recalculate the
        selected guidance and verification targets after an opt-out.
        Show the directory action only if selected. Skip write confirmation
        for verification-only runs. Keep no tools, manual only, a declined
@@ -1391,16 +1394,22 @@ out of the transport-neutral tool library.
        separate the reload reminder with a blank line.
      - The caller owns cancellation messages and exit status. Escape and
        EOF before writes leave tools unchanged and exit successfully.
-       After terminal cleanup on Ctrl-C, raise SIGINT on POSIX and return
-       130 on Windows or if the raise returns. Tokio keeps its handler
-       installed after a foreground host login. Cover both POSIX outcomes
-       through a pseudoterminal and document this case in the contract.
-     - Verify that terminal Ctrl-C cannot leave the cursor hidden between
-       key reads. Console restores the saved terminal mode during redraw.
-       Exercise a forced redraw with a pending Ctrl-C in an isolated PTY.
-       Keep interrupt input in key mode for the question using
-       the existing terminal APIs. Preserve terminal output flags and
-       restore the original mode and cursor on all exits. Keep confirmation
+       After writes, Escape, EOF and interrupts inside a host command
+       or its recheck keep the setup result (0 or 1) and remaining steps.
+       Ctrl-C at a GitHits prompt takes precedence over that result.
+       Finish cleanup and the update notice, then use signal-hook's
+       `emulate_default_handler(SIGINT)` for init on Unix. This preserves
+       signal death even after a foreground login installed Tokio's handler.
+       Windows returns 130. Leave research alone. Verify shell status 130
+       and WIFSIGNALED before and after a login, both hosted questions
+       after successful and failed setup, and ConPTY status on Windows.
+     - Console restores the saved terminal mode during redraw. Disable
+       ISIG, ICANON and ECHO on Unix and ENABLE_PROCESSED_INPUT on Windows
+       before hiding the cursor. Preserve output flags. Restore the cursor
+       before input mode on every return. Test Ctrl-C between key reads
+       in an isolated PTY. Remove the ConPTY mode workaround, verify mode
+       restoration and check whether echoed-key clearing is still needed.
+       Keep confirmation
        parsing in the shared controls and reuse the whole-answer behavior.
      - Compare guided runs with the built TypeScript CLI in isolated
        pseudoterminals. Check choices, defaults, cancellation at each
@@ -1410,6 +1419,10 @@ out of the transport-neutral tool library.
        of prompts and answers across renderers, including narrow windows
        and no color. Use injected auth outcomes and stub host commands
        only. Rerun prior comparisons including mixed streams and `--yes`.
+       Remove the unused-module allowance on host_auth. Update the prompt,
+       hosted sign-in and interrupt contracts in rust-workspace.md and
+       init-setup-output.md. Add changes/native-guided-setup.added.md
+       with no npm impact.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep
