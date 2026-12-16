@@ -283,7 +283,7 @@ impl<'a> Terminal<'a> {
         let name = |id: &str| self.catalog.hosts[id].name.as_str();
         let list = |ids: &[&str]| {
             if ids.is_empty() {
-                "None".into()
+                "none".into()
             } else {
                 ids.iter().map(|id| name(id)).collect::<Vec<_>>().join(", ")
             }
@@ -301,9 +301,10 @@ impl<'a> Terminal<'a> {
                     local.push(name(id));
                 }
             }
+            let mixed = !local.is_empty() && !remote.is_empty();
             p.prose(&format!(
                 "    MCP transport: {}",
-                install::transport(local, remote)
+                install::transport(local, remote, mixed)
             ));
             let mut replace = Vec::new();
             for &id in &selected.mcp {
@@ -324,7 +325,7 @@ impl<'a> Terminal<'a> {
             }
         }
         p.prose(&format!(
-            "    Guidance targets: {}",
+            "    Skills and instructions: {}",
             list(&selected.guidance.iter().map(|g| g.0).collect::<Vec<_>>())
         ));
         if !selected.unchanged.is_empty() {
@@ -333,11 +334,6 @@ impl<'a> Terminal<'a> {
                 list(&selected.unchanged)
             ));
         }
-        p.prose(if self.options.guidance {
-            "    Supporting instructions: Install"
-        } else {
-            "    Supporting instructions: Do not install"
-        });
         println!();
         for item in REVIEW {
             p.prose(&format!("    • {item}"));

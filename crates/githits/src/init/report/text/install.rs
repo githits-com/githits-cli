@@ -201,20 +201,24 @@ pub(in crate::init) fn sections(
     }
 }
 
-pub(super) fn transport(local: Vec<&str>, remote: Vec<&str>) -> String {
+pub(super) fn transport(local: Vec<&str>, remote: Vec<&str>, show_tools: bool) -> String {
+    let tools = |group| {
+        if show_tools {
+            format!(" for {}", names(group))
+        } else {
+            String::new()
+        }
+    };
     let mut parts = Vec::new();
     if !local.is_empty() {
         parts.push(format!(
-            "local stdio MCP command `{}` for {}",
+            "local stdio MCP command `{}`{}",
             INVOCATION.join(" "),
-            names(local)
+            tools(local)
         ));
     }
     if !remote.is_empty() {
-        parts.push(format!(
-            "remote MCP at {DEFAULT_MCP_URL} for {}",
-            names(remote)
-        ));
+        parts.push(format!("remote MCP at {DEFAULT_MCP_URL}{}", tools(remote)));
     }
     parts.join("; ")
 }
@@ -247,7 +251,7 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
             format!("MCP server \"{key}\" already configured")
         };
         for (n, line) in p
-            .wrap(&format!("    {verb}: {}", transport(local, remote)))
+            .wrap(&format!("    {verb}: {}", transport(local, remote, true)))
             .iter()
             .enumerate()
         {

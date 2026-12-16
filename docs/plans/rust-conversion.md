@@ -159,28 +159,6 @@ root help inventory.
 
 ## Phase 5: Host features
 
-### Init and setup
-
-Build on the [native setup engine](../implementation/native-init.md).
-The [selection and transport rules](../implementation/init-guidance-and-expanded-agent-support.md)
-and [reporting contract](../implementation/init-setup-output.md) apply to
-both hosts. Use the [shared prompts](../implementation/native-init.md#shared-terminal-prompts)
-only on interactive paths. Preserve staged, redirected and terminal `--yes`
-behavior.
-
-Combine guidance targets and supporting instructions on one review line
-in guided and unattended setup in both hosts. Preserve detection and
-installation JSON.
-
-#### Acceptance and assumptions
-
-Run the [setup comparison matrix](../implementation/native-init.md#parity-checks)
-through the binaries, including guided first and repeat runs. Compare
-cancellation, empty selection, ordinary decline and EOF. Record the
-reference SHA and Node version with results. Resolve inherited TypeScript
-defects in both hosts and identify any outstanding differences before
-claiming parity.
-
 ### Error classification and paid request recovery
 
 Preserve HTTP 429 advice and `Retry-After` during native OAuth client

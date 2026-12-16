@@ -1017,7 +1017,6 @@ function printInstallReview(
   scope?: InitSetupScope,
   mcpAgents?: AgentDefinition[],
   guidanceAgents?: AgentDefinition[],
-  installSupportingGuidance?: boolean,
   printTitle: boolean = true,
   unchangedAgents: AgentDefinition[] = [],
 ): void {
@@ -1029,10 +1028,12 @@ function printInstallReview(
   }
   if (mcpAgents) {
     printInitProse(
-      `    MCP tools to configure: ${mcpAgents.length > 0 ? mcpAgents.map((agent) => agent.name).join(", ") : "None"}`,
+      `    MCP tools to configure: ${mcpAgents.length > 0 ? mcpAgents.map((agent) => agent.name).join(", ") : "none"}`,
     );
     if (mcpAgents.length > 0) {
-      printInitProse(`    MCP transport: ${describeMcpTransport(mcpAgents)}`);
+      printInitProse(
+        `    MCP transport: ${describeMcpTransport(mcpAgents, "review")}`,
+      );
       for (const agent of mcpAgents)
         if (agent.resolvedSetupCheckStatus === "disabled")
           printInitProse(
@@ -1049,7 +1050,7 @@ function printInstallReview(
   }
   if (guidanceAgents) {
     printInitProse(
-      `    Guidance targets: ${guidanceAgents.length > 0 ? guidanceAgents.map((agent) => agent.name).join(", ") : "None"}`,
+      `    Skills and instructions: ${guidanceAgents.map((agent) => agent.name).join(", ") || "none"}`,
     );
   }
   if (unchangedAgents.length > 0) {
@@ -1057,19 +1058,7 @@ function printInstallReview(
       `    Already configured: ${unchangedAgents.map((agent) => agent.name).join(", ")}`,
     );
   }
-  if (installSupportingGuidance !== undefined) {
-    printInitProse(
-      `    Supporting instructions: ${installSupportingGuidance ? "Install" : "Do not install"}`,
-    );
-  }
-  if (
-    scope ||
-    mcpAgents ||
-    guidanceAgents ||
-    installSupportingGuidance !== undefined
-  ) {
-    console.log();
-  }
+  if (scope || mcpAgents || guidanceAgents) console.log();
   for (const item of INSTALL_REVIEW_ITEMS) {
     printInitProse(`    • ${item}`);
   }
@@ -1430,15 +1419,22 @@ function formatAgentNames(agents: { name: string }[]): string {
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
 }
 
-function describeMcpTransport(agents: AgentDefinition[]): string {
+function describeMcpTransport(
+  agents: AgentDefinition[],
+  context: "review" | "summary",
+): string {
   const remoteAgents = agents.filter(usesHostedMcp);
   const localAgents = agents.filter((agent) => !usesHostedMcp(agent));
+  const tools = (group: AgentDefinition[]): string =>
+    context === "review" && group.length === agents.length
+      ? ""
+      : ` for ${formatAgentNames(group)}`;
   return [
     localAgents.length
-      ? `local stdio MCP command \`${GITHITS_MCP_INVOCATION.join(" ")}\` for ${formatAgentNames(localAgents)}`
+      ? `local stdio MCP command \`${GITHITS_MCP_INVOCATION.join(" ")}\`${tools(localAgents)}`
       : "",
     remoteAgents.length
-      ? `remote MCP at ${CURSOR_REMOTE_MCP_URL} for ${formatAgentNames(remoteAgents)}`
+      ? `remote MCP at ${CURSOR_REMOTE_MCP_URL}${tools(remoteAgents)}`
       : "",
   ]
     .filter(Boolean)
@@ -4828,7 +4824,7 @@ function printMcpServerSummary(
     const verb = installed
       ? `Configured MCP server "${key}"`
       : `MCP server "${key}" already configured`;
-    const transport = describeMcpTransport(group);
+    const transport = describeMcpTransport(group, "summary");
     const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
     // Reserve two columns for the success prefix while keeping continuations
     // aligned under the first line's text.
@@ -6248,7 +6244,6 @@ export async function initAction(
     setupScope,
     selection.mcpAgents,
     selection.guidanceAgents,
-    installSupportingGuidance,
     false,
     selection.unchangedAgents,
   );
