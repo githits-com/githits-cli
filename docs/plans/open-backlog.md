@@ -1,5 +1,14 @@
 # Open backlog
 
+## Native package license evidence
+
+Before native cutover, close the package license evidence gap. The shared
+`pkg_info` descriptor advertises license evidence, while the native REST
+adapter currently models only the release license string. Verify the public
+API can supply [release evidence](../implementation/tools.md#pkg_info-response-shape)
+and add the native projection and parity checks. Preserve unresolved expressions,
+publisher URLs, pinned reads and verbose-only archive retrieval in ordered batches.
+
 ## Preserve rotated OAuth sessions across credential reads
 
 The cold review of PR #683 found that both clients can lose a rotated refresh

@@ -202,8 +202,35 @@ export interface PackageIdentity {
 }
 
 /** Evidence belongs to the selected release. A null expression is an explicit non-conclusion. */
-export interface PackageOverviewLicenseInfo
-  extends z.infer<typeof licenseEvidenceSchema> {
+export interface PackageOverviewLicenseInfo {
+  identifiedExpression?: string | null;
+  limitations?: Array<{ code: string; source: string; message: string }>;
+  publisherEvidence?: {
+    observations: Array<{
+      observation: { scope: string; field: string; statements: string[] };
+    }>;
+  };
+  repositoryInspectionAttempt?: { state: string; cause: string[] } | null;
+  repositoryEvidence?: {
+    repositoryUrl: string;
+    commitSha: string;
+    status: string;
+    files: Array<{ readTarget: { target: string; path: string | null } }>;
+  } | null;
+  publishedArtifacts?: Array<{
+    archiveUrl: string;
+    files: Array<{
+      originalAvailable: boolean;
+      retrieval: {
+        registry: string;
+        name: string;
+        version: string;
+        path: string | null;
+        archiveSha256: string;
+        readerRevision: number;
+      };
+    }>;
+  }>;
   displayValue?: string;
   releaseValue?: string;
   kind?: string;

@@ -279,13 +279,6 @@ and performance evidence is recorded in [the workspace PR](https://github.com/gi
 [Rust workspace](../implementation/rust-workspace.md) for the embedding contract,
 credential lookup and checks.
 
-Before native cutover, close the package license evidence gap. The shared
-`pkg_info` descriptor advertises license evidence, while the native REST
-adapter currently models only the release license string. Verify the public
-API can supply [release evidence](../implementation/tools.md#pkg_info-response-shape)
-and add the native projection and parity checks. Preserve unresolved expressions,
-publisher URLs, pinned reads and verbose-only archive retrieval in ordered batches.
-
 ## Phase 2: Spike part 2, grep and go/no-go
 
 Rust grep works through the public API from the CLI, stdio MCP and the
