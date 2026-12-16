@@ -77,24 +77,26 @@ const advisory = z.object({
     truncated: z.boolean(),
   }),
 });
-export const advisoryResultSchema = z.object({
+const outcome = z.object({
   status: z.string(),
   advisory: advisory.nullable(),
 });
-export const detailedAdvisoryResultSchema = advisoryResultSchema.extend({
-  advisory: advisory
-    .extend({
-      details: nullable,
-      detailsTruncated: z.boolean(),
-      publishedAt: nullable,
-      modifiedAt: nullable,
-      advisoryPublications: z.object({
-        entries: z.array(detailedPublication),
-        truncated: z.boolean(),
-      }),
-    })
-    .nullable(),
-});
+export const advisoryResultSchema: z.ZodType<AdvisoryResult> = outcome;
+export const detailedAdvisoryResultSchema: z.ZodType<AdvisoryResult> =
+  outcome.extend({
+    advisory: advisory
+      .extend({
+        details: nullable,
+        detailsTruncated: z.boolean(),
+        publishedAt: nullable,
+        modifiedAt: nullable,
+        advisoryPublications: z.object({
+          entries: z.array(detailedPublication),
+          truncated: z.boolean(),
+        }),
+      })
+      .nullable(),
+  });
 
 /** Source declarations stay attached to their publisher original, without range evaluation. */
 export interface AdvisoryResult {
