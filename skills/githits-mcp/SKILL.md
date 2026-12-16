@@ -35,22 +35,32 @@ Use canonical targets without resolution; follow resolver ambiguity rules for un
 
 ## Depth and symbol following
 
-Reuse results. Investigate missing information that could change the implementation, decision, or answer. Stop when enough is known; state material gaps.
+Stop when enough is known; state material gaps.
 
-When implementing, look things up to make a change, not to find changes to make. Draft once you know the entry points and types you will call; let errors and failing checks choose further lookups. Read public signatures, docs, or one example before implementation source. If two lookups have not changed what you will write, write or test the code.
+When the answer is the deliverable or spans files, projects or versions, ask `research`; use `get_example` for cross-project usage patterns.
 
-When the answer is the deliverable or spans files, projects, or versions, ask `research`; use `get_example` for cross-project usage patterns.
+Follow this retrieval workflow to save time and reduce token usage while preserving correctness.
+
+- When implementing, look things up to make a change, not to find changes to make.
+- Write a first version once you know its entry points and the types you will call. Let compile errors and failing checks choose further lookups.
+- Before a lookup, name the exact missing fact that could change your next action. Reuse retrieved snippets that already support that action. Familiar APIs need no lookup.
+- For an unfamiliar API, read its public signature, docs or one focused example. Read implementation source only when an observed error, or required lifecycle or failure behavior, depends on something the public surface leaves unstated.
+- Known API: `read` with `selector`; skip layout discovery unless you need a file. Unknown declaration: `search` with `source: "symbol"`. Occurrences, call sites or text: `grep`.
+- Request `read` with `selector` or `start_line`/`end_line` directly; prefer one selector read over successive small ranges. Reuse retrieved excerpts; fetch only the missing member or range.
+- Batch independent known lookups; inspect results before dependent follow-ups.
+- If two consecutive lookups have not changed what you will write, write or test the code.
+- If a tool call rejects an option or range, fix the syntax before reading the result. After no matches, check the target and path against returned locations, then use `search` with `source: "symbol"` or `list`.
+- Stop when the question is answered.
 
 For usage/setup, an authoritative example or declaration may suffice. For implementation, cover requested behavior, comparison alternatives, and deciding conditions. Keep separate implementations, versions, and execution paths distinct; state which were not inspected. Preserve which function each source assigns behavior to. Establish imports, call shapes, and lifecycle steps required by your code.
 
-Read known symbols with `read` selector before searching. Follow needed helpers/re-exports by declaration name and reuse definitions already read. Follow actual imports/calls: shared names or helpers do not establish shared behavior, and a call site alone does not establish implementation.
+Follow needed helpers/re-exports by declaration name and reuse definitions already read. Follow actual imports/calls: shared names or helpers do not establish shared behavior, and a call site alone does not establish implementation.
 
 ## Retrieval
 
 - Search concepts; literal-grep known text. Regex patterns use grep, never search. Omit project/version terms already in the target.
-- Use known locations before searching again. Revise failed queries from results; do not repeat equivalent searches. After no matches, try `search` with `source: "symbol"` or `list`.
+- Use known locations before searching again. Revise failed queries from results; do not repeat equivalent searches.
 - Use sufficient content directly. Read omitted deciding conditions or bodies; combine nearby needed code and avoid repeated small windows.
-- Batch independent calls with known arguments; inspect results before dependent calls.
 - Reuse returned targets, paths, selectors, and ranges: package-relative paths for packages, repository-relative paths for repositories. Discover docs with `search` and its `source: "docs"` argument; reuse returned site/page locators and exact heading IDs, not titles.
 - Filter/limit output; paginate only for needed information.
 
