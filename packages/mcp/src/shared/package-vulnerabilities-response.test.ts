@@ -3486,6 +3486,58 @@ describe("selected release security support", () => {
       expect(text).not.toContain("\n\n\n");
     },
   );
+  it.each(["END_OF_LIFE", "SUPPORTED", "UNKNOWN", "CONFLICTING"])(
+    "respects undated %s with zero matches and incomplete coverage",
+    (status) => {
+      const report = zeroVulnsFixture();
+      report.security!.assessmentComplete = false;
+      const upstreamSupport = {
+        ...support,
+        status,
+        endsOn: null,
+        securityEvidence: [],
+        statusEvidence: [
+          {
+            source: claim.source,
+            observedAt: claim.observedAt,
+            authority: "PUBLISHER",
+            method: "MANUAL",
+            status: "END_OF_LIFE",
+          },
+        ],
+        gaps: [{ source: claim.source, reason: "SECURITY_DATE_UNKNOWN" }],
+      };
+      report.lifecycle = { ...lifecycle, upstreamSupport };
+      const render = (verbose: boolean): string =>
+        formatPackageVulnerabilitiesTerminal(report, {
+          terminalWidth: 40,
+          verbose,
+        }).replace(/\s+/g, " ");
+      const text = render(false);
+      expect(text).toContain("Some advisory results could not be determined.");
+      expect(text.includes("fixes may no longer arrive")).toBe(
+        status === "END_OF_LIFE",
+      );
+      expect(text.includes("example.org")).toBe(
+        ["END_OF_LIFE", "CONFLICTING"].includes(status),
+      );
+      if (status === "END_OF_LIFE") {
+        expect(text).toContain("support ended. End date unknown.");
+        expect(text).toContain("observed 2026-04-08");
+        upstreamSupport.stale = true;
+        expect(render(false)).toContain("unconfirmed");
+        expect(render(false)).not.toContain("fixes may");
+      }
+      expect(render(true)).toContain(
+        "PUBLISHER | MANUAL | END_OF_LIFE | observed",
+      );
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report, {
+          compactJson: true,
+        }),
+      ).toMatchObject({ lifecycle: { upstreamSupport } });
+    },
+  );
   it("qualifies stale EOL even when there are no findings", () => {
     const text = formatPackageVulnerabilitiesTerminal({
       ...zeroVulnsFixture(),

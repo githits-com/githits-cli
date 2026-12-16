@@ -30,10 +30,11 @@ behavior changes only after adopting a released `@githits/mcp` and deploying it.
 
 Each review requests `lifecycle.current` and `lifecycle.target`
 alongside the reviewed versions. No
-additional package lookup is needed. A fresh end-of-life status with a date
+additional package lookup is needed. A fresh end-of-life status, dated or undated,
 triggers one warning naming the affected side or both. Text includes the
-other side for comparison, even if unconfirmed. Stale dates and disputes
-remain qualified. Supported and unmapped pairs stay quiet in compact text.
+other side for comparison, even if unconfirmed. An unknown end date is explicit for both
+ended and supported releases. Stale reports and disputes remain qualified.
+Supported and unmapped pairs stay quiet in compact text.
 A mapped line with an explicit `SCHEDULE_UNAVAILABLE` gap identifies the
 unavailable schedule and its source without asserting an end date. Missing
 registry deprecation metadata alone produces no notice. A verbose batch prints

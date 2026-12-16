@@ -340,6 +340,15 @@ async fn overview_preserves_support_and_registry_evidence_independently() {
         ),
         ("supported", false, Some("2028-03-01"), "ends 2028-03-01."),
         ("conflicting", false, None, "is disputed."),
+        (
+            "end_of_life",
+            false,
+            None,
+            "security support ended. End date unknown.",
+        ),
+        ("end_of_life", true, None, "is unconfirmed. Stale evidence"),
+        ("supported", false, None, "is active. End date unknown."),
+        ("supported", true, None, "is unconfirmed."),
         ("future_status", false, None, "is unconfirmed."),
     ] {
         fixture["selected_version"]["lifecycle"]["upstream_support"] = json!({
@@ -349,6 +358,11 @@ async fn overview_preserves_support_and_registry_evidence_independently() {
                 "ends_on":"2026-03-01","authority":"publisher","method":"manual"}],
             "gaps":[{"source":"https://other.example.org","reason":"lookup_failed"}]
         });
+        if end.is_none() {
+            let support = &mut fixture["selected_version"]["lifecycle"]["upstream_support"];
+            support["security_evidence"] = json!([]);
+            support["status_evidence"] = json!([{"source":"https://example.org/a","observed_at":"2026-01-02T03:04:05Z","authority":"publisher","method":"manual","status":status}]);
+        }
         let result = target
             .run(
                 &TestApi {
@@ -363,6 +377,14 @@ async fn overview_preserves_support_and_registry_evidence_independently() {
         let data = format_json(&result);
         let support = &data["lifecycle"]["upstreamSupport"];
         assert_eq!(support["endsOn"], json!(end));
+        if end.is_none() {
+            assert_eq!(
+                support["statusEvidence"][0],
+                json!({"source":"https://example.org/a","observedAt":"2026-01-02T03:04:05Z","authority":"PUBLISHER","method":"MANUAL","status":status.to_ascii_uppercase()})
+            );
+        } else {
+            assert!(support.get("statusEvidence").is_none());
+        }
         assert_eq!(support["stale"], stale);
         assert_eq!(support["gaps"][0]["reason"], "LOOKUP_FAILED");
         let text = format_text(

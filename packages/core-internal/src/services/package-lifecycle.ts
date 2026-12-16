@@ -51,6 +51,13 @@ export interface UpstreamSupport {
     authority?: string;
     method?: string;
   }[];
+  statusEvidence?: {
+    source: string;
+    observedAt: string;
+    status?: string;
+    authority?: string;
+    method?: string;
+  }[];
   gaps?: { source: string; reason: string }[];
 }
 
@@ -71,6 +78,17 @@ const upstreamSupportSchema: z.ZodType<UpstreamSupport> = z.object({
       method: z.string().optional(),
     }),
   ),
+  statusEvidence: z
+    .array(
+      z.object({
+        source: z.string(),
+        observedAt: z.string(),
+        status: z.string().optional(),
+        authority: z.string().optional(),
+        method: z.string().optional(),
+      }),
+    )
+    .optional(),
   gaps: z
     .array(z.object({ source: z.string(), reason: z.string() }))
     .optional(),
@@ -97,6 +115,7 @@ export function supportSelection(
 ): string {
   return `upstreamSupport {
       product line status endsOn stale
+      statusEvidence { source observedAt ${fullSupport ? "status authority method" : ""} }
       securityEvidence { source observedAt ${fullSupport ? "endsOn authority method" : ""} }
       ${fullSupport ? "version scope gaps { source reason }" : includeGaps ? "gaps { source reason }" : ""}
     }`;

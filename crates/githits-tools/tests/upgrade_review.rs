@@ -824,6 +824,12 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
         "upstream_support":{"product":product,"line":"1","version":"1","scope":"Security",
             "status":"end_of_life","ends_on":"2025-01-01","stale":false,"gaps":[],"security_evidence":[]}
     });
+    row["lifecycle"]["target"] = json!({
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Sample","line":"2","version":"2","scope":"Security",
+        "status":"supported","ends_on":null,"stale":false,"gaps":[],"security_evidence":[],
+        "status_evidence":[{"status":"supported","source":"https://example.org/info","observed_at":"2026-12-16","authority":"publisher","method":"manual"}]}
+    });
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":1,"reviews":[row]}),
@@ -855,5 +861,12 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
         report.json()["reviews"][0]["lifecycle"]["current"]["upstreamSupport"]["product"],
         product
     );
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("Target: Sample 2 supported (end date unknown)"),
+        "{words}"
+    );
+    assert!(words.contains("Source: example.org (observed 2026-12-16)"));
+    assert!(words.contains("for the current release."));
     assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
 }

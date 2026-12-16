@@ -406,6 +406,11 @@ The upstream schedule comes from the inspected release. Info shows the support
 overview, and vulnerability reports and upgrade reviews emphasize end-of-life
 and disputed schedules in compact text. All JSON views retain claims, freshness
 and gaps separately from registry notices and advisory coverage.
+The gateway supplies dated `security_evidence` and undated `status_evidence`.
+Both use the same release verdict even when `ends_on` is null. The native
+client preserves omitted `statusEvidence` for older gateways and an empty
+array for explicitly empty evidence. A date gap identifies only the source
+of a missing date.
 
 ### Grep
 

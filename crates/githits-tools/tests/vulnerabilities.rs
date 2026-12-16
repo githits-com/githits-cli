@@ -905,7 +905,17 @@ async fn support_and_advisory_gaps_precede_the_findings() {
     filtered["filters"]["min_severity"] = json!("medium");
 
     for (query, response, heading) in [
-        (direct, report, "security support is disputed"),
+        (direct, report.clone(), "security support is disputed"),
+        (
+            input("npm:fixture@2.0.0", Format::Text),
+            {
+                let support = &mut report["lifecycle"]["upstream_support"];
+                support["status"] = json!("end_of_life");
+                support["status_evidence"] = json!([{"status":"end_of_life","source":"https://example.org/a","observed_at":"2026-01-02","authority":"publisher","method":"manual"}]);
+                report
+            },
+            "security support ended. End date unknown.",
+        ),
         (scoped, filtered, "severity >= medium"),
     ] {
         let api = Fixture::new([Ok(response)]);

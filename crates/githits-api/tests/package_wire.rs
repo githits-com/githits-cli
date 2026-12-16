@@ -1,4 +1,5 @@
 use githits_api::{ApiClient, ApiError, BearerToken, DataGroup, PackageApi, PackageRequest, Url};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
@@ -10,6 +11,80 @@ use common::{LOCAL_TOKEN, server};
 const EXPRESS: &str = include_str!("fixtures/express-4.21.2.json");
 const VERSION_NOT_FOUND: &str = include_str!("fixtures/version-not-found.json");
 const VALIDATION_ERROR: &str = include_str!("fixtures/validation-error.json");
+
+#[test]
+fn undated_support_wire() {
+    let mut response: Value = serde_json::from_str(EXPRESS).unwrap();
+    response["selected_version"]["lifecycle"]["upstream_support"] = json!({
+        "product": "Struts",
+        "line": "2.2",
+        "version": "2.2.3.1",
+        "scope": "Security",
+        "status": "end_of_life",
+        "ends_on": null,
+        "stale": false,
+        "security_evidence": [],
+        "status_evidence": [{
+            "source": "https://struts.apache.org/struts2-eol-announcement.html",
+            "observed_at": "2026-12-15T05:17:00Z",
+            "status": "end_of_life",
+            "authority": "publisher",
+            "method": "manual"
+        }],
+        "gaps": [{
+            "source": "https://struts.apache.org/struts2-eol-announcement.html",
+            "reason": "security_date_unknown"
+        }]
+    });
+
+    let report: githits_api::PackageInfo = serde_json::from_value(response.clone()).unwrap();
+    let support = report
+        .selected_version
+        .lifecycle
+        .unwrap()
+        .upstream_support
+        .unwrap();
+    assert_eq!(support.ends_on, None);
+    let claim = support.status_evidence.unwrap().pop().unwrap();
+    assert_eq!(
+        claim.source,
+        "https://struts.apache.org/struts2-eol-announcement.html"
+    );
+    assert_eq!(claim.observed_at, "2026-12-15T05:17:00Z");
+    assert_eq!(claim.status, "end_of_life");
+    assert_eq!(claim.authority, "publisher");
+    assert_eq!(claim.method, "manual");
+
+    response["selected_version"]["lifecycle"]["upstream_support"]["status_evidence"] = json!([]);
+    let report: githits_api::PackageInfo = serde_json::from_value(response.clone()).unwrap();
+    assert!(
+        report
+            .selected_version
+            .lifecycle
+            .unwrap()
+            .upstream_support
+            .unwrap()
+            .status_evidence
+            .unwrap()
+            .is_empty()
+    );
+
+    response["selected_version"]["lifecycle"]["upstream_support"]
+        .as_object_mut()
+        .unwrap()
+        .remove("status_evidence");
+    let report: githits_api::PackageInfo = serde_json::from_value(response).unwrap();
+    assert!(
+        report
+            .selected_version
+            .lifecycle
+            .unwrap()
+            .upstream_support
+            .unwrap()
+            .status_evidence
+            .is_none()
+    );
+}
 
 #[test]
 fn rejects_plain_http_beyond_loopback() {

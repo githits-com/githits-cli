@@ -631,7 +631,12 @@ describe("upgrade statement projections", () => {
           expect(query).toContain("classification { tier ambiguous kind");
           expect(query).toContain("context { heading text textTruncated");
         }
-        expect(query.match(/upstreamSupport {/g)).toHaveLength(2);
+        expect(query.match(/statusEvidence { source observedAt/g)).toHaveLength(
+          2,
+        );
+        expect(query.includes("observedAt status authority method")).toBe(
+          view === "json",
+        );
         expect(query.match(/gaps { source reason }/g)).toHaveLength(2);
         expect(query.includes("authority")).toBe(view === "json");
         expect(

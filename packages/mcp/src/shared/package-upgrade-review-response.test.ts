@@ -1469,6 +1469,59 @@ describe("selected release support in upgrade reviews", () => {
       }
     },
   );
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ] as const)(
+    "compares undated support (current ended=%s, target ended=%s)",
+    (a, b) => {
+      function undated(ended: boolean) {
+        const { upstreamSupport: s, ...rest } = side(ended);
+        return {
+          ...rest,
+          upstreamSupport: {
+            ...s,
+            product: "Express",
+            line: ended ? "3" : "4",
+            endsOn: null,
+            securityEvidence: [],
+            statusEvidence: [
+              { source: "https://expressjs.com", observedAt: "2026-12-16" },
+            ],
+          },
+        };
+      }
+      const row = formatterReview({
+        lifecycle: { current: undated(a), target: undated(b) },
+      });
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { terminalWidth: 40 },
+      ).replace(/\s+/g, " ");
+      expect(text.match(/WARNING:/g)?.length ?? 0).toBe(a || b ? 1 : 0);
+      if (!a && !b) return expect(text).not.toContain("expressjs.com");
+      expect(text).toContain(
+        a
+          ? "Current: Express 3 ended (date unknown)"
+          : "Current: Express 4 supported (end date unknown)",
+      );
+      expect(text).toContain(
+        b
+          ? "Target: Express 3 ended (date unknown)"
+          : "Target: Express 4 supported (end date unknown)",
+      );
+      expect(text).toContain(
+        a && b
+          ? "either release"
+          : a
+            ? "the current release"
+            : "the target release",
+      );
+      expect(text.match(/expressjs.com/g)).toHaveLength(1);
+    },
+  );
   it("does not turn a stale or missing schedule into a confirmed end", () => {
     const current = side(true);
     current.upstreamSupport.stale = true;

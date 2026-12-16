@@ -143,6 +143,7 @@ pub struct UpstreamSupport {
     pub ends_on: Option<String>,
     pub stale: bool,
     pub security_evidence: Vec<SupportClaim>,
+    pub status_evidence: Option<Vec<SupportStatusClaim>>,
     pub gaps: Vec<SupportGap>,
 }
 
@@ -151,6 +152,15 @@ pub struct SupportClaim {
     pub source: String,
     pub observed_at: String,
     pub ends_on: String,
+    pub authority: String,
+    pub method: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SupportStatusClaim {
+    pub source: String,
+    pub observed_at: String,
+    pub status: String,
     pub authority: String,
     pub method: String,
 }

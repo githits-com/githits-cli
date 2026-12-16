@@ -1221,6 +1221,24 @@ it("shows security support near the selected identity even for a supported relea
   expect(
     formatPackageSummaryTerminal(summary, { terminalWidth: 24, verbose: true }),
   ).toContain("https://endoflife.date/django");
+  summary.lifecycle.upstreamSupport = {
+    ...upstreamSupport,
+    product: "Express",
+    line: "4",
+    endsOn: null,
+    securityEvidence: [],
+    statusEvidence: [
+      { source: "https://expressjs.com", observedAt: "2026-12-16" },
+    ],
+  };
+  const undated = formatPackageSummaryTerminal(summary, {
+    terminalWidth: 40,
+  }).replace(/\s+/g, " ");
+  expect(undated).toContain(
+    "Express 4 security support is active. End date unknown.",
+  );
+  expect(undated).toContain("expressjs.com (observed 2026-12-16)");
+  summary.lifecycle.upstreamSupport = upstreamSupport;
   upstreamSupport.stale = true;
   const stale = formatPackageSummaryTerminal(summary);
   expect(stale).toContain("unconfirmed");
