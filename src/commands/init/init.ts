@@ -466,12 +466,25 @@ function formatCommand(command: string, useColors: boolean): string {
 }
 
 const AGENT_SAFE_CLI = "npx -y githits@latest";
+const UNINSTALL_COMMAND = `${AGENT_SAFE_CLI} uninstall`;
 const AGENT_LOGIN_COMMAND = `${AGENT_SAFE_CLI} login`;
 const INTERACTIVE_CLI = "npx githits@latest";
 const INTERACTIVE_LOGIN_FORCE_COMMAND = `${AGENT_LOGIN_COMMAND} --force`;
 const INTERACTIVE_LOGOUT_COMMAND = `${INTERACTIVE_CLI} logout`;
 const AGENTIC_INIT_YES_WARNING =
   "Do not run `githits init -y` or `githits init --yes` unless the user explicitly asks to configure every detected tool.";
+
+function uninstallCommand({
+  project,
+  yes,
+  keepGuidance,
+}: InitUninstallOptions): string {
+  return `${UNINSTALL_COMMAND}${project ? " --project" : ""}${yes ? " --yes" : ""}${keepGuidance ? " --keep-guidance" : ""}`;
+}
+
+function projectRemovalInstruction(keepGuidance?: boolean): string {
+  return `To remove GitHits from this project's MCP files${keepGuidance ? "" : " and guidance"}, run:`;
+}
 
 interface StagedCommandOptions {
   setupProfile?: InitSetupMode;
@@ -2338,7 +2351,7 @@ function failUnknownInitAction(
   json: boolean | undefined,
 ): void {
   failInitArgument(
-    `Unknown init action: ${action}. Use "githits uninstall" to remove GitHits MCP config.`,
+    `Unknown init action: ${action}.\nTo remove GitHits from your tools, run:\n  ${UNINSTALL_COMMAND}`,
     json,
   );
 }
@@ -3521,7 +3534,7 @@ async function runProjectMcpUninstall(
   }
   console.log();
 
-  const retryCommand = `githits uninstall --project${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}`;
+  const retryCommand = uninstallCommand({ ...options, project: true });
   const checks = await Promise.all(
     projectPlan.configRemovals.map(async (setup) => ({
       setup,
@@ -3617,11 +3630,9 @@ async function runProjectMcpUninstall(
       "  Project uninstall needs confirmation. Because this session is non-interactive, no changes were made.",
     );
     console.log();
-    printInitProse(
-      "  To remove GitHits from this project's MCP files and guidance, run:",
-    );
+    printInitProse(`  ${projectRemovalInstruction(options.keepGuidance)}`);
     console.log(
-      `    ${formatCommand("githits uninstall --project --yes", useColors)}`,
+      `    ${formatCommand(uninstallCommand({ ...options, project: true, yes: true }), useColors)}`,
     );
     console.log();
     return;
@@ -3772,17 +3783,22 @@ async function runProjectMcpUninstall(
   printProjectUninstallSummary(summary, fileSystemService);
 }
 
-function printNonInteractiveUninstallGuidance(useColors: boolean): void {
+function printNonInteractiveUninstallGuidance(
+  options: InitUninstallOptions,
+  useColors: boolean,
+): void {
   printInitProse(
     "  Uninstall is interactive. Because this session is non-interactive, no changes were made.",
   );
   console.log();
   printInitProse("  To remove user-level GitHits MCP config, run:");
-  console.log(`    ${formatCommand("githits uninstall --yes", useColors)}`);
+  console.log(
+    `    ${formatCommand(uninstallCommand({ ...options, yes: true }), useColors)}`,
+  );
   console.log();
   printInitProse("  To remove project-level GitHits MCP config, run:");
   console.log(
-    `    ${formatCommand("githits uninstall --project --yes", useColors)}`,
+    `    ${formatCommand(uninstallCommand({ ...options, project: true, yes: true }), useColors)}`,
   );
   console.log();
 }
@@ -4291,7 +4307,7 @@ async function runUserMcpUninstall(
     console.log(
       `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
     );
-    const retry = `githits uninstall${options.yes ? " --yes" : ""}${options.keepGuidance ? " --keep-guidance" : ""}`;
+    const retry = uninstallCommand(options);
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
       const recovery = outcome.invalidUtf8
         ? `, then run \`${retry}\` again.`
@@ -5249,7 +5265,7 @@ async function uninstallGuidance(
         reason: result.invalidUtf8
           ? scope === "user" && !yes && protectedAgents.length > 0
             ? `This file is not valid UTF-8 text. It was left unchanged. To finish removing GitHits, remove the block between the two \`${GITHITS_GUIDANCE_MARKER}\` lines, including both lines.`
-            : `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`githits uninstall${scope === "project" ? " --project" : ""}${yes ? " --yes" : ""}\` again.`
+            : `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${uninstallCommand({ project: scope === "project", yes })}\` again.`
           : "guidance cleanup failed",
       });
       continue;
@@ -6297,7 +6313,7 @@ export async function initUninstallAction(
   }
 
   if (!isInteractive && !options.yes) {
-    printNonInteractiveUninstallGuidance(useColors);
+    printNonInteractiveUninstallGuidance(options, useColors);
     return;
   }
 
@@ -6362,6 +6378,20 @@ legacy Desktop local configuration.
 Authentication tokens are not removed; use \`${INTERACTIVE_LOGOUT_COMMAND}\` to remove stored
 credentials.`;
 
+// Commander accepts parent options on either side of the subcommand. Only
+// --yes and --project carry over. Never discard a selector before removal.
+function setupOnlyFlag(init: Command): string | undefined {
+  return init.options.find((option) => {
+    const key = option.attributeName();
+    return (
+      key !== "yes" &&
+      key !== "project" &&
+      init.getOptionValueSource(key) === "cli" &&
+      option.negate === (init.getOptionValue(key) === false)
+    );
+  })?.long;
+}
+
 function registerUninstallCommand(parent: Command): Command {
   return parent
     .command("uninstall")
@@ -6378,17 +6408,31 @@ function registerUninstallCommand(parent: Command): Command {
       "Keep GitHits skill and managed instruction guidance",
       false,
     )
-    .action(async (options: InitUninstallOptions, command: Command) => {
-      const parentOptions =
-        command.parent?.name() === "init"
-          ? command.parent.opts<InitOptions>()
-          : {};
+    .action(async (options: InitUninstallOptions) => {
+      const init = parent.name() === "init" ? parent : undefined;
+      const parentOptions = init?.opts<InitOptions>() ?? {};
       const resolvedOptions: InitUninstallOptions = {
         ...options,
         yes: options.yes || parentOptions.yes,
         project: options.project || parentOptions.project,
         keepGuidance: options.keepGuidance,
       };
+      const flag = init && setupOnlyFlag(init);
+      if (flag) {
+        const { project, keepGuidance } = resolvedOptions;
+        const next = project
+          ? projectRemovalInstruction(keepGuidance)
+          : "To choose which tools to remove GitHits from, run:";
+        const reason = `${flag} only applies to setup. No changes made.\n${next}`;
+        const message = parentOptions.json
+          ? reason
+          : wrapInitProse(reason, process.stderr.columns).join("\n");
+        failInitArgument(
+          `${message}\n  ${uninstallCommand({ project, keepGuidance })}`,
+          parentOptions.json,
+        );
+        return;
+      }
       const fileSystemService = new FileSystemServiceImpl();
       const promptService = new PromptServiceImpl();
       const execService = new ExecServiceImpl();
@@ -6523,7 +6567,7 @@ function directoryAction(agent: AgentDefinition): {
       "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.",
       ...(agent.legacyDesktopConfigured
         ? [
-            "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.",
+            `Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through ${UNINSTALL_COMMAND}.`,
           ]
         : []),
       "The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.",

@@ -453,7 +453,7 @@ fn compare(
                     assert_eq!(result["outcome"], "failed", "{result}");
                     assert_eq!(result["changes"].as_array().unwrap().len(), 1);
                     let summary = result["error"].as_str().unwrap();
-                    assert!(summary.ends_with("\n\n  githits uninstall --yes"));
+                    assert!(summary.ends_with("\n\n  npx -y githits@latest uninstall --yes"));
                     if scenario == "settings-warning" {
                         assert!(summary.contains("settings.json`"));
                     } else {
@@ -621,7 +621,7 @@ async fn isolated_commands() {
                     &catalog,
                     binary,
                     settings.as_deref(),
-                    "githits uninstall --yes",
+                    "npx -y githits@latest uninstall --yes",
                 );
                 assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))

@@ -1064,7 +1064,7 @@ describe("Desktop directory handoff", () => {
       "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.",
     );
     expect(normalizedOutput).toContain(
-      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.",
+      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.",
     );
     expect(normalizedOutput).toContain(
       "The connector needs action in Claude; do not retry CLI installation to activate it.",

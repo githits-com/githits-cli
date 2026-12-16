@@ -305,7 +305,7 @@ impl InitArgs {
         if let Some(action) = self.actions.first() {
             return invalid(
                 &format!(
-                    "Unknown init action: {action}. Use \"githits uninstall\" to remove GitHits MCP config."
+                    "Unknown init action: {action}.\nTo remove GitHits from your tools, run:\n  npx -y githits@latest uninstall"
                 ),
                 self.json,
                 false,

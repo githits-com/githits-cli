@@ -7500,7 +7500,7 @@ describe("initUninstallAction", () => {
     );
     expect(process.exitCode).toBe(1);
     expect(getLogOutput().join("\n")).toContain(
-      "githits uninstall --project --yes --keep-guidance",
+      "npx -y githits@latest uninstall --project --yes --keep-guidance",
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -7543,7 +7543,7 @@ describe("initUninstallAction", () => {
     );
     await initUninstallAction({ project: true, yes: true }, deps);
     expect(getLogOutput().join("\n")).toContain(
-      "githits uninstall --project --yes",
+      "npx -y githits@latest uninstall --project --yes",
     );
   });
 
@@ -7569,37 +7569,42 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
 
-  it("does not uninstall project config in non-interactive mode without --yes", async () => {
-    const fs = createFsWithDetection(["/repo"], {
-      "/repo/.mcp.json": JSON.stringify({
-        mcpServers: {
-          GitHits: {
-            command: "npx",
-            args: ["-y", "githits@latest", "mcp", "start"],
+  it.each([false, true])(
+    "keeps project uninstall non-interactive without --yes (keep guidance: %s)",
+    async (keepGuidance) => {
+      const fs = createFsWithDetection(["/repo"], {
+        "/repo/.mcp.json": JSON.stringify({
+          mcpServers: {
+            GitHits: {
+              command: "npx",
+              args: ["-y", "githits@latest", "mcp", "start"],
+            },
           },
+        }),
+      });
+      fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+
+      await initUninstallAction(
+        { project: true, keepGuidance },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          isInteractive: false,
         },
-      }),
-    });
-    fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+      );
 
-    await initUninstallAction(
-      { project: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService: createMockExecService(),
-        isInteractive: false,
-      },
-    );
-
-    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
-    expect(fs.deleteFile).not.toHaveBeenCalled();
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes("githits uninstall --project --yes"),
-      ),
-    ).toBe(true);
-  });
+      expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+      expect(fs.deleteFile).not.toHaveBeenCalled();
+      expect(
+        getLogOutput().some(
+          (msg) =>
+            msg.trim() ===
+            `npx -y githits@latest uninstall --project --yes${keepGuidance ? " --keep-guidance" : ""}`,
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("prompts for project scope and removes project config without scanning global agents", async () => {
     let currentConfig = JSON.stringify({
@@ -8282,10 +8287,14 @@ describe("initUninstallAction", () => {
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     const logCalls = getLogOutput();
     expect(
-      logCalls.some((msg) => msg.includes("githits uninstall --yes")),
+      logCalls.some((msg) =>
+        msg.includes("npx -y githits@latest uninstall --yes"),
+      ),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("githits uninstall --project --yes")),
+      logCalls.some((msg) =>
+        msg.includes("npx -y githits@latest uninstall --project --yes"),
+      ),
     ).toBe(true);
   });
 
@@ -8891,7 +8900,9 @@ describe("initUninstallAction", () => {
       },
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("githits uninstall --yes --keep-guidance");
+    expect(output).toContain(
+      "npx -y githits@latest uninstall --yes --keep-guidance",
+    );
     expect(output).toContain("Kiro — not configured");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -9303,7 +9314,7 @@ describe("initUninstallAction", () => {
       const output = getLogOutput().join("\n");
       if (scenario === "invalid encoding")
         expect(output).toContain(
-          "Save it as UTF-8, then run `githits uninstall --yes` again.",
+          "Save it as UTF-8, then run `npx -y githits@latest uninstall --yes` again.",
         );
       if (scenario === "retained" || scenario === "false absence") {
         expect(output).toContain(
@@ -9328,14 +9339,14 @@ describe("initUninstallAction", () => {
             "Could not check the pi-mcp-adapter package because `pi list` failed.",
           );
           expect(output).toContain(
-            "\n\nRun `pi list` to see the error, then run this again:\n\n  githits uninstall --yes",
+            "\n\nRun `pi list` to see the error, then run this again:\n\n  npx -y githits@latest uninstall --yes",
           );
         } else {
           expect(summary).toContain(
             "Pi could not read `~/.pi/agent/settings.json`. GitHits left the pi-mcp-adapter package unchanged.",
           );
           expect(output).toContain(
-            "\n\n  githits uninstall --yes --keep-guidance",
+            "\n\n  npx -y githits@latest uninstall --yes --keep-guidance",
           );
         }
       }
@@ -10949,9 +10960,11 @@ describe("registerInitCommand", () => {
     expect(
       errorCalls.some((msg) => msg.includes("Unknown init action: foo")),
     ).toBe(true);
-    expect(errorCalls.some((msg) => msg.includes('githits uninstall"'))).toBe(
-      true,
-    );
+    expect(
+      errorCalls.some((msg) =>
+        msg.includes("\n  npx -y githits@latest uninstall"),
+      ),
+    ).toBe(true);
     expect(errorCalls.some((msg) => msg.includes("--project"))).toBe(false);
   });
 
