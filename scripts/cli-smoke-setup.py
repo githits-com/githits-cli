@@ -1392,10 +1392,8 @@ fi
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
             if case == "guidance-failure" and i:
-                # The paired TS correction will exclude guidance from the MCP count.
                 assert left[0] == 1 and "Setup completed with errors." in right[1], label
-                assert "tool failed to configure" not in right[1], label
-                left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
+                assert "failed to configure." not in right[1], label
             if case == "invalid-mixed" and not i:
                 assert "GitHits CLI (local integrations)\n    Fix GITHITS_API_TOKEN" in right[1], label
                 assert "\n      npx -y githits@latest auth status" in right[1], label

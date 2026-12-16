@@ -1189,9 +1189,16 @@ out of the transport-neutral tool library.
        still reject invalid endpoints, and local MCP and staged setup
        keep their existing validation order. Update the configuration
        contract and add a CLI patch fragment.
-     - **TypeScript failure count.** Exclude guidance failures from
-       the number of failed MCP tools while retaining failure status
-       and the guidance row.
+     - **TypeScript failure count.** Terminal setup owns both the MCP
+       tool count and the overall result. Count failed MCP outcomes only.
+       Keep the guidance error row, exit 1 and the existing failure path
+       for either error, including hosted sign-in steps and reload advice.
+       Assume unchanged agents contribute no failures, as they are only
+       reported. Leave staged results, CLI skills and uninstall unchanged.
+       Test guidance alone, a failed host alone and both together. Remove
+       the TypeScript-only line deletion from the first/repeat Cline PTY
+       comparison and compare the unmodified output and exit status.
+       Keep the existing setup output contract and add a CLI patch note.
      - Compare the built TypeScript CLI and release binary in isolated
        Unix PTYs at narrow and standard widths. Check stable text, streams,
        exit status, stub commands and file snapshots on first and repeat

@@ -6167,9 +6167,8 @@ export async function initAction(
     (o) => o.status === "already_configured",
   ).length;
   const reportingAlreadyDone = reportingOutcomes.length;
-  const failed =
-    outcomes.filter((o) => o.status === "failed").length +
-    (guidanceOutcome?.status === "failed" ? 1 : 0);
+  const failedTools = mcpOutcomes.filter((o) => o.status === "failed").length;
+  const setupFailed = failedTools > 0 || guidanceOutcome?.status === "failed";
 
   const configuredMcpAgents = mcpOutcomes
     .filter(
@@ -6212,7 +6211,7 @@ export async function initAction(
   // Use the existing completion target set, including useful no-change reruns.
   // A failed MCP installation must never become a new authentication target.
   const remoteCompletionAgents = [
-    ...(failed > 0 ? configuredMcpAgents : summaryMcpAgents),
+    ...(setupFailed ? configuredMcpAgents : summaryMcpAgents),
     ...selection.unchangedAgents,
     ...selection.guidanceAgents.filter(
       (agent) =>
@@ -6221,14 +6220,16 @@ export async function initAction(
     ),
   ].filter(usesHostedMcp);
 
-  if (failed > 0) {
+  if (failedTools > 0) {
     console.log(
-      `  ${failed} tool${failed !== 1 ? "s" : ""} failed to configure.`,
+      `  ${failedTools} tool${failedTools !== 1 ? "s" : ""} failed to configure.`,
     );
+  }
+  if (setupFailed) {
     process.exitCode = 1;
     console.log("  Setup completed with errors.");
   }
-  if (failed === 0 && summaryMcpAgents.length > 0) {
+  if (!setupFailed && summaryMcpAgents.length > 0) {
     printMcpServerSummary(
       useColors,
       configured > 0,
@@ -6251,7 +6252,7 @@ export async function initAction(
         };
 
   const changesMade = setupChanged(outcomes, guidanceOutcome);
-  if (failed > 0) {
+  if (setupFailed) {
     const correction = typeof authStatus === "object" ? authStatus : undefined;
     if (changesMade || hostedAuth.remaining.length || correction)
       printSection("Next Steps", useColors);
