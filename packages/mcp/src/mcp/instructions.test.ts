@@ -96,7 +96,7 @@ describe("buildMcpQuickStart", () => {
         "use `get_example` for cross-project usage patterns",
         "usage patterns",
       ],
-      ["research", "ask `research`", "answer a question with sources"],
+      ["research", "start with `research`", "answer a question with sources"],
     ];
     for (const [tool, guideRule, reminder] of routes) {
       expect(guide, tool).toContain(guideRule);
@@ -110,7 +110,7 @@ describe("buildMcpQuickStart", () => {
     );
     for (const phrase of [
       '| An unknown declaration | `search` with `source: "symbol"` |',
-      "ask `research`; use `get_example` for cross-project usage patterns",
+      "start with `research`; use `get_example` for cross-project usage patterns",
     ])
       expect(guide).toContain(phrase);
   });

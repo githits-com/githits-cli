@@ -8,4 +8,6 @@
   retrieval workflow, rendered with each surface's tool names. The MCP guide
   gains the fuller rules already in the CLI skill: name the missing fact,
   request selectors or line ranges directly, batch independent lookups, and
-  fix rejected arguments before reading results.
+  fix rejected arguments before reading results. Both surfaces now route
+  deliverable questions to start with `research` right after the
+  implementation purpose line.
