@@ -1227,7 +1227,9 @@ out of the transport-neutral tool library.
        does not own another application's browser flow or storage. Keep
        prompt input injected until B. Leave `--yes`, `--skip-login`,
        staged, detection and redirected paths free of hosted probes and
-       login commands. No new flags or dependencies.
+       login commands. No new flags. The Unix recheck uses `signal-hook`
+       with default features disabled to distinguish a newly delivered
+       SIGINT from a delayed notification of a handled interrupt.
      - Check Claude Code user scope unless managed, Codex, Kilo and
        OpenCode. Retain manual instructions for every unsupported host.
        Use the scanned command and existing bounded probe runner. Check
@@ -1712,8 +1714,12 @@ failure blocks cutover until the approved Linux targets pass.
   spaces, Unicode and literal shell punctuation. Compare success and nonzero
   statuses, redirected JSON and stderr, interactive prompts, MCP initialization,
   a tool call, cancellation and EOF. Keep stdout free of launcher text.
-  Test POSIX SIGINT and SIGTERM directed at the launcher and terminal Ctrl-C
-  through npm, plus Windows console Ctrl-C where supported. Propagate child
+  Test direct POSIX SIGINT with piped stdin, direct SIGTERM with both
+  stdin modes, and terminal Ctrl-C through npm. With terminal stdin the
+  launcher waits for the child and never forwards SIGINT, even when sent
+  only to its PID. Verify one delivery per key and no false cancellation
+  during a subsequent status check. Test Windows console Ctrl-C where
+  supported. Propagate child
   termination, verify client-observed status against the corresponding
   TypeScript launch path and check that no child or listener survives.
   Model a host stopping stdio MCP by closing stdin and terminating the
