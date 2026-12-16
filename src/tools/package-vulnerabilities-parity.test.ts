@@ -1609,7 +1609,8 @@ describe("unified findings parity and exit status", () => {
         sourceStale: null,
         withdrawnAt: null,
       };
-      const compactGroup = {
+      const group = {
+        memberPaths: members.map((member) => member.path),
         component: artifact.component,
         componentVersion,
         platform: artifact.platform,
@@ -1631,10 +1632,6 @@ describe("unified findings parity and exit status", () => {
         medium: 0,
         low: 0,
         unscored: 0,
-      };
-      const group = {
-        ...compactGroup,
-        memberPaths: members.map((member) => member.path),
       };
       const groupDetails = { artifactDigest: artifact.artifactDigest };
       const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
@@ -1692,6 +1689,7 @@ describe("unified findings parity and exit status", () => {
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
+          expect(query).not.toContain("memberPaths");
           expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
           expect(query).toContain(
             "members { path version symbols upstreamCommit }",
@@ -1706,7 +1704,8 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          expect(query.includes("memberPaths")).toBe(!compactGroups);
+          expect(query).toContain(" memberPaths advisoryCount");
+          expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
             "upstreamReleases { component advisoryIds newestRelease fixedRelease checkedAt }",
           );
@@ -1786,7 +1785,7 @@ describe("unified findings parity and exit status", () => {
                       bundledUpgradeGuidance: guidance,
                       bundledAdvisoryGroups: [
                         {
-                          ...compactGroup,
+                          ...group,
                           componentAdvisories: [
                             {
                               advisoryId: evidence.sourceId,
@@ -1799,9 +1798,6 @@ describe("unified findings parity and exit status", () => {
                             },
                           ],
                           componentSeveritySummary: severitySummary,
-                          ...(compactGaps
-                            ? {}
-                            : { memberPaths: group.memberPaths }),
                           ...(query.includes("artifactDigest")
                             ? groupDetails
                             : {}),
@@ -1889,7 +1885,7 @@ describe("unified findings parity and exit status", () => {
             ),
           ).toBe(hasReplacement && verbose);
           for (const member of members) {
-            expect(text.includes(`File: ${member.path}`)).toBe(verbose);
+            expect(text).toContain(`File: ${member.path}`);
           }
           expect(text).not.toContain("package/.libs/other.so");
           expect(text.includes("Advisory coverage gaps")).toBe(
@@ -1989,8 +1985,7 @@ describe("unified findings parity and exit status", () => {
           },
         ]);
       }
-      const { upstreamCommit: compactCommit, ...compactIdentity } =
-        compactGroup;
+      const { upstreamCommit: compactCommit, ...compactIdentity } = group;
       expect(compact).toHaveProperty("bundledUpgradeGuidance", guidance);
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {

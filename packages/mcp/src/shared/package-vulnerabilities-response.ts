@@ -243,7 +243,7 @@ type BundledGroupIdentity = Omit<
 >;
 
 interface CompactBundledAdvisoryGroup
-  extends Omit<BundledGroupIdentity, "memberPaths" | "upstreamCommit"> {
+  extends Omit<BundledGroupIdentity, "upstreamCommit"> {
   upstreamCommit?: string;
   componentSeverity: {
     highestScore: number | null;
@@ -414,7 +414,6 @@ function compactBundledGroup(
   group: BundledAdvisoryGroup,
 ): CompactBundledAdvisoryGroup {
   const {
-    memberPaths: _,
     upstreamCommit,
     componentAdvisories,
     componentSeveritySummary,
@@ -1811,6 +1810,12 @@ function formatBundledArtifacts(
       lines.push(
         `    ${groupCount}${uncertainty.length ? ` | ${uncertainty.join(", ")}` : ""}`,
       );
+      const paths = group.memberPaths ?? [];
+      if (paths.length > 2)
+        lines.push(`    ${paths.length} files (paths in JSON)`);
+      else
+        for (const path of paths)
+          lines.push(`    File: ${sanitizeIdentity(path)}`);
       const ranked = [...(group.advisories ?? [])].sort(
         (a, b) =>
           (b.severityScore ?? -1) - (a.severityScore ?? -1) ||
@@ -2018,7 +2023,10 @@ function formatBundledGroups(
         : "Use --verbose for bundled advisory evidence.",
     );
   const text = lines
-    .flatMap((line) => wrapTerminalProse(line, width))
+    // A compact file line is a sanitized, copyable path, even with spaces.
+    .flatMap((line) =>
+      line.startsWith("    File: ") ? [line] : wrapTerminalProse(line, width),
+    )
     .join("\n");
   const sources = payload.bundledSourceDetails?.length
     ? formatPackageSourceDetails(

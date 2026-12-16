@@ -4466,6 +4466,15 @@ async function runVulnerabilityCliSubset(
                 observed.bundledAdvisoryGroups.length > 0,
               `${context}: missing bundled group`,
             );
+            for (const group of observed.bundledAdvisoryGroups) {
+              assertRecord(group, context);
+              assert(
+                Array.isArray(group.memberPaths) &&
+                  group.memberPaths.length > 0 &&
+                  group.memberPaths.every((path) => typeof path === "string"),
+                `${context}: missing bundled member paths`,
+              );
+            }
             if (options.target.kind !== "native") {
               const guidance = observed.bundledUpgradeGuidance;
               assertRecord(guidance, context);

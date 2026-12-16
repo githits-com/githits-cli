@@ -366,6 +366,65 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("fixes apply once this package ships them.");
   });
 
+  it("keeps compact paths attached to their caveat and lists all paths in JSON", () => {
+    const report = fixture();
+    const path =
+      "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.46.1",
+      platform: "linux-x64",
+      artifactPath: "/fixture.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      upstreamCommit: null,
+      uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+      memberPaths: [path, "package/binding.so"],
+      advisoryCount: 1,
+      componentAdvisories: [
+        {
+          advisoryId: "CVE-example",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+    };
+    const other = {
+      ...group,
+      uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+      memberPaths: ["lib/one.so", "lib/two.so", "lib/three.so"],
+    };
+    report.security!.bundledAdvisoryGroups = [group, other];
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(
+      compact.bundledAdvisoryGroups?.map((row) => row.memberPaths),
+    ).toEqual([group.memberPaths, other.memberPaths]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        terminalWidth: 40,
+      });
+      expect(text).toContain(`    File: ${path}\n    File: package/binding.so`);
+      expect(text).not.toContain("lib/one.so");
+      expect(text).toContain("3 files (paths in JSON)");
+      expect(text.indexOf(path)).toBeLessThan(text.indexOf("optional feature"));
+      expect(text.indexOf("optional feature")).toBeGreaterThan(0);
+      expect(text.indexOf("3 files")).toBeGreaterThan(
+        text.indexOf("optional feature"),
+      );
+    }
+  });
+
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;

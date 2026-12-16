@@ -456,6 +456,13 @@ impl VulnerabilityOutcome {
                     row.push_str(&uncertainty.join(", "));
                 }
                 lines.push(row);
+                if members > 2 {
+                    lines.push(format!("    {members} files (paths in JSON)"));
+                } else {
+                    for path in &group.member_paths {
+                        lines.push(format!("    File: {}", sanitize(path)));
+                    }
+                }
                 let mut ranked = bundled_scores(group).collect::<Vec<_>>();
                 ranked.sort_by(|(left_id, left), (right_id, right)| {
                     right
@@ -524,8 +531,15 @@ impl VulnerabilityOutcome {
             });
         }
         lines
-            .iter()
-            .map(|line| wrap_indented(line, options.width))
+            .into_iter()
+            // Keep sanitized paths copyable, including embedded spaces.
+            .map(|line| {
+                if line.starts_with("    File: ") {
+                    line
+                } else {
+                    wrap_indented(&line, options.width)
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }

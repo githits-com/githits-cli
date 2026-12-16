@@ -594,6 +594,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "Potentially applicable advisories for bundled components\n",
             "  Go standard library 1.22.10 (Linux x64)\n",
             "    1 advisory: 1 unscored\n",
+            "    File: package/bin/fixture\n",
             "    Advisories: bundled\n",
             "Use --verbose for bundled advisory evidence.\n",
         )
@@ -606,6 +607,42 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             })
             .ends_with("Use verbose=true for bundled advisory evidence.\n")
     );
+}
+
+#[tokio::test]
+async fn compact_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
+    let paths = json!([path, "package/binding.so"]);
+    let more = json!(["lib/one.so", "lib/two.so", "lib/three.so"]);
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled"]);
+    let data = &mut regular["vulnerabilities"];
+    data["summary"]["bundled_group_count"] = json!(2);
+    let groups = data["bundled"]["groups"].as_array_mut().unwrap();
+    groups[0]["member_paths"] = paths.clone();
+    let mut other = groups[0].clone();
+    other["member_paths"] = more.clone();
+    other["uncertainty_flags"] = json!(["optional_feature_applicability"]);
+    groups.push(other);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let output = report.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 40,
+    });
+    assert!(output.contains(&format!("    File: {path}\n    File: package/binding.so")));
+    assert!(!output.contains("lib/one.so"));
+    assert!(output.contains("3 files (paths in JSON)"));
+    let json = report.json();
+    assert_eq!(json["bundledAdvisoryGroups"][0]["memberPaths"], paths);
+    assert_eq!(json["bundledAdvisoryGroups"][1]["memberPaths"], more);
 }
 
 #[tokio::test]

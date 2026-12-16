@@ -151,13 +151,13 @@ impl VulnerabilityOutcome {
                     "artifactDigest":group.artifact_digest,
                     "matchBasis":group.match_basis.as_ref().map(|basis| basis.to_ascii_uppercase()),
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
+                    "memberPaths":group.member_paths,
                     "advisoryCount":group.advisory_count,
                 }));
                 if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
                 if self.query.verbose {
-                    projected["memberPaths"] = json!(group.member_paths);
                     let scores: HashMap<_, _> = bundled_scores(group).collect();
                     let mut severity_summary = json!({});
                     for (band, count) in bundled_severity_counts(group) {
