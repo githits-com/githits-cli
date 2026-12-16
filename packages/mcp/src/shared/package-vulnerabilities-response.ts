@@ -1562,11 +1562,14 @@ function compactArtifacts(
     { group: LeanBundledAdvisoryGroup; platforms: Set<string> }
   >();
   for (const group of groups) {
-    const ids = group.advisories?.map((a) => a.id).sort() ?? [];
-    const key = ids.some((id) => statuses.has(id))
+    const advisories = [...(group.advisories ?? [])].sort((a, b) =>
+      compareString(a.id, b.id),
+    );
+    const key = advisories.some(({ id }) => statuses.has(id))
       ? JSON.stringify([
           group.componentVersion,
-          ids,
+          advisories.map(({ id, severityScore }) => [id, severityScore]),
+          group.componentSeveritySummary,
           group.matchBasis,
           group.upstreamCommit,
           group.uncertaintyFlags,
@@ -1602,21 +1605,35 @@ function compactUpstream(
     (r) => toIsoDate(r.checkedAt) ?? sanitizeIdentity(r.checkedAt),
   );
   const mixed = new Set(dates).size > 1;
+  // Results identify the component and advisory, not the installed version.
+  // Keep alternative outcomes together instead of guessing a version mapping.
+  const results = new Map<
+    string,
+    { through: Set<string>; fixed: Set<string> }
+  >();
   for (const [index, release] of releases.entries()) {
-    const outcome =
-      release.fixedRelease === null
-        ? `No upstream fix through ${sanitizeIdentity(release.newestRelease)}`
-        : `Fixed upstream in ${sanitizeIdentity(release.fixedRelease)}`;
+    const version = sanitizeIdentity(
+      release.fixedRelease ?? release.newestRelease,
+    );
+    const value = mixed ? `${version} (checked ${dates[index]})` : version;
     for (const id of release.advisoryIds) {
-      const details = [
-        ...(mixed ? [`checked ${dates[index]}`] : []),
-        ...(unresolved?.has(id) ? ["incomplete check"] : []),
-      ];
-      statuses.set(
-        id,
-        details.length ? `${outcome} (${details.join(", ")})` : outcome,
-      );
+      const row = results.get(id) ?? {
+        through: new Set<string>(),
+        fixed: new Set<string>(),
+      };
+      (release.fixedRelease === null ? row.through : row.fixed).add(value);
+      results.set(id, row);
     }
+  }
+  for (const [id, { through, fixed }] of results) {
+    const labels: string[] = [];
+    if (through.size)
+      labels.push(`No upstream fix through ${[...through].join(" or ")}`);
+    if (fixed.size) labels.push(`Fixed upstream in ${[...fixed].join(" or ")}`);
+    statuses.set(
+      id,
+      labels.join(" or ") + (unresolved?.has(id) ? " (incomplete check)" : ""),
+    );
   }
   for (const id of unresolved ?? [])
     if (!statuses.has(id)) statuses.set(id, "Upstream fix unknown");
@@ -1767,6 +1784,7 @@ function formatBundledGroups(
   const guidance = payload.bundledUpgradeGuidance;
   const gaps = guidance?.coverageGaps ?? [];
   const gapLines = new Map<string | undefined, string[]>();
+  let packageCheck: string | undefined;
   const unknown = new Map<string | undefined, Set<string>>();
   const gapIds = new Set<string>();
   let truncated = false;
@@ -1791,6 +1809,16 @@ function formatBundledGroups(
         ? owners[0]?.[0]
         : undefined;
     if (!verbose) {
+      if (gap.reason === "artifact_reader_refresh_pending") {
+        packageCheck =
+          "GitHits still needs to recheck the files shipped in this package version.";
+        continue;
+      }
+      if (gap.reason === "upgrade_catalog_unavailable") {
+        packageCheck =
+          "GitHits could not check which newer versions of this package are available.";
+        continue;
+      }
       const unresolved = unknown.get(component) ?? new Set<string>();
       for (const id of ids) unresolved.add(id);
       unknown.set(component, unresolved);
@@ -1865,8 +1893,14 @@ function formatBundledGroups(
   if (unknown.has(undefined))
     lines.push("  Upstream fix unknown for some advisories.");
   for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);
-  if (guidance?.status === "CHECKS_IN_PROGRESS")
-    lines.push("  Package replacement checks are still in progress.");
+  if (packageCheck) lines.push(`  ${packageCheck}`);
+  else if (
+    guidance?.status === "CHECKS_IN_PROGRESS" &&
+    !(verbose && gaps.some((gap) => !gap.advisoryId && !gap.advisoryCount))
+  )
+    lines.push(
+      "  GitHits has not finished checking newer package releases for these fixes.",
+    );
   if (
     !verbose &&
     !payload.summary.coverageGaps?.length &&

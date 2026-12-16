@@ -437,7 +437,7 @@ describe("ordinary package and Related output", () => {
         "Upstream SQLite as of 2026-12-15; fixes apply once this package ships them.",
       );
       expect(text).toContain(
-        "Package replacement checks are still in progress.",
+        "GitHits has not finished checking newer package releases for these fixes.",
       );
       expect(text.match(/CVE-[ab]/g)).toEqual(["CVE-a", "CVE-b"]);
       const verbose = render(width, true);
@@ -447,6 +447,27 @@ describe("ordinary package and Related output", () => {
       expect(verbose).toContain(
         "Incomplete check: Catalog unavailable. Retry. Scheduled retry: 2026-12-16T01:00:00Z.",
       );
+    }
+    for (const [reason, message] of [
+      [
+        "artifact_reader_refresh_pending",
+        "GitHits still needs to recheck the files shipped in this package version.",
+      ],
+      [
+        "upgrade_catalog_unavailable",
+        "GitHits could not check which newer versions of this package are available.",
+      ],
+    ] as const) {
+      security.bundledUpgradeGuidance.coverageGaps = [
+        { ...gap, advisoryId: null, reason },
+      ];
+      const compact = render(40);
+      expect(compact).toContain(message);
+      expect(compact).not.toContain("Upstream fix unknown");
+      expect(compact).not.toContain("has not finished");
+      expect(compact).not.toContain("Retry.");
+      expect(render(80, true)).toContain("Tags unavailable. Retry.");
+      expect(render(80, true)).not.toContain("has not finished");
     }
     const ids = ["CVE-a", "CVE-c", "CVE-d", "CVE-e", "CVE-f", "CVE-other"];
     const first = {
@@ -508,6 +529,22 @@ describe("ordinary package and Related output", () => {
         "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0: CVE-d Fixed upstream in 3.10.0: CVE-a Upstream fix unknown: CVE-c Other advisories: CVE-e, CVE-other",
       );
     }
+    guidance.upstreamReleases.push({
+      ...release,
+      advisoryIds: ["CVE-a"],
+      fixedRelease: "3.9.0",
+    });
+    expect(render(80)).toContain("Fixed upstream in 3.9.0 or 3.10.0: CVE-a");
+    expect(render(80).match(/CVE-a\b/g)).toHaveLength(1);
+    second.componentSeveritySummary = {
+      ...first.componentSeveritySummary,
+      unscored: ids.length - 1,
+      high: 1,
+    };
+    const distinct = render(80);
+    expect(distinct).not.toContain("Linux x64, macOS arm64");
+    expect(distinct).toContain("1 high, 5 unscored");
+    second.componentSeveritySummary = first.componentSeveritySummary;
     guidance.upstreamReleases = original;
     guidance.coverageGaps = [];
     guidance.upstreamReleases[1]!.checkedAt = "2026-12-16T00:01:00Z";

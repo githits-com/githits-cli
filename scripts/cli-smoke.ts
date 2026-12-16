@@ -3884,11 +3884,19 @@ export function compareVulnerabilityText(
     expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
   }
   const guidance =
-    /\n {2}(?:Upstream .+ releases(?: \(checked [^\n]+\))?(?:\n {4}[^\n]+)+|Incomplete check: [^\n]+(?:\n {2}(?!Package replacement checks)[^\n]+)*|Package replacement checks are still in progress\.)/g;
-  if (!actual.match(guidance) && expected.match(guidance)) {
-    known.push("bundled upgrade guidance");
-    expected = expected.replace(guidance, "");
+    /\n {2}(?:Upstream .+ releases(?: \(checked [^\n]+\))?(?:\n {4}[^\n]+)+|Incomplete check: [^\n]+(?:\n {2}[^\n]+)*)/g;
+  const packageChecks = [
+    "GitHits still needs to recheck the files shipped in this package version.",
+    "GitHits could not check which newer versions of this package are available.",
+    "GitHits has not finished checking newer package releases for these fixes.",
+    "Upstream fix unknown for some advisories.",
+  ];
+  const original = expected;
+  for (const note of packageChecks) {
+    if (!actual.includes(note)) expected = expected.replace(`\n  ${note}`, "");
   }
+  if (!actual.match(guidance)) expected = expected.replace(guidance, "");
+  if (expected !== original) known.push("bundled upgrade guidance");
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
   if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
