@@ -177,6 +177,15 @@ summary checkmark across hosts. Then combine guidance targets and supporting
 instructions on one review line in guided and unattended setup in both
 hosts. Preserve detection and installation JSON.
 
+Verify ownership of the temporary guided directory on Windows.   The
+launcher currently enters it before creating the pseudoconsole.   Check
+which process holds it after the test child exits 130.   If the console host
+inherits the directory, keep the launcher in its   original directory and
+give only the child that working directory   through CreateProcessW. Retain
+the isolated environment and the mode,   exit and cleanup checks. Prove
+repeated guided runs remove their   temporary homes immediately without
+retries or ignored errors.
+
 #### Acceptance and assumptions
 
 Run the [setup comparison matrix](../implementation/native-init.md#parity-checks)
