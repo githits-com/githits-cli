@@ -290,6 +290,10 @@ async fn interactive_child() {
                 .unwrap(),
             Some(false)
         );
+        assert_eq!(
+            confirm("Remove GitHits?", false, false).await.unwrap(),
+            Some(false)
+        );
     } else {
         let result = select("Select a tool", options(), 0, false).await;
         if case == "ctrl-c" {

@@ -175,6 +175,7 @@ impl Prompt {
                 }
                 Key::Char(c) if !c.is_control() => input.push(c),
                 Key::Tab => input.push(' '),
+                Key::Char('\x15') => input.clear(), // Ctrl-U
                 Key::Backspace => {
                     input.pop();
                 }
