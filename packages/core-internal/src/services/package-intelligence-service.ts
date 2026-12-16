@@ -75,6 +75,7 @@ import {
   supportSelection,
 } from "./package-lifecycle.js";
 import {
+  type BundledUpgradeGuidance,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
 } from "./package-vulnerability-report.js";
@@ -280,6 +281,8 @@ export interface PackageSummary {
 }
 
 export interface PackageVulnerabilitiesParams {
+  /** Select upstream evidence for the single-report host projection. */
+  bundledGuidanceView?: "text" | "json";
   /** Opt in to full current OSV explanations on bounded direct advisory pages. */
   includeSourceDetails?: boolean;
   /** Expanded per-finding provenance, consumed by verbose text or JSON. */
@@ -377,7 +380,7 @@ export interface BundledAdvisoryGroup {
   artifactPath: string;
   matchBasis: string;
   uncertaintyFlags: string[];
-  upstreamCommit: string | null;
+  upstreamCommit?: string | null;
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary: BundledComponentSeveritySummary;
@@ -407,6 +410,7 @@ export interface VulnerabilitySecurityDetails {
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
   bundledAdvisoryGroups?: BundledAdvisoryGroup[];
+  bundledUpgradeGuidance?: BundledUpgradeGuidance;
   upgradePaths?: string[];
 }
 

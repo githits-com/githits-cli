@@ -416,6 +416,52 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     unexpected: [],
   });
 
+  expect(
+    compareVulnerabilityJson(
+      {},
+      { bundledUpgradeGuidance: { status: "CHECKS_IN_PROGRESS" } },
+    ),
+  ).toEqual({ known: ["bundledUpgradeGuidance"], unexpected: [] });
+  const artifact = "  SQLite 3.51.0 (Linux x64)";
+  const candidate = `${artifact}\n    Upgrade: example 2 bundles SQLite 3.55.1,\n    fixes 2 of 3`;
+  expect(compareVulnerabilityText(artifact, candidate)).toEqual({
+    known: ["bundled upgrade guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(artifact, `${candidate}\n    Advisories: CVE-new`)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  const withGuidance = [
+    artifact,
+    "  Upstream SQLite releases (checked 2026-12-15)",
+    "    Fixed in 3.54.1: CVE-1",
+    "    An upstream fix helps only once this package ships a build that includes it.",
+    "  zlib 1.0 (Linux x64)",
+    "  Incomplete check: Catalog unavailable.",
+    "  GitHits has not finished checking newer package releases for these fixes.",
+    "Use --verbose for bundled advisory evidence.",
+  ].join("\n");
+  const withoutGuidance = `${artifact}\n  zlib 1.0 (Linux x64)\nUse --verbose for bundled advisory evidence.`;
+  expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
+    known: ["bundled upgrade guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(
+      withoutGuidance.replace("3.51.0", "3.52.0"),
+      withGuidance,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  for (const note of [
+    "GitHits still needs to recheck the files shipped in this package version.",
+    "GitHits could not check which newer versions of this package are available.",
+    "GitHits has not finished checking newer package releases for these fixes.",
+    "Upstream fix unknown for some advisories.",
+  ])
+    expect(
+      compareVulnerabilityText(artifact, `${artifact}\n  ${note}`),
+    ).toEqual({ known: ["bundled upgrade guidance"], unexpected: [] });
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
