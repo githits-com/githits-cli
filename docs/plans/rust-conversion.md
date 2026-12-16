@@ -171,8 +171,10 @@ behavior.
 In guided and unattended setup, both terminal formatters should render
 one “Skills and instructions” row from the final guidance selection.
 Show tool names in selection order or “none” when no work is planned,
-including opt-out and verification-only runs. Keep other review rows
-and the selection logic unchanged. Use “affects both tools” in the shared
+including opt-out and verification-only runs. Use lowercase “none” for
+the empty MCP list too. Avoid repeating names on a single-transport review
+line. Retain them for mixed transports and in the completion summary.
+Keep the selection logic unchanged. Use “affects both tools” in the shared
 Claude Code and Pi project notice. That same prose appears in detection
 text and JSON. Preserve the JSON structure and all other staged output.
 Check the two-tool, empty and shared-file cases in both CLIs, including

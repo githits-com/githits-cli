@@ -215,7 +215,7 @@ permission bits even under a restrictive umask. New configs use mode 0600.
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
 true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
-affects both hosts. Other scopes and unrelated server entries are preserved.
+affects both tools. Other scopes and unrelated server entries are preserved.
 
 In preserve mode, Pi selects the transport from the MCP file independently
 of adapter availability. A missing adapter still requires setup. Installing

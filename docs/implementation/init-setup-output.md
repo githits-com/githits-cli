@@ -40,6 +40,14 @@ ran or a file changed, including hosted setup and failed verification. Omit
 it when every operation was unchanged. Section headings are unnumbered
 because steps vary by route and existing configuration.
 
+Guided and `--yes` review show one “Skills and instructions” row with
+the selected tools in catalog order. Show “none” when the final selection
+has no guidance targets, including opt-out and verification-only runs.
+This row describes the selection, even if some files are already current.
+Use lowercase “none” for both empty lists. In review, name the tools
+beside each transport only when the selection mixes local and hosted MCP.
+The post-install summary still names the tools for each MCP server.
+
 Before confirmation, review names any existing GitHits entries being replaced
 and warns that their custom settings are removed; unrelated servers are retained.
 It never displays configuration values.

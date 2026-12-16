@@ -3283,7 +3283,9 @@ describe("initAction", () => {
 
     expect(createLoginDeps).not.toHaveBeenCalled();
     expect(deleteCalls).toEqual([legacyPath]);
-    expect(getLogOutput().join("\n")).toContain("Guidance targets: Cline");
+    expect(getLogOutput().join("\n")).toContain(
+      "Skills and instructions: Cline",
+    );
     expect(getLogOutput().join("\n")).toContain("removed");
   });
 
@@ -4027,10 +4029,14 @@ describe("initAction", () => {
       expect(normalizedOutput.includes("MCP tools to configure: Cursor")).toBe(
         true,
       );
-      expect(normalizedOutput.includes("Guidance targets: None")).toBe(true);
-      expect(
-        normalizedOutput.includes("Supporting instructions: Do not install"),
-      ).toBe(true);
+      expect(normalizedOutput.includes("Skills and instructions: none")).toBe(
+        true,
+      );
+      expect(normalizedOutput).toContain(
+        "MCP transport: remote MCP at https://mcp.githits.com Skills and instructions: none",
+      );
+      expect(normalizedOutput).not.toContain("Supporting instructions:");
+      expect(normalizedOutput).not.toContain("Guidance targets:");
       return Promise.resolve(true);
     }) as PromptService["confirm"];
 
@@ -4087,7 +4093,7 @@ describe("initAction", () => {
       if (message.includes("Continue with GitHits setup")) {
         const output = getLogOutput().join("\n");
         expect(output).toContain("MCP tools to configure: Claude Desktop");
-        expect(output).toContain("Guidance targets: None");
+        expect(output).toContain("Skills and instructions: none");
         return Promise.resolve(false);
       }
       return Promise.resolve(true);
@@ -4114,7 +4120,7 @@ describe("initAction", () => {
     const confirm = mock((message: string) => {
       if (message.includes("Continue with GitHits setup")) {
         const guidanceLine = getLogOutput().find((line) =>
-          line.includes("Guidance targets:"),
+          line.includes("Skills and instructions:"),
         );
         expect(guidanceLine).toContain("Cursor");
         expect(guidanceLine).not.toContain("Claude Desktop");
@@ -4324,8 +4330,8 @@ describe("initAction", () => {
 
     const output = getLogOutput().join("\n");
     expect(output).toContain("GitHits queries and public package");
-    expect(output).toContain("MCP tools to configure: None");
-    expect(output).toContain("Guidance targets: None");
+    expect(output).toContain("MCP tools to configure: none");
+    expect(output).toContain("Skills and instructions: none");
     expect(createLoginDeps).not.toHaveBeenCalled();
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -4378,8 +4384,8 @@ describe("initAction", () => {
       expect.any(String),
     );
     const output = getLogOutput().join("\n");
-    expect(output).toContain("MCP tools to configure: None");
-    expect(output).toContain("Guidance targets: Cursor");
+    expect(output).toContain("MCP tools to configure: none");
+    expect(output).toContain("Skills and instructions: Cursor");
     expect(output).toContain("Cursor skill");
   });
 

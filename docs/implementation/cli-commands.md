@@ -158,7 +158,7 @@ another tool failed.
 
 Project configuration may be committed like other tooling files. Unsupported
 project targets are excluded with reasons. Claude Code and Pi share the same
-`.mcp.json` entry, and detection/review disclose effects on both hosts. Gemini
+`.mcp.json` entry, and detection/review disclose effects on both tools. Gemini
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 

@@ -214,14 +214,14 @@ def compare_guided(commands):
         return right[-1]
 
     compare("basic", skip, [default, default[:2]],
-            [["Skills and instructions", "Cursor, Cline", "2 tools configured"],
-             ["Nothing to change", "verification only"]])
+            [["Skills and instructions: Cursor, Cline", "2 tools configured"],
+             ["MCP tools to configure: none", "Skills and instructions: none", "Nothing to change", "verification only"]])
     mcp_only = [*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]
     _, summary, _, _ = compare("shared", skip, [default, mcp_only],
                                [["GitHits skills in"], ["MCP only", "1 tool configured"]])
     assert "GitHits skills in" not in summary
     compare("basic", skip, [mcp_only],
-            [["MCP only", "Supporting instructions: Do not install"]], width=48)
+            [["MCP only", "MCP transport: remote MCP at https://mcp.githits.com Skills and instructions: none"]], width=48)
     compare("basic", skip, [[*default[:2], (PICK, b"i\r")]],
             [["Nothing selected"]], unchanged=True)
     compare("basic", skip, [[*default[:-1], (CONFIRM, b"n\r")]],
