@@ -249,6 +249,114 @@ describe("ordinary package and Related output", () => {
     expect(compact.bundledAdvisoryGroups?.[0]).not.toHaveProperty("advisories");
   });
 
+  it("distinguishes package upgrade verdicts from component fixes", () => {
+    const report = fixture();
+    const security = report.security!;
+    const component = {
+      component: "SQLite",
+      candidateVersions: ["3.54.1"],
+      clearedAdvisoryCount: 2,
+      remainingAdvisoryIds: [] as string[],
+      unresolvedAdvisoryIds: [] as string[],
+      introducedAdvisoryIds: [] as string[],
+    };
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.51.0",
+      platform: "linux-x64",
+      artifactPath: "a.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      uncertaintyFlags: [],
+      upstreamCommit: "0123456789abcdef",
+      advisoryCount: 2,
+      componentAdvisories: ["A", "B"].map((advisoryId) => ({
+        advisoryId,
+        severityScore: null,
+      })),
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 2,
+      },
+    };
+    security.bundledAdvisoryGroups = [group, { ...group, platform: "macOS" }];
+    const candidate = {
+      version: "2",
+      status: "VERIFIED",
+      requiredGlibcVersion: null as string | null,
+      components: [component],
+    };
+    security.bundledUpgradeGuidance = {
+      status: "VERIFIED_REPLACEMENT_AVAILABLE",
+      candidates: [candidate],
+      upstreamReleases: [
+        {
+          component: "SQLite",
+          advisoryIds: ["A", "B"],
+          newestRelease: "3.55",
+          fixedRelease: "3.54.1",
+          checkedAt: "2026-12-15T00:00:00Z",
+        },
+      ],
+      coverageGaps: [],
+    };
+    const render = (verbose = false, surface: "cli" | "mcp" = "cli") =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose,
+        terminalWidth: 40,
+      }).replace(/\s+/g, " ");
+    for (const surface of ["cli", "mcp"] as const) {
+      for (const verbose of [false, true]) {
+        const text = render(verbose, surface);
+        expect(
+          text.match(/Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g),
+        ).toHaveLength(1);
+        expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
+        expect(text).not.toContain("once this package ships");
+        expect(text).not.toContain("Candidate fix version:");
+        expect(text).toContain(
+          surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",
+        );
+      }
+    }
+    security.upgradePaths = [];
+    candidate.status = "CONDITIONAL_PLATFORM";
+    candidate.requiredGlibcVersion = "2.28";
+    expect(render()).toContain("fixes 2 of 2, requires glibc 2.28+");
+    candidate.status = "PARTIAL";
+    candidate.requiredGlibcVersion = null;
+    expect(render()).toContain("other checks failed or incomplete");
+    component.clearedAdvisoryCount = 1;
+    component.unresolvedAdvisoryIds = ["B"];
+    expect(render()).toContain("fixes 1 of 2 (1 unresolved)");
+    component.clearedAdvisoryCount = 0;
+    component.remainingAdvisoryIds = ["A"];
+    component.introducedAdvisoryIds = ["C", "D"];
+    candidate.status = "STILL_AFFECTED";
+    expect(render()).toContain(
+      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 unresolved)",
+    );
+    candidate.components = [];
+    for (const [status, label] of [
+      ["INCOMPATIBLE_PLATFORM", "has no compatible build"],
+      ["CHECKS_IN_PROGRESS", "checks in progress"],
+      ["UNVERIFIED", "unverified"],
+      ["FUTURE", "verdict unknown"],
+    ] as const) {
+      candidate.status = status;
+      expect(render()).toContain(`Upgrade: example 2 ${label}`);
+    }
+    security.bundledUpgradeGuidance.candidates = [];
+    security.bundledUpgradeGuidance.status = "NO_NEWER_STABLE_RELEASE";
+    expect(render()).toContain("Upgrade: no newer stable example release");
+    security.bundledUpgradeGuidance.status = "NO_FIXED_UPSTREAM_RELEASE";
+    expect(render()).toContain("fixes apply once this package ships them.");
+  });
+
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;
@@ -406,6 +514,7 @@ describe("ordinary package and Related output", () => {
       retryAt: null,
     };
     security.bundledUpgradeGuidance = {
+      candidates: [],
       status: "CHECKS_IN_PROGRESS",
       upstreamReleases: [
         release,

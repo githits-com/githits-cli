@@ -1486,10 +1486,17 @@ export function formatPackageVulnerabilitiesTerminal(
         ? payload.advisories[0]?.fixedIn
         : undefined;
     const repeated =
-      releaseCheck &&
-      fixes &&
-      fixes.length === payload.upgradePaths?.length &&
-      payload.upgradePaths.every((v) => fixes.includes(v));
+      (releaseCheck &&
+        fixes &&
+        fixes.length === payload.upgradePaths?.length &&
+        payload.upgradePaths.every((v) => fixes.includes(v))) ||
+      (bundledBlock &&
+        payload.upgradePaths?.every((version) =>
+          payload.bundledUpgradeGuidance?.candidates.some(
+            (candidate) =>
+              candidate.status === "VERIFIED" && candidate.version === version,
+          ),
+        ));
     const actions = [
       repeated ? undefined : upgradeFooter,
       inlineDetails
@@ -1511,6 +1518,79 @@ export function formatPackageVulnerabilitiesTerminal(
 type UpstreamRelease = NonNullable<
   LeanVulnerabilityReport["bundledUpgradeGuidance"]
 >["upstreamReleases"][number];
+
+/** Candidate comparisons count distinct advisories across overlapping artifact groups. */
+function upgradeLines(
+  name: string,
+  component: string,
+  guidance: LeanVulnerabilityReport["bundledUpgradeGuidance"],
+): string[] {
+  if (!guidance) return [];
+  const pkg = sanitizeIdentity(name);
+  if (guidance.status === "NO_NEWER_STABLE_RELEASE")
+    return [`    Upgrade: no newer stable ${pkg} release`];
+  return guidance.candidates.map((candidate) => {
+    const target = `${pkg} ${sanitizeIdentity(candidate.version)}`;
+    const result = candidate.components.find(
+      (row) => row.component === component,
+    );
+    const glibc = candidate.requiredGlibcVersion;
+    const platform = glibc
+      ? `, requires glibc ${sanitizeIdentity(glibc)}+`
+      : "";
+    const prefix = `    Upgrade: ${target}`;
+    switch (candidate.status) {
+      case "INCOMPATIBLE_PLATFORM":
+        return `${prefix} has no compatible build`;
+      case "CHECKS_IN_PROGRESS":
+        return `${prefix} checks in progress${platform}`;
+      case "UNVERIFIED":
+        return `${prefix} unverified${platform}`;
+      case "VERIFIED":
+      case "CONDITIONAL_PLATFORM":
+      case "PARTIAL":
+      case "STILL_AFFECTED":
+        break;
+      default:
+        return `${prefix} verdict unknown${platform}`;
+    }
+    const fixed = result?.clearedAdvisoryCount ?? 0;
+    const unknown = result?.unresolvedAdvisoryIds.length ?? 0;
+    const remaining = result?.remainingAdvisoryIds.length ?? 0;
+    const total = fixed + remaining + unknown;
+    const added = result?.introducedAdvisoryIds.length ?? 0;
+    if (candidate.status === "STILL_AFFECTED") {
+      const blockers = [
+        ...(remaining
+          ? [`${remaining} still ${remaining === 1 ? "applies" : "apply"}`]
+          : []),
+        ...(added ? [`${added} new`] : []),
+        ...(unknown ? [`${unknown} unresolved`] : []),
+      ];
+      return `${prefix} does not help${blockers.length ? ` (${blockers.join(", ")})` : ""}${platform}`;
+    }
+    if (!result || !total)
+      return `${prefix} has no ${sanitizeProse(component)} comparison${platform}`;
+    const versions = result.candidateVersions.map((v) => sanitizeIdentity(v));
+    const bundles = versions.length
+      ? ` bundles ${sanitizeProse(component)} ${versions.join(", ")},`
+      : "";
+    const details = [
+      ...(unknown ? [`${unknown} unresolved`] : []),
+      ...(added
+        ? [`${added} new ${added === 1 ? "advisory" : "advisories"}`]
+        : []),
+      ...(candidate.status === "PARTIAL" && fixed === total && !added
+        ? ["other checks failed or incomplete"]
+        : []),
+      ...(candidate.status === "CONDITIONAL_PLATFORM" && !glibc
+        ? ["platform requirements apply"]
+        : []),
+    ];
+    const note = details.length ? ` (${details.join(", ")})` : "";
+    return `${prefix}${bundles} fixes ${fixed} of ${total}${note}${platform}`;
+  });
+}
 
 /** Group by the displayed release outcome without merging checks from different days. */
 function formatUpstreamReleases(
@@ -1581,7 +1661,6 @@ function compactArtifacts(
           advisories.map(({ id, severityScore }) => [id, severityScore]),
           group.componentSeveritySummary,
           group.matchBasis,
-          group.upstreamCommit,
           group.uncertaintyFlags,
         ])
       : String(merged.size);
@@ -1710,7 +1789,7 @@ function formatBundledArtifacts(
     const identity = `${sanitizeProse(group.component)} ${sanitizeIdentity(group.componentVersion)} (${platform})`;
     const basis = [
       BUNDLED_MATCH_WORDING.get(group.matchBasis) ?? wording(group.matchBasis),
-      ...(group.upstreamCommit
+      ...(verbose && group.upstreamCommit
         ? [
             `upstream commit ${sanitizeIdentity(group.upstreamCommit.slice(0, 12))}`,
           ]
@@ -1862,6 +1941,7 @@ function formatBundledGroups(
     const releases =
       guidance?.upstreamReleases.filter((r) => r.component === component) ?? [];
     releases.sort(compareUpstreamReleases);
+    const upgrades = upgradeLines(payload.name, component, guidance);
     if (!verbose) {
       const { statuses, asOf } = compactUpstream(
         releases,
@@ -1871,7 +1951,8 @@ function formatBundledGroups(
       lines.push(
         ...formatBundledArtifacts(artifacts, verbose, publications, statuses),
       );
-      if (releases.length) {
+      if (upgrades.length) lines.push(...upgrades);
+      else if (releases.length) {
         const date = asOf ? ` as of ${asOf}` : "";
         lines.push(
           `    Upstream ${sanitizeProse(component)}${date}; fixes apply once this package ships them.`,
@@ -1881,7 +1962,10 @@ function formatBundledGroups(
     }
     lines.push(...formatBundledArtifacts(rows, verbose, publications));
     const incomplete = gapLines.get(component) ?? [];
-    if (!releases.length && !incomplete.length) continue;
+    if (!releases.length && !incomplete.length) {
+      lines.push(...upgrades);
+      continue;
+    }
     lines.push(...formatUpstreamReleases(component, releases, incomplete));
     // Git-derived findings can lack a release check. A sampled gap might
     // cover the remaining IDs, so only list them when the IDs are complete.
@@ -1897,7 +1981,8 @@ function formatBundledGroups(
           `    No release result: ${[...remaining].map((id) => sanitizeIdentity(id)).join(", ")}`,
         );
     }
-    if (releases.length) lastReleaseEnd = lines.length;
+    if (upgrades.length) lines.push(...upgrades);
+    else if (releases.length) lastReleaseEnd = lines.length;
   }
   if (lastReleaseEnd)
     lines.splice(
@@ -1911,6 +1996,7 @@ function formatBundledGroups(
   if (packageCheck) lines.push(`  ${packageCheck}`);
   else if (
     guidance?.status === "CHECKS_IN_PROGRESS" &&
+    !guidance.candidates.some((c) => c.status === "CHECKS_IN_PROGRESS") &&
     !(verbose && gaps.some((gap) => !gap.advisoryId && !gap.advisoryCount))
   )
     lines.push(

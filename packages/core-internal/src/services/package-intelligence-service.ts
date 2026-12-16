@@ -380,7 +380,7 @@ export interface BundledAdvisoryGroup {
   artifactPath: string;
   matchBasis: string;
   uncertaintyFlags: string[];
-  upstreamCommit: string | null;
+  upstreamCommit?: string | null;
   artifactDigest?: string;
   componentAdvisories: BundledComponentAdvisory[];
   componentSeveritySummary: BundledComponentSeveritySummary;

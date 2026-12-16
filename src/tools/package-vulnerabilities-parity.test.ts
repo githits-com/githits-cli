@@ -1643,6 +1643,7 @@ describe("unified findings parity and exit status", () => {
         pageInfo: { ...pageInfo, totalCount: 0 },
       };
       const guidance = {
+        candidates: [],
         status:
           fixture.component === "SQLite"
             ? "NO_FIXED_UPSTREAM_RELEASE"
@@ -1697,9 +1698,11 @@ describe("unified findings parity and exit status", () => {
           );
           expect(query).toContain("replacement { version path sha512 }");
         } else {
-          expect(query).toContain(
-            "artifactPath matchBasis uncertaintyFlags upstreamCommit",
-          );
+          expect(
+            query.includes(
+              "artifactPath matchBasis uncertaintyFlags upstreamCommit",
+            ),
+          ).toBe(!compactGuidance);
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
@@ -1877,7 +1880,9 @@ describe("unified findings parity and exit status", () => {
           expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
           expect(text).toContain("1 advisory: 1 high (highest 8.5)");
           for (const phrase of fixture.proof.split(", "))
-            expect(text).toContain(phrase);
+            expect(text.includes(phrase)).toBe(
+              verbose || !phrase.startsWith("upstream commit"),
+            );
           expect(
             text.includes(
               "Verified fix for this advisory on Linux x64: 1.53.0.",

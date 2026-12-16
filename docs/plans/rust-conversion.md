@@ -363,7 +363,8 @@ and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull
 The bundled projection is available in both public API environments.
 See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
 Native upstream release guidance requires the public API to expose bundled
-upstream release checks. Once available, verify both native hosts against the
+upstream release checks and candidate package comparisons. Once available,
+verify both native hosts against the
 TypeScript CLI and MCP for fixed releases, no fix through the newest checked
 release, and incomplete checks, including a known fix with a coverage gap.
 

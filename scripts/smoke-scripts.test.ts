@@ -423,6 +423,15 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     ),
   ).toEqual({ known: ["bundledUpgradeGuidance"], unexpected: [] });
   const artifact = "  SQLite 3.51.0 (Linux x64)";
+  const candidate = `${artifact}\n    Upgrade: example 2 bundles SQLite 3.55.1,\n    fixes 2 of 3`;
+  expect(compareVulnerabilityText(artifact, candidate)).toEqual({
+    known: ["bundled upgrade guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(artifact, `${candidate}\n    Advisories: CVE-new`)
+      .unexpected,
+  ).toEqual(["terminal text"]);
   const withGuidance = [
     artifact,
     "  Upstream SQLite releases (checked 2026-12-15)",

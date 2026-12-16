@@ -3843,6 +3843,12 @@ export function compareVulnerabilityText(
     if (!actual.includes(note)) expected = expected.replace(`\n  ${note}`, "");
   }
   if (!actual.match(guidance)) expected = expected.replace(guidance, "");
+  // Only TypeScript has package comparisons. Keep component and advisory rows strict.
+  if (!actual.includes("\n    Upgrade: "))
+    expected = expected.replace(
+      /\n {4}Upgrade: [^\n]+(?:\n {4}fixes \d+ of \d+[^\n]*)?/g,
+      "",
+    );
   if (expected !== original) known.push("bundled upgrade guidance");
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
@@ -4465,6 +4471,7 @@ async function runVulnerabilityCliSubset(
               assertRecord(guidance, context);
               assert(
                 typeof guidance.status === "string" &&
+                  Array.isArray(guidance.candidates) &&
                   Array.isArray(guidance.upstreamReleases) &&
                   Array.isArray(guidance.coverageGaps),
                 `${context}: missing bundled upgrade checks`,
