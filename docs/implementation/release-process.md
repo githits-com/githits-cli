@@ -404,6 +404,9 @@ Native-only fragments stay pending until the npm cutover.
 
 ## Unsigned native package staging
 
+See [native distribution checks](native-distribution.md) for the artifact,
+platform and launch requirements shared by the build and verification jobs.
+
 The published bunup build still ships the TypeScript CLI. For a local
 rehearsal on a POSIX collection host, run
 `bun scripts/stage-native-npm.ts <collected> <tarballs>` with a verified
