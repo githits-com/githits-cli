@@ -1215,10 +1215,14 @@ function formatChangesSection(
     const notices = changelog.analysis?.filter(
       (notice) => notice.version === release.version,
     );
+    const hiddenByPreview =
+      !items.length &&
+      visible !== statements.items &&
+      statements.items.some((item) => item.version === release.version);
     if (
       !items.length &&
       (release.statementsTotal ?? 0) > 0 &&
-      !release.generation &&
+      (!release.generation || hiddenByPreview) &&
       !notices?.length
     )
       continue;
@@ -1254,12 +1258,7 @@ function formatChangesSection(
         compactNonAction: !options.verbose,
       }).map((line) => `  ${line}`),
     );
-    if (
-      !items.length &&
-      visible !== statements.items &&
-      statements.items.some((item) => item.version === release.version)
-    )
-      continue;
+    if (hiddenByPreview) continue;
     if (!items.length && metadata?.htmlUrl) {
       const url = safeRiskText(metadata.htmlUrl);
       appendWrappedText(lines, "    ", url, width, "    ");

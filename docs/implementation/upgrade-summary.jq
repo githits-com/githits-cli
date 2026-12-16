@@ -12,7 +12,10 @@ def side($which):
   .lifecycle[$which] as $life |
   {version: .[$which + "Version"],
    support: ($life.upstreamSupport | support),
-   registry: ($life | del(.upstreamSupport)),
+   registry: (($life | del(.upstreamSupport)) +
+     (if .security[$which].deprecated == true and
+         ($life.findings | length) == 0 and ($life.retainedWarnings | length) == 0
+      then (.security[$which] | {deprecated, deprecationReason}) else {} end)),
    direct: (.security[$which] | if . then {affectedCount, unknownVulnerabilityCount, assessmentStatus} else null end)}
   | with_entries(select(.value != {} and .value != null));
 

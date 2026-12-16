@@ -895,6 +895,30 @@ describe("complete upgrade statement presentation", () => {
     expect(text).toContain("not evidence of no risk");
     expect(text).not.toContain("Server empty notice");
   });
+  it("hides generated release headings when every item is outside the preview", () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      ...unit(),
+      version: `4.4.${i}`,
+      source: "generated",
+    }));
+    const review = statementReview(items);
+    const statements = review.changelog.statements!;
+    statements.coverage = items.map(({ version }) => ({
+      ...statements.coverage[0]!,
+      version,
+      statementsTotal: 1,
+      statementsAssessed: 1,
+      generation: { status: "generated" },
+    }));
+    const response = formatterResponse([review]);
+    const preview = formatPackageUpgradeReviewTerminal(response);
+    expect(preview).toContain("4.4.4");
+    expect(preview).not.toContain("4.4.5");
+    expect(preview).not.toContain("No statements match");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("4.4.5");
+  });
   it("keeps generated upgrade text compact, including when a filter hides statements", () => {
     const item = {
       ...unit(),
