@@ -270,31 +270,138 @@ fn cleanup_target(scope: &str) -> &str {
 }
 
 pub(crate) async fn logout() -> ExitCode {
-    print_result(
-        session::blocking(|| {
-            let scope = auth_scope();
-            let outcome = Arc::new(LocalAuth::for_logout(scope.clone())?)
-                .acquire()?
-                .logout();
-            if !outcome.keychain_duplicates.is_empty() {
-                let target = cleanup_target(&scope);
-                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`keyring:{}@githits`", kind.name(target))).collect::<Vec<_>>().join(" and ");
-                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}.");
-                if target == "<server>" {
-                    warning.push_str(" Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.");
-                }
-                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
-            }
-            if !outcome.keychain_needs_attention.is_empty() {
-                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
-                let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
-                super::write_stderr(format!("{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"));
-            }
-            outcome.result?;
-            Ok("Logged out.\n".into())
-        })
-        .await,
-    )
+    let scope = auth_scope();
+    let target_scope = scope.clone();
+    let (mode, outcome) = match session::blocking(move || {
+        let session = Arc::new(LocalAuth::for_logout(target_scope)?).acquire()?;
+        Ok((session.mode(), session.logout()))
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => return print_result(Err(error)),
+    };
+    if !outcome.keychain_duplicates.is_empty() {
+        let target = cleanup_target(&scope);
+        let accounts = outcome
+            .keychain_duplicates
+            .iter()
+            .map(|kind| format!("`keyring:{}@githits`", kind.name(target)))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let mut warning = format!(
+            "Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}."
+        );
+        if target == "<server>" {
+            warning.push_str(
+                " Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.",
+            );
+        }
+        super::write_stderr(githits_tools::wrap_terminal_prose(
+            &warning,
+            crate::terminal::stderr_width(80),
+        ));
+    }
+    let needs_keychain = !outcome.keychain_needs_attention.is_empty();
+    if needs_keychain || outcome.result.is_err() {
+        let mut problems = Vec::new();
+        if needs_keychain {
+            problems.push("Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts.".to_owned());
+        }
+        let failed = outcome.result.is_err();
+        if let Err(error) = outcome.result {
+            problems.push(error.message);
+        }
+        let target_override = std::env::var_os("GITHITS_ENV").is_some()
+            || std::env::var_os("GITHITS_MCP_URL").is_some();
+        let retry = logout_retry(
+            needs_keychain,
+            target_override,
+            std::env::var_os("GITHITS_AUTH_STORAGE").is_some(),
+        );
+        let (instruction, command) = retry.split_once("\n\n").unwrap_or((retry, ""));
+        let prose = format!(
+            "{}, {instruction}",
+            problems.join("\n").trim_end_matches('.')
+        );
+        let mut text =
+            githits_tools::wrap_terminal_prose(&prose, crate::terminal::stderr_width(80));
+        if !command.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(command);
+        }
+        super::write_stderr(text);
+        if failed {
+            return ExitCode::FAILURE;
+        }
+    }
+    let mut message = String::from("Logged out.\n");
+    if cfg!(target_os = "linux")
+        && mode == super::StorageMode::Keychain
+        && no_session_bus(
+            std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+            std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        )
+    {
+        message.push_str(&githits_tools::wrap_terminal_prose(
+            "This session has no desktop keychain. If you also signed in from the desktop, run logout there too.",
+            crate::terminal::stdout_width(80),
+        ));
+        message.push('\n');
+    }
+    print_result(Ok(message))
+}
+
+fn no_session_bus(address: Option<&std::ffi::OsStr>, runtime: Option<&std::ffi::OsStr>) -> bool {
+    address.is_none_or(|value| value.is_empty())
+        && !runtime
+            .is_some_and(|dir| !dir.is_empty() && std::path::Path::new(dir).join("bus").exists())
+}
+
+#[test]
+fn desktop_logout_advice_checks_only_the_session_address_and_runtime_bus() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = Some(dir.path().as_os_str());
+    assert!(no_session_bus(None, None));
+    assert!(no_session_bus(Some("".as_ref()), runtime));
+    assert!(!no_session_bus(
+        Some("unix:path=/missing".as_ref()),
+        runtime
+    ));
+    std::fs::write(dir.path().join("bus"), "").unwrap();
+    assert!(!no_session_bus(None, runtime));
+}
+
+fn logout_retry(
+    needs_keychain: bool,
+    target_override: bool,
+    storage_override: bool,
+) -> &'static str {
+    if needs_keychain {
+        if cfg!(windows) || target_override {
+            "then run the same command again with GITHITS_AUTH_STORAGE set to keychain."
+        } else {
+            "then run this again:\n\n  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout"
+        }
+    } else if target_override || storage_override {
+        "then run the same command again."
+    } else {
+        "then run this again:\n\n  npx -y githits@latest logout"
+    }
+}
+
+#[test]
+fn logout_retry_keeps_the_selected_server_and_storage() {
+    for prompt in [false, true] {
+        assert!(!logout_retry(prompt, true, false).contains("npx"));
+    }
+    assert!(!logout_retry(false, false, true).contains("npx"));
+    assert!(logout_retry(false, false, false).ends_with("  npx -y githits@latest logout"));
+    #[cfg(not(windows))]
+    assert!(
+        logout_retry(true, false, true)
+            .ends_with("  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout")
+    );
 }
 
 #[test]

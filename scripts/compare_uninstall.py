@@ -244,7 +244,11 @@ def compare_uninstall(commands):
                 assert "Pi: Pi" not in out
                 assert "settings.json" in out and "left the pi-mcp-adapter package unchanged" in " ".join(out.split())
             if scenario == "empty":
-                assert out.strip() == "Nothing to uninstall.", out
+                if "--project" in args:
+                    for output in (out, control[1]):
+                        assert output.strip().endswith("Nothing to uninstall in this project."), output
+                else:
+                    assert out.strip() == "Nothing to uninstall.", out
             if "--keep-guidance" in args and "--yes" in args:
                 assert "Kept GitHits guidance (--keep-guidance)." in out
             if status:

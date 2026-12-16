@@ -157,7 +157,7 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
             try:
                 output = b""
                 for prompt, answer in [*prompts, (expected, None)]:
-                    while prompt not in output:
+                    while prompt not in (output if answer is not None else b" ".join(output.split())):
                         assert select.select([master], [], [], 10)[0], prompt
                         chunk = master.read(4096)
                         assert chunk, prompt
@@ -1258,7 +1258,10 @@ def check_uninstall_terminal(commands):
                        NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
                        GITHITS_AUTH_STORAGE="file")
             (binaries / "which").symlink_to("/usr/bin/which")
-            for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
+            skill_failure = scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder")
+            last_tool = scenario == "last-tool" or skill_failure
+            configs = () if last_tool else (home / cursor, home / windsurf)
+            for path in (*configs, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
             if scenario in ("gemini", "claude"):
@@ -1286,9 +1289,9 @@ def check_uninstall_terminal(commands):
                 (home / cursor).symlink_to("../shared.json")
                 (home / windsurf).unlink()
                 (home / windsurf).symlink_to("../../shared.json")
-            if scenario in ("guidance", "permission", "mixed"):
-                (home / cursor).unlink()
-                (home / windsurf).unlink()
+            if last_tool or scenario in ("guidance", "permission", "mixed"):
+                for path in configs:
+                    path.unlink()
                 config = home / ".kiro/settings/mcp.json"
                 config.parent.mkdir(parents=True)
                 config.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"}}}')
@@ -1303,9 +1306,32 @@ def check_uninstall_terminal(commands):
                     broken = home / ".qwen/settings.json"
                     broken.parent.mkdir(parents=True)
                     broken.write_bytes(b"{")
-                kept = home / ".cline/skills/githits-mcp/SKILL.md"
-                kept.parent.mkdir(parents=True)
-                kept.write_bytes(b"old")
+                if skill_failure:
+                    block.unlink()
+                    root = home / ".kiro/skills"
+                    root.mkdir()
+                    folder = root / "githits-code"
+                    if scenario == "skill-link":
+                        (home / "shared").mkdir()
+                        folder.symlink_to(home / "shared", target_is_directory=True)
+                    else:
+                        folder.mkdir()
+                    (folder / "SKILL.md").write_bytes(b"old")
+                    locked = root
+                    if scenario.startswith("reference-"):
+                        refs = folder / "references"
+                        refs.mkdir()
+                        (refs / "code-and-docs.md").write_text("reference")
+                        locked = refs if scenario == "reference-file" else folder
+                    locked.chmod(0o555)
+                    stack.callback(locked.chmod, 0o755)
+                if scenario == "last-tool":
+                    guidance = json.loads((Path(__file__).resolve().parents[1] / "crates/githits/data/init-guidance.json").read_text())["block"]
+                    block.write_bytes(b"\xff\n<!-- githits -->\nuser notes\n<!-- githits -->\n" + guidance.encode() + b"\n<!-- githits -->\n")
+                if not last_tool:
+                    kept = home / ".cline/skills/githits-mcp/SKILL.md"
+                    kept.parent.mkdir(parents=True)
+                    kept.write_bytes(b"old")
             if scenario == "broken":
                 broken = home / ".kiro/settings/mcp.json"
                 broken.parent.mkdir(parents=True)
@@ -1315,6 +1341,21 @@ def check_uninstall_terminal(commands):
                 path.write_bytes(b"cli")
             if scenario == "mcp-only":
                 (home / skill).unlink()
+            if scenario in ("partial-reference", "partial-folder"):
+                folder = (cwd / skill).parent
+                refs = folder / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("remove")
+                locked = folder if scenario == "partial-reference" else folder.parent
+                locked.chmod(0o555)
+                stack.callback(locked.chmod, 0o755)
+            if scenario == "protected-only":
+                (cwd / ".mcp.json").unlink()
+                (cwd / skill).unlink()
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                (cwd / "CLAUDE.md").symlink_to(agent)
             if scenario == "references":
                 refs = (home / skill).parent / "references"
                 refs.mkdir()
@@ -1386,10 +1427,45 @@ def check_uninstall_terminal(commands):
         cases += [("uninstall", [(scope, key)], status, []),
                   ("uninstall", user + [(tools, key)], status, []),
                   ("uninstall --project", [(project, key)], status, [])]
+    for cli in commands:
+        if os.geteuid() != 0:
+            for case in ("partial-reference", "partial-folder"):
+                code, output, before, after = execute(cli, ["uninstall", "--project", "--yes"], [], case)
+                text = b" ".join(output.split())
+                assert code == 1 and b"code-and-docs.md" in text, text
+                assert not any(path.name == "code-and-docs.md" for path in after)
+                kept = Path("project") / skill in after
+                assert kept == (case == "partial-reference")
+                assert (b"no longer see these skills" in text) == (not kept), text
+                if cli == commands[0]:
+                    # One config entry plus one skill, even after a partial cleanup.
+                    assert b"Removed 2 items." in text, text
+        for args, steps in [(["uninstall", "--project"], []),
+                            (["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(cli, args, steps, "protected-only")
+            assert code == 0 and before == after, output
+            text = b" ".join(output.split())
+            assert b"from this project?" not in text and b"needs confirmation" not in text and b"Config:" not in text, text
+            assert text.endswith(b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`. Nothing to uninstall in this project."), text
+        code, output, _, _ = execute(cli, ["uninstall", "--project", "--yes"], [])
+        assert code == 0 and b"Config:" not in output and b"./.mcp.json" in output, output
+        if cli == commands[0]:
+            text = b" ".join(output.split())
+            assert b"Project:" in text and b"Skipped" not in text and b"guidance unchanged" not in text
+            assert b"`./.agents/skills` is shared, so other tools that read it no longer see these skills." in text
+            assert text.endswith(b"Done! Removed 2 items from this project."), text
+            rows = output.decode().splitlines()
+            assert next(row.index("updated") for row in rows if "updated" in row) == next(
+                row.index("removed") for row in rows if "GitHits guidance" in row
+            )
     for flags, steps, status, changed in cases:
         results = [execute(cli, flags.split(), steps, "broken" if status == 1 else "files") for cli in commands]
         for code, output, before, after in results:
             assert code == status, (flags, steps, code, output[-500:])
+            if steps and steps[-1][0] == project:
+                preview = output.split(b"from this project?")[0]
+                assert b"Config: ./.mcp.json" in preview and preview.count(b"Config:") == 1, preview
             if not changed:
                 assert before == after, (flags, steps)
             for path in changed:
@@ -1463,6 +1539,31 @@ def check_uninstall_terminal(commands):
                 assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text
+    # No other detected tool protects the orphaned skill. After the last
+    # configured entry is gone, a second uninstall would clean all guidance.
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], "last-tool")
+    text = b" ".join(output.split())
+    assert code == 1 and b"AGENTS.md" in text and b"<!-- githits -->" in text, text
+    assert b"Keep all other text." in text, text
+    assert b"npx -y githits@latest uninstall" not in output, output
+    assert b"githits" not in after[Path("home/.kiro/settings/mcp.json")].lower()
+    assert before[Path("home") / skill] == after[Path("home") / skill]
+    if os.geteuid() != 0:
+        for scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder"):
+            code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+            text = b" ".join(output.split())
+            assert code == 1 and b"npx -y githits@latest uninstall" not in text, text
+            if scenario == "skill-link":
+                assert b"remove only the link. Keep its destination." in text, text
+                assert before[Path("home/shared/SKILL.md")] == after[Path("home/shared/SKILL.md")]
+            elif scenario == "skill-folder":
+                assert b"remove the folder only if it is empty." in text, text
+                assert Path("home/.kiro/skills/githits-code/SKILL.md") not in after
+            else:
+                assert b"Could not clean up GitHits guidance in `~/.kiro/skills/githits-code`." in text, text
+                folder = Path("home/.kiro/skills/githits-code")
+                assert after[folder / "SKILL.md"] == b"old"
+                assert ((folder / "references/code-and-docs.md") in after) == (scenario == "reference-file")
     for scenario in ("permission", "mixed"):
         if scenario == "permission" and os.geteuid() == 0:
             continue
@@ -1474,7 +1575,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+21} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+26+(6 if os.geteuid() != 0 else 0)} cases)")
 
 
 def compare_terminal_yes(commands):
@@ -1681,7 +1782,7 @@ def main():
                 steps.append((prompt, b"\r"))
             cancel_prompt(typescript, ["init", "--local", "--no-guidance"],
                           [*steps, (b"Continue with browser sign-in", key)],
-                          b"Setup cancelled. No changes made.", status)
+                          b"Setup cancelled. No changes made to your tools.", status)
             cancel_prompt(typescript, ["uninstall"],
                           [(b"What should GitHits be removed from?", key)],
                           b"Uninstall cancelled. No changes made.", status)

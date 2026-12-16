@@ -5,7 +5,10 @@ import {
   KeychainReadTimeoutError,
   KeychainUnavailableError,
 } from "./keyring-service.js";
-import { MigratingAuthStorage } from "./migrating-auth-storage.js";
+import {
+  logoutKeychainError,
+  MigratingAuthStorage,
+} from "./migrating-auth-storage.js";
 import { AuthStoragePolicyError } from "./mode-aware-file-auth-storage.js";
 import {
   createMockAuthStorage,
@@ -16,6 +19,30 @@ import {
 
 describe("MigratingAuthStorage", () => {
   const BASE_URL = "https://mcp.githits.com";
+
+  it.each([
+    [
+      "linux",
+      "Couldn't access platform storage: PermissionDenied",
+      "Start your keychain service",
+    ],
+    [
+      "linux",
+      "Entry is matched by 2 credentials: private-sentinel",
+      "more than one GitHits entry",
+    ],
+    ["linux", "private-sentinel", "Unlock the keychain or allow access"],
+    ["darwin", "private-sentinel", "macOS Keychain"],
+    ["win32", "private-sentinel", "Windows Credential Manager"],
+  ] as const)("gives safe %s logout guidance for %s", (os, reason, advice) => {
+    const failure = new KeychainUnavailableError(
+      "private-sentinel",
+      new Error(reason),
+    );
+    const problem = logoutKeychainError(os, failure);
+    expect(problem.message).toContain(advice);
+    expect(problem.message).not.toContain("private-sentinel");
+  });
 
   it("cleans up a file-mode login probe without requiring valid legacy documents", async () => {
     const fs = createMockFileSystemService({
@@ -40,7 +67,7 @@ describe("MigratingAuthStorage", () => {
     expect(file.clearAuthSession).toHaveBeenCalledWith(probe);
     await expect(
       storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
-    ).rejects.toThrow(/legacy\/auth.json.* retry logout/);
+    ).rejects.toThrow(/legacy\/auth.json.*valid and writable/);
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
@@ -295,7 +322,7 @@ describe("MigratingAuthStorage", () => {
       `keyring:v1:client:${BASE_URL}@githits`,
     );
     expect(onWarning.mock.lastCall?.[0]).toContain(
-      "\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+      "Unlock the keychain and approve any prompts",
     );
   });
 
@@ -994,6 +1021,31 @@ describe("MigratingAuthStorage", () => {
       await expect(store.clearAuthSession(probe)).rejects.toThrow(
         "could not delete probe metadata",
       );
+    });
+
+    it("ignores probe metadata errors but prioritizes active keychain deadlines on logout", async () => {
+      const probe = `${BASE_URL}/__githits_storage_probe__`;
+      const metadata = makeMetadata();
+      metadata.clear.mockRejectedValue(new Error("fixture metadata failure"));
+      const primary = createMockAuthStorage();
+      const store = new MigratingAuthStorage(
+        primary,
+        createMockAuthStorage(),
+        createMockAuthStorage(),
+        "keychain",
+        undefined,
+        undefined,
+        metadata,
+      );
+      await expect(store.clearAuthSession(probe)).resolves.toBeUndefined();
+      const timeout = new KeychainReadTimeoutError();
+      primary.clearAuthSession = mock(async () => {
+        throw timeout;
+      });
+      await expect(
+        store.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+      ).rejects.toBe(timeout);
+      expect(metadata.clear).toHaveBeenCalledTimes(2);
     });
 
     it("reports a file-mode logout that cannot remove trusted session metadata", async () => {

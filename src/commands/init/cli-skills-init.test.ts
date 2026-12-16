@@ -197,7 +197,7 @@ describe("direct CLI setup", () => {
         "Next Steps ---------- Open a new coding agent session to load the CLI skills.",
       );
       expect(output).toContain(
-        `then run setup again: npx githits@latest init${project ? " --project" : ""} --skip-login`,
+        `then run setup again: npx -y githits@latest init${project ? " --project" : ""} --skip-login`,
       );
       expect(output).not.toContain("--install-agents");
       expect(
@@ -215,7 +215,7 @@ describe("direct CLI setup", () => {
     }));
     const output = await f.run({ browser: false, port: 8765 });
     expect(output).toContain(
-      "npx githits@latest init --no-browser --port 8765",
+      "npx -y githits@latest init --no-browser --port 8765",
     );
     expect(output).not.toContain("--install-agents");
     assertNoMcpCalls(f);

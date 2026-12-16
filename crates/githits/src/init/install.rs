@@ -663,7 +663,7 @@ pub(super) fn guidance(
             let errors = std::iter::once(first)
                 .chain(failures)
                 .filter_map(|failure| match failure {
-                    mutation::Failure::Cleanup(path, _) => {
+                    mutation::Failure::Cleanup(path, ..) => {
                         Some(format!("{}: guidance cleanup failed", path.display()))
                     }
                     _ => None,

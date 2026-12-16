@@ -252,13 +252,12 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
             .enumerate()
         {
             if n == 0 {
-                println!("{} {}", p.style("✓", 32), &line[2..]);
+                println!("  {} {}", p.style("✓", 32), &line[4..]);
             } else {
                 println!("{line}");
             }
         }
     }
-    println!();
 }
 
 pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: &Install<'_>) {

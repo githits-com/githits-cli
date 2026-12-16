@@ -95,7 +95,7 @@ def unix(case):
         os.close(master)
 
 
-def windows(case, *, cwd=None):
+def windows(case, cwd=None):
     """Attach the Rust test child to a Windows console, even under redirected CI."""
     import ctypes as c
     from ctypes import wintypes as w
@@ -225,9 +225,11 @@ for scenario in ["success", "escape", "ctrl-c", "eof", "child", "redraw", "queue
         windows(scenario)
 
 if sys.platform == "win32":
-    with tempfile.TemporaryDirectory() as root:
-        # Keep the launcher and ConPTY host outside the temporary directory.
-        # Only the child we wait for should hold it as its working directory.
-        os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
-                          GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
-        windows("guided", cwd=root)
+    # ConPTY's conhost.exe inherits the launcher's working directory and can
+    # hold it past ClosePseudoConsole. Only the Rust child should enter the
+    # temporary home. Each run must release its own directory immediately.
+    for _ in range(10):
+        with tempfile.TemporaryDirectory() as root:
+            os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
+                              GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
+            windows("guided", cwd=root)
