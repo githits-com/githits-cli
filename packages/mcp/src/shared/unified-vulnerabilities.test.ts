@@ -458,6 +458,29 @@ describe("ordinary package and Related output", () => {
     });
     expect(render(80)).toContain("Incomplete check: CVE-b. Tags unavailable.");
     expect(render(80)).not.toContain("Upstream Other");
+    const grouped = {
+      ...gap,
+      advisoryId: null,
+      advisoryCount: 2,
+      sampleAdvisoryIds: ["CVE-a", "CVE-b"],
+      message:
+        "2 unresolved advisories (CVE-a, CVE-b). SQLite tags unavailable.",
+    };
+    security.bundledUpgradeGuidance.coverageGaps = [grouped];
+    const complete = render(80);
+    expect(complete).toContain("Incomplete check: 2 unresolved advisories");
+    expect(complete.indexOf(grouped.message)).toBeGreaterThan(
+      complete.indexOf("Upstream SQLite"),
+    );
+    expect(complete.indexOf(grouped.message)).toBeLessThan(
+      complete.indexOf("Other 3.51.0"),
+    );
+    grouped.advisoryCount = 4;
+    grouped.message = "4 unresolved advisories (including CVE-a, CVE-b).";
+    const truncated = render(80);
+    expect(truncated.indexOf(grouped.message)).toBeGreaterThan(
+      truncated.indexOf("Other 3.51.0"),
+    );
   });
   it("shows verified vcpkg source guidance only for the Related row carrying proof", () => {
     const report = fixture();

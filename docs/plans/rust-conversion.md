@@ -349,6 +349,10 @@ the [native hosts](https://github.com/githits-com/githits-cli/pull/625),
 and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull/626).
 The bundled projection is available in both public API environments.
 See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
+Native upstream release guidance requires the public API to expose bundled
+upstream release checks. Once available, verify both native hosts against the
+TypeScript CLI and MCP for fixed releases, no fix through the newest checked
+release, and incomplete checks, including a known fix with a coverage gap.
 
 Rust `pkg changelog` shows latest and range timelines, exact release notes,
 and verified statement evidence through the CLI and MCP. Both hosts offer
