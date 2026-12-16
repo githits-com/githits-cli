@@ -157,7 +157,7 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
             try:
                 output = b""
                 for prompt, answer in [*prompts, (expected, None)]:
-                    while prompt not in output:
+                    while prompt not in (output if answer is not None else b" ".join(output.split())):
                         assert select.select([master], [], [], 10)[0], prompt
                         chunk = master.read(4096)
                         assert chunk, prompt

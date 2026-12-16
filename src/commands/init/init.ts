@@ -359,7 +359,7 @@ type InitAuthStartChoice = "sign_in" | "skip" | "cancel";
 type InitAuthRecoveryChoice = "retry" | "continue_without_auth" | "cancel";
 
 type InitRecovery =
-  | { kind: "storage"; setting: string }
+  | { kind: "storage"; setting: string; login: string }
   | { kind: "override" }
   | { kind: "keychain"; path?: string }
   | { kind: "expired"; browser?: boolean; port?: number }
@@ -3013,6 +3013,7 @@ async function runInitAuthentication(
         throw error;
       if (error instanceof AuthConfigError && error.invalidStorageSetting) {
         const setting = error.invalidStorageSetting;
+        const login = callbackLogin(options);
         printTask(
           "warning",
           `Sign-in skipped: ${invalidStorageMessage(setting)}`,
@@ -3020,10 +3021,8 @@ async function runInitAuthentication(
           useColors,
         );
         printInitProse('      Set it to "keychain" or "file", then sign in:');
-        console.log(
-          `\n        ${formatCommand(AGENT_LOGIN_COMMAND, useColors)}`,
-        );
-        return { kind: "storage", setting };
+        console.log(`\n        ${formatCommand(login, useColors)}`);
+        return { kind: "storage", setting, login };
       }
       const message = error instanceof Error ? error.message : String(error);
       loginResult = { status: "failed", message };
@@ -3256,6 +3255,11 @@ function printTerminalReload(scope: InitSetupScope): void {
   );
 }
 
+function callbackLogin({ browser, port }: OAuthCallbackOptions): string {
+  const manual = browser === false ? " --no-browser" : "";
+  return `${AGENT_LOGIN_COMMAND}${manual}${port === undefined ? "" : ` --port ${port}`}`;
+}
+
 function printSignInRecovery(
   recovery: InitRecovery,
   useColors: boolean,
@@ -3272,7 +3276,7 @@ function printSignInRecovery(
   switch (recovery.kind) {
     case "storage":
       prose(`Set ${recovery.setting} to "keychain" or "file", then sign in:`);
-      console.log(`\n${indent}  ${command(AGENT_LOGIN_COMMAND)}`);
+      console.log(`\n${indent}  ${command(recovery.login)}`);
       return;
     case "unsaved":
       prose("Once credential storage works, sign in again:");
@@ -3285,15 +3289,13 @@ function printSignInRecovery(
       console.log(`\n${indent}  ${command(CHECK_SIGN_IN)}`);
       return;
     case "expired": {
-      const port =
-        recovery.port === undefined ? "" : ` --port ${recovery.port}`;
       prose(`${prefix}To get a new sign-in link, run:`);
       if (recovery.browser !== false) {
-        console.log(`\n${indent}  ${command(AGENT_LOGIN_COMMAND + port)}\n`);
+        console.log(`\n${indent}  ${command(callbackLogin(recovery))}\n`);
         prose("If the browser did not open or you are using SSH, run:");
       }
       console.log(
-        `\n${indent}  ${command(`${AGENT_LOGIN_COMMAND} --no-browser${port}`)}`,
+        `\n${indent}  ${command(callbackLogin({ ...recovery, browser: false }))}`,
       );
       return;
     }
@@ -6777,7 +6779,7 @@ function printRemoteInstructions(agents: AgentDefinition[]): boolean {
   if (!remote.length) return false;
   const useColors = shouldUseColors();
   const target = remote.length === 1 ? remote[0]!.name : "each tool";
-  console.log(`\n  Complete sign-in in ${target}:\n`);
+  printInitProse(`\n  Complete sign-in in ${target}:\n`);
   for (const agent of remote) {
     if (remote.length > 1)
       console.log(`  ${colorize(agent.name, "bold", useColors)}`);

@@ -162,8 +162,10 @@ gets a status check and leaves the next command available for consent.
 
 TypeScript passes an AbortSignal through the initial checks and a fresh
 one to each recheck. Each scope removes its SIGINT listener in a finally
-block before returning control to a prompt or foreground login. On abort it kills the captured process, closes its output
-pipes and waits for the process to close within the existing deadline. Neither
+block before returning control to a prompt or foreground login. On abort
+it kills the captured process and waits for close within the existing
+deadline. The process service closes the capture pipes on abort even if
+the launcher exited first and a descendant inherited its pipes. Neither
 host manages the full process tree. A detached descendant may keep the temporary
 working directory open on Windows, so directory cleanup is best effort.
 Both hosts keep installed configuration and print the remaining sign-in
@@ -202,7 +204,8 @@ unsaved refreshes proceed to installation without retrying sign-in.
 Guided and unattended terminal setup skip sign-in when `GITHITS_AUTH_STORAGE` or the
 selected `auth.storage` setting is invalid, including non-string TOML
 values. Explain the accepted values and how to sign in after correcting
-the setting. Read failures still allow retry.
+the setting. Both login commands keep the selected `--no-browser` and
+`--port` options for remote sessions. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI

@@ -299,7 +299,10 @@ async fn login(
         return Ok(None);
     }
     loop {
-        let outcome = match setup::check().await.map_err(fatal)? {
+        let outcome = match setup::check(flow.no_browser, flow.port)
+            .await
+            .map_err(fatal)?
+        {
             setup::Check::Done(outcome) => outcome,
             setup::Check::Login(pending) => {
                 ui.explain_login(flow.no_browser);

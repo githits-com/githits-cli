@@ -163,6 +163,8 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
             (home / "edit-skill").touch()
             for skill in ("githits-code", "githits-package"):
                 shutil.copytree(Path("skills") / skill, home / ".agents/skills" / skill)
+        if case == "antigravity":
+            (home / ".gemini/antigravity").mkdir(parents=True)
         if case == "project":
             (home / ".kiro").mkdir()
         if case == "manual":
@@ -228,6 +230,9 @@ def compare_guided(commands):
     _, skipped, _, _ = compare("blocked", remote + skip, [tools],
                                 [["settings unreadable", "Skipped Cursor: `~/.cursor/mcp.json`", "Fix the file, then run setup again:", "npx -y githits@latest init --remote --no-guidance --skip-login", "1 tool configured"]])
     assert "Skipped Cursor:" in skipped and "Cursor: Could not check Cursor" not in skipped
+    _, narrow, _, _ = compare("antigravity", remote + skip, [tools],
+                                 [["Complete sign-in in Google Antigravity:"]], width=40)
+    assert "  Complete sign-in in\n  Google Antigravity:" in narrow
     compare("project", ["--remote", "--project", *skip], [default[2:]],
             [["Scope: Project", "Kiro", "project config"]])
     compare("project", skip, [[default[0], (SCOPE, DOWN + ENTER), *default[2:]]],
@@ -249,11 +254,13 @@ def compare_guided(commands):
             [["Retry sign in", "Continue setup without signing in"]])
     for case in ("recovery", "bad-file", "bad-type"):
         setting = "`GITHITS_AUTH_STORAGE`" if case == "recovery" else "`auth.storage` in `~/.config/githits/config.toml`"
+        ssh = " --no-browser --port 49152" if case == "bad-type" else ""
         for flags, prompts in ((local, tools), ([*local, "--yes"], [])):
+            flags = [*flags, *ssh.split()]
             _, text, _, _ = compare(case, flags, [prompts],
                 [[f"Sign-in skipped: {setting}", 'Set it to "keychain" or "file"',
-                  f'Set {setting} to "keychain" or "file"', "1 tool configured"]])
-            assert "Retry sign in" not in text and text.count("npx -y githits@latest login") == 2
+                  f'Set {setting} to "keychain" or "file"', f"npx -y githits@latest login{ssh}", "1 tool configured"]])
+            assert "Retry sign in" not in text and text.count(f"npx -y githits@latest login{ssh}") == 2
     _, recovery, _, _ = compare("skills-recovery", [], [[*skills, (INSTALL, ENTER),
                                     ("Authentication failed", DOWN + ENTER)]],
                                [["Retry sign in", "You can still install the CLI skills", "CLI skills installed"]])

@@ -215,7 +215,9 @@ impl Printer {
             [(_, name)] => *name,
             _ => "each tool",
         };
-        println!("\n  Complete sign-in in {target}:\n");
+        println!();
+        self.prose(&format!("  Complete sign-in in {target}:"));
+        println!();
         for &(id, name) in &entries {
             if entries.len() > 1 {
                 if self.depth > 0 {

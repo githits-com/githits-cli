@@ -26,6 +26,8 @@ pub(crate) enum Outcome {
     InvalidStorage {
         error: Failure,
         setting: String,
+        no_browser: bool,
+        port: Option<u16>,
     },
     InvalidOverride(&'static str),
 }
@@ -45,7 +47,7 @@ fn recover(error: Failure) -> Result<Check, Failure> {
     }
 }
 
-pub(crate) async fn check() -> Result<Check, Failure> {
+pub(crate) async fn check(no_browser: bool, port: Option<u16>) -> Result<Check, Failure> {
     // Storage settings are local and recoverable. The service settings below
     // are validated only after setup has selected a local sign-in target.
     let token = override_status();
@@ -57,6 +59,8 @@ pub(crate) async fn check() -> Result<Check, Failure> {
                     return Ok(Check::Done(Outcome::InvalidStorage {
                         error: StorageMode::invalid(setting.clone()),
                         setting,
+                        no_browser,
+                        port,
                     }));
                 }
                 return recover(error.into_failure());
