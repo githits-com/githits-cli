@@ -263,30 +263,46 @@ export function formatPiInspectionFailure(
   return settings
     ? {
         message: `Pi could not read \`${settings}\`. GitHits left the pi-mcp-adapter package unchanged.`,
-        recovery: `Fix the file and run ${list} to check it, then run this again:`,
+        recovery: `Fix the file and run ${list} to check it`,
       }
     : {
         message: `Could not check the pi-mcp-adapter package because ${list} failed. GitHits left the package unchanged.`,
-        recovery: `Run ${list} to see the error, then run this again:`,
+        recovery: `Run ${list} to see the error`,
       };
 }
 
 export function formatPiInspectionSummary(
   failure: PiInspectionFailure,
-  retry: string,
+  retry: string | undefined,
   columns?: number,
 ): string {
   const reason = wrapInitProse(`    - Pi: ${failure.message}`, columns);
-  const recovery = wrapInitProse(failure.recovery, columns);
+  if (!retry)
+    return [
+      ...reason,
+      ...wrapInitProse(`      ${failure.recovery}.`, columns),
+    ].join("\n");
+  const recovery = wrapInitProse(
+    `${failure.recovery}, then run this again:`,
+    columns,
+  );
   return [...reason, "", ...recovery, "", `  ${retry}`].join("\n");
+}
+
+export interface RemovalRecovery {
+  command?: string;
+  check: string;
 }
 
 export function formatPiRemovalRecovery(
   command: string,
   platform: NodeJS.Platform,
-): string {
+): RemovalRecovery {
   const pi = formatPiExecutable(command, platform);
-  return `Pi still lists pi-mcp-adapter under User packages after removal. Remove it, then check that \`${pi} list\` no longer shows it there:\n\n  ${pi} remove npm:pi-mcp-adapter`;
+  return {
+    command: `${pi} remove npm:pi-mcp-adapter`,
+    check: `Check that \`${pi} list\` no longer shows it under User packages`,
+  };
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */
