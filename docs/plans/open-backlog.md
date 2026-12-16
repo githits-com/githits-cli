@@ -135,6 +135,18 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
+## MCP output size for large upgrade reviews
+
+On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
+dependency issues returned 41,280 statements. JSON occupied 32,189,853 bytes
+on one stdio line. The MCP client SDK rejected it at its 10 MiB limit, although
+the raw response decoded and matched the CLI. The same request used 25,709
+bytes in compact text and 8,590,884 bytes in verbose text.
+
+The client line limit applies independently of GraphQL fetching. Establish how
+MCP clients can receive the complete selection and verify this batch through
+the SDK against CLI JSON without truncation or lost coverage.
+
 ## MCP upgrade-review package coordinates
 
 `pkg_upgrade_review` still accepts structured package and version fields for
