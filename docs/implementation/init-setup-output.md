@@ -222,7 +222,7 @@ an instruction write.
 Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
-selected connections. During
+selected connections. During user
 uninstall, unchanged guidance collapses to one summary line. Removed files
 and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
@@ -233,7 +233,15 @@ failure status but not MCP agent counts.
 User uninstall uses the same selection model as install: configured tools are
 preselected, the user deselects tools to retain, and the selection is the
 consent. `--yes` removes all configured user-level MCP targets. Project
-uninstall deduplicates project config paths and uses one confirmation.
+uninstall deduplicates project config paths and asks for confirmation only
+when there is something to remove. A project containing only guidance
+protected by user links lists the kept paths and reports that there is
+nothing to uninstall. An interactive preview names only configured paths. Neither host lists
+skipped config paths. The
+TypeScript CLI aligns changed config and guidance rows and ends successful
+removal with a single item count. A skill and its references count as one
+item even if partial cleanup leaves multiple file rows. Removing a reference
+alone does not hide the skill from other tools.
 
 Without `--keep-guidance`, interactive user uninstall best-effort removes the
 active and historical guidance targets owned by the selected tools. Guidance

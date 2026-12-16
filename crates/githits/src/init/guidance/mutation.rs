@@ -123,12 +123,27 @@ impl Plan {
     pub(crate) fn has_removals(ids: &[&str], scope: Scope, base: &Path) -> bool {
         Self::removal(ids, scope, base)
             .iter()
-            .any(|target| match target.kind {
-                Kind::Skill(_, files) => files.iter().any(|(relative, _)| {
-                    links::present(&target.path.with_file_name(catalog_path(relative)))
-                }),
-                Kind::Block { .. } => target.has_guidance().unwrap_or(true),
-            })
+            .any(Target::needs_removal)
+    }
+
+    /// Return the kept links only if no project guidance requires consent.
+    pub(crate) fn kept_only(
+        ids: &[&str],
+        project: &Path,
+        home: &Path,
+    ) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let protected = links::Protected::new(&Self::removal(ids, Scope::User, home));
+        let mut kept = Vec::new();
+        for target in Self::removal(ids, Scope::Project, project) {
+            if let Some(pair) = protected.retained_by(&target) {
+                if target.has_guidance().unwrap_or(false) {
+                    kept.push(pair);
+                }
+            } else if target.needs_removal() {
+                return None;
+            }
+        }
+        Some(kept)
     }
 
     pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
@@ -166,6 +181,15 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, file::Error> {
 }
 
 impl Target {
+    fn needs_removal(&self) -> bool {
+        match self.kind {
+            Kind::Skill(_, files) => files.iter().any(|(relative, _)| {
+                links::present(&self.path.with_file_name(catalog_path(relative)))
+            }),
+            Kind::Block { .. } => self.has_guidance().unwrap_or(true),
+        }
+    }
+
     // Cleanup must surface a read error. A count of kept guidance needs positive evidence.
     fn has_guidance(&self) -> Result<bool, file::Error> {
         Ok(match self.kind {

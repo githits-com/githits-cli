@@ -1315,6 +1315,21 @@ def check_uninstall_terminal(commands):
                 path.write_bytes(b"cli")
             if scenario == "mcp-only":
                 (home / skill).unlink()
+            if scenario in ("partial-reference", "partial-folder"):
+                folder = (cwd / skill).parent
+                refs = folder / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("remove")
+                locked = folder if scenario == "partial-reference" else folder.parent
+                locked.chmod(0o555)
+                stack.callback(locked.chmod, 0o755)
+            if scenario == "protected-only":
+                (cwd / ".mcp.json").unlink()
+                (cwd / skill).unlink()
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                (cwd / "CLAUDE.md").symlink_to(agent)
             if scenario == "references":
                 refs = (home / skill).parent / "references"
                 refs.mkdir()
@@ -1386,10 +1401,45 @@ def check_uninstall_terminal(commands):
         cases += [("uninstall", [(scope, key)], status, []),
                   ("uninstall", user + [(tools, key)], status, []),
                   ("uninstall --project", [(project, key)], status, [])]
+    for cli in commands:
+        if os.geteuid() != 0:
+            for case in ("partial-reference", "partial-folder"):
+                code, output, before, after = execute(cli, ["uninstall", "--project", "--yes"], [], case)
+                text = b" ".join(output.split())
+                assert code == 1 and b"code-and-docs.md" in text, text
+                assert not any(path.name == "code-and-docs.md" for path in after)
+                kept = Path("project") / skill in after
+                assert kept == (case == "partial-reference")
+                assert (b"no longer see these skills" in text) == (not kept), text
+                if cli == commands[0]:
+                    # One config entry plus one skill, even after a partial cleanup.
+                    assert b"Removed 2 items." in text, text
+        for args, steps in [(["uninstall", "--project"], []),
+                            (["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(cli, args, steps, "protected-only")
+            assert code == 0 and before == after, output
+            text = b" ".join(output.split())
+            assert b"from this project?" not in text and b"needs confirmation" not in text and b"Config:" not in text, text
+            assert text.endswith(b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`. Nothing to uninstall in this project."), text
+        code, output, _, _ = execute(cli, ["uninstall", "--project", "--yes"], [])
+        assert code == 0 and b"Config:" not in output and b"./.mcp.json" in output, output
+        if cli == commands[0]:
+            text = b" ".join(output.split())
+            assert b"Project:" in text and b"Skipped" not in text and b"guidance unchanged" not in text
+            assert b"`./.agents/skills` is shared, so other tools that read it no longer see these skills." in text
+            assert text.endswith(b"Done! Removed 2 items from this project."), text
+            rows = output.decode().splitlines()
+            assert next(row.index("updated") for row in rows if "updated" in row) == next(
+                row.index("removed") for row in rows if "GitHits guidance" in row
+            )
     for flags, steps, status, changed in cases:
         results = [execute(cli, flags.split(), steps, "broken" if status == 1 else "files") for cli in commands]
         for code, output, before, after in results:
             assert code == status, (flags, steps, code, output[-500:])
+            if steps and steps[-1][0] == project:
+                preview = output.split(b"from this project?")[0]
+                assert b"Config: ./.mcp.json" in preview and preview.count(b"Config:") == 1, preview
             if not changed:
                 assert before == after, (flags, steps)
             for path in changed:
@@ -1474,7 +1524,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+21} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+25+(2 if os.geteuid() != 0 else 0)} cases)")
 
 
 def compare_terminal_yes(commands):

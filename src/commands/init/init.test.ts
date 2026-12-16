@@ -7352,6 +7352,10 @@ describe("initUninstallAction", () => {
     expect(promptService.confirm).not.toHaveBeenCalled();
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(fs.deleteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).not.toContain("Config:");
+    expect(normalizeHumanOutput()).toContain(
+      "Nothing to uninstall in this project.",
+    );
     expect(process.exitCode).toBe(0);
   });
 
@@ -7447,10 +7451,10 @@ describe("initUninstallAction", () => {
     expect(configFiles["/repo/AGENTS.md"]).toBe("Existing\n");
     const output = normalizeHumanOutput();
     expect(output).toContain(
-      "Done! GitHits guidance was removed from this project.",
+      `Done! Removed ${GITHITS_SKILL_CATALOG.length + 1} items from this project.`,
     );
     expect(output).toContain(
-      "GitHits removed shared skills from .agents/skills/; this affects every compatible agent",
+      "`./.agents/skills` is shared, so other tools that read it no longer see these skills.",
     );
   });
 
@@ -7581,7 +7585,7 @@ describe("initUninstallAction", () => {
       "Existing\n",
     );
     expect(normalizeHumanOutput()).toContain(
-      "Done! GitHits guidance was removed from this project.",
+      "Done! Removed 1 item from this project.",
     );
   });
 
@@ -8218,14 +8222,14 @@ describe("initUninstallAction", () => {
     const logCalls = getLogOutput();
     expect(
       logCalls.some((msg) =>
-        msg.includes("Removed legacy GitHits project setup marker"),
+        msg.includes("Done! Removed 1 item from this project."),
       ),
     ).toBe(true);
     expect(
       logCalls.some(
         (msg) =>
           msg.includes("Legacy project setup marker") &&
-          msg.includes("updated") &&
+          msg.includes("removed") &&
           msg.includes("./.githits/init/project-setup.json"),
       ),
     ).toBe(true);
@@ -11027,7 +11031,7 @@ describe("initUninstallAction", () => {
     expect(configFiles[clineLegacyPath]).toBeUndefined();
     expect(configFiles[junieLegacyPath]).toBeUndefined();
     expect(normalizeHumanOutput()).toContain(
-      "GitHits removed shared skills from .agents/skills/; this affects every compatible agent",
+      "`./.agents/skills` is shared, so other tools that read it no longer see these skills.",
     );
   });
 
@@ -11307,11 +11311,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
     expect(
       logCalls.some((msg) => msg.includes("Scanning for configured agents")),
     ).toBe(false);
@@ -11323,11 +11323,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
     expect(
       logCalls.some((msg) => msg.includes("Scanning for configured agents")),
     ).toBe(false);
@@ -11344,11 +11340,7 @@ describe("registerInitCommand", () => {
     );
 
     const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
     expect(
       logCalls.some((msg) => msg.includes("Scanning for configured agents")),
     ).toBe(false);
@@ -11368,11 +11360,7 @@ describe("registerInitCommand", () => {
         msg.includes("Project uninstall needs confirmation"),
       ),
     ).toBe(false);
-    expect(
-      logCalls.some((msg) =>
-        msg.includes("Remove GitHits from this project's MCP config"),
-      ),
-    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("Project:"))).toBe(true);
   });
 
   it("returns an argument error as JSON for an unknown action", async () => {
