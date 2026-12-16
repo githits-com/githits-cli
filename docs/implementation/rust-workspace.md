@@ -716,7 +716,9 @@ The CLI's `prompt` module provides select, multi-select and confirmation
 for guided setup and removal. Command handlers own the options, defaults,
 consent and cancellation messages. Check `terminal::can_prompt()` only for
 paths that need keyboard input. Windows input must accept console events.
-Await one prompt at a time. Escape, Ctrl-D and EOF return `Ok(None)`,
+Await one prompt at a time. Each question discards pending input just
+before its first frame so an earlier Enter cannot grant consent. Redraws
+keep input queued within the question. Escape, Ctrl-D and EOF return `Ok(None)`,
 distinct from a negative answer or an empty selection. Ctrl-C returns
 `ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
 status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the

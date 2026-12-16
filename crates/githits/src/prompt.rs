@@ -202,6 +202,19 @@ impl Prompt {
         loop {
             let (rows, cols) = screen.term.size();
             let frame = self.frame(rows.into(), cols.into());
+            // An Enter queued before this question cannot authorize it.
+            // Preserve keys typed within the question, including on redraw.
+            if screen.lines == 0 {
+                #[cfg(unix)]
+                {
+                    use nix::sys::termios::{FlushArg, tcflush};
+                    tcflush(io::stdin(), FlushArg::TCIFLUSH)?;
+                }
+                #[cfg(windows)]
+                winsafe::HSTD::GetStdHandle(winsafe::co::STD_HANDLE::INPUT)
+                    .and_then(|mut input| input.leak().FlushConsoleInputBuffer())
+                    .map_err(io::Error::other)?;
+            }
             screen.show(&frame)?;
             loop {
                 let key = match screen.term.read_key_raw() {

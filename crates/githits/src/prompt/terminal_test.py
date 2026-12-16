@@ -28,7 +28,7 @@ def exercise(case, send, receive):
         receive(b"cancel")
         if case == "child":
             time.sleep(0.35)  # let the short-lived child exit during the read
-        send({"escape": b"\x1b", "ctrl-c": b"\x03", "eof": b"\x04", "child": b"\r"}[case])
+        send({"escape": b"\x1b", "queued": b"\x1b", "ctrl-c": b"\x03", "eof": b"\x04", "child": b"\r"}[case])
 
 
 def unix(case):
@@ -63,6 +63,10 @@ def unix(case):
         os.write(master, data)
 
     try:
+        if case == "queued":
+            # An Enter typed during detection must not accept a later question.
+            os.write(master, b"\r")
+            assert select.select([slave], [], [], 4)[0]
         with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
                 if case != "echo":
@@ -195,7 +199,7 @@ def windows(case):
                 api.TerminateProcess(process, 1)
 
 
-for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "pipe", "color"]:
+for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "queued", "pipe", "color"]:
     os.environ["GITHITS_PROMPT_TEST_CHILD"] = scenario
     if scenario == "color":
         if sys.platform == "win32":
