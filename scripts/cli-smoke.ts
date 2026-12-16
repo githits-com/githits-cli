@@ -3892,6 +3892,8 @@ export function compareVulnerabilityText(
     "Upstream fix unknown for some advisories.",
   ];
   const original = expected;
+  const sampled = /\n {4}Upstream fix unknown for \d+ [^\n]+ advisories\./g;
+  if (!actual.match(sampled)) expected = expected.replace(sampled, "");
   for (const note of packageChecks) {
     if (!actual.includes(note)) expected = expected.replace(`\n  ${note}`, "");
   }

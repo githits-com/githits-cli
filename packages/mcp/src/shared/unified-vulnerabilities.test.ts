@@ -536,6 +536,12 @@ describe("ordinary package and Related output", () => {
     });
     expect(render(80)).toContain("Fixed upstream in 3.9.0 or 3.10.0: CVE-a");
     expect(render(80).match(/CVE-a\b/g)).toHaveLength(1);
+    guidance.upstreamReleases.push({ ...release, advisoryIds: ["CVE-d"] });
+    for (const width of [40, 80]) {
+      expect(render(width)).toContain(
+        "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0 or 3.10.0: CVE-a Upstream results differ (fixed in 3.9.0, no fix through 3.55.0): CVE-d Upstream fix unknown: CVE-c Other advisories: CVE-e, CVE-other",
+      );
+    }
     second.componentSeveritySummary = {
       ...first.componentSeveritySummary,
       unscored: ids.length - 1,
@@ -574,7 +580,31 @@ describe("ordinary package and Related output", () => {
       truncated.indexOf("Other 3.51.0"),
     );
     expect(render(80)).not.toContain("Upstream fix unknown: CVE-other");
+    expect(render(40)).toContain(
+      "Upstream fix unknown for 4 SQLite advisories.",
+    );
+    expect(
+      render(80).match(/Upstream fix unknown for 4 SQLite advisories/g),
+    ).toHaveLength(1);
+    grouped.sampleAdvisoryIds = ["CVE-a"];
+    expect(render(80)).toContain("Upstream fix unknown for some advisories.");
+    expect(render(80)).not.toContain(
+      "Upstream fix unknown for 4 SQLite advisories.",
+    );
+    grouped.sampleAdvisoryIds = ["CVE-c", "CVE-d", "CVE-e"];
+    guidance.upstreamReleases = [{ ...release, advisoryIds: ["CVE-a"] }];
+    const sample = render(80);
+    expect(sample).toContain(
+      "No upstream fix through 3.55.0: CVE-a Upstream fix unknown for 4 SQLite advisories. Other advisories: CVE-f, CVE-other",
+    );
+
     guidance.upstreamReleases = [];
+    grouped.advisoryCount = 6;
+    const sampledOnly = render(80);
+    expect(sampledOnly).toContain(
+      "Upstream fix unknown for 6 SQLite advisories.",
+    );
+    expect(sampledOnly).not.toContain("Other advisories:");
     guidance.coverageGaps = [];
     const noChecks = render(80);
     expect(noChecks.match(/Top advisories:/g)).toHaveLength(2);

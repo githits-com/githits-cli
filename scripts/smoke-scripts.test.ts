@@ -430,6 +430,12 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     expect(
       compareVulnerabilityText(artifact, `${artifact}\n  ${note}`),
     ).toEqual({ known: ["bundled upgrade guidance"], unexpected: [] });
+  expect(
+    compareVulnerabilityText(
+      artifact,
+      `${artifact}\n    Upstream fix unknown for 6 SQLite advisories.`,
+    ),
+  ).toEqual({ known: ["bundled upgrade guidance"], unexpected: [] });
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
