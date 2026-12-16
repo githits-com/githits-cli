@@ -1285,12 +1285,20 @@ out of the transport-neutral tool library.
      rendering. Each caller owns questions, defaults, eligibility, scope,
      consent, cancellation messages and exit codes. Leave dispatch,
      redirected streams and `--yes` unchanged in this increment. Assume
-     only one active prompt, with terminal stdin and stdout. Keep this
-     module internal until the first caller lands.
+     one active prompt. Both callers use the shared eligibility check in
+     `terminal` for terminal stdin and stdout. Windows also needs a console
+     input handle (GetConsoleMode) since MSYS pipes can pass IsTerminal
+     but cannot deliver console input events. Otherwise use the existing
+     non-interactive route. Keep the module internal until callers land.
      - Use `console` 0.16.8 with only `std`, the smallest measured release
        probe for the three controls. Use `Term::read_key_raw` to receive
        Ctrl-C as input even after Tokio has registered a signal listener.
-       Let the library restore input modes after each key. Restore cursor
+       Run each prompt in `spawn_blocking` so update checks can progress
+       on the single-thread runtime. On Unix, block SIGCHLD on the reading
+       thread only and restore the old mask before returning to the pool.
+       Otherwise a late child exit can interrupt the read and look like
+       Ctrl-C. Keep SIGINT unmasked. The library restores input modes
+       after each key. Restore cursor
        visibility and clear the active prompt on every return. Return
        cancellation separately from a negative answer or empty selection
        for Esc, Ctrl-C and EOF (including Ctrl-D). Propagate I/O errors.
@@ -1310,11 +1318,14 @@ out of the transport-neutral tool library.
        tests, including Windows key variants, disabled rows, empty selection
        and cancellation. Drive a test-only child via Unix PTYs and Windows
        ConPTY in the existing binary test jobs. Check restoration, successful
-       answers, Esc and Ctrl-C. No production test flag or workflow change.
+       answers, Esc, Ctrl-C and a Unix child exiting during input. Check
+       rejection of a Windows pipe. No production test flag or workflow
+       change.
        Compare real TypeScript and native prompt renders in the PR and record
        dependency, release-size and Windows compile measurements there.
    - **B2. Guided setup.** Consume the shared prompts only on interactive
-     paths. Preserve the staged, redirected and terminal `--yes` routes.
+     paths. Adapt the injected hosted sign-in chooser to await consent.
+     Preserve the staged, redirected and terminal `--yes` routes.
      Add interactive profile, scope, agent,
      guidance and review prompts. Cover cancellation, empty selection,
      direct CLI skills without MCP probes, login consent and hosted checks.
