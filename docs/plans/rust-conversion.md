@@ -1348,16 +1348,68 @@ out of the transport-neutral tool library.
        change.
        Compare real TypeScript and native prompt renders in the PR and record
        dependency, release-size and Windows compile measurements there.
-   - **B2. Guided setup.** Consume the shared prompts only on interactive
-     paths. Adapt the injected hosted sign-in chooser to await consent.
-     Preserve the staged, redirected and terminal `--yes` routes.
-     Add interactive profile, scope, agent,
-     guidance and review prompts. Cover cancellation, empty selection,
-     direct CLI skills without MCP probes, login consent and hosted checks.
-     Confirm verified CLI skills installation and sign-in without claiming
-     service readiness. Put the login command after a blank line,
-     two spaces deeper than the warning row. Leave a blank line before the
-     reload reminder.
+   - **B2. Guided setup.** Replace the unavailable-build branch in native
+     `init` with the interactive setup flow. Follow the TypeScript command
+     in `src/commands/init/init.ts` and the
+     [setup output contract](../implementation/init-setup-output.md).
+     Use the shared prompt controls. Keep the existing staged validation,
+     redirected-stream instructions, bare MCP entry and terminal `--yes`
+     path independent of keyboard input. Uninstall owns its own dispatch.
+     - Resolve the route before detection. Offer hosted MCP by default,
+       local-first, CLI skills and exit. Respect explicit profile, project
+       and guidance flags. Default scope to user. Reject CLI skills with
+       `--no-guidance` before probing. Explain project files before review.
+     - Keep MCP selection in `init::terminal`. Derive the choices and review
+       from the same catalog-ordered scan used for installation. Unavailable
+       tools stay hidden, unsupported or complete rows stay disabled,
+       manual targets and missing guidance start checked, and blocked rows
+       stay selectable but unchecked with their reason. Recalculate the
+       selected guidance and verification targets after an opt-out.
+       Show the directory action only if selected. Skip write confirmation
+       for verification-only runs. Keep no tools, manual only, a declined
+       confirmation and empty selection separate from a cancelled prompt.
+     - Share the existing terminal review, local sign-in check, execution,
+       late conflict guard, verification, summary and next steps with
+       `--yes`. Only guided setup asks for consent to write and to start
+       sign-in. Keep retry, continue and cancel decisions before writes.
+       Auth owns session checks, browser policy and storage diagnostics.
+       Retain specific corrections, including a keychain failure when login
+       rechecks storage, without duplicating recovery advice.
+     - After the summary, await the injected hosted sign-in chooser only
+       in guided MCP setup without `--skip-login`. Keep the Unix recheck
+       scoped to a new interrupt. Probe only eligible
+       usable hosts. Require overall consent and a separate confirmation
+       for each exact command. Keep completed writes and print outstanding
+       steps on interruption. Preserve setup failure status.
+     - Direct CLI skills use availability alone for agents with skill
+       folders in scope. Review all files from the existing direct guidance
+       plan before confirming a change, then offer local sign-in even on
+       reruns. Install and verify the two CLI skills with their references
+       through the guidance editor, preserving MCP files and other skills.
+       Confirm installation and sign-in without claiming service readiness.
+       Indent the login command two spaces deeper after a blank line and
+       separate the reload reminder with a blank line.
+     - The caller owns cancellation messages and exit status. Escape and
+       EOF before writes leave tools unchanged and exit successfully.
+       After terminal cleanup on Ctrl-C, raise SIGINT on POSIX and return
+       130 on Windows or if the raise returns. Tokio keeps its handler
+       installed after a foreground host login. Cover both POSIX outcomes
+       through a pseudoterminal and document this case in the contract.
+     - Verify that terminal Ctrl-C cannot leave the cursor hidden between
+       key reads. Console restores the saved terminal mode during redraw.
+       Exercise a forced redraw with a pending Ctrl-C in an isolated PTY.
+       Keep interrupt input in key mode for the question using
+       the existing terminal APIs. Preserve terminal output flags and
+       restore the original mode and cursor on all exits. Keep confirmation
+       parsing in the shared controls and reuse the whole-answer behavior.
+     - Compare guided runs with the built TypeScript CLI in isolated
+       pseudoterminals. Check choices, defaults, cancellation at each
+       boundary, file trees, ordered stub calls, sign-in instructions and
+       exits for both scopes, profile overrides, opt-outs, repeat runs,
+       partial failures, recovery and direct skills. Compare the meaning
+       of prompts and answers across renderers, including narrow windows
+       and no color. Use injected auth outcomes and stub host commands
+       only. Rerun prior comparisons including mixed streams and `--yes`.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep
