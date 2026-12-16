@@ -217,7 +217,7 @@ describe("AuthStorageImpl", () => {
     await expect(
       storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
     ).rejects.toThrow(
-      /Cannot clear credential file .*auth.json.* retry logout/,
+      /Could not remove your saved sign-in .*auth.json.*valid and writable/,
     );
     expect(file.atomicWriteFile).not.toHaveBeenCalled();
     expect(file.deleteFile).not.toHaveBeenCalled();
@@ -236,7 +236,7 @@ describe("AuthStorageImpl", () => {
     await expect(
       storage.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
     ).rejects.toThrow(
-      /Cannot clear credential file .*auth.json.*Check its permissions/,
+      /Could not remove your saved sign-in .*auth.json.*valid and writable/,
     );
     expect(readFile).toHaveBeenCalledTimes(2);
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();

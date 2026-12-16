@@ -7,7 +7,7 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
-import { normalizeBaseUrl } from "./auth-storage.js";
+import { LogoutError, normalizeBaseUrl } from "./auth-storage.js";
 import type { InactiveKeychainCleanup } from "./keychain-auth-storage.js";
 import {
   KeychainReadTimeoutError,
@@ -17,6 +17,43 @@ import {
   AuthStoragePolicyError,
   createFileAuthStorageGuidance,
 } from "./mode-aware-file-auth-storage.js";
+
+export function logoutKeychainError(
+  platform: NodeJS.Platform,
+  error: unknown,
+): LogoutError {
+  const name =
+    platform === "linux"
+      ? "the Linux keychain"
+      : platform === "darwin"
+        ? "the macOS Keychain"
+        : platform === "win32"
+          ? "Windows Credential Manager"
+          : "the system keychain";
+  let advice =
+    platform === "win32"
+      ? "Allow access to Credential Manager"
+      : "Unlock the keychain or allow access";
+  if (
+    platform === "linux" &&
+    error instanceof KeychainUnavailableError &&
+    error.cause instanceof Error
+  ) {
+    // The native binding reports both as GenericFailure. Never echo its details.
+    const reason = error.cause.message;
+    if (/^Entry is matched by [0-9]+ credentials:/.test(reason)) {
+      advice =
+        "It holds more than one GitHits entry for this server. Remove them in your keychain app";
+    } else if (
+      reason === "Couldn't access platform storage: PermissionDenied"
+    ) {
+      advice = "Start your keychain service (for example GNOME Keyring)";
+    }
+  }
+  return new LogoutError(
+    `Could not remove your sign-in from ${name}. You may still be signed in. ${advice}.`,
+  );
+}
 
 interface Candidate<T> {
   data: T;
@@ -261,12 +298,34 @@ export class MigratingAuthStorage implements AuthStorage {
         `Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named ${accounts}.${advice}`,
       );
     }
+    const localError = LogoutError.combine(fileError, metadataError);
     if (pending?.prompts.length) {
+      if (localError instanceof LogoutError) {
+        throw new LogoutError(
+          `Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts.\n${localError.message}`,
+          true,
+        );
+      }
       this.onWarning(
         "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:\n  GITHITS_AUTH_STORAGE=keychain githits logout",
       );
     }
-    const localError = fileError ?? metadataError;
+    if (this.mode === "keychain" && options?.confirmPlaintextRemoval) {
+      if (
+        primaryError instanceof KeychainReadTimeoutError &&
+        !(localError instanceof LogoutError)
+      )
+        throw primaryError;
+      if (primaryError) {
+        const problem =
+          primaryError instanceof KeychainReadTimeoutError
+            ? new LogoutError(primaryError.message)
+            : logoutKeychainError(process.platform, primaryError);
+        throw LogoutError.combine(problem, localError);
+      }
+      if (localError) throw localError;
+      return;
+    }
     if (this.mode === "file" && localError) throw localError;
     if (primaryError && !(primaryError instanceof KeychainUnavailableError)) {
       throw primaryError;
@@ -469,7 +528,7 @@ export class MigratingAuthStorage implements AuthStorage {
     let firstError: unknown;
     for (const store of [this.file, ...this.getLegacyStores()]) {
       const error = await this.clearBestEffort(() => clear(store));
-      firstError ??= error;
+      firstError = LogoutError.combine(firstError, error);
     }
     return firstError;
   }

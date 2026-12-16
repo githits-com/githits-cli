@@ -164,12 +164,14 @@ root help inventory.
 Both clients must report incomplete logout in keychain mode, including
 fallback after invalid settings. The storage layers already try both
 keychain entries and every canonical, legacy and metadata file under
-the auth lock. Return the active keychain error first, then the first
-local failure. Missing entries succeed. Preserve read deadline handling.
+the auth lock. Report the active keychain problem and every failed file with one
+retry command. Missing entries succeed. Preserve read deadline handling.
 On failed deletion, say what may remain, explain how to restore service
 or grant access and give the logout command. On Linux also explain
 how to remove duplicate matches, and keep keychain mode in the retry
-so a one-shot override of file mode still prompts. Never print stored values.
+so a one-shot override of file mode still prompts. Use the same retry if
+inactive cleanup needs consent and a file failed. Verify it clears both.
+Never print stored values.
 Keep file mode, inactive keychain handling, probes and automatic cleanup
 unchanged. Gate the TypeScript change on `confirmPlaintextRemoval`.
 

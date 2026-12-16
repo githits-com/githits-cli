@@ -54,6 +54,57 @@ describe("logoutAction", () => {
     consoleSpy.mockRestore();
   });
 
+  it.each(["keychain", "file", "legacy", "metadata"])(
+    "does not report logout after a %s failure in keychain mode",
+    async (failed) => {
+      const printed = spyOn(console, "log").mockImplementation(() => {});
+      const clear = (name: string) =>
+        mock(async () => {
+          if (name !== failed) return;
+          if (name === "keychain")
+            throw new KeychainUnavailableError("private-sentinel");
+          throw new Error("Cannot clear credential file");
+        });
+      const stores = ["keychain", "file", "legacy"].map((name) =>
+        createMockAuthStorage({ clearAuthSession: clear(name) }),
+      );
+      const metadata = {
+        load: mock(async () => null),
+        saveFromTokens: mock(async () => {}),
+        clear: clear("metadata"),
+      };
+      const authStorage = new MigratingAuthStorage(
+        stores[0]!,
+        stores[1]!,
+        stores[2]!,
+        "keychain",
+        undefined,
+        undefined,
+        metadata,
+      );
+      const authDiagnostics = {
+        recordClear: mock(async () => {}),
+        load: mock(async () => null),
+      };
+      try {
+        await expect(
+          logoutAction({ authStorage, mcpUrl, authDiagnostics }),
+        ).rejects.toThrow(
+          failed === "keychain"
+            ? "You may still be signed in."
+            : "Cannot clear credential file",
+        );
+        for (const store of stores)
+          expect(store.clearAuthSession).toHaveBeenCalledTimes(1);
+        expect(metadata.clear).toHaveBeenCalledTimes(1);
+        expect(authDiagnostics.recordClear).not.toHaveBeenCalled();
+        expect(printed).not.toHaveBeenCalled();
+      } finally {
+        printed.mockRestore();
+      }
+    },
+  );
+
   it("reports file-mode logout after an inactive keychain timeout", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const primary = createMockAuthStorage({

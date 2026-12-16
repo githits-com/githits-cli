@@ -24,6 +24,7 @@ import {
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
 import { OAuthResponseError } from "../services/auth-service.js";
+import { LogoutError } from "../services/auth-storage.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
@@ -108,6 +109,26 @@ export function handleCliError(
   if (error instanceof AuthenticationError && error.source === "server") {
     const mapped = mapGitHitsServiceError("authenticate", error, "cli");
     deps.stderr.write(`${formatCliMappedError(mapped, deps.json ?? false)}\n`);
+    deps.exit(1);
+  }
+
+  if (error instanceof LogoutError) {
+    const prefix =
+      process.platform === "linux" &&
+      (error.needsKeychain ||
+        process.env.GITHITS_AUTH_STORAGE?.trim().toLowerCase() === "keychain")
+        ? "GITHITS_AUTH_STORAGE=keychain "
+        : "";
+    const retry = `  ${prefix}npx -y githits@latest logout`;
+    const prose = `${error.message.replace(/\.$/, "")}, then run this again:`;
+    const message = deps.json
+      ? prose
+      : wrapTerminalProse(prose, deps.stderr.columns).join("\n");
+    const text = `${message}\n\n${retry}`;
+    const output = deps.json
+      ? JSON.stringify({ error: text, code: "UNKNOWN", retryable: false })
+      : text;
+    deps.stderr.write(`${output}\n`);
     deps.exit(1);
   }
 

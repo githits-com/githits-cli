@@ -270,31 +270,72 @@ fn cleanup_target(scope: &str) -> &str {
 }
 
 pub(crate) async fn logout() -> ExitCode {
-    print_result(
-        session::blocking(|| {
-            let scope = auth_scope();
-            let outcome = Arc::new(LocalAuth::for_logout(scope.clone())?)
-                .acquire()?
-                .logout();
-            if !outcome.keychain_duplicates.is_empty() {
-                let target = cleanup_target(&scope);
-                let accounts = outcome.keychain_duplicates.iter().map(|kind| format!("`keyring:{}@githits`", kind.name(target))).collect::<Vec<_>>().join(" and ");
-                let mut warning = format!("Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}.");
-                if target == "<server>" {
-                    warning.push_str(" Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.");
-                }
-                super::write_stderr(githits_tools::wrap_terminal_prose(&warning, crate::terminal::stderr_width(80)));
-            }
-            if !outcome.keychain_needs_attention.is_empty() {
-                let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
-                let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
-                super::write_stderr(format!("{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"));
-            }
-            outcome.result?;
-            Ok("Logged out.\n".into())
-        })
-        .await,
-    )
+    let scope = auth_scope();
+    let target_scope = scope.clone();
+    let outcome = match session::blocking(move || {
+        Ok(Arc::new(LocalAuth::for_logout(target_scope)?)
+            .acquire()?
+            .logout())
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => return print_result(Err(error)),
+    };
+    if !outcome.keychain_duplicates.is_empty() {
+        let target = cleanup_target(&scope);
+        let accounts = outcome
+            .keychain_duplicates
+            .iter()
+            .map(|kind| format!("`keyring:{}@githits`", kind.name(target)))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let mut warning = format!(
+            "Your system keychain has duplicate entries for your GitHits sign-in. In your keychain manager, remove all entries named {accounts}."
+        );
+        if target == "<server>" {
+            warning.push_str(
+                " Replace <server> with the value of GITHITS_MCP_URL, omitting trailing slashes.",
+            );
+        }
+        super::write_stderr(githits_tools::wrap_terminal_prose(
+            &warning,
+            crate::terminal::stderr_width(80),
+        ));
+    }
+    let needs_keychain = !outcome.keychain_needs_attention.is_empty();
+    if needs_keychain && outcome.result.is_ok() {
+        let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
+        let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
+        super::write_stderr(format!(
+            "{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"
+        ));
+    }
+    if let Err(error) = outcome.result {
+        let prefix = if needs_keychain
+            || cfg!(target_os = "linux")
+                && matches!(
+                    super::storage_override(),
+                    Ok(Some(super::StorageMode::Keychain))
+                ) {
+            "GITHITS_AUTH_STORAGE=keychain "
+        } else {
+            ""
+        };
+        let warning = if needs_keychain {
+            "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts.\n"
+        } else {
+            ""
+        };
+        let message = format!(
+            "{warning}{}, then run this again:",
+            error.message.trim_end_matches('.')
+        );
+        let text = githits_tools::wrap_terminal_prose(&message, crate::terminal::stderr_width(80));
+        super::write_stderr(format!("{text}\n\n  {prefix}npx -y githits@latest logout"));
+        return ExitCode::FAILURE;
+    }
+    print_result(Ok("Logged out.\n".into()))
 }
 
 #[test]

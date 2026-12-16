@@ -55,6 +55,10 @@ class Item(dbus.service.Object):
     @dbus.service.method(ITEM, out_signature="o")
     def Delete(self):
         print(f"Delete {self.path.rsplit('/', 1)[-1]}", flush=True)
+        if self.scenario in ("active-denied", "active-combined") and self.username.startswith("v1:tokens:"):
+            raise dbus.exceptions.DBusException(
+                "private-sentinel", name="org.freedesktop.DBus.Error.AccessDenied"
+            )
         if self.locked:
             raise dbus.exceptions.DBusException(
                 "Item is locked", name="org.freedesktop.Secret.Error.IsLocked"
@@ -82,8 +86,10 @@ class SecretService(dbus.service.Object):
         print(f"Search {kind}", flush=True)
         home = Path(os.environ["HOME"])
         assert (home / ".githits/auth.lock/owner.json").is_file()
-        if self.scenario != "active":
+        if not self.scenario.startswith("active") and not (home / "retry").exists():
             assert_plaintext_cleared(home, invalid_file=self.scenario == "invalid-file")
+        if self.scenario == "active-missing":
+            return [], []
         matches = [
             item for item in self.items
             if not item.deleted and attributes == {
@@ -112,7 +118,7 @@ class Prompt(dbus.service.Object):
     @dbus.service.method(PROMPT, in_signature="s")
     def Prompt(self, _window):
         print("Prompt", flush=True)
-        if self.scenario == "active":
+        if self.scenario in ("active", "invalid-file"):
             GLib.idle_add(self.finish)
 
     def finish(self):
@@ -134,8 +140,8 @@ def serve(scenario):
         Item(bus, "tokens", "tokens", scenario, locked=scenario in ("locked", "active", "invalid-file", "duplicate-locked")),
         Item(bus, "client", "client", scenario),
     ]
-    if scenario in DUPLICATES:
-        items.append(Item(bus, "duplicate", "tokens", scenario, locked=scenario != "duplicate-unlocked"))
+    if scenario in (*DUPLICATES, "active-duplicate"):
+        items.append(Item(bus, "duplicate", "tokens", scenario, locked=scenario not in ("duplicate-unlocked", "active-duplicate")))
     service = SecretService(bus, items, scenario)
     prompt = Prompt(bus, items, scenario)
     GLib.MainLoop().run()
@@ -149,13 +155,28 @@ def documents(home):
     yield canonical / "metadata.json", "sessions"
 
 
-def assert_plaintext_cleared(home, invalid_file=False):
+def assert_plaintext_cleared(home, invalid_file=False, invalid_metadata=False):
     for path, field in documents(home):
-        if invalid_file and path == home / ".githits/auth.json":
+        if (invalid_file and path == home / ".githits/auth.json") or (invalid_metadata and field == "sessions"):
             assert path.read_text() == INVALID_DOCUMENT
             continue
         entries = json.loads(path.read_text())[field]
         assert set(entries) == {OTHER}, (path.name, list(entries))
+
+
+def verify_combined_retry(command, home, env, result):
+    assert result.returncode == 1 and not result.stdout
+    assert "Unlock the keychain and approve any prompts" in " ".join(result.stderr.split())
+    assert result.stderr.count("githits@latest logout") == 1
+    assert result.stderr.endswith("  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout\n")
+    assert not (home / "config/githits/auth/diagnostics.json").exists()
+    assert_plaintext_cleared(home, invalid_file=True)
+    # Repair the unreadable file and run the suggested override using the built CLI.
+    (home / ".githits/auth.json").write_text(json.dumps({"version": 1, "tokens": {SCOPE: {}, OTHER: {}}}))
+    (home / "retry").touch()
+    retry = subprocess.run([*command, "logout"], env={**env, "GITHITS_AUTH_STORAGE": "keychain"},
+                           text=True, capture_output=True, timeout=8)
+    assert retry.returncode == 0 and retry.stdout == "Logged out.\n" and not retry.stderr, retry
 
 
 def verify(command, scenario, transport, bus_address="standard"):
@@ -164,17 +185,22 @@ def verify(command, scenario, transport, bus_address="standard"):
         for path, field in documents(home):
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             path.write_text(json.dumps({"version": 1, field: {SCOPE: {}, OTHER: {}}}))
-        if scenario == "invalid-file":
+        invalid_file = scenario in ("invalid-file", "active-invalid-file", "active-combined")
+        if invalid_file:
             (home / ".githits/auth.json").write_text(INVALID_DOCUMENT)
+        if scenario == "active-combined":
+            (home / "config/githits/auth/metadata.json").write_text(INVALID_DOCUMENT)
         env = {
             "PATH": os.environ["PATH"],
             "HOME": directory,
             "XDG_CONFIG_HOME": str(home / "config"),
             "XDG_DATA_HOME": str(home / "data"),
             "XDG_RUNTIME_DIR": str(home / "runtime"),
-            "GITHITS_AUTH_STORAGE": "keychain" if scenario == "active" else "file",
+            "GITHITS_AUTH_STORAGE": "keychain" if scenario.startswith("active") else "file",
             "GITHITS_MCP_URL": SCOPE,
         }
+        if scenario == "active-combined":
+            del env["GITHITS_AUTH_STORAGE"]  # default keychain, no one-shot override
         (home / "runtime").mkdir(mode=0o700)
         with subprocess.Popen(
             ["dbus-daemon", "--session", "--nofork", "--print-address=1",
@@ -204,6 +230,8 @@ def verify(command, scenario, transport, bus_address="standard"):
                             [*command, "logout"], env=cli_env, text=True,
                             capture_output=True, timeout=8,
                         )
+                        if scenario == "invalid-file":
+                            verify_combined_retry(command, home, cli_env, result)
                     finally:
                         server.terminate()
                     calls.seek(0)
@@ -214,14 +242,32 @@ def verify(command, scenario, transport, bus_address="standard"):
         expected = ["Search tokens"]
         if scenario == "active":
             expected.extend(["Unlock tokens", "Prompt"])
-        if scenario not in ("locked", *DUPLICATES, "invalid-file"):
+        if scenario not in ("locked", *DUPLICATES, "invalid-file", "active-missing", "active-duplicate"):
             expected.append("Delete tokens")
-        expected.extend(["Search client", "Delete client"])
-        assert trace == expected, (scenario, trace, result.stderr)
+        expected.append("Search client")
+        if scenario != "active-missing":
+            expected.append("Delete client")
         if scenario == "invalid-file":
+            expected.extend(["Search tokens", "Unlock tokens", "Prompt", "Delete tokens", "Search client"])
+        assert trace == expected, (scenario, trace, result.stderr)
+        if invalid_file or scenario in ("active-denied", "active-duplicate"):
             assert result.returncode == 1, result.stderr
             assert result.stdout == "", result.stdout
-            assert WARNING in result.stderr and "auth.json" in result.stderr, result.stderr
+            if scenario != "invalid-file":
+                assert not (home / "config/githits/auth/diagnostics.json").exists()
+            if invalid_file:
+                assert "auth.json" in result.stderr, result.stderr
+            if scenario.startswith("active"):
+                assert "private-sentinel" not in result.stderr
+                assert result.stderr.count("npx -y githits@latest logout") == 1, result.stderr
+                assert ("GITHITS_AUTH_STORAGE=keychain " in result.stderr) == (scenario != "active-combined")
+                prose = " ".join(result.stderr.split())
+                if scenario == "active-combined":
+                    assert prose.count("metadata.json") == prose.count("auth.json") == 1, prose
+                if scenario == "active-duplicate":
+                    assert "more than one GitHits entry" in prose, prose
+                if scenario in ("active-denied", "active-combined"):
+                    assert "Unlock the keychain or allow access" in prose, prose
         else:
             assert result.returncode == 0, (scenario, result.returncode, result.stderr)
             assert result.stdout == "Logged out.\n", (scenario, result.stdout)
@@ -229,7 +275,7 @@ def verify(command, scenario, transport, bus_address="standard"):
             if scenario in DUPLICATES:
                 expected_warning = DUPLICATE_WARNING
             assert result.stderr == expected_warning, (scenario, result.stderr)
-        assert_plaintext_cleared(home, invalid_file=scenario == "invalid-file")
+        assert_plaintext_cleared(home, invalid_file=invalid_file and scenario != "invalid-file", invalid_metadata=scenario == "active-combined")
         assert not (home / ".githits/auth.lock").exists()
         route = f"{transport} socket" if bus_address == "standard" else f"{bus_address} bus address"
         print(f"{Path(command[0]).name} {route}, {scenario}: passed")
@@ -277,7 +323,9 @@ if __name__ == "__main__":
         native = [str(Path(sys.argv[1]).resolve())]
         typescript = ["node", str(Path(sys.argv[2]).resolve())]
         for command in (native, typescript):
-            for case in ("locked", "unlocked", *DUPLICATES, "relock", "delete-prompt", "active", "invalid-file"):
+            for case in ("locked", "unlocked", *DUPLICATES, "relock", "delete-prompt",
+                         "invalid-file", "active", "active-invalid-file", "active-denied",
+                         "active-duplicate", "active-missing", "active-combined"):
                 verify(command, case, "path")
             verify(command, "locked", "abstract")
         verify(typescript, "locked", "path", bus_address="alternate")

@@ -302,12 +302,24 @@ keychain manager.
 The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
 path. Both clients use the kernel keyring for cleanup when the Secret Service
 connection fails.
-File-mode logout reports failures clearing the active and legacy credential files
-and session metadata. An unreadable or invalid credential document is preserved
-and reported as a cleanup failure. This confirmation is specific to explicit
-logout. The sign-in storage probe and automatic refresh cleanup retain their
-normal handling of legacy documents.
-Logout leaves a non-secret diagnostic and performs no server revocation.
+In keychain mode, explicit logout fails if either keychain record cannot be
+removed. A missing entry counts as cleared. If the Linux keychain service
+is unavailable and the kernel keyring cannot be used, start a Secret Service
+provider such as GNOME Keyring. For duplicate matches, remove the matching
+entries in the keychain manager. For denied access, unlock the keychain and
+approve the prompt. Recovery uses the existing deletion result without an
+additional read. A Linux retry preserves an explicit keychain override.
+
+In both modes, attempt every canonical and legacy file and session metadata
+under the auth lock. Preserve unreadable or invalid documents. Report every
+failed path alongside any active keychain failure, with one logout command.
+If inactive Linux keychain cleanup needs consent and file cleanup failed,
+the combined retry selects keychain mode to handle both. Storage probes and
+automatic refresh cleanup retain their existing behavior.
+
+Only successful logout records a non-secret diagnostic and prints
+`Logged out.` Incomplete logout exits 1. Neither path revokes credentials
+on the server.
 
 Native `githits auth token` writes only the access token and a newline to
 stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.
