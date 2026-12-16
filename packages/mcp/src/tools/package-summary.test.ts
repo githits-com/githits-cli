@@ -19,7 +19,13 @@ describe("createPackageSummaryTool — metadata", () => {
       createMockPackageIntelligenceService(),
     );
     expect(tool.name).toBe("pkg_info");
-    expect(tool.description).toContain("Assess package health and adoption");
+    const firstSentence = tool.description.match(/^[^.]+\./)?.[0] ?? "";
+    expect(firstSentence).toBe(
+      "Assess package health, adoption and upstream security support for each release.",
+    );
+    expect(firstSentence.length).toBeLessThanOrEqual(79);
+    expect(tool.description.slice(0, 80)).toBe(`${firstSentence} `);
+    expect(tool.description).toContain("when a support schedule is available");
     expect(tool.description).toContain("[ARCHIVED]");
     expect(tool.description).toContain("verbose: true");
     expect(tool.description).toContain("selected-release affected count");

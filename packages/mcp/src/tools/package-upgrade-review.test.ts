@@ -33,10 +33,12 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(tool.name).toBe("pkg_upgrade_review");
     const firstSentence = tool.description.match(/^[^.]+\./)?.[0] ?? "";
     expect(firstSentence).toBe(
-      "Review a package upgrade: vulnerabilities, releases, peers, dependency changes.",
+      "Review package upgrades for upstream security support, advisories, and changes.",
     );
     expect(firstSentence.length).toBeLessThanOrEqual(79);
     expect(tool.description.slice(0, 80)).toBe(`${firstSentence} `);
+    expect(tool.description).toContain("current and target releases");
+    expect(tool.description).toContain("verbose for support dates and sources");
     expect(tool.description).toContain("Reports facts only");
     expect(tool.description).toContain("start assessments here");
     expect(tool.description).toContain("pkg_changelog or code_diff");
