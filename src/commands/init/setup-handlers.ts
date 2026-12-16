@@ -1190,10 +1190,7 @@ export async function absentForRemoval(
     if ("kind" in check)
       return check.evaluateContent(text) === "not_configured";
     if (check.method === "managed-block") {
-      // UTF-16 adds NULs between ASCII marker bytes and its BOM decodes
-      // as replacement characters. Strip these only for the absence check.
-      const probe = text.replaceAll("\0", "").replace(/^\uFFFD+/, "");
-      return !hasManagedBlock(probe, check.marker);
+      return !hasManagedBlock(text, check.marker);
     }
     return inspectRemovalContent(check, text, fs).status === "not_configured";
   } catch {

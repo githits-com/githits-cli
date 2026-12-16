@@ -610,13 +610,28 @@ from `init`. It rejects setup options on either side of `uninstall` before
 scanning or changing files. In particular, `--install-agents` cannot limit
 removal to a subset of tools. Recovery commands preserve scope and guidance
 choices and omit `--yes` on invalid input.
+
+Before any removal, compare the resolved config file, server map and
+case-insensitive server name. A selected tool cannot remove an entry shared
+with a retained tool. Selecting both authorizes the shared edit. Project
+removal rejects the home directory and entries shared with user config,
+including with `--yes`. Project removal preserves guidance when editing it
+would change user files, including managed instructions linked in either
+direction and skills under a shared parent. It names the linked file or
+folder. A project-only skill file or skill directory link can still be
+unlinked without editing its destination. Other project files remain
+eligible for cleanup. If guidance cleanup fails with retained tools, give
+manual repair instructions for the affected file and keep `--keep-guidance`
+on any config retry. Otherwise a later run after the last MCP removal could
+clean guidance for every tool.
+
 Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP
 removal fails. Non-interactive `--yes`, project uninstall, and user uninstall
-with no configured MCP targets clean every verified guidance target in the
-chosen scope. Cleanup removes all four active skill directories' declared files and the exact
+with no configured MCP targets clean the chosen scope subject to the
+project protections above. Cleanup removes all four active skill directories' declared files and the exact
 historical Cline/Junie files while preserving unrelated files and directories.
 The `--keep-guidance` option preserves active and historical guidance.
 CLI-only installs are cleaned when no MCP configuration remains. In mixed

@@ -55,7 +55,10 @@ function locate(source: string, marker: string): Markers | undefined {
 }
 
 export function hasManagedBlock(source: string, marker: string): boolean {
-  return locate(source, marker)?.end !== undefined;
+  // UTF-16 adds NULs between ASCII marker bytes and its BOM decodes
+  // as replacement characters. Strip these only for the presence checks.
+  const probe = source.replaceAll("\0", "").replace(/^\uFFFD+/, "");
+  return locate(probe, marker)?.end !== undefined;
 }
 
 function ending(source: string): string {
