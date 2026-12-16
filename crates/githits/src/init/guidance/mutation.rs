@@ -24,7 +24,7 @@ pub(crate) struct Change {
 #[derive(Debug)]
 pub(crate) enum Cleanup {
     Block,
-    SkillFile,
+    SkillFile(PathBuf),
     Link,
     Folder,
 }
@@ -350,8 +350,11 @@ fn remove_skill(
     at: &mut (PathBuf, Cleanup),
 ) -> io::Result<bool> {
     let dir = path.parent().unwrap();
+    // A reference failure stops cleanup before the entrypoint. Keep the
+    // entrypoint for manual repair and the exact path for scoped retries.
+    at.1 = Cleanup::SkillFile(path.to_owned());
     if links::linked(dir) {
-        *at = (dir.to_owned(), Cleanup::SkillFile);
+        at.0 = dir.to_owned();
         if dir.try_exists()? {
             let mut found = false;
             for &(name, _) in files {
@@ -381,7 +384,7 @@ fn remove_skill(
     for &(relative, _) in files.iter().rev() {
         let file = dir.join(catalog_path(relative));
         let parent = file.parent().unwrap();
-        *at = (file.clone(), Cleanup::SkillFile);
+        at.0.clone_from(&file);
         match links::unlink(&file) {
             Ok(()) => removed.push(file.clone()),
             Err(err)
@@ -395,7 +398,7 @@ fn remove_skill(
             Err(err) => return Err(err),
         }
         if parent != dir && !links::linked(parent) {
-            *at = (parent.to_owned(), Cleanup::Folder);
+            at.0 = parent.to_owned();
             prune(parent)?;
         }
     }

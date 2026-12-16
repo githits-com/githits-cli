@@ -704,9 +704,16 @@ impl<'a> Removal<'a> {
                     mutation::Cleanup::Folder => format!(
                         "Could not remove `{name}`. Check file permissions, then remove the folder only if it is empty."
                     ),
-                    mutation::Cleanup::SkillFile => format!(
-                        "Could not clean up GitHits guidance in `{name}`. Check file permissions and remove only the GitHits guidance manually."
-                    ),
+                    mutation::Cleanup::SkillFile(entrypoint) => {
+                        let target = if path == entrypoint {
+                            name
+                        } else {
+                            self.paths.display(entrypoint.parent().unwrap())
+                        };
+                        format!(
+                            "Could not clean up GitHits guidance in `{target}`. Check file permissions and remove only the GitHits guidance manually."
+                        )
+                    }
                     mutation::Cleanup::Block => {
                         let cause = match error {
                             file::Error::InvalidUtf8 => {

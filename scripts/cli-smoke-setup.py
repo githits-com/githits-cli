@@ -1258,7 +1258,8 @@ def check_uninstall_terminal(commands):
                        NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
                        GITHITS_AUTH_STORAGE="file")
             (binaries / "which").symlink_to("/usr/bin/which")
-            last_tool = scenario in ("last-tool", "skill-link", "skill-folder")
+            skill_failure = scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder")
+            last_tool = scenario == "last-tool" or skill_failure
             configs = () if last_tool else (home / cursor, home / windsurf)
             for path in (*configs, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -1305,7 +1306,7 @@ def check_uninstall_terminal(commands):
                     broken = home / ".qwen/settings.json"
                     broken.parent.mkdir(parents=True)
                     broken.write_bytes(b"{")
-                if scenario in ("skill-link", "skill-folder"):
+                if skill_failure:
                     block.unlink()
                     root = home / ".kiro/skills"
                     root.mkdir()
@@ -1316,8 +1317,14 @@ def check_uninstall_terminal(commands):
                     else:
                         folder.mkdir()
                     (folder / "SKILL.md").write_bytes(b"old")
-                    root.chmod(0o555)
-                    stack.callback(root.chmod, 0o755)
+                    locked = root
+                    if scenario.startswith("reference-"):
+                        refs = folder / "references"
+                        refs.mkdir()
+                        (refs / "code-and-docs.md").write_text("reference")
+                        locked = refs if scenario == "reference-file" else folder
+                    locked.chmod(0o555)
+                    stack.callback(locked.chmod, 0o755)
                 if scenario == "last-tool":
                     guidance = json.loads((Path(__file__).resolve().parents[1] / "crates/githits/data/init-guidance.json").read_text())["block"]
                     block.write_bytes(b"\xff\n<!-- githits -->\nuser notes\n<!-- githits -->\n" + guidance.encode() + b"\n<!-- githits -->\n")
@@ -1542,16 +1549,21 @@ def check_uninstall_terminal(commands):
     assert b"githits" not in after[Path("home/.kiro/settings/mcp.json")].lower()
     assert before[Path("home") / skill] == after[Path("home") / skill]
     if os.geteuid() != 0:
-        for scenario in ("skill-link", "skill-folder"):
+        for scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder"):
             code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
             text = b" ".join(output.split())
             assert code == 1 and b"npx -y githits@latest uninstall" not in text, text
             if scenario == "skill-link":
                 assert b"remove only the link. Keep its destination." in text, text
                 assert before[Path("home/shared/SKILL.md")] == after[Path("home/shared/SKILL.md")]
-            else:
+            elif scenario == "skill-folder":
                 assert b"remove the folder only if it is empty." in text, text
                 assert Path("home/.kiro/skills/githits-code/SKILL.md") not in after
+            else:
+                assert b"Could not clean up GitHits guidance in `~/.kiro/skills/githits-code`." in text, text
+                folder = Path("home/.kiro/skills/githits-code")
+                assert after[folder / "SKILL.md"] == b"old"
+                assert ((folder / "references/code-and-docs.md") in after) == (scenario == "reference-file")
     for scenario in ("permission", "mixed"):
         if scenario == "permission" and os.geteuid() == 0:
             continue
@@ -1563,7 +1575,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+26+(4 if os.geteuid() != 0 else 0)} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+26+(6 if os.geteuid() != 0 else 0)} cases)")
 
 
 def compare_terminal_yes(commands):
