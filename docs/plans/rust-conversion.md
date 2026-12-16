@@ -168,9 +168,15 @@ both hosts. Use the [shared prompts](../implementation/native-init.md#shared-ter
 only on interactive paths. Preserve staged, redirected and terminal `--yes`
 behavior.
 
-Combine guidance targets and supporting instructions on one review line
-in guided and unattended setup in both hosts. Preserve detection and
-installation JSON.
+In guided and unattended setup, both terminal formatters should render
+one “Skills and instructions” row from the final guidance selection.
+Show tool names in selection order or “none” when no work is planned,
+including opt-out and verification-only runs. Keep other review rows
+and the selection logic unchanged. Use “affects both tools” in the shared
+Claude Code and Pi project notice. That same prose appears in detection
+text and JSON. Preserve the JSON structure and all other staged output.
+Check the two-tool, empty and shared-file cases in both CLIs, including
+a narrow terminal.
 
 #### Acceptance and assumptions
 
