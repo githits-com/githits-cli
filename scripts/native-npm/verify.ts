@@ -18,6 +18,51 @@ import { digest, type Target } from "./collect.ts";
 import { createInstall, type Install } from "./launch.ts";
 import { startRegistry } from "./registry.ts";
 
+interface ConcurrentReport {
+  check: "concurrent-cold-npx";
+  status: "passed" | "failed";
+  launches: { code: number; versionMatches: boolean; tarEperm: boolean }[];
+  note?: string;
+}
+
+export async function checkConcurrentNpx(
+  concurrent: Pick<Install, "run">,
+  target: Pick<Target, "os" | "cpu">,
+  nodeVersion: string,
+  candidate: string,
+): Promise<ConcurrentReport> {
+  const results = await Promise.all([
+    concurrent.run(["--version"]),
+    concurrent.run(["--version"]),
+  ]);
+  const informational =
+    target.os === "win32" && target.cpu === "x64" && nodeVersion === "20.18.1";
+  const expected = `githits ${candidate}`;
+  const launches = results.map(({ code, stdout, stderr }) => {
+    if (!informational) {
+      assert.equal(code, 0, stderr);
+      assert.equal(stdout.trim(), expected);
+    }
+    return {
+      code,
+      versionMatches: stdout.trim() === expected,
+      tarEperm: /tar TAR_ENTRY_ERROR EPERM/.test(stderr),
+    };
+  });
+  return {
+    check: "concurrent-cold-npx",
+    status: launches.every(
+      ({ code, versionMatches }) => code === 0 && versionMatches,
+    )
+      ? "passed"
+      : "failed",
+    launches,
+    note: informational
+      ? "On Windows x64 with Node 20.18.1, npm can fail to unpack files (EPERM) when two npx commands share an empty cache. Only this concurrent check is informational."
+      : undefined,
+  };
+}
+
 async function seed(
   install: Install,
   version: string,
@@ -385,13 +430,11 @@ export async function verify(
       "npx",
     );
     Object.assign(concurrent.env, env);
-    for (const result of await Promise.all([
-      concurrent.run(["--version"]),
-      concurrent.run(["--version"]),
-    ])) {
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal(result.stdout.trim(), `githits ${candidate}`);
-    }
+    console.log(
+      JSON.stringify(
+        await checkConcurrentNpx(concurrent, target, nodeVersion, candidate),
+      ),
+    );
     for (const version of [control, candidate]) {
       registry.setLatest(version);
       const timed = await createInstall(
