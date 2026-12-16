@@ -224,7 +224,20 @@ During Phase 7, decide where tool definitions will be authored once the TypeScri
 
 The public API parity plan owns the open gaps. Approved package-info additions
 expose license provenance, skipped-release reasons, registry repository, advisory
-history, recent changes and security coverage gaps behind selectors. The approved
+history, recent changes and security coverage gaps behind selectors.
+Native info now uses `advisory_history.total` for all-release history. Complete
+the remaining overview output alongside the package-info selectors and batch
+migration. Compare CLI and MCP text at 80 and 40 columns and the JSON evidence.
+
+- Show **License context** and license provenance for selected releases,
+  including when compact batch headers omit the license.
+- Render **Records** and **Empty** source coverage, including unchecked and
+  untracked publishers, from corpus checks.
+- Include the source-ref note and publisher recovery guidance when coverage
+  gaps report no eligible public source ref for the inspected release.
+- Include recent package advisories in verbose text and JSON.
+
+The approved
 `POST /v1/packages/batch` operation returns per-facet partial results. The
 approved grep additions expose target resolutions, path warnings and indexing
 estimates behind selectors. These fields remain gaps until deployment. A grep
@@ -371,11 +384,10 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Native detailed text and JSON still
-need to select the aggregate's `security.direct.all_publications` and
-`security.transitive.publications` for direct and transitive advisory links.
-The [lifecycle plan](package-lifecycle-ux.md) owns native integration of
-the existing `lifecycle` selector for upstream support dates and warnings. The native hosts now use the
+up to two confirmed findings per target. Native detailed text and JSON include
+direct and transitive original links. The [native lifecycle formatter](../implementation/rust-workspace.md#embedding)
+shares security support across package info, vulnerability reports and upgrade
+reviews. The native hosts now use the
 [public aggregate statement selectors](https://github.com/githits-com/githits-public-api/pull/208)
 for range evidence, risk counts, stable text ranking and migration guides.
 Compact batches request coverage without items. Detailed text and JSON share
@@ -1350,15 +1362,6 @@ out of the transport-neutral tool library.
      service readiness. Put the login command after a blank line,
      two spaces deeper than the warning row. Leave a blank line before the
      reload reminder.
-9. **Uninstall.** Wire both `uninstall` and `init uninstall` to the same
-   removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
-   shared-root protection, failed removals and CLI-only installs. Exercise
-   `init --yes uninstall`, inherited `--project` and unknown init actions.
-   - Deliver redirected and `--yes` paths first. Until B provides shared
-     prompts, refuse interactive removal without `--yes` before scanning.
-   - Before cutover, connect scope, tool selection and project confirmation
-     to B's prompt layer. Test refusal, cancellation, individual selections
-     and shared guidance with the TypeScript terminal oracle.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep

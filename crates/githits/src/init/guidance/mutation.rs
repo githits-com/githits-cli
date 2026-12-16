@@ -32,7 +32,7 @@ pub(crate) enum Failure {
 pub(crate) struct Outcome {
     pub changes: Vec<Change>,
     pub failures: Vec<Failure>,
-    pub protected: usize,
+    pub protected: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Outcome {
@@ -47,8 +47,10 @@ impl Outcome {
     fn clean(&mut self, targets: &[Target], protected: &[Target], links: &HashSet<PathBuf>) {
         let protected = links::Protected::new(protected);
         for target in targets {
-            if protected.contains(target) {
-                self.protected += 1;
+            if let Some(pair) = protected.retained_by(target) {
+                if target.has_guidance().unwrap_or(false) {
+                    self.protected.push(pair);
+                }
                 continue;
             }
             let mut removed = Vec::new();
@@ -113,15 +115,18 @@ impl Plan {
                 Kind::Skill(_, files) => files.iter().any(|(relative, _)| {
                     links::present(&target.path.with_file_name(catalog_path(relative)))
                 }),
-                Kind::Block { vscode } => match read(&target.path) {
-                    Ok(None) => false,
-                    Err(_) => true,
-                    Ok(Some(bytes)) => match std::str::from_utf8(&bytes) {
-                        Ok(text) => block::remove(text, vscode).is_some(),
-                        Err(_) => invalid_has_block(&bytes, vscode),
-                    },
-                },
+                Kind::Block { .. } => target.has_guidance().unwrap_or(true),
             })
+    }
+
+    pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
+        let mut result = Outcome::default();
+        result.clean(
+            &Self::removal(ids, Scope::Project, project),
+            &Self::removal(ids, Scope::User, home),
+            &links::instruction_targets(Scope::Project, project),
+        );
+        result
     }
 
     pub(crate) fn uninstall(
@@ -149,6 +154,21 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, file::Error> {
 }
 
 impl Target {
+    // Cleanup must surface a read error. A count of kept guidance needs positive evidence.
+    fn has_guidance(&self) -> Result<bool, file::Error> {
+        Ok(match self.kind {
+            Kind::Skill(_, files) => files
+                .iter()
+                .any(|(relative, _)| self.path.with_file_name(catalog_path(relative)).is_file()),
+            Kind::Block { vscode } => {
+                read(&self.path)?.is_some_and(|bytes| match std::str::from_utf8(&bytes) {
+                    Ok(text) => block::remove(text, vscode).is_some(),
+                    Err(_) => invalid_has_block(&bytes, vscode),
+                })
+            }
+        })
+    }
+
     fn install(&self, result: &mut Outcome, at: &mut PathBuf) -> Result<(), file::Error> {
         match self.kind {
             Kind::Block { vscode } => {

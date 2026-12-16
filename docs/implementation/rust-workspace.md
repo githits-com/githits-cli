@@ -340,15 +340,17 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-The gateway offers `lifecycle`, `security.direct.all_publications` and
-`security.transitive.publications`. Native reviews do not yet request these
-selectors, so they omit upstream support dates and end-of-support warnings.
-The native compact selector supplies `advisory_publications` only on target-version
-direct advisories. Detailed text and JSON also need original links on the
-introduced, fixed and unchanged lists and on transitive packages. Transitive
-rows identify findings only by `advisory_ids`. JSON also needs links on
-current-version advisories. The host keeps the single aggregate request so
-evidence comes from one comparison.
+Every review selects `lifecycle` for current and target releases independently
+of security assessment availability. The shared formatter presents
+[release support and registry notices](pkg-upgrade-review.md#release-support).
+Single reviews, verbose batches and JSON select `security.direct.all_publications`
+and, when transitive checks are enabled, `security.transitive.publications`.
+Direct findings own their original links. On transitive rows, match a
+publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
+identifies the original publication. Include linked finding IDs omitted from the
+dependency's display list on that same row. Direct IDs may be null. Preserve
+that distinction instead of attributing a publication to an alias. JSON retains
+every returned publication, including those outside the text preview.
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
@@ -392,11 +394,18 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts and lifecycle. For JSON or verbose text with an
+metadata, security counts, `advisory_history` and `selected_version.lifecycle`. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to
 derive a short summary. Optional public API data is omitted from JSON when
-unavailable. The package-wide advisory count and selected-release affected
-count retain their separate meanings.
+unavailable. Only `advisory_history.total` counts active OSV advisories across
+releases. The release assessment's `security.package_vulnerability_count` includes
+shipped code and all verdicts, so it cannot substitute for package history.
+
+The native hosts share lifecycle projection and formatting in `githits-tools`.
+The upstream schedule comes from the inspected release. Info shows the support
+overview, and vulnerability reports and upgrade reviews emphasize end-of-life
+and disputed schedules in compact text. All JSON views retain claims, freshness
+and gaps separately from registry notices and advisory coverage.
 
 ### Grep
 
@@ -732,7 +741,9 @@ Await one prompt at a time. Each question discards pending input just
 before its first frame so an earlier Enter cannot grant consent. Redraws
 keep input queued within the question. A confirmation parses the whole
 trimmed answer on Enter. It accepts `y`, `yes`, `n` and `no` regardless of
-case. An empty answer uses the default. Other answers leave the question
+case. Backspace removes one character, Ctrl-W or Alt-Backspace
+(ESC DEL) deletes the previous word and Ctrl-U clears the answer.
+An empty answer uses the default. Other answers leave the question
 open with one correction hint. In selectors, arrows and j/k move the
 focus. In multi-select, Space toggles a choice, a toggles all and i
 inverts the selection. Only Enter submits.
@@ -807,9 +818,23 @@ rejects setup flags before discovery, inspects project files without probing
 tools, and runs user removals through the same file and command transactions
 as setup. After removing the Pi adapter, verify both the package list and
 the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
-independent of how consent is collected. The staged binary supports redirected
-sessions and `--yes`. Interactive removal without `--yes` exits with an
-explanation before discovery until the shared prompts are available.
+independent of how consent is collected. Without `--yes`, a terminal offers user
+or project scope unless `--project` already chose the latter. The shared
+prompt layer collects the tool selection or a single default-no project
+confirmation before any writes. If a selected and a retained tool share
+the same entry in one physical config file, reject the selection before
+running any removal. Selecting both tools authorizes the shared change.
+Project removal rejects the home directory and any project entry that
+resolves to the same entry in user config, even with `--yes`. When cleanup
+would change user guidance through links in either direction, preserve the
+guidance and name the linked file or folder. A project-only skill file or
+skill directory link can still be unlinked without editing its destination.
+Independent project cleanup still proceeds.
+Interactive retries omit `--yes`. When the last MCP entry was removed,
+a new uninstall could clean guidance for every tool. For guidance failures
+with retained tools, show how to clean the affected file by hand. Keep
+`--keep-guidance` on any remaining config retry. Redirected sessions
+without `--yes` give instructions instead of accepting consent.
 
 ## Local checks
 

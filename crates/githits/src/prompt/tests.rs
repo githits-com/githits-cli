@@ -67,6 +67,23 @@ fn decoded_console_events_do_not_submit_on_cancel_or_typing() {
 }
 
 #[test]
+fn confirmation_erases_the_previous_word_before_enter() {
+    for (text, key, expected) in [
+        ("yes", Key::Char('\x17'), false),
+        ("yes please  ", Key::Char('\x17'), true),
+        ("yes", Key::UnknownEscSeq(vec!['\x7f']), false),
+    ] {
+        let mut p = fixture(Mode::confirmation(false));
+        for c in text.chars() {
+            p.key(Key::Char(c));
+        }
+        assert!(matches!(p.key(key), Action::Redraw));
+        assert!(matches!(p.key(Key::Enter), Action::Submit));
+        assert_eq!(p.confirmed(), expected);
+    }
+}
+
+#[test]
 fn confirmation_requires_a_whole_answer_on_enter() {
     for default in [true, false] {
         for (text, expected) in [
@@ -288,6 +305,10 @@ async fn interactive_child() {
             confirm("Continue with GitHits setup?", true, false)
                 .await
                 .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            confirm("Remove GitHits?", false, false).await.unwrap(),
             Some(false)
         );
     } else {

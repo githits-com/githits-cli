@@ -117,7 +117,7 @@ impl VulnerabilityArgs {
                             format!("githits pkg vulns {operand}{verbose}{json}")
                         };
                         Ok(match format {
-                            Format::Json => report.json(retry).to_string(),
+                            Format::Json => report.json(options.verbose, retry).to_string(),
                             Format::Text => report.text(options, retry),
                         })
                     }
@@ -196,7 +196,7 @@ pub(crate) async fn execute(
             )
         };
         let output = match format {
-            Format::Json => report.json(retry).to_string(),
+            Format::Json => report.json(options.verbose, retry).to_string(),
             Format::Text => report.text(options, retry),
         };
         return Ok((output, report.failed() == targets.len()));

@@ -109,7 +109,7 @@ it("reports upgrade review gaps without deleting supported JSON fields", () => {
   });
 });
 
-it("retains dependency layout and advisory identity around known upgrade review gaps", () => {
+it("requires upgrade support, publication references and dependency layout", () => {
   const beginning = "Upgrade review - 1 package\n\nnpm:test 1 -> 2 (major)\n";
   const dependencies =
     "Dependencies\n  Direct: 1 added | 0 removed | 0 changed";
@@ -142,21 +142,42 @@ it("retains dependency layout and advisory identity around known upgrade review 
       "",
       dependencies,
     ].join("\n");
-  const known = ["advisory publications"];
-  expect(compareUpgradeReviewText(native, expected)).toEqual({
-    known,
-    unexpected: [],
-  });
-  expect(
-    compareUpgradeReviewText(native.replace("EXAMPLE-1", "EXAMPLE-2"), expected)
-      .unexpected,
-  ).toEqual(["terminal text"]);
+  for (const actual of [
+    native,
+    expected.replace("EXAMPLE-1", "EXAMPLE-2"),
+    expected.replace("  Direct: ", " Direct: "),
+    expected.replace(" [1]", ""),
+  ]) {
+    expect(compareUpgradeReviewText(actual, expected).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
   expect(
     compareUpgradeReviewText(
-      native.replace("  Direct: ", " Direct: "),
-      expected,
+      native,
+      native.replace(
+        "Security",
+        "Upstream security support\n  Target: unconfirmed\n\nSecurity",
+      ),
     ).unexpected,
   ).toEqual(["terminal text"]);
+  const row = { security: { added: [{}] } };
+  expect(
+    compareUpgradeReviewJson(
+      { reviews: [row] },
+      {
+        reviews: [
+          {
+            lifecycle: { target: {} },
+            security: { added: [{ advisoryPublications: [] }] },
+          },
+        ],
+      },
+    ).unexpected.sort(),
+  ).toEqual([
+    "reviews.0.lifecycle",
+    "reviews.0.security.added.0.advisoryPublications",
+  ]);
   expect(compareUpgradeReviewText(expected, expected)).toEqual({
     known: [],
     unexpected: [],

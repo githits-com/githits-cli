@@ -27,7 +27,7 @@ impl UpgradeReviewOutcome {
             .batch
             .reviews
             .iter()
-            .map(|review| project_review(review, self.selection()))
+            .map(|review| project_review(review, self.selection(), self.verbose))
             .collect();
         optional(
             &mut result,
@@ -84,7 +84,7 @@ pub(super) fn has_changes(group: &UpgradeChangeGroup) -> bool {
     !group.added.is_empty() || !group.removed.is_empty() || !group.changed.is_empty()
 }
 
-fn project_review(review: &UpgradeReview, selection: &str) -> Value {
+fn project_review(review: &UpgradeReview, selection: &str, verbose: bool) -> Value {
     let mut result = json!({
         "registry": review.registry,
         "name": review.name,
@@ -94,6 +94,13 @@ fn project_review(review: &UpgradeReview, selection: &str) -> Value {
         "unknowns": review.unknown_details.iter().map(|detail| &detail.message).collect::<Vec<_>>(),
         "unknownDetails": review.unknown_details.iter().map(project_unknown).collect::<Vec<_>>(),
     });
+    if let Some(pair) = &review.lifecycle {
+        for (key, side) in [("current", &pair.current), ("target", &pair.target)] {
+            if let Some(value) = crate::format::lifecycle_json(side.as_ref(), verbose) {
+                result["lifecycle"][key] = value;
+            }
+        }
+    }
     optional(
         &mut result,
         "changelog",
@@ -222,6 +229,13 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
         "aliases": advisory.aliases,
         "fixedIn": advisory.fixed_in,
     });
+    if !advisory.advisory_publications.is_empty() {
+        result["advisoryPublications"] = advisory
+            .advisory_publications
+            .iter()
+            .map(|p| publication_json(advisory.id.as_deref(), p))
+            .collect();
+    }
     optional(&mut result, "id", advisory.id.as_deref());
     optional(&mut result, "summary", advisory.summary.as_deref());
     optional(&mut result, "severity", advisory.severity);
@@ -235,6 +249,20 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
     );
     optional(&mut result, "isMalicious", advisory.is_malicious);
     result
+}
+
+pub(super) fn publisher(source: &str) -> &str {
+    match source {
+        "osv" => "OSV",
+        "vcpkg" => "VCPKG",
+        "github_project" => "GITHUB_PROJECT",
+        "cve_list" => "CVE_LIST",
+        other => other,
+    }
+}
+
+fn publication_json(id: Option<&str>, p: &githits_api::UpgradeAdvisoryPublication) -> Value {
+    json!({"advisoryId":id,"originalId":p.advisory_id,"sourcePublisher":publisher(&p.source),"url":p.advisory_url})
 }
 
 fn project_transitive(security: &UpgradeTransitiveSecurity) -> Value {
@@ -267,6 +295,13 @@ fn project_transitive_package(package: &UpgradeTransitivePackage) -> Value {
         "affectedCount": package.affected_count,
         "advisoryIds": package.advisory_ids,
     });
+    if !package.advisory_publications.is_empty() {
+        result["advisoryPublications"] = package
+            .advisory_publications
+            .iter()
+            .map(|p| publication_json(Some(&p.finding_id), &p.publication))
+            .collect();
+    }
     optional(&mut result, "maxSeverityScore", package.max_severity_score);
     optional(
         &mut result,

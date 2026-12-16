@@ -135,6 +135,20 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
+### TypeScript upgrade review notices and source links
+
+The published CLI and MCP share `package-upgrade-review-response.ts`.
+`formatReviewLifecycle` compares rendered notices, so publisher advice that
+differs after the compact 157-character prefix can appear identical.
+`formatTransitivePackageLines` cites only IDs in `advisoryIds`, hiding a
+publication when its finding ID is absent from that list. These are text
+presentation gaps. Verbose reasons and JSON publication data remain available.
+
+Match the [native behavior](https://github.com/githits-com/githits-cli/pull/830)
+in both TypeScript hosts. Test that different long reasons produce separate
+release notices, identical ones still group, and an unlisted linked finding
+receives a numbered reference on its dependency row with each URL printed once.
+
 ## MCP output size for large upgrade reviews
 
 On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and

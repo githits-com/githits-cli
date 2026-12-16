@@ -311,7 +311,8 @@ manual handoff. Use `githits init --detect-agents` to see hosted sign-in steps f
 those existing connections.
 
 The TypeScript prompt adapter distinguishes Ctrl-C from end of input for
-Terms, setup, uninstall and sign-in choices. Ctrl-D and ordinary declines
+Terms, setup, uninstall and sign-in choices. Native uninstall follows the
+same cancellation contract. Ctrl-D and ordinary declines
 keep status 0. Ctrl-C allows cancellation cleanup to finish before the CLI
 terminates by SIGINT on POSIX or exits with status 130 on Windows. An
 interrupted confirmation authorizes no writes. Optional hosted sign-in

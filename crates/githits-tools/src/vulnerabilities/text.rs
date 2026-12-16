@@ -128,6 +128,17 @@ impl VulnerabilityOutcome {
             && self.query.min_severity.is_none()
             && self.query.include_withdrawn != Some(true);
         let mut blocks = vec![lines.join("\n")];
+        blocks.extend(crate::format::lifecycle::release_sections(
+            self.lifecycle.as_ref(),
+            package.version.as_deref().unwrap_or_default(),
+            options.width,
+            options.verbose,
+            false,
+        ));
+        let notice = self.assessment_notice(options);
+        if !notice.is_empty() {
+            blocks.push(notice);
+        }
         if !self.advisories.is_empty() {
             blocks.push(advisory_list(
                 &self.advisories,
@@ -233,6 +244,11 @@ impl VulnerabilityOutcome {
         if self.query.include_transitive {
             blocks.push(self.transitive_text(options));
         }
+        format!("{}\n", blocks.join("\n\n"))
+    }
+
+    fn assessment_notice(&self, options: VulnerabilityTextOptions) -> String {
+        let mut blocks = Vec::new();
         let reasons = self
             .summary
             .assessment_reasons
@@ -284,7 +300,7 @@ impl VulnerabilityOutcome {
                     .join("\n"),
             );
         }
-        format!("{}\n", blocks.join("\n\n"))
+        blocks.join("\n")
     }
 
     fn no_affected(&self, scope: VulnerabilityScope, filtered: bool) -> String {

@@ -2499,7 +2499,7 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|lifecycle|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:latestVersion|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
@@ -2536,41 +2536,14 @@ export function compareUpgradeReviewText(
   actual = `${actual.trimEnd()}\n`;
   expected = `${expected.trimEnd()}\n`;
   const known = new Set<string>();
-  let foldSecurity = false;
-  if (
-    actual.includes("No release coverage available.") &&
-    !expected.includes("\nDeprecation\n")
-  ) {
-    actual = actual.replace(
-      "\nDeprecation\n  Target: deprecation unknown\n",
-      "",
-    );
-  }
-  // Native reviews omit lifecycle. The aggregate omits commit-generation evidence.
-  expected = expected
-    .replace(/^Upstream security support\n(?: [^\n]*\n)+\n/gm, () => {
-      known.add("lifecycle");
+  // The aggregate omits commit-generation evidence.
+  expected = expected.replace(
+    /^ {4}Commit-based changelog analysis was unavailable \([a-z_]+\)\.\n/gm,
+    () => {
+      known.add("commit-based changelog generation");
       return "";
-    })
-    .replace(
-      /^ {4}Commit-based changelog analysis was unavailable \([a-z_]+\)\.\n/gm,
-      () => {
-        known.add("commit-based changelog generation");
-        return "";
-      },
-    );
-  const withoutSources = expected.replace(
-    /^Advisory sources\n(?:(?:[ \t][^\n]*)?\n)*/gm,
-    "",
+    },
   );
-  if (withoutSources !== expected && !actual.includes("\nAdvisory sources\n")) {
-    expected = withoutSources.replace(
-      /^Security\n(?:(?:[ \t][^\n]*)?\n)*/gm,
-      (section) => section.replace(/\s+\[\d+(?:,\d+)*\]/g, ""),
-    );
-    known.add("advisory publications");
-    foldSecurity = true;
-  }
   const comparable = (value: string): string => {
     // Fold only the sections where native text wraps rows or quotes differently.
     // Keep order, wording, counts, guides, quoted content and other sections intact.
@@ -2607,16 +2580,7 @@ export function compareUpgradeReviewText(
           );
         },
       );
-    const sections = normalized.trimEnd().split(/\n{2,}/);
-    return sections
-      .map((section) => {
-        if (foldSecurity && section.startsWith("Security\n")) {
-          // Removing the gap words changes wrapping inside these sections only.
-          return section.replace(/\s+/g, " ");
-        }
-        return section;
-      })
-      .join("\n\n");
+    return normalized.trimEnd();
   };
   return {
     known: [...known],
