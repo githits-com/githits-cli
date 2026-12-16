@@ -359,6 +359,106 @@ describe("ordinary package and Related output", () => {
       ],
     ]);
   });
+  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
+    const report = fixture();
+    const security = report.security!;
+    const release = {
+      component: "SQLite",
+      advisoryIds: ["CVE-a"],
+      newestRelease: "3.55.0",
+      fixedRelease: null,
+      checkedAt: "2026-12-15T20:01:00Z",
+    };
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.51.0",
+      platform: "linux-x64",
+      artifactPath: "a.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      uncertaintyFlags: [],
+      upstreamCommit: null,
+      advisoryCount: 1,
+      componentAdvisories: [{ advisoryId: "CVE-a", severityScore: null }],
+      componentSeveritySummary: {
+        highestScore: null,
+        high: 0,
+        critical: 0,
+        low: 0,
+        medium: 0,
+        unscored: 1,
+      },
+    };
+    security.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        platform: "macOS",
+        artifactPath: "b.whl",
+        componentAdvisories: [{ advisoryId: "CVE-b", severityScore: null }],
+      },
+    ];
+    const gap = {
+      message: "Tags unavailable.",
+      nextStep: "Retry.",
+      advisoryId: "CVE-b",
+      advisoryCount: null,
+      sampleAdvisoryIds: null,
+      retryAt: null,
+    };
+    security.bundledUpgradeGuidance = {
+      status: "CHECKS_IN_PROGRESS",
+      upstreamReleases: [
+        release,
+        { ...release, advisoryIds: ["CVE-c", "CVE-a"] },
+      ],
+      coverageGaps: [
+        gap,
+        {
+          ...gap,
+          advisoryId: null,
+          message: "Catalog unavailable.",
+          retryAt: "2026-12-16T01:00:00Z",
+        },
+      ],
+    };
+    const render = (terminalWidth: number) =>
+      formatPackageVulnerabilitiesTerminal(report, { terminalWidth }).replace(
+        /\s+/g,
+        " ",
+      );
+    for (const width of [40, 80]) {
+      const text = render(width);
+      expect(text.indexOf("macOS")).toBeLessThan(
+        text.indexOf("Upstream SQLite"),
+      );
+      expect(text.match(/Upstream SQLite releases/g)).toHaveLength(1);
+      expect(text).toContain(
+        "Upstream SQLite releases (checked 2026-12-15) No fix yet: CVE-a, CVE-c (newest release 3.55.0)",
+      );
+      expect(text).toContain("Not determined: CVE-b. Tags unavailable. Retry.");
+      expect(text).toContain(
+        "Incomplete check: Catalog unavailable. Retry. Scheduled retry: 2026-12-16T01:00:00Z.",
+      );
+      expect(text.match(/An upstream fix helps only once/g)).toHaveLength(1);
+      expect(text).toContain(
+        "Package replacement checks are still in progress.",
+      );
+    }
+    security.bundledUpgradeGuidance.upstreamReleases[1]!.checkedAt =
+      "2026-12-16T00:01:00Z";
+    const mixed = render(40);
+    expect(mixed).toContain(
+      "Upstream SQLite releases No fix yet: CVE-a (newest release 3.55.0, checked 2026-12-15)",
+    );
+    expect(mixed).toContain("checked 2026-12-16");
+    security.bundledAdvisoryGroups.push({
+      ...group,
+      component: "Other",
+      componentAdvisories: [{ advisoryId: "CVE-b", severityScore: null }],
+    });
+    expect(render(80)).toContain("Incomplete check: CVE-b. Tags unavailable.");
+    expect(render(80)).not.toContain("Upstream Other");
+  });
   it("shows verified vcpkg source guidance only for the Related row carrying proof", () => {
     const report = fixture();
     report.package = { registry: "VCPKG", name: "curl", version: "8.19.0#0" };

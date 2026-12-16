@@ -4499,6 +4499,16 @@ async function runVulnerabilityCliSubset(
                 observed.bundledAdvisoryGroups.length > 0,
               `${context}: missing bundled group`,
             );
+            if (options.target.kind !== "native") {
+              const guidance = observed.bundledUpgradeGuidance;
+              assertRecord(guidance, context);
+              assert(
+                typeof guidance.status === "string" &&
+                  Array.isArray(guidance.upstreamReleases) &&
+                  Array.isArray(guidance.coverageGaps),
+                `${context}: missing bundled upgrade checks`,
+              );
+            }
           }
         }
         if (!options.compare) continue;

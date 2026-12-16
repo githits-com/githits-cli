@@ -164,6 +164,9 @@ export function createPackageVulnerabilitiesTool(
           args.format === "json" && !args.verbose && !args.details;
         const params = {
           ...builtParams,
+          bundledGuidanceView: isTextFormat(args.format)
+            ? ("text" as const)
+            : ("json" as const),
           includeVulnerabilityEvidence:
             args.verbose === true ||
             (args.format === "json" && args.details === true),

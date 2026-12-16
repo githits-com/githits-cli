@@ -180,6 +180,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       includeTransitive: undefined,
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
+      bundledGuidanceView: "text",
       includeVulnerabilityEvidence: false,
       compactEvidence: true,
     });
@@ -204,6 +205,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       includeTransitive: undefined,
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
+      bundledGuidanceView: "text",
       includeVulnerabilityEvidence: false,
       compactEvidence: true,
     });
@@ -231,6 +233,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       includeTransitive: undefined,
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
+      bundledGuidanceView: "text",
       includeVulnerabilityEvidence: false,
       compactEvidence: true,
     });
@@ -258,6 +261,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       includeTransitive: undefined,
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
+      bundledGuidanceView: "text",
       includeVulnerabilityEvidence: false,
       compactEvidence: true,
     });
@@ -285,6 +289,7 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
       includeTransitive: undefined,
       advisoryScope: undefined,
       includeTransitiveAdvisoryDetails: false,
+      bundledGuidanceView: "text",
       includeVulnerabilityEvidence: false,
       compactEvidence: true,
     });

@@ -276,6 +276,9 @@ export interface LeanVulnerabilityReport {
     | CompactBundledAdvisoryGroup
   )[];
   bundledSourceDetails?: VulnerabilitySourceEntry[];
+  bundledUpgradeGuidance?: NonNullable<
+    VulnerabilityReport["security"]
+  >["bundledUpgradeGuidance"];
   upgradePaths?: string[];
   upgradePathsStatus?: "candidates_only";
   transitive?: LeanTransitiveVulnerabilityAudit;
@@ -325,6 +328,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   if (lifecycle) payload.lifecycle = lifecycle;
   if (!compactJson && report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
+  if (security?.bundledUpgradeGuidance)
+    payload.bundledUpgradeGuidance = security.bundledUpgradeGuidance;
   if (security?.bundledAdvisoryGroups?.length) {
     const byId = new Map(
       report.bundled?.vulnerabilities.map((row) => [row.osvId, row]),
@@ -1440,7 +1445,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const headerBlock: string[] = [headerLine];
   if (requestedLine) headerBlock.push(requestedLine);
   headerBlock.push(...filterLines);
-  headerBlock.push(formatSummaryLine(payload, useColors));
+  headerBlock.push(formatSummaryLine(payload, useColors, width));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
     selectedAdvisoryCount,
@@ -1493,22 +1498,64 @@ export function formatPackageVulnerabilitiesTerminal(
   return `${blocks.join("\n\n")}\n`;
 }
 
-/** Render each backend group with the evidence that supports its applicability. */
-function formatBundledGroups(
-  payload: LeanVulnerabilityReport,
-  verbose: boolean,
-  surface: VulnerabilitiesTextSurface,
-  width: number,
-  publications: AdvisoryPublicationLinks,
-): string | undefined {
-  const groups = payload.bundledAdvisoryGroups?.filter(
-    (group): group is LeanBundledAdvisoryGroup =>
-      "componentSeveritySummary" in group,
+type UpstreamRelease = NonNullable<
+  LeanVulnerabilityReport["bundledUpgradeGuidance"]
+>["upstreamReleases"][number];
+
+/** Group by the displayed release outcome without merging checks from different days. */
+function formatUpstreamReleases(
+  component: string,
+  releases: UpstreamRelease[],
+  incomplete: string[],
+): string[] {
+  const dates = releases.map(
+    (r) => toIsoDate(r.checkedAt) ?? sanitizeIdentity(r.checkedAt),
   );
-  if (!groups?.length) return undefined;
+  const shared = new Set(dates).size === 1 ? dates[0] : undefined;
+  const heading = `  Upstream ${sanitizeProse(component)} releases${shared ? ` (checked ${shared})` : ""}`;
+  const outcomes = new Map<
+    string,
+    { label: string; suffix: string; ids: Set<string> }
+  >();
+  for (const [index, release] of releases.entries()) {
+    const label =
+      release.fixedRelease === null
+        ? "No fix yet"
+        : `Fixed in ${sanitizeIdentity(release.fixedRelease)}`;
+    const details = [
+      ...(release.fixedRelease === null
+        ? [`newest release ${sanitizeIdentity(release.newestRelease)}`]
+        : []),
+      ...(shared ? [] : [`checked ${dates[index]}`]),
+    ];
+    const suffix = details.length ? ` (${details.join(", ")})` : "";
+    const key = JSON.stringify([label, suffix]);
+    const outcome = outcomes.get(key) ?? {
+      label,
+      suffix,
+      ids: new Set<string>(),
+    };
+    for (const id of release.advisoryIds) outcome.ids.add(sanitizeIdentity(id));
+    outcomes.set(key, outcome);
+  }
+  return [
+    heading,
+    ...[...outcomes.values()].map(
+      ({ label, suffix, ids }) =>
+        `    ${label}: ${[...ids].join(", ")}${suffix}`,
+    ),
+    ...incomplete.map((line) => `    ${line}`),
+  ];
+}
+
+function formatBundledArtifacts(
+  groups: LeanBundledAdvisoryGroup[],
+  verbose: boolean,
+  publications: AdvisoryPublicationLinks,
+): string[] {
+  const lines: string[] = [];
   const wording = (value: string): string =>
     sanitizeProse(value.replaceAll("_", " ").toLowerCase());
-  const lines = ["Potentially applicable advisories for bundled components"];
   let previousArtifact: string | undefined;
   for (const group of groups) {
     const platform =
@@ -1597,6 +1644,83 @@ function formatBundledGroups(
       }
     }
   }
+  return lines;
+}
+
+/** Render each backend group with the evidence that supports its applicability. */
+function formatBundledGroups(
+  payload: LeanVulnerabilityReport,
+  verbose: boolean,
+  surface: VulnerabilitiesTextSurface,
+  width: number,
+  publications: AdvisoryPublicationLinks,
+): string | undefined {
+  const groups = payload.bundledAdvisoryGroups?.filter(
+    (group): group is LeanBundledAdvisoryGroup =>
+      "componentSeveritySummary" in group,
+  );
+  if (!groups?.length) return undefined;
+  const lines = ["Potentially applicable advisories for bundled components"];
+  const byComponent = new Map<string, LeanBundledAdvisoryGroup[]>();
+  for (const group of groups) {
+    const rows = byComponent.get(group.component) ?? [];
+    rows.push(group);
+    byComponent.set(group.component, rows);
+  }
+  const guidance = payload.bundledUpgradeGuidance;
+  const gaps = guidance?.coverageGaps ?? [];
+  const gapLines = new Map<string | undefined, string[]>();
+  for (const gap of gaps) {
+    // Guidance gaps have no component field. Only attach one when its IDs
+    // identify a single component across all installed artifacts.
+    const ids = gap.advisoryId
+      ? [gap.advisoryId]
+      : (gap.sampleAdvisoryIds ?? []);
+    const owners = [...byComponent].filter(
+      ([, rows]) =>
+        ids.length &&
+        ids.every((id) =>
+          rows.some((row) => row.advisories?.some((a) => a.id === id)),
+        ),
+    );
+    const component =
+      owners.length === 1 &&
+      (!gap.advisoryCount || gap.advisoryCount === ids.length)
+        ? owners[0]?.[0]
+        : undefined;
+    const entries = gapLines.get(component) ?? [];
+    const subject = gap.advisoryId
+      ? `${sanitizeIdentity(gap.advisoryId)}. `
+      : "";
+    const retry = gap.retryAt
+      ? ` Scheduled retry: ${sanitizeIdentity(gap.retryAt)}.`
+      : "";
+    const partial = guidance?.upstreamReleases.some(
+      (release) =>
+        release.component === component &&
+        release.advisoryIds.some((id) => ids.includes(id)),
+    );
+    const label = component && !partial ? "Not determined" : "Incomplete check";
+    entries.push(
+      `${label}: ${subject}${sanitizeProse(gap.message)} ${sanitizeProse(gap.nextStep)}${retry}`,
+    );
+    gapLines.set(component, entries);
+  }
+  for (const [component, rows] of byComponent) {
+    lines.push(...formatBundledArtifacts(rows, verbose, publications));
+    const releases =
+      guidance?.upstreamReleases.filter((r) => r.component === component) ?? [];
+    const incomplete = gapLines.get(component) ?? [];
+    if (!releases.length && !incomplete.length) continue;
+    lines.push(...formatUpstreamReleases(component, releases, incomplete));
+  }
+  if (guidance?.upstreamReleases.length)
+    lines.push(
+      "    An upstream fix helps only once this package ships a build that includes it.",
+    );
+  for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);
+  if (guidance?.status === "CHECKS_IN_PROGRESS")
+    lines.push("  Package replacement checks are still in progress.");
   if (
     !verbose &&
     !payload.summary.coverageGaps?.length &&
@@ -1726,6 +1850,7 @@ function formatAdvisoryScope(scope: string): string {
 function formatSummaryLine(
   payload: LeanVulnerabilityReport,
   useColors: boolean,
+  width: number,
 ): string {
   const regular = payload.summary.regularAffectedVulnerabilityCount;
   const n = regular ?? payload.summary.total;
@@ -1738,7 +1863,10 @@ function formatSummaryLine(
         ? "regular package advisory"
         : "regular package advisories";
   const verb = n === 1 ? "affects" : "affect";
-  const base = `${n} ${noun} ${verb} this version (direct package)`;
+  const base = wrapTerminalProse(
+    `${n} ${noun} ${verb} this version (direct package)`,
+    width,
+  ).join("\n");
   // Colour reflects caller risk: yellow/warn when the inspected version
   // is affected; plain text when clean.
   if (n > 0 && payload.summary.affected === true) {
