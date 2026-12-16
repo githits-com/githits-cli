@@ -294,6 +294,7 @@ interface AgentUninstallOutcome {
 }
 
 interface GuidanceUninstallOutcome {
+  removedTargets: number;
   status: "removed" | "not_configured" | "failed" | "skipped";
   message?: string;
   changes?: UninstallChange[];
@@ -3188,7 +3189,13 @@ function hasSharedGuidanceRemoval(
     (change) =>
       change.kind === "skill" &&
       change.change === "removed" &&
-      isSharedGuidancePath(change.path, sharedRoot),
+      isSharedGuidancePath(change.path, sharedRoot) &&
+      (fileSystemService.getDirname(change.path) === sharedRoot ||
+        change.path ===
+          fileSystemService.joinPath(
+            fileSystemService.getDirname(change.path),
+            "SKILL.md",
+          )),
   );
 }
 
@@ -3679,6 +3686,10 @@ async function runProjectMcpUninstall(
   }
 
   if (!options.yes) {
+    for (const { setup } of configured)
+      console.log(
+        `    Config: ${formatConfigPath(setup.configPath, fileSystemService)}`,
+      );
     let accepted: boolean;
     try {
       accepted = await promptService.confirm(
@@ -3742,7 +3753,7 @@ async function runProjectMcpUninstall(
       printProjectUninstallRow(
         LEGACY_PROJECT_MARKER_ROW_LABEL,
         "ok",
-        "updated",
+        "removed",
         path,
         fileSystemService,
         useColors,
@@ -3777,9 +3788,7 @@ async function runProjectMcpUninstall(
       useColors,
       "project",
     );
-    summary.removed += (guidanceOutcome.changes ?? []).filter(
-      (change) => change.change === "removed",
-    ).length;
+    summary.removed += guidanceOutcome.removedTargets;
     if (
       hasSharedGuidanceRemoval(guidanceOutcome, fileSystemService, "project")
     ) {
@@ -5385,12 +5394,13 @@ async function uninstallGuidance(
   if (steps.length === 0) {
     return {
       status: "skipped",
+      removedTargets: 0,
       message: "no guidance targets",
       ...retained,
     };
   }
 
-  let anyRemoved = false;
+  let removedTargets = 0;
   let anyNotConfigured = false;
   const changes: UninstallChange[] = [];
   const failures: GuidanceUninstallFailure[] = [];
@@ -5401,6 +5411,9 @@ async function uninstallGuidance(
         : await executeManagedBlockUninstall(step, fileSystemService);
     if (result.changes) {
       changes.push(...result.changes);
+      // A partial skill cleanup reports each deleted file separately.
+      if (result.changes.some((change) => change.change === "removed"))
+        removedTargets++;
     }
     if (result.status === "failed") {
       const path = result.failedPath ?? step.targetPath;
@@ -5423,11 +5436,7 @@ async function uninstallGuidance(
       }
       continue;
     }
-    if (result.status === "removed") {
-      anyRemoved = true;
-    } else {
-      anyNotConfigured = true;
-    }
+    if (result.status !== "removed") anyNotConfigured = true;
   }
 
   if (failures.length > 0) {
@@ -5435,16 +5444,18 @@ async function uninstallGuidance(
       status: "failed",
       message: "One or more GitHits guidance targets failed to uninstall.",
       changes,
+      removedTargets,
       failures,
       ...retained,
     };
   }
 
-  if (anyRemoved) {
+  if (removedTargets) {
     return {
       status: "removed",
       message: "Guidance removed successfully",
       changes,
+      removedTargets,
       ...retained,
     };
   }
@@ -5452,6 +5463,7 @@ async function uninstallGuidance(
     status: anyNotConfigured ? "not_configured" : "skipped",
     message: "GitHits guidance not configured",
     changes,
+    removedTargets,
     ...retained,
   };
 }

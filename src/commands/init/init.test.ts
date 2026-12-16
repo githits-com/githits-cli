@@ -8229,7 +8229,7 @@ describe("initUninstallAction", () => {
       logCalls.some(
         (msg) =>
           msg.includes("Legacy project setup marker") &&
-          msg.includes("updated") &&
+          msg.includes("removed") &&
           msg.includes("./.githits/init/project-setup.json"),
       ),
     ).toBe(true);

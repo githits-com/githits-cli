@@ -646,7 +646,9 @@ impl<'a> Removal<'a> {
         let mut removed_shared = false;
         for change in result.changes {
             if change.effect == mutation::Effect::Removed {
-                removed_shared |= change.path.starts_with(&shared);
+                removed_shared |= change.skill
+                    && change.path.starts_with(&shared)
+                    && (change.path.ends_with("SKILL.md") || change.path.parent() == Some(&shared));
                 self.change(
                     if change.skill {
                         "Removed skill file"
