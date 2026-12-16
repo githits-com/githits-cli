@@ -87,11 +87,11 @@ describe("canonical advisory outcomes", () => {
     expect(
       publications.map((p) => p.affected![0]!.vulnerableVersionRange),
     ).toEqual(["<2", "<3"]);
-    expect(publications[0]!.affected![0]!.versionRules[0]!.changes).toEqual([
+    expect(publications[0]!.affected![0]!.versionRules![0]!.changes).toEqual([
       { at: "1.5", status: "unaffected" },
     ]);
     const text = formatVulns(results, { verbose: true, width: 40 });
-    expect(text).toContain("Source affected: Product");
+    expect(text).toContain("Affected: Product");
     expect(text).toContain("provider: CNA");
     expect(text).toContain("Description truncated");
     expect(text).toContain("More publications omitted");
@@ -290,7 +290,7 @@ describe("canonical advisory outcomes", () => {
     expect(text.split(p.url)).toHaveLength(3);
     expect(
       buildVulnsResponse(results).results[0]!.githubProjectRecords,
-    ).toHaveLength(1);
+    ).toBeUndefined();
   });
   it("retains ordered inputs, canonical identity and prior package pages on continuation failure", async () => {
     const lookup = canonicalAdvisoryLookup("alias");

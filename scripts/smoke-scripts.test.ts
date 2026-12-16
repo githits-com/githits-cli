@@ -554,7 +554,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   const cliWithActions = [
     nativeText,
     "",
-    "Full advisory report: githits vulns --verbose -- 'GHSA-example'",
+    "Full advisory report: githits vulns --verbose --json -- 'GHSA-example'",
     "Full reports: add --details for selected package advisories.",
   ].join("\n");
   expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({

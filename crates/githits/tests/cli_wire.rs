@@ -5544,7 +5544,7 @@ fn canonical_advisory_succeeds_with_independent_osv_miss_or_ambiguity() {
             }
         } else {
             let text = String::from_utf8(output.stdout).unwrap();
-            assert!(text.contains("Publication: OSV CVE-2026-26996"), "{text}");
+            assert!(text.lines().any(|line| line.starts_with("OSV")), "{text}");
             assert!(text.contains("https://osv.dev/vulnerability/CVE-2026-26996"));
             assert!(!text.contains("Independent OSV identity unavailable"));
             assert!(!text.contains("Missing evidence"));

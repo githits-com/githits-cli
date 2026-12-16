@@ -295,10 +295,9 @@ Examples:
 --json includes every package, source reference, coverage and recovery field,
 with up to ten normalized affected spans. affectedRanges and sourceFixVersions
 are independent lists, not index-aligned; a range boundary is not necessarily a fix.
-Use --verbose for bounded publisher descriptions and original declarations,
-plus full OSV source Markdown, schema version, related/upstream
-IDs, credits and original source detail, including package-less Git
-ranges, vectors, aliases, dates and references. Verbose JSON uses zero-based
+Use --verbose for source detail previews, vectors and original declarations.
+Use --verbose --json for complete returned source Markdown, schema version,
+related/upstream IDs, credits, package-less Git ranges, aliases and references. Verbose JSON uses zero-based
 advisoryAffectedIndexes into advisory.originalAffected for exact same-record
 copies. Source fixes are unverified;
 assess an installed version with githits pkg vulns <registry>:<name>@<version>.
@@ -309,7 +308,7 @@ IDs are case-sensitive; input order and duplicates are preserved.`)
     )
     .option(
       "-v, --verbose",
-      "Add the full advisory report: source text, source metadata, original evidence, vectors, dates and references",
+      "Add source previews, metadata and original evidence; combine with --json for complete returned details",
     )
     .option(
       "--json",

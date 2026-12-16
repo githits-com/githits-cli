@@ -1,10 +1,14 @@
 import {
   formatOsvSourceMetadata,
-  literalMarkdownLines,
   sanitizeTerminalText,
   terminalWidth,
   wrapTerminalProse,
 } from "@githits/mcp/internal";
+import {
+  renderPublicationDetails,
+  renderPublicationLinks,
+  renderSourceText,
+} from "./vulns-publication-format.js";
 import {
   buildVulnsResponse,
   type VulnsOriginalAffected,
@@ -167,7 +171,14 @@ export function formatVulns(
     const count =
       report.coverage &&
       (!report.githubProjectRecords?.length || report.coverage.returned)
-        ? ` | ${report.coverage.returned} package${report.coverage.returned === 1 ? "" : "s"}`
+        ? report.coverage.returned === 0 &&
+          canonical &&
+          report.coverage.complete &&
+          [report.coverage.live, report.coverage.local].every(
+            (v) => v === "AVAILABLE" || v === "NOT_FOUND",
+          )
+          ? " | no mapped packages"
+          : ` | ${report.coverage.returned} package${report.coverage.returned === 1 ? "" : "s"}`
         : "";
     add(
       `${input}${report.status === "success" ? "" : ` | ${report.status}`}${count}${report.advisoryResult?.status === "HISTORICAL" ? " [HISTORICAL]" : ""}${!canonical && advisory?.withdrawnAt ? " [WITHDRAWN]" : ""}`,
@@ -196,7 +207,7 @@ export function formatVulns(
       add(`${attribution}${summary}`);
     }
     if (report.advisoryResult)
-      renderCanonical(report, options.verbose === true, add, lines);
+      renderPublicationLinks(report, options.verbose === true, add);
     for (const diagnostic of report.diagnostics ?? []) {
       if (
         resolved &&
@@ -262,9 +273,7 @@ export function formatVulns(
       if (unavailable.length)
         add(`  Missing evidence: ${unavailable.join("; ")}.`);
     }
-    for (const project of canonical
-      ? []
-      : (report.githubProjectRecords ?? [])) {
+    for (const project of report.githubProjectRecords ?? []) {
       add(
         `GitHub project original: ${project.osvId}${project.withdrawnAt ? " [WITHDRAWN]" : ""}`,
       );
@@ -337,7 +346,7 @@ export function formatVulns(
         else add(`    Affected${attribution}: ${affected}`);
         if (evidence.affectedTruncated)
           add(
-            `    Showing ${evidence.affectedRanges?.length} of ${evidence.affectedTotal} spans; ${options.verbose ? "raw evidence follows." : "add --verbose for raw evidence."}`,
+            `    Showing ${evidence.affectedRanges?.length} of ${evidence.affectedTotal} spans; complete raw evidence: --verbose --json.`,
           );
         if (evidence.affectedDisplay?.truncated)
           add(
@@ -372,10 +381,17 @@ export function formatVulns(
           if (detail.rawAffected?.length)
             addItems(
               "      Raw affected: ",
-              orderedVersionLabels(detail.rawAffected),
+              orderedVersionLabels(detail.rawAffected.slice(0, 3)),
               ";",
             );
-          else if (detail.rawAffected !== undefined)
+          if ((detail.rawAffected?.length ?? 0) > 3)
+            add(
+              `      ${(detail.rawAffected?.length ?? 0) - 3} more raw ranges; use --verbose --json.`,
+            );
+          else if (
+            detail.rawAffected !== undefined &&
+            !detail.rawAffected?.length
+          )
             add(
               `      Raw affected: ${detail.rawAffected === null ? "unknown" : "none reported"}`,
             );
@@ -389,15 +405,44 @@ export function formatVulns(
       else if (report.sources.length > 1) add("Advisory records:");
       report.sources.forEach(renderSource);
     }
+    if (options.verbose) renderPublicationDetails(report, add, lines);
     if (advisory && options.verbose) {
       add();
       add(`Details: ${advisory.id}`);
-      lines.push(...formatOsvSourceMetadata(advisory, width));
-      if (advisory.explanation) {
+      const shown = {
+        ...advisory,
+        relatedIds: advisory.relatedIds?.slice(0, 3),
+        upstreamIds: advisory.upstreamIds?.slice(0, 3),
+        credits: advisory.credits
+          ?.slice(0, 3)
+          .map((c) => ({ ...c, contact: c.contact.slice(0, 3) })),
+      };
+      const counts = (
+        [
+          ["relatedIds", "related IDs"],
+          ["upstreamIds", "upstream IDs"],
+          ["credits", "credits"],
+          ["severity", "severity reports"],
+          ["references", "references"],
+        ] as const
+      )
+        .filter(([k]) => (advisory[k]?.length ?? 0) > 3)
+        .map(([k, label]) => `3 of ${advisory[k]?.length} ${label}`);
+      if (counts.length)
+        add(
+          `  Source detail preview: ${counts.join("; ")}; use --verbose --json.`,
+        );
+      lines.push(...formatOsvSourceMetadata(shown, width));
+      for (const credit of (advisory.credits ?? []).slice(0, 3))
+        if (credit.contact.length > 3)
+          add(
+            `  ${credit.name}: ${credit.contact.length - 3} more contacts; use --verbose --json.`,
+          );
+      if (shown.explanation) {
         add("  Advisory text:");
-        lines.push(...literalMarkdownLines(advisory.explanation));
+        renderSourceText(shown.explanation, add, lines);
       } else add("  No advisory text supplied by source.");
-      for (const severity of advisory.severity ?? [])
+      for (const severity of (advisory.severity ?? []).slice(0, 3))
         add(
           `  ${originalSeverity(
             severity.type,
@@ -406,7 +451,7 @@ export function formatVulns(
         );
       renderDetail(advisory, add, "  ", identifiedIds);
       const references = new Map<string, Set<string | null>>();
-      for (const reference of advisory.references ?? []) {
+      for (const reference of (advisory.references ?? []).slice(0, 3)) {
         const urls = references.get(reference.type) ?? new Set<string | null>();
         urls.add(reference.url);
         references.set(reference.type, urls);
@@ -418,128 +463,7 @@ export function formatVulns(
       }
     }
   }
-  if (
-    !options.verbose &&
-    reports.some((report) => report.advisory || report.advisoryResult?.advisory)
-  ) {
-    add();
-    add("Full advisory report: add --verbose.");
-  }
   return `${lines.map(sanitizeTerminalText).join("\n")}\n`;
-}
-
-/** Render each publisher's declarations independently from grouped package evidence. */
-function renderCanonical(
-  report: ReturnType<typeof buildVulnsResponse>["results"][number],
-  verbose: boolean,
-  add: (line?: string) => void,
-  lines: string[],
-): void {
-  const a = report.advisoryResult?.advisory;
-  if (!a) return;
-  if (a.aliases.length || a.aliasesTruncated)
-    add(
-      `Known IDs: ${a.aliases.join(", ") || "none returned"}${a.aliasesTruncated ? " (more omitted)" : ""}`,
-    );
-  const legacyRepresentative =
-    verbose &&
-    a.publications.entries.some(
-      (p) => p.representative && isServedOsv(p, report.advisory),
-    );
-  const legacyText = report.advisory?.explanation && legacyRepresentative;
-  if (verbose && a.explanation && !legacyText) {
-    add("Advisory text:");
-    lines.push(...literalMarkdownLines(a.explanation));
-  }
-  if (a.detailsTruncated && !legacyText)
-    add(
-      "Description truncated; open the representative publication for the full text.",
-    );
-  if (a.publishedAt && !legacyRepresentative)
-    add(`Published: ${a.publishedAt}`);
-  if (a.modifiedAt && a.modifiedAt !== a.publishedAt && !legacyRepresentative)
-    add(`Updated: ${a.modifiedAt}`);
-  for (const p of a.publications.entries) {
-    add(
-      `Publication: ${p.sourcePublisher} ${p.originalId}${p.state === "ACTIVE" ? "" : ` [${p.state}]`}${p.representative ? " (representative)" : ""}`,
-    );
-    add(`  ${p.url}`);
-    if (!verbose)
-      for (const project of report.githubProjectRecords ?? []) {
-        if (
-          p.sourcePublisher !== "GITHUB_PROJECT" ||
-          project.osvId !== p.originalId ||
-          project.sourceUrl !== p.url
-        )
-          continue;
-        for (const affected of project.affected)
-          add(
-            `  ${affected.package ? `${affected.package.ecosystem ? `${affected.package.ecosystem}:` : ""}${affected.package.name}` : "Affected"} ${affected.vulnerableVersionRange || "range unavailable"} | ${affected.patchedVersions?.trim() ? `source-reported patches: ${affected.patchedVersions.trim()}` : "no patch declared"}`,
-          );
-      }
-    if (!verbose) continue;
-    if (isServedOsv(p, report.advisory)) continue;
-    for (const severity of p.severity ?? [])
-      add(
-        `  ${originalSeverity(severity.type, "vector" in severity ? severity.vector : severity.value)}${severity.provider ? ` | provider: ${severity.provider}` : ""}${severity.source ? ` (${severity.source})` : ""}`,
-      );
-    for (const affected of p.affected ?? []) {
-      add(
-        `  Source affected: ${affected.package ? `${affected.package.ecosystem ? `${affected.package.ecosystem}:` : ""}${affected.package.name}` : affected.packageName || affected.product || affected.repository || "unspecified"}`,
-      );
-      for (const [label, value] of [
-        ["Provider", affected.provider],
-        ["Vendor", affected.vendor],
-        ["Product", affected.product],
-        ["Collection", affected.collectionUrl],
-        ["Repository", affected.repository],
-        ["Default status", affected.defaultStatus],
-        ["Vulnerable range", affected.vulnerableVersionRange],
-        ["Source-reported patches", affected.patchedVersions],
-      ] as const)
-        if (value) add(`    ${label}: ${value}`);
-      if (affected.versions.length)
-        add(`    Versions/tags: ${affected.versions.join(", ")}`);
-      for (const range of affected.ranges) {
-        add(`    ${range.type}${range.repo ? ` ${range.repo}` : ""}`);
-        for (const event of range.events)
-          for (const [key, value] of Object.entries(event))
-            if (value !== null)
-              add(
-                `      ${key === "lastAffected" ? "last affected" : key}: ${value}`,
-              );
-      }
-      for (const rule of affected.versionRules) {
-        add(
-          `    Version rule: ${[
-            ["version", rule.version],
-            ["scheme", rule.versionType],
-            ["status", rule.status],
-            ["less than", rule.lessThan],
-            ["at most", rule.lessThanOrEqual],
-          ]
-            .filter(([, value]) => value !== null)
-            .map(([label, value]) => `${label}: ${value}`)
-            .join("; ")}`,
-        );
-        for (const change of rule.changes)
-          add(
-            `      Change: ${change.at ?? "unknown version"} | ${change.status ?? "unknown status"}`,
-          );
-      }
-    }
-    for (const ref of p.references ?? [])
-      add(`  ${ref.type}: ${ref.url || "URL unavailable"}`);
-    const omitted = [
-      ["severity", p.severityTruncated],
-      ["references", p.referencesTruncated],
-      ["affected declarations", p.affectedTruncated],
-    ]
-      .filter(([, truncated]) => truncated)
-      .map(([label]) => label);
-    if (omitted.length) add(`  More ${omitted.join(", ")} omitted.`);
-  }
-  if (a.publications.truncated) add("More publications omitted.");
 }
 
 /** Publisher and original ID establish identity; publisher URLs may change. */
@@ -567,13 +491,21 @@ function renderDetail(
   identifiedIds?: ReadonlySet<string>,
 ): void {
   const aliases = detail.aliases?.filter((id) => !identifiedIds?.has(id));
-  if (aliases?.length) add(`${indent}Aliases: ${aliases.join(", ")}`);
+  if (aliases?.length)
+    add(
+      `${indent}Aliases: ${aliases.slice(0, 3).join(", ")}${aliases.length > 3 ? ` (${aliases.length - 3} more; use --verbose --json)` : ""}`,
+    );
   if (detail.publishedAt) add(`${indent}Published: ${detail.publishedAt}`);
   if (detail.modifiedAt && detail.modifiedAt !== detail.publishedAt)
     add(`${indent}Updated: ${detail.modifiedAt}`);
   let previousPackage: string | undefined;
   const shownEntries = new Set<string>();
-  for (const entry of detail.originalAffected ?? []) {
+  const originals = detail.originalAffected ?? [];
+  if (originals.length > 3)
+    add(
+      `${indent}${originals.length - 3} more original declarations; use --verbose --json.`,
+    );
+  for (const entry of originals.slice(0, 3)) {
     const key = JSON.stringify(entry);
     if (shownEntries.has(key)) continue;
     shownEntries.add(key);
@@ -603,20 +535,39 @@ function renderAffected(
     );
     if (entry.package?.purl) add(`${indent}  Purl: ${entry.package.purl}`);
   }
-  for (const severity of entry.severity ?? [])
+  for (const severity of (entry.severity ?? []).slice(0, 3))
     add(
       `${indent}  ${originalSeverity(
         severity.type,
         "vector" in severity ? severity.vector : severity.value,
       )}${severity.source ? ` (${severity.source})` : ""}`,
     );
+  if ((entry.severity?.length ?? 0) > 3)
+    add(
+      `${indent}  ${(entry.severity?.length ?? 0) - 3} more severity reports; use --verbose --json.`,
+    );
   if (entry.versions?.length)
     add(
-      `${indent}  Affected versions/tags: ${orderedVersionLabels(entry.versions).join(", ")}`,
+      `${indent}  Affected versions/tags: ${orderedVersionLabels(entry.versions.slice(0, 3)).join(", ")}`,
     );
-  for (const range of entry.ranges ?? []) {
+  if ((entry.versions?.length ?? 0) > 3)
+    add(
+      `${indent}  ${(entry.versions?.length ?? 0) - 3} more versions/tags; use --verbose --json.`,
+    );
+  if ((entry.ranges?.length ?? 0) > 3)
+    add(
+      `${indent}  ${(entry.ranges?.length ?? 0) - 3} more ranges; use --verbose --json.`,
+    );
+  for (const range of (entry.ranges ?? []).slice(0, 3)) {
+    const events = range.events;
+    if (events.length > 10) {
+      add(
+        `${indent}  ${range.type}${range.repo ? ` ${range.repo}` : ""}: ${events.length} events omitted as one sequence; use --verbose --json.`,
+      );
+      continue;
+    }
     if (range.type !== "GIT") {
-      const events = range.events
+      const text = events
         .flatMap((event) =>
           Object.entries(event).map(
             ([key, value]) =>
@@ -625,12 +576,12 @@ function renderAffected(
         )
         .join("; ");
       add(
-        `${indent}  ${range.type}${range.repo ? ` ${range.repo}` : ""}${events ? `: ${events}` : ""}`,
+        `${indent}  ${range.type}${range.repo ? ` ${range.repo}` : ""}${text ? `: ${text}` : ""}`,
       );
       continue;
     }
     add(`${indent}  ${range.type}${range.repo ? ` ${range.repo}` : ""}`);
-    for (const event of range.events)
+    for (const event of events)
       for (const [key, value] of Object.entries(event))
         add(
           `${indent}    ${key === "lastAffected" ? "last affected" : key}: ${value}`,

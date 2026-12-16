@@ -21,8 +21,8 @@ Both projections add `advisoryResult: { status, advisory? }` in JSON. The
 advisory contains canonical `id`, `aliases`, `aliasesTruncated`, optional summary
 and `publications: { entries, truncated }`. Each entry keeps `originalId`,
 `sourcePublisher`, direct `url`, lifecycle `state` and `representative`.
-Legacy `advisory`, `githubProjectRecords`, package evidence, source indexes and
-coverage retain their original meaning. Canonical originals never replace or
+The legacy `advisory` remains the full OSV detail owner. Package evidence, source
+indexes and coverage retain their meaning. Canonical originals never replace or
 merge legacy OSV affected entries.
 
 FOUND and HISTORICAL are usable answers. Independent ADVISORY/NOT_FOUND or
@@ -34,19 +34,50 @@ A canonical NOT_FOUND, AMBIGUOUS or INCOMPLETE is never promoted by legacy data.
 Historical results and withdrawn/rejected/removed publications remain marked.
 
 Compact text leads with requested ID, resolved identity when different, summary
-and attributed publications. Existing project range and patch declarations stay
-beneath the matching publication. Compact JSON fetches canonical metadata only;
-verbose adds its bounded explanation and truncation marker, display dates and
-each original's severity, references and affected declarations. Severity vectors
-use `vector` and other reported strings use `value`; no score is computed.
-Provider attribution, CVE version rules, Git events and source-specific ranges
-stay attached to their own original, separate from grouped known packages and
-installed-release assessment. Text keeps the OSV publication heading/link and
-renders its declarations once in the full legacy Details section when that
-original is available, matching publisher and original ID independently of URL.
-It uses that full prose for the same representative original, avoiding a repeated
-bounded body, dates and aliases.
-JSON retains both source contracts. Text never follows publisher URLs.
+and one attributed link per publication. It shows each known ID plainly at least
+once and marks empty mappings. Project range/patch declarations stay beneath the
+matching GitHub publication. Package evidence precedes detailed publisher prose
+and inventories. Human source prose previews stop at 12 lines or 800 Unicode
+characters; raw inventories preview three entries per array level. Range event and CVE status-change sequences are
+shown whole up to ten entries; longer sequences show their count and JSON follow-up
+without exposing a misleading partial interval. Omitted counts
+or preview notices direct readers to `--verbose --json` for complete returned
+evidence. Package pagination and the ten-span compact package view are unchanged.
+Text never follows publisher URLs.
+
+Verbose selection adds bounded canonical explanation/dates and each original's
+severity, references and affected declarations. Severity vectors use `vector` and
+other reported strings use `value`; no score is computed. Provider attribution,
+CVE version rules, Git events and source-specific ranges stay with their original,
+separate from known package mappings and installed-version assessment.
+
+### Breaking JSON migration
+
+This is a pre-1.0 breaking minor change from the released advisory JSON format.
+Consumers must read both canonical publications and remaining project records:
+
+- Matching project originals move from `githubProjectRecords` into
+  `advisoryResult.advisory.publications.entries`. Their range/patch declarations,
+  distinct `summary` and `withdrawnAt` belong to that publication. Unmatched or
+  differing observations remain in `githubProjectRecords`.
+- A verbose OSV publication may use `detailsRef: "advisory"` instead of duplicate
+  `severity`, `references` and `affected`. Follow it to the existing full OSV
+  `advisory`. Identity alone is insufficient: normalized facts and ordering must
+  match. Producer-marked nonempty prefixes may reference fuller detail; differing
+  observations remain inline. Lifecycle contradictions prevent replacement.
+- Source truncation flags remain facts about the bounded publication, even when
+  its reference points to a full record. Matching representative prose/dates may
+  also be omitted in favor of that target. Package `advisoryAffectedIndexes` still
+  refer to `advisory.originalAffected` with unchanged indexes.
+- A fetched publication inventory remains `[]` if empty. An absent inventory was
+  not selected or is held by `detailsRef`. Flat affected declarations omit null
+  fields and nested empty arrays while preserving empty strings, every distinct
+  declaration, source order and original ranges.
+- Use `results[].status` for overall success. FOUND/HISTORICAL can succeed with an
+  independent OSV diagnostic. Actual misses retain exit 1.
+
+Detailed JSON keeps complete returned source evidence, including prose, regardless
+of text preview bounds. No source ranges are unioned across originals.
 
 Canonical data is selected only on initial GraphQL reads and remains
 authoritative while package pages drain. The one-ID/five-group query admits
@@ -106,7 +137,7 @@ usage guidance. Package blocks link to registry pages and show
 backend-normalized affected spans and source-reported fixes. Up to ten spans are
 shown, covering short branch lists without expanding redundant exact-version
 entries. Larger lists carry explicit truncation/counts; raw expressions are
-available with --verbose. Equal ordered raw expressions and equal normalized
+available with --verbose --json. Equal ordered raw expressions and equal normalized
 views share a group within a package; source facts appear once per result.
 Compact rows are labelled Advisory, Alias or Related advisory against the
 resolved record. Unresolved results use a neutral Source label. A single
@@ -147,7 +178,7 @@ unchanged normalization boilerplate are omitted.
 
 `--json` uses the same compact selection as default text. It emits one ordered
 result per input, preserving raw input, duplicates and success/partial/error
-outcomes. This replaces the initial **unreleased** raw `lookup` envelope.
+outcomes. The migration above describes changes from the released format.
 
 ```json
 {
@@ -354,9 +385,9 @@ Related/upstream IDs are not aliases and do not trigger traversal. Text labels
 them separately and omits empty contacts. Contact strings and reference URLs are
 displayed without following them or fetching linked resources.
 
-Full advisory text follows an Advisory text label and uses the shared literal
+Advisory text previews follow an Advisory text label and use the shared literal
 Markdown emitter rather than prose wrapping, preserving fences, tables,
-indentation and blank lines without a body cap. CRLF/CR normalize to LF, tabs
+indentation and blank lines within the 12-line/800-character display bound. CRLF/CR normalize to LF, tabs
 expand to four spaces and terminal controls are removed; JSON explanation
 strings remain complete backend-normalized Markdown. Long Markdown lines can
 exceed the caller's width; other prose still wraps. A source without advisory

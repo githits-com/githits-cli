@@ -29,7 +29,7 @@ pub(crate) struct Args {
     /// Case-sensitive advisory IDs or recorded aliases.
     #[arg(required = true)]
     ids: Vec<String>,
-    /// Include bounded publisher descriptions, full OSV text, vectors and original declarations.
+    /// Include source detail previews and vectors; --verbose --json keeps complete returned evidence.
     #[arg(short, long)]
     verbose: bool,
     /// Emit ordered package evidence, coverage and recovery actions as JSON.

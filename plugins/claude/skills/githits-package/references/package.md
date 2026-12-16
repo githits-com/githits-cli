@@ -67,18 +67,19 @@ source-attributed ranges/fixes, and acquisition or pagination limits. IDs are
 case-sensitive; preserve returned IDs and aliases rather than silently changing
 case. Multiple IDs retain input order and independent outcomes.
 
-Flags: `--verbose`, `--json`. Default text and JSON read all available package
-pages. `--verbose` adds original source evidence, including full current OSV
-Markdown, schema version, related/upstream IDs and credits, also with `--json`.
-Partial results remain usable but exit nonzero; preserve diagnostics and coverage
-limits. Source fix lists are not verified releases or safe-upgrade advice.
+Flags: `--verbose`, `--json`. Default text and JSON drain available package pages.
+Text previews source prose and inventories after package evidence; use
+`--verbose --json` for complete returned OSV Markdown, vectors and declarations.
+Partial results remain usable but exit nonzero; preserve diagnostics and coverage.
+Source fixes are unverified, not safe-upgrade advice.
 
-Use `advisoryResult` for canonical identity, lifecycle and attributed publisher
-links. FOUND or HISTORICAL can succeed with an independent OSV miss or ambiguous
-alias; preserve the command's status and independent JSON diagnostics. For an
-exact `GHSA-` ID, `githubProjectRecords` also retains its original range and patch.
-Only nonempty `patchedVersions` in a project declaration reports a patch.
-An exclusive upper bound alone does not establish a fix.
+Use `advisoryResult` for canonical identity, lifecycle and attributed publications.
+FOUND/HISTORICAL can succeed with an independent OSV miss; use overall `status`.
+Read project range/patch declarations in canonical publications and any unmatched
+or differing `githubProjectRecords`. A publication's `detailsRef: "advisory"`
+points to full OSV detail; absent inventories were not fetched or are referenced,
+while `[]` means fetched with none reported. Only nonempty `patchedVersions`
+reports a project patch; an exclusive upper bound alone does not establish a fix.
 
 Use a returned package target with an installed version in `githits pkg vulns`
 for applicability. Go results can identify an import path or toolchain: establish
@@ -131,7 +132,7 @@ Markdown and source metadata for selected direct advisories and Related
 matches. This adds live source reads and potentially long output. Combine with
 `--json` when structured fields are needed. Neither `--verbose` nor `--json` alone requests
 source reports. For one ID, including a dependency advisory, use
-`githits vulns <id> --verbose`; MCP callers use `pkg_vulns` on the dependency's
+`githits vulns <id> --verbose --json`; MCP callers use `pkg_vulns` on the dependency's
 `registry:name@resolvedVersion` with `details:true`.
 
 Source failures retain assessments and per-source diagnostics; the CLI exits

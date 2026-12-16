@@ -11,6 +11,10 @@ import {
   isPlaceholderSummary,
   supportsVulnerabilitiesRegistry,
 } from "@githits/mcp/internal";
+import {
+  compactPublicationDetails,
+  projectAffected,
+} from "./vulns-publications.js";
 
 export interface VulnsError {
   error: string;
@@ -157,6 +161,48 @@ type CanonicalAdvisory = NonNullable<
   NonNullable<AdvisoryLookup["advisoryResult"]>["advisory"]
 >;
 type Publication = CanonicalAdvisory["advisoryPublications"]["entries"][number];
+export interface VulnsPublicationAffected {
+  provider?: string;
+  package?: { name: string; ecosystem: string; purl?: string };
+  packageName?: string;
+  vendor?: string;
+  product?: string;
+  collectionUrl?: string;
+  repository?: string;
+  defaultStatus?: string;
+  vulnerableVersionRange?: string;
+  patchedVersions?: string;
+  ranges?: VulnsOriginalAffected["ranges"];
+  versions?: string[];
+  versionRules?: Array<{
+    version?: string;
+    versionType?: string;
+    status?: string;
+    lessThan?: string;
+    lessThanOrEqual?: string;
+    changes?: Array<{ at?: string; status?: string }>;
+  }>;
+}
+export interface VulnsPublication
+  extends Pick<
+    Publication,
+    | "originalId"
+    | "sourcePublisher"
+    | "url"
+    | "state"
+    | "representative"
+    | "references"
+    | "severityTruncated"
+    | "referencesTruncated"
+    | "affectedTruncated"
+  > {
+  severity?: VulnsReportedSeverity[];
+  affected?: VulnsPublicationAffected[];
+  /** The existing report.advisory owns this original's complete source detail. */
+  detailsRef?: "advisory";
+  summary?: string;
+  withdrawnAt?: string;
+}
 export interface VulnsCanonicalResult {
   status: string;
   advisory?: {
@@ -169,21 +215,7 @@ export interface VulnsCanonicalResult {
     publishedAt?: string;
     modifiedAt?: string;
     publications: {
-      entries: Array<
-        Pick<
-          Publication,
-          | "originalId"
-          | "sourcePublisher"
-          | "url"
-          | "state"
-          | "representative"
-          | "affected"
-          | "references"
-          | "severityTruncated"
-          | "referencesTruncated"
-          | "affectedTruncated"
-        > & { severity?: VulnsReportedSeverity[] }
-      >;
+      entries: VulnsPublication[];
       truncated: boolean;
     };
   };
@@ -247,7 +279,7 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
                           ...(s.provider ? { provider: s.provider } : {}),
                         })),
                         references: p.references,
-                        affected: p.affected,
+                        affected: projectAffected(p.affected ?? []),
                         severityTruncated: p.severityTruncated,
                         referencesTruncated: p.referencesTruncated,
                         affectedTruncated: p.affectedTruncated,
@@ -548,6 +580,7 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
         delete diagnostic.hint;
   }
   if (diagnostics.length) report.diagnostics = diagnostics;
+  compactPublicationDetails(report, lookup, verbose);
   return report;
 }
 

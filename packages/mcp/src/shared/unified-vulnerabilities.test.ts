@@ -810,7 +810,7 @@ describe("ordinary package and Related output", () => {
     const mcp = formatPackageVulnerabilitiesTerminal(report, {
       surface: "mcp",
     });
-    expect(cli).toContain("githits vulns --verbose -- 'CVE-related'");
+    expect(cli).toContain("githits vulns --verbose --json -- 'CVE-related'");
     expect(cli).toContain("add --details");
     expect(mcp).toContain("use details=true");
     for (const text of [cli, mcp]) {

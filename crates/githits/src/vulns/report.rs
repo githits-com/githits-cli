@@ -1,4 +1,5 @@
 //! Build the CLI's public JSON projection once. Text renders the same report.
+mod publications;
 use super::{Lookup, diagnostic};
 use githits_tools::{advisory::*, parse_registry, supports_vulnerabilities, visible_summary};
 use regex::Regex;
@@ -137,6 +138,7 @@ pub(super) fn project(input: &str, mut lookup: Lookup, verbose: bool) -> Value {
         }
         result["diagnostics"] = Value::Array(lookup.diagnostics);
     }
+    publications::compact(&mut result, verbose);
     result
 }
 
