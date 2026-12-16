@@ -33,7 +33,7 @@ impl Printer {
             24
         } else if term.contains("256color") {
             8
-        } else if term.is_empty() || term == "dumb" {
+        } else if term.is_empty() {
             1
         } else {
             4
