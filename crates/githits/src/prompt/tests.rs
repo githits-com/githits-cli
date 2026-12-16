@@ -218,6 +218,14 @@ async fn interactive_child() {
         .leak();
     #[cfg(windows)]
     let before = input.GetConsoleMode().unwrap();
+    #[cfg(windows)]
+    if case == "guided" {
+        let status =
+            crate::run_cli(&["githits".into(), "init".into(), "--skip-login".into()]).await;
+        assert_eq!(input.GetConsoleMode().unwrap(), before);
+        assert_eq!(status, std::process::ExitCode::from(130));
+        std::process::exit(130);
+    }
     #[cfg(unix)]
     if case == "redraw" {
         use std::io::Read;

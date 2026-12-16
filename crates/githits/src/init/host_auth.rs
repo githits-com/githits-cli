@@ -255,7 +255,7 @@ impl<'a> Hosted<'a> {
         scope: Scope,
         scans: &IndexMap<&str, Scan>,
         ui: &Terminal<'_>,
-        mut choose: impl FnMut(Prompt) -> Choice,
+        mut choose: impl AsyncFnMut(Prompt) -> Choice,
     ) {
         let targets = self
             .remaining
@@ -316,14 +316,14 @@ impl<'a> Hosted<'a> {
         if required.is_empty() {
             return;
         }
-        match choose(Prompt::SignIn) {
+        match choose(Prompt::SignIn).await {
             Choice::Cancel => self.cancel(ui),
             Choice::Skip => (),
             Choice::Yes => {
                 for target in required {
                     ui.host_heading(target.name);
                     println!("    {}\n", target.preview());
-                    match choose(Prompt::Run) {
+                    match choose(Prompt::Run).await {
                         Choice::Cancel => return self.cancel(ui),
                         Choice::Skip => continue,
                         Choice::Yes => (),

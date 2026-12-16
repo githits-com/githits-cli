@@ -324,7 +324,7 @@ pub(super) fn final_save_failure(error: Failure) -> Failure {
     protocol_error(message)
 }
 
-fn storage_failure(error: Failure) -> Failure {
+pub(super) fn storage_failure(error: Failure) -> Failure {
     if error.code == super::keychain::READ_TIMEOUT_CODE {
         return error;
     }
@@ -397,6 +397,12 @@ pub(super) fn needs_login_recovery(error: &Failure) -> bool {
         error.code,
         super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
     )
+}
+
+pub(super) fn storage_reason(message: &str) -> Option<&str> {
+    message
+        .strip_prefix(STORAGE_FAILURE_PREFIX)?
+        .strip_prefix(": ")
 }
 
 pub(super) fn final_save_reason(message: &str) -> Option<&str> {

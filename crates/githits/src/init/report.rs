@@ -13,7 +13,7 @@ use std::process::ExitCode;
 pub(super) mod text;
 pub(super) use text::{Terminal, completion, plain, sections, text, wrap_validation};
 
-const REVIEW: [&str; 3] = [
+pub(super) const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
     "Setup does not upload your local workspace.",
     "After setup, open a new coding agent session to load any changes. You do not need to restart the terminal or machine.",

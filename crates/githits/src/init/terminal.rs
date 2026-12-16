@@ -1,5 +1,17 @@
 //! Terminal setup selects from the full scan. Unlike staged installation,
 //! it checks local sign-in before making any changes to the agent files.
+mod questions;
+mod skills;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Flow {
+    pub guided: bool,
+    pub ask_guidance: bool,
+    pub skip_login: bool,
+    pub no_browser: bool,
+    pub port: Option<u16>,
+}
+
 use super::command::{self, Entry, Options};
 use super::install::{self, Auth, Install};
 use super::report::Terminal;
@@ -16,7 +28,12 @@ pub(super) struct Selection<'a> {
 }
 
 impl<'a> Selection<'a> {
-    fn all(entries: &[Entry<'a>], scans: &IndexMap<&str, Scan>) -> Self {
+    fn from_entries(
+        entries: &[Entry<'a>],
+        scans: &IndexMap<&str, Scan>,
+        picked: Option<&[&str]>,
+        guidance: bool,
+    ) -> Self {
         let mut selected = Self {
             mcp: Vec::new(),
             guidance: Vec::new(),
@@ -26,13 +43,20 @@ impl<'a> Selection<'a> {
             .iter()
             .any(|e| e.actionable() || e.needs_recovery() || e.status == "manual_action_required");
         for e in entries {
+            if picked.is_some_and(|ids| !ids.contains(&e.id)) {
+                continue;
+            }
             if e.actionable() || e.needs_recovery() {
                 if e.status != "already_configured" {
                     selected.mcp.push(e.id);
                 }
-                if !e.conflict && matches!(e.guidance_status, "needs_setup" | "already_configured")
+                if guidance
+                    && !e.conflict
+                    && matches!(e.guidance_status, "needs_setup" | "already_configured")
                 {
                     selected.guidance.push((e.id, scans[e.id].profile));
+                } else if e.status == "already_configured" {
+                    selected.unchanged.push(e.id);
                 }
             } else if report_all && e.status == "already_configured" {
                 selected.unchanged.push(e.id);
@@ -62,65 +86,76 @@ pub(super) async fn run(
     catalog: &Catalog,
     paths: &Paths<'_>,
     options: Options,
-    skip_login: bool,
-    no_browser: bool,
-    port: Option<u16>,
+    flow: Flow,
 ) -> ExitCode {
-    let ui = Terminal::new(catalog, options);
+    let mut ui = Terminal::new(catalog, options);
+    ui.intro();
+    if flow.guided {
+        match questions::route(&mut ui.options).await {
+            Err(exit) => return exit,
+            Ok(true) => {
+                return skills::run(catalog, paths, &ui, flow)
+                    .await
+                    .unwrap_or_else(|exit| exit);
+            }
+            Ok(false) => (),
+        }
+    }
     ui.start();
-    let scans = command::scan(catalog, paths, options, |name| ui.progress(name)).await;
-    execute(
-        catalog,
-        paths,
-        options,
-        &ui,
-        &scans,
-        (!skip_login).then(|| login(&ui, no_browser, port)),
-    )
+    let scans = command::scan(catalog, paths, ui.options, |name| ui.progress(name)).await;
+    execute(catalog, paths, &mut ui, &scans, flow, async |ui, cursor| {
+        login(ui, flow, cursor).await
+    })
     .await
+    .unwrap_or_else(|exit| exit)
 }
 
 async fn execute<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
-    options: Options,
-    ui: &Terminal<'_>,
+    ui: &mut Terminal<'_>,
     scans: &IndexMap<&'a str, Scan>,
-    sign_in: Option<impl Future<Output = Result<setup::Outcome, crate::Failure>>>,
-) -> ExitCode {
+    flow: Flow,
+    sign_in: impl AsyncFnOnce(&Terminal<'_>, bool) -> Result<Option<setup::Outcome>, ExitCode>,
+) -> Result<ExitCode, ExitCode> {
     let entries: Vec<_> = scans
         .iter()
-        .map(|(&id, scan)| command::entry(id, &catalog.hosts[id], scan, options, paths))
+        .map(|(&id, scan)| command::entry(id, &catalog.hosts[id], scan, ui.options, paths, false))
         .collect();
     if !ui.detected(&entries) {
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
-    let mut selection = Selection::all(&entries, scans);
-    ui.chosen(&entries, &selection);
+    ui.heading("Choose tools");
+    let picked = if flow.guided
+        && entries
+            .iter()
+            .any(|e| e.actionable() || e.needs_recovery() || e.status == "manual_action_required")
+    {
+        Some(questions::pick(ui, &entries).await?)
+    } else {
+        None
+    };
+    let mut selection =
+        Selection::from_entries(&entries, scans, picked.as_deref(), ui.options.guidance);
+    ui.chosen(&entries, &selection, picked.as_deref());
     if selection.no_actions() && selection.unchanged.is_empty() {
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
-    ui.review(&entries, &selection, scans);
+    if flow.ask_guidance
+        && !selection.guidance.is_empty()
+        && !questions::guidance(ui.options).await?
+    {
+        ui.options.guidance = false;
+        selection = Selection::from_entries(&entries, scans, picked.as_deref(), false);
+    }
+    let options = ui.options;
+    ui.review(&entries, &selection, scans, flow.guided);
+    if flow.guided && !selection.no_actions() {
+        questions::confirm("Continue with GitHits setup?", options.no_color).await?;
+    }
     let auth = if selection.needs_login(catalog, scans) {
         ui.heading("Sign in");
-        if let Some(sign_in) = sign_in {
-            match sign_in.await {
-                Err(error) => {
-                    eprintln!(
-                        "{}\n",
-                        crate::error_text(&error, crate::terminal::stderr_width(80))
-                    );
-                    return ExitCode::FAILURE;
-                }
-                Ok(outcome) => {
-                    ui.login_result(&outcome, selection.mcp.contains(&"cursor"));
-                    Some(outcome)
-                }
-            }
-        } else {
-            println!("  Skipping authentication (--skip-login).\n");
-            None
-        }
+        sign_in(ui, selection.mcp.contains(&"cursor")).await?
     } else {
         None
     };
@@ -155,13 +190,26 @@ async fn execute<'a>(
     report::sections(catalog, paths, &result, &selection.guidance);
     let shared = shared_guidance(&result, paths, &entries, scans);
     ui.summary(&result, shared);
-    let hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
+    let mut hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
+    let mut interrupted = None;
+    if flow.guided && !flow.skip_login {
+        hosts
+            .authenticate(paths, options.scope, scans, ui, async |question| {
+                questions::hosted(question, options.no_color)
+                    .await
+                    .unwrap_or_else(|err| {
+                        interrupted = Some(questions::exit(err));
+                        super::host_auth::Choice::Cancel
+                    })
+            })
+            .await;
+    }
     ui.complete(&result, hosts, auth.as_ref());
-    if result.failed() {
+    Ok(interrupted.unwrap_or(if result.failed() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    }
+    }))
 }
 
 fn shared_guidance(
@@ -185,27 +233,72 @@ fn shared_guidance(
         .any(|path| path.starts_with(&shared))
 }
 
+fn fatal(error: crate::Failure) -> ExitCode {
+    eprintln!(
+        "{}\n",
+        crate::error_text(&error, crate::terminal::stderr_width(80))
+    );
+    ExitCode::FAILURE
+}
+
 async fn login(
     ui: &Terminal<'_>,
-    no_browser: bool,
-    port: Option<u16>,
-) -> Result<setup::Outcome, crate::Failure> {
-    match setup::check().await? {
-        setup::Check::Done(outcome) => Ok(outcome),
-        setup::Check::Login(pending) => {
-            ui.explain_login(no_browser);
-            pending
-                .sign_in(no_browser, port, |message| {
-                    for line in message.strip_suffix('\n').unwrap_or(message).split('\n') {
-                        if line.is_empty() {
-                            println!();
-                        } else {
-                            println!("    {line}");
+    flow: Flow,
+    cursor: bool,
+) -> Result<Option<setup::Outcome>, ExitCode> {
+    use setup::Outcome;
+    if flow.skip_login {
+        println!("  Skipping authentication (--skip-login).\n");
+        return Ok(None);
+    }
+    loop {
+        let outcome = match setup::check().await.map_err(fatal)? {
+            setup::Check::Done(Outcome::InvalidStorage(error)) if !flow.guided => {
+                Outcome::Failed(error)
+            }
+            setup::Check::Done(outcome) => outcome,
+            setup::Check::Login(pending) => {
+                ui.explain_login(flow.no_browser);
+                if flow.guided && !questions::local(ui, flow, None).await? {
+                    ui.task(
+                        "⚠",
+                        "Sign-in skipped",
+                        "sign in later with `npx -y githits@latest login`",
+                    );
+                    return Ok(None);
+                }
+                pending
+                    .sign_in(flow.no_browser, flow.port, |message| {
+                        for line in message.strip_suffix('\n').unwrap_or(message).split('\n') {
+                            if line.is_empty() {
+                                println!()
+                            } else {
+                                println!("    {line}")
+                            }
                         }
-                    }
-                })
-                .await
+                    })
+                    .await
+                    .map_err(fatal)?
+            }
+        };
+        ui.login_result(&outcome, cursor, flow.guided);
+        if flow.guided
+            && matches!(
+                outcome,
+                Outcome::Failed(_)
+                    | Outcome::LoginNotSaved(_)
+                    | Outcome::KeychainUnavailable(_)
+                    | Outcome::CallbackExpired { .. }
+            )
+        {
+            if questions::local(ui, flow, Some(&outcome)).await? {
+                continue;
+            }
+            if matches!(outcome, Outcome::Failed(_)) {
+                println!("    Continuing without authentication...\n");
+            }
         }
+        return Ok(Some(outcome));
     }
 }
 
@@ -239,18 +332,22 @@ mod tests {
             guidance,
             no_color: true,
         };
-        let ui = Terminal::new(&catalog, options);
+        let mut ui = Terminal::new(&catalog, options);
         let scan = catalog
             .scan_host("cline", &paths, Scope::User, None, Action::Install)
             .await;
         let scans = IndexMap::from([("cline", scan)]);
         let mut called = false;
-        let sign_in = async {
+        let sign_in = async |ui: &Terminal<'_>, cursor| {
             assert!(!path.exists());
             called = true;
-            login(&path)
+            let outcome = login(&path).map_err(fatal)?;
+            ui.login_result(&outcome, cursor, false);
+            Ok(Some(outcome))
         };
-        let code = execute(&catalog, &paths, options, &ui, &scans, Some(sign_in)).await;
+        let code = execute(&catalog, &paths, &mut ui, &scans, Flow::default(), sign_in)
+            .await
+            .unwrap_or_else(|exit| exit);
         assert!(called);
         (dir, code)
     }

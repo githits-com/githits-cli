@@ -1,0 +1,248 @@
+"""Interactive setup comparison. Only synthetic homes, local agents and keyboard input."""
+
+import errno
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import termios
+
+from compare_uninstall import snapshot
+
+
+ENTER = b"\r"
+DOWN = b"\x1b[B"
+INTERRUPT = b"\x03"
+EOF = b"\x04"
+ROUTE = "How would you like"
+SCOPE = "Where should"
+PICK = "Select which tools"
+GUIDANCE = "Install supporting"
+CONFIRM = "Continue with GitHits setup?"
+HOST = "Complete sign-in now?"
+RUN = "Run this command?"
+SKILLS = "Select which agents"
+INSTALL = "Install CLI skills for these agents?"
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[a-zA-Z]")
+
+
+def drive(cli, home, args, prompts, width=80, shell=False):
+    base = home.parent
+    env = dict(HOME=str(home), PATH=str(base / "bin"), TMPDIR=str(base),
+               XDG_CONFIG_HOME=str(home / ".config"), GITHITS_AUTH_STORAGE="file",
+               GITHITS_ACCOUNTS_URL="http://127.0.0.1:1", GITHITS_MCP_URL="http://127.0.0.1:1",
+               npm_lifecycle_event="npx", NO_COLOR="1", TERM="xterm")
+    if (home / ".config/githits/config.toml").exists():
+        del env["GITHITS_AUTH_STORAGE"]
+    if (home / "bad-storage").exists():
+        env["GITHITS_AUTH_STORAGE"] = "invalid"
+    master, slave = pty.openpty()
+    termios.tcsetwinsize(slave, (24, width))
+    if shell:
+        cli = ["/bin/sh", "-c", 'trap ":" INT; "$@"; echo "shell-status=$?"', "test", *cli]
+    output = bytearray()
+
+    def read():
+        assert select.select([master], [], [], 12)[0], output[-400:]
+        try:
+            chunk = os.read(master, 16384)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            return False
+        output.extend(chunk)
+        return bool(chunk)
+
+    try:
+        with subprocess.Popen([*cli, "init", *args], env=env, cwd=base / "project",
+                              stdin=slave, stdout=slave, stderr=slave) as child:
+            os.close(slave)
+            try:
+                for label, key in prompts:
+                    start = len(output)
+                    while not re.search(rb"\? +" + re.escape(label.encode()), output[start:]):
+                        assert read(), (label, output[-500:])
+                    os.write(master, key)
+                while read():
+                    pass
+                _, raw = os.waitpid(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(raw)
+                if child.returncode == -signal.SIGINT:
+                    assert os.WIFSIGNALED(raw) and os.WTERMSIG(raw) == signal.SIGINT
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+    assert b"private-sentinel" not in output
+    assert not re.search(rb"\x1b\[[;0-9]*3[1-7]m", output)
+    return child.returncode, ANSI.sub(b"", output).decode().replace("\r", "")
+
+
+def hosts(binaries):
+    for name in ("kilo", "opencode"):
+        script = binaries / name
+        script.write_text("""#!/bin/sh
+name=${0##*/}
+[ "$1" = --version ] && { echo fixture; exit 0; }
+echo "$name $*" >> "$HOME/calls"
+case "$*" in
+  'mcp auth --help') echo "$name mcp auth list"; echo "$name mcp auth [name]";;
+  'mcp auth list')
+    if [ -f "$HOME/recheck" ] && [ -f "$HOME/ran" ]; then
+        kill -INT "$PPID"
+        exit 1
+    fi
+    echo 'GitHits not authenticated'
+    echo 'https://mcp.githits.com';;
+  'mcp auth GitHits') echo "$name" > "$HOME/ran"; [ -f "$HOME/interrupt" ] && exit 130; exit 0;;
+  *) exit 2;;
+esac
+""")
+        script.chmod(0o755)
+
+
+def exercise(cli, case, flags, rounds, width=80, shell=False):
+    with tempfile.TemporaryDirectory() as root:
+        base = Path(root).resolve()
+        home, cwd, binaries = (base / name for name in ("home", "project", "bin"))
+        for directory in (home, cwd, binaries):
+            directory.mkdir()
+        (binaries / "which").symlink_to("/usr/bin/which")
+        (binaries / "stty").symlink_to(shutil.which("stty"))
+        if case.startswith("host"):
+            hosts(binaries)
+            if "interrupt" in case:
+                (home / "interrupt").touch()
+            if "recheck" in case:
+                (home / "recheck").touch()
+        if "failed" in case or case == "blocked":
+            (home / ".cursor").mkdir()
+            (home / ".cursor/mcp.json").write_text("{private-sentinel")
+        if case == "recovery":
+            (home / "bad-storage").touch()
+        if case == "bad-file":
+            settings = home / ".config/githits/config.toml"
+            settings.parent.mkdir(parents=True)
+            settings.write_text('[auth]\nstorage="invalid"\n')
+        if case in ("basic", "blocked", "local", "skills", "recovery", "bad-file"):
+            (home / ".cline/data/settings").mkdir(parents=True)
+        if case in ("basic", "skills"):
+            (home / ".cursor").mkdir()
+        if case == "project":
+            (home / ".kiro").mkdir()
+        if case == "manual":
+            (home / ("Library/Application Support/Claude" if sys.platform == "darwin"
+                     else ".config/Claude")).mkdir(parents=True)
+        if case == "skills":
+            (home / ".cursor/mcp.json").write_text("{private-sentinel")
+        original = snapshot(base)
+        results = []
+        for prompts in rounds:
+            code, text = drive(cli, home, flags, prompts, width, shell)
+            results.append((code, text, snapshot(base), original))
+        return results
+
+
+def compare_guided(commands):
+    typescript, native = commands
+    default = [(ROUTE, ENTER), (SCOPE, ENTER), (PICK, ENTER), (GUIDANCE, ENTER), (CONFIRM, ENTER)]
+    remote = ["--remote", "--no-guidance"]
+    tools = [(SCOPE, ENTER), (PICK, ENTER), (CONFIRM, ENTER)]
+    skills = [(ROUTE, DOWN * 2 + ENTER), (SCOPE, ENTER), (SKILLS, ENTER)]
+    skip = ["--skip-login"]
+
+    def compare(case, flags, rounds, markers, status=0, width=80, unchanged=False):
+        left = exercise(typescript, case, flags, rounds, width)
+        right = exercise(native, case, flags, rounds, width)
+        for i, ((ts, control, expected, _), (rs, output, actual, original)) in enumerate(zip(left, right)):
+            assert ts == rs == status, (case, i, ts, rs, output[-240:])
+            differences = [p for p in actual.keys() | expected.keys()
+                           if actual.get(p, False) != expected.get(p, False)]
+            assert not differences, (case, i, differences)
+            if unchanged:
+                assert actual == original, case
+            for marker in markers[i]:
+                for text in (control, output):
+                    assert marker in " ".join(text.split()), (case, marker, text[-320:])
+            # Prompt widgets differ. Compare the final instructions exactly.
+            if "\n  Next Steps\n" in control:
+                assert control.split("\n  Next Steps\n")[-1] == output.split("\n  Next Steps\n")[-1], case
+        return right[-1]
+
+    compare("basic", skip, [default, default[:2]],
+            [["Skills and instructions", "Cursor, Cline", "2 tools configured"],
+             ["Nothing to change", "verification only"]])
+    compare("basic", skip, [[*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]],
+            [["MCP only", "Supporting instructions: Do not install"]], width=48)
+    compare("basic", skip, [[*default[:2], (PICK, b"i\r")]],
+            [["Nothing selected"]], unchanged=True)
+    compare("basic", skip, [[*default[:-1], (CONFIRM, b"n\r")]],
+            [["Setup cancelled. No changes made."]], unchanged=True)
+    compare("empty", skip, [default[:2]], [["No supported AI coding tools"]], unchanged=True)
+    compare("manual", skip, [default[:3]], [["External action required"]], unchanged=True)
+    compare("manual", skip, [[*default[:2], (PICK, b" \r")]], [["Nothing selected"]], unchanged=True)
+    _, skipped, _, _ = compare("blocked", remote + skip, [tools],
+                                [["settings unreadable", "Fix the file", "1 tool configured"]])
+    assert "Skipped Cursor:" in skipped and "Cursor: Could not check Cursor" not in skipped
+    compare("project", ["--remote", "--project", *skip], [default[2:]],
+            [["Scope: Project", "Kiro", "project config"]])
+    compare("project", skip, [[default[0], (SCOPE, DOWN + ENTER), *default[2:]]],
+            [["Scope: Project", "Kiro"]])
+    compare("skills", skip, [[*skills, (INSTALL, ENTER)], skills],
+            [["references/code-and-docs.md", "references/package.md", "CLI skills installed"],
+             ["CLI skills installed"]])
+    compare("skills", ["--no-guidance", *skip], [skills[:1]],
+            [["CLI setup requires supporting skills"]], 1, unchanged=True)
+    compare("empty", skip, [skills[:2]], [["No coding agents with supported skill folders"]], unchanged=True)
+    compare("local", ["--local", "--no-guidance"], [[*tools, ("Continue with browser", DOWN + ENTER)]],
+            [["Sign-in skipped", "local stdio MCP"]])
+    local = ["--local", "--no-guidance"]
+    compare("bad-file", local, [[*tools, ("Authentication failed", ENTER),
+                                 ("Authentication failed", DOWN + ENTER)]],
+            [["Retry sign in", "Continue setup without signing in"]])
+    # Interim difference: TS offers retry even though this process cannot
+    # change its inherited setting. Both hosts still install the same files.
+    ts, _, expected, _ = exercise(typescript, "recovery", local,
+                                  [[*tools, ("Authentication failed", DOWN + ENTER)]])[0]
+    rs, text, tree, _ = exercise(native, "recovery", local, [tools])[0]
+    assert rs == ts == 0 and tree == expected
+    assert "Sign-in skipped:" in text and "Retry sign in" not in text
+    assert "Set `GITHITS_AUTH_STORAGE`" in text.split("Next Steps")[-1]
+    assert text.count("npx -y githits@latest login") == 2
+    for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT)):
+        for i, (label, _) in enumerate(default):
+            compare("basic", skip, [[*default[:i], (label, key)]],
+                    [["Setup cancelled. No changes made."]], status, unchanged=True)
+
+    for failed in (False, True):
+        case = "host-failed" if failed else "host"
+        review = [tools[0], (PICK, b"a\r" if failed else ENTER), tools[2]]
+        for before, prompt in (([], HOST), ([(HOST, ENTER)], RUN), ([(HOST, ENTER), (RUN, ENTER)], RUN)):
+            for key, status in ((EOF, int(failed)), (INTERRUPT, -signal.SIGINT)):
+                _, _, tree, _ = compare(case, remote, [[*review, *before, (prompt, key)]],
+                                        [["Sign-in cancelled.", "kilo mcp auth GitHits"]], status)
+                calls = tree[Path("home/calls")]
+                assert calls.count(b"mcp auth GitHits") == int(len(before) == 2)
+            code, text, _, _ = exercise(native, case, remote, [[*review, *before, (prompt, b"\x1b")]])[0]
+            assert code == int(failed) and "Sign-in cancelled." in text
+        for phase in ("interrupt", "recheck"):
+            _, _, tree, _ = compare(case + "-" + phase, remote,
+                                    [[*review, (HOST, ENTER), (RUN, ENTER)]],
+                                    [["Sign-in cancelled.", "kilo mcp auth GitHits"]], int(failed))
+            assert b"kilo mcp auth GitHits" not in tree[Path("home/calls")]
+        _, _, tree, _ = compare(case, remote, [[*review, (HOST, DOWN + ENTER)]],
+                                [["Show instructions"]], int(failed))
+        assert b"mcp auth GitHits" not in tree[Path("home/calls")]
+
+    for case, flags, steps in [("basic", skip, [(ROUTE, INTERRUPT)]),
+                               ("host", remote, [*tools, (HOST, ENTER), (RUN, ENTER), (RUN, INTERRUPT)])]:
+        code, text, _, _ = exercise(native, case, flags, [steps], shell=True)[0]
+        assert code == 0 and "shell-status=130" in text
+    print("PASS guided setup, direct skills, hosted consent, retries and interruption")

@@ -1423,6 +1423,13 @@ out of the transport-neutral tool library.
        hosted sign-in and interrupt contracts in rust-workspace.md and
        init-setup-output.md. Add changes/native-guided-setup.added.md
        with no npm impact.
+   - **Paired terminal corrections.** TypeScript still retries an invalid
+     `GITHITS_AUTH_STORAGE` setting and repeats the tool name when a
+     failed check is skipped. Match guided native recovery, update both
+     unattended paths for that setting and align the configuration summary
+     checkmark in both hosts. Keep the detection and installation JSON.
+     Then combine the guidance targets and supporting instructions lines
+     in the interactive and unattended review in both hosts.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep

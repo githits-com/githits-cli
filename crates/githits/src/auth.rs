@@ -499,12 +499,15 @@ fn env_storage_mode() -> Option<String> {
         .filter(|mode| !mode.trim().is_empty())
 }
 
+fn storage_override() -> Result<Option<StorageMode>, Failure> {
+    env_storage_mode()
+        .map(|value| StorageMode::parse(&value, || "`GITHITS_AUTH_STORAGE`".into()))
+        .transpose()
+}
+
 fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    match env_storage_mode() {
-        Some(mode) => {
-            let mode = StorageMode::parse(&mode, || "`GITHITS_AUTH_STORAGE`".into())?;
-            Ok((mode, default_config_path()?))
-        }
+    match storage_override()? {
+        Some(mode) => Ok((mode, default_config_path()?)),
         None => read_configured_storage_mode(),
     }
 }

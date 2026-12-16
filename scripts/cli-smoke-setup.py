@@ -1569,6 +1569,11 @@ fi
                     (home / "commands").write_text("")
                 with ExitStack() as stack:
                     master, slave = terminal(stack)
+                    # Inspect the CLI's actual bytes. macOS can expand a single
+                    # LF to CR CR LF in a PTY with output processing enabled.
+                    mode = termios.tcgetattr(slave)
+                    mode[1] &= ~termios.ONLCR
+                    termios.tcsetattr(slave, termios.TCSANOW, mode)
                     termios.tcsetwinsize(slave, (24, width))
                     with subprocess.Popen([*cli, *args], env=env, cwd=cwd,
                                           stdin=slave, stdout=slave, stderr=subprocess.PIPE) as child:
@@ -1706,6 +1711,8 @@ def main():
     if os.name != "nt":
         check_uninstall_terminal(commands)
         compare_terminal_yes(commands)
+        from compare_guided import compare_guided
+        compare_guided(commands)
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")

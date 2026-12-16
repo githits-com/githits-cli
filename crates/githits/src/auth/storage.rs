@@ -130,13 +130,14 @@ impl LocalAuth {
         })
     }
 
-    pub(super) fn unavailable_keychain_settings(&self, error: &Failure) -> Option<String> {
-        (self.mode == StorageMode::Keychain && error.message.starts_with(KEYCHAIN_UNAVAILABLE))
-            .then(|| {
+    pub(super) fn unavailable_keychain_settings(&self, message: &str) -> Option<String> {
+        (self.mode == StorageMode::Keychain && message.starts_with(KEYCHAIN_UNAVAILABLE)).then(
+            || {
                 super::settings_path(&self.config_path)
                     .display()
                     .to_string()
-            })
+            },
+        )
     }
 
     fn keychain_error(&self, error: keyring_core::Error) -> Failure {

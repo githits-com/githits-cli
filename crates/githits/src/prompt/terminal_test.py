@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+import tempfile
 
 command = [sys.argv[1], "--exact", sys.argv[2], "--nocapture"]
 os.environ["NO_COLOR"] = "1"
@@ -187,7 +188,9 @@ def windows(case):
 
         try:
             receive(b"cancel")
-            if case == "success":
+            if case == "guided":
+                os.write(writer, b"\x03")
+            elif case == "success":
                 # ConPTY sends only changed cells on redraw. Synchronize on the
                 # following question instead of expecting duplicate hint lines.
                 os.write(writer, b"\x1b[Bk\r")
@@ -202,7 +205,7 @@ def windows(case):
             assert api.WaitForSingleObject(process, 5000) == 0, case
             status = w.DWORD()
             check(api.GetExitCodeProcess(process, c.byref(status)))
-            assert status.value == 0, (case, status.value)
+            assert status.value == (130 if case == "guided" else 0), (case, status.value)
         finally:
             if api.WaitForSingleObject(process, 0) != 0:
                 api.TerminateProcess(process, 1)
@@ -220,3 +223,13 @@ for scenario in ["success", "escape", "ctrl-c", "eof", "child", "redraw", "queue
         unix(scenario)
     elif scenario in ("success", "escape", "ctrl-c"):
         windows(scenario)
+
+if sys.platform == "win32":
+    with tempfile.TemporaryDirectory() as root:
+        os.chdir(root)
+        os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
+                          GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
+        try:
+            windows("guided")
+        finally:
+            os.chdir(os.path.dirname(__file__))
