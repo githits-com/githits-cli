@@ -236,7 +236,7 @@ export async function buildPackageUpgradeReview(
       })),
       ...(options.verbose ? { verbose: true } : {}),
       changelogView: options.changelogView,
-      statementTiers: options.statementTiers,
+      changesSelection: options.changesSelection,
       includeTransitiveSecurity: options.includeTransitiveSecurity,
       includeDependencyIssues: options.includeDependencyIssues,
       changelogLimit: options.changelogLimit,
@@ -469,26 +469,12 @@ function normaliseBackendChangelog(
   const statements = changelog.statements;
   const analysis =
     statements && buildChangelogAnalysisNotices(statements.coverage, identity);
-  const selected =
-    statements && selection === "focused"
-      ? statements.items.filter(
-          (item) => item.classification?.tier !== "NO_IMPACT",
-        )
-      : undefined;
   return {
     ...(analysis ? { analysis } : {}),
     ...(statements
       ? {
           statements: {
-            ...normaliseChangelogStatements(
-              selected
-                ? {
-                    ...statements,
-                    items: selected,
-                    matchingCount: selected.length,
-                  }
-                : statements,
-            ),
+            ...normaliseChangelogStatements(statements),
             selection,
           },
         }

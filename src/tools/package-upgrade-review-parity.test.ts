@@ -211,20 +211,23 @@ describe("package_upgrade_review parity", () => {
             ...params.packages[1]!,
           });
         } else {
-          const items = params.statementTiers
-            ? []
-            : [null, { tier: "NO_IMPACT" as const, ambiguous: false }].map(
-                (classification, position) => ({
-                  version: "1.20.4",
-                  position,
-                  sourceIndex: 0,
-                  text: position === 0 ? upstreamNote : "Known no-impact note",
-                  textTruncated: false,
-                  source: "CHANGELOG_FILE",
-                  url: "https://example.com/CHANGELOG.md",
-                  classification,
-                }),
-              );
+          const items =
+            params.changesSelection === "actionable" ||
+            params.changesSelection === "important"
+              ? []
+              : [null, { tier: "NO_IMPACT" as const, ambiguous: false }]
+                  .slice(0, params.changesSelection === "focused" ? 1 : 2)
+                  .map((classification, position) => ({
+                    version: "1.20.4",
+                    position,
+                    sourceIndex: 0,
+                    text:
+                      position === 0 ? upstreamNote : "Known no-impact note",
+                    textTruncated: false,
+                    source: "CHANGELOG_FILE",
+                    url: "https://example.com/CHANGELOG.md",
+                    classification,
+                  }));
           review.changelog.statements = {
             items,
             coverage,
