@@ -347,8 +347,10 @@ Single reviews, verbose batches and JSON select `security.direct.all_publication
 and, when transitive checks are enabled, `security.transitive.publications`.
 Direct findings own their original links. On transitive rows, match a
 publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
-identifies the original publication. JSON retains every returned publication,
-including those for findings outside the text preview.
+identifies the original publication. Include linked finding IDs omitted from the
+dependency's display list on that same row. Direct IDs may be null. Preserve
+that distinction instead of attributing a publication to an alias. JSON retains
+every returned publication, including those outside the text preview.
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.

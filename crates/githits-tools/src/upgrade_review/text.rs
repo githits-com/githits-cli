@@ -86,8 +86,10 @@ impl Text {
     }
 
     fn wrapped(&mut self, prefix: &str, value: &str, continuation: &str, style: &str) {
-        let mut line = prefix.to_owned();
-        for word in value.split_whitespace() {
+        let prefix = sanitize(prefix);
+        let mut line = prefix.clone();
+        let clean = sanitize(&value.replace(['\r', '\n', '\t'], " "));
+        for word in clean.split_whitespace() {
             let at_prefix = line == prefix;
             let separator = if at_prefix { "" } else { " " };
             if line.encode_utf16().count() + separator.len() + word.encode_utf16().count()
@@ -801,16 +803,24 @@ impl Text {
                 ),
                 "",
             );
-            if !package.advisory_ids.is_empty() {
-                let ids = package
-                    .advisory_ids
-                    .iter()
+            // The producer can omit a linked finding from the display ID list.
+            let mut ids: Vec<_> = package.advisory_ids.iter().map(String::as_str).collect();
+            for link in &package.advisory_publications {
+                if !ids.contains(&link.finding_id.as_str())
+                    && is_publication_url(&link.publication.advisory_url)
+                {
+                    ids.push(&link.finding_id);
+                }
+            }
+            if !ids.is_empty() {
+                let ids = ids
+                    .into_iter()
                     .map(|id| {
                         let refs = self.references(
                             package
                                 .advisory_publications
                                 .iter()
-                                .filter(|p| p.finding_id == *id)
+                                .filter(|p| p.finding_id == id)
                                 .map(|p| &p.publication),
                             usize::MAX,
                         );
@@ -882,8 +892,15 @@ impl Text {
         let mut notice = |title: &str, text: &str| {
             section(title, text.lines().map(str::to_owned).collect(), true)
         };
+        let matching_reasons = pair
+            .current
+            .as_ref()
+            .zip(pair.target.as_ref())
+            .is_some_and(|(a, b)| publisher_reasons(a).eq(publisher_reasons(b)));
         match (current, target) {
-            (Some(a), Some(b)) if a == b => notice("Registry notice for both releases", &a),
+            (Some(a), Some(b)) if a == b && matching_reasons => {
+                notice("Registry notice for both releases", &a)
+            }
             (current, target) => {
                 if let Some(text) = current {
                     notice("Current registry notice", &text);
@@ -1035,6 +1052,14 @@ impl Text {
             );
         }
     }
+}
+
+// Compact notices can share the same 157-character prefix but differ in the advice.
+fn publisher_reasons(data: &githits_api::Lifecycle) -> impl Iterator<Item = Option<&str>> {
+    data.findings
+        .iter()
+        .map(|f| f.reason.as_deref())
+        .chain(data.retained_warnings.iter().map(|w| w.reason.as_deref()))
 }
 
 fn tier_count(label: &str, confident: u32, uncertain: u32) -> String {

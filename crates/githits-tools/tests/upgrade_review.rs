@@ -286,7 +286,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(words.contains("Advisories: FIXTURE-1 [2], OTHER [1]"));
         assert_eq!(text.matches("https://example.org/advisory/1").count(), 1);
         assert!(words.contains("ORIGINAL (OSV), THIRD (custom)"));
-        assert!(!text.contains("HIDDEN"));
+        assert!(words.contains("HIDDEN [3]"));
+        assert_eq!(text.matches("https://example.org/3").count(), 1);
         assert!(words.contains("1 require action (+2 uncertain)"));
         assert!(words.contains("[!removal] Remove old"));
         assert!(
@@ -369,6 +370,13 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "gaps":[{"source":"https://example.org/support","reason":"schedule_unavailable"}]},
         "findings":[],"retained_warnings":[],"content_safety":{"filtered":false}
     }});
+    let reason = "The publisher recommends ".repeat(8);
+    for side in ["current", "target"] {
+        confirmed["lifecycle"][side] = json!({
+            "findings":[], "content_safety":{"filtered":false},
+            "retained_warnings":[{"classification":"legacy_unclassified","reason":format!("{reason}{side}")}]
+        });
+    }
     confirmed["risk_coverage"] = risk(0, 5);
     partial["risk_coverage"] = risk(1, 0);
     partial["risk_coverage"]["versions_without_notes"] = json!(1);
@@ -423,7 +431,9 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
-    assert!(payload["reviews"][0].get("lifecycle").is_none());
+    assert!(text.contains("Current registry notice"));
+    assert!(text.contains("Target registry notice"));
+    assert!(!text.contains("Registry notice for both releases"));
     let pair = &payload["reviews"][1]["lifecycle"];
     assert!(pair.get("current").is_none());
     assert_eq!(pair["target"]["upstreamSupport"]["endsOn"], Value::Null);
@@ -803,4 +813,47 @@ fn rejects_invalid_addressing_before_request() {
         assert_eq!(error.code, "INVALID_ARGUMENT");
         assert_eq!(error.message, message);
     }
+}
+
+#[tokio::test]
+async fn upgrade_support_ignores_terminal_controls_during_layout() {
+    let mut row = review("crates", "sample", "1", "2");
+    let product = "\x1b[31mSample\x1b[0m";
+    row["lifecycle"]["current"] = json!({
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":product,"line":"1","version":"1","scope":"Security",
+            "status":"end_of_life","ends_on":"2025-01-01","stale":false,"gaps":[],"security_evidence":[]}
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("crates", "sample", "1", "2")],
+        expected_changes: "focused",
+        expected_severity: None,
+        expected_fields: &[
+            DirectSecurityAllPublications,
+            Lifecycle,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+            TransitiveSecurityPublications,
+        ],
+    };
+    let report=input(json!({"registry":"crates","package_name":"sample","current_version":"1","target_version":"2"}))
+        .prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Cli,
+        width: 40,
+        color: false,
+        verbose: false,
+    });
+    assert_eq!(
+        report.json()["reviews"][0]["lifecycle"]["current"]["upstreamSupport"]["product"],
+        product
+    );
+    assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
 }
