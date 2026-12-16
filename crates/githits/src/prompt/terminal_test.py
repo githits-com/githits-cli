@@ -21,9 +21,10 @@ def exercise(case, send, receive):
             receive(b"cancel")
         send(b"\r")
         receive(b"(Y/n)")
-        send(b"n")
-        receive(b"(Y/n) n")
-        send(b"\r")
+        send(b"not today\r")
+        receive(b"Type y or n, then press Enter.")
+        send(b"\x7f" * len("t today") + b"\r")
+        receive(b"    No")
     else:
         receive(b"cancel")
         if case == "child":

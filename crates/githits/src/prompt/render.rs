@@ -95,24 +95,42 @@ impl Prompt {
 
     pub(super) fn frame(&self, rows: usize, cols: usize) -> Vec<String> {
         let limit = rows.saturating_sub(1).max(1);
-        if let Mode::Confirm { default, input } = self.mode {
-            let hint = if default { "(Y/n)" } else { "(y/N)" };
-            let typed = match input {
-                Some(true) => " y",
-                Some(false) => " n",
-                None => "",
-            };
+        if let Mode::Confirm {
+            answer,
+            input,
+            invalid,
+        } = &self.mode
+        {
+            let hint = if *answer { "(Y/n)" } else { "(y/N)" };
             // Reserve the entire suffix, including a typed answer, so the
             // question doesn't jump when the user types y or n.
             let mut question = if cols >= 13 {
                 let mut question = lines("? ", &self.question, cols - 8);
                 if let Some(last) = question.last_mut() {
-                    last.push_str(&format!(" {hint}{typed}"));
+                    last.push_str(&format!(" {hint}"));
                 }
                 question
             } else {
-                lines("? ", &format!("{} {hint}{typed}", self.question), cols)
+                lines("? ", &format!("{} {hint}", self.question), cols)
             };
+            if !input.is_empty() {
+                let mut line = question.pop().unwrap_or_default();
+                let mut width = line.width();
+                for c in std::iter::once(' ').chain(input.chars()) {
+                    let w = c.width().unwrap_or(0);
+                    if width + w >= cols {
+                        question.push(line);
+                        line = String::new();
+                        width = 0;
+                    }
+                    line.push(c);
+                    width += w;
+                }
+                question.push(line);
+            }
+            if *invalid {
+                question.extend(lines("  ", "Type y or n, then press Enter.", cols));
+            }
             return question.split_off(question.len().saturating_sub(limit));
         }
         let mut question = lines("? ", &self.question, cols);
