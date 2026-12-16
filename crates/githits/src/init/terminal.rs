@@ -358,6 +358,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_save_preserves_the_lock_recovery_even_in_keychain_mode() {
+        let outcome = setup::lock_timeout_fixture();
+        assert!(
+            matches!(&outcome, Outcome::LoginNotSaved(reason) if reason.contains("lock at ~") && reason.contains("remove this directory and retry."))
+        );
+        with_login(Ok(outcome), true).await;
+    }
+
+    #[tokio::test]
     async fn failed_file_save_reports_the_io_error() {
         let outcome = setup::failed_file_save_fixture();
         assert!(

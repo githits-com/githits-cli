@@ -163,21 +163,28 @@ install/JSON and non-TTY paths never start this flow. Structured instructions
 retain their existing compatibility contract.
 
 When the keychain is unavailable during the saved sign-in check,
-native terminal setup reports the read failure in Sign in. Next Steps
+terminal setup reports the read failure in Sign in. Next Steps
 lists the keychain, automation and plaintext file options once. The
 settings path reflects the active configuration directory. When the
 shell selects keychain storage, the file option explains how to change
-that override. A failed file save retains the bounded OS reason.
+that override. The TOML example updates an existing auth section in
+place. A failed file save retains the OS reason and a lock timeout
+retains its recovery instructions.
 An expired callback offers a fresh login with the original browser and
 port choices. Repeating setup may skip sign-in after the files were written.
 
-Native terminal `--yes` shows an invalid token override in Sign in and
+Terminal setup shows an invalid token override in Sign in and
 suggests `npx -y githits@latest auth status` after correcting the setting.
 When a refresh or completed browser sign-in cannot be saved, setup
 owns the storage warning and
 shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
-Neither case starts a second exchange or reports Ready. Other callers
+Setup never reports Ready for these failures. Invalid overrides and
+unsaved refreshes proceed to installation without retrying sign-in.
+Guided setup still offers Retry, Continue and Cancel after an unavailable
+keychain, expired browser link or failed final save. Only Continue carries
+the corrective action into Next Steps, including failed installs and CLI
+skills. An ordinary failure shows its advice before the prompt. Other callers
 still receive the ordinary storage warning. JSON remains exclusive to
 detection and staged installation.
 

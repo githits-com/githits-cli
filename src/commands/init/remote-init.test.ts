@@ -516,7 +516,7 @@ describe("remote init profile", () => {
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
     f.files[CLINE] = "{}";
     process.exitCode = 0;
     f.deps.promptService.checkbox = defaultCheckbox;
@@ -531,6 +531,8 @@ describe("remote init profile", () => {
       throw new Error("Read-only skill folder");
     });
     const output = await f.run({ remote: true, guidance: true });
+    expect(output).not.toContain("failed to configure.");
+    expect(output).toContain("Read-only skill folder");
     expect(output).toContain("Setup completed with errors");
     expect(output).not.toContain("Open a new coding agent session");
     expect(output).toContain("codex mcp login githits");
@@ -1064,7 +1066,7 @@ describe("Desktop directory handoff", () => {
       "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.",
     );
     expect(normalizedOutput).toContain(
-      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.",
+      "Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.",
     );
     expect(normalizedOutput).toContain(
       "The connector needs action in Claude; do not retry CLI installation to activate it.",
@@ -1786,6 +1788,26 @@ describe("authentication block context", () => {
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }
+  it("counts only the failed host when supporting guidance also fails", async () => {
+    const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
+    f.deps.promptService.checkbox = mock(async () => [
+      "cursor",
+      "cline",
+    ]) as typeof f.deps.promptService.checkbox;
+    const write = f.fs.atomicWriteFile;
+    f.fs.atomicWriteFile = mock(async (path: string, contents: string) => {
+      if (path.endsWith("/SKILL.md")) throw new Error("Read-only skill folder");
+      await write(path, contents);
+    });
+    const output = await f.run({ remote: true, guidance: true });
+    expect(output).toContain("Read-only skill folder");
+    expect(output).toContain("1 tool configured.");
+    expect(output).toContain("1 tool failed to configure.");
+    expect(output).toContain("Setup completed with errors.");
+    expect(output).toContain("Open a new coding agent session");
+    expect(output).toContain("Complete sign-in in each tool:");
+    expect(process.exitCode).toBe(1);
+  });
   it("introduces sign-in actions after a setup error", async () => {
     const f = fixture(["cursor", "cline"], { [CLINE]: "{ malformed" });
     f.deps.promptService.checkbox = mock(async () => [

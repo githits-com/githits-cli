@@ -42,6 +42,16 @@ pub(super) struct AuthLock {
     owner: Owner,
 }
 
+pub(super) fn lock_timeout(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!(
+            "Timed out waiting for GitHits auth storage lock at {}. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
+            super::settings_path(path).display()
+        ),
+    )
+}
+
 impl AuthLock {
     pub(super) fn acquire(state_dir: &Path) -> io::Result<Self> {
         Self::acquire_with_timeout(state_dir, LOCK_TIMEOUT, false)
@@ -105,13 +115,7 @@ impl AuthLock {
                 Err(error) => return Err(error),
             }
             if start.elapsed() >= timeout {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    format!(
-                        "Timed out waiting for GitHits auth storage lock at {}. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
-                        path.display()
-                    ),
-                ));
+                return Err(lock_timeout(&path));
             }
             thread::sleep(RETRY_DELAY);
         }

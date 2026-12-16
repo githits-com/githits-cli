@@ -74,8 +74,8 @@ its files are written into the repository and may be committed. Explicit
 The CLI route installs `githits-code` and `githits-package` into the selected
 agents' skill folders and offers sign-in. It keeps existing MCP settings and
 other skills. The skills can use an installed CLI or `npx`; a global CLI install
-is not required. Installation and sign-in must both verify before setup reports
-that the CLI is ready.
+is not required. Setup confirms installation and sign-in. Direct CLI requests check
+both the search and source service URLs before sign-in or refresh.
 
 Local integrations support opt-in experimental features; selecting `--local`
 does not enable them.

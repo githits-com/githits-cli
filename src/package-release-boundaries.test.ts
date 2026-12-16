@@ -178,65 +178,62 @@ describe("package release boundaries", () => {
     expect(buildConfig).toContain('"src/smoke-test.ts"');
   });
 
-  it("keeps MCP release publishing recoverable", async () => {
-    const root = join(import.meta.dir, "..");
-    const workflow = await readFile(
-      join(root, ".github", "workflows", "mcp-release.yml"),
-      "utf8",
-    );
-    const createTagIndex = workflow.indexOf("- name: Create MCP git tag");
-    const publishIndex = workflow.indexOf(
-      "- name: Publish @githits/mcp to npm",
-    );
-    const npmPublishedCheckIndex = workflow.indexOf(
-      'if npm view "@githits/mcp@$VERSION" version',
-    );
-    const tagHeadCheckIndex = workflow.indexOf(
-      "Existing tag $TAG points to $TAG_COMMIT, not HEAD $HEAD_COMMIT",
-    );
-
-    expect(workflow).toContain('TAG_REF="refs/tags/$TAG"');
-    expect(workflow).toContain('git rev-parse --verify "$TAG_REF^{commit}"');
-    expect(workflow).toContain(
-      'if [ "$NPM_PUBLISHED" != "true" ] && [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then',
-    );
-    expect(workflow).toContain('git push origin "refs/tags/$TAG"');
-    expect(npmPublishedCheckIndex).toBeGreaterThan(-1);
-    expect(tagHeadCheckIndex).toBeGreaterThan(-1);
-    expect(npmPublishedCheckIndex).toBeLessThan(tagHeadCheckIndex);
-    expect(createTagIndex).toBeGreaterThan(-1);
-    expect(publishIndex).toBeGreaterThan(-1);
-    expect(createTagIndex).toBeLessThan(publishIndex);
-  });
-
-  it("refuses to recreate a published root release tag at a later commit", async () => {
-    const root = join(import.meta.dir, "..");
-    const workflow = await readFile(
-      join(root, ".github", "workflows", "release.yml"),
-      "utf8",
-    );
-    const npmPublishedCheckIndex = workflow.indexOf(
-      'if npm view "githits@$VERSION" version',
-    );
-    const missingTagGuardIndex = workflow.indexOf(
-      "Refusing to create a tag at a later commit.",
-    );
-    const createTagIndex = workflow.indexOf("- name: Create root git tag");
-    const publishIndex = workflow.indexOf("- name: Publish to npm");
-    const createReleaseIndex = workflow.indexOf(
-      "- name: Create GitHub Release",
-    );
-
-    expect(npmPublishedCheckIndex).toBeGreaterThan(-1);
-    expect(missingTagGuardIndex).toBeGreaterThan(npmPublishedCheckIndex);
-    expect(workflow).toContain(
-      'if [ "$TAG_EXISTS" = "true" ] && [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then',
-    );
-    expect(createTagIndex).toBeGreaterThan(missingTagGuardIndex);
-    expect(createTagIndex).toBeLessThan(publishIndex);
-    expect(workflow).toContain('git push origin "refs/tags/$TAG"');
-    expect(createReleaseIndex).toBeGreaterThan(missingTagGuardIndex);
-  });
+  for (const [file, job, artifact] of [
+    ["release.yml", "release", "githits"],
+    ["mcp-release.yml", "publish", "@githits/mcp"],
+  ] as const) {
+    it(`only publishes ${artifact} from an existing, verified release tag`, async () => {
+      const source = await readFile(
+        join(import.meta.dir, "..", ".github", "workflows", file),
+        "utf8",
+      );
+      const workflow = parseYaml(source);
+      expect(workflow.concurrency).toEqual({
+        group: "${{ github.workflow }}-${{ github.ref }}",
+        "cancel-in-progress": false,
+      });
+      expect(Object.keys(workflow.on).sort()).toEqual(
+        job === "publish"
+          ? ["pull_request", "workflow_dispatch"]
+          : ["workflow_dispatch"],
+      );
+      expect(source).not.toMatch(/git (tag|push) /);
+      expect(source).toContain("--verify-tag");
+      const publish = workflow.jobs[job];
+      expect(publish.if).toContain("github.event_name == 'workflow_dispatch'");
+      const prefix = job === "publish" ? "mcp-v" : "v";
+      expect(publish.if).toContain(
+        `startsWith(github.ref, 'refs/tags/${prefix}')`,
+      );
+      expect(publish.steps[0].uses).toStartWith("actions/checkout@");
+      expect(publish.steps[0].with["fetch-depth"]).toBe(0);
+      expect(publish.steps[1].run).toBe(
+        `bash scripts/verify-release-tag.sh ${artifact}`,
+      );
+      if (job === "publish") {
+        expect(workflow.on.workflow_dispatch.inputs.dry_run.default).toBe(true);
+        expect(publish.if).toContain("inputs.dry_run == false");
+        expect(publish.needs).toBe("validate");
+        const [reject, checkout, check] = workflow.jobs.validate.steps;
+        expect(reject.if).toContain(
+          "!startsWith(github.ref, 'refs/tags/mcp-v')",
+        );
+        expect(reject.run).toContain("exit 1");
+        expect(checkout.uses).toStartWith("actions/checkout@");
+        expect(check.run).toBe(
+          "bash scripts/verify-release-tag.sh @githits/mcp",
+        );
+        expect(check.if).toBe(
+          "github.event_name == 'workflow_dispatch' && inputs.dry_run == false",
+        );
+      } else {
+        expect(workflow.jobs.reject_ref.if).toContain(
+          "!startsWith(github.ref, 'refs/tags/v')",
+        );
+        expect(workflow.jobs.reject_ref.steps[0].run).toContain("exit 1");
+      }
+    });
+  }
 
   it("requires separate human approval to merge a release PR", async () => {
     const root = join(import.meta.dir, "..");

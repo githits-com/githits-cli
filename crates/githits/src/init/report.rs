@@ -5,7 +5,7 @@ use super::{
     Catalog, Paths, Profile, Scope, guidance,
     install::{Auth, Change, Install, Status},
 };
-use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus, invalid_override};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
@@ -31,7 +31,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
         "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.".into(),
     ];
     if legacy {
-        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.".into());
+        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.".into());
     }
     instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.".into());
     Manual { url, instructions }
@@ -315,12 +315,6 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         ),
         Status::ManualActionRequired => unreachable!(),
     }
-}
-
-fn invalid_override(reason: &str) -> String {
-    format!(
-        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
-    )
 }
 
 const CHECK_SIGN_IN: &str = "npx -y githits@latest auth status";

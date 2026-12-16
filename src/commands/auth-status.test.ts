@@ -218,6 +218,17 @@ describe("authStatusAction", () => {
     }
   });
 
+  it.each(["   ", "fixture\nline", "\nfixture"])(
+    "rejects malformed overrides without reading saved sign-in",
+    async (envApiToken) => {
+      const deps = createDeps({ envApiToken });
+      await expect(authStatusAction(deps)).rejects.toThrow(
+        "Set it to your GitHits API token, or unset it to use your saved GitHits sign-in.",
+      );
+      expect(deps.authStorage.loadTokens).not.toHaveBeenCalled();
+    },
+  );
+
   it("shows env token info when envApiToken is provided", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const envApiToken = "ghi-env-token";

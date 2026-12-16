@@ -1,3 +1,4 @@
+import { validateHeaderValue } from "node:http";
 import { z } from "zod";
 import { AppConfigError, readAppConfig } from "./app-config.js";
 import { getAuthConfigPath } from "./app-config-paths.js";
@@ -31,6 +32,30 @@ export class AuthConfigError extends Error {
     super(message);
     this.name = "AuthConfigError";
   }
+}
+
+export function overrideStatus(
+  token: string,
+): "authenticated" | "empty_override" | "invalid_override" {
+  // Fetch strips trailing HTTP whitespace from the complete header value.
+  const value = token.replace(/[ \t\r\n]+$/, "");
+  if (!value) return "empty_override";
+  try {
+    validateHeaderValue("Authorization", `Bearer ${value}`);
+    return "authenticated";
+  } catch {
+    return "invalid_override";
+  }
+}
+
+export function overrideProblem(
+  status: "empty_override" | "invalid_override",
+): string {
+  const reason =
+    status === "empty_override"
+      ? "GITHITS_API_TOKEN is set but empty."
+      : "GITHITS_API_TOKEN contains a line break or another character that a token cannot contain.";
+  return `${reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in.`;
 }
 
 export interface AuthConfig {

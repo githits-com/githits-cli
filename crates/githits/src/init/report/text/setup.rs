@@ -498,6 +498,10 @@ impl<'a> Terminal<'a> {
             hosts.claude_login.as_deref(),
         );
         if let Some(outcome) = correction {
+            if hosted {
+                println!("  {}", p.style("GitHits CLI (local integrations)", 1));
+            }
+            let indent = if hosted { "    " } else { "  " };
             let prefix = if failed || hosted {
                 ""
             } else if project {
@@ -507,28 +511,32 @@ impl<'a> Terminal<'a> {
             };
             match outcome {
                 Outcome::KeychainUnavailable(path) => {
-                    self.keychain_options(prefix, path.as_deref())
+                    self.keychain_options(indent, prefix, path.as_deref())
                 }
                 Outcome::CallbackExpired { no_browser, port } => {
                     let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
                     let login =
                         |flag: &str| p.command(&format!("npx -y githits@latest login{flag}{port}"));
-                    p.prose(&format!("  {prefix}To get a new sign-in link, run:"));
+                    p.prose(&format!("{indent}{prefix}To get a new sign-in link, run:"));
                     if !no_browser {
-                        println!("\n    {}\n", login(""));
-                        p.prose("  If the browser did not open or you are using SSH, run:");
+                        println!("\n{indent}  {}\n", login(""));
+                        p.prose(&format!(
+                            "{indent}If the browser did not open or you are using SSH, run:"
+                        ));
                     }
-                    println!("\n    {}", login(" --no-browser"));
+                    println!("\n{indent}  {}", login(" --no-browser"));
                 }
                 Outcome::InvalidOverride(_) => {
                     p.prose(&format!(
-                        "  {prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
+                        "{indent}{prefix}Fix GITHITS_API_TOKEN as shown above, then check your sign-in:"
                     ));
-                    println!("\n    {}", p.command(CHECK_SIGN_IN));
+                    println!("\n{indent}  {}", p.command(CHECK_SIGN_IN));
                 }
                 _ => {
-                    p.prose("  Once credential storage works, sign in again:");
-                    println!("\n    {}", p.command(FORCE));
+                    p.prose(&format!(
+                        "{indent}Once credential storage works, sign in again:"
+                    ));
+                    println!("\n{indent}  {}", p.command(FORCE));
                 }
             }
             if hosted {
@@ -583,26 +591,35 @@ impl<'a> Terminal<'a> {
         println!();
     }
 
-    fn keychain_options(&self, prefix: &str, path: Option<&str>) {
+    fn keychain_options(&self, indent: &str, prefix: &str, path: Option<&str>) {
         let p = &self.p;
         p.prose(&format!(
-            "  {prefix}GitHits can sign in once it can store your sign-in. Choose one:"
+            "{indent}{prefix}GitHits can sign in once it can store your sign-in. Choose one:"
         ));
         println!();
-        p.prose("  1. Unlock or fix your system keychain, then sign in:");
-        println!("\n       {}\n", p.command("npx -y githits@latest login"));
-        p.prose("  2. For CI or automation, set GITHITS_API_TOKEN.");
+        p.prose(&format!(
+            "{indent}1. Unlock or fix your system keychain, then sign in:"
+        ));
+        println!(
+            "\n{indent}     {}\n",
+            p.command("npx -y githits@latest login")
+        );
+        p.prose(&format!(
+            "{indent}2. For CI or automation, set GITHITS_API_TOKEN."
+        ));
         println!();
         if let Some(path) = path {
             p.prose(&format!(
-                "  3. To store your sign-in unencrypted on disk, add this to `{path}`, then sign in:"
+                "{indent}3. To store your sign-in unencrypted on disk, set `storage` in the `[auth]` section of `{path}` as shown below, then sign in. If the section already exists, update it."
             ));
-            println!("\n       [auth]\n       storage = \"file\"\n");
+            println!("\n{indent}     [auth]\n{indent}     storage = \"file\"\n");
         } else {
-            p.prose("  3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in.");
+            p.prose(&format!("{indent}3. To store your sign-in unencrypted on disk, set GITHITS_AUTH_STORAGE=file in your shell, then sign in."));
             println!();
         }
-        p.prose("     File storage is plaintext; use it only where local file access is trusted.");
+        p.prose(&format!(
+            "{indent}   File storage is plaintext; use it only where local file access is trusted."
+        ));
     }
 
     fn ready(&self) {

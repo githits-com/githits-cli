@@ -1,6 +1,11 @@
 import { AuthRequiredError } from "@githits/mcp/internal";
 import type { Command } from "commander";
 import { createAuthStatusDependencies } from "../container.js";
+import {
+  AuthConfigError,
+  overrideProblem,
+  overrideStatus,
+} from "../services/auth-config.js";
 import type { AuthDiagnosticsStore } from "../services/auth-diagnostics-storage.js";
 import type { AuthService } from "../services/auth-service.js";
 import type { LockingAuthStorage } from "../services/locked-auth-storage.js";
@@ -52,6 +57,9 @@ export async function authStatusAction(
 
   // Check for env API token
   if (envApiToken) {
+    const status = overrideStatus(envApiToken);
+    if (status !== "authenticated")
+      throw new AuthConfigError(overrideProblem(status));
     console.log("Authenticated via environment variable.\n");
     console.log(`  Source: GITHITS_API_TOKEN`);
     return;

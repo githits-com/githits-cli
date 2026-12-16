@@ -78,8 +78,9 @@ An unchanged skills install skips review/writes but still checks CLI auth.
 Authentication cancellation precedes writes; skipping or continuing without
 sign-in installs skills and prints login next steps without claiming readiness.
 Missing auth dependencies warn. Write/verification failures return nonzero.
-Ready requires both verified files and authenticated CLI. Shared-root visibility
-is disclosed, and a new agent session loads the installed skills.
+The success row requires verified skill files and CLI sign-in. It makes no
+claim about service readiness. Setup discloses shared-root visibility, and a
+new agent session loads the installed skills.
 
 `--remote` and `--local` are mutually exclusive profile selectors and bypass
 that profile prompt. `--remote --no-guidance` configures hosted MCP without
@@ -604,7 +605,12 @@ After successful cleanup, another guided run is a no-op for that migration.
 
 The canonical command is `githits uninstall`; `githits init uninstall` remains
 a compatibility alias with identical `--yes`, `--project`, and
-`--keep-guidance` behavior. Without `--keep-guidance`, interactive user
+`--keep-guidance` behavior. The alias inherits only `--yes` and `--project`
+from `init`. It rejects setup options on either side of `uninstall` before
+scanning or changing files. In particular, `--install-agents` cannot limit
+removal to a subset of tools. Recovery commands preserve scope and guidance
+choices and omit `--yes` on invalid input.
+Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP

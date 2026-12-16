@@ -2961,10 +2961,14 @@ fn non_unicode_environment_token_never_selects_stored_oauth() {
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
-            "{args:?}"
-        );
+        if args.contains(&"status") {
+            assert!(stderr.split_whitespace().collect::<Vec<_>>().join(" ").contains("GITHITS_API_TOKEN is not valid UTF-8 text. Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."));
+        } else {
+            assert!(
+                stderr.contains("GITHITS_API_TOKEN must be valid UTF-8."),
+                "{args:?}"
+            );
+        }
         if args.contains(&"--json") {
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&stderr).unwrap()["code"],
@@ -3092,6 +3096,24 @@ fn auth_token_recovery_ignores_invalid_public_api_url() {
                 .unwrap()
                 .contains(scope.unwrap_or("https://mcp-dev.githits.com"))
         );
+    }
+}
+
+#[test]
+fn auth_status_rejects_malformed_overrides_without_reading_config() {
+    let home = tempfile::tempdir().unwrap();
+    for token in ["   ", "fixture\nline"] {
+        let result = file_auth_cli(home.path(), "invalid-env")
+            .env("GITHITS_AUTH_STORAGE", "invalid-env")
+            .env("GITHITS_API_TOKEN", token)
+            .args(["auth", "status"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(!error.contains("fixture"));
+        assert!(error.split_whitespace().collect::<Vec<_>>().join(" ").contains("Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."));
     }
 }
 
