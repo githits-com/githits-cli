@@ -509,7 +509,7 @@ describe("ordinary package and Related output", () => {
       "No upstream fix through 3.55.0: CVE-a, CVE-c, CVE-d +1 more",
     );
     expect(merged).toContain(
-      "Fixed upstream in 3.54.1: CVE-f Other advisories: CVE-other",
+      "Fixed upstream in 3.54.1: CVE-f Upstream fix unknown: CVE-other",
     );
     expect(merged.match(/Upstream SQLite as of/g)).toHaveLength(1);
     const older = merged.split("SQLite 3.50.0")[1];
@@ -526,7 +526,7 @@ describe("ordinary package and Related output", () => {
     guidance.coverageGaps = [{ ...gap, advisoryId: "CVE-c" }];
     for (const width of [40, 80]) {
       expect(render(width)).toContain(
-        "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0: CVE-d Fixed upstream in 3.10.0: CVE-a Upstream fix unknown: CVE-c Other advisories: CVE-e, CVE-other",
+        "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0: CVE-d Fixed upstream in 3.10.0: CVE-a Upstream fix unknown: CVE-c, CVE-e, CVE-other",
       );
     }
     guidance.upstreamReleases.push({
@@ -539,7 +539,7 @@ describe("ordinary package and Related output", () => {
     guidance.upstreamReleases.push({ ...release, advisoryIds: ["CVE-d"] });
     for (const width of [40, 80]) {
       expect(render(width)).toContain(
-        "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0 or 3.10.0: CVE-a Upstream results differ (fixed in 3.9.0, no fix through 3.55.0): CVE-d Upstream fix unknown: CVE-c Other advisories: CVE-e, CVE-other",
+        "No upstream fix through 3.55.0: CVE-f Fixed upstream in 3.9.0 or 3.10.0: CVE-a Upstream results differ (fixed in 3.9.0, no fix through 3.55.0): CVE-d Upstream fix unknown: CVE-c, CVE-e, CVE-other",
       );
     }
     second.componentSeveritySummary = {
@@ -579,32 +579,41 @@ describe("ordinary package and Related output", () => {
     expect(truncated.indexOf(grouped.message)).toBeGreaterThan(
       truncated.indexOf("Other 3.51.0"),
     );
-    expect(render(80)).not.toContain("Upstream fix unknown: CVE-other");
-    expect(render(40)).toContain(
-      "Upstream fix unknown for 4 SQLite advisories.",
-    );
-    expect(
-      render(80).match(/Upstream fix unknown for 4 SQLite advisories/g),
-    ).toHaveLength(1);
+    expect(render(80)).toContain("Upstream fix unknown: CVE-other");
     grouped.sampleAdvisoryIds = ["CVE-a"];
     expect(render(80)).toContain("Upstream fix unknown for some advisories.");
-    expect(render(80)).not.toContain(
-      "Upstream fix unknown for 4 SQLite advisories.",
-    );
+    // The sample is shorter than the gap. Every ID lacking a result still
+    // needs a status in each group where it occurs.
     grouped.sampleAdvisoryIds = ["CVE-c", "CVE-d", "CVE-e"];
+    grouped.advisoryCount = 5;
     guidance.upstreamReleases = [{ ...release, advisoryIds: ["CVE-a"] }];
-    const sample = render(80);
-    expect(sample).toContain(
-      "No upstream fix through 3.55.0: CVE-a Upstream fix unknown for 4 SQLite advisories. Other advisories: CVE-f, CVE-other",
+    const previousGroups = security.bundledAdvisoryGroups;
+    const overlapping = {
+      ...first,
+      advisoryCount: 4,
+      uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+      componentSeveritySummary: {
+        ...first.componentSeveritySummary,
+        unscored: 4,
+      },
+      componentAdvisories: first.componentAdvisories.slice(0, 4),
+    };
+    security.bundledAdvisoryGroups = [first, overlapping];
+    for (const width of [40, 80]) {
+      const output = render(width);
+      expect(
+        output.match(/Upstream fix unknown: CVE-c, CVE-d, CVE-e/g),
+      ).toHaveLength(2);
+      expect(output).toContain("CVE-c, CVE-d, CVE-e +2 more");
+      expect(output).not.toContain("Other advisories");
+      expect(output).not.toContain("Upstream fix unknown for");
+    }
+    guidance.coverageGaps = [];
+    expect(render(80)).toContain(
+      "Upstream fix unknown: CVE-c, CVE-d, CVE-e +2 more",
     );
-
+    security.bundledAdvisoryGroups = previousGroups;
     guidance.upstreamReleases = [];
-    grouped.advisoryCount = 6;
-    const sampledOnly = render(80);
-    expect(sampledOnly).toContain(
-      "Upstream fix unknown for 6 SQLite advisories.",
-    );
-    expect(sampledOnly).not.toContain("Other advisories:");
     guidance.coverageGaps = [];
     const noChecks = render(80);
     expect(noChecks.match(/Top advisories:/g)).toHaveLength(2);

@@ -1650,43 +1650,25 @@ function compactUpstream(
   return { statuses, asOf: mixed ? undefined : dates[0] };
 }
 
-interface SampledGap {
-  ids: string[];
-  label: string;
-}
-
 function compactStatusLines(
   ids: string[],
   statuses: ReadonlyMap<string, string>,
-  samples: SampledGap[],
-  shown: Set<string>,
 ): string[] {
-  // Preserve release order across buckets and severity rank within each one.
+  if (!ids.some((id) => statuses.has(id))) {
+    const label =
+      ids.length > COMPACT_ADVISORY_ID_LIMIT ? "Top advisories" : "Advisories";
+    return [`    ${label}: ${formatAdvisoryIds(ids)}`];
+  }
+
+  // Keep the release order and rank the IDs within each outcome by severity.
   const buckets = new Map<string, string[]>();
   for (const label of statuses.values()) buckets.set(label, []);
-  const other: string[] = [];
-  for (const id of ids) {
-    const status = statuses.get(id);
-    if (status) buckets.get(status)?.push(id);
-    else if (!samples.some((sample) => sample.ids.includes(id))) other.push(id);
-  }
-  const lines = [...buckets]
+  buckets.set("Upstream fix unknown", []);
+  for (const id of ids)
+    buckets.get(statuses.get(id) ?? "Upstream fix unknown")?.push(id);
+  return [...buckets]
     .filter(([, rows]) => rows.length)
     .map(([label, rows]) => `    ${label}: ${formatAdvisoryIds(rows)}`);
-  const hasOutcomes = lines.length > 0;
-  if (!hasOutcomes)
-    lines.push(
-      `    ${ids.length > COMPACT_ADVISORY_ID_LIMIT ? "Top advisories" : "Advisories"}: ${formatAdvisoryIds(ids)}`,
-    );
-  for (const { ids: sample, label } of samples) {
-    if (!shown.has(label) && sample.some((id) => ids.includes(id))) {
-      lines.push(`    ${label}`);
-      shown.add(label);
-    }
-  }
-  if (hasOutcomes && other.length)
-    lines.push(`    Other advisories: ${formatAdvisoryIds(other)}`);
-  return lines;
 }
 
 function formatBundledArtifacts(
@@ -1694,12 +1676,10 @@ function formatBundledArtifacts(
   verbose: boolean,
   publications: AdvisoryPublicationLinks,
   statuses: ReadonlyMap<string, string> = new Map(),
-  samples: SampledGap[] = [],
 ): string[] {
   const lines: string[] = [];
   const wording = (value: string): string =>
     sanitizeProse(value.replaceAll("_", " ").toLowerCase());
-  const shown = new Set<string>();
   let previousArtifact: string | undefined;
   for (const group of groups) {
     const platform = bundledPlatform(group.platform);
@@ -1744,7 +1724,7 @@ function formatBundledArtifacts(
       );
       if (ranked.length) {
         const ids = ranked.map(({ id }) => id);
-        lines.push(...compactStatusLines(ids, statuses, samples, shown));
+        lines.push(...compactStatusLines(ids, statuses));
       }
       continue;
     }
@@ -1810,7 +1790,6 @@ function formatBundledGroups(
   const gaps = guidance?.coverageGaps ?? [];
   const gapLines = new Map<string | undefined, string[]>();
   let packageCheck: string | undefined;
-  const sampled = new Map<string, SampledGap[]>();
   const unknown = new Map<string | undefined, Set<string>>();
   const gapIds = new Set<string>();
   let truncated = false;
@@ -1845,19 +1824,9 @@ function formatBundledGroups(
           "GitHits could not check which newer versions of this package are available.";
         continue;
       }
-      // A sample can identify the component without identifying every affected ID.
-      if (owner && gap.advisoryCount && gap.advisoryCount > ids.length) {
-        const samples = sampled.get(owner) ?? [];
-        samples.push({
-          ids,
-          label: `Upstream fix unknown for ${gap.advisoryCount} ${sanitizeProse(owner)} advisories.`,
-        });
-        sampled.set(owner, samples);
-        continue;
-      }
-      const unresolved = unknown.get(component) ?? new Set<string>();
+      const unresolved = unknown.get(owner) ?? new Set<string>();
       for (const id of ids) unresolved.add(id);
-      unknown.set(component, unresolved);
+      unknown.set(owner, unresolved);
       continue;
     }
     const entries = gapLines.get(component) ?? [];
@@ -1890,13 +1859,7 @@ function formatBundledGroups(
       );
       const artifacts = statuses.size ? compactArtifacts(rows, statuses) : rows;
       lines.push(
-        ...formatBundledArtifacts(
-          artifacts,
-          verbose,
-          publications,
-          statuses,
-          sampled.get(component),
-        ),
+        ...formatBundledArtifacts(artifacts, verbose, publications, statuses),
       );
       if (releases.length) {
         const date = asOf ? ` as of ${asOf}` : "";
