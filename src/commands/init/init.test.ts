@@ -9345,10 +9345,16 @@ describe("initUninstallAction", () => {
         );
       if (scenario === "retained" || scenario === "false absence") {
         expect(output).toContain(
-          "Pi still lists pi-mcp-adapter under User packages after removal",
+          "Pi still lists pi-mcp-adapter under User packages. Remove it:",
         );
         expect(output).toContain("pi list");
-        expect(output).toContain("\n\n  pi remove npm:pi-mcp-adapter");
+        expect(output).toContain("\n        pi remove npm:pi-mcp-adapter");
+        expect(output).toContain(
+          "Check that `pi list` no longer shows it, then run this again:",
+        );
+        expect(output).toContain(
+          "\n        npx -y githits@latest uninstall --yes",
+        );
       }
       if (scenario === "failed verification") {
         expect(output).toContain("Could not confirm GitHits removal from Pi");
@@ -9969,7 +9975,7 @@ describe("initUninstallAction", () => {
       ),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("still configured after uninstall")),
+      logCalls.some((msg) => msg.includes("still lists GitHits after removal")),
     ).toBe(false);
     expect(checkCalls).toBe(2);
   });
@@ -10155,7 +10161,7 @@ describe("initUninstallAction", () => {
 
     const logCalls = getLogOutput();
     expect(
-      logCalls.some((msg) => msg.includes("still configured after uninstall")),
+      logCalls.some((msg) => msg.includes("still lists GitHits after removal")),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Warning:"))).toBe(true);
     expect(logCalls.some((msg) => msg.includes("boom"))).toBe(true);
@@ -10230,6 +10236,90 @@ describe("initUninstallAction", () => {
     ).toBe(true);
   });
 
+  it("gives each remaining tool its own check and one shared retry", async () => {
+    const fs = createFsWithDetection([], {
+      [CLAUDE_USER_CONFIG_PATH]: CLAUDE_USER_CONFIG,
+      "/home/test/.gemini/settings.json": CLAUDE_USER_CONFIG,
+    });
+    const execService = createMockExecService({
+      exec: mock(async (cmd: string, args: string[]) => {
+        if (
+          cmd === lookupCommandFor() &&
+          ["gemini", "claude"].includes(args[0] ?? "")
+        ) {
+          return { exitCode: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: "" };
+        }
+        return {
+          exitCode: cmd === "claude" || cmd === "gemini" ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        };
+      }),
+    });
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+    const output = getLogOutput().join("\n");
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("Check `~/.claude.json` for the GitHits entry.");
+    expect(output).toContain("Run `gemini mcp list` to check.");
+    expect(
+      output.match(/npx -y githits@latest uninstall --yes --keep-guidance/g),
+    ).toHaveLength(1);
+  });
+
+  it.each([true, false])(
+    "verifies Gemini settings when both removals report absence (still configured: %s)",
+    async (stillConfigured) => {
+      const settings = "/home/test/.gemini/settings.json";
+      const files = { [settings]: CLAUDE_USER_CONFIG };
+      const fs = createFsWithDetection([], files);
+      const execService = createMockExecService({
+        exec: mock(async (cmd: string, args: string[]) => {
+          const key = `${cmd} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} gemini`) {
+            return { exitCode: 0, stdout: "/usr/bin/gemini\n", stderr: "" };
+          }
+          if (
+            key === "gemini mcp remove --scope user githits" &&
+            !stillConfigured
+          ) {
+            files[settings] = "{}";
+          }
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: cmd === "gemini" ? "Unknown server githits" : "",
+          };
+        }),
+      });
+
+      await initUninstallAction(
+        { yes: true },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        },
+      );
+
+      expect(execService.exec).toHaveBeenCalledWith("gemini", [
+        "extensions",
+        "uninstall",
+        "githits",
+      ]);
+      expect(process.exitCode).toBe(stillConfigured ? 1 : 0);
+      expect(
+        getLogOutput().join("\n").includes("still lists GitHits after removal"),
+      ).toBe(stillConfigured);
+    },
+  );
+
   it.each([true, false])(
     "verifies Codex absence when removal finds no entry (still configured: %s)",
     async (stillConfigured) => {
@@ -10283,7 +10373,7 @@ describe("initUninstallAction", () => {
       const logCalls = getLogOutput();
       if (stillConfigured) {
         expect(logCalls.join("\n")).toContain(
-          "still configured after uninstall",
+          "still lists GitHits after removal",
         );
         expect(logCalls.join("\n")).not.toContain("Codex CLI — not configured");
         return;
@@ -10496,13 +10586,14 @@ describe("initUninstallAction", () => {
     expect(normalizeHumanOutput(logCalls)).toContain(
       "GitHits removed shared skills from ~/.agents/skills/; this affects every compatible agent",
     );
-    expect(
-      logCalls.some(
-        (msg) =>
-          msg.includes("~/.claude/skills/githits-code/SKILL.md") &&
-          msg.includes("unchanged"),
-      ),
-    ).toBe(true);
+    const unchanged = logCalls.filter(
+      (msg) => msg.includes("guidance") && msg.includes("unchanged"),
+    );
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]).not.toContain("SKILL.md");
+    expect(logCalls.join("\n")).toContain(
+      "~/.agents/skills/githits-code/SKILL.md",
+    );
   });
 
   it("preserves active and historical user guidance with --keep-guidance", async () => {

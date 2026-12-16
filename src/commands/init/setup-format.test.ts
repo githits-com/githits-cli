@@ -92,9 +92,9 @@ describe("formatConfigPath", () => {
 describe("formatPiRemovalRecovery", () => {
   it("quotes the resolved executable in both commands", () => {
     const recovery = formatPiRemovalRecovery("/global & tools/pi", "linux");
-    expect(recovery).toContain("'/global & tools/pi' list");
-    expect(recovery).toEndWith(
-      "\n\n  '/global & tools/pi' remove npm:pi-mcp-adapter",
+    expect(recovery.check).toContain("'/global & tools/pi' list");
+    expect(recovery.command).toBe(
+      "'/global & tools/pi' remove npm:pi-mcp-adapter",
     );
   });
   it("invokes a Windows path with PowerShell quoting", () => {
@@ -102,8 +102,8 @@ describe("formatPiRemovalRecovery", () => {
       "C:\\User's tools\\pi.cmd",
       "win32",
     );
-    expect(recovery).toEndWith(
-      "\n\n  & 'C:\\User''s tools\\pi.cmd' remove npm:pi-mcp-adapter",
+    expect(recovery.command).toBe(
+      "& 'C:\\User''s tools\\pi.cmd' remove npm:pi-mcp-adapter",
     );
   });
 });

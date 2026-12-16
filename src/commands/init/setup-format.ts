@@ -281,12 +281,20 @@ export function formatPiInspectionSummary(
   return [...reason, "", ...recovery, "", `  ${retry}`].join("\n");
 }
 
+export interface RemovalRecovery {
+  command?: string;
+  check: string;
+}
+
 export function formatPiRemovalRecovery(
   command: string,
   platform: NodeJS.Platform,
-): string {
+): RemovalRecovery {
   const pi = formatPiExecutable(command, platform);
-  return `Pi still lists pi-mcp-adapter under User packages after removal. Remove it, then check that \`${pi} list\` no longer shows it there:\n\n  ${pi} remove npm:pi-mcp-adapter`;
+  return {
+    command: `${pi} remove npm:pi-mcp-adapter`,
+    check: `Check that \`${pi} list\` no longer shows it`,
+  };
 }
 
 /** Render a CLI command + args as a copy-pasteable string. */

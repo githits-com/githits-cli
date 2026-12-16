@@ -202,8 +202,8 @@ Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
 selected connections. During
-uninstall, an all-absent guidance result collapses to one unchanged row, while
-removed files and failed paths remain individually visible. Failure reasons are
+uninstall, unchanged guidance collapses to one summary line. Removed files
+and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
 failure status but not MCP agent counts.
 
@@ -253,6 +253,12 @@ does not claim to disconnect that account-level connector.
 Both hosts pass each Amazon Q launch argument with its own `--args`
 flag. The fixed launch arguments need no shell quoting, so the preview
 can be pasted as displayed. Both `q` and `qchat` use the same arguments.
+
+After a tool reports successful removal or says the entry was already absent,
+check its effective configuration again. If GitHits is still listed or the
+check fails, report incomplete removal and exit nonzero. Name each remaining
+entry and its check, then show one retry command for those entries. Keep the
+Pi adapter removal command separate from the check and the uninstall retry.
 
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change
