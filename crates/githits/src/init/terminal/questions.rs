@@ -191,16 +191,11 @@ pub(super) async fn pick<'a>(
     .into_iter()
     .map(|i| visible[i].id)
     .collect();
-    let mut skipped = false;
     for e in visible {
         if e.needs_recovery()
             && !ids.contains(&e.id)
             && let Some(reason) = &e.reason
         {
-            if skipped {
-                println!();
-            }
-            skipped = true;
             let detail = reason
                 .strip_prefix(&format!("Could not check {}. ", e.name))
                 .unwrap_or(reason)
@@ -209,13 +204,10 @@ pub(super) async fn pick<'a>(
                 "  Skipped {}: {detail}, then run setup again:",
                 e.name
             ));
-            println!("\n    {}", ui.p.command(&flow.retry(ui.options)));
+            println!("\n    {}\n", ui.p.command(&flow.retry(ui.options)));
         }
     }
     if ids.is_empty() {
-        if skipped {
-            println!();
-        }
         println!("  Nothing selected, no changes made.\n");
         return Err(ExitCode::SUCCESS);
     }

@@ -6205,15 +6205,12 @@ export async function initAction(
     printTask("success", "Selected tools needing setup", "--yes", useColors);
   }
 
-  let skipped = false;
   for (const entry of detection.entries) {
     if (
       entry.status === "needs_setup" &&
       entry.reason &&
       !selectedIds.includes(entry.id)
     ) {
-      if (skipped) console.log();
-      skipped = true;
       const prefix = `Could not check ${entry.name}. `;
       const detail = entry.reason.startsWith(prefix)
         ? entry.reason.slice(prefix.length)
@@ -6222,7 +6219,7 @@ export async function initAction(
         `  Skipped ${entry.name}: ${detail.replace(/\.$/, "")}, then run setup again:`,
       );
       console.log(
-        `\n    ${formatCommand(interactiveRetry(options, setupScope, setupProfile), useColors)}`,
+        `\n    ${formatCommand(interactiveRetry(options, setupScope, setupProfile), useColors)}\n`,
       );
     }
   }
@@ -6250,7 +6247,6 @@ export async function initAction(
     selection.mcpAgents.length === 0 &&
     selection.guidanceAgents.length === 0
   ) {
-    if (skipped) console.log();
     console.log("  Nothing selected, no changes made.");
     if (selection.unchangedAgents.length === 0) {
       console.log();
