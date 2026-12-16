@@ -428,6 +428,13 @@ terminal stdin does not reach the child. Supervisors can signal the group
 or use SIGTERM. The launcher forwards SIGINT with piped stdin and SIGTERM
 regardless of stdin. Windows continues to rely on console Ctrl-C delivery.
 
+For example, GNU `timeout --foreground --signal=INT` with terminal stdin
+sends SIGINT to the launcher PID alone. Use SIGTERM or signal the group
+to stop the child too. Conversely, a foreground job can still receive a
+terminal Ctrl-C with stdin redirected from a file, pipe or `/dev/null`.
+The launcher keeps forwarding SIGINT in that case, so one key can still
+reach the child twice. Redirected stdin cannot enter guided prompts.
+
 Run **Unsigned native npm rehearsal** manually from the default branch with
 the full 40-character commit SHA to test. The workflow checks out that SHA
 with read-only access. It exports disposable build trees, verifies the
