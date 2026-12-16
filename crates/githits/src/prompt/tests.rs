@@ -217,26 +217,19 @@ async fn interactive_child() {
         .unwrap()
         .leak();
     #[cfg(windows)]
-    if case == "ctrl-c" {
-        // ConPTY can send the key as soon as the hint appears, before
-        // read_key_raw switches from signal delivery to key events.
-        let mode = input.GetConsoleMode().unwrap();
-        input
-            .SetConsoleMode(mode & !winsafe::co::CONSOLE::ENABLE_PROCESSED_INPUT)
-            .unwrap();
-    }
-    #[cfg(windows)]
     let before = input.GetConsoleMode().unwrap();
     #[cfg(unix)]
-    if case == "echo" {
-        let mut screen = Screen {
-            term: Term::stdout(),
-            lines: 0,
-        };
-        screen.term.hide_cursor().unwrap();
-        screen.show(&["A question".into()]).unwrap();
-        // Simulate an arrow echoed in canonical mode between key reads.
-        screen.term.write_str("^[[B").unwrap();
+    if case == "redraw" {
+        use std::io::Read;
+        let mut screen = Screen::open().unwrap();
+        screen.show(&["First frame".into()]).unwrap();
+        assert_eq!(screen.term.read_key_raw().unwrap(), Key::Char('j'));
+        screen.show(&["Second frame".into()]).unwrap();
+        // Wait inside the redraw interval without entering console's raw
+        // read again. The terminal must deliver Ctrl-C as an ordinary byte.
+        let mut byte = [0];
+        io::stdin().read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [3]);
         return;
     }
     #[cfg(unix)]

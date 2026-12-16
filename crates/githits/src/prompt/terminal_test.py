@@ -72,7 +72,13 @@ def unix(case):
             assert select.select([slave], [], [], 4)[0]
         with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
-                if case != "echo":
+                if case == "redraw":
+                    receive(b"First frame")
+                    send(b"j")
+                    receive(b"Second frame")
+                    assert not termios.tcgetattr(slave)[3] & termios.ISIG, "signals enabled during redraw"
+                    os.write(master, b"\x03")
+                else:
                     exercise(case, send, receive)
                 assert child.wait(timeout=5) == 0, case
                 while select.select([master], [], [], 0)[0]:
@@ -80,8 +86,6 @@ def unix(case):
                 assert before == termios.tcgetattr(slave)
                 assert output.count(b"\x1b[?25l") == output.count(b"\x1b[?25h") > 0
                 assert b"\x1b[1;36m" not in output
-                if case == "echo":
-                    assert b"^[[B\r\x1b[2K" in output, output[-500:]
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -204,7 +208,7 @@ def windows(case):
                 api.TerminateProcess(process, 1)
 
 
-for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "queued", "pipe", "color"]:
+for scenario in ["success", "escape", "ctrl-c", "eof", "child", "redraw", "queued", "pipe", "color"]:
     os.environ["GITHITS_PROMPT_TEST_CHILD"] = scenario
     if scenario == "color":
         if sys.platform == "win32":
