@@ -133,8 +133,14 @@ and site paths. The guide explains when to read a known symbol directly and
 when to follow another declaration; it does not duplicate every argument rule.
 `src/commands/mcp-instructions.test.ts` checks the division, and
 `src/skills-packaging.test.ts` enforces exact guide/skill parity.
-CLI code/package skills express equivalent common policy
-independently with CLI spelling; they do not require the MCP skill. This is
+The retrieval workflow is authored once in `packages/mcp/src/mcp/workflow.ts`.
+The guide renders it with MCP tool names, and `bun run plugins:generate`
+renders it with CLI commands between the `retrieval-workflow` markers in
+`skills/githits-code/SKILL.md`. `plugins:check` and
+`scripts/generate-skill-workflow.test.ts` reject drift; the rule text is
+identical and only tool references differ. Other CLI code/package policy is
+expressed independently with CLI spelling; the CLI skills do not require the
+MCP skill. This is
 guidance, not a host-enforced loading-order guarantee. Inspect actual execution
 when evaluating compliance.
 
