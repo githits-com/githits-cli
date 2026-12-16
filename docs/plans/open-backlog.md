@@ -111,9 +111,9 @@ skill and generated copies match the released upgrade-review output contract in
 
 ## Upgrade review evidence completeness
 
-The new aggregate `changelog.statements` contract exposes per-version coverage
-membership and complete pages beyond the legacy risk-item cap. Client adoption
-is documented in [upgrade review](../implementation/pkg-upgrade-review.md).
+The aggregate `changelog.evidence` field returns per-version coverage and
+the complete selection beyond the legacy risk-item cap. See the
+[upgrade review contract](../implementation/pkg-upgrade-review.md).
 
 Structured supersession/revert relationships remain unavailable. That requires
 backend API design, not client heuristics, and stays outside this migration.
@@ -145,7 +145,8 @@ bytes in compact text and 8,590,884 bytes in verbose text.
 
 The client line limit applies independently of GraphQL fetching. Establish how
 MCP clients can receive the complete selection and verify this batch through
-the SDK against CLI JSON without truncation or lost coverage.
+the SDK against CLI JSON without truncation or lost coverage. Verify hosted
+MCP result handling with the same 30-review request.
 
 ## MCP upgrade-review package coordinates
 

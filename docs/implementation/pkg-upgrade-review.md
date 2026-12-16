@@ -228,7 +228,7 @@ interface UpgradeStatements {
   selection: "focused" | "actionable" | "important" | "all";
   count: number;          // items.length, after complete collection
   totalCount: number;     // all parsed retained statements, before filtering
-  matchingCount: number;  // matches before pagination
+  matchingCount: number;  // size of the complete selection
   items: Array<{
     version: string;
     position: number;
