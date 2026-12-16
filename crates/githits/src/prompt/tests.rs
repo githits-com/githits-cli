@@ -202,11 +202,44 @@ fn terminal_driver() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn colorless_msys_pipe_still_supports_redraw() {
+    // MSYS uses a named pipe for terminal output. There is no console mode
+    // on that handle, even when the terminal supports ANSI.
+    let pipe = format!(r"\\.\pipe\msys-{}-pty0-to-master", std::process::id());
+    let _server = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&pipe)
+        .unwrap();
+    let output = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD, "--nocapture"])
+        .env("GITHITS_PROMPT_TEST_CHILD", "msys")
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .stdout(output)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 #[tokio::test]
 async fn interactive_child() {
     let Ok(case) = std::env::var("GITHITS_PROMPT_TEST_CHILD") else {
         return;
     };
+    #[cfg(windows)]
+    if case == "msys" {
+        assert!(crate::terminal::stdout_ansi());
+        assert!(!crate::terminal::stdout_color());
+        assert!(!crate::terminal::stderr_ansi());
+        return;
+    }
     if case == "pipe" {
         assert!(!crate::terminal::can_prompt());
         return;
