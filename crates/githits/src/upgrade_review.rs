@@ -34,7 +34,7 @@ pub(crate) struct UpgradeReviewArgs {
     /// Detailed changelog filter: actionable, important, or all (default: focused).
     #[arg(long)]
     changes: Option<String>,
-    /// Show full batch reports and expand dependency change examples.
+    /// Show all matching statements, full batch reports and expanded dependency examples.
     #[arg(short, long)]
     verbose: bool,
     /// Emit the JSON envelope.

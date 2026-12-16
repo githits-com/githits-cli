@@ -184,7 +184,7 @@ pub(crate) fn lifecycle_json(raw: Option<&githits_api::Lifecycle>, verbose: bool
         .map(|warning| warning_json(warning, verbose))
         .collect::<Vec<_>>();
     nonempty_object(json!({
-        "upstreamSupport": data.upstream_support.as_ref().map(lifecycle::support_json),
+        "upstreamSupport": data.upstream_support.as_ref().map(|support|lifecycle::support_json(support,verbose)),
         "findings": (!findings.is_empty()).then_some(findings),
         "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
         "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),

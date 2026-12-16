@@ -937,6 +937,8 @@ const status: string | undefined = toolReport.lifecycle?.upstreamSupport?.status
 type Reviews = Awaited<ReturnType<PackageIntelligenceServiceImpl["packageUpgradeReview"]>>;
 declare const reviews: Reviews;
 const targetEnd: string | null | undefined = reviews.reviews[0]?.lifecycle?.target?.upstreamSupport?.endsOn;
+const claimStatus: string | undefined = support?.statusEvidence?.[0]?.status;
+void claimStatus;
 void targetEnd;
 void support;
 void status;

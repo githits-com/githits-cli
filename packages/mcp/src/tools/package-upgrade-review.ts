@@ -100,7 +100,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Text output only. Batches default to triage rows; verbose adds full per-package reports, expands statement quotes up to backend bounds, and expands dependency change examples.",
+      "Text previews five changes per single review and summarizes batches. Set true for all matching statements, full batch reports and expanded examples. In JSON, adds lifecycle provenance.",
     ),
   format: z
     .enum(["text", "json"])

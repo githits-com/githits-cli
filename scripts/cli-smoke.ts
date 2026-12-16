@@ -6654,6 +6654,9 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
       typeof support.status === "string" &&
       typeof support.stale === "boolean" &&
       Array.isArray(support.securityEvidence) &&
+      (!("statusEvidence" in support) ||
+        (Array.isArray(support.statusEvidence) &&
+          support.statusEvidence.length > 0)) &&
       Array.isArray(support.gaps),
     "missing selected release support evidence",
   );
