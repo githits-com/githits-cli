@@ -24,6 +24,8 @@ def exercise(case, send, receive):
         send(b"not today\r")
         receive(b"Type y or n, then press Enter.")
         send(b"\x7f" * len("t today") + b"\r")
+        receive(b"(y/N)")
+        send(b"yes\x15\r")
         receive(b"    No")
     else:
         receive(b"cancel")
@@ -189,6 +191,8 @@ def windows(case):
                 os.write(writer, b"j \r")
                 receive(b"(Y/n)")
                 os.write(writer, b"n\r")
+                receive(b"(y/N)")
+                os.write(writer, b"yes\x15\r")
             else:
                 os.write(writer, {"escape": b"\x1b", "color": b"\x1b", "ctrl-c": b"\x03"}[case])
             assert api.WaitForSingleObject(process, 5000) == 0, case
