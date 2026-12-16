@@ -340,6 +340,15 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain(
       "Upgrade: example 2 does not help (1 still applies, 2 new, 1 unresolved)",
     );
+    component.remainingAdvisoryIds = [];
+    component.introducedAdvisoryIds = [];
+    component.unresolvedAdvisoryIds = ["A", "B"];
+    for (const verbose of [false, true]) {
+      expect(render(verbose)).toContain(
+        "Upgrade: example 2 still affected, SQLite fixes unverified (2 unresolved)",
+      );
+      expect(render(verbose)).not.toContain("does not help");
+    }
     candidate.components = [];
     for (const [status, label] of [
       ["INCOMPATIBLE_PLATFORM", "has no compatible build"],

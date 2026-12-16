@@ -1567,7 +1567,12 @@ function upgradeLines(
         ...(added ? [`${added} new`] : []),
         ...(unknown ? [`${unknown} unresolved`] : []),
       ];
-      return `${prefix} does not help${blockers.length ? ` (${blockers.join(", ")})` : ""}${platform}`;
+      // The package or another component can be affected before this one is checked.
+      const verdict =
+        remaining || added
+          ? "does not help"
+          : `still affected, ${sanitizeProse(component)} fixes unverified`;
+      return `${prefix} ${verdict}${blockers.length ? ` (${blockers.join(", ")})` : ""}${platform}`;
     }
     if (!result || !total)
       return `${prefix} has no ${sanitizeProse(component)} comparison${platform}`;

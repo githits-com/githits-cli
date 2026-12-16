@@ -362,6 +362,8 @@ the [native hosts](https://github.com/githits-com/githits-cli/pull/625),
 and the [compact text follow-up](https://github.com/githits-com/githits-cli/pull/626).
 The bundled projection is available in both public API environments.
 See the [production comparison](https://github.com/githits-com/githits-cli/pull/625#issuecomment-7560064807).
+The native compact header still includes the upstream commit. Move it to
+verbose text to match TypeScript, retaining it in JSON.
 Native upstream release guidance requires the public API to expose bundled
 upstream release checks and candidate package comparisons. Once available,
 verify both native hosts against the
