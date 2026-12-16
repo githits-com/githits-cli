@@ -689,24 +689,39 @@ impl<'a> Removal<'a> {
             ));
         }
         for failure in result.failures {
-            let mutation::Failure::Cleanup(path, error) = failure else {
+            let mutation::Failure::Cleanup(path, error, operation) = failure else {
                 unreachable!("install failure during removal")
             };
             if selection_protections.is_some() {
                 self.retry = command(false, false, true);
                 // With no MCP entries left, another uninstall would clean all
                 // guidance, including orphaned files outside this selection.
-                let detail = if matches!(error, file::Error::InvalidUtf8) {
-                    format!(
-                        "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
-                        self.paths.display(&path),
-                        guidance::marker()
-                    )
-                } else {
-                    format!(
-                        "Could not clean up GitHits guidance in `{}`. Check file permissions and remove only the GitHits guidance manually.",
-                        self.paths.display(&path)
-                    )
+                let name = self.paths.display(&path);
+                let detail = match operation {
+                    mutation::Cleanup::Link => format!(
+                        "Could not remove the link at `{name}`. Check file permissions, then remove only the link. Keep its destination."
+                    ),
+                    mutation::Cleanup::Folder => format!(
+                        "Could not remove `{name}`. Check file permissions, then remove the folder only if it is empty."
+                    ),
+                    mutation::Cleanup::SkillFile => format!(
+                        "Could not clean up GitHits guidance in `{name}`. Check file permissions and remove only the GitHits guidance manually."
+                    ),
+                    mutation::Cleanup::Block => {
+                        let cause = match error {
+                            file::Error::InvalidUtf8 => {
+                                format!("`{name}` is not valid UTF-8 text.")
+                            }
+                            file::Error::Read(_) => {
+                                format!("Could not read `{name}`. Check file permissions.")
+                            }
+                            _ => format!("Could not update `{name}`. Check file permissions."),
+                        };
+                        format!(
+                            "{cause} Remove only the GitHits block and the two `{}` lines around it. Keep all other text.",
+                            guidance::marker()
+                        )
+                    }
                 };
                 self.problems.push((detail, Recovery::Manual));
             } else {
