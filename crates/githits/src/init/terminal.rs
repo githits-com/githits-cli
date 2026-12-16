@@ -200,7 +200,7 @@ async fn execute<'a>(
         install::apply_guidance(&mut result, &selection.guidance, paths, scans, false);
     }
     report::sections(catalog, paths, &result, &selection.guidance);
-    let shared = shared_guidance(&result, paths, &entries, scans);
+    let shared = options.guidance && shared_guidance(&result, paths, &entries, scans);
     ui.summary(&result, shared);
     let mut hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
     let mut interrupted = false;

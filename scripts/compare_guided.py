@@ -147,9 +147,9 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
             else:
                 value = '42' if case == "bad-type" else '"invalid"'
                 settings.write_text(f'[auth]\nstorage={value}\n')
-        if case in ("basic", "blocked", "local", "skills", "recovery", "bad-file", "bad-type", "unreadable"):
+        if case in ("basic", "shared", "blocked", "local", "skills", "recovery", "bad-file", "bad-type", "unreadable"):
             (home / ".cline/data/settings").mkdir(parents=True)
-        if case in ("basic", "skills"):
+        if case in ("basic", "shared", "skills"):
             (home / ".cursor").mkdir()
         if case == "verify-skills":
             (home / ".cursor").mkdir()
@@ -166,6 +166,9 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
         original = snapshot(base)
         results = []
         for prompts in rounds:
+            if results and case == "shared":
+                # Restore MCP on a rerun with the shared skill already installed.
+                (home / ".cline/data/settings/cline_mcp_settings.json").unlink()
             code, text = drive(cli, home, flags, prompts, width, shell)
             results.append((code, text, snapshot(base), original))
         return results
@@ -200,7 +203,11 @@ def compare_guided(commands):
     compare("basic", skip, [default, default[:2]],
             [["Skills and instructions", "Cursor, Cline", "2 tools configured"],
              ["Nothing to change", "verification only"]])
-    compare("basic", skip, [[*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]],
+    mcp_only = [*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]
+    _, summary, _, _ = compare("shared", skip, [default, mcp_only],
+                               [["GitHits skills in"], ["MCP only", "1 tool configured"]])
+    assert "GitHits skills in" not in summary
+    compare("basic", skip, [mcp_only],
             [["MCP only", "Supporting instructions: Do not install"]], width=48)
     compare("basic", skip, [[*default[:2], (PICK, b"i\r")]],
             [["Nothing selected"]], unchanged=True)
