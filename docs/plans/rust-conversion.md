@@ -57,7 +57,7 @@ errors or debug output.
 | 2. Feasibility | Done. Grep exercises preparation and continuation through the public API. | 1 |
 | 3. Shared definitions | Done. One TypeScript source feeds the native descriptors and guide. | 2 |
 | 4. [Tool port](#phase-4-tool-port) | Partly done. Close remaining API and output gaps. | 3 and deployed API support |
-| 5. [Host features](#phase-5-host-features) | Partly done. Finish guided installation and interactive removal. | 3 |
+| 5. [Host features](#phase-5-host-features) | Partly done. Align terminal recovery and verify setup and removal. | 3 |
 | 6. [Distribution prerequisites](#distribution-phase-6) | Done. Native credential, session, trust and eval checks exist. | Native auth and attribution |
 | 7. [Cutover](#cutover-phase-7-distribution) | Open. Qualify the packaged candidate and switch npm to Rust. | 4–6 and generally available public API |
 | 8. [Library consumers](#phase-8-library-consumers) | Open. Migrate consumers and retire the TypeScript implementation. | 7 and a replacement source for the tool contract |
@@ -114,14 +114,33 @@ Keep the [discovery comparisons](../implementation/rust-workspace.md#read)
 strict for supported selectors, guidance, provenance, estimates, typed ref
 alternatives, hit evidence, progress and replayable follow-up actions.
 
-**Upgrade review.** Verify latest version, assessment, ranking, migration
-guides and Pub admission. Compare publication records for introduced, fixed
-and unchanged direct advisories and transitive rows in detailed text and
-JSON, plus current-version advisories in JSON. Check the public aggregate
-for [complete range evidence](../implementation/pkg-upgrade-review.md#backend-operation-and-projections)
-independently of standalone changelog statements. Measure peak memory and
-completion within existing timeouts for the [30-review Django batch](open-backlog.md#mcp-output-size-for-large-upgrade-reviews)
-through the relay and both native hosts.
+**Package overview.** Native info uses `advisory_history.total` for all
+releases. Complete the overview with the selectors and batch migration.
+Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
+
+- Show **License context** and provenance for selected releases even when
+  compact batch headers omit the license.
+- Derive **Records** and **Empty** coverage from corpus checks, including
+  unchecked and untracked publishers. When an inspected release lacks an
+  eligible public source ref, include the source-ref note and publisher
+  recovery guidance.
+- Include recent package advisories in verbose text and JSON.
+
+**Bundled vulnerabilities.** Move the upstream commit from the compact
+header to verbose text and retain it in JSON. Once the public API exposes
+upstream release checks and candidate package comparisons, compare both
+native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
+through the newest checked release and incomplete checks, including a known
+fix with a coverage gap.
+
+**Upgrade review.** Close the latest version, advisory assessment and Pub
+admission gaps. Preserve direct and transitive original publication links
+in detailed text and JSON and the [shared lifecycle formatter](../implementation/rust-workspace.md#embedding)
+for package info, vulnerability reports and upgrade reviews. Public aggregate
+selectors supply range evidence, risk counts, stable text ranking and
+migration guides. Compact batches request coverage without items. Detailed
+text and JSON reuse the standalone changelog renderer and projection without
+paging or a second request. See the [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews).
 
 **Research.** Verify deployed stream and blocking display support, progress,
 thread continuation and recovery against the [native contract](../implementation/research.md#native-cli-and-mcp).
@@ -149,21 +168,14 @@ both hosts. Use the [shared prompts](../implementation/native-init.md#shared-ter
 only on interactive paths. Preserve staged, redirected and terminal `--yes`
 behavior.
 
-1. Connect profile, scope, agent, guidance and review prompts to the existing
-   scan and executors. Show replacements before consent. Test local login,
-   retry, continue and cancel. Adapt the [hosted sign-in chooser](../implementation/init-setup-output.md#guided-hosted-sign-in)
-   to await both consent steps. Verify selected, unchanged, mixed and failed
-   outcomes, interruption and remaining manual instructions.
-2. Exercise [direct CLI skills](../implementation/init-guidance-and-expanded-agent-support.md#direct-cli-setup)
-   using availability alone, without MCP probes. Confirm installation and
-   sign-in only after verification. Make no service readiness claim. Put
-   the login command after a blank line two spaces deeper than the warning
-   and leave a blank line before the reload reminder.
-3. Connect both uninstall spellings to scope choice, individual user tool
-   selection and project confirmation. Retain the pre-scan interactive
-   refusal without `--yes` until removal uses the prompts. Compare refusal,
-   cancellation, retained and failed tools sharing guidance, CLI-only
-   installs, bulk removal and `--keep-guidance` with TypeScript.
+Align TypeScript guided recovery with native setup. Skip sign-in for invalid
+`GITHITS_AUTH_STORAGE` or `auth.storage` values instead of retrying, and
+apply that rule to both unattended paths. Avoid repeating the tool name
+when skipping a failed check. Match native cancellation during initial
+hosted checks and retain outstanding instructions. Align the configuration
+summary checkmark across hosts. Then combine guidance targets and supporting
+instructions on one review line in guided and unattended setup in both
+hosts. Preserve detection and installation JSON.
 
 #### Acceptance and assumptions
 
@@ -175,6 +187,9 @@ defects in both hosts and identify any outstanding differences before
 claiming parity.
 
 ### Error classification and paid request recovery
+
+Preserve HTTP 429 advice and `Retry-After` during native OAuth client
+registration and code exchange to match TypeScript.
 
 Verify rollout separately from client implementation. Hosted MCP needs a
 released `@githits/mcp` and a host dependency update. Compare deployed

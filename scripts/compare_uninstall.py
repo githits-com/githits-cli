@@ -107,6 +107,7 @@ echo "$@" >> "$HOME/calls"
 if [ "$CASE" = command-gemini-absent ]; then echo "Unknown server githits" >&2; exit 1; fi
 case "$2" in
   get) if [ -f "$TARGET" ]; then /bin/cat "$TARGET"; else
+    if [ "$CASE" = command-codex-unverified ]; then exit 2; fi
     echo "Error: No MCP server named 'githits' found." >&2; exit 1; fi ;;
   remove) if [ "$CASE" = command-claude-fail ]; then echo "removal failed" >&2; exit 2; fi
     if [ "$CASE" = command-codex-absent ]; then echo "No MCP server named 'githits' found."; fi
@@ -188,7 +189,7 @@ def compare_uninstall(commands):
     if os.name != "nt":
         cases += [("uninstall --yes", scenario) for scenario in
                   ("link", "command-claude", "command-gemini", "command-codex", "command-q",
-                   "command-claude-fail", "command-gemini-stale", "pi-ok", "pi-fail", "pi-error",
+                   "command-claude-fail", "command-codex-unverified", "command-gemini-stale", "pi-ok", "pi-fail", "pi-error",
                    "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated",
                    "command-claude-case", "pi-settings", "pi-stale", "command-codex-absent",
                    "command-gemini-absent", "command-codex-stale", "command-claude-stale", "command-q-stale")]
@@ -196,11 +197,20 @@ def compare_uninstall(commands):
         args = flags.split()
         control, native = [exercise(cli, args, scenario) for cli in commands]
         status, out, err, before, after = native
+        assert (status, err) == (control[0], control[2]), (flags, scenario, control[:3], native[:3])
+        if scenario == "command-codex-unverified":
+            assert status == 1 and "If it is still listed" in " ".join(out.split()), out
+            assert "If it is still listed" in " ".join(control[1].split()), control[1]
         if scenario == "command-gemini-absent":
-            # TypeScript skips verification after two already-absent responses.
-            assert (control[0], status) == (0, 1) and "still lists GitHits" in out, out
-        else:
-            assert (status, err) == (control[0], control[2]), (flags, scenario, control[:3], native[:3])
+            assert status == 1 and "still lists GitHits" in out, out
+            assert "Gemini CLI still lists GitHits after removal." in control[1]
+            assert "Gemini CLI: Gemini CLI" not in control[1]
+        if scenario.startswith("command-") and (scenario.endswith("-stale") or scenario == "command-gemini-absent"):
+            check = {"codex": "codex mcp get githits", "claude": "~/.claude.json",
+                     "q": "~/.aws/amazonq/mcp.json", "gemini": "~/.gemini/settings.json"}[scenario.split("-")[1]]
+            for output in (out, control[1]):
+                assert check in output and "then run this again:" in " ".join(output.split())
+                assert output.count("npx -y githits@latest uninstall --yes") == 1, output
         assert before == control[3]
         assert after == control[4], (flags, scenario, {
             str(k): (control[4].get(k), after.get(k))
@@ -221,7 +231,13 @@ def compare_uninstall(commands):
                 assert out.count("GitHits guidance unchanged.") == 1, out
             if scenario == "command-codex-absent":
                 assert "Codex CLI" in out and "not configured" in out and "mcp remove" not in out
+            if scenario == "pi-recreate":
+                assert "Check `~/.pi/agent/mcp.json`, then run this again:" in out and "\n      npx " in out, out
+                for output in (out, control[1]):
+                    assert "~/.pi/agent/mcp.json" in output and "`pi list`" not in output, output
             if scenario == "pi-stale":
+                for output in (out, control[1]):
+                    assert "no longer shows it under User packages" in " ".join(output.split()), output
                 assert "User packages" in out and "\n      pi remove npm:pi-mcp-adapter" in out, out
                 assert "\n    Check that `pi list`" in out and "\n      npx " in out, out
             if scenario == "pi-settings":
@@ -234,6 +250,10 @@ def compare_uninstall(commands):
             if status:
                 assert out.rstrip().endswith("Uninstall completed with errors."), out
                 assert out.count("npx -y githits@latest uninstall") == 1, out
+                if out.count("\n  - ") == 1:
+                    assert "\n      npx -y githits@latest uninstall" in out, out
+                else:
+                    assert "\n  Then run this again:\n    npx " in out, out
             if scenario == "pi-error":
                 assert "\n    Run `pi list`" in out and "\n      npx " in out, out
             if scenario == "broken":

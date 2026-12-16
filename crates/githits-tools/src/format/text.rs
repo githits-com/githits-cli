@@ -1,6 +1,6 @@
 use super::{changelog_summary, date, publisher_reason, publisher_replacement, timestamp};
 use crate::PackageResult;
-use githits_api::{Lifecycle, Security};
+use githits_api::{Lifecycle, PackageInfo};
 use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -69,6 +69,20 @@ pub(super) fn format_package_text(
         header.push_str(&format!(" | {}", sanitize(license)));
     }
     let mut sections = vec![header];
+    let has_support = release
+        .lifecycle
+        .as_ref()
+        .is_some_and(|l| l.upstream_support.is_some());
+    let mut notice = super::lifecycle::release_sections(
+        release.lifecycle.as_ref(),
+        &release.resolved_version,
+        width,
+        result.verbose,
+        true,
+    );
+    if has_support {
+        sections.append(&mut notice);
+    }
     if let Some(description) = package
         .description
         .as_deref()
@@ -157,10 +171,7 @@ pub(super) fn format_package_text(
     } else {
         "Latest"
     };
-    fields.push((
-        "Vulnerabilities",
-        vulnerability_status(report.security.as_ref(), label),
-    ));
+    fields.push(("Vulnerabilities", vulnerability_status(report, label)));
 
     // The vulnerability label is always present and fixes the column width
     // for the fields supplied by the public API.
@@ -201,15 +212,8 @@ pub(super) fn format_package_text(
         ));
     }
 
-    if let Some(lifecycle) = &release.lifecycle
-        && (!lifecycle.findings.is_empty() || !lifecycle.retained_warnings.is_empty())
-    {
-        sections.push(format_lifecycle(
-            lifecycle,
-            result.verbose,
-            &release.resolved_version,
-            width,
-        ));
+    if !has_support {
+        sections.extend(notice);
     }
     if result.verbose {
         if let Some(github) = &package.github_repository {
@@ -261,7 +265,8 @@ pub(super) fn format_package_text(
     format!("{}\n", sections.join("\n\n"))
 }
 
-fn vulnerability_status(security: Option<&Security>, label: &str) -> String {
+fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
+    let security = report.security.as_ref();
     let mut lines = Vec::new();
     if let Some(security) = security {
         let total = security.affected_vulnerability_count;
@@ -294,7 +299,11 @@ fn vulnerability_status(security: Option<&Security>, label: &str) -> String {
     } else {
         lines.push(format!("{label}: unavailable"));
     }
-    let history = match security.and_then(|data| data.package_vulnerability_count) {
+    let history = match report
+        .advisory_history
+        .as_ref()
+        .map(|history| history.total)
+    {
         Some(0) => "none known across all versions".into(),
         Some(1) => "1 known advisory across all versions".into(),
         Some(total) => format!("{total} known advisories across all versions"),
@@ -304,16 +313,22 @@ fn vulnerability_status(security: Option<&Security>, label: &str) -> String {
     lines.join("\n")
 }
 
-fn format_lifecycle(lifecycle: &Lifecycle, verbose: bool, version: &str, width: usize) -> String {
+pub(crate) fn format_lifecycle(
+    lifecycle: &Lifecycle,
+    verbose: bool,
+    version: &str,
+    width: usize,
+    heading: bool,
+) -> String {
     let mut lines = Vec::new();
     let mut truncated = false;
-    if verbose {
+    if verbose && heading {
         lines.push("Lifecycle".into());
     }
     let mut append = |text: &str, indent: usize| {
         let prefix = " ".repeat(indent.min(width - 1));
         let continuation = " ".repeat((indent + 2).min(width - 1));
-        let wrapped = wrap(text, width - continuation.len(), true)
+        let wrapped = wrap(text, width - continuation.len(), !text.contains("://"))
             .replace('\n', &format!("\n{continuation}"));
         lines.push(format!("{prefix}{wrapped}"));
     };

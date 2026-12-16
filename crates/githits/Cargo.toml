@@ -53,6 +53,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["poll", "signal", "term"] }
+signal-hook = { version = "0.3.18", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-keyutils-keyring-store = "1"

@@ -47,35 +47,93 @@ fn shortcuts_skip_disabled_rows_and_preserve_order() {
 
 #[test]
 fn decoded_console_events_do_not_submit_on_cancel_or_typing() {
-    for mode in [
-        Mode::Multi,
-        Mode::Select,
-        Mode::Confirm {
-            default: true,
-            input: None,
-        },
-    ] {
+    for mode in [Mode::Multi, Mode::Select, Mode::confirmation(true)] {
         let mut p = fixture(mode);
         assert!(matches!(p.key(Key::CtrlC), Action::Interrupt));
         for key in [Key::Escape, Key::Char('\x04')] {
             assert!(matches!(p.key(key), Action::Cancel));
         }
     }
-    for default in [true, false] {
-        let mut p = fixture(Mode::Confirm {
-            default,
-            input: None,
-        });
-        p.question = "Continue with GitHits setup?".into();
-        assert_eq!(p.confirmed(), default);
-        for (c, yes) in [('y', true), ('N', false), ('Y', true), ('n', false)] {
-            assert!(matches!(p.key(Key::Char(c)), Action::Redraw));
-            assert_eq!(p.confirmed(), yes);
-            assert_eq!(p.frame(24, 80).len(), 1);
+    for mode in [Mode::Multi, Mode::Select] {
+        let mut p = fixture(mode);
+        for c in "yYnN jkaix".chars() {
+            assert!(matches!(
+                p.key(Key::Char(c)),
+                Action::Ignore | Action::Redraw
+            ));
         }
-        p.key(Key::Backspace);
-        assert_eq!(p.confirmed(), default);
         assert!(matches!(p.key(Key::Enter), Action::Submit));
+    }
+}
+
+#[test]
+fn confirmation_erases_the_previous_word_before_enter() {
+    for (text, key, expected) in [
+        ("yes", Key::Char('\x17'), false),
+        ("yes please  ", Key::Char('\x17'), true),
+        ("yes", Key::UnknownEscSeq(vec!['\x7f']), false),
+    ] {
+        let mut p = fixture(Mode::confirmation(false));
+        for c in text.chars() {
+            p.key(Key::Char(c));
+        }
+        assert!(matches!(p.key(key), Action::Redraw));
+        assert!(matches!(p.key(Key::Enter), Action::Submit));
+        assert_eq!(p.confirmed(), expected);
+    }
+}
+
+#[test]
+fn confirmation_requires_a_whole_answer_on_enter() {
+    for default in [true, false] {
+        for (text, expected) in [
+            ("", default),
+            ("  ", default),
+            ("Y", true),
+            (" yes ", true),
+            ("YeS", true),
+            ("N", false),
+            ("no", false),
+            (" No ", false),
+        ] {
+            let mut p = fixture(Mode::confirmation(default));
+            for c in text.chars() {
+                assert!(matches!(p.key(Key::Char(c)), Action::Redraw));
+            }
+            assert_eq!(p.confirmed(), default);
+            assert!(matches!(p.key(Key::Enter), Action::Submit));
+            assert_eq!(p.confirmed(), expected);
+        }
+        for text in ["not today", "yes please", "ny", "yesterday"] {
+            let mut p = fixture(Mode::confirmation(default));
+            for c in text.chars() {
+                assert!(matches!(p.key(Key::Char(c)), Action::Redraw));
+            }
+            for _ in 0..2 {
+                assert!(matches!(p.key(Key::Enter), Action::Redraw), "{text}");
+                assert_eq!(
+                    p.frame(24, 48)
+                        .join("\n")
+                        .matches("Type y or n, then press Enter.")
+                        .count(),
+                    1
+                );
+            }
+            for cols in [12, 20, 32, 48] {
+                assert!(p.frame(24, cols).iter().all(|row| row.width() < cols));
+            }
+            for _ in text.chars() {
+                p.key(Key::Backspace);
+            }
+            assert!(
+                !p.frame(24, 48)
+                    .join("\n")
+                    .contains("Type y or n, then press Enter.")
+            );
+            p.key(Key::Char('n'));
+            assert!(matches!(p.key(Key::Enter), Action::Submit));
+            assert!(!p.confirmed());
+        }
     }
 }
 
@@ -159,26 +217,27 @@ async fn interactive_child() {
         .unwrap()
         .leak();
     #[cfg(windows)]
-    if case == "ctrl-c" {
-        // ConPTY can send the key as soon as the hint appears, before
-        // read_key_raw switches from signal delivery to key events.
-        let mode = input.GetConsoleMode().unwrap();
-        input
-            .SetConsoleMode(mode & !winsafe::co::CONSOLE::ENABLE_PROCESSED_INPUT)
-            .unwrap();
-    }
-    #[cfg(windows)]
     let before = input.GetConsoleMode().unwrap();
+    #[cfg(windows)]
+    if case == "guided" {
+        let status =
+            crate::run_cli(&["githits".into(), "init".into(), "--skip-login".into()]).await;
+        assert_eq!(input.GetConsoleMode().unwrap(), before);
+        assert_eq!(status, std::process::ExitCode::from(130));
+        std::process::exit(130);
+    }
     #[cfg(unix)]
-    if case == "echo" {
-        let mut screen = Screen {
-            term: Term::stdout(),
-            lines: 0,
-        };
-        screen.term.hide_cursor().unwrap();
-        screen.show(&["A question".into()]).unwrap();
-        // Simulate an arrow echoed in canonical mode between key reads.
-        screen.term.write_str("^[[B").unwrap();
+    if case == "redraw" {
+        use std::io::Read;
+        let mut screen = Screen::open().unwrap();
+        screen.show(&["First frame".into()]).unwrap();
+        assert_eq!(screen.term.read_key_raw().unwrap(), Key::Char('j'));
+        screen.show(&["Second frame".into()]).unwrap();
+        // Wait inside the redraw interval without entering console's raw
+        // read again. The terminal must deliver Ctrl-C as an ordinary byte.
+        let mut byte = [0];
+        io::stdin().read_exact(&mut byte).unwrap();
+        assert_eq!(byte, [3]);
         return;
     }
     #[cfg(unix)]
@@ -249,6 +308,10 @@ async fn interactive_child() {
                 .unwrap(),
             Some(false)
         );
+        assert_eq!(
+            confirm("Remove GitHits?", false, false).await.unwrap(),
+            Some(false)
+        );
     } else {
         let result = select("Select a tool", options(), 0, false).await;
         if case == "ctrl-c" {
@@ -282,10 +345,7 @@ fn hints_at_standard_width_and_markers_in_narrow_frames() {
 
 #[test]
 fn confirmation_default_stays_with_the_question() {
-    let mut p = fixture(Mode::Confirm {
-        default: true,
-        input: None,
-    });
+    let mut p = fixture(Mode::confirmation(true));
     p.question = "Continue with GitHits setup?".into();
     for cols in [33, 36, 80] {
         assert!(p.frame(24, cols).last().unwrap().contains("setup? (Y/n)"));

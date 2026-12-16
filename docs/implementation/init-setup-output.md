@@ -146,9 +146,21 @@ canonical endpoint and stays manual under managed-exclusive MCP configuration.
 No host token file is read or copied by GitHits.
 
 Ctrl-C during the native command stops the sequence on signal termination,
-exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). A new interrupt
-during the post-login status check cancels that check and the sequence.
-TypeScript passes an AbortSignal to that probe and removes its SIGINT listener
+exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). An interrupt during
+the initial capability or status checks or a new interrupt during the
+post-login status check cancels the checks and the sequence.
+
+On Unix, the native CLI uses a `signal-hook` flag scoped to the initial
+checks and a fresh flag for each post-login recheck.
+Tokio broadcasts pending signals when its runtime processes the signal
+pipe. A newly subscribed listener can therefore receive a Ctrl-C that the
+previous command already handled. The flag records SIGINT at delivery and
+is unregistered when the check ends, including cancellation. The parent
+and host retain the same foreground group so the host can use the terminal
+immediately. A handled interrupt followed by an ordinary failure still
+gets a status check and leaves the next command available for consent.
+
+TypeScript passes an AbortSignal to the recheck and removes its SIGINT listener
 in a finally block. On abort it kills the captured process, closes its output
 pipes and waits for the process to close within the existing deadline. Neither
 host manages the full process tree. A detached descendant may keep the temporary
@@ -186,6 +198,10 @@ shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
 Setup never reports Ready for these failures. Invalid overrides and
 unsaved refreshes proceed to installation without retrying sign-in.
+Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` or the
+selected `auth.storage` setting is invalid, including non-string TOML
+values. Explain the accepted values and how to sign in after correcting
+the setting. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI
@@ -207,8 +223,8 @@ Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
 selected connections. During
-uninstall, an all-absent guidance result collapses to one unchanged row, while
-removed files and failed paths remain individually visible. Failure reasons are
+uninstall, unchanged guidance collapses to one summary line. Removed files
+and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
 failure status but not MCP agent counts.
 
@@ -225,7 +241,8 @@ usable by any unselected detected tool is retained, including a shared skill or
 managed-block target also used by a selected tool. A selected tool also retains
 its guidance when its MCP removal fails. Non-interactive `--yes`,
 project uninstall, and user uninstall with no configured MCP targets continue
-to clean every verified guidance target in their chosen scope. Cleanup removes
+to clean the chosen scope. Project cleanup skips guidance whose removal
+would change user files and names the linked paths. Cleanup removes
 all four active skill files plus only the historical CLI-owned files
 `<scope>/.cline/skills/githits-mcp/SKILL.md` and
 `<scope>/.junie/skills/githits-mcp/SKILL.md`; including CLI skills present before remote setup; it preserves unrelated skills,
@@ -258,6 +275,12 @@ does not claim to disconnect that account-level connector.
 Both hosts pass each Amazon Q launch argument with its own `--args`
 flag. The fixed launch arguments need no shell quoting, so the preview
 can be pasted as displayed. Both `q` and `qchat` use the same arguments.
+
+After a tool reports successful removal or says the entry was already absent,
+check its effective configuration again. If GitHits is still listed or the
+check fails, report incomplete removal and exit nonzero. Name each remaining
+entry and its check, then show one retry command for those entries. Keep the
+Pi adapter removal command separate from the check and the uninstall retry.
 
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change
@@ -300,11 +323,23 @@ manual handoff. Use `githits init --detect-agents` to see hosted sign-in steps f
 those existing connections.
 
 The TypeScript prompt adapter distinguishes Ctrl-C from end of input for
-Terms, setup, uninstall and sign-in choices. Ctrl-D and ordinary declines
+Terms, setup, uninstall and sign-in choices. Native uninstall follows the
+same cancellation contract. Ctrl-D and ordinary declines
 keep status 0. Ctrl-C allows cancellation cleanup to finish before the CLI
 terminates by SIGINT on POSIX or exits with status 130 on Windows. An
 interrupted confirmation authorizes no writes. Optional hosted sign-in
 happens after installation and leaves completed configuration intact.
+
+Native guided setup treats Escape and EOF as cancellation. After writes,
+these choices and interruptions in the initial hosted checks, a host
+command or its recheck leave the setup status at 0 or 1 and print the
+remaining sign-in steps.
+Ctrl-C at a GitHits prompt takes precedence over that status. After the
+screen restores the cursor and input mode and the update notice finishes,
+Unix init uses `signal_hook::low_level::emulate_default_handler(SIGINT)`.
+The shell observes signal termination even when a previous foreground login
+installed Tokio's handler. Windows returns 130. This rule is specific to
+init prompts. Research keeps its own numeric exit status.
 
 Interactive prompt rendering belongs to the prompt adapter. It wraps questions,
 choice labels/descriptions, disabled reasons and confirmations at word boundaries,

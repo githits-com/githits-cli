@@ -2,8 +2,11 @@ mod project;
 mod statements;
 mod text;
 
-pub use statements::{ChangelogStatements, ChangelogVersionCoverage};
+pub use githits_api::ChangelogVersionCoverage;
+pub(crate) use project::{analysis_notices, incomplete_notice, project_statement};
+pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
+pub(crate) use text::{date_label, render_notice, render_statements};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{

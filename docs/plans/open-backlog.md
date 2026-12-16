@@ -135,6 +135,20 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
+### TypeScript upgrade review notices and source links
+
+The published CLI and MCP share `package-upgrade-review-response.ts`.
+`formatReviewLifecycle` compares rendered notices, so publisher advice that
+differs after the compact 157-character prefix can appear identical.
+`formatTransitivePackageLines` cites only IDs in `advisoryIds`, hiding a
+publication when its finding ID is absent from that list. These are text
+presentation gaps. Verbose reasons and JSON publication data remain available.
+
+Match the [native behavior](https://github.com/githits-com/githits-cli/pull/830)
+in both TypeScript hosts. Test that different long reasons produce separate
+release notices, identical ones still group, and an unlisted linked finding
+receives a numbered reference on its dependency row with each URL printed once.
+
 ## MCP output size for large upgrade reviews
 
 On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
@@ -147,6 +161,24 @@ The client line limit applies independently of GraphQL fetching. Establish how
 MCP clients can receive the complete selection and verify this batch through
 the SDK against CLI JSON without truncation or lost coverage. Verify hosted
 MCP result handling with the same 30-review request.
+
+## Native upgrade-review JSON memory
+
+The same 30 Django reviews with all statements and dependency issues produced
+41,280 items and 27.9 MB of CLI JSON from a 41.8 MB public API response.
+Moving the projected array into the envelope reduced median peak RSS from
+403 to 292 MB for the native CLI and from 426 to 293 MB for raw stdio MCP
+([release replay](https://github.com/githits-com/githits-cli/pull/821)).
+Both hosts still hold the typed batch, the full projected JSON tree and the
+output string together during serialization.
+
+To reduce peak memory further, have the shared upgrade-review formatter
+serialize one projected review at a time into the output buffer. This bounds
+temporary JSON trees by the largest review while preserving a single result.
+Replay the same input in fresh release processes and demonstrate lower peak
+RSS on both hosts with byte-identical JSON, including key order, duplicate
+reviews, complete statement text and coverage. This leaves the MCP client
+line limit above unchanged.
 
 ## MCP upgrade-review package coordinates
 

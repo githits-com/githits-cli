@@ -7,6 +7,7 @@ import {
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
 import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import { primaryPublication } from "./advisory-publication-links.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
@@ -15,8 +16,10 @@ import {
   formatVulnerabilityLifecycle,
 } from "./package-lifecycle-response.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
+import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import { withVersionRefRecovery } from "./version-ref-recovery.js";
 import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
 
@@ -96,6 +99,8 @@ function assessmentLines(
   requested: string | undefined,
   verbose: boolean,
   width: number,
+  position: number,
+  excerpts?: Map<string, number>,
 ): string[] {
   const lines: string[] = [];
   if (a.version === null) lines.push("Inspected version unconfirmed.");
@@ -122,6 +127,9 @@ function assessmentLines(
     verbose,
   );
   const summaryEnd = lines.length;
+  lines.push(
+    ...upstreamAdvisoryLines(a.upstreamAdvisories, excerpts, position),
+  );
   if (verbose || !a.coverageGaps.length)
     for (const reason of a.assessmentReasons)
       lines.push(formatVulnerabilityAssessmentReason(reason.toUpperCase()));
@@ -135,10 +143,37 @@ function assessmentLines(
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
       facts.push(`${f.severityType ?? "score"} ${f.severityScore}`);
+    else facts.push("severity unknown");
     if (f.isMalicious) facts.push("malicious");
     lines.push(facts.join(" | "));
+    const title = f.summary?.trim().replace(/\s+/g, " ");
+    if (title && !isPlaceholderSummary(title)) lines.push(title);
+    lines.push(
+      f.fixedInVersions?.length
+        ? `Source-reported fixes: ${f.fixedInVersions.join(", ")}`
+        : "Fix not reported",
+    );
     if (verbose && f.aliases?.length)
       lines.push(`Aliases: ${f.aliases.join(", ")}`);
+    if (!verbose) {
+      const primary = primaryPublication(
+        f.osvId,
+        f.advisoryPublications.flatMap((p) =>
+          p.originalId
+            ? [
+                {
+                  advisoryId: f.osvId,
+                  originalId: p.originalId,
+                  sourcePublisher: p.sourcePublisher.toUpperCase(),
+                  url: p.url,
+                },
+              ]
+            : [],
+        ),
+      );
+      lines.push(primary?.url ?? f.sourceUrl);
+      continue;
+    }
     lines.push(f.sourceUrl);
     const seen = new Set([f.sourceUrl]);
     for (const pub of f.advisoryPublications)
@@ -185,6 +220,7 @@ export async function renderVulnerabilityBatch(
   const json = format === "json";
   let failed = 0;
   let checked = 0;
+  const excerpts = json || verbose ? undefined : new Map<string, number>();
   const results = items.map((item, i) => {
     const target = labels[i] as string;
     const heading = `[${i + 1}] ${sanitizeTerminalText(target)}`;
@@ -233,6 +269,8 @@ export async function renderVulnerabilityBatch(
         params.targets[i]?.version,
         verbose,
         options.width ?? 80,
+        i + 1,
+        excerpts,
       ).flatMap((line) =>
         wrapTerminalProse(sanitizeTerminalText(line), options.width),
       ),

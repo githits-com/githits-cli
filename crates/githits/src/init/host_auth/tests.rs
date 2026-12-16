@@ -76,7 +76,7 @@ async fn manual_only_targets_skip_all_commands_and_prompts() {
         hosts.remaining.insert(id, &catalog.hosts[id]);
     }
     hosts
-        .authenticate(&paths, Scope::Project, &IndexMap::new(), &ui, |_| {
+        .authenticate(&paths, Scope::Project, &IndexMap::new(), &ui, async |_| {
             panic!("unexpected prompt")
         })
         .await;
@@ -289,7 +289,7 @@ mod unix {
         let mut hosts = Hosted::selected(&catalog, &install, &selected);
         let before = tcgetattr(std::io::stdin()).unwrap();
         hosts
-            .authenticate(&paths, options.scope, &scans, &ui, |prompt| {
+            .authenticate(&paths, options.scope, &scans, &ui, async |prompt| {
                 assert_eq!(tcgetattr(std::io::stdin()).unwrap(), before);
                 match (case, prompt) {
                     ("unsupported" | "already" | "unknown", _) => panic!("unexpected consent"),
@@ -366,7 +366,7 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             .insert("codex-cli", &catalog.hosts["codex-cli"]);
         let mut prompts = vec![];
         hosts
-            .authenticate(&paths, Scope::User, &scans, &ui, |prompt| {
+            .authenticate(&paths, Scope::User, &scans, &ui, async |prompt| {
                 prompts.push(prompt);
                 if prompt == Prompt::SignIn {
                     Choice::Yes

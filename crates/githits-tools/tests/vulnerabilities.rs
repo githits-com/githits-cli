@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Lifecycle, Related, UpgradePaths};
 
 #[derive(Debug, PartialEq)]
 struct Call {
@@ -166,7 +166,14 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(
             calls[0].fields,
-            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+            [
+                Coverage,
+                Advisories,
+                UpgradePaths,
+                Bundled,
+                Related,
+                Lifecycle
+            ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
         assert_eq!(calls[1].fields, [Advisories]);
@@ -250,7 +257,14 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
         let calls = api.calls.lock().unwrap();
         assert_eq!(
             calls[0].fields,
-            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+            [
+                Coverage,
+                Advisories,
+                UpgradePaths,
+                Bundled,
+                Related,
+                Lifecycle
+            ]
         );
         assert_eq!(calls[1].fields, [Related]);
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
@@ -418,7 +432,14 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         assert_eq!(calls[0].version.as_deref(), Some(version));
         assert_eq!(
             calls[0].fields,
-            [Coverage, Advisories, UpgradePaths, Bundled, Related]
+            [
+                Coverage,
+                Advisories,
+                UpgradePaths,
+                Bundled,
+                Related,
+                Lifecycle
+            ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
     }
@@ -863,6 +884,47 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
 }
 
 #[tokio::test]
+async fn support_and_advisory_gaps_precede_the_findings() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[row("GHSA-example")], 1, None, false);
+    summary(&mut report, 1, &[]);
+    report["lifecycle"] = json!({"findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Fixture","line":"2","version":"2.0.0","scope":"Security",
+            "status":"conflicting","ends_on":null,"stale":false,"gaps":[],"security_evidence":[]}
+    });
+    report["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{
+        "check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","advisory_id":"CVE-other","retry_at":null
+    }]);
+    let direct = input("npm:fixture@2.0.0", Format::Text);
+    let mut scoped = input("npm:fixture@2.0.0", Format::Text);
+    scoped.advisory_scope = Some("all".into());
+    scoped.min_severity = Some("medium".into());
+    let mut filtered = report.clone();
+    filtered["lifecycle"] = Value::Null;
+    filtered["filters"]["advisory_scope"] = json!("all");
+    filtered["filters"]["min_severity"] = json!("medium");
+
+    for (query, response, heading) in [
+        (direct, report, "security support is disputed"),
+        (scoped, filtered, "severity >= medium"),
+    ] {
+        let api = Fixture::new([Ok(response)]);
+        let outcome = query.prepare().unwrap().run(&api).await.unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            let gap = text.find("CVE-other").unwrap();
+            assert!(text.find(heading).unwrap() < gap);
+            assert!(gap < text.find("GHSA-example").unwrap());
+        }
+    }
+}
+
+#[tokio::test]
 async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut clear = page(&[], 0, None, false);
@@ -950,6 +1012,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 UpgradePaths,
                 Bundled,
                 Related,
+                Lifecycle,
                 TransitiveAdvisories,
                 Evidence
             ]

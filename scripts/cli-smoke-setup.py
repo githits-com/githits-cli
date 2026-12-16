@@ -136,9 +136,11 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
         home = Path(root)
         agent = home / (".codeium/windsurf" if "--local" in args else ".cursor")
         agent.mkdir(parents=True)
-        config = home / ".mcp.json"
+        cwd = home / "project" if "--project" in args else home
+        config = cwd / ".mcp.json"
         original = '{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}'
         if "--project" in args:
+            cwd.mkdir()
             config.write_text(original)
         env = {
             "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
@@ -149,7 +151,7 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
         if telemetry:
             env["GITHITS_TELEMETRY"] = "1"
         master, slave = terminal(stack)
-        with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
+        with subprocess.Popen([*cli, *args], cwd=cwd, env=env, stdin=slave,
                               stdout=slave, stderr=subprocess.PIPE) as child:
             slave.close()
             try:
@@ -1240,40 +1242,239 @@ path.write_text(json.dumps({"mcpServers":servers}))
     print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
 
 
-def check_uninstall_terminal(native):
+def check_uninstall_terminal(commands):
     import select
+    import termios
+    import time
+    from compare_uninstall import snapshot
 
-    # Until guided input lands, a terminal must neither imply consent nor
-    # silently fall back to redirected instructions.
-    for args, interactive in [(["uninstall"], True),
-                              (["init", "uninstall", "--project"], True),
-                              (["uninstall", "--keep-guidance"], False)]:
+    def execute(cli, args, steps, scenario="files"):
         with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
-            home = Path(root)
-            path = home / ".cursor/mcp.json"
-            path.parent.mkdir()
-            original = b'{"mcpServers":{"githits":{}}}'
-            path.write_bytes(original)
+            base = Path(root).resolve()
+            home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
+            for folder in (home, cwd, binaries):
+                folder.mkdir()
+            env = dict(HOME=str(home), PATH=str(binaries), XDG_CONFIG_HOME=str(home),
+                       NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
+                       GITHITS_AUTH_STORAGE="file")
+            (binaries / "which").symlink_to("/usr/bin/which")
+            for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
+            if scenario in ("gemini", "claude"):
+                path = home / (".gemini/settings.json" if scenario == "gemini" else ".claude.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(home / cursor)
+                if scenario == "claude":
+                    (home / cursor).write_text('{"mcpServers":{"githits":{"command":42}}}')
+                    stub = binaries / "claude"
+                    stub.write_bytes(b"#!/bin/sh\nexit 0\n")
+                    stub.chmod(0o755)
+            if scenario == "cross-reverse":
+                (cwd / ".cursor").mkdir()
+                (home / cursor).rename(cwd / cursor)
+                (home / cursor).symlink_to(cwd / cursor)
+            if scenario == "cross-invalid":
+                (home / cursor).write_bytes(b'{"other":"\xff","mcpServers":{"githits":{}}}')
+            if scenario in ("cross", "cross-invalid"):
+                (cwd / ".cursor").mkdir()
+                (cwd / cursor).symlink_to(home / cursor)
+            if scenario == "home":
+                cwd = home
+            if scenario == "shared":
+                (home / cursor).rename(home / "shared.json")
+                (home / cursor).symlink_to("../shared.json")
+                (home / windsurf).unlink()
+                (home / windsurf).symlink_to("../../shared.json")
+            if scenario in ("guidance", "permission", "mixed"):
+                (home / cursor).unlink()
+                (home / windsurf).unlink()
+                config = home / ".kiro/settings/mcp.json"
+                config.parent.mkdir(parents=True)
+                config.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"}}}')
+                block = home / ".kiro/steering/AGENTS.md"
+                block.parent.mkdir()
+                block.write_bytes(b"\xff\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "permission":
+                    block.write_bytes(b"<!-- githits -->\nold\n<!-- githits -->\n")
+                    block.parent.chmod(0o555)
+                    stack.callback(block.parent.chmod, 0o755)
+                if scenario == "mixed":
+                    broken = home / ".qwen/settings.json"
+                    broken.parent.mkdir(parents=True)
+                    broken.write_bytes(b"{")
+                kept = home / ".cline/skills/githits-mcp/SKILL.md"
+                kept.parent.mkdir(parents=True)
+                kept.write_bytes(b"old")
+            if scenario == "broken":
+                broken = home / ".kiro/settings/mcp.json"
+                broken.parent.mkdir(parents=True)
+                broken.write_bytes(b"{private-sentinel")
+            for path in {home / skill, cwd / skill}:
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"cli")
+            if scenario == "mcp-only":
+                (home / skill).unlink()
+            if scenario == "references":
+                refs = (home / skill).parent / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("keep")
+                ((cwd / skill).parent / "references").symlink_to(refs)
+            if scenario in ("linked-guidance", "reverse-guidance"):
+                (cwd / skill).unlink()
+                (cwd / skill).parent.rmdir()
+                (cwd / ".agents/skills").rmdir()
+                (cwd / ".agents/skills").symlink_to(home / ".agents/skills")
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "linked-guidance":
+                    (cwd / "CLAUDE.md").symlink_to(agent)
+                else:
+                    agent.rename(cwd / "CLAUDE.md")
+                    agent.symlink_to(cwd / "CLAUDE.md")
+            before = snapshot(base)
             master, slave = terminal(stack)
-            result = subprocess.run(
-                [*native, *args], cwd=root,
-                env=dict(HOME=root, PATH=root, NO_COLOR="1", npm_lifecycle_event="npx"),
-                stdin=slave if interactive else subprocess.DEVNULL,
-                stdout=slave, stderr=slave, timeout=10,
-            )
-            # macOS discards unread output when the last slave closes.
-            chunks = []
-            while select.select([master], [], [], 0)[0]:
-                chunks.append(master.read(4096))
-            output = b"".join(chunks).decode().replace("\r", "")
-            assert result.returncode == int(interactive) and path.read_bytes() == original
-            assert all(len(line) <= 48 or line.startswith("    npx ") for line in output.splitlines()), output
-            if interactive:
-                assert "Interactive uninstall is unavailable" in output, output
-                assert "    npx -y githits@latest uninstall --yes" in output
-                assert "    npx -y githits@latest uninstall --project --yes" in output
+            output = bytearray()
+            with subprocess.Popen([*cli, *args], cwd=cwd, env=env,
+                                  stdin=slave if steps else subprocess.DEVNULL,
+                                  stdout=slave, stderr=subprocess.PIPE) as child:
+                try:
+                    for prompt, answer in steps:
+                        start = len(output)
+                        deadline = time.monotonic() + 10
+                        while prompt not in output[start:]:
+                            assert time.monotonic() < deadline and child.poll() is None, (prompt, output[-500:])
+                            if select.select([master], [], [], 0.1)[0]:
+                                output.extend(master.read(8192))
+                        while termios.tcgetattr(slave)[3] & termios.ICANON:
+                            assert time.monotonic() < deadline, (prompt, output[-500:])
+                            time.sleep(0.001)
+                        master.write(answer)
+                    deadline = time.monotonic() + 10
+                    while child.poll() is None or select.select([master], [], [], 0)[0]:
+                        assert time.monotonic() < deadline, output[-500:]
+                        if select.select([master], [], [], 0.1)[0]:
+                            output.extend(master.read(8192))
+                    assert not child.stderr.read(), args
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+            return child.returncode, bytes(output).replace(b"\r", b""), before, snapshot(base)
+
+    cursor = ".cursor/mcp.json"
+    windsurf = ".codeium/windsurf/mcp_config.json"
+    skill = ".agents/skills/githits-code/SKILL.md"
+    scope = b"What should GitHits be removed from?"
+    tools = b"Select which tools"
+    project = b"Remove GitHits MCP config"
+    user = [(scope, b"\r")]
+    cases = [
+        ("uninstall --keep-guidance", [], 0, []),
+        ("uninstall", user + [(tools, b"\r")], 0, [cursor, windsurf, skill]),
+        ("init uninstall", user + [(tools, b" \r")], 0, [windsurf]),
+        ("uninstall --keep-guidance", user + [(tools, b"\r")], 0, [cursor, windsurf]),
+        ("uninstall", user + [(tools, b"a\r")], 0, []),
+        ("uninstall --no-color", user + [(tools, b" \r")], 1, [windsurf]),
+        ("init --project uninstall", [(project, b"\r")], 0, []),
+        ("init uninstall --project --keep-guidance", [(project, b"y\r")], 0, [".mcp.json"]),
+        ("uninstall", [(scope, b"\x1b[B\r"), (project, b"y\r")], 0, [".mcp.json", skill]),
+    ]
+    for erase in (b"\x15", b"\x17", b"\x1b\x7f"):
+        cases.append(("uninstall --project", [(project, b"yes" + erase + b"\r")], 0, []))
+    for key, status in [(b"\x04", 0), (b"\x03", -signal.SIGINT)]:
+        cases += [("uninstall", [(scope, key)], status, []),
+                  ("uninstall", user + [(tools, key)], status, []),
+                  ("uninstall --project", [(project, key)], status, [])]
+    for flags, steps, status, changed in cases:
+        results = [execute(cli, flags.split(), steps, "broken" if status == 1 else "files") for cli in commands]
+        for code, output, before, after in results:
+            assert code == status, (flags, steps, code, output[-500:])
+            if not changed:
+                assert before == after, (flags, steps)
+            for path in changed:
+                key = Path("project" if ".mcp.json" in changed else "home") / path
+                assert key in before and (key not in after if path == skill else
+                                          json.loads(after[key])["mcpServers"] == {"other": {}}), (flags, path)
+        assert results[0][3] == results[1][3], (flags, steps)
+        native = results[1][1]
+        assert b"private-sentinel" not in native
+        if changed == [windsurf]:
+            assert b"Kept GitHits guidance in 1 place other tools may still use." in b" ".join(native.split()), native
+            assert after[Path("home") / skill] == before[Path("home") / skill]
+        if status == 1:
+            assert b"Kiro (cannot inspect config)" in native, native
+            assert b"Fix the file, then run this again:" in b" ".join(native.split()), native
+            assert b"\n      npx -y githits@latest uninstall\n" in native and b"--yes" not in native, native
+        if steps and steps[-1][1] in (b"\x03", b"\x04"):
+            assert b"Uninstall cancelled. No changes made." in native, native
+        if steps and steps[-1][0] == project and steps[-1][1].endswith(b"\r") and not changed:
+            assert b"Project uninstall skipped. No changes made." in native, native
+        if not steps:
+            assert all(len(line) <= 48 or line.startswith(b"    npx ") for line in native.splitlines())
+            assert b"    npx -y githits@latest uninstall --project --yes --keep-guidance" in results[1][1]
+    for cli in commands:
+        code, output, before, after = execute(cli, ["uninstall"], user + [(tools, b"\r")], "guidance")
+        assert code == 1 and b"npx -y githits@latest uninstall" not in output, output
+        assert b"<!-- githits -->" in output and b"AGENTS.md" in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+        code, output, _, after = execute(cli, ["uninstall", "--yes"], [], "shared")
+        assert code == 0 and json.loads(after[Path("home/shared.json")])["mcpServers"] == {"other": {}}, output
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "shared")
+    assert code == 1 and before == after, output
+    text = b" ".join(output.split())
+    assert b"Windsurf and Cursor share the GitHits entry in `~/shared.json`." in text, text
+    assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
+    assert b"completed with errors" not in text and b"--yes" not in text, text
+    for text in (b"not today", b"yes please"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project"],
+            [(project, text + b"\r"), (b"Type y or n, then press Enter.", b"\x04")])
+        assert code == 0 and before == after, output
+        assert b"Uninstall cancelled. No changes made." in output, output
+    for scenario, name in [("gemini", b"Gemini CLI"), ("claude", b"Claude Code")]:
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and before == after, output
+        assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
+    code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
+    assert code == 0 and b"Kept GitHits guidance" not in output, output
+    for scenario in ("linked-guidance", "reverse-guidance", "references"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project", "--yes"], [], scenario)
+        assert code == 0 and {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {Path("project/.mcp.json")}, output
+        text = b" ".join(output.split())
+        if scenario == "references":
+            assert b"Kept `./.agents/skills/githits-code/references`: it links to your user folder `~/.agents/skills/githits-code/references`." in text, text
+            continue
+        if scenario == "linked-guidance":
+            assert b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`." in text, text
+        else:
+            assert b"Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it." in text, text
+        assert b"Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`." in text, text
+    for scenario in ("cross", "cross-invalid", "cross-reverse", "home"):
+        for args, steps in [(["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(commands[1], args, steps, scenario)
+            assert code == 1 and before == after, output
+            text = b" ".join(output.split())
+            assert text.endswith(b"No changes made."), text
+            assert b"run in a terminal:" in text, text
+            if scenario != "home":
+                assert b"Cursor config is the same file as your user Cursor config" in text, text
+                assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
-                assert "    npx -y githits@latest uninstall --project --yes --keep-guidance" in output
+                assert b"Your home folder is not a project" in text and b"--project" not in text, text
+    for scenario in ("permission", "mixed"):
+        if scenario == "permission" and os.geteuid() == 0:
+            continue
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and b"AGENTS.md" in output, output
+        if scenario == "mixed":
+            assert b"npx -y githits@latest uninstall --keep-guidance" in output, output
+        else:
+            assert b"npx -y githits@latest uninstall" not in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+    print(f"PASS interactive uninstall ({len(cases)+21} cases)")
 
 
 def compare_terminal_yes(commands):
@@ -1370,6 +1571,11 @@ fi
                     (home / "commands").write_text("")
                 with ExitStack() as stack:
                     master, slave = terminal(stack)
+                    # Inspect the CLI's actual bytes. macOS can expand a single
+                    # LF to CR CR LF in a PTY with output processing enabled.
+                    mode = termios.tcgetattr(slave)
+                    mode[1] &= ~termios.ONLCR
+                    termios.tcsetattr(slave, termios.TCSANOW, mode)
                     termios.tcsetwinsize(slave, (24, width))
                     with subprocess.Popen([*cli, *args], env=env, cwd=cwd,
                                           stdin=slave, stdout=slave, stderr=subprocess.PIPE) as child:
@@ -1505,8 +1711,10 @@ def main():
 
     commands = (typescript, native)
     if os.name != "nt":
-        check_uninstall_terminal(native)
+        check_uninstall_terminal(commands)
         compare_terminal_yes(commands)
+        from compare_guided import compare_guided
+        compare_guided(commands)
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")

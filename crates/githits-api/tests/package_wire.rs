@@ -43,7 +43,12 @@ async fn encodes_a_scoped_package_and_reports_success_diagnostics() {
             registry: "npm",
             name: "@scope/name",
             version: Some("4.21.2+fixture"),
-            groups: &[DataGroup::SelectedVersion, DataGroup::ChangelogBody],
+            groups: &[
+                DataGroup::SelectedVersion,
+                DataGroup::ChangelogBody,
+                DataGroup::Lifecycle,
+                DataGroup::AdvisoryHistory,
+            ],
         })
         .await
         .unwrap();
@@ -58,7 +63,7 @@ async fn encodes_a_scoped_package_and_reports_success_diagnostics() {
         BTreeMap::from([
             (
                 "fields".into(),
-                "selected_version,selected_version.changelog.body".into()
+                "selected_version,selected_version.changelog.body,selected_version.lifecycle,advisory_history".into()
             ),
             ("version".into(), "4.21.2+fixture".into()),
         ])

@@ -81,7 +81,7 @@ struct SetupFlags {
     json: bool,
 }
 
-fn invalid(message: &str, json: bool) -> ExitCode {
+pub(super) fn invalid(message: &str, json: bool) -> ExitCode {
     if json {
         let value = json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false});
         eprintln!("{value}");
@@ -233,6 +233,7 @@ pub(super) fn entry<'a>(
     scan: &Scan,
     options: Options,
     paths: &Paths<'_>,
+    detection: bool,
 ) -> Entry<'a> {
     let base = if options.scope == Scope::Project {
         paths.cwd
@@ -295,7 +296,9 @@ pub(super) fn entry<'a>(
                     .as_ref()
                     .and_then(|error| report::file_issue(path, error, paths, None))
                 {
-                    if conflict {
+                    if !detection {
+                        format!("{issue}.")
+                    } else if conflict {
                         format!("{issue}, then run detection again.")
                     } else {
                         format!("{issue}. Rerun detection after resolving it.")
@@ -306,7 +309,11 @@ pub(super) fn entry<'a>(
                     } else {
                         report::disabled(&name)
                     };
-                    format!("{reason} Rerun detection after resolving it.")
+                    if detection {
+                        format!("{reason} Rerun detection after resolving it.")
+                    } else {
+                        reason
+                    }
                 };
                 Some(recovery)
             }
@@ -435,11 +442,8 @@ impl InitArgs {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return report::plain(&catalog, options, self.yes);
             }
-            if !self.yes {
-                eprintln!(
-                    "Interactive setup is unavailable in this native build. Run `githits init --detect-agents` to inspect installed tools."
-                );
-                return ExitCode::FAILURE;
+            if !self.yes && !crate::terminal::can_prompt() {
+                return report::plain(&catalog, options, false);
             }
         }
         let fail = |message| {
@@ -467,9 +471,13 @@ impl InitArgs {
                 &catalog,
                 &paths,
                 options,
-                self.setup.skip_login,
-                self.setup.no_browser,
-                self.setup.port,
+                super::terminal::Flow {
+                    guided: !self.yes,
+                    ask_guidance: !self.yes && !self.setup.guidance && !self.setup.no_guidance,
+                    skip_login: self.setup.skip_login,
+                    no_browser: self.setup.no_browser,
+                    port: self.setup.port,
+                },
             )
             .await;
         }
@@ -480,7 +488,7 @@ impl InitArgs {
         }
         let entries: Vec<_> = scans
             .into_iter()
-            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths))
+            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths, true))
             .collect();
         if self.setup.json {
             report::json(&entries, options);

@@ -42,6 +42,10 @@ fn session_namespace(scope: &str) -> &str {
 
 impl LocalAuth {
     pub(super) fn configured(scope: String) -> Result<Self, Failure> {
+        Self::resolve(scope).map_err(super::StorageError::into_failure)
+    }
+
+    pub(super) fn resolve(scope: String) -> Result<Self, super::StorageError> {
         let (mode, config_path) = super::storage_mode()?;
         let mut storage = Self::open(scope, mode)?;
         storage.config_path = config_path;
@@ -130,13 +134,14 @@ impl LocalAuth {
         })
     }
 
-    pub(super) fn unavailable_keychain_settings(&self, error: &Failure) -> Option<String> {
-        (self.mode == StorageMode::Keychain && error.message.starts_with(KEYCHAIN_UNAVAILABLE))
-            .then(|| {
+    pub(super) fn unavailable_keychain_settings(&self, message: &str) -> Option<String> {
+        (self.mode == StorageMode::Keychain && message.starts_with(KEYCHAIN_UNAVAILABLE)).then(
+            || {
                 super::settings_path(&self.config_path)
                     .display()
                     .to_string()
-            })
+            },
+        )
     }
 
     fn keychain_error(&self, error: keyring_core::Error) -> Failure {

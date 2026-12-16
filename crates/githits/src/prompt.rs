@@ -5,7 +5,11 @@ mod render;
 mod tests;
 
 use console::{Key, Term};
+#[cfg(unix)]
+use nix::sys::termios::{self, SetArg};
 use std::io;
+#[cfg(windows)]
+use winsafe::{HSTD, co};
 
 #[derive(Default)]
 pub(crate) struct Choice {
@@ -32,7 +36,21 @@ impl Choice {
 enum Mode {
     Select,
     Multi,
-    Confirm { default: bool, input: Option<bool> },
+    Confirm {
+        answer: bool,
+        input: String,
+        invalid: bool,
+    },
+}
+
+impl Mode {
+    fn confirmation(default: bool) -> Self {
+        Self::Confirm {
+            answer: default,
+            input: String::new(),
+            invalid: false,
+        }
+    }
 }
 
 struct Prompt {
@@ -75,10 +93,7 @@ pub(crate) async fn confirm(
     default: bool,
     no_color: bool,
 ) -> io::Result<Option<bool>> {
-    let mode = Mode::Confirm {
-        default,
-        input: None,
-    };
+    let mode = Mode::confirmation(default);
     Ok(ask(question, vec![], 0, mode, no_color)
         .await?
         .map(|p| p.confirmed()))
@@ -122,6 +137,13 @@ enum Action {
     Interrupt,
 }
 
+fn erase_word(input: &mut String) {
+    let end = input
+        .trim_end()
+        .trim_end_matches(|c: char| !c.is_whitespace());
+    input.truncate(end.len());
+}
+
 impl Prompt {
     fn checked(&self) -> impl Iterator<Item = usize> + '_ {
         self.choices
@@ -131,30 +153,53 @@ impl Prompt {
     }
 
     fn confirmed(&self) -> bool {
-        let Mode::Confirm { default, input } = self.mode else {
+        let Mode::Confirm { answer, .. } = self.mode else {
             unreachable!()
         };
-        input.unwrap_or(default)
+        answer
     }
 
     fn key(&mut self, key: Key) -> Action {
         match key {
             Key::CtrlC => return Action::Interrupt,
             Key::Escape | Key::Char('\x04') => return Action::Cancel,
-            Key::Enter => return Action::Submit,
             _ => {}
         }
-        if let Mode::Confirm { input, .. } = &mut self.mode {
-            *input = match key {
-                Key::Char('y' | 'Y') => Some(true),
-                Key::Char('n' | 'N') => Some(false),
-                Key::Backspace => None,
+        if let Mode::Confirm {
+            answer,
+            input,
+            invalid,
+        } = &mut self.mode
+        {
+            match key {
+                Key::Enter => {
+                    match input.trim().to_ascii_lowercase().as_str() {
+                        "" => (),
+                        "y" | "yes" => *answer = true,
+                        "n" | "no" => *answer = false,
+                        _ => {
+                            *invalid = true;
+                            return Action::Redraw;
+                        }
+                    }
+                    return Action::Submit;
+                }
+                Key::Char(c) if !c.is_control() => input.push(c),
+                Key::Tab => input.push(' '),
+                Key::Char('\x15') => input.clear(),     // Ctrl-U
+                Key::Char('\x17') => erase_word(input), // Ctrl-W
+                Key::UnknownEscSeq(seq) if seq == ['\x7f'] => erase_word(input), // Alt-Backspace
+                Key::Backspace => {
+                    input.pop();
+                }
                 _ => return Action::Ignore,
-            };
+            }
+            *invalid = false;
             return Action::Redraw;
         }
         let multi = matches!(self.mode, Mode::Multi);
         match key {
+            Key::Enter => return Action::Submit,
             Key::ArrowUp | Key::ArrowDown | Key::Char('j' | 'k') => {
                 let n = self.choices.len();
                 let step = if matches!(key, Key::ArrowUp | Key::Char('k')) {
@@ -194,11 +239,7 @@ impl Prompt {
     fn run(mut self) -> io::Result<Option<Self>> {
         #[cfg(unix)]
         let _mask = ChildMask::block()?;
-        let mut screen = Screen {
-            term: Term::stdout(),
-            lines: 0,
-        };
-        screen.term.hide_cursor()?;
+        let mut screen = Screen::open()?;
         loop {
             let (rows, cols) = screen.term.size();
             let frame = self.frame(rows.into(), cols.into());
@@ -211,8 +252,9 @@ impl Prompt {
                     tcflush(io::stdin(), FlushArg::TCIFLUSH)?;
                 }
                 #[cfg(windows)]
-                winsafe::HSTD::GetStdHandle(winsafe::co::STD_HANDLE::INPUT)
-                    .and_then(|mut input| input.leak().FlushConsoleInputBuffer())
+                screen
+                    .input
+                    .FlushConsoleInputBuffer()
                     .map_err(io::Error::other)?;
             }
             screen.show(&frame)?;
@@ -243,13 +285,53 @@ impl Prompt {
 struct Screen {
     term: Term,
     lines: usize,
+    #[cfg(unix)]
+    original: termios::Termios,
+    #[cfg(windows)]
+    input: HSTD,
+    #[cfg(windows)]
+    original: co::CONSOLE,
 }
 
 impl Screen {
+    fn open() -> io::Result<Self> {
+        // Console restores the saved mode after each key. Keep Ctrl-C a
+        // key through redraws too, until the cursor is visible again.
+        #[cfg(unix)]
+        let original = {
+            use termios::LocalFlags as Flags;
+            let original = termios::tcgetattr(io::stdin())?;
+            let mut keys = original.clone();
+            keys.local_flags
+                .remove(Flags::ISIG | Flags::ICANON | Flags::ECHO | Flags::ECHONL);
+            termios::tcsetattr(io::stdin(), SetArg::TCSANOW, &keys)?;
+            original
+        };
+        #[cfg(windows)]
+        let (input, original) = {
+            // The process owns the standard handle.
+            let input = HSTD::GetStdHandle(co::STD_HANDLE::INPUT)
+                .map_err(io::Error::other)?
+                .leak();
+            let original = input.GetConsoleMode().map_err(io::Error::other)?;
+            input
+                .SetConsoleMode(original & !co::CONSOLE::ENABLE_PROCESSED_INPUT)
+                .map_err(io::Error::other)?;
+            (input, original)
+        };
+        let screen = Self {
+            original,
+            #[cfg(windows)]
+            input,
+            term: Term::stdout(),
+            lines: 0,
+        };
+        screen.term.hide_cursor()?;
+        Ok(screen)
+    }
+
     fn clear(&mut self) -> io::Result<()> {
         if self.lines > 0 {
-            // Between key reads the terminal may echo a key below the frame.
-            self.term.clear_line()?;
             self.term.clear_last_lines(self.lines)?;
             self.lines = 0;
         }
@@ -268,6 +350,10 @@ impl Drop for Screen {
     fn drop(&mut self) {
         let _ = self.clear();
         let _ = self.term.show_cursor();
+        #[cfg(unix)]
+        let _ = termios::tcsetattr(io::stdin(), SetArg::TCSANOW, &self.original);
+        #[cfg(windows)]
+        let _ = self.input.SetConsoleMode(self.original);
     }
 }
 

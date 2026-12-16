@@ -115,12 +115,20 @@ impl VulnerabilityBatchOutcome<'_> {
         self.items.iter().filter(|(_, r)| r.is_err()).count()
     }
 
-    pub fn json(&self, retry: impl Fn(&str) -> String) -> Value {
+    pub fn json(&self, verbose: bool, retry: impl Fn(&str) -> String) -> Value {
         let results: Vec<_> = self
             .items
             .iter()
             .map(|(target, result)| match result {
-                Ok(assessment) => json!({"target": target, "assessment": assessment}),
+                Ok(assessment) => {
+                    let mut row = json!({"target": target, "assessment": assessment});
+                    if let Some(data) =
+                        crate::format::lifecycle_json(assessment.lifecycle.as_ref(), verbose)
+                    {
+                        row["assessment"]["lifecycle"] = data;
+                    }
+                    row
+                }
                 Err(error) => {
                     let details = version_error(error, &retry)
                         .and_then(|error| error.details)
@@ -184,6 +192,14 @@ impl VulnerabilityBatchOutcome<'_> {
                 _ => {}
             }
             lines.push(assessment_summary(assessment));
+            let notices = crate::format::lifecycle::release_sections(
+                assessment.lifecycle.as_ref(),
+                assessment.version.as_deref().unwrap_or_default(),
+                options.width.max(20),
+                options.verbose,
+                false,
+            );
+            let summary_end = lines.len();
             if options.verbose || assessment.coverage_gaps.is_empty() {
                 lines.extend(
                     assessment
@@ -235,6 +251,13 @@ impl VulnerabilityBatchOutcome<'_> {
                     "Verified upgrades: {}",
                     assessment.upgrade_paths.join(", ")
                 ));
+            }
+            if !notices.is_empty() {
+                let separator = if lines.len() > summary_end { "\n" } else { "" };
+                lines.insert(
+                    summary_end,
+                    format!("\n{}{separator}", notices.join("\n\n")),
+                );
             }
         }
         lines

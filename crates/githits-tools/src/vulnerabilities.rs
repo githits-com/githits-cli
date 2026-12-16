@@ -40,7 +40,7 @@ pub struct VulnerabilityQuery {
     scope: Option<VulnerabilityScope>,
     min_severity: Option<VulnerabilitySeverity>,
     include_withdrawn: Option<bool>,
-    include_bundled_details: bool,
+    verbose: bool,
     json_output: bool,
     include_transitive: bool,
     compact_mcp: bool,
@@ -53,6 +53,7 @@ struct RelatedAdvisories {
 
 pub struct VulnerabilityOutcome {
     query: VulnerabilityQuery,
+    lifecycle: Option<githits_api::Lifecycle>,
     package: VulnerabilityPackage,
     summary: VulnerabilitySummary,
     advisories: Vec<VulnerabilityAdvisory>,
@@ -117,7 +118,7 @@ impl VulnerabilityInput {
             scope,
             min_severity,
             include_withdrawn: self.include_withdrawn,
-            include_bundled_details: self.verbose == Some(true),
+            verbose: self.verbose == Some(true),
             include_transitive: self.include_transitive == Some(true),
             compact_mcp: syntax == VulnerabilitySyntax::Mcp
                 && self.format == Format::Text
@@ -135,6 +136,7 @@ impl VulnerabilityQuery {
             UpgradePaths,
             Bundled,
             Related,
+            VulnerabilityGroup::Lifecycle,
         ];
         if self.include_transitive {
             fields.extend([
@@ -157,6 +159,7 @@ impl VulnerabilityQuery {
             after: None,
         };
         let VulnerabilityReport {
+            lifecycle,
             package,
             filters,
             mut vulnerabilities,
@@ -214,7 +217,7 @@ impl VulnerabilityQuery {
             None
         };
 
-        let bundled_advisories = if self.include_bundled_details
+        let bundled_advisories = if self.verbose
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
         {
@@ -240,6 +243,7 @@ impl VulnerabilityQuery {
         };
         Ok(VulnerabilityOutcome {
             query: self,
+            lifecycle,
             package,
             summary,
             advisories,

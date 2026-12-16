@@ -255,7 +255,7 @@ impl<'a> Hosted<'a> {
         scope: Scope,
         scans: &IndexMap<&str, Scan>,
         ui: &Terminal<'_>,
-        mut choose: impl FnMut(Prompt) -> Choice,
+        mut choose: impl AsyncFnMut(Prompt) -> Choice,
     ) {
         let targets = self
             .remaining
@@ -281,17 +281,26 @@ impl<'a> Hosted<'a> {
         let Ok(context) = Context::new(paths, scope) else {
             return;
         };
-        let mut checked = Vec::new();
-        for target in targets {
-            if !target.supported(&context).await {
-                continue;
+        let checks = async {
+            let mut checked = Vec::new();
+            for target in targets {
+                if !target.supported(&context).await {
+                    continue;
+                }
+                if target.family == Family::Claude {
+                    self.claude_login = Some(target.preview());
+                }
+                let status = target.probe(&context).await;
+                if status == Status::Authenticated {
+                    self.confirm(target.id);
+                }
+                checked.push((target, status));
             }
-            if target.family == Family::Claude {
-                self.claude_login = Some(target.preview());
-            }
-            let status = target.probe(&context).await;
-            checked.push((target, status));
-        }
+            checked
+        };
+        let Some(checked) = interactive::probe(checks).await else {
+            return self.cancel(ui);
+        };
         if checked.is_empty() {
             return;
         }
@@ -305,9 +314,6 @@ impl<'a> Hosted<'a> {
                 Status::Unknown => "Sign-in status could not be checked",
             };
             ui.host_line(target.name, label);
-            if status == Status::Authenticated {
-                self.confirm(target.id);
-            }
             if status == Status::Required {
                 required.push(target);
             }
@@ -316,14 +322,14 @@ impl<'a> Hosted<'a> {
         if required.is_empty() {
             return;
         }
-        match choose(Prompt::SignIn) {
+        match choose(Prompt::SignIn).await {
             Choice::Cancel => self.cancel(ui),
             Choice::Skip => (),
             Choice::Yes => {
                 for target in required {
                     ui.host_heading(target.name);
                     println!("    {}\n", target.preview());
-                    match choose(Prompt::Run) {
+                    match choose(Prompt::Run).await {
                         Choice::Cancel => return self.cancel(ui),
                         Choice::Skip => continue,
                         Choice::Yes => (),
@@ -336,9 +342,8 @@ impl<'a> Hosted<'a> {
                     {
                         return self.cancel(ui);
                     }
-                    let status = tokio::select! {
-                        Ok(()) = tokio::signal::ctrl_c() => return self.cancel(ui),
-                        status = target.probe(&context) => status,
+                    let Some(status) = interactive::probe(target.probe(&context)).await else {
+                        return self.cancel(ui);
                     };
                     if exit.is_ok_and(|s| s.success()) && status == Status::Authenticated {
                         self.confirm(target.id);

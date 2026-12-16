@@ -80,9 +80,15 @@ loopback. Disable audit and fail external registry attempts during launch.
    to distinguish a stale version's deprecation, the compiled version lookup
    and the latest-tag advisory. Keep the shipped registry endpoint fixed.
 5. Check redirected JSON, stderr, successful and failing exits, prompts,
-   MCP initialization, a tool call, cancellation and EOF. Exercise SIGINT
-   and SIGTERM on POSIX and console Ctrl-C where supported. Observe the
-   child PID when closing stdin and terminating the outer npm process.
+   MCP initialization, a tool call, cancellation and EOF. Keep stdout free
+   of launcher text. On POSIX send SIGINT directly with piped stdin and
+   SIGTERM directly with both piped and terminal stdin. With terminal stdin
+   the launcher waits for the child without forwarding SIGINT, even when
+   only the launcher PID receives it. Test terminal Ctrl-C through npm.
+   Require one delivery per key and no false cancellation of a subsequent
+   status check. Test Windows console Ctrl-C where supported. Propagate
+   child termination. Observe the child PID when closing stdin and
+   terminating the outer npm process.
    Require child shutdown and no surviving listener. Compare process
    statuses with the equivalent TypeScript path and inspect prompt
    interruption separately.
