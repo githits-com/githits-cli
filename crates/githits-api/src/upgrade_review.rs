@@ -31,7 +31,9 @@ pub struct UpgradeReviewPackage<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpgradeReviewGroup {
-    DirectSecurity,
+    Lifecycle,
+    DirectSecurityAllPublications,
+    TransitiveSecurityPublications,
     DirectSecurityPublications,
     TransitiveSecurity,
     DirectDependencies,
@@ -50,7 +52,9 @@ pub enum UpgradeReviewGroup {
 impl UpgradeReviewGroup {
     fn selector(self) -> &'static str {
         match self {
-            Self::DirectSecurity => "security.direct",
+            Self::Lifecycle => "lifecycle",
+            Self::DirectSecurityAllPublications => "security.direct.all_publications",
+            Self::TransitiveSecurityPublications => "security.transitive.publications",
             Self::DirectSecurityPublications => "security.direct.publications",
             Self::TransitiveSecurity => "security.transitive",
             Self::DirectDependencies => "dependencies.direct",
@@ -75,7 +79,14 @@ pub struct UpgradeReviewBatch {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpgradeLifecycle {
+    pub current: Option<crate::Lifecycle>,
+    pub target: Option<crate::Lifecycle>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UpgradeReview {
+    pub lifecycle: Option<UpgradeLifecycle>,
     pub registry: String,
     pub name: String,
     pub current_version: String,
@@ -168,7 +179,7 @@ pub struct UpgradeAdvisory {
     pub advisory_publications: Vec<UpgradeAdvisoryPublication>,
 }
 
-/// Link and attribution for one original advisory in the target finding.
+/// Link and attribution for one original advisory in a finding.
 #[derive(Debug, Deserialize)]
 pub struct UpgradeAdvisoryPublication {
     pub advisory_id: String,
@@ -195,7 +206,16 @@ pub struct UpgradeTransitivePage {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpgradeTransitivePublication {
+    pub finding_id: String,
+    #[serde(flatten)]
+    pub publication: UpgradeAdvisoryPublication,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UpgradeTransitivePackage {
+    #[serde(default)]
+    pub advisory_publications: Vec<UpgradeTransitivePublication>,
     pub id: String,
     pub registry: String,
     pub name: String,

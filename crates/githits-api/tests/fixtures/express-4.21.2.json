@@ -74,11 +74,12 @@
       }
     }
   },
+  "advisory_history": { "total": 5 },
   "security": {
     "selected_version_affected": false,
     "assessment_status": "non_affecting",
     "unknown_vulnerability_count": 0,
     "affected_vulnerability_count": 0,
-    "package_vulnerability_count": 5
+    "package_vulnerability_count": 8
   }
 }

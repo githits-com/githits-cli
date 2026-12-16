@@ -27,6 +27,7 @@ pub struct VulnerabilityRequest<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VulnerabilityGroup {
+    Lifecycle,
     Summary,
     Coverage,
     Advisories,
@@ -41,6 +42,7 @@ pub enum VulnerabilityGroup {
 impl VulnerabilityGroup {
     fn selector(self) -> &'static str {
         match self {
+            Self::Lifecycle => "lifecycle",
             Self::Summary => "vulnerabilities.summary",
             Self::Coverage => "vulnerabilities.coverage",
             Self::Advisories => "vulnerabilities.advisories",
@@ -74,6 +76,7 @@ pub enum VulnerabilitySeverity {
 
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilityReport {
+    pub lifecycle: Option<crate::Lifecycle>,
     pub package: VulnerabilityPackage,
     pub filters: VulnerabilityFilters,
     pub vulnerabilities: VulnerabilityEvidence,

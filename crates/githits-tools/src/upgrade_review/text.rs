@@ -1,5 +1,8 @@
 use super::{UpgradeReviewOutcome, project::has_changes};
-use crate::format::sanitize;
+use crate::format::{
+    lifecycle::{has_notice, registry_notice, upgrade_support},
+    sanitize,
+};
 use githits_api::{
     UpgradeAdvisory, UpgradeAdvisoryPublication, UpgradeChange, UpgradeChangeGroup,
     UpgradeCompatibility, UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview,
@@ -48,7 +51,7 @@ impl UpgradeReviewOutcome {
         }
         if !batch || options.verbose {
             for review in reviews {
-                report.review(review, self);
+                report.review(review, self, batch);
             }
         }
         report.advisory_sources();
@@ -83,8 +86,10 @@ impl Text {
     }
 
     fn wrapped(&mut self, prefix: &str, value: &str, continuation: &str, style: &str) {
-        let mut line = prefix.to_owned();
-        for word in value.split_whitespace() {
+        let prefix = sanitize(prefix);
+        let mut line = prefix.clone();
+        let clean = sanitize(&value.replace(['\r', '\n', '\t'], " "));
+        for word in clean.split_whitespace() {
             let at_prefix = line == prefix;
             let separator = if at_prefix { "" } else { " " };
             if line.encode_utf16().count() + separator.len() + word.encode_utf16().count()
@@ -193,10 +198,19 @@ impl Text {
         let security = review.security.as_ref();
         let current = security.and_then(|value| value.current.as_ref());
         let target = security.and_then(|value| value.target.as_ref());
-        let deprecation = match target.and_then(|value| value.deprecated) {
-            Some(true) => "deprecated",
-            Some(false) => "not deprecated",
-            None => "deprecation unknown",
+        let deprecation = if review
+            .lifecycle
+            .as_ref()
+            .and_then(|l| l.target.as_ref())
+            .is_some_and(has_notice)
+        {
+            ""
+        } else {
+            match target.and_then(|value| value.deprecated) {
+                Some(true) => "deprecated | ",
+                Some(false) => "not deprecated | ",
+                None => "",
+            }
         };
         let current_unknown = current.map(|value| value.unknown_count);
         let target_unknown = target.map(|value| value.unknown_count);
@@ -266,7 +280,7 @@ impl Text {
         self.wrapped("  ", &identity(review), "    ", "1;36");
         self.evidence(review, outcome, true);
         self.wrapped("    ", &format!(
-            "{deprecation} | {direct} | {transitive} | {} peer dependency changes | {} compatibility notes | {} direct dependency changes | {} dependency issues | {} unknowns",
+            "{deprecation}{direct} | {transitive} | {} peer dependency changes | {} compatibility notes | {} direct dependency changes | {} dependency issues | {} unknowns",
             display_count(peer, "not checked"),
             display_count(notes, "not checked"),
             display_count(dependency_count, "not checked"),
@@ -274,6 +288,7 @@ impl Text {
             review.unknown_details.len(),
         ), "    ", "");
         if !self.options.verbose {
+            self.lifecycle(review, true);
             if let Some(summary) = target {
                 self.compact_target_advisories(&summary.advisories);
             }
@@ -508,13 +523,17 @@ impl Text {
         }
     }
 
-    fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
+    fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome, batch: bool) {
         self.section(&identity(review), "1;36");
         self.guides(review, "  ");
+        self.lifecycle(review, false);
         if let Some(security) = &review.security {
             self.security(review, security);
         }
-        self.deprecation(review.security.as_ref());
+        if !batch {
+            self.advisory_sources();
+        }
+        self.deprecation(review);
         self.section("Changelog statements", "1");
         self.evidence(review, outcome, false);
         if let Some(compatibility) = &review.compatibility {
@@ -658,16 +677,11 @@ impl Text {
             .iter()
             .take(2)
             .map(|advisory| {
-                let mut label = advisory_label(advisory);
-                if let Some(publication) = advisory
-                    .advisory_publications
-                    .iter()
-                    .find(|publication| is_publication_url(&publication.advisory_url))
-                {
-                    use std::fmt::Write as _;
-                    let _ = write!(label, " [{}]", self.advisory_reference(publication));
-                }
-                label
+                format!(
+                    "{}{}",
+                    advisory_label(advisory),
+                    self.references(advisory.advisory_publications.iter(), 1)
+                )
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -675,6 +689,28 @@ impl Text {
             preview.push_str(&format!(" (+{} more confirmed)", ranked.len() - 2));
         }
         self.wrapped("    Open on target: ", &preview, "      ", "");
+    }
+
+    fn references<'a>(
+        &mut self,
+        publications: impl Iterator<Item = &'a UpgradeAdvisoryPublication>,
+        limit: usize,
+    ) -> String {
+        let mut refs = Vec::new();
+        for p in publications.filter(|p| is_publication_url(&p.advisory_url)) {
+            let number = self.advisory_reference(p).to_string();
+            if !refs.contains(&number) {
+                refs.push(number);
+                if refs.len() == limit {
+                    break;
+                }
+            }
+        }
+        if refs.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", refs.join(","))
+        }
     }
 
     fn advisory_reference(&mut self, publication: &UpgradeAdvisoryPublication) -> usize {
@@ -689,13 +725,7 @@ impl Text {
                 });
                 self.advisory_links.len() - 1
             });
-        let source = match publication.source.as_str() {
-            "osv" => "OSV",
-            "vcpkg" => "VCPKG",
-            "github_project" => "GITHUB_PROJECT",
-            "cve_list" => "CVE_LIST",
-            source => source,
-        };
+        let source = super::project::publisher(&publication.source);
         let original = sanitize(&format!("{} ({source})", publication.advisory_id));
         let originals = &mut self.advisory_links[index].originals;
         if !originals.contains(&original) {
@@ -727,7 +757,11 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(5);
         for advisory in advisories.iter().take(limit) {
-            let prefix = format!("    - {}", advisory_label(advisory));
+            let prefix = format!(
+                "    - {}{}",
+                advisory_label(advisory),
+                self.references(advisory.advisory_publications.iter(), usize::MAX)
+            );
             let prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
@@ -769,13 +803,32 @@ impl Text {
                 ),
                 "",
             );
-            if !package.advisory_ids.is_empty() {
-                self.wrapped(
-                    "      Advisories: ",
-                    &package.advisory_ids.join(", "),
-                    "                  ",
-                    "",
-                );
+            // The producer can omit a linked finding from the display ID list.
+            let mut ids: Vec<_> = package.advisory_ids.iter().map(String::as_str).collect();
+            for link in &package.advisory_publications {
+                if !ids.contains(&link.finding_id.as_str())
+                    && is_publication_url(&link.publication.advisory_url)
+                {
+                    ids.push(&link.finding_id);
+                }
+            }
+            if !ids.is_empty() {
+                let ids = ids
+                    .into_iter()
+                    .map(|id| {
+                        let refs = self.references(
+                            package
+                                .advisory_publications
+                                .iter()
+                                .filter(|p| p.finding_id == id)
+                                .map(|p| &p.publication),
+                            usize::MAX,
+                        );
+                        format!("{id}{refs}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.wrapped("      Advisories: ", &ids, "                  ", "");
             }
         }
         self.more_with_verbose(page.entries.len(), limit);
@@ -788,29 +841,104 @@ impl Text {
         }
     }
 
-    fn deprecation(&mut self, security: Option<&UpgradeSecurity>) {
+    fn lifecycle(&mut self, review: &UpgradeReview, compact: bool) {
+        let Some(pair) = &review.lifecycle else {
+            return;
+        };
+        let (indent, body) = if compact {
+            ("    ", "    ")
+        } else {
+            ("", "  ")
+        };
+        let width = self.options.width - body.len();
+        let verbose = self.options.verbose;
+        let support = upgrade_support(pair.current.as_ref(), pair.target.as_ref(), verbose);
+        let current = registry_notice(
+            pair.current.as_ref(),
+            &review.current_version,
+            width,
+            verbose,
+            false,
+        );
+        let target = registry_notice(
+            pair.target.as_ref(),
+            &review.target_version,
+            width,
+            verbose,
+            false,
+        );
+        let mut section = |title: &str, lines: Vec<String>, registry: bool| {
+            if lines.is_empty() {
+                return;
+            }
+            if !compact {
+                self.lines.push(String::new());
+            }
+            self.line(&format!("{indent}{title}"), "1");
+            for line in lines {
+                let style = if registry || line.starts_with("WARNING:") {
+                    "33"
+                } else {
+                    ""
+                };
+                if registry {
+                    self.line(&format!("{body}{line}"), style);
+                } else {
+                    self.wrapped(body, &line, &format!("{body}  "), style);
+                }
+            }
+        };
+        section("Upstream security support", support, false);
+        let mut notice = |title: &str, text: &str| {
+            section(title, text.lines().map(str::to_owned).collect(), true)
+        };
+        let matching_reasons = pair
+            .current
+            .as_ref()
+            .zip(pair.target.as_ref())
+            .is_some_and(|(a, b)| publisher_reasons(a).eq(publisher_reasons(b)));
+        match (current, target) {
+            (Some(a), Some(b)) if a == b && matching_reasons => {
+                notice("Registry notice for both releases", &a)
+            }
+            (current, target) => {
+                if let Some(text) = current {
+                    notice("Current registry notice", &text);
+                }
+                if let Some(text) = target {
+                    notice("Target registry notice", &text);
+                }
+            }
+        }
+    }
+
+    fn deprecation(&mut self, review: &UpgradeReview) {
+        let security = review.security.as_ref();
+        let pair = review.lifecycle.as_ref();
         let current = security
-            .and_then(|value| value.current.as_ref())
-            .and_then(|value| value.deprecated);
-        let target = security.and_then(|value| value.target.as_ref());
-        let target_deprecated = target.and_then(|value| value.deprecated);
-        if current != Some(true) && target_deprecated == Some(false) {
+            .and_then(|s| s.current.as_ref())
+            .is_some_and(|s| s.deprecated == Some(true))
+            && !pair
+                .and_then(|p| p.current.as_ref())
+                .is_some_and(has_notice);
+        let target = security.and_then(|s| s.target.as_ref()).filter(|s| {
+            s.deprecated == Some(true)
+                && !pair.and_then(|p| p.target.as_ref()).is_some_and(has_notice)
+        });
+        if !current && target.is_none() {
             return;
         }
         self.section("Deprecation", "1");
-        if current == Some(true) {
+        if current {
             self.line("  Current: deprecated", "33");
         }
-        match target_deprecated {
-            Some(true) => {
-                let reason = target
-                    .and_then(|value| value.deprecation_reason.as_deref())
-                    .filter(|value| !value.is_empty())
-                    .map_or_else(|| "deprecated".into(), |text| format!("deprecated: {text}"));
-                self.wrapped("  Target: ", &reason, "          ", "33");
-            }
-            None => self.line("  Target: deprecation unknown", "33"),
-            Some(false) => {}
+        if let Some(target) = target {
+            let reason = target
+                .deprecation_reason
+                .as_deref()
+                .filter(|v| !v.is_empty())
+                .map_or_else(|| "deprecated".into(), |text| format!("deprecated: {text}"));
+            self.wrapped("  Target: ", &reason, "          ", "33");
         }
     }
 
@@ -924,6 +1052,14 @@ impl Text {
             );
         }
     }
+}
+
+// Compact notices can share the same 157-character prefix but differ in the advice.
+fn publisher_reasons(data: &githits_api::Lifecycle) -> impl Iterator<Item = Option<&str>> {
+    data.findings
+        .iter()
+        .map(|f| f.reason.as_deref())
+        .chain(data.retained_warnings.iter().map(|w| w.reason.as_deref()))
 }
 
 fn tier_count(label: &str, confident: u32, uncertain: u32) -> String {

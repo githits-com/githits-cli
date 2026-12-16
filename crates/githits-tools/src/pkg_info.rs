@@ -19,12 +19,13 @@ pub(crate) const REGISTRIES: &[&str] = &[
     "pub",
 ];
 
-const COMPACT_GROUPS: [DataGroup; 6] = [
+const COMPACT_GROUPS: &[DataGroup] = &[
     DataGroup::Package,
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
+    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
 ];
 

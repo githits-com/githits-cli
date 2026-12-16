@@ -70,6 +70,7 @@
       }
     }
   },
+  "advisory_history": { "total": 0 },
   "security": {
     "selected_version_affected": false,
     "assessment_status": "non_affecting",

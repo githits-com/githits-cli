@@ -235,6 +235,10 @@ impl ToolError {
             },
             ApiError::Forbidden => Self::new("ACCESS_DENIED", message, false),
             ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
+            ApiError::RegistryWithdrawn { detail } => Self {
+                details: Some(json!({"reason":"registry_withdrawn"})),
+                ..Self::new("NOT_FOUND", detail.unwrap_or(message), false)
+            },
             ApiError::PackageNotFound => {
                 let message = target.map_or(message, |target| {
                     format!(

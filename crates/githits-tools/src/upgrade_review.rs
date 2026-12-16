@@ -56,6 +56,7 @@ pub struct UpgradeReviewQuery {
 }
 
 pub struct UpgradeReviewOutcome {
+    verbose: bool,
     batch: UpgradeReviewBatch,
     changes: Option<Changes>,
 }
@@ -184,18 +185,19 @@ impl UpgradeReviewQuery {
     pub async fn run(self, api: &impl UpgradeReviewApi) -> Result<UpgradeReviewOutcome, ToolError> {
         use UpgradeReviewGroup::{
             Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
-            DirectSecurity, DirectSecurityPublications, MigrationGuides, RiskCoverage,
-            StatementClassification, StatementCoverage, StatementFullText, TransitiveDependencies,
-            TransitiveSecurity,
+            DirectSecurityAllPublications, DirectSecurityPublications, Lifecycle, MigrationGuides,
+            RiskCoverage, StatementClassification, StatementCoverage, StatementFullText,
+            TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
         };
         let compact = self.packages.len() > 1 && self.format == Format::Text && !self.verbose;
         let direct_security = if compact {
             DirectSecurityPublications
         } else {
-            DirectSecurity
+            DirectSecurityAllPublications
         };
         let mut fields = vec![
             direct_security,
+            Lifecycle,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
@@ -209,7 +211,11 @@ impl UpgradeReviewQuery {
         }
         fields.extend([RiskCoverage, MigrationGuides]);
         if self.include_transitive_security {
-            fields.push(TransitiveSecurity);
+            fields.push(if compact {
+                TransitiveSecurity
+            } else {
+                TransitiveSecurityPublications
+            });
         }
         if self.include_dependency_issues {
             fields.push(DependencyIssues);
@@ -243,6 +249,7 @@ impl UpgradeReviewQuery {
             return Err(ToolError::from_batch_api(ApiError::MalformedResponse));
         }
         Ok(UpgradeReviewOutcome {
+            verbose: self.verbose,
             batch,
             changes: self.changes,
         })
