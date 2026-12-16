@@ -1392,6 +1392,7 @@ describe("initAction", () => {
     expect(process.exitCode).toBe(1);
     const payload = JSON.parse(getErrorOutput()[0] ?? "{}");
     expect(payload.code).toBe("INVALID_ARGUMENT");
+    expect(payload.retryable).toBe(false);
     expect(payload.error).toContain("cannot use project-level install");
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
   });
@@ -7371,6 +7372,29 @@ describe("initUninstallAction", () => {
     );
   });
 
+  it("asks only about config when the user keeps project guidance", async () => {
+    const fs = createFsWithDetection(["/repo"], {
+      "/repo/.mcp.json": '{"mcpServers":{"GitHits":{}}}',
+    });
+    fs.getCwd = () => "/repo";
+    const promptService = createMockPromptService({
+      confirm: mock(async () => false),
+    });
+    await initUninstallAction(
+      { project: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService,
+        execService: createMockExecService(),
+      },
+    );
+    expect(promptService.confirm).toHaveBeenCalledWith(
+      "Remove GitHits MCP config from this project?",
+      false,
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+  });
+
   it("preserves project guidance-only state with --keep-guidance", async () => {
     const configFiles = createProjectGuidanceOnlyFiles();
     const original = { ...configFiles };
@@ -8286,6 +8310,9 @@ describe("initUninstallAction", () => {
 
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     const logCalls = getLogOutput();
+    expect(logCalls.join(" ")).toContain(
+      "all configured tools for your user account",
+    );
     expect(
       logCalls.some((msg) =>
         msg.includes("npx -y githits@latest uninstall --yes"),
@@ -10948,8 +10975,31 @@ describe("registerInitCommand", () => {
     expect(process.exitCode).toBe(1);
     expect(JSON.parse(getErrorOutput().join(""))).toMatchObject({
       code: "INVALID_ARGUMENT",
+      retryable: false,
       error: expect.stringContaining("Unknown init action: foo"),
     });
+  });
+
+  it("preserves project scope and wraps an unknown action without wrapping the command", async () => {
+    const width = Object.getOwnPropertyDescriptor(process.stderr, "columns");
+    Object.defineProperty(process.stderr, "columns", {
+      configurable: true,
+      value: 40,
+    });
+    try {
+      await parseRegisteredInit([
+        "init",
+        "--project",
+        "uninstall-project-now",
+        "--yes",
+      ]);
+      const lines = getErrorOutput().join("").split("\n");
+      expect(lines.pop()).toBe("  npx -y githits@latest uninstall --project");
+      expect(lines.every((line) => line.length <= 40)).toBe(true);
+    } finally {
+      if (width) Object.defineProperty(process.stderr, "columns", width);
+      else Reflect.deleteProperty(process.stderr, "columns");
+    }
   });
 
   it("rejects unknown init action with generic guidance", async () => {

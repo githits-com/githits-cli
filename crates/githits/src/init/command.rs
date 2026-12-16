@@ -53,12 +53,9 @@ pub(crate) struct InitArgs {
     json: bool,
 }
 
-fn invalid(message: &str, json: bool, parser: bool) -> ExitCode {
+fn invalid(message: &str, json: bool) -> ExitCode {
     if json {
-        let mut value = json!({"error":message,"code":"INVALID_ARGUMENT"});
-        if parser {
-            value["retryable"] = json!(false);
-        }
+        let value = json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false});
         eprintln!("{value}");
     } else {
         eprintln!("{message}");
@@ -299,16 +296,21 @@ impl InitArgs {
                     self.actions.len()
                 ),
                 self.json,
-                true,
             );
         }
         if let Some(action) = self.actions.first() {
+            let mut reason =
+                format!("Unknown init action: {action}.\nTo remove GitHits from your tools, run:");
+            if !self.json {
+                reason = githits_tools::wrap_terminal_prose(
+                    &reason,
+                    crate::terminal::stderr_width(80).max(40),
+                );
+            }
+            let project = if self.project { " --project" } else { "" };
             return invalid(
-                &format!(
-                    "Unknown init action: {action}.\nTo remove GitHits from your tools, run:\n  npx -y githits@latest uninstall"
-                ),
+                &format!("{reason}\n  npx -y githits@latest uninstall{project}"),
                 self.json,
-                false,
             );
         }
         let staged = self.install_agents.is_some() || self.detect_agents;
@@ -324,7 +326,7 @@ impl InitArgs {
             None
         };
         if let Some(message) = error {
-            return invalid(message, self.json, false);
+            return invalid(message, self.json);
         }
         let options = Options {
             scope: if self.project {

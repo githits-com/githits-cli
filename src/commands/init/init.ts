@@ -2207,9 +2207,20 @@ function getStagedModeCount(options: InitOptions): number {
   ].filter(Boolean).length;
 }
 
-function failInitArgument(message: string, json: boolean | undefined): void {
+function failInitArgument(
+  message: string,
+  json: boolean | undefined,
+  detectedIds?: string[],
+): void {
   if (json) {
-    console.error(JSON.stringify({ error: message, code: "INVALID_ARGUMENT" }));
+    console.error(
+      JSON.stringify({
+        error: message,
+        code: "INVALID_ARGUMENT",
+        retryable: false,
+        detectedIds,
+      }),
+    );
   } else {
     console.error(message);
   }
@@ -2328,32 +2339,15 @@ function validateInstallAgentIds(
   return { ok: true };
 }
 
-function printInstallValidationFailure(
-  failure: { message: string; detectedIds: string[] },
-  json: boolean | undefined,
+function failWithUninstallCommand(
+  reason: string,
+  options: InitUninstallOptions,
+  json?: boolean,
 ): void {
-  if (json) {
-    console.error(
-      JSON.stringify({
-        error: failure.message,
-        code: "INVALID_ARGUMENT",
-        detectedIds: failure.detectedIds,
-      }),
-    );
-  } else {
-    console.error(failure.message);
-  }
-  process.exitCode = 1;
-}
-
-function failUnknownInitAction(
-  action: string,
-  json: boolean | undefined,
-): void {
-  failInitArgument(
-    `Unknown init action: ${action}.\nTo remove GitHits from your tools, run:\n  ${UNINSTALL_COMMAND}`,
-    json,
-  );
+  const message = json
+    ? reason
+    : wrapInitProse(reason, process.stderr.columns).join("\n");
+  failInitArgument(`${message}\n  ${uninstallCommand(options)}`, json);
 }
 
 interface ProjectSetupScope {
@@ -2707,7 +2701,7 @@ async function runInstallAgentsMode(
           : `\n${wrapInitProse(detail).join("\n")}\n\n  ${retry}`;
       }
     }
-    printInstallValidationFailure(validation, options.json);
+    failInitArgument(validation.message, options.json, validation.detectedIds);
     return;
   }
 
@@ -3642,7 +3636,9 @@ async function runProjectMcpUninstall(
     let accepted: boolean;
     try {
       accepted = await promptService.confirm(
-        "Remove GitHits MCP config and guidance from this project?",
+        options.keepGuidance
+          ? "Remove GitHits MCP config from this project?"
+          : "Remove GitHits MCP config and guidance from this project?",
         false,
       );
     } catch (err) {
@@ -3791,7 +3787,9 @@ function printNonInteractiveUninstallGuidance(
     "  Uninstall is interactive. Because this session is non-interactive, no changes were made.",
   );
   console.log();
-  printInitProse("  To remove user-level GitHits MCP config, run:");
+  printInitProse(
+    "  To remove GitHits from all configured tools for your user account, run:",
+  );
   console.log(
     `    ${formatCommand(uninstallCommand({ ...options, yes: true }), useColors)}`,
   );
@@ -6422,13 +6420,11 @@ function registerUninstallCommand(parent: Command): Command {
         const { project, keepGuidance } = resolvedOptions;
         const next = project
           ? projectRemovalInstruction(keepGuidance)
-          : "To choose which tools to remove GitHits from, run:";
+          : "To choose which tools to remove GitHits from, run in a terminal:";
         const reason = `${flag} only applies to setup. No changes made.\n${next}`;
-        const message = parentOptions.json
-          ? reason
-          : wrapInitProse(reason, process.stderr.columns).join("\n");
-        failInitArgument(
-          `${message}\n  ${uninstallCommand({ project, keepGuidance })}`,
+        failWithUninstallCommand(
+          reason,
+          { project, keepGuidance },
           parentOptions.json,
         );
         return;
@@ -6485,7 +6481,11 @@ export function registerInitCommand(program: Command): void {
           process.stdin.isTTY === true && process.stdout.isTTY === true,
       };
       if (action !== undefined) {
-        failUnknownInitAction(action, options.json);
+        failWithUninstallCommand(
+          `Unknown init action: ${action}.\nTo remove GitHits from your tools, run:`,
+          { project: options.project },
+          options.json,
+        );
         return;
       }
       await initAction(options, {

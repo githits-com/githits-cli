@@ -78,7 +78,7 @@ fn validate<'a>(
         if json {
             eprintln!(
                 "{}",
-                json!({"error":message,"code":"INVALID_ARGUMENT","detectedIds":detected})
+                json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false,"detectedIds":detected})
             );
         } else {
             eprintln!("{message}");

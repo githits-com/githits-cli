@@ -80,11 +80,12 @@ for (const flag of [
           `${option[0]} only applies to setup. No changes made.\n` +
           (project
             ? "To remove GitHits from this project's MCP files, run:\n  npx -y githits@latest uninstall --project --keep-guidance"
-            : "To choose which tools to remove GitHits from, run:\n  npx -y githits@latest uninstall");
+            : "To choose which tools to remove GitHits from, run in a terminal:\n  npx -y githits@latest uninstall");
         if (args.includes("--json"))
           expect(JSON.parse(err)).toEqual({
             error: message,
             code: "INVALID_ARGUMENT",
+            retryable: false,
           });
         else expect(err.trimEnd()).toBe(message);
       }
