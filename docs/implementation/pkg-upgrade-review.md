@@ -333,7 +333,10 @@ incomplete coverage separately. The compact GraphQL request selects publications
 only on target advisories. The native CLI and MCP request
 `security.direct.publications` for compact text batches. Both implementations
 reference one original URL per displayed finding when available and print each
-shared URL once across the batch.
+shared URL once across the batch. Native detailed views and JSON select
+`security.direct.all_publications` and, with transitive security enabled,
+`security.transitive.publications`. Text numbers only sources for displayed
+findings. JSON keeps original IDs, publisher names, URLs and finding IDs.
 
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;

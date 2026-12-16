@@ -1847,6 +1847,12 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
         ),
         (
             "404 Not Found",
+            r#"{"code":"PACKAGE_NOT_FOUND","reason":"registry_withdrawn","detail":"Removed from registry."}"#,
+            "NOT_FOUND",
+            true,
+        ),
+        (
+            "404 Not Found",
             r#"{"code":"NO_CURRENT_RELEASE"}"#,
             "BACKEND_ERROR",
             true,
@@ -1876,6 +1882,13 @@ fn pkg_info_json_reports_a_lookup_failure_in_stdout_with_exit_status_one() {
             assert_eq!(payload["results"].as_array().unwrap().len(), 1);
             assert_eq!(payload["results"][0]["target"], "npm:missing-fixture");
             assert_eq!(payload["results"][0]["code"], code);
+            if body.contains("registry_withdrawn") {
+                assert_eq!(payload["results"][0]["error"], "Removed from registry.");
+                assert_eq!(
+                    payload["results"][0]["details"]["reason"],
+                    "registry_withdrawn"
+                );
+            }
             if body.contains("NO_CURRENT_RELEASE") {
                 assert_eq!(
                     String::from_utf8_lossy(&output.stdout).trim_end(),
@@ -4821,6 +4834,18 @@ fn oauth_throttle_reaches_tools_before_and_after_a_bearer_rejection() {
     }
 }
 
+fn ended_support(version: &str) -> Value {
+    serde_json::json!({
+        "findings":[], "retained_warnings":[], "content_safety":{"filtered":false},
+        "upstream_support":{
+            "product":"Fixture","line":"1","version":version,"scope":"Security",
+            "status":"end_of_life","ends_on":"2025-03-01","stale":false,"gaps":[],
+            "security_evidence":[{"source":"https://example.org/schedule","authority":"publisher",
+            "method":"manual","observed_at":"2026-01-01T10:00:00Z","ends_on":"2025-03-01"}]
+        }
+    })
+}
+
 #[test]
 fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
     use serde_json::json;
@@ -4838,7 +4863,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             let mut client = accept_fixture_client(&listener);
             let request = read_request(&mut client);
             let path = request.split_whitespace().nth(1).unwrap();
-            assert!(path.contains("vulnerabilities.related"));
+            assert!(path.contains("vulnerabilities.related%2Clifecycle%2C"));
             assert!(
                 path.contains("vulnerabilities.transitive.advisories%2Cvulnerabilities.evidence")
             );
@@ -4851,6 +4876,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             let empty = json!({"entries":[],"page_info":{"total_count":0,"has_next_page":false}});
             let report = json!({
                 "package":{"registry":"npm","name":"fixture","version":"1.0.0"},
+                "lifecycle":ended_support("1.0.0"),
                 "filters":{"advisory_scope":"all","min_severity":"high","include_withdrawn":true,"include_bundled_only_findings":false},
                 "vulnerabilities":{
                     "summary":{"affected_vulnerability_count":0,"regular_affected_vulnerability_count":0,
@@ -4906,6 +4932,10 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
         server.join().unwrap();
         if format == "json" {
             let report: Value = serde_json::from_str(&text).unwrap();
+            let support = &report["lifecycle"]["upstreamSupport"];
+            assert_eq!(support["status"], "END_OF_LIFE");
+            assert_eq!(support["stale"], false);
+            assert_eq!(support["securityEvidence"][0]["authority"], "PUBLISHER");
             let graph = &report["transitive"];
             assert_eq!(graph["withdrawnAdvisoriesIncluded"], false);
             assert_eq!(graph["summary"]["affectedCount"], 0);
@@ -4916,6 +4946,15 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             );
             reports.push(report);
         } else {
+            assert_eq!(
+                text.matches("Fixture 1 security support ended 2025-03-01")
+                    .count(),
+                1
+            );
+            assert_eq!(
+                text.contains("Source: https://example.org/schedule"),
+                verbose
+            );
             assert!(text.contains("npm:past@2.0.0") && text.contains("[non-affecting]"));
         }
     }
@@ -4991,6 +5030,7 @@ mod vulnerability_batch {
     fn one_post_preserves_versions_duplicates_and_failures() {
         let mut first = result(0, "affected", Some("4.0.6"));
         first["assessment"]["upgrade_paths"] = json!(["4.0.7"]);
+        first["assessment"]["lifecycle"] = super::ended_support("4.0.6");
         let body = json!({"results":[first,result(1, "unknown", Some("1.2")),result(2, "non_affecting", Some("4.0.7")),
             {"index":3,"assessment":first["assessment"]},
             {"index":4,"error":{"status":502,"code":"UPSTREAM_ERROR","detail":"Lookup failed","retryable":true}},
@@ -5033,6 +5073,11 @@ mod vulnerability_batch {
                 assert_eq!(rows[0], rows[3]);
                 assert_eq!(rows[0]["assessment"]["upgradePaths"], json!(["4.0.7"]));
                 assert_eq!(
+                    rows[0]["assessment"]["lifecycle"]["upstreamSupport"]["version"],
+                    "4.0.6"
+                );
+                assert!(rows[1]["assessment"].get("lifecycle").is_none());
+                assert_eq!(
                     rows[1]["assessment"]["coverageGaps"][0]["nextStep"],
                     "Check upstream"
                 );
@@ -5069,6 +5114,7 @@ mod vulnerability_batch {
                     assert!(text.contains(expected), "{text}");
                 }
                 assert_eq!(text.matches("No known").count(), 2, "{text}");
+                assert_eq!(text.matches("Fixture 1 security support ended").count(), 2);
             }
         }
     }

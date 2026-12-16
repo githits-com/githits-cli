@@ -11,7 +11,7 @@ impl VulnerabilityOutcome {
     pub fn json(&self) -> Value {
         let package = &self.package;
         let counts = &self.summary;
-        let compact = !self.query.include_bundled_details;
+        let compact = !self.query.verbose;
         let status = counts.assessment_status.to_ascii_uppercase();
         let reasons: Vec<_> = counts
             .assessment_reasons
@@ -41,7 +41,7 @@ impl VulnerabilityOutcome {
             summary["assessmentComplete"] = json!(complete);
         }
         if !counts.coverage_gaps.is_empty() {
-            if self.query.include_bundled_details {
+            if self.query.verbose {
                 summary["coverageGaps"] = json!(counts.coverage_gaps);
             } else {
                 let mut steps = Vec::new();
@@ -98,6 +98,9 @@ impl VulnerabilityOutcome {
             );
         }
         let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
+        if let Some(data) = crate::format::lifecycle_json(self.lifecycle.as_ref(), !compact) {
+            result["lifecycle"] = data;
+        }
         if self.query.include_transitive {
             result["transitive"] = self.transitive_json();
         }
@@ -150,10 +153,10 @@ impl VulnerabilityOutcome {
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
                     "advisoryCount":group.advisory_count,
                 }));
-                if self.query.include_bundled_details || group.upstream_commit.is_some() {
+                if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
-                if self.query.include_bundled_details {
+                if self.query.verbose {
                     projected["memberPaths"] = json!(group.member_paths);
                     let scores: HashMap<_, _> = bundled_scores(group).collect();
                     let mut severity_summary = json!({});

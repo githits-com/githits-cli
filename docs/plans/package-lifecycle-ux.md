@@ -11,11 +11,11 @@ No new repository command. PkgSeer owns reviewed identity, dates, source precede
 and freshness. Use only its admitted release or snapshot. Never infer Node.js use
 from an npm package, repository association, branch or SHA.
 
-Assume the existing CLI/MCP output contract and one-operation info batch remain
-required. Dependencies are the PkgSeer schema from
+Preserve the CLI/MCP output contract and the TypeScript one-operation info batch.
+The [native batch migration](rust-conversion.md#public-api-parity) is separate. Dependencies are the PkgSeer schema from
 [#5172](https://github.com/githits-com/pkgseer-backend/pull/5172),
 the [public API projection for Rust](https://github.com/githits-com/githits-public-api/pull/200) and the existing shared service providers.
-No open product decision. Native integration depends on the public API rollout. No merge, release or deployment is part of implementation.
+No open product decision. No merge, release or deployment is part of implementation.
 
 ## Evidence and contracts
 
@@ -29,9 +29,7 @@ The pre-integration baseline at CLI main 7f19249 used dev GraphQL through the co
   respectively. Both assessments are incomplete. npm:node@20.19.0 is unmapped.
 - [PkgSeer scoped pricing](https://github.com/githits-com/pkgseer-backend/pull/5192)
   admits all 30 positions including duplicates for info and upgrade reviews.
-  Preserve the shared deadline and one-operation info batch.
-- Baseline dev REST exposes native info and review lifecycle only. Direct vulnerability
-  fields=lifecycle is rejected and batch assessments omit lifecycle.
+  Preserve the shared deadline and one-operation TypeScript info batch.
 
 Use one transport-neutral lifecycle type and selection in core-internal's
 package-lifecycle.ts. Extend the existing open-string native schema with optional
@@ -70,18 +68,16 @@ The 30-position limit is unchanged.
 TypeScript batches now use the same release evidence as direct reports.
 The widest selection succeeded on dev for 30 positions.
 
-Outcome: the native client reads the same evidence through REST. Assume
-public API parity without direct GraphQL from Rust. Depends on gateway
-work. [Gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
-proposes selected_version.lifecycle for info, lifecycle for direct vulnerability
-and review requests, and assessment.lifecycle on batch results. Confirm final
-selectors and rollout on dev before native integration. Replace the native
-`deprecation unknown` placeholder with the same mapped schedule gap handling
-as TypeScript, preserving missing security assessments. Update the shared
-`pkg_info` and `pkg_upgrade_review` tool descriptions to advertise upstream
-support with native parity. Rust reads the generated MCP catalog too, so
-advertising the capability now would promise output absent from native clients.
-Regenerate the contract and run descriptor evaluations then. Reorient against main before detailing each independent path.
+Native CLI and MCP use [the REST selectors](../implementation/rust-workspace.md)
+from [gateway PR #200](https://github.com/githits-com/githits-public-api/pull/200)
+for the same [release overview](../implementation/mcp-cli-parity.md#pkg_info),
+[direct and batch assessments](../implementation/package-vulnerability-assessments.md#selected-release-lifecycle)
+and [upgrade comparisons](../implementation/pkg-upgrade-review.md#release-support).
+Upgrade reviews also cite original advisory publications.
+
+After native parity merges, update the shared `pkg_info` and `pkg_upgrade_review`
+tool descriptions to advertise upstream support. Regenerate the shared contract
+and run descriptor evaluations in that separate PR.
 
 ## Delivery and retirement
 

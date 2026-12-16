@@ -340,15 +340,15 @@ direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-The gateway offers `lifecycle`, `security.direct.all_publications` and
-`security.transitive.publications`. Native reviews do not yet request these
-selectors, so they omit upstream support dates and end-of-support warnings.
-The native compact selector supplies `advisory_publications` only on target-version
-direct advisories. Detailed text and JSON also need original links on the
-introduced, fixed and unchanged lists and on transitive packages. Transitive
-rows identify findings only by `advisory_ids`. JSON also needs links on
-current-version advisories. The host keeps the single aggregate request so
-evidence comes from one comparison.
+Every review selects `lifecycle` for current and target releases independently
+of security assessment availability. The shared formatter presents
+[release support and registry notices](pkg-upgrade-review.md#release-support).
+Single reviews, verbose batches and JSON select `security.direct.all_publications`
+and, when transitive checks are enabled, `security.transitive.publications`.
+Direct findings own their original links. On transitive rows, match a
+publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
+identifies the original publication. JSON retains every returned publication,
+including those for findings outside the text preview.
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
@@ -392,11 +392,18 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts and lifecycle. For JSON or verbose text with an
+metadata, security counts, `advisory_history` and `selected_version.lifecycle`. For JSON or verbose text with an
 explicit version, it also requests the selected-release changelog body to
 derive a short summary. Optional public API data is omitted from JSON when
-unavailable. The package-wide advisory count and selected-release affected
-count retain their separate meanings.
+unavailable. Only `advisory_history.total` counts active OSV advisories across
+releases. The release assessment's `security.package_vulnerability_count` includes
+shipped code and all verdicts, so it cannot substitute for package history.
+
+The native hosts share lifecycle projection and formatting in `githits-tools`.
+The upstream schedule comes from the inspected release. Info shows the support
+overview, and vulnerability reports and upgrade reviews emphasize end-of-life
+and disputed schedules in compact text. All JSON views retain claims, freshness
+and gaps separately from registry notices and advisory coverage.
 
 ### Grep
 
