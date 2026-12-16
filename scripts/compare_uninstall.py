@@ -246,6 +246,10 @@ def compare_uninstall(commands):
             if status:
                 assert out.rstrip().endswith("Uninstall completed with errors."), out
                 assert out.count("npx -y githits@latest uninstall") == 1, out
+                if out.count("\n  - ") == 1:
+                    assert "\n      npx -y githits@latest uninstall" in out, out
+                else:
+                    assert "\n  Then run this again:\n    npx " in out, out
             if scenario == "pi-error":
                 assert "\n    Run `pi list`" in out and "\n      npx " in out, out
             if scenario == "broken":

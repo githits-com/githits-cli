@@ -818,9 +818,12 @@ rejects setup flags before discovery, inspects project files without probing
 tools, and runs user removals through the same file and command transactions
 as setup. After removing the Pi adapter, verify both the package list and
 the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
-independent of how consent is collected. The staged binary supports redirected
-sessions and `--yes`. Interactive removal without `--yes` exits with an
-explanation before discovery until the shared prompts are available.
+independent of how consent is collected. Without `--yes`, a terminal offers user
+or project scope unless `--project` already chose the latter. The shared
+prompt layer collects the tool selection or a single default-no project
+confirmation before any writes. Interactive retries omit `--yes` so they
+cannot silently expand a selection to every tool. Redirected sessions
+without `--yes` give instructions instead of accepting consent.
 
 ## Local checks
 

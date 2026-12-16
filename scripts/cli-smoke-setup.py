@@ -1240,40 +1240,106 @@ path.write_text(json.dumps({"mcpServers":servers}))
     print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
 
 
-def check_uninstall_terminal(native):
+def check_uninstall_terminal(commands):
     import select
+    import termios
+    import time
+    from compare_uninstall import snapshot
 
-    # Until guided input lands, a terminal must neither imply consent nor
-    # silently fall back to redirected instructions.
-    for args, interactive in [(["uninstall"], True),
-                              (["init", "uninstall", "--project"], True),
-                              (["uninstall", "--keep-guidance"], False)]:
+    def execute(cli, args, steps, broken_config):
         with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
-            home = Path(root)
-            path = home / ".cursor/mcp.json"
-            path.parent.mkdir()
-            original = b'{"mcpServers":{"githits":{}}}'
-            path.write_bytes(original)
+            base = Path(root).resolve()
+            home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
+            for folder in (home, cwd, binaries):
+                folder.mkdir()
+            env = dict(HOME=str(home), PATH=str(binaries), XDG_CONFIG_HOME=str(home),
+                       NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
+                       GITHITS_AUTH_STORAGE="file")
+            (binaries / "which").symlink_to("/usr/bin/which")
+            for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
+            if broken_config:
+                broken = home / ".kiro/settings/mcp.json"
+                broken.parent.mkdir(parents=True)
+                broken.write_bytes(b"{private-sentinel")
+            for path in (home / skill, cwd / skill):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"cli")
+            before = snapshot(base)
             master, slave = terminal(stack)
-            result = subprocess.run(
-                [*native, *args], cwd=root,
-                env=dict(HOME=root, PATH=root, NO_COLOR="1", npm_lifecycle_event="npx"),
-                stdin=slave if interactive else subprocess.DEVNULL,
-                stdout=slave, stderr=slave, timeout=10,
-            )
-            # macOS discards unread output when the last slave closes.
-            chunks = []
-            while select.select([master], [], [], 0)[0]:
-                chunks.append(master.read(4096))
-            output = b"".join(chunks).decode().replace("\r", "")
-            assert result.returncode == int(interactive) and path.read_bytes() == original
-            assert all(len(line) <= 48 or line.startswith("    npx ") for line in output.splitlines()), output
-            if interactive:
-                assert "Interactive uninstall is unavailable" in output, output
-                assert "    npx -y githits@latest uninstall --yes" in output
-                assert "    npx -y githits@latest uninstall --project --yes" in output
-            else:
-                assert "    npx -y githits@latest uninstall --project --yes --keep-guidance" in output
+            output = bytearray()
+            with subprocess.Popen([*cli, *args], cwd=cwd, env=env,
+                                  stdin=slave if steps else subprocess.DEVNULL,
+                                  stdout=slave, stderr=subprocess.PIPE) as child:
+                try:
+                    for prompt, answer in steps:
+                        start = len(output)
+                        deadline = time.monotonic() + 10
+                        while prompt not in output[start:]:
+                            assert time.monotonic() < deadline and child.poll() is None, (prompt, output[-500:])
+                            if select.select([master], [], [], 0.1)[0]:
+                                output.extend(master.read(8192))
+                        while termios.tcgetattr(slave)[3] & termios.ICANON:
+                            assert time.monotonic() < deadline, (prompt, output[-500:])
+                            time.sleep(0.001)
+                        master.write(answer)
+                    deadline = time.monotonic() + 10
+                    while child.poll() is None or select.select([master], [], [], 0)[0]:
+                        assert time.monotonic() < deadline, output[-500:]
+                        if select.select([master], [], [], 0.1)[0]:
+                            output.extend(master.read(8192))
+                    assert not child.stderr.read(), args
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+            return child.returncode, bytes(output).replace(b"\r", b""), before, snapshot(base)
+
+    cursor = ".cursor/mcp.json"
+    windsurf = ".codeium/windsurf/mcp_config.json"
+    skill = ".agents/skills/githits-code/SKILL.md"
+    scope = b"What should GitHits be removed from?"
+    tools = b"Select which tools"
+    project = b"Remove GitHits MCP config"
+    user = [(scope, b"\r")]
+    cases = [
+        ("uninstall --keep-guidance", [], 0, []),
+        ("uninstall", user + [(tools, b"\r")], 0, [cursor, windsurf, skill]),
+        ("init uninstall", user + [(tools, b" \r")], 0, [windsurf]),
+        ("uninstall --keep-guidance", user + [(tools, b"\r")], 0, [cursor, windsurf]),
+        ("uninstall", user + [(tools, b"a\r")], 0, []),
+        ("uninstall --no-color", user + [(tools, b" \r")], 1, [windsurf]),
+        ("init --project uninstall", [(project, b"\r")], 0, []),
+        ("init uninstall --project --keep-guidance", [(project, b"y\r")], 0, [".mcp.json"]),
+        ("uninstall", [(scope, b"\x1b[B\r"), (project, b"y\r")], 0, [".mcp.json", skill]),
+    ]
+    for key, status in [(b"\x04", 0), (b"\x03", -signal.SIGINT)]:
+        cases += [("uninstall", [(scope, key)], status, []),
+                  ("uninstall", user + [(tools, key)], status, []),
+                  ("uninstall --project", [(project, key)], status, [])]
+    for flags, steps, status, changed in cases:
+        results = [execute(cli, flags.split(), steps, broken_config=status == 1) for cli in commands]
+        for code, output, before, after in results:
+            assert code == status, (flags, steps, code, output[-500:])
+            if not changed:
+                assert before == after, (flags, steps)
+            for path in changed:
+                key = Path("project" if ".mcp.json" in changed else "home") / path
+                assert key in before and (key not in after if path == skill else
+                                          json.loads(after[key])["mcpServers"] == {"other": {}}), (flags, path)
+        assert results[0][3] == results[1][3], (flags, steps)
+        native = results[1][1]
+        assert b"private-sentinel" not in native
+        if status == 1:
+            assert b"Kiro (cannot inspect config)" in native, native
+            assert b"Fix the file, then run this again:" in b" ".join(native.split()), native
+            assert b"\n      npx -y githits@latest uninstall\n" in native and b"--yes" not in native, native
+        if steps and steps[-1][1] in (b"\x03", b"\x04"):
+            assert b"Uninstall cancelled. No changes made." in native, native
+        if not steps:
+            assert all(len(line) <= 48 or line.startswith(b"    npx ") for line in native.splitlines())
+            assert b"    npx -y githits@latest uninstall --project --yes --keep-guidance" in results[1][1]
+    print(f"PASS interactive uninstall ({len(cases)} cases)")
 
 
 def compare_terminal_yes(commands):
@@ -1505,7 +1571,7 @@ def main():
 
     commands = (typescript, native)
     if os.name != "nt":
-        check_uninstall_terminal(native)
+        check_uninstall_terminal(commands)
         compare_terminal_yes(commands)
         for cli in commands:
             doctor(cli)

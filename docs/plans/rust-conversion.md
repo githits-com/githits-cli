@@ -1358,15 +1358,6 @@ out of the transport-neutral tool library.
      service readiness. Put the login command after a blank line,
      two spaces deeper than the warning row. Leave a blank line before the
      reload reminder.
-9. **Uninstall.** Wire both `uninstall` and `init uninstall` to the same
-   removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
-   shared-root protection, failed removals and CLI-only installs. Exercise
-   `init --yes uninstall`, inherited `--project` and unknown init actions.
-   - Deliver redirected and `--yes` paths first. Until B provides shared
-     prompts, refuse interactive removal without `--yes` before scanning.
-   - Before cutover, connect scope, tool selection and project confirmation
-     to B's prompt layer. Test refusal, cancellation, individual selections
-     and shared guidance with the TypeScript terminal oracle.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep

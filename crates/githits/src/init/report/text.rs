@@ -5,6 +5,7 @@ use std::env;
 
 pub(in crate::init) enum Recovery {
     Retry,
+    InlineCheck,
     Check(String),
     Pi(String),
 }
@@ -51,9 +52,18 @@ impl Printer {
     pub(in crate::init) fn problems(&self, problems: &[(String, Recovery)], retry: &str) -> String {
         let mut lines = Vec::new();
         for (reason, fix) in problems {
-            lines.extend(self.wrap(&format!("  - {reason}")));
+            let item = match fix {
+                Recovery::InlineCheck if problems.len() == 1 => {
+                    format!("  - {}, then run this again:", reason.trim_end_matches('.'))
+                }
+                Recovery::Retry if problems.len() == 1 => {
+                    format!("  - {reason} Then run this again:")
+                }
+                _ => format!("  - {reason}"),
+            };
+            lines.extend(self.wrap(&item));
             let check = match fix {
-                Recovery::Retry => continue,
+                Recovery::Retry | Recovery::InlineCheck => continue,
                 Recovery::Check(text) => text.clone(),
                 Recovery::Pi(binary) => {
                     let pi = pi_executable(binary);
@@ -71,7 +81,7 @@ impl Printer {
             };
             lines.extend(self.wrap(&format!("    {check}{end}")));
         }
-        if matches!(problems, [(_, Recovery::Check(_) | Recovery::Pi(_))]) {
+        if problems.len() == 1 {
             lines.push(format!("      {}", self.command(retry)));
         } else {
             lines.push("  Then run this again:".into());

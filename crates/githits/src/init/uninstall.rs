@@ -8,8 +8,12 @@ use super::report::{
 };
 use super::status::{Check, FailedCheck, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Scope};
+use crate::{
+    prompt::{self, Choice},
+    terminal,
+};
 use futures_util::future::join_all;
-use std::{env, fs, io::IsTerminal, path::Path, process::ExitCode};
+use std::{env, fs, io, path::Path, process::ExitCode};
 
 #[derive(clap::Args)]
 #[command(args_override_self = true)]
@@ -38,6 +42,21 @@ pub(super) fn command(project: bool, yes: bool, keep_guidance: bool) -> String {
     format!("npx -y githits@latest uninstall{scope}{yes}{keep}")
 }
 
+fn cancelled(printer: &Printer, error: Option<io::Error>) -> ExitCode {
+    if let Some(error) = error {
+        if error.kind() != io::ErrorKind::Interrupted {
+            printer.prose("  Could not read your answer. No changes made.");
+            return ExitCode::FAILURE;
+        }
+        printer.prose("  Uninstall cancelled. No changes made.");
+        #[cfg(unix)]
+        let _ = nix::sys::signal::raise(nix::sys::signal::Signal::SIGINT);
+        return ExitCode::from(130);
+    }
+    printer.prose("  Uninstall cancelled. No changes made.");
+    ExitCode::SUCCESS
+}
+
 impl UninstallArgs {
     pub(super) fn command(&self, yes: bool) -> String {
         command(self.project, yes, self.keep_guidance)
@@ -50,16 +69,12 @@ impl UninstallArgs {
         }
     }
 
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(mut self) -> ExitCode {
         let catalog = Catalog::load();
         let printer = Printer::new(&catalog, self.no_color);
-        let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-        if !self.yes && (interactive || !self.project) {
-            printer.prose(if interactive {
-                "  Interactive uninstall is unavailable in this native build. No changes made."
-            } else {
-                "  Uninstall needs confirmation. No changes made."
-            });
+        let interactive = !self.yes && terminal::can_prompt();
+        if !self.yes && !self.project && !interactive {
+            printer.prose("  Uninstall needs confirmation. No changes made.");
             for (project, label) in [
                 (false, "all configured tools for your user account"),
                 (true, "the current project"),
@@ -70,10 +85,31 @@ impl UninstallArgs {
                     printer.command(&command(project, true, self.keep_guidance))
                 );
             }
-            return if interactive {
-                ExitCode::FAILURE
-            } else {
-                ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
+        }
+        if interactive && !self.project {
+            let choices = vec![
+                Choice {
+                    description: Some("Remove GitHits from detected tools on this machine.".into()),
+                    ..Choice::new("User-level config")
+                },
+                Choice {
+                    description: Some(
+                        "Remove GitHits from supported project-local MCP files.".into(),
+                    ),
+                    ..Choice::new("Project-level config")
+                },
+            ];
+            self.project = match prompt::select(
+                "What should GitHits be removed from?",
+                choices,
+                0,
+                self.no_color,
+            )
+            .await
+            {
+                Ok(Some(index)) => index == 1,
+                other => return cancelled(&printer, other.err()),
             };
         }
         let Some(home) = env::home_dir() else {
@@ -93,16 +129,22 @@ impl UninstallArgs {
             catalog: &catalog,
             paths: &paths,
             printer,
-            retry: self.command(true),
+            retry: self.command(!interactive),
             problems: Vec::new(),
             reported: false,
         };
         if self.project {
-            removal.project(&self).await
+            removal.project(&self, interactive).await
         } else {
-            removal.user(self.keep_guidance).await
+            removal.user(&self).await
         }
     }
+}
+
+struct UserPlans<'a> {
+    plans: Vec<Plan<'a>>,
+    detected: Vec<&'a str>,
+    disabled: Vec<Choice>,
 }
 
 struct Removal<'a> {
@@ -115,7 +157,7 @@ struct Removal<'a> {
 }
 
 impl<'a> Removal<'a> {
-    async fn project(&mut self, args: &UninstallArgs) -> ExitCode {
+    async fn project(&mut self, args: &UninstallArgs, interactive: bool) -> ExitCode {
         let paths = self.paths;
         let cwd = paths.cwd;
         let catalog = self.catalog;
@@ -141,13 +183,19 @@ impl<'a> Removal<'a> {
             }
         };
         if !args.yes {
-            if legacy
+            let work = legacy
                 || !plans.is_empty()
-                || (!args.keep_guidance && guidance::Plan::has_removals(all, Scope::Project, cwd))
-            {
-                for (reason, _) in &self.problems {
-                    self.printer.prose(&format!("  - {reason}"));
+                || (!args.keep_guidance && guidance::Plan::has_removals(all, Scope::Project, cwd));
+            if !work {
+                if args.keep_guidance {
+                    self.kept(all, Scope::Project, cwd);
                 }
+                return self.finish();
+            }
+            for (reason, _) in &self.problems {
+                self.printer.prose(&format!("  - {reason}"));
+            }
+            if !interactive {
                 self.printer
                     .prose("  Project uninstall needs confirmation. No changes made.");
                 self.printer
@@ -155,10 +203,19 @@ impl<'a> Removal<'a> {
                 println!("    {}", self.printer.command(&self.retry));
                 return ExitCode::SUCCESS;
             }
-            if args.keep_guidance {
-                self.kept(all, Scope::Project, cwd);
+            println!("  Project: {}", cwd.display());
+            for plan in &plans {
+                println!("  Config: {}", paths.display(&plan.route.path));
             }
-            return self.finish();
+            let question = if args.keep_guidance {
+                "Remove GitHits MCP config from this project?"
+            } else {
+                "Remove GitHits MCP config and guidance from this project?"
+            };
+            match prompt::confirm(question, false, args.no_color).await {
+                Ok(Some(true)) => (),
+                other => return cancelled(&self.printer, other.err()),
+            }
         }
         for plan in plans {
             self.execute(&plan).await;
@@ -181,7 +238,7 @@ impl<'a> Removal<'a> {
         self.finish()
     }
 
-    async fn user(&mut self, keep_guidance: bool) -> ExitCode {
+    async fn user(&mut self, args: &UninstallArgs) -> ExitCode {
         let catalog = self.catalog;
         let paths = self.paths;
         let all: Vec<_> = catalog.hosts.keys().map(String::as_str).collect();
@@ -200,21 +257,56 @@ impl<'a> Removal<'a> {
             State::NotDetected => 2,
             _ => 1,
         });
-        let (plans, detected) = self.user_plans(&scans).await;
-        self.remove_selected(&plans, &detected, None, keep_guidance)
+        let UserPlans {
+            plans,
+            detected,
+            disabled,
+        } = self.user_plans(&scans).await;
+        let selected = if args.yes || plans.is_empty() {
+            None
+        } else {
+            let mut choices: Vec<_> = plans
+                .iter()
+                .map(|plan| {
+                    let name = &catalog.hosts[plan.id].name;
+                    Choice {
+                        checked: true,
+                        short: Some(name.clone()),
+                        ..Choice::new(format!("{name} (configured)"))
+                    }
+                })
+                .collect();
+            choices.extend(disabled);
+            match prompt::multi_select(
+                "Select which tools to remove GitHits from:",
+                choices,
+                args.no_color,
+            )
+            .await
+            {
+                Ok(Some(indices)) if indices.is_empty() && self.problems.is_empty() => {
+                    self.printer
+                        .prose("  Uninstall skipped. No tools selected.");
+                    return ExitCode::SUCCESS;
+                }
+                Ok(Some(indices)) => {
+                    Some(indices.into_iter().map(|i| plans[i].id).collect::<Vec<_>>())
+                }
+                other => return cancelled(&self.printer, other.err()),
+            }
+        };
+        self.remove_selected(&plans, &detected, selected.as_deref(), args.keep_guidance)
             .await;
         self.finish()
     }
 
-    async fn user_plans<'b>(
-        &mut self,
-        scans: &'b [(&'b str, Scan)],
-    ) -> (Vec<Plan<'b>>, Vec<&'b str>)
+    async fn user_plans<'b>(&mut self, scans: &'b [(&'b str, Scan)]) -> UserPlans<'b>
     where
         'a: 'b,
     {
         let mut plans = Vec::new();
         let mut detected = Vec::new();
+        let mut disabled = Vec::new();
         for (id, scan) in scans {
             if scan.state == State::NotDetected && *id != "pi" {
                 continue;
@@ -226,10 +318,25 @@ impl<'a> Removal<'a> {
             if scan.state != State::NotDetected || plan.is_some() || self.problems.len() != previous
             {
                 detected.push(*id);
+                if plan.is_none() {
+                    let reason = if self.problems.len() == previous {
+                        "not configured"
+                    } else {
+                        "cannot inspect config"
+                    };
+                    disabled.push(Choice {
+                        disabled: Some(reason.into()),
+                        ..Choice::new(&self.catalog.hosts[*id].name)
+                    });
+                }
             }
             plans.extend(plan);
         }
-        (plans, detected)
+        UserPlans {
+            plans,
+            detected,
+            disabled,
+        }
     }
 
     // None means scope-wide consent. A checkbox selection authorizes only
@@ -435,7 +542,8 @@ impl<'a> Removal<'a> {
     fn check_failure(&mut self, name: &str, source: &FailedCheck, after: bool) {
         let detail =
             report::check_failure(name, self.paths, source, after.then_some(Action::Remove));
-        self.fail(&format!("{detail}."));
+        self.problems
+            .push((format!("{detail}."), Recovery::InlineCheck));
     }
     fn file_failure(&mut self, path: &Path, error: &file::Error) {
         let name = self.paths.display(path);
@@ -450,7 +558,7 @@ impl<'a> Removal<'a> {
                 "Could not safely update `{name}`. Check the file and remove the GitHits entry manually."
             ),
         };
-        self.fail(&detail);
+        self.problems.push((detail, Recovery::InlineCheck));
     }
     fn fail(&mut self, message: &str) {
         self.problems.push((message.into(), Recovery::Retry));
@@ -520,7 +628,9 @@ mod tests {
                 problems: Vec::new(),
                 reported: false,
             };
-            let (plans, detected) = removal.user_plans(&scans).await;
+            let UserPlans {
+                plans, detected, ..
+            } = removal.user_plans(&scans).await;
             assert_eq!(detected, ["cline", "cursor"]);
             let cursor = &plans[1].route.path;
             let selected: &[&str] = if failure {
