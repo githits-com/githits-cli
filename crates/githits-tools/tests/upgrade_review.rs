@@ -168,6 +168,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     .await
     .unwrap();
     let rendered = outcome.json();
+    assert_eq!(
+        rendered.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["summary", "reviews", "filter"]
+    );
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
     assert_eq!(rendered["filter"], json!({"changes":"important"}));
     assert_eq!(

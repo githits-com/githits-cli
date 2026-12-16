@@ -21,10 +21,14 @@ pub(super) struct Summary {
 impl UpgradeReviewOutcome {
     /// Project the available aggregate evidence into the shared upgrade review envelope.
     pub fn json(&self) -> Value {
-        let mut result = json!({
-            "summary": self.summary(),
-            "reviews": self.batch.reviews.iter().map(|review| project_review(review, self.selection())).collect::<Vec<_>>(),
-        });
+        let mut result = json!({"summary": self.summary()});
+        // Move the projected values into the envelope. json! would serialize them again.
+        result["reviews"] = self
+            .batch
+            .reviews
+            .iter()
+            .map(|review| project_review(review, self.selection()))
+            .collect();
         optional(
             &mut result,
             "filter",
