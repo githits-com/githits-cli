@@ -22,6 +22,9 @@ enum ActionCommand {
         // advertising them as valid removal options in --help.
         #[command(flatten)]
         setup: SetupFlags,
+        // Diagnose extra operands here, with both parent and child JSON flags.
+        #[arg(hide = true)]
+        extra: Vec<String>,
     },
 }
 
@@ -359,7 +362,21 @@ impl InitArgs {
                 super::uninstall::command(self.project, false, false),
             );
         }
-        if let Some(ActionCommand::Uninstall { mut removal, setup }) = self.command {
+        if let Some(ActionCommand::Uninstall {
+            mut removal,
+            setup,
+            extra,
+        }) = self.command
+        {
+            if !extra.is_empty() {
+                return invalid(
+                    &format!(
+                        "error: too many arguments for 'uninstall'. Expected 0 arguments but got {}.",
+                        extra.len()
+                    ),
+                    json,
+                );
+            }
             removal.yes |= self.yes;
             removal.project |= self.project;
             removal.no_color |= self.no_color;

@@ -31,13 +31,7 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let mut command = root;
     let mut args = &argv[1..];
     while let Some(first) = args.first() {
-        if (settings && first == "--json")
-            || (command.get_name() == "init"
-                && matches!(
-                    first.to_str(),
-                    Some("--yes" | "-y" | "--project" | "--no-color")
-                ))
-        {
+        if settings && first == "--json" {
             args = &args[1..];
         } else if let Some(sub) = first
             .to_str()
@@ -51,9 +45,7 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     }
     let message = match error.kind() {
         // Init accepts a list of actions, so clap cannot have stopped at an excess operand.
-        ErrorKind::UnknownArgument
-            if command.get_name() != "init" && !command.has_subcommands() =>
-        {
+        ErrorKind::UnknownArgument if !init && !command.has_subcommands() => {
             option_or_excess(command, args)
         }
         ErrorKind::InvalidSubcommand

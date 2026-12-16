@@ -140,9 +140,6 @@ impl<'a> Removal<'a> {
                 false
             }
         };
-        if args.keep_guidance {
-            self.kept(all, Scope::Project, cwd);
-        }
         if !args.yes {
             if legacy
                 || !plans.is_empty()
@@ -158,6 +155,9 @@ impl<'a> Removal<'a> {
                 println!("    {}", self.printer.command(&self.retry));
                 return ExitCode::SUCCESS;
             }
+            if args.keep_guidance {
+                self.kept(all, Scope::Project, cwd);
+            }
             return self.finish();
         }
         for plan in plans {
@@ -172,7 +172,9 @@ impl<'a> Removal<'a> {
                 )),
             }
         }
-        if !args.keep_guidance {
+        if args.keep_guidance {
+            self.kept(all, Scope::Project, cwd);
+        } else {
             self.guidance(all, &[], Scope::Project, cwd);
         }
 
@@ -198,20 +200,36 @@ impl<'a> Removal<'a> {
             State::NotDetected => 2,
             _ => 1,
         });
-        let mut plans = Vec::new();
-        let mut detected = Vec::new();
-        for (id, scan) in &scans {
-            if scan.state == State::NotDetected && *id != "pi" {
-                continue;
-            }
-            detected.push(*id);
-            if let Some(plan) = self.inspect(id, scan).await {
-                plans.push(plan);
-            }
-        }
+        let (plans, detected) = self.user_plans(&scans).await;
         self.remove_selected(&plans, &detected, None, keep_guidance)
             .await;
         self.finish()
+    }
+
+    async fn user_plans<'b>(
+        &mut self,
+        scans: &'b [(&'b str, Scan)],
+    ) -> (Vec<Plan<'b>>, Vec<&'b str>)
+    where
+        'a: 'b,
+    {
+        let mut plans = Vec::new();
+        let mut detected = Vec::new();
+        for (id, scan) in scans {
+            if scan.state == State::NotDetected && *id != "pi" {
+                continue;
+            }
+            let previous = self.problems.len();
+            let plan = self.inspect(id, scan).await;
+            // A missing Pi executable only matters if its stale file
+            // needs removal or could not be inspected.
+            if scan.state != State::NotDetected || plan.is_some() || self.problems.len() != previous
+            {
+                detected.push(*id);
+            }
+            plans.extend(plan);
+        }
+        (plans, detected)
     }
 
     // None means scope-wide consent. A checkbox selection authorizes only
@@ -328,10 +346,21 @@ impl<'a> Removal<'a> {
                 format!("{name}: {message}"),
                 Recovery::Check("Run it yourself to see the error".into()),
             )),
-            Outcome::VerificationFailed(State::Checked(_)) if plan.id == "gemini-cli" => {
+            Outcome::VerificationFailed(State::Checked(_)) if plan.route.method == Method::Cli => {
+                let check = match plan.id {
+                    "codex-cli" => format!(
+                        "{} to check the GitHits entry",
+                        report::codex_check(self.paths)
+                    ),
+                    "gemini-cli" => "Run `gemini mcp list` to check".into(),
+                    _ => format!(
+                        "Check `{}` for the GitHits entry",
+                        self.paths.display(&plan.route.path)
+                    ),
+                };
                 self.problems.push((
-                    "Gemini CLI still lists GitHits after removal.".into(),
-                    Recovery::Check("Run `gemini mcp list` to check".into()),
+                    format!("{name} still lists GitHits after removal."),
+                    Recovery::Check(check),
                 ));
             }
             Outcome::VerificationFailed(state) => self.fail(&match state {
@@ -458,8 +487,8 @@ mod tests {
                 cwd: home,
                 variable: &|_| None,
             };
-            let scan = Scan {
-                state: State::Checked(Check::Configured),
+            let scan = |state| Scan {
+                state,
                 profile: Profile::Local,
                 available: None,
                 command_alias: None,
@@ -468,15 +497,17 @@ mod tests {
                 file_error: None,
                 config_path: None,
             };
-            let mut plans = Vec::new();
+            let scans = [
+                ("cline", scan(State::Checked(Check::Configured))),
+                ("cursor", scan(State::Checked(Check::Configured))),
+                ("pi", scan(State::NotDetected)),
+            ];
             for id in ["cline", "cursor"] {
-                let plan = catalog
-                    .plan(id, &paths, Scope::User, &scan, Action::Remove)
-                    .await
+                let route = catalog
+                    .route(&catalog.hosts[id], &paths, Scope::User, Profile::Local)
                     .unwrap();
-                fs::create_dir_all(plan.route.path.parent().unwrap()).unwrap();
-                fs::write(&plan.route.path, r#"{"mcpServers":{"GitHits":{}}}"#).unwrap();
-                plans.push(plan);
+                fs::create_dir_all(route.path.parent().unwrap()).unwrap();
+                fs::write(&route.path, r#"{"mcpServers":{"GitHits":{}}}"#).unwrap();
             }
             let shared = home.join(".agents/skills/githits-code/SKILL.md");
             let historical = home.join(".cline/skills/githits-mcp/SKILL.md");
@@ -492,8 +523,9 @@ mod tests {
                 problems: Vec::new(),
                 reported: false,
             };
+            let (plans, detected) = removal.user_plans(&scans).await;
+            assert_eq!(detected, ["cline", "cursor"]);
             let cursor = &plans[1].route.path;
-            let detected = ["cline", "cursor"];
             let selected: &[&str] = if failure {
                 fs::write(cursor, "{").unwrap();
                 &detected

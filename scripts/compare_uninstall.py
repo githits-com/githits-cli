@@ -110,7 +110,7 @@ case "$2" in
     echo "Error: No MCP server named 'githits' found." >&2; exit 1; fi ;;
   remove) if [ "$CASE" = command-claude-fail ]; then echo "removal failed" >&2; exit 2; fi
     if [ "$CASE" = command-codex-absent ]; then echo "No MCP server named 'githits' found."; fi
-    if [ "$CASE" != command-gemini-stale ]; then /bin/rm -f "$TARGET"; fi ;;
+    case "$CASE" in *-stale) ;; *) /bin/rm -f "$TARGET" ;; esac ;;
 esac
 exit 0
 """)
@@ -159,6 +159,11 @@ def compare_uninstall(commands):
         ("init help", "rejection"),
         ("init --project uninstall extra --json", "rejection"),
         ("init --yes uninstall extra", "rejection"),
+        ("init --json uninstall extra", "rejection"),
+        ("init --remote uninstall extra", "rejection"),
+        ("init --install-agents cursor uninstall extra", "rejection"),
+        ("init --port=2121 uninstall extra", "rejection"),
+        ("uninstall --project --keep-guidance", "files"),
         ("uninstall --yes", "hermes"),
         ("uninstall --project --yes", "no-guidance"),
         ("init uninstall --yes --no-guidance", "rejection"),
@@ -186,7 +191,7 @@ def compare_uninstall(commands):
                    "command-claude-fail", "command-gemini-stale", "pi-ok", "pi-fail", "pi-error",
                    "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated",
                    "command-claude-case", "pi-settings", "pi-stale", "command-codex-absent",
-                   "command-gemini-absent")]
+                   "command-gemini-absent", "command-codex-stale", "command-claude-stale", "command-q-stale")]
     for flags, scenario in cases:
         args = flags.split()
         control, native = [exercise(cli, args, scenario) for cli in commands]
@@ -205,6 +210,13 @@ def compare_uninstall(commands):
             assert not out and before == after
         else:
             assert out and not err
+            if scenario.endswith("-stale") and scenario.startswith("command-"):
+                assert status == 1 and ("to check" in out or "Check `" in out), out
+            if "--keep-guidance" in args and "--project" in args:
+                if "--yes" in args:
+                    assert out.index("Removed GitHits") < out.index("Kept GitHits")
+                else:
+                    assert "Kept GitHits" not in out
             if scenario == "no-guidance":
                 assert out.count("GitHits guidance unchanged.") == 1, out
             if scenario == "command-codex-absent":
