@@ -66,6 +66,7 @@ import {
   workloadIdFromPath,
   writeReportJson,
 } from "./agent-eval-report.ts";
+import { CANONICAL_SKILL_NAMES } from "./generate-plugin-assets.ts";
 
 export type AgentName = "claude" | "codex" | "opencode";
 export type ServerMode = "local" | "published";
@@ -2290,6 +2291,16 @@ export function buildClaudeCommand(
   return command;
 }
 
+/**
+ * Codex on Windows discovers the real profile's `~/.agents/skills` even with
+ * an isolated HOME/USERPROFILE. Descriptor-only runs must not load installed
+ * GitHits guidance, so they disable the canonical skills by name. Workspace
+ * skill installs for full-guidance and skills-surface runs stay enabled.
+ */
+export const CODEX_DISABLED_GITHITS_SKILLS = `skills.config=[${CANONICAL_SKILL_NAMES.map(
+  (name) => `{name=${JSON.stringify(name)},enabled=false}`,
+).join(",")}]`;
+
 export function buildCodexCommand(
   prompt: string,
   workspaceDir: string,
@@ -2298,7 +2309,11 @@ export function buildCodexCommand(
   options: McpLaunchOptions &
     Pick<
       AgentEvalOptions,
-      "model" | "reasoningEffort" | "codexConfig" | "codexReportFormat"
+      | "model"
+      | "reasoningEffort"
+      | "codexConfig"
+      | "codexReportFormat"
+      | "guidanceProfile"
     > & { surface?: EvalSurface },
   baseEnv: NodeJS.ProcessEnv = process.env,
   mcpLaunch?: McpLaunch,
@@ -2323,6 +2338,9 @@ export function buildCodexCommand(
   }
   if (options.codexConfig) command.push(...options.codexConfig.configArgs);
   if (options.surface !== "skills") {
+    if ((options.guidanceProfile ?? "descriptors") === "descriptors") {
+      command.push("-c", CODEX_DISABLED_GITHITS_SKILLS);
+    }
     command.splice(2, 0, ...buildCodexConfigArgs(options, baseEnv, mcpLaunch));
     command.push("--ignore-rules");
     command.push("--ignore-user-config");
