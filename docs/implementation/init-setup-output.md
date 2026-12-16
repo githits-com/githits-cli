@@ -45,11 +45,14 @@ and warns that their custom settings are removed; unrelated servers are retained
 It never displays configuration values.
 
 After selection, the MCP summary groups the actual local and hosted targets.
+In terminal and staged text, indent the summary checkmark two spaces and
+leave one space before the text. Align wrapped lines with the text, with
+or without color.
 Hosted connections use https://mcp.githits.com; each host owns OAuth and the
 new-session tool-discovery step. CLI login only applies to local integrations.
-Human hosted-MCP next steps introduce the sign-in block and contain only
-authentication actions, grouped under bold tool names with indented prose and
-standalone CLI commands. Mixed hosted and local runs group local
+Hosted MCP sign-in steps name a single pending tool in the heading.
+For multiple tools, group the actions under bold tool names. Indent
+instructions and show CLI commands on their own lines. Mixed hosted and local runs group local
 authentication under GitHits CLI. The troubleshooting link follows all sign-in
 actions. Blank lines separate tools, and the layout also works without color.
 Cursor shows its UI sign-in route and the CLI login alternative. A single link
@@ -160,9 +163,12 @@ and host retain the same foreground group so the host can use the terminal
 immediately. A handled interrupt followed by an ordinary failure still
 gets a status check and leaves the next command available for consent.
 
-TypeScript passes an AbortSignal to the recheck and removes its SIGINT listener
-in a finally block. On abort it kills the captured process, closes its output
-pipes and waits for the process to close within the existing deadline. Neither
+TypeScript passes an AbortSignal through the initial checks and a fresh
+one to each recheck. Each scope removes its SIGINT listener in a finally
+block before returning control to a prompt or foreground login. On abort
+it kills the captured process and waits for close within the existing
+deadline. The process service closes the capture pipes on abort even if
+the launcher exited first and a descendant inherited its pipes. Neither
 host manages the full process tree. A detached descendant may keep the temporary
 working directory open on Windows, so directory cleanup is best effort.
 Both hosts keep installed configuration and print the remaining sign-in
@@ -198,10 +204,13 @@ shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
 Setup never reports Ready for these failures. Invalid overrides and
 unsaved refreshes proceed to installation without retrying sign-in.
-Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` or the
+Apply token and storage precedence before checking the selected setting.
+Guided and unattended terminal setup skip sign-in when `GITHITS_AUTH_STORAGE` or the
 selected `auth.storage` setting is invalid, including non-string TOML
 values. Explain the accepted values and how to sign in after correcting
-the setting. Read failures still allow retry.
+the setting. Continue installation without a retry prompt and name the
+setting again in Next Steps. Both login commands keep the selected `--no-browser` and
+`--port` options for remote sessions. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI
@@ -300,7 +309,9 @@ verification.
 ## Partial failures
 
 The interactive picker leaves disabled entries and failed probes unchecked.
-Skipped entries get a recovery hint after selection. Explicit selection and
+Keep the reason in the picker. After selection, explain each skipped
+entry once, naming the tool once. Separate the retry command from the
+surrounding text with a blank line on each side. Explicit selection and
 terminal `--yes` report recovery in the affected tool's failure row. These
 messages use the resolved config path when available. Blocked targets alone
 cannot trigger CLI sign-in. Staged
@@ -338,10 +349,14 @@ terminates by SIGINT on POSIX or exits with status 130 on Windows. An
 interrupted confirmation authorizes no writes. Optional hosted sign-in
 happens after installation and leaves completed configuration intact.
 
+The initial Exit choice shows `npx -y githits@latest init`. Distinguish CLI
+skills from MCP in sign-in recovery. After a local session check, cancellation
+describes only tool changes and omits further login instructions.
+
 Native guided setup treats Escape and EOF as cancellation. After writes,
-these choices and interruptions in the initial hosted checks, a host
-command or its recheck leave the setup status at 0 or 1 and print the
-remaining sign-in steps.
+both hosts keep the setup status at 0 or 1 when interrupted during an
+initial hosted check, a host command or its recheck. They print only the
+remaining sign-in steps, excluding hosts already confirmed as signed in.
 Ctrl-C at a GitHits prompt takes precedence over that status. After the
 screen restores the cursor and input mode and the update notice finishes,
 Unix init uses `signal_hook::low_level::emulate_default_handler(SIGINT)`.

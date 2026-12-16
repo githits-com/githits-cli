@@ -168,14 +168,9 @@ both hosts. Use the [shared prompts](../implementation/native-init.md#shared-ter
 only on interactive paths. Preserve staged, redirected and terminal `--yes`
 behavior.
 
-Align TypeScript guided recovery with native setup. Skip sign-in for invalid
-`GITHITS_AUTH_STORAGE` or `auth.storage` values instead of retrying, and
-apply that rule to both unattended paths. Avoid repeating the tool name
-when skipping a failed check. Match native cancellation during initial
-hosted checks and retain outstanding instructions. Align the configuration
-summary checkmark across hosts. Then combine guidance targets and supporting
-instructions on one review line in guided and unattended setup in both
-hosts. Preserve detection and installation JSON.
+Combine guidance targets and supporting instructions on one review line
+in guided and unattended setup in both hosts. Preserve detection and
+installation JSON.
 
 #### Acceptance and assumptions
 

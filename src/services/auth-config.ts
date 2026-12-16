@@ -28,7 +28,10 @@ const CONFIG_SCHEMA = z
   .passthrough();
 
 export class AuthConfigError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly invalidStorageSetting?: string,
+  ) {
     super(message);
     this.name = "AuthConfigError";
   }
@@ -63,6 +66,10 @@ export interface AuthConfig {
   configPath: string;
 }
 
+export function invalidStorageMessage(setting: string): string {
+  return `${setting} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk.`;
+}
+
 export function parseAuthStorageMode(
   value: string,
   setting = "The storage mode",
@@ -71,17 +78,19 @@ export function parseAuthStorageMode(
   if (AUTH_STORAGE_MODE_VALUES.has(normalized)) {
     return normalized as AuthStorageMode;
   }
-  throw new AuthConfigError(
-    `${setting} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk.`,
-  );
+  throw new AuthConfigError(invalidStorageMessage(setting), setting);
 }
 
 /** Validate the auth table in an already parsed GitHits config document. */
-export function parseAuthConfigStorage(data: unknown): string | undefined {
+export function parseAuthConfigStorage(
+  data: unknown,
+  setting?: string,
+): string | undefined {
   const parsed = CONFIG_SCHEMA.safeParse(data);
   if (!parsed.success) {
     throw new AuthConfigError(
       parsed.error.issues[0]?.message ?? AUTH_TABLE_ERROR,
+      parsed.error.issues[0]?.path[1] === "storage" ? setting : undefined,
     );
   }
   return parsed.data.auth?.storage;
@@ -108,23 +117,22 @@ export async function loadAuthConfig(
     throw error;
   }
 
+  const setting = `\`auth.storage\` in \`${formatSettingsPath(document.configPath, fs)}\``;
   let configuredMode: string | undefined;
   try {
-    configuredMode = parseAuthConfigStorage(document.data);
+    configuredMode = parseAuthConfigStorage(document.data, setting);
   } catch (error) {
     if (error instanceof AuthConfigError) {
       throw new AuthConfigError(
         `Invalid GitHits config at ${document.configPath}: ${error.message}`,
+        error.invalidStorageSetting,
       );
     }
     throw error;
   }
   return {
     storage: configuredMode?.trim()
-      ? parseAuthStorageMode(
-          configuredMode,
-          `\`auth.storage\` in \`${formatSettingsPath(document.configPath, fs)}\``,
-        )
+      ? parseAuthStorageMode(configuredMode, setting)
       : "keychain",
     configPath: document.configPath,
   };

@@ -71,6 +71,40 @@ describe("ExecServiceImpl", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "aborts inherited capture pipes after the launcher exits",
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "githits-exec-pipes-"));
+      const controller = new AbortController();
+      const watcher = watch(cwd, (_, file) => {
+        if (file === "ready") controller.abort();
+      });
+      try {
+        // Report readiness only after reparenting proves the launcher exited.
+        const holder = `
+          const ready = () => {
+            if (process.ppid === Number(process.argv[1])) return setImmediate(ready);
+            require("node:fs").writeFileSync("ready", "");
+          };
+          ready();
+          setTimeout(() => {}, 2500);
+        `;
+        const launcher = `require("node:child_process").spawn(process.execPath,
+          ["-e", ${JSON.stringify(holder)}, String(process.pid)], {stdio:"inherit"}).unref()`;
+        const probe = new ExecServiceImpl().exec("node", ["-e", launcher], {
+          cwd,
+          signal: controller.signal,
+          timeoutMs: 1500,
+        });
+        await expect(probe).rejects.toMatchObject({ name: "AbortError" });
+        expect(controller.signal.aborted).toBe(true);
+      } finally {
+        watcher.close();
+        await rm(cwd, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("executes a command and returns stdout", async () => {
     const service = new ExecServiceImpl();
     const result = await service.exec("node", ["--version"]);

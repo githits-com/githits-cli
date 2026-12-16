@@ -302,13 +302,50 @@ describe("guided native host authentication", () => {
     },
   );
 
+  it.each(["--help", "list"])(
+    "stops at the second host's %s check and keeps the first signed in",
+    async (step) => {
+      const f = fixture(["claude-code", "codex-cli", "opencode"]);
+      const listeners = process.listeners("SIGINT");
+      const exec = f.exec.exec;
+      let interrupted = false;
+      f.exec.exec = mock(async (command, args, options) => {
+        if (command === "claude" && args.includes("get"))
+          return { exitCode: 0, stdout: claude("✔ Connected"), stderr: "" };
+        if (command === "codex" && args.includes(step)) {
+          const handler = process
+            .listeners("SIGINT")
+            .find((fn) => !listeners.includes(fn));
+          handler?.("SIGINT");
+          interrupted = options?.signal?.aborted === true;
+          throw new Error("private status data");
+        }
+        return exec(command, args, options);
+      });
+      const result = await f.run();
+      expect(interrupted).toBe(true);
+      expect(process.listeners("SIGINT")).toEqual(listeners);
+      expect(f.fs.deleteDirIfEmpty).toHaveBeenCalledWith(ISOLATED_CWD);
+      expect(result.cancelled).toBe(true);
+      expect(result.authenticatedIds).toEqual(["claude-code"]);
+      expect(result.remaining.map((agent) => agent.id)).toEqual([
+        "codex-cli",
+        "opencode",
+      ]);
+      expect(f.exec.exec).toHaveBeenCalledTimes(step === "--help" ? 3 : 4);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(f.exec.execInteractive).not.toHaveBeenCalled();
+    },
+  );
+
   it("cancels the recheck, restores listeners and leaves both sign-ins unresolved", async () => {
     const f = fixture(["claude-code", "codex-cli"], ["sign_in", "run", "run"]);
     const listeners = process.listeners("SIGINT");
     const exec = f.exec.exec;
     let interrupted = false;
     f.exec.exec = mock(async (command, args, options) => {
-      if (!options?.signal) return exec(command, args, options);
+      if (!options?.signal || !f.order.some((call) => call.startsWith("RUN ")))
+        return exec(command, args, options);
       const handler = process
         .listeners("SIGINT")
         .find((fn) => !listeners.includes(fn));

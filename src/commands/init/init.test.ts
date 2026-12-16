@@ -305,7 +305,11 @@ function normalizeHumanOutput(logCalls: string[] = getLogOutput()): string {
 function expectCursorRemoteNextSteps(logCalls: string[]): void {
   const output = normalizeHumanOutput(logCalls);
   expect(logCalls.some((msg) => msg.includes("Next Steps"))).toBe(true);
-  expect(logCalls.some((msg) => msg.trim() === "Cursor")).toBe(true);
+  expect(
+    logCalls.some((msg) =>
+      ["Cursor", "Complete sign-in in Cursor:"].includes(msg.trim()),
+    ),
+  ).toBe(true);
   expect(output).toContain(
     "open Customize > MCPs, select GitHits and follow the sign-in prompts",
   );
@@ -3803,7 +3807,7 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("No changes made"))).toBe(true);
     expect(
       logCalls.some((msg) =>
-        msg.includes("Run `npx githits@latest init` whenever you're ready"),
+        msg.includes("Run `npx -y githits@latest init` whenever you're ready"),
       ),
     ).toBe(true);
     expect(execService.exec).not.toHaveBeenCalled();
@@ -6902,7 +6906,7 @@ describe("initAction", () => {
       );
       expect(output).not.toContain("private-path");
       expect(output).not.toContain("Continuing without authentication");
-      expect(output).toContain("Complete sign-in in each tool");
+      expect(output).toContain("Complete sign-in in Cursor:");
       expect(output).toContain(
         "GitHits CLI (local integrations) Once credential storage works",
       );
@@ -7007,7 +7011,7 @@ describe("initAction", () => {
         logCalls.some((msg) =>
           msg.includes("Run `npx -y githits@latest login` to authenticate."),
         ),
-      ).toBe(true);
+      ).toBe(false);
       expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     });
 

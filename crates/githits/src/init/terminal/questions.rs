@@ -173,6 +173,7 @@ fn row(entry: &Entry<'_>) -> Choice {
 pub(super) async fn pick<'a>(
     ui: &Terminal<'_>,
     entries: &[Entry<'a>],
+    flow: Flow,
 ) -> Result<Vec<&'a str>, ExitCode> {
     let visible: Vec<_> = entries
         .iter()
@@ -200,9 +201,10 @@ pub(super) async fn pick<'a>(
                 .unwrap_or(reason)
                 .trim_end_matches('.');
             ui.p.prose(&format!(
-                "  Skipped {}: {detail}, then run setup again.",
+                "  Skipped {}: {detail}, then run setup again:",
                 e.name
             ));
+            println!("\n    {}\n", ui.p.command(&flow.retry(ui.options)));
         }
     }
     if ids.is_empty() {

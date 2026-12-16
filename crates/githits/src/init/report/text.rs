@@ -209,16 +209,22 @@ impl Printer {
         entries: impl Iterator<Item = (&'a str, &'a str)>,
         claude_login: Option<&str>,
     ) -> bool {
-        let mut found = false;
-        for (id, name) in entries {
-            if !found {
-                println!("\n  Complete sign-in in each tool:\n");
-                found = true;
-            }
-            if self.depth > 0 {
-                println!("  \x1b[1m{}\x1b[0m", name);
-            } else {
-                println!("  {}", name);
+        let entries: Vec<_> = entries.collect();
+        let target = match entries.as_slice() {
+            [] => return false,
+            [(_, name)] => *name,
+            _ => "each tool",
+        };
+        println!();
+        self.prose(&format!("  Complete sign-in in {target}:"));
+        println!();
+        for &(id, name) in &entries {
+            if entries.len() > 1 {
+                if self.depth > 0 {
+                    println!("  \x1b[1m{}\x1b[0m", name);
+                } else {
+                    println!("  {}", name);
+                }
             }
             if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
@@ -241,7 +247,7 @@ impl Printer {
             }
             println!();
         }
-        found
+        true
     }
 
     fn shared_skills(&self, project: bool) {
