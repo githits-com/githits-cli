@@ -610,6 +610,16 @@ from `init`. It rejects setup options on either side of `uninstall` before
 scanning or changing files. In particular, `--install-agents` cannot limit
 removal to a subset of tools. Recovery commands preserve scope and guidance
 choices and omit `--yes` on invalid input.
+
+Before any removal, compare the resolved config file, server map and
+case-insensitive server name. A selected tool cannot remove an entry shared
+with a retained tool. Selecting both authorizes the shared edit. Project
+removal rejects the home directory and entries shared with user config,
+including with `--yes`. If guidance cleanup fails with retained tools, give
+manual repair instructions for the affected file and keep `--keep-guidance`
+on any config retry. Otherwise a later run after the last MCP removal could
+clean guidance for every tool.
+
 Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected

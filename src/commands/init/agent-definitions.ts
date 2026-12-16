@@ -535,6 +535,14 @@ export function agentServerName(id: string, scope: InitSetupScope): string {
   return serverName(hosts[id as keyof typeof hosts], scope);
 }
 
+/** Include the backing file even for hosts normally managed by a CLI. */
+export function userConfigFile(
+  agent: AgentDefinition,
+  fs: FileSystemService,
+): ConfigFileSetup {
+  return fileConfig(fs, hosts[agent.id as keyof typeof hosts], "user");
+}
+
 function fileConfig(
   fs: FileSystemService,
   host: HostSpec,
