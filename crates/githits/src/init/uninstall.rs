@@ -13,7 +13,11 @@ use crate::{
     terminal,
 };
 use futures_util::future::join_all;
-use std::{env, fs, io, path::Path, process::ExitCode};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 #[derive(clap::Args)]
 #[command(args_override_self = true)]
@@ -221,16 +225,24 @@ impl<'a> Removal<'a> {
                 false
             }
         };
-        if !args.yes {
-            let work = legacy
-                || !plans.is_empty()
-                || (!args.keep_guidance && guidance::Plan::has_removals(all, Scope::Project, cwd));
-            if !work {
-                if args.keep_guidance {
-                    self.kept(all, Scope::Project, cwd);
+        if !legacy && plans.is_empty() {
+            let kept = if args.keep_guidance {
+                self.kept(all, Scope::Project, cwd);
+                Some(Vec::new())
+            } else {
+                guidance::Plan::kept_only(all, cwd, paths.home)
+            };
+            if let Some(links) = kept {
+                self.project_links(&links, cwd);
+                if self.problems.is_empty() {
+                    self.printer
+                        .prose("  Nothing to uninstall in this project.");
+                    return ExitCode::SUCCESS;
                 }
                 return self.finish();
             }
+        }
+        if !args.yes {
             for (reason, _) in &self.problems {
                 self.printer.prose(&format!("  - {reason}"));
             }
@@ -585,6 +597,36 @@ impl<'a> Removal<'a> {
         }
     }
 
+    fn project_links(&self, links: &[(PathBuf, PathBuf)], base: &Path) {
+        // Several skills can be reached through a single linked folder.
+        let mut shown = std::collections::BTreeSet::new();
+        for (path, owner) in links {
+            let link = path
+                .ancestors()
+                .take_while(|part| *part != base)
+                .find(|part| part.is_symlink())
+                .unwrap_or(path);
+            if !shown.insert(link) {
+                continue;
+            }
+            let name = self.paths.display(link);
+            if link.is_symlink()
+                && let Ok(target) = link.canonicalize()
+            {
+                let kind = if target.is_dir() { "folder" } else { "file" };
+                self.printer.prose(&format!(
+                    "  Kept `{name}`: it links to your user {kind} `{}`.",
+                    self.paths.display(&target)
+                ));
+            } else {
+                self.printer.prose(&format!(
+                    "  Kept `{name}`: your user file `{}` links to it.",
+                    self.paths.display(owner)
+                ));
+            }
+        }
+    }
+
     fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
         let result = match scope {
             Scope::Project => guidance::Plan::uninstall_project(ids, base, self.paths.home),
@@ -617,33 +659,7 @@ impl<'a> Removal<'a> {
         }
         if !result.protected.is_empty() {
             if scope == Scope::Project {
-                // Several skills can be reached through a single linked folder.
-                let mut shown = std::collections::BTreeSet::new();
-                for (path, owner) in &result.protected {
-                    let link = path
-                        .ancestors()
-                        .take_while(|part| *part != base)
-                        .find(|part| part.is_symlink())
-                        .unwrap_or(path);
-                    if !shown.insert(link) {
-                        continue;
-                    }
-                    let name = self.paths.display(link);
-                    if link.is_symlink()
-                        && let Ok(target) = link.canonicalize()
-                    {
-                        let kind = if target.is_dir() { "folder" } else { "file" };
-                        self.printer.prose(&format!(
-                            "  Kept `{name}`: it links to your user {kind} `{}`.",
-                            self.paths.display(&target)
-                        ));
-                    } else {
-                        self.printer.prose(&format!(
-                            "  Kept `{name}`: your user file `{}` links to it.",
-                            self.paths.display(owner)
-                        ));
-                    }
-                }
+                self.project_links(&result.protected, base);
             } else {
                 let count = result.protected.len();
                 self.printer.prose(&format!(
