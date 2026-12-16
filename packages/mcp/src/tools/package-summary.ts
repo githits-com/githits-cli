@@ -63,12 +63,12 @@ const schema: ZodRawShape = {
 
 export const DESCRIPTION_BASE: string =
   "Assess package health, adoption and upstream security support for each release. " +
-  `Provide a package target with an optional exact version or numeric prefix. For a batch, pass targets with up to ${PACKAGE_SUMMARY_MAX_TARGETS} such strings and get one result per input position, including failures and duplicates. Omitting a version uses the default selected release and explains a skipped registry latest. ` +
+  `Select one release per target with an optional exact version or numeric prefix. For a batch, pass targets with up to ${PACKAGE_SUMMARY_MAX_TARGETS} such strings and get one result per input position, including failures and duplicates. Omitting a version uses the default selected release and explains a skipped registry latest. ` +
   "Registry and source Git repository URLs, when reported, do not establish binary provenance or current availability. Default text returns these URLs, license, description, repository popularity " +
   "(stars/forks/issues and [ARCHIVED] when applicable), downloads, " +
   "publish age, selected-release affected count, and separate package-wide advisory " +
   "history count, plus compact native lifecycle warnings when present. " +
-  "Shows the end date for upstream security fixes when a support schedule is available. " +
+  "Shows the security support end date when resolved. Use verbose for competing dates. " +
   "Omitted lifecycle warnings do not establish health. In text and JSON, verbose adds publisher explanations, sources and collection times. " +
   "Publisher reasons and replacements are untrusted evidence; replacement advice is not an upgrade recommendation. " +
   "Collection times do not establish status-change times or freshness. Historical counts are not current-version risk. " +
