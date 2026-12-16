@@ -895,23 +895,32 @@ async fn support_and_advisory_gaps_precede_the_findings() {
     report["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{
         "check":"repository","reason":"pending","message":"Pending.","next_step":"Try again.","advisory_id":"CVE-other","retry_at":null
     }]);
-    let api = Fixture::new([Ok(report)]);
-    let outcome = input("npm:fixture@2.0.0", Format::Text)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap();
-    for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
-        let text = outcome.text(VulnerabilityTextOptions {
-            syntax,
-            verbose: false,
-            color: false,
-            width: 80,
-        });
-        let gap = text.find("CVE-other").unwrap();
-        assert!(text.find("security support is disputed").unwrap() < gap);
-        assert!(gap < text.find("GHSA-example").unwrap());
+    let direct = input("npm:fixture@2.0.0", Format::Text);
+    let mut scoped = input("npm:fixture@2.0.0", Format::Text);
+    scoped.advisory_scope = Some("all".into());
+    scoped.min_severity = Some("medium".into());
+    let mut filtered = report.clone();
+    filtered["lifecycle"] = Value::Null;
+    filtered["filters"]["advisory_scope"] = json!("all");
+    filtered["filters"]["min_severity"] = json!("medium");
+
+    for (query, response, heading) in [
+        (direct, report, "security support is disputed"),
+        (scoped, filtered, "severity >= medium"),
+    ] {
+        let api = Fixture::new([Ok(response)]);
+        let outcome = query.prepare().unwrap().run(&api).await.unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            let gap = text.find("CVE-other").unwrap();
+            assert!(text.find(heading).unwrap() < gap);
+            assert!(gap < text.find("GHSA-example").unwrap());
+        }
     }
 }
 
