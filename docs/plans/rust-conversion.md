@@ -1288,10 +1288,54 @@ out of the transport-neutral tool library.
      and standalone login unchanged. Remove the interim TypeScript login
      substitution from paired terminal comparisons. Test missing consent,
      cancellation, partial sign-in and local recovery. Add a CLI patch note.
-   - **B. Guided setup.** Compare a terminal input crate and line-based
-     prompts for accessibility, release size and dependency cost before
-     choosing the input layer. Handle Ctrl-C explicitly during input
-     even after Tokio has installed its persistent signal handler.
+   - **B1. Shared terminal prompts.** Add a crate-private `prompt` module
+     beside `terminal`. Setup and removal share editing, navigation and
+     rendering. Each caller owns questions, defaults, eligibility, scope,
+     consent, cancellation messages and exit codes. Leave dispatch,
+     redirected streams and `--yes` unchanged in this increment. Assume
+     one active prompt. Both callers use the shared eligibility check in
+     `terminal` for terminal stdin and stdout. Windows also needs a console
+     input handle (GetConsoleMode) since MSYS pipes can pass IsTerminal
+     but cannot deliver console input events. Otherwise use the existing
+     non-interactive route. Keep the module internal until callers land.
+     - Use `console` 0.16.8 with only `std`, the smallest measured release
+       probe for the three controls. Use `Term::read_key_raw` to receive
+       Ctrl-C as input even after Tokio has registered a signal listener.
+       Run each prompt in `spawn_blocking` so update checks can progress
+       on the single-thread runtime. On Unix, block SIGCHLD on the reading
+       thread only and restore the old mask before returning to the pool.
+       Otherwise a late child exit can interrupt the read and look like
+       Ctrl-C. Keep SIGINT unmasked. The library restores input modes
+       after each key. Restore cursor visibility and clear the active
+       prompt on every return. Esc and EOF (including Ctrl-D) return
+       `Ok(None)` and leave status 0. Ctrl-C returns `ErrorKind::Interrupted`
+       so callers can finish cleanup before SIGINT on POSIX or exit 130
+       on Windows. Keep both distinct from No or an empty selection.
+       Propagate other I/O errors.
+     - Select returns a single index. Multi-select returns checked indices
+       in input order. Show disabled reasons, skip disabled rows and never
+       include them in results. Support wrapped arrow and j/k navigation,
+       Space to toggle, a for all or none and i to invert enabled rows.
+       Confirm shows the default, accepts y/n and commits on Enter.
+       Accept Enter alone for defaults. Assume a selectable option for
+       selection prompts. Never turn a cancelled choice into consent.
+     - Keep the question, current option, description and key hints visible
+       as space permits. Wrap to display columns, scroll long lists and show
+       the visible range. Use ASCII markers and respect NO_COLOR and the
+       caller's color setting. Leave completed questions with a short answer
+       indented two more spaces. Callers print any cancellation message.
+     - Exercise key interpretation and narrow, tall and wide frames in unit
+       tests, including Windows key variants, disabled rows, empty selection
+       and cancellation. Drive a test-only child via Unix PTYs and Windows
+       ConPTY in the existing binary test jobs. Check restoration, successful
+       answers, Esc, Ctrl-C and a Unix child exiting during input. Check
+       rejection of a Windows pipe. No production test flag or workflow
+       change.
+       Compare real TypeScript and native prompt renders in the PR and record
+       dependency, release-size and Windows compile measurements there.
+   - **B2. Guided setup.** Consume the shared prompts only on interactive
+     paths. Adapt the injected hosted sign-in chooser to await consent.
+     Preserve the staged, redirected and terminal `--yes` routes.
      Add interactive profile, scope, agent,
      guidance and review prompts. Cover cancellation, empty selection,
      direct CLI skills without MCP probes, login consent and hosted checks.

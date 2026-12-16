@@ -13,6 +13,14 @@ mod mcp;
 mod mcp_skill;
 mod package_report;
 mod parser_error;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "guided setup and removal consume the prompt module in the next increments"
+    )
+)]
+mod prompt;
 mod proxy;
 mod read;
 mod research;

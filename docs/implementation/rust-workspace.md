@@ -712,6 +712,24 @@ failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
 refresh held only in memory.
 
+The CLI's `prompt` module provides select, multi-select and confirmation
+for guided setup and removal. Command handlers own the options, defaults,
+consent and cancellation messages. Check `terminal::can_prompt()` only for
+paths that need keyboard input. Windows input must accept console events.
+Await one prompt at a time. Each question discards pending input just
+before its first frame so an earlier Enter cannot grant consent. Redraws
+keep input queued within the question. Escape, Ctrl-D and EOF return `Ok(None)`,
+distinct from a negative answer or an empty selection. Ctrl-C returns
+`ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
+status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the
+original list and exclude disabled rows. Each question runs on a blocking
+thread so the runtime can continue the update check. Console reads Ctrl-C
+as a key and restores the terminal mode between reads. On Unix the reader
+temporarily masks SIGCHLD so the exit of a background process cannot be
+mistaken for a cancellation. A split escape sequence can be read as Escape.
+The caller must await the prompt through cleanup before handing off the
+terminal to another process.
+
 The native `init::host_auth` adapter implements the
 [guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
 with injected consent. The public `--yes` and staged routes use manual
@@ -797,6 +815,8 @@ pseudo-terminals additionally cover terminal help and mixed input/output.
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
+The prompt tests use Python 3.8 or later (`python3` on Unix, `python` on Windows)
+to drive a pseudoterminal using only the standard library.
 
 ```sh
 cargo build --locked --workspace --release
