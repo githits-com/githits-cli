@@ -6433,7 +6433,9 @@ describe("initAction", () => {
         const output = normalizeHumanOutput();
         expect(output).toContain("Could not read your saved GitHits sign-in");
         expect(deps.browserService.open).not.toHaveBeenCalled();
-        expect(output).not.toContain("npx githits@latest login");
+        expect(output.match(/githits@latest login/g) ?? []).toHaveLength(
+          choice === "cancel" ? 0 : 1,
+        );
         if (choice === "cancel") {
           expect(fs.atomicWriteFile).not.toHaveBeenCalled();
           expect(output).not.toContain("Next Steps");
