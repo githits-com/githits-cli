@@ -304,38 +304,71 @@ pub(crate) async fn logout() -> ExitCode {
         ));
     }
     let needs_keychain = !outcome.keychain_needs_attention.is_empty();
-    if needs_keychain && outcome.result.is_ok() {
-        let warning = "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:";
-        let prompt = githits_tools::wrap_terminal_prose(warning, crate::terminal::stderr_width(80));
-        super::write_stderr(format!(
-            "{prompt}\n  GITHITS_AUTH_STORAGE=keychain githits logout"
-        ));
-    }
-    if let Err(error) = outcome.result {
-        let prefix = if needs_keychain
-            || cfg!(target_os = "linux")
-                && matches!(
-                    super::storage_override(),
-                    Ok(Some(super::StorageMode::Keychain))
-                ) {
-            "GITHITS_AUTH_STORAGE=keychain "
-        } else {
-            ""
-        };
-        let warning = if needs_keychain {
-            "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts.\n"
-        } else {
-            ""
-        };
-        let message = format!(
-            "{warning}{}, then run this again:",
-            error.message.trim_end_matches('.')
+    if needs_keychain || outcome.result.is_err() {
+        let mut problems = Vec::new();
+        if needs_keychain {
+            problems.push("Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts.".to_owned());
+        }
+        let failed = outcome.result.is_err();
+        if let Err(error) = outcome.result {
+            problems.push(error.message);
+        }
+        let target_override = std::env::var_os("GITHITS_ENV").is_some()
+            || std::env::var_os("GITHITS_MCP_URL").is_some();
+        let retry = logout_retry(
+            needs_keychain,
+            target_override,
+            std::env::var_os("GITHITS_AUTH_STORAGE").is_some(),
         );
-        let text = githits_tools::wrap_terminal_prose(&message, crate::terminal::stderr_width(80));
-        super::write_stderr(format!("{text}\n\n  {prefix}npx -y githits@latest logout"));
-        return ExitCode::FAILURE;
+        let (instruction, command) = retry.split_once("\n\n").unwrap_or((retry, ""));
+        let prose = format!(
+            "{}, {instruction}",
+            problems.join("\n").trim_end_matches('.')
+        );
+        let mut text =
+            githits_tools::wrap_terminal_prose(&prose, crate::terminal::stderr_width(80));
+        if !command.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(command);
+        }
+        super::write_stderr(text);
+        if failed {
+            return ExitCode::FAILURE;
+        }
     }
     print_result(Ok("Logged out.\n".into()))
+}
+
+fn logout_retry(
+    needs_keychain: bool,
+    target_override: bool,
+    storage_override: bool,
+) -> &'static str {
+    if needs_keychain {
+        if cfg!(windows) || target_override {
+            "then run the same command again with GITHITS_AUTH_STORAGE set to keychain."
+        } else {
+            "then run this again:\n\n  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout"
+        }
+    } else if target_override || storage_override {
+        "then run the same command again."
+    } else {
+        "then run this again:\n\n  npx -y githits@latest logout"
+    }
+}
+
+#[test]
+fn logout_retry_keeps_the_selected_server_and_storage() {
+    for prompt in [false, true] {
+        assert!(!logout_retry(prompt, true, false).contains("npx"));
+    }
+    assert!(!logout_retry(false, false, true).contains("npx"));
+    assert!(logout_retry(false, false, false).ends_with("  npx -y githits@latest logout"));
+    #[cfg(not(windows))]
+    assert!(
+        logout_retry(true, false, true)
+            .ends_with("  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout")
+    );
 }
 
 #[test]

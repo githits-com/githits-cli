@@ -322,7 +322,7 @@ describe("MigratingAuthStorage", () => {
       `keyring:v1:client:${BASE_URL}@githits`,
     );
     expect(onWarning.mock.lastCall?.[0]).toContain(
-      "\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+      "Unlock the keychain and approve any prompts",
     );
   });
 

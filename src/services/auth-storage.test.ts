@@ -1,5 +1,12 @@
 import { describe, expect, it, mock } from "bun:test";
-import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthStorageImpl, normalizeBaseUrl } from "./auth-storage.js";
@@ -221,6 +228,28 @@ describe("AuthStorageImpl", () => {
     );
     expect(file.atomicWriteFile).not.toHaveBeenCalled();
     expect(file.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("preserves invalid UTF-8 in another session on explicit logout", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "logout-"));
+    try {
+      const file = join(dir, "auth.json");
+      const bytes = Buffer.concat([
+        Buffer.from(
+          `{"version":1,"tokens":{"${BASE_URL}":{},"other":{"label":"`,
+        ),
+        Buffer.from([0xff]),
+        Buffer.from('"}}}'),
+      ]);
+      await writeFile(file, bytes);
+      const store = new AuthStorageImpl(new FileSystemServiceImpl(), dir);
+      await expect(
+        store.clearAuthSession(BASE_URL, { confirmPlaintextRemoval: true }),
+      ).rejects.toThrow("auth.json");
+      expect(await readFile(file)).toEqual(bytes);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("reports unreadable credentials when clearing an auth session", async () => {

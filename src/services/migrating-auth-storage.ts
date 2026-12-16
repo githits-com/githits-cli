@@ -1,4 +1,7 @@
-import { authNamespaceForDisplay } from "../shared/auth-namespace.js";
+import {
+  authNamespaceForDisplay,
+  logoutRetry,
+} from "../shared/auth-namespace.js";
 import type { AuthStorageMode } from "./auth-config.js";
 import type { AuthSessionMetadataStore } from "./auth-session-metadata-storage.js";
 import type {
@@ -307,7 +310,7 @@ export class MigratingAuthStorage implements AuthStorage {
         );
       }
       this.onWarning(
-        "Your system keychain still contains part of your GitHits sign-in. Unlock the keychain, approve any prompts, and run:\n  GITHITS_AUTH_STORAGE=keychain githits logout",
+        `Your system keychain still contains part of your GitHits sign-in. Unlock the keychain and approve any prompts, ${logoutRetry(true)}`,
       );
     }
     if (this.mode === "keychain" && options?.confirmPlaintextRemoval) {

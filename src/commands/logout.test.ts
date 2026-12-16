@@ -5,10 +5,34 @@ import {
 } from "../services/keyring-service.js";
 import { MigratingAuthStorage } from "../services/migrating-auth-storage.js";
 import { createMockAuthStorage } from "../services/test-helpers.js";
+import { logoutRetry } from "../shared/auth-namespace.js";
 import { logoutAction } from "./logout.js";
 
 describe("logoutAction", () => {
   const mcpUrl = "https://mcp.githits.com";
+
+  it("never offers a retry against a different server or storage mode", () => {
+    for (const env of [
+      { GITHITS_ENV: "dev" },
+      { GITHITS_MCP_URL: "https://custom.example.test" },
+    ]) {
+      for (const needsKeychain of [false, true]) {
+        const advice = logoutRetry(needsKeychain, env);
+        expect(advice).toContain("run the same command again");
+        expect(advice).not.toContain("npx");
+      }
+    }
+    expect(logoutRetry(false, {})).toEndWith("  npx -y githits@latest logout");
+    expect(logoutRetry(false, { GITHITS_AUTH_STORAGE: "file" })).not.toContain(
+      "npx",
+    );
+    expect(
+      logoutRetry(true, { GITHITS_AUTH_STORAGE: "file" }, "linux"),
+    ).toEndWith("  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout");
+    expect(logoutRetry(true, {}, "win32")).toContain(
+      "with GITHITS_AUTH_STORAGE set to keychain",
+    );
+  });
 
   it("clears tokens and client registration when logged in", async () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});

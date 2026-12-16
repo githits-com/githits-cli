@@ -268,7 +268,9 @@ export async function readAuthDocument<T extends { version: 1 }>(
   if (!requiredForClear && !(await fs.exists(path))) return null;
   let content: string;
   try {
-    content = await fs.readFile(path);
+    content = requiredForClear
+      ? await fs.readFile(path, "strict")
+      : await fs.readFile(path);
   } catch (error) {
     if (requiredForClear && (error as NodeJS.ErrnoException)?.code !== "ENOENT")
       throw new Error("Cannot read sign-in data.");

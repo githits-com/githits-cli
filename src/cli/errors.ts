@@ -30,7 +30,10 @@ import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { SettingsError } from "../services/settings-service.js";
-import { authEnvironmentReminder } from "../shared/auth-namespace.js";
+import {
+  authEnvironmentReminder,
+  logoutRetry,
+} from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
 import { BlankArgumentError } from "./arguments.js";
@@ -113,22 +116,12 @@ export function handleCliError(
   }
 
   if (error instanceof LogoutError) {
-    const prefix =
-      process.platform === "linux" &&
-      (error.needsKeychain ||
-        process.env.GITHITS_AUTH_STORAGE?.trim().toLowerCase() === "keychain")
-        ? "GITHITS_AUTH_STORAGE=keychain "
-        : "";
-    const retry = `  ${prefix}npx -y githits@latest logout`;
-    const prose = `${error.message.replace(/\.$/, "")}, then run this again:`;
-    const message = deps.json
-      ? prose
-      : wrapTerminalProse(prose, deps.stderr.columns).join("\n");
-    const text = `${message}\n\n${retry}`;
-    const output = deps.json
-      ? JSON.stringify({ error: text, code: "UNKNOWN", retryable: false })
-      : text;
-    deps.stderr.write(`${output}\n`);
+    const [instruction, command] = logoutRetry(error.needsKeychain).split(
+      "\n\n",
+    );
+    const prose = `${error.message.replace(/\.$/, "")}, ${instruction}`;
+    const text = wrapTerminalProse(prose, deps.stderr.columns).join("\n");
+    deps.stderr.write(command ? `${text}\n\n${command}\n` : `${text}\n`);
     deps.exit(1);
   }
 

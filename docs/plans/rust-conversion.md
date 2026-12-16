@@ -168,9 +168,10 @@ the auth lock. Report the active keychain problem and every failed file with one
 retry command. Missing entries succeed. Preserve read deadline handling.
 On failed deletion, say what may remain, explain how to restore service
 or grant access and give the logout command. On Linux also explain
-how to remove duplicate matches, and keep keychain mode in the retry
-so a one-shot override of file mode still prompts. Use the same retry if
-inactive cleanup needs consent and a file failed. Verify it clears both.
+how to remove duplicate matches. Preserve one-shot environment overrides
+by asking users to repeat the same command. When inactive cleanup needs
+consent and a file failed, verify one keychain-mode retry clears both.
+Reject invalid UTF-8 before rewriting an unrelated session.
 Never print stored values.
 Keep file mode, inactive keychain handling, probes and automatic cleanup
 unchanged. Gate the TypeScript change on `confirmPlaintextRemoval`.

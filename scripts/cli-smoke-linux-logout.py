@@ -25,8 +25,9 @@ SCOPE = "http://127.0.0.1:51345"
 OTHER = SCOPE + "/other"
 WARNING = textwrap.fill(
     "Your system keychain still contains part of your GitHits sign-in. "
-    "Unlock the keychain, approve any prompts, and run:", 80, break_on_hyphens=False
-) + "\n  GITHITS_AUTH_STORAGE=keychain githits logout\n"
+    "Unlock the keychain and approve any prompts, then run the same command again "
+    "with GITHITS_AUTH_STORAGE set to keychain.", 80, break_on_hyphens=False
+) + "\n"
 DUPLICATES = ("duplicate", "duplicate-locked", "duplicate-unlocked")
 DUPLICATE_WARNING = textwrap.fill(
     "Your system keychain has duplicate entries for your GitHits sign-in. "
@@ -167,8 +168,8 @@ def assert_plaintext_cleared(home, invalid_file=False, invalid_metadata=False):
 def verify_combined_retry(command, home, env, result):
     assert result.returncode == 1 and not result.stdout
     assert "Unlock the keychain and approve any prompts" in " ".join(result.stderr.split())
-    assert result.stderr.count("githits@latest logout") == 1
-    assert result.stderr.endswith("  GITHITS_AUTH_STORAGE=keychain npx -y githits@latest logout\n")
+    assert "npx" not in result.stderr
+    assert " ".join(result.stderr.split()).endswith("then run the same command again with GITHITS_AUTH_STORAGE set to keychain.")
     assert not (home / "config/githits/auth/diagnostics.json").exists()
     assert_plaintext_cleared(home, invalid_file=True)
     # Repair the unreadable file and run the suggested override using the built CLI.
@@ -259,9 +260,8 @@ def verify(command, scenario, transport, bus_address="standard"):
                 assert "auth.json" in result.stderr, result.stderr
             if scenario.startswith("active"):
                 assert "private-sentinel" not in result.stderr
-                assert result.stderr.count("npx -y githits@latest logout") == 1, result.stderr
-                assert ("GITHITS_AUTH_STORAGE=keychain " in result.stderr) == (scenario != "active-combined")
                 prose = " ".join(result.stderr.split())
+                assert "npx" not in prose and prose.endswith("then run the same command again."), prose
                 if scenario == "active-combined":
                     assert prose.count("metadata.json") == prose.count("auth.json") == 1, prose
                 if scenario == "active-duplicate":
