@@ -22,10 +22,18 @@ pub(crate) struct Change {
 }
 
 #[derive(Debug)]
+pub(crate) enum Cleanup {
+    Block,
+    SkillFile(PathBuf),
+    Link,
+    Folder,
+}
+
+#[derive(Debug)]
 pub(crate) enum Failure {
     Install(PathBuf, file::Error),
     Verification,
-    Cleanup(PathBuf, file::Error),
+    Cleanup(PathBuf, file::Error, Cleanup),
 }
 
 #[derive(Default, Debug)]
@@ -54,7 +62,7 @@ impl Outcome {
                 continue;
             }
             let mut removed = Vec::new();
-            let mut at = target.path.clone();
+            let mut at = (target.path.clone(), Cleanup::Block);
             match target.remove(&mut removed, &mut at, links) {
                 // Skill files are removed in reverse order, entrypoint last.
                 Ok(true) => match removed.pop() {
@@ -72,7 +80,7 @@ impl Outcome {
                         skill: true,
                         effect: Effect::Removed,
                     }));
-                    self.failures.push(Failure::Cleanup(at, error));
+                    self.failures.push(Failure::Cleanup(at.0, error, at.1));
                 }
             }
         }
@@ -277,7 +285,7 @@ impl Target {
     fn remove(
         &self,
         removed: &mut Vec<PathBuf>,
-        at: &mut PathBuf,
+        at: &mut (PathBuf, Cleanup),
         links: &HashSet<PathBuf>,
     ) -> Result<bool, file::Error> {
         match self.kind {
@@ -339,16 +347,19 @@ fn remove_skill(
     path: &Path,
     files: super::Files,
     removed: &mut Vec<PathBuf>,
-    at: &mut PathBuf,
+    at: &mut (PathBuf, Cleanup),
 ) -> io::Result<bool> {
     let dir = path.parent().unwrap();
+    // A reference failure stops cleanup before the entrypoint. Keep the
+    // entrypoint for manual repair and the exact path for scoped retries.
+    at.1 = Cleanup::SkillFile(path.to_owned());
     if links::linked(dir) {
-        *at = dir.to_owned();
+        at.0 = dir.to_owned();
         if dir.try_exists()? {
             let mut found = false;
             for &(name, _) in files {
-                *at = dir.join(catalog_path(name));
-                match at.symlink_metadata() {
+                at.0 = dir.join(catalog_path(name));
+                match at.0.symlink_metadata() {
                     Ok(_) => {
                         found = true;
                         break;
@@ -364,8 +375,8 @@ fn remove_skill(
             if !found {
                 return Ok(false);
             }
-            *at = dir.to_owned();
         }
+        *at = (dir.to_owned(), Cleanup::Link);
         links::unlink(dir)?;
         removed.push(dir.to_owned());
         return Ok(true);
@@ -373,7 +384,7 @@ fn remove_skill(
     for &(relative, _) in files.iter().rev() {
         let file = dir.join(catalog_path(relative));
         let parent = file.parent().unwrap();
-        at.clone_from(&file);
+        at.0.clone_from(&file);
         match links::unlink(&file) {
             Ok(()) => removed.push(file.clone()),
             Err(err)
@@ -387,12 +398,12 @@ fn remove_skill(
             Err(err) => return Err(err),
         }
         if parent != dir && !links::linked(parent) {
-            *at = parent.to_owned();
+            at.0 = parent.to_owned();
             prune(parent)?;
         }
     }
     if !removed.is_empty() {
-        *at = dir.to_owned();
+        *at = (dir.to_owned(), Cleanup::Folder);
         prune(dir)?;
     }
     Ok(!removed.is_empty())

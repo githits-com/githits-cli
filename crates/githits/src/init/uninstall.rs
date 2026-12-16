@@ -288,7 +288,7 @@ impl<'a> Removal<'a> {
         if args.keep_guidance {
             self.kept(all, Scope::Project, cwd);
         } else {
-            self.guidance(all, &[], Scope::Project, cwd);
+            self.guidance(all, None, Scope::Project, cwd);
         }
 
         self.finish()
@@ -463,7 +463,7 @@ impl<'a> Removal<'a> {
             if keep_guidance {
                 self.kept(&all, Scope::User, home);
             } else {
-                self.guidance(&all, &[], Scope::User, home);
+                self.guidance(&all, None, Scope::User, home);
             }
         } else {
             let protected: Vec<_> = detected
@@ -471,7 +471,7 @@ impl<'a> Removal<'a> {
                 .copied()
                 .filter(|id| !removed.contains(id))
                 .collect();
-            self.guidance(&removed, &protected, Scope::User, home);
+            self.guidance(&removed, Some(&protected), Scope::User, home);
         }
     }
 
@@ -627,10 +627,21 @@ impl<'a> Removal<'a> {
         }
     }
 
-    fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
+    fn guidance(
+        &mut self,
+        ids: &[&str],
+        selection_protections: Option<&[&str]>,
+        scope: Scope,
+        base: &Path,
+    ) {
         let result = match scope {
             Scope::Project => guidance::Plan::uninstall_project(ids, base, self.paths.home),
-            Scope::User => guidance::Plan::uninstall(ids, protected, scope, base),
+            Scope::User => guidance::Plan::uninstall(
+                ids,
+                selection_protections.unwrap_or_default(),
+                scope,
+                base,
+            ),
         };
         let shared = base.join(".agents/skills");
         if self.reported
@@ -678,24 +689,46 @@ impl<'a> Removal<'a> {
             ));
         }
         for failure in result.failures {
-            let mutation::Failure::Cleanup(path, error) = failure else {
+            let mutation::Failure::Cleanup(path, error, operation) = failure else {
                 unreachable!("install failure during removal")
             };
-            if !protected.is_empty() {
+            if selection_protections.is_some() {
                 self.retry = command(false, false, true);
                 // With no MCP entries left, another uninstall would clean all
-                // guidance, including targets protected by this selection.
-                let detail = if matches!(error, file::Error::InvalidUtf8) {
-                    format!(
-                        "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
-                        self.paths.display(&path),
-                        guidance::marker()
-                    )
-                } else {
-                    format!(
-                        "Could not clean up GitHits guidance in `{}`. Check file permissions and remove only the GitHits guidance manually.",
-                        self.paths.display(&path)
-                    )
+                // guidance, including orphaned files outside this selection.
+                let name = self.paths.display(&path);
+                let detail = match operation {
+                    mutation::Cleanup::Link => format!(
+                        "Could not remove the link at `{name}`. Check file permissions, then remove only the link. Keep its destination."
+                    ),
+                    mutation::Cleanup::Folder => format!(
+                        "Could not remove `{name}`. Check file permissions, then remove the folder only if it is empty."
+                    ),
+                    mutation::Cleanup::SkillFile(entrypoint) => {
+                        let target = if path == entrypoint {
+                            name
+                        } else {
+                            self.paths.display(entrypoint.parent().unwrap())
+                        };
+                        format!(
+                            "Could not clean up GitHits guidance in `{target}`. Check file permissions and remove only the GitHits guidance manually."
+                        )
+                    }
+                    mutation::Cleanup::Block => {
+                        let cause = match error {
+                            file::Error::InvalidUtf8 => {
+                                format!("`{name}` is not valid UTF-8 text.")
+                            }
+                            file::Error::Read(_) => {
+                                format!("Could not read `{name}`. Check file permissions.")
+                            }
+                            _ => format!("Could not update `{name}`. Check file permissions."),
+                        };
+                        format!(
+                            "{cause} Remove only the GitHits block and the two `{}` lines around it. Keep all other text.",
+                            guidance::marker()
+                        )
+                    }
                 };
                 self.problems.push((detail, Recovery::Manual));
             } else {
