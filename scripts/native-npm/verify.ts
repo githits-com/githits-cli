@@ -53,7 +53,7 @@ export async function checkConcurrentNpx(
       : "failed",
     launches,
     note: informational
-      ? "On Windows x64 with Node 20.18.1, npm can fail to unpack files (EPERM) when two npx commands share an empty cache. Only this concurrent check is informational."
+      ? "On Windows x64 with Node 20.18.1, two npx commands sharing an empty cache can fail with or without an npm tar EPERM warning. The warning can also appear on success. Only this concurrent check is informational."
       : undefined,
   });
   if (!informational) {

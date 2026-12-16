@@ -1581,6 +1581,8 @@ failure blocks cutover until the approved Linux targets pass.
   version as a real rollback would. Require both paths to execute that JS
   version with no native binary required. Also start two concurrent npx
   invocations against one empty cache, checking both identities and exits.
+  Only this pair on Windows x64 with Node 20.18.1 is informational, as
+  specified in the [rehearsal contract](../implementation/release-process.md).
 - Compare direct binary, installed command and npx. Require version `V` from
   CLI, MCP server identity and `x-githits-client-version` on loopback API
   calls from CLI and MCP. Assert the existing `githits-cli` and

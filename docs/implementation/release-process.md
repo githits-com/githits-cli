@@ -442,8 +442,8 @@ plus the Node engine floor on Linux and Windows x64. These are unsigned
 test artifacts for validating installation, upgrade and rollback.
 
 The concurrent cold npx check starts two commands against one empty cache.
-On Windows x64 with Node 20.18.1 only, npm can fail to unpack files with
-`EPERM` while the other command installs them. The report records both
-exit codes, whether each version matched and whether npm logged the tar
-error. A failed pair on that target is informational. Every other target
+On Windows x64 with Node 20.18.1, either launch can fail with or without
+an npm tar `EPERM` warning. Successful launches can also show the warning.
+The report records both exit codes, whether each version matched and
+whether npm logged the tar warning. A failed pair on that target is informational. Every other target
 and Node version must pass the pair, and all other checks remain required.
