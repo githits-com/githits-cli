@@ -1710,6 +1710,7 @@ function formatBundledGroups(
     );
     gapLines.set(component, entries);
   }
+  let lastReleaseEnd = 0;
   for (const [component, rows] of byComponent) {
     lines.push(...formatBundledArtifacts(rows, verbose, publications));
     const releases =
@@ -1731,9 +1732,12 @@ function formatBundledGroups(
           `    No release result: ${[...remaining].map((id) => sanitizeIdentity(id)).join(", ")}`,
         );
     }
+    if (releases.length) lastReleaseEnd = lines.length;
   }
-  if (guidance?.upstreamReleases.length)
-    lines.push(
+  if (lastReleaseEnd)
+    lines.splice(
+      lastReleaseEnd,
+      0,
       "    An upstream fix helps only once this package ships a build that includes it.",
     );
   for (const gap of gapLines.get(undefined) ?? []) lines.push(`  ${gap}`);

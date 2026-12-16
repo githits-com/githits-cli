@@ -464,6 +464,15 @@ describe("ordinary package and Related output", () => {
     });
     expect(render(80)).toContain("Incomplete check: CVE-b. Tags unavailable.");
     expect(render(80)).not.toContain("Upstream Other");
+    for (const width of [40, 80]) {
+      const multi = render(width);
+      expect(multi.indexOf("An upstream fix helps")).toBeGreaterThan(
+        multi.indexOf("Upstream SQLite"),
+      );
+      expect(multi.indexOf("An upstream fix helps")).toBeLessThan(
+        multi.indexOf("Other 3.51.0"),
+      );
+    }
     const grouped = {
       ...gap,
       advisoryId: null,

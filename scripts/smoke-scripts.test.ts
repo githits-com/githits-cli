@@ -405,11 +405,12 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "  Upstream SQLite releases (checked 2026-12-15)",
     "    Fixed in 3.54.1: CVE-1",
     "    An upstream fix helps only once this package ships a build that includes it.",
+    "  zlib 1.0 (Linux x64)",
     "  Incomplete check: Catalog unavailable.",
     "  Package replacement checks are still in progress.",
     "Use --verbose for bundled advisory evidence.",
   ].join("\n");
-  const withoutGuidance = `${artifact}\nUse --verbose for bundled advisory evidence.`;
+  const withoutGuidance = `${artifact}\n  zlib 1.0 (Linux x64)\nUse --verbose for bundled advisory evidence.`;
   expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
     known: ["bundled upgrade guidance"],
     unexpected: [],
