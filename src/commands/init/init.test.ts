@@ -8700,6 +8700,32 @@ describe("initUninstallAction", () => {
     ).toBe(false);
   });
 
+  it("summarizes absent guidance separately from protected shared files", async () => {
+    const fs = createFsWithDetection(
+      [
+        "/home/test/.cursor",
+        "/home/test/.codeium/windsurf",
+        "/home/test/.cline",
+      ],
+      {
+        "/home/test/.cursor/mcp.json": CLAUDE_USER_CONFIG,
+        "/home/test/.cline/data/settings/cline_mcp_settings.json":
+          CLAUDE_USER_CONFIG,
+      },
+    );
+    await initUninstallAction(
+      {},
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    const output = normalizeHumanOutput();
+    expect(output).toContain("skipped because tools may still use them");
+    expect(output).toContain("Other GitHits guidance unchanged.");
+  });
+
   it("preserves shared guidance usable by an unselected detected tool", async () => {
     const githitsConfig = JSON.stringify({
       mcpServers: {
@@ -9349,8 +9375,8 @@ describe("initUninstallAction", () => {
         );
         expect(output).toContain("pi list");
         expect(output).toContain("\n        pi remove npm:pi-mcp-adapter");
-        expect(output).toContain(
-          "Check that `pi list` no longer shows it, then run this again:",
+        expect(output.replace(/\s+/g, " ")).toContain(
+          "Check that `pi list` no longer shows it under User packages, then run this again:",
         );
         expect(output).toContain(
           "\n        npx -y githits@latest uninstall --yes",
@@ -10245,7 +10271,7 @@ describe("initUninstallAction", () => {
       exec: mock(async (cmd: string, args: string[]) => {
         if (
           cmd === lookupCommandFor() &&
-          ["gemini", "claude"].includes(args[0] ?? "")
+          ["gemini", "claude", "codex", "pi"].includes(args[0] ?? "")
         ) {
           return { exitCode: 0, stdout: `/usr/bin/${args[0]}\n`, stderr: "" };
         }
@@ -10267,18 +10293,29 @@ describe("initUninstallAction", () => {
     const output = getLogOutput().join("\n");
     expect(process.exitCode).toBe(1);
     expect(output).toContain("Check `~/.claude.json` for the GitHits entry.");
-    expect(output).toContain("Run `gemini mcp list` to check.");
+    expect(output).toContain(
+      "Check `~/.gemini/settings.json` for the GitHits entry.",
+    );
+    expect(output).toContain("Could not check Codex CLI.");
+    expect(output).toContain("Run `pi list` to see the error.");
     expect(
       output.match(/npx -y githits@latest uninstall --yes --keep-guidance/g),
     ).toHaveLength(1);
   });
 
-  it.each([true, false])(
-    "verifies Gemini settings when both removals report absence (still configured: %s)",
-    async (stillConfigured) => {
+  it.each(["stale", "absent", "unrelated encoding error"])(
+    "verifies Gemini settings when both removals report absence (%s)",
+    async (scenario) => {
+      const stillConfigured = scenario === "stale";
       const settings = "/home/test/.gemini/settings.json";
       const files = { [settings]: CLAUDE_USER_CONFIG };
       const fs = createFsWithDetection([], files);
+      const read = fs.readFile;
+      fs.readFile = mock(async (path: string, mode?: "strict") => {
+        if (path === settings && mode && files[settings]!.includes("note"))
+          throw new InvalidUtf8Error(path);
+        return read(path);
+      });
       const execService = createMockExecService({
         exec: mock(async (cmd: string, args: string[]) => {
           const key = `${cmd} ${args.join(" ")}`;
@@ -10289,7 +10326,7 @@ describe("initUninstallAction", () => {
             key === "gemini mcp remove --scope user githits" &&
             !stillConfigured
           ) {
-            files[settings] = "{}";
+            files[settings] = scenario === "absent" ? "{}" : '{"note":"�"}';
           }
           return {
             exitCode: 1,

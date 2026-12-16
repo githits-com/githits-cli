@@ -61,7 +61,7 @@ impl Printer {
                         "      {}",
                         self.command(&format!("{pi} remove npm:pi-mcp-adapter"))
                     ));
-                    format!("Check that `{pi} list` no longer shows it")
+                    format!("Check that `{pi} list` no longer shows it under User packages")
                 }
             };
             let end = if problems.len() == 1 {

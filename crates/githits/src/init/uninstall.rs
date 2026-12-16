@@ -352,7 +352,6 @@ impl<'a> Removal<'a> {
                         "{} to check the GitHits entry",
                         report::codex_check(self.paths)
                     ),
-                    "gemini-cli" => "Run `gemini mcp list` to check".into(),
                     _ => format!(
                         "Check `{}` for the GitHits entry",
                         self.paths.display(&plan.route.path)
@@ -363,18 +362,16 @@ impl<'a> Removal<'a> {
                     Recovery::Check(check),
                 ));
             }
-            Outcome::VerificationFailed(state) => self.fail(&match state {
-                State::NotDetected => {
-                    format!("Could not confirm removal because {name} was no longer detected.")
-                }
-                _ if plan.id == "pi" => {
-                    format!(
-                        "Pi is still configured. Check `{}` and run `pi list`.",
-                        self.paths.display(&plan.route.path)
-                    )
-                }
-                _ => format!("{name} still lists GitHits after removal."),
-            }),
+            Outcome::VerificationFailed(State::NotDetected) => self.fail(&format!(
+                "Could not confirm removal because {name} was no longer detected."
+            )),
+            Outcome::VerificationFailed(_) if plan.id == "pi" => self.problems.push((
+                "Pi is still configured.".into(),
+                Recovery::Check(format!("Check `{}`", self.paths.display(&plan.route.path))),
+            )),
+            Outcome::VerificationFailed(_) => {
+                self.fail(&format!("{name} still lists GitHits after removal."))
+            }
             Outcome::Unchanged | Outcome::Success | Outcome::RepairFailed { .. } => {
                 unreachable!("setup outcome in removal")
             }

@@ -4312,10 +4312,14 @@ async function runUserMcpUninstall(
       `  ${failed} agent${failed !== 1 ? "s" : ""} failed to uninstall.`,
     );
     const retry = uninstallCommand(options);
-    const stale = outcomes.filter((o) => typeof o.checkRecovery === "object");
+    const sharedRetry =
+      outcomes.filter((o) => o.checkRecovery || o.piRecovery || o.invalidUtf8)
+        .length > 1;
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
       const recovery = outcome.invalidUtf8
-        ? `, then run \`${retry}\` again.`
+        ? sharedRetry
+          ? "."
+          : `, then run \`${retry}\` again.`
         : "";
       const detail = outcome.message ?? "Unknown error";
       const message =
@@ -4334,21 +4338,22 @@ async function runUserMcpUninstall(
         printInitProse(`    - ${message}`);
         if (command) console.log(`        ${command}`);
         printInitProse(
-          `      ${check}${stale.length === 1 ? ", then run this again:" : "."}`,
+          `      ${check}${sharedRetry ? "." : ", then run this again:"}`,
         );
-        if (stale.length === 1) console.log(`        ${retry}`);
+        if (!sharedRetry) console.log(`        ${retry}`);
       } else if (outcome.checkRecovery) {
-        const next =
-          outcome.checkRecovery === "listed"
+        const next = sharedRetry
+          ? "."
+          : outcome.checkRecovery === "listed"
             ? ". If it is still listed, run uninstall again:"
             : ", then run uninstall again:";
         printInitProse(`    - ${message}${next}`);
-        console.log(`\n        ${retry}`);
+        if (!sharedRetry) console.log(`\n        ${retry}`);
       } else if (outcome.piRecovery) {
         console.log(
           formatPiInspectionSummary(
             { message, recovery: outcome.piRecovery },
-            retry,
+            sharedRetry ? undefined : retry,
             process.stdout.columns,
           ),
         );
@@ -4359,7 +4364,7 @@ async function runUserMcpUninstall(
         console.log(`      Warning: ${warn}`);
       }
     }
-    if (stale.length > 1) {
+    if (sharedRetry) {
       printInitProse("    Then run this again:");
       console.log(`      ${retry}`);
     }
@@ -5127,10 +5132,7 @@ function printGuidanceUninstallOutcome(
   })) {
     console.log(line);
   }
-  if (
-    !outcome.protectedCount &&
-    changes.some((change) => change.change === "unchanged")
-  ) {
+  if (changes.some((change) => change.change === "unchanged")) {
     printInitProse(
       rows.length
         ? "    Other GitHits guidance unchanged."
@@ -5326,6 +5328,25 @@ async function uninstallGuidance(
   };
 }
 
+// Initial discovery and post-removal verification use the same read-only
+// absence check. An unrelated encoding error need not hide a missing entry.
+async function uninstallCheckStatus(
+  agent: AgentDefinition,
+  fileSystemService: FileSystemService,
+  config = getResolvedSetupConfig(agent, fileSystemService),
+): Promise<AgentDefinition["resolvedSetupCheckStatus"]> {
+  const knownStatus = agent.resolvedSetupCheckStatus;
+  if (
+    knownStatus === "probe_failed" &&
+    agent.resolvedFileError &&
+    config.method === "cli" &&
+    config.check?.kind === "file" &&
+    (await absentForRemoval(fileSystemService, config.check))
+  )
+    return "not_configured";
+  return knownStatus;
+}
+
 async function verifyAgentUnconfigured(
   agent: (typeof agentDefinitions)[number],
   fileSystemService: FileSystemService,
@@ -5340,7 +5361,11 @@ async function verifyAgentUnconfigured(
     ...postCheck.alreadyConfigured,
     ...postCheck.needsSetup,
   ].find((candidate) => candidate.id === agent.id);
-  if (checkedAgent?.resolvedSetupCheckStatus === "not_configured") {
+  if (
+    checkedAgent &&
+    (await uninstallCheckStatus(checkedAgent, fileSystemService)) ===
+      "not_configured"
+  ) {
     return { ok: true };
   }
   if (postCheck.notDetected.some((a) => a.id === agent.id)) {
@@ -5360,9 +5385,7 @@ async function verifyAgentUnconfigured(
   const check =
     agent.id === "codex-cli"
       ? `${codexCheckCommand(fileSystemService)} to check the GitHits entry`
-      : agent.id === "gemini-cli"
-        ? "Run `gemini mcp list` to check"
-        : `Check ${setupConfigPaths(getResolvedSetupConfig(agent, fileSystemService), fileSystemService).join(", ")} for the GitHits entry`;
+      : `Check ${setupConfigPaths(getResolvedSetupConfig(agent, fileSystemService), fileSystemService).join(", ")} for the GitHits entry`;
   return {
     ok: false,
     message: `${agent.name} still lists GitHits after removal.`,
@@ -5505,7 +5528,7 @@ export async function inspectCompositeRemoval(
     status: "configured",
     message: "Pi is still configured.",
     recovery: {
-      check: `Check ${setupConfigPaths(config, fs).join(", ")} and run \`pi list\``,
+      check: `Check ${setupConfigPaths(config, fs).join(", ")}`,
     },
   };
 }
@@ -5531,15 +5554,11 @@ async function scanAgentsForUninstall(
     ...setupScan.needsSetup,
   ]) {
     const config = getResolvedSetupConfig(agent, fileSystemService);
-    let knownStatus = agent.resolvedSetupCheckStatus;
-    if (
-      knownStatus === "probe_failed" &&
-      agent.resolvedFileError &&
-      config.method === "cli" &&
-      config.check?.kind === "file" &&
-      (await absentForRemoval(fileSystemService, config.check))
-    )
-      knownStatus = "not_configured";
+    const knownStatus = await uninstallCheckStatus(
+      agent,
+      fileSystemService,
+      config,
+    );
     const check: UninstallInspectionResult =
       config.method === "cli" && knownStatus
         ? knownStatus === "configured" ||
