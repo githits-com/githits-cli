@@ -63,7 +63,7 @@ export function wrapTerminalProse(
     const bullet = safe.startsWith("  - ");
     const prefix = safe.match(/^\s*/)?.[0] ?? "";
     const continuation = continuationIndent ?? (bullet ? "    " : prefix);
-    const words = safe.trim().match(/\+\d+ more\b|\S+/g) ?? [];
+    const words = safe.trim().match(/\+\d+ more\b\S*|\S+/g) ?? [];
     let current = bullet ? "  -" : prefix;
     if (bullet) words.shift();
     const lines: string[] = [];
