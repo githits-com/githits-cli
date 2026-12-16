@@ -511,6 +511,7 @@ pub(super) fn release_details(
     guidance: &githits_api::VulnerabilityUpgradeGuidance,
     component: &str,
     name: &str,
+    groups: &[Group],
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut rows = guidance
@@ -554,6 +555,44 @@ pub(super) fn release_details(
                 "    {label}: {}{suffix}",
                 super::list(&row.advisory_ids)
             ));
+        }
+        let sampled = guidance.coverage_gaps.iter().any(|gap| {
+            gap.advisory_count.unwrap_or_default()
+                > gap
+                    .sample_advisory_ids
+                    .as_ref()
+                    .map_or(0, |ids| ids.len() as u64)
+        });
+        if !sampled {
+            let checked = guidance
+                .upstream_releases
+                .iter()
+                .filter(|row| row.component == component)
+                .flat_map(|row| &row.advisory_ids)
+                .chain(guidance.coverage_gaps.iter().flat_map(|gap| {
+                    gap.advisory_id
+                        .iter()
+                        .chain(gap.sample_advisory_ids.iter().flatten())
+                }))
+                .map(String::as_str)
+                .collect::<HashSet<_>>();
+            let missing = unique(
+                groups
+                    .iter()
+                    .filter(|group| group.component == component)
+                    .flat_map(|group| group.advisory_ids.iter().map(String::as_str))
+                    .filter(|id| !checked.contains(id)),
+            );
+            if !missing.is_empty() {
+                lines.push(format!(
+                    "    No release result: {}",
+                    missing
+                        .iter()
+                        .map(|id| sanitize(id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
         }
     }
     if guidance.status == "no_newer_stable_release" {
@@ -673,6 +712,20 @@ pub(super) fn guidance_notes(guidance: &githits_api::VulnerabilityUpgradeGuidanc
             prose(&gap.message),
             prose(&gap.next_step)
         ));
+    }
+    if guidance.status == "checks_in_progress"
+        && !guidance
+            .candidates
+            .iter()
+            .any(|row| row.status == "checks_in_progress")
+        && !guidance
+            .coverage_gaps
+            .iter()
+            .any(|gap| gap.advisory_id.is_none() && gap.advisory_count.is_none())
+    {
+        lines.push(
+            "  GitHits has not finished checking newer package releases for these fixes.".into(),
+        );
     }
     if !guidance.upstream_releases.is_empty() && guidance.candidates.is_empty() {
         lines.push(

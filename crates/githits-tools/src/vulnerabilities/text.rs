@@ -509,6 +509,7 @@ impl VulnerabilityOutcome {
                     guidance,
                     component,
                     &self.package.name,
+                    &self.bundled,
                 ));
             }
         }

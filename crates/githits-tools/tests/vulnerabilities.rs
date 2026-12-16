@@ -1589,3 +1589,45 @@ async fn review_target_prefers_package_paths_then_a_single_helpful_bundled_candi
         }
     }
 }
+
+#[tokio::test]
+async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
+    let mut regular = guidance_report();
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["status"] = json!("checks_in_progress");
+    guidance["candidates"] = json!([]);
+    let outcome = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = outcome.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    });
+    assert!(text.contains("No release result: D"));
+    assert!(text.contains("GitHits has not finished checking newer package releases"));
+}
+
+#[tokio::test]
+async fn guidance_json_retains_unfamiliar_status_spelling() {
+    let mut regular = guidance_report();
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["status"] = json!("future_Status");
+    guidance["candidates"][0]["status"] = json!("newVerdict");
+    guidance["candidates"][0]["package_check"] = json!("other_check");
+    let report = input("npm:fixture@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap()
+        .json();
+    let projected = &report["bundledUpgradeGuidance"];
+    assert_eq!(projected["status"], "future_Status");
+    assert_eq!(projected["candidates"][0]["status"], "newVerdict");
+    assert_eq!(projected["candidates"][0]["packageCheck"], "other_check");
+}
