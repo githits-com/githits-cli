@@ -426,6 +426,7 @@ describe("ordinary package and Related output", () => {
       );
     }
     report.security!.bundledUpgradeGuidance = {
+      candidates: [],
       status: "CHECKS_IN_PROGRESS",
       coverageGaps: [],
       upstreamReleases: [
