@@ -1469,7 +1469,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                 }
                 assert!(cli.get("advisories").is_none());
                 let group = &cli["bundledAdvisoryGroups"][0];
-                assert_eq!(group.get("memberPaths").is_some(), verbose);
+                assert_eq!(group["memberPaths"], json!(["package/.libs/component.so"]));
                 assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
                 assert_eq!(
                     group["uncertaintyFlags"],
@@ -1553,6 +1553,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(!flat.contains("projection incomplete"));
                     }
                     assert_eq!(flat.contains(&artifact), verbose);
+                    assert_eq!(flat.contains("File: package/.libs/component.so"), verbose);
                     if name == "cryptography" {
                         assert!(flat.contains("1 advisory: 1 high (highest 8.5)"));
                         assert_eq!(flat.contains("high 8.5"), verbose);

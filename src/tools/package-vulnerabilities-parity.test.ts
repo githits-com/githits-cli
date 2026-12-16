@@ -1609,7 +1609,8 @@ describe("unified findings parity and exit status", () => {
         sourceStale: null,
         withdrawnAt: null,
       };
-      const compactGroup = {
+      const group = {
+        memberPaths: members.map((member) => member.path),
         component: artifact.component,
         componentVersion,
         platform: artifact.platform,
@@ -1631,10 +1632,6 @@ describe("unified findings parity and exit status", () => {
         medium: 0,
         low: 0,
         unscored: 0,
-      };
-      const group = {
-        ...compactGroup,
-        memberPaths: members.map((member) => member.path),
       };
       const groupDetails = { artifactDigest: artifact.artifactDigest };
       const pageInfo = { hasNextPage: false, endCursor: null, totalCount: 1 };
@@ -1692,6 +1689,7 @@ describe("unified findings parity and exit status", () => {
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
+          expect(query).not.toContain("memberPaths");
           expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
           expect(query).toContain(
             "members { path version symbols upstreamCommit }",
@@ -1706,9 +1704,12 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          expect(query.includes("memberPaths")).toBe(!compactGroups);
+          expect(query.includes(" memberPaths advisoryCount")).toBe(
+            !compactGuidance,
+          );
+          expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
-            "upstreamReleases { component advisoryIds newestRelease fixedRelease checkedAt }",
+            `upstreamReleases { component advisoryIds newestRelease fixedRelease${compactGuidance ? "" : " checkedAt"} }`,
           );
           expect(query.split("bundledAdvisoryGroups {")[1]).not.toContain(
             "advisoryIds",
@@ -1786,7 +1787,14 @@ describe("unified findings parity and exit status", () => {
                       bundledUpgradeGuidance: guidance,
                       bundledAdvisoryGroups: [
                         {
-                          ...compactGroup,
+                          ...group,
+                          ...(compactGuidance
+                            ? {
+                                memberPaths: undefined,
+                                matchBasis: undefined,
+                                artifactPath: undefined,
+                              }
+                            : {}),
                           componentAdvisories: [
                             {
                               advisoryId: evidence.sourceId,
@@ -1795,13 +1803,14 @@ describe("unified findings parity and exit status", () => {
                                 : {
                                     severityScore:
                                       componentSeverity.severityScore,
+                                    severityBand:
+                                      componentSeverity.severityBand,
                                   }),
                             },
                           ],
-                          componentSeveritySummary: severitySummary,
-                          ...(compactGaps
-                            ? {}
-                            : { memberPaths: group.memberPaths }),
+                          componentSeveritySummary: compactGuidance
+                            ? undefined
+                            : severitySummary,
                           ...(query.includes("artifactDigest")
                             ? groupDetails
                             : {}),
@@ -1846,7 +1855,9 @@ describe("unified findings parity and exit status", () => {
             "0 regular package advisories affect this version",
           );
           expect(text).toContain(
-            "Potentially applicable advisories for bundled components",
+            verbose
+              ? "Potentially applicable advisories for bundled components"
+              : "Potentially affected bundled components",
           );
           expect(text).not.toContain("1 vulnerability affects this version");
           expect(text).toContain(evidence.sourceId);
@@ -1866,22 +1877,23 @@ describe("unified findings parity and exit status", () => {
           } else {
             expect(text).not.toContain("GitHits could not check release tags.");
             expect(text).not.toContain("Request this report again.");
-            const outcome =
-              fixture.component === "SQLite"
-                ? "No upstream fix through 3.55.0 (incomplete check)"
-                : fixture.component === "OpenSSL"
-                  ? "Fixed upstream in 4.0.2 (incomplete check)"
-                  : "Upstream fix unknown";
-            expect(text).toContain(`${outcome}: ${evidence.sourceId}`);
+            expect(text).toContain(`Top: ${evidence.sourceId}`);
+            expect(text.includes("(incomplete check)")).toBe(
+              guidance.upstreamReleases.length > 0,
+            );
           }
           expect(text.includes("high 8.5")).toBe(verbose);
           expect(text).not.toContain("unrated");
           expect(text).toContain(`${fixture.component} ${componentVersion}`);
           expect(text.includes(`artifact ${fixture.path}`)).toBe(verbose);
-          expect(text).toContain("1 advisory: 1 high (highest 8.5)");
-          for (const phrase of fixture.proof.split(", "))
-            expect(text.includes(phrase)).toBe(
-              verbose || !phrase.startsWith("upstream commit"),
+          expect(text).toContain(
+            verbose
+              ? "1 advisory: 1 high (highest 8.5)"
+              : "1 advisory, 1 high (highest 8.5)",
+          );
+          for (const [index, phrase] of fixture.proof.split(", ").entries())
+            expect(text.toLowerCase().includes(phrase)).toBe(
+              verbose || (index > 0 && !phrase.startsWith("upstream commit")),
             );
           expect(
             text.includes(
@@ -1942,7 +1954,7 @@ describe("unified findings parity and exit status", () => {
               expect(text).not.toContain(nextStep);
             }
           }
-          expect(text.split("Upstream ")[0]).not.toMatch(/fixed in/i);
+          expect(text.split(/Upstream[: ]/)[0]).not.toMatch(/fixed in/i);
           expect(text).not.toMatch(
             /Candidate fix version|fixture-affected|net\/http\.(?:ProxyFromEnvironment|envProxyFunc)|warning/i,
           );
@@ -1989,8 +2001,7 @@ describe("unified findings parity and exit status", () => {
           },
         ]);
       }
-      const { upstreamCommit: compactCommit, ...compactIdentity } =
-        compactGroup;
+      const { upstreamCommit: compactCommit, ...compactIdentity } = group;
       expect(compact).toHaveProperty("bundledUpgradeGuidance", guidance);
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {

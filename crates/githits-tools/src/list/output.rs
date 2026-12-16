@@ -1,13 +1,12 @@
 use super::{ListSyntax, ListTextOptions};
 use crate::format::{
-    shell_quote,
+    escape_line_value, shell_quote,
     source::{SourceResolution, effective_width, source_bullet},
     wrap,
 };
 use crate::indexing;
 use githits_api::{ListAvailableVersion, ListEntry, ListResponse, ListTargetResolution};
 use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 pub(super) fn json(result: &ListResponse) -> Value {
     let entries: Vec<_> = result.entries.iter().map(|entry| {
@@ -181,7 +180,7 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
             lines.push(source_bullet(
                 &format!(
                     "{} (indexing, {})",
-                    escape(&result.requested_target),
+                    escape_line_value(&result.requested_target),
                     indexing::timing(Some(single), None)
                 ),
                 options.width,
@@ -298,7 +297,10 @@ pub(super) fn append_preparing(lines: &mut Vec<String>, target: &str, state: &st
     lines.push(String::new());
     lines.push("Preparing:".into());
     lines.push(source_bullet(
-        &format!("{} ({state}, no estimate available)", escape(target)),
+        &format!(
+            "{} ({state}, no estimate available)",
+            escape_line_value(target)
+        ),
         width,
     ));
 }
@@ -341,13 +343,13 @@ fn entry_path(entry: &ListEntry, site: bool) -> String {
     if entry.kind == "page"
         && let Some(action) = &entry.read
     {
-        return escape(if site && page_site_target(entry).is_some() {
+        return escape_line_value(if site && page_site_target(entry).is_some() {
             action.path.as_deref().expect("scoped page path")
         } else {
             &action.target
         });
     }
-    let mut path = escape(&entry.path);
+    let mut path = escape_line_value(&entry.path);
     if entry.kind == "directory" && !entry.path.ends_with('/') {
         path.push('/');
     }
@@ -360,23 +362,4 @@ fn dim(text: &str, color: bool) -> String {
     } else {
         text.into()
     }
-}
-
-fn escape(value: &str) -> String {
-    let mut out = String::new();
-    for character in value.chars() {
-        match character {
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
-                write!(out, "\\u{:04x}", character as u32).unwrap();
-            }
-            _ => out.push(character),
-        }
-    }
-    out
 }

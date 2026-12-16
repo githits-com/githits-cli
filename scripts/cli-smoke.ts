@@ -3878,6 +3878,18 @@ export function compareVulnerabilityText(
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
+    // Native lists paths per group. TypeScript repeats them per advisory.
+    const paths = new Set(
+      Array.from(expected.matchAll(/^ {6}File: .*$/gm), ([line]) =>
+        line
+          .slice("      File: ".length)
+          .replace(/ \(\d+ matching symbols?\)$/, ""),
+      ),
+    );
+    actual = actual.replace(
+      /\n {4}File: ([^\n]*)/g,
+      (line: string, path: string) => (paths.has(path) ? "" : line),
+    );
     expected = expected.replace(
       /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
       "",
@@ -4466,6 +4478,15 @@ async function runVulnerabilityCliSubset(
                 observed.bundledAdvisoryGroups.length > 0,
               `${context}: missing bundled group`,
             );
+            for (const group of observed.bundledAdvisoryGroups) {
+              assertRecord(group, context);
+              assert(
+                Array.isArray(group.memberPaths) &&
+                  group.memberPaths.length > 0 &&
+                  group.memberPaths.every((path) => typeof path === "string"),
+                `${context}: missing bundled member paths`,
+              );
+            }
             if (options.target.kind !== "native") {
               const guidance = observed.bundledUpgradeGuidance;
               assertRecord(guidance, context);

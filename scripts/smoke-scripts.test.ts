@@ -442,6 +442,17 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "  GitHits has not finished checking newer package releases for these fixes.",
     "Use --verbose for bundled advisory evidence.",
   ].join("\n");
+  const nativeFiles = "  SQLite\n    File: a.so\n    CVE-1";
+  const matches = "  SQLite\n    CVE-1\n      File: a.so (1 matching symbol)";
+  expect(compareVulnerabilityText(nativeFiles, matches).unexpected).toEqual([]);
+  expect(
+    compareVulnerabilityText(nativeFiles.replace("a.so", "b.so"), matches)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareVulnerabilityText(nativeFiles.replace("a.so", "b.so"), nativeFiles)
+      .unexpected,
+  ).toEqual(["terminal text"]);
   const withoutGuidance = `${artifact}\n  zlib 1.0 (Linux x64)\nUse --verbose for bundled advisory evidence.`;
   expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
     known: ["bundled upgrade guidance"],

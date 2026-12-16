@@ -354,6 +354,26 @@ pub(crate) fn repository_name(repo: &str) -> String {
         .unwrap_or_else(|| repo.into())
 }
 
+/// Escape controls and backslashes while keeping ordinary path text literal.
+pub(crate) fn escape_line_value(value: &str) -> String {
+    let mut out = String::new();
+    for character in value.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+                write!(out, "\\u{:04x}", character as u32).unwrap();
+            }
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
 pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
