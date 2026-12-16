@@ -4848,8 +4848,8 @@ function agentOutcomeRows(
  * whether anything was actually installed this run versus already being
  * configured, so we never claim to have installed when nothing changed. Local
  * stdio commands are shown inline (the agent runs them, not the user), so they
- * do not read as copy-paste instructions. Callers provide the leading
- * separator; a trailing blank line separates it from what follows.
+ * do not read as copy-paste instructions. Callers supply the surrounding
+ * blank lines.
  */
 function printMcpServerSummary(
   useColors: boolean,
@@ -6205,12 +6205,15 @@ export async function initAction(
     printTask("success", "Selected tools needing setup", "--yes", useColors);
   }
 
+  let skipped = false;
   for (const entry of detection.entries) {
     if (
       entry.status === "needs_setup" &&
       entry.reason &&
       !selectedIds.includes(entry.id)
     ) {
+      if (skipped) console.log();
+      skipped = true;
       const prefix = `Could not check ${entry.name}. `;
       const detail = entry.reason.startsWith(prefix)
         ? entry.reason.slice(prefix.length)
@@ -6247,6 +6250,7 @@ export async function initAction(
     selection.mcpAgents.length === 0 &&
     selection.guidanceAgents.length === 0
   ) {
+    if (skipped) console.log();
     console.log("  Nothing selected, no changes made.");
     if (selection.unchangedAgents.length === 0) {
       console.log();

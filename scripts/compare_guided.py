@@ -139,9 +139,13 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
                 (home / "interrupt").touch()
             if "recheck" in case:
                 (home / "recheck").touch()
-        if "failed" in case or case == "blocked":
+        if "failed" in case or case in ("blocked", "all-blocked"):
             (home / ".cursor").mkdir()
             (home / ".cursor/mcp.json").write_text("{private-sentinel")
+        if case == "all-blocked":
+            config = home / ".cline/data/settings/cline_mcp_settings.json"
+            config.parent.mkdir(parents=True)
+            config.write_text("{private-sentinel")
         if case == "recovery":
             (home / "bad-storage").touch()
         if case in ("bad-file", "bad-type", "unreadable", "skills-recovery"):
@@ -230,6 +234,11 @@ def compare_guided(commands):
     _, skipped, _, _ = compare("blocked", remote + skip, [tools],
                                 [["settings unreadable", "Skipped Cursor: `~/.cursor/mcp.json`", "Fix the file, then run setup again:", "npx -y githits@latest init --remote --no-guidance --skip-login", "1 tool configured"]])
     assert "Skipped Cursor:" in skipped and "Cursor: Could not check Cursor" not in skipped
+    for cli in commands:
+        code, text, tree, original = exercise(cli, "all-blocked", remote + skip, [tools[:2]])[0]
+        assert code == 0 and tree == original
+        assert "--skip-login\n\n  Skipped Cline:" in text
+        assert "--skip-login\n\n  Nothing selected, no changes made." in text
     _, narrow, _, _ = compare("antigravity", remote + skip, [tools],
                                  [["Complete sign-in in Google Antigravity:"]], width=40)
     assert "  Complete sign-in in\n  Google Antigravity:" in narrow
