@@ -606,8 +606,8 @@ describe("package upgrade review response", () => {
     expect(text.indexOf("Security")).toBeLessThan(
       text.indexOf("Changelog statements"),
     );
-    expect(text.indexOf("Changelog statements")).toBeLessThan(
-      text.indexOf("Unknown evidence"),
+    expect(text.indexOf("Unknown evidence")).toBeLessThan(
+      text.indexOf("Changelog statements"),
     );
   });
 
@@ -895,6 +895,30 @@ describe("complete upgrade statement presentation", () => {
     expect(text).toContain("not evidence of no risk");
     expect(text).not.toContain("Server empty notice");
   });
+  it("hides generated release headings when every item is outside the preview", () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      ...unit(),
+      version: `4.4.${i}`,
+      source: "generated",
+    }));
+    const review = statementReview(items);
+    const statements = review.changelog.statements!;
+    statements.coverage = items.map(({ version }) => ({
+      ...statements.coverage[0]!,
+      version,
+      statementsTotal: 1,
+      statementsAssessed: 1,
+      generation: { status: "generated" },
+    }));
+    const response = formatterResponse([review]);
+    const preview = formatPackageUpgradeReviewTerminal(response);
+    expect(preview).toContain("4.4.4");
+    expect(preview).not.toContain("4.4.5");
+    expect(preview).not.toContain("No statements match");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("4.4.5");
+  });
   it("keeps generated upgrade text compact, including when a filter hides statements", () => {
     const item = {
       ...unit(),
@@ -974,6 +998,7 @@ describe("complete upgrade statement presentation", () => {
     const o = unit(6, "unclassified");
     const text = formatPackageUpgradeReviewTerminal(
       formatterResponse([statementReview([a, b, c, d, n, u, o], "all")]),
+      { verbose: true },
     );
     expect(text).toContain("* [!behavior] Evidence 0");
     expect(text).toContain("* [behavior] (uncertain) Evidence 1");
@@ -1096,6 +1121,29 @@ describe("complete upgrade statement presentation", () => {
     expect(text).not.toContain("\x07");
     expect(text).not.toContain("\x1b");
     expect(JSON.stringify(response)).toContain("\\u001b");
+  });
+  it("bounds the preview, reserves space for actions and keeps full JSON and verbose evidence", () => {
+    const row = statementReview(
+      Array.from({ length: 7 }, (_, i) =>
+        unit(i, i === 6 ? "must_act" : "should_know"),
+      ),
+    );
+    const response = formatterResponse([row]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageUpgradeReviewTerminal(response, {
+        surface,
+        terminalWidth: 40,
+      }).replace(/\s+/g, " ");
+      expect(text).toContain("Showing 5 of 7 changes");
+      expect(text).toContain(surface === "cli" ? "--verbose" : "verbose=true");
+      expect(text).toContain("Evidence 6");
+      expect(text).not.toContain("Evidence 5");
+      expect(text.match(/Evidence [0-6]/g)).toHaveLength(5);
+    }
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("Evidence 5");
+    expect(row.changelog.statements!.items).toHaveLength(7);
   });
   it("uses whole-range counters for batch ranking and never mutates JSON order", () => {
     const first = statementReview([unit()]);
@@ -1467,6 +1515,57 @@ describe("selected release support in upgrade reviews", () => {
           expect(text).toContain("endoflife.date");
         }
       }
+    },
+  );
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ] as const)(
+    "compares undated support (current ended=%s, target ended=%s)",
+    (a, b) => {
+      function undated(ended: boolean) {
+        const { upstreamSupport: s, ...rest } = side(ended);
+        return {
+          ...rest,
+          upstreamSupport: {
+            ...s,
+            product: "Express",
+            line: ended ? "3" : "4",
+            endsOn: null,
+            securityEvidence: [],
+            statusEvidence: [
+              { source: "https://expressjs.com", observedAt: "2026-12-16" },
+            ],
+          },
+        };
+      }
+      const row = formatterReview({
+        lifecycle: { current: undated(a), target: undated(b) },
+      });
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { terminalWidth: 40 },
+      ).replace(/\s+/g, " ");
+      expect(text.match(/WARNING:/g)?.length ?? 0).toBe(a || b ? 1 : 0);
+      if (!a && !b) return expect(text).not.toContain("expressjs.com");
+      expect(text).toContain(
+        a ? "Current: Express 3 ended" : "Current: Express 4 supported",
+      );
+      expect(text).toContain(
+        b ? "Target: Express 3 ended" : "Target: Express 4 supported",
+      );
+      expect(text).toContain(
+        a && b
+          ? "either release"
+          : a
+            ? "the current release"
+            : "the target release",
+      );
+      expect(text.match(/expressjs.com/g)).toHaveLength(1);
+      expect(text).not.toContain("date unknown");
+      expect(text).not.toContain("observed 2026-12-16");
     },
   );
   it("does not turn a stale or missing schedule into a confirmed end", () => {

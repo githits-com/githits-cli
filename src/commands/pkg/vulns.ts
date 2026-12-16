@@ -200,7 +200,7 @@ selected direct advisory. This adds live source reads and can produce long outpu
 pipe to a pager or redirect as needed. --verbose and --json alone do not request
 source reports. Source reports do not recompute the assessment or recommend
 upgrades. Source failures retain assessments and exit nonzero.
-For one advisory report, including dependency advisories: githits vulns <id> --verbose.
+For one advisory report, including dependency advisories: githits vulns <id> --verbose --json.
 
 Package spec: <registry>:<name>[@<version>]. Supported registries:
 npm, pypi, hex, crates, nuget, maven, vcpkg, packagist, rubygems, go, swift, pub.

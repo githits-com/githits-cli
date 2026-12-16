@@ -269,7 +269,7 @@ pub(super) fn entry<'a>(
         )
     });
     let shared = options.scope == Scope::Project && matches!(id, "claude-code" | "pi");
-    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
+    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
     Entry {
         id,
         name: &host.name,

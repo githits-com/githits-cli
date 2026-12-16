@@ -13,7 +13,11 @@ use crate::{
     terminal,
 };
 use futures_util::future::join_all;
-use std::{env, fs, io, path::Path, process::ExitCode};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 #[derive(clap::Args)]
 #[command(args_override_self = true)]
@@ -221,16 +225,24 @@ impl<'a> Removal<'a> {
                 false
             }
         };
-        if !args.yes {
-            let work = legacy
-                || !plans.is_empty()
-                || (!args.keep_guidance && guidance::Plan::has_removals(all, Scope::Project, cwd));
-            if !work {
-                if args.keep_guidance {
-                    self.kept(all, Scope::Project, cwd);
+        if !legacy && plans.is_empty() {
+            let kept = if args.keep_guidance {
+                self.kept(all, Scope::Project, cwd);
+                Some(Vec::new())
+            } else {
+                guidance::Plan::kept_only(all, cwd, paths.home)
+            };
+            if let Some(links) = kept {
+                self.project_links(&links, cwd);
+                if self.problems.is_empty() {
+                    self.printer
+                        .prose("  Nothing to uninstall in this project.");
+                    return ExitCode::SUCCESS;
                 }
                 return self.finish();
             }
+        }
+        if !args.yes {
             for (reason, _) in &self.problems {
                 self.printer.prose(&format!("  - {reason}"));
             }
@@ -276,7 +288,7 @@ impl<'a> Removal<'a> {
         if args.keep_guidance {
             self.kept(all, Scope::Project, cwd);
         } else {
-            self.guidance(all, &[], Scope::Project, cwd);
+            self.guidance(all, None, Scope::Project, cwd);
         }
 
         self.finish()
@@ -451,7 +463,7 @@ impl<'a> Removal<'a> {
             if keep_guidance {
                 self.kept(&all, Scope::User, home);
             } else {
-                self.guidance(&all, &[], Scope::User, home);
+                self.guidance(&all, None, Scope::User, home);
             }
         } else {
             let protected: Vec<_> = detected
@@ -459,7 +471,7 @@ impl<'a> Removal<'a> {
                 .copied()
                 .filter(|id| !removed.contains(id))
                 .collect();
-            self.guidance(&removed, &protected, Scope::User, home);
+            self.guidance(&removed, Some(&protected), Scope::User, home);
         }
     }
 
@@ -585,10 +597,51 @@ impl<'a> Removal<'a> {
         }
     }
 
-    fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
+    fn project_links(&self, links: &[(PathBuf, PathBuf)], base: &Path) {
+        // Several skills can be reached through a single linked folder.
+        let mut shown = std::collections::BTreeSet::new();
+        for (path, owner) in links {
+            let link = path
+                .ancestors()
+                .take_while(|part| *part != base)
+                .find(|part| part.is_symlink())
+                .unwrap_or(path);
+            if !shown.insert(link) {
+                continue;
+            }
+            let name = self.paths.display(link);
+            if link.is_symlink()
+                && let Ok(target) = link.canonicalize()
+            {
+                let kind = if target.is_dir() { "folder" } else { "file" };
+                self.printer.prose(&format!(
+                    "  Kept `{name}`: it links to your user {kind} `{}`.",
+                    self.paths.display(&target)
+                ));
+            } else {
+                self.printer.prose(&format!(
+                    "  Kept `{name}`: your user file `{}` links to it.",
+                    self.paths.display(owner)
+                ));
+            }
+        }
+    }
+
+    fn guidance(
+        &mut self,
+        ids: &[&str],
+        selection_protections: Option<&[&str]>,
+        scope: Scope,
+        base: &Path,
+    ) {
         let result = match scope {
             Scope::Project => guidance::Plan::uninstall_project(ids, base, self.paths.home),
-            Scope::User => guidance::Plan::uninstall(ids, protected, scope, base),
+            Scope::User => guidance::Plan::uninstall(
+                ids,
+                selection_protections.unwrap_or_default(),
+                scope,
+                base,
+            ),
         };
         let shared = base.join(".agents/skills");
         if self.reported
@@ -604,7 +657,9 @@ impl<'a> Removal<'a> {
         let mut removed_shared = false;
         for change in result.changes {
             if change.effect == mutation::Effect::Removed {
-                removed_shared |= change.path.starts_with(&shared);
+                removed_shared |= change.skill
+                    && change.path.starts_with(&shared)
+                    && (change.path.ends_with("SKILL.md") || change.path.parent() == Some(&shared));
                 self.change(
                     if change.skill {
                         "Removed skill file"
@@ -617,33 +672,7 @@ impl<'a> Removal<'a> {
         }
         if !result.protected.is_empty() {
             if scope == Scope::Project {
-                // Several skills can be reached through a single linked folder.
-                let mut shown = std::collections::BTreeSet::new();
-                for (path, owner) in &result.protected {
-                    let link = path
-                        .ancestors()
-                        .take_while(|part| *part != base)
-                        .find(|part| part.is_symlink())
-                        .unwrap_or(path);
-                    if !shown.insert(link) {
-                        continue;
-                    }
-                    let name = self.paths.display(link);
-                    if link.is_symlink()
-                        && let Ok(target) = link.canonicalize()
-                    {
-                        let kind = if target.is_dir() { "folder" } else { "file" };
-                        self.printer.prose(&format!(
-                            "  Kept `{name}`: it links to your user {kind} `{}`.",
-                            self.paths.display(&target)
-                        ));
-                    } else {
-                        self.printer.prose(&format!(
-                            "  Kept `{name}`: your user file `{}` links to it.",
-                            self.paths.display(owner)
-                        ));
-                    }
-                }
+                self.project_links(&result.protected, base);
             } else {
                 let count = result.protected.len();
                 self.printer.prose(&format!(
@@ -660,24 +689,46 @@ impl<'a> Removal<'a> {
             ));
         }
         for failure in result.failures {
-            let mutation::Failure::Cleanup(path, error) = failure else {
+            let mutation::Failure::Cleanup(path, error, operation) = failure else {
                 unreachable!("install failure during removal")
             };
-            if !protected.is_empty() {
+            if selection_protections.is_some() {
                 self.retry = command(false, false, true);
                 // With no MCP entries left, another uninstall would clean all
-                // guidance, including targets protected by this selection.
-                let detail = if matches!(error, file::Error::InvalidUtf8) {
-                    format!(
-                        "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
-                        self.paths.display(&path),
-                        guidance::marker()
-                    )
-                } else {
-                    format!(
-                        "Could not clean up GitHits guidance in `{}`. Check file permissions and remove only the GitHits guidance manually.",
-                        self.paths.display(&path)
-                    )
+                // guidance, including orphaned files outside this selection.
+                let name = self.paths.display(&path);
+                let detail = match operation {
+                    mutation::Cleanup::Link => format!(
+                        "Could not remove the link at `{name}`. Check file permissions, then remove only the link. Keep its destination."
+                    ),
+                    mutation::Cleanup::Folder => format!(
+                        "Could not remove `{name}`. Check file permissions, then remove the folder only if it is empty."
+                    ),
+                    mutation::Cleanup::SkillFile(entrypoint) => {
+                        let target = if path == entrypoint {
+                            name
+                        } else {
+                            self.paths.display(entrypoint.parent().unwrap())
+                        };
+                        format!(
+                            "Could not clean up GitHits guidance in `{target}`. Check file permissions and remove only the GitHits guidance manually."
+                        )
+                    }
+                    mutation::Cleanup::Block => {
+                        let cause = match error {
+                            file::Error::InvalidUtf8 => {
+                                format!("`{name}` is not valid UTF-8 text.")
+                            }
+                            file::Error::Read(_) => {
+                                format!("Could not read `{name}`. Check file permissions.")
+                            }
+                            _ => format!("Could not update `{name}`. Check file permissions."),
+                        };
+                        format!(
+                            "{cause} Remove only the GitHits block and the two `{}` lines around it. Keep all other text.",
+                            guidance::marker()
+                        )
+                    }
                 };
                 self.problems.push((detail, Recovery::Manual));
             } else {

@@ -58,8 +58,8 @@ async function main(): Promise<void> {
   if (windows) {
     ok(
       process.env.GITHUB_ACTIONS === "true" &&
-        process.env.RUNNER_ENVIRONMENT === "github-hosted",
-      "Windows keychain smoke requires a fresh GitHub-hosted runner",
+        process.env.GITHITS_KEYCHAIN_SMOKE === "windows",
+      "Windows keychain smoke writes to the real Credential Manager. Run it only on a disposable CI runner.",
     );
     ok(
       binary && !creationTest && !extra.length,

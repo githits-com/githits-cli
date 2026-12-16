@@ -3,8 +3,8 @@ use super::{date, text::format_lifecycle, wrap};
 use githits_api::{Lifecycle, UpstreamSupport, Url};
 use serde_json::{Value, json};
 
-pub(super) fn support_json(s: &UpstreamSupport) -> Value {
-    json!({
+pub(super) fn support_json(s: &UpstreamSupport, verbose: bool) -> Value {
+    let mut support = json!({
         "product":s.product, "line":s.line, "version":s.version, "scope":s.scope,
         "status":s.status.to_ascii_uppercase(), "endsOn":s.ends_on, "stale":s.stale,
         "securityEvidence":s.security_evidence.iter().map(|c| json!({
@@ -12,7 +12,22 @@ pub(super) fn support_json(s: &UpstreamSupport) -> Value {
             "authority":c.authority.to_ascii_uppercase(),"method":c.method.to_ascii_uppercase()
         })).collect::<Vec<_>>(),
         "gaps":s.gaps.iter().map(|g|json!({"source":g.source,"reason":g.reason.to_ascii_uppercase()})).collect::<Vec<_>>()
-    })
+    });
+    if let Some(claims) = s
+        .status_evidence
+        .as_ref()
+        .filter(|claims| verbose || !claims.is_empty())
+    {
+        support["statusEvidence"] = Value::Array(claims.iter().map(|c| {
+            let mut claim=json!({"source":c.source,"observedAt":c.observed_at,"status":c.status.to_ascii_uppercase()});
+            if verbose {
+                claim["authority"]=json!(c.authority.to_ascii_uppercase());
+                claim["method"]=json!(c.method.to_ascii_uppercase());
+            }
+            claim
+        }).collect());
+    }
+    support
 }
 
 pub(crate) fn has_notice(data: &Lifecycle) -> bool {
@@ -42,7 +57,7 @@ pub(crate) fn release_sections(
         let subject = format!("{} {} security support", s.product, s.line);
         let headline = match (s.status.as_str(), s.ends_on.as_deref(), s.stale) {
             ("conflicting", _, _) => Some(format!(
-                "{subject} is disputed. Sources disagree on the end date."
+                "{subject} is disputed. Sources disagree on status or dates."
             )),
             ("end_of_life", Some(end), true) => Some(format!(
                 "WARNING: {subject} is unconfirmed. Stale evidence last reported an end date of {end}."
@@ -50,8 +65,15 @@ pub(crate) fn release_sections(
             ("end_of_life", Some(end), false) => Some(format!(
                 "WARNING: {subject} ended {end}. Upstream security fixes may no longer arrive."
             )),
+            ("end_of_life", None, true) => Some(format!(
+                "WARNING: {subject} is unconfirmed. Stale evidence last reported end of life."
+            )),
+            ("end_of_life", None, false) => Some(format!(
+                "WARNING: {subject} ended. Upstream security fixes may no longer arrive."
+            )),
             _ if !verbose && !overview => None,
             ("supported", Some(end), false) => Some(format!("{subject} ends {end}.")),
+            ("supported", None, false) => Some(format!("{subject} is active.")),
             (_, Some(end), true) => Some(format!(
                 "{subject} is unconfirmed. Last reported end date: {end} (stale)."
             )),
@@ -98,6 +120,16 @@ fn evidence(s: &UpstreamSupport, verbose: bool, upgrade: bool) -> Vec<String> {
                 c.observed_at
             ));
         }
+        for c in s.status_evidence.iter().flatten() {
+            lines.push(format!("Source: {}", c.source));
+            lines.push(format!(
+                "{} | {} | {} | observed {}",
+                c.authority.to_ascii_uppercase(),
+                c.method.to_ascii_uppercase(),
+                c.status.to_ascii_uppercase(),
+                c.observed_at
+            ));
+        }
         for g in &s.gaps {
             lines.push(format!(
                 "Support gap: {} ({})",
@@ -117,14 +149,34 @@ fn evidence(s: &UpstreamSupport, verbose: bool, upgrade: bool) -> Vec<String> {
                 add(short_source(&gap.source));
             }
         } else {
-            for c in &s.security_evidence {
-                let mut label = short_source(&c.source);
+            let dated = s
+                .security_evidence
+                .iter()
+                .map(|c| (&c.source, &c.observed_at));
+            let undated = s
+                .status_evidence
+                .iter()
+                .flatten()
+                .map(|c| (&c.source, &c.observed_at));
+            for (source, at) in dated.chain(undated) {
+                let mut label = short_source(source);
                 if s.stale {
-                    let observed =
-                        date(Some(&c.observed_at)).unwrap_or_else(|| c.observed_at.clone());
+                    let observed = date(Some(at)).unwrap_or_else(|| at.clone());
                     label.push_str(&format!(" (stale, observed {observed})"));
                 }
                 add(label);
+            }
+        }
+        if sources.is_empty() && s.status_evidence.is_none() && s.ends_on.is_none() {
+            for gap in s
+                .gaps
+                .iter()
+                .filter(|g| g.reason == "security_date_unknown")
+            {
+                lines.push(format!(
+                    "End date unavailable from {}",
+                    short_source(&gap.source)
+                ));
             }
         }
         if !sources.is_empty() {
@@ -141,10 +193,7 @@ pub(crate) fn upgrade_support(
 ) -> Vec<String> {
     let sides = [current, target].map(|l| l.and_then(|data| data.upstream_support.as_ref()));
     if !sides.iter().flatten().any(|s| {
-        verbose
-            || missing_schedule(s)
-            || s.status == "conflicting"
-            || (s.status == "end_of_life" && s.ends_on.is_some())
+        verbose || missing_schedule(s) || s.status == "conflicting" || s.status == "end_of_life"
     }) {
         return Vec::new();
     }
@@ -161,10 +210,12 @@ pub(crate) fn upgrade_support(
             _ if missing_schedule(s) => "schedule unavailable".into(),
             ("conflicting", _, _) => "disputed (sources disagree)".into(),
             (_, Some(end), true) => format!("unconfirmed (stale end date {end})"),
-            ("end_of_life", Some(end), false) => {
+            ("end_of_life", None, true) => "unconfirmed (stale end-of-life report)".into(),
+            ("end_of_life", end, false) => {
                 ended.push(label.to_ascii_lowercase());
-                format!("ended {end}")
+                end.map_or_else(|| "ended".into(), |end| format!("ended {end}"))
             }
+            ("supported", None, false) => "supported".into(),
             ("supported", Some(end), false) => format!("supported until {end}"),
             _ => "unconfirmed".into(),
         };

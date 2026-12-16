@@ -147,7 +147,7 @@ export function registerPkgInfoCommand(pkgCommand: Command): Command {
     )
     .option(
       "-v, --verbose",
-      "Show lifecycle sources, collection times and publisher details, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
+      "Show license evidence (may request missing NuGet originals), lifecycle sources, collection times and publisher details, plus GitHub metadata, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes",
     )
     .option(
       "--json",

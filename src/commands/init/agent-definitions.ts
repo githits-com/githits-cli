@@ -1681,7 +1681,7 @@ function resolveInitAgent(
   };
   if (agent.id === "claude-code" || agent.id === "pi")
     result.projectSharedConfigNotice =
-      "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
+      "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
   if (host.directoryUrl) result.directoryUrl = host.directoryUrl;
   if (remote && !host.directoryUrl) {
     if (host.remoteMethod) result.setupMethod = host.remoteMethod;

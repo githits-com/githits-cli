@@ -19,7 +19,7 @@ Use this skill for CLI work. With an available hosted GitHits connector, use `gi
 | Advisory ID and affected packages | `githits vulns <ids...>` (CLI-only) |
 | Advisory status for one or more installed versions | `githits pkg vulns <registry:name@version>...` |
 | Full current advisory reports for a package | `githits pkg vulns <registry:name@version> --details` |
-| Full report for one advisory ID | `githits vulns <id> --verbose` (CLI-only) |
+| Full report for one advisory ID | `githits vulns <id> --verbose --json` (CLI-only) |
 | Dependencies | `githits pkg deps <registry:name@version>` |
 | Release notes | `githits pkg changelog <registry:name@version>` or `<registry:name@from..to>` |
 | Upgrade assessment | `githits pkg upgrade-review <registry:name@current> --to <target>` |

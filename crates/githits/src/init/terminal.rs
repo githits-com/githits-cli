@@ -12,6 +12,31 @@ pub(super) struct Flow {
     pub port: Option<u16>,
 }
 
+impl Flow {
+    fn retry(self, options: Options) -> String {
+        let mut retry = "npx -y githits@latest init".to_owned();
+        if options.scope == super::Scope::Project {
+            retry.push_str(" --project");
+        }
+        if options.profile.is_some() {
+            retry.push_str(&format!(" --{}", options.mode()));
+        }
+        if !options.guidance {
+            retry.push_str(" --no-guidance");
+        }
+        if self.skip_login {
+            retry.push_str(" --skip-login");
+        }
+        if self.no_browser {
+            retry.push_str(" --no-browser");
+        }
+        if let Some(port) = self.port {
+            retry.push_str(&format!(" --port {port}"));
+        }
+        retry
+    }
+}
+
 use super::command::{self, Entry, Options};
 use super::install::{self, Auth, Install};
 use super::report::Terminal;
@@ -137,7 +162,7 @@ async fn execute<'a>(
             .iter()
             .any(|e| e.actionable() || e.needs_recovery() || e.status == "manual_action_required")
     {
-        Some(questions::pick(ui, &entries).await?)
+        Some(questions::pick(ui, &entries, flow).await?)
     } else {
         None
     };
@@ -274,7 +299,10 @@ async fn login(
         return Ok(None);
     }
     loop {
-        let outcome = match setup::check(flow.guided).await.map_err(fatal)? {
+        let outcome = match setup::check(flow.no_browser, flow.port)
+            .await
+            .map_err(fatal)?
+        {
             setup::Check::Done(outcome) => outcome,
             setup::Check::Login(pending) => {
                 ui.explain_login(flow.no_browser);

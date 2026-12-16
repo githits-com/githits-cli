@@ -26,9 +26,12 @@ host MCP files as reviewable build artifacts, not authoring locations.
 3. Edit canonical inputs only.
 4. Edit stable MCP descriptions, schemas and annotations in the TypeScript
    tool factories. Edit the stable guide in `packages/mcp/src/mcp/instructions.ts`
-   or its authored posture block. Generation refreshes the crate-local Rust
-   contract and the body after the YAML frontmatter in
-   `skills/githits-mcp/SKILL.md`. `src/skills-packaging.test.ts` checks exact
+   or its authored posture block. Edit the retrieval workflow shared by the
+   guide and the CLI code skill only in `packages/mcp/src/mcp/workflow.ts`.
+   Generation refreshes the crate-local Rust contract, the body after the YAML
+   frontmatter in `skills/githits-mcp/SKILL.md`, and the workflow section of
+   `skills/githits-code/SKILL.md`, which must stay byte-identical to the
+   benchmarked skill. Change workflow text only with a paired benchmark run. `src/skills-packaging.test.ts` checks exact
    guide parity. Local runtime appendices stay in `buildLocalMcpQuickStart()`.
    Route behavior-dependent guide changes through the public Agent Skill
    lifecycle.

@@ -158,7 +158,7 @@ another tool failed.
 
 Project configuration may be committed like other tooling files. Unsupported
 project targets are excluded with reasons. Claude Code and Pi share the same
-`.mcp.json` entry, and detection/review disclose effects on both hosts. Gemini
+`.mcp.json` entry, and detection/review disclose effects on both tools. Gemini
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 
@@ -168,7 +168,7 @@ Tool detection and configuration do not require authentication.
 
 The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall skips guidance whose removal would change user files. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. Project uninstall does not remove global tools or Pi's global `pi-mcp-adapter` package because they can be shared by other projects; legacy, pre-existing, and GitHits-installed global Pi adapters are left installed. User-level Pi uninstall removes the `GitHits` entry from Pi's MCP config and runs `pi remove npm:pi-mcp-adapter` when the Pi CLI is available; if Pi is no longer installed, stale Pi MCP config entries are still removable without attempting adapter cleanup. Project uninstall exits 1 before any changes in the home directory or when a project entry shares a user config entry. Once these checks pass, project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
 
-Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, one line counts only installed guidance locations kept for other tools, project guidance linked to user files is identified by path, all-absent guidance collapses to one unchanged row, guidance affects the headline and exit status, and agent counts exclude it.
+Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, one line counts only installed guidance locations kept for other tools, project guidance linked to user files is identified by path, only native may summarize unchanged user guidance in one row, guidance affects the headline and exit status, and agent counts exclude it.
 
 For automation, `githits uninstall --yes` is user-level only and never touches project files. Use `githits uninstall --project --yes` for non-interactive project-level removal. The nested `githits init uninstall` form remains supported for compatibility.
 
@@ -777,7 +777,7 @@ githits vulns CVE-2026-26996 --verbose
 githits vulns CVE-2026-26996 --json
 ```
 
-Looks up advisory IDs across packages with source-attributed affected ranges and
+Looks up advisory IDs across publishers and packages with source-attributed affected ranges and
 source-reported fixes. Exact source records and imported local associations remain
 separate; related CVE/GHSA records can contain different evidence. Package identity,
 alias membership, grouping and range derivation belong to PkgSeer. The CLI never
@@ -820,9 +820,20 @@ whitespace, control or format characters. Input order and duplicates survive.
 Invalid IDs produce per-input errors while other valid IDs run. Alias resolution
 is exact-first and backend-owned; requested and served IDs are shown separately.
 
+Canonical `advisoryResult` identifies the resolved advisory and attributed
+publications. Matching project records move into those publications; unmatched or
+differing observations remain in `githubProjectRecords`. Verbose OSV publications
+may use `detailsRef: "advisory"` for matching full source detail. This is a breaking
+JSON migration; package source indexes retain their meaning. Text leads with the
+canonical summary, publisher links and packages, then bounded source previews.
+Use `--verbose --json` for complete returned prose and original declarations. See
+[the advisory contract](advisory-lookup.md#canonical-publisher-outcome).
+
 Coverage describes independent live-source/local-corpus acquisition, not worldwide
 completeness. Checked empty mappings with an available source are successful,
-but never prove non-affectedness. Source/local acquisition, optional display and
+but never prove non-affectedness. Canonical FOUND/HISTORICAL succeeds despite an
+independent OSV NOT_FOUND or ambiguous alias; JSON keeps the source diagnostic.
+Other source/local acquisition, optional display and
 continuation failures retain usable evidence, mark partial/error and exit nonzero.
 An ambiguous source retains candidate IDs/truncation. A missing source plus failed
 local acquisition is an upstream failure, not NOT_FOUND. Auth/terms/access failures
@@ -868,9 +879,9 @@ so you avoid paying for successful lookups again.
 
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
-`githits vulns <advisory-id> --verbose` for one advisory report and original
+`githits vulns <advisory-id> --verbose --json` for one advisory report and original
 affected evidence. Add `--json` for complete normalized Markdown and typed source
-metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Compact `vulns` prints `Full advisory report: add --verbose.` once when any input resolves an advisory, including partial results. Package `--verbose` and `--json` alone do not add live source reads.
+metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Advisory lookup omits routine verbose footers; clipped source previews name `--verbose --json`. Package `--verbose` and `--json` alone do not add live source reads.
 
 ```
 githits pkg vulns npm:express

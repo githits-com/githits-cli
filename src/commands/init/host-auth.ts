@@ -206,27 +206,54 @@ export async function runHostAuthentication(
       env: childEnvironment(fs),
     };
     const targets: AuthTarget[] = [];
-    for (const agent of unique) {
-      const native = nativeAuth(agent, scope);
-      if (!native || (native.family === "claude" && (await claudeManaged(fs))))
-        continue;
-      if (!(await supportsAuth(exec, native, context))) continue;
-      if (native.family === "claude") {
-        result.remaining = result.remaining.map((entry) =>
-          entry.id === agent.id
-            ? {
-                ...entry,
-                remoteInstructions: [`Run \`${commandText(native)}\`.`],
-              }
-            : entry,
-        );
+    const confirm = (id: string): void => {
+      result.authenticatedIds.push(id);
+      result.remaining = result.remaining.filter((agent) => agent.id !== id);
+    };
+    // Only captured checks belong to this listener. Prompts and foreground
+    // login commands each handle their own interrupts.
+    const checks = async <T>(
+      run: (options: ExecOptions) => Promise<T>,
+    ): Promise<T> => {
+      const controller = new AbortController();
+      const interrupt = (): void => {
+        result.cancelled = true;
+        controller.abort();
+      };
+      process.on("SIGINT", interrupt);
+      try {
+        return await run({ ...context, signal: controller.signal });
+      } finally {
+        process.removeListener("SIGINT", interrupt);
       }
-      targets.push({
-        agent,
-        native,
-        status: await probe(exec, native, context),
-      });
-    }
+    };
+    await checks(async (options) => {
+      for (const agent of unique) {
+        const native = nativeAuth(agent, scope);
+        if (!native) continue;
+        const managed = native.family === "claude" && (await claudeManaged(fs));
+        if (result.cancelled) break;
+        if (managed) continue;
+        const supported = await supportsAuth(exec, native, options);
+        if (result.cancelled) break;
+        if (!supported) continue;
+        if (native.family === "claude") {
+          result.remaining = result.remaining.map((entry) =>
+            entry.id === agent.id
+              ? {
+                  ...entry,
+                  remoteInstructions: [`Run \`${commandText(native)}\`.`],
+                }
+              : entry,
+          );
+        }
+        const status = await probe(exec, native, options);
+        if (result.cancelled) break;
+        if (status === "authenticated") confirm(agent.id);
+        targets.push({ agent, native, status });
+      }
+    });
+    if (result.cancelled) return result;
     if (!targets.length) return result;
     console.log(`\n  ${colorize("Sign in to GitHits", "bold", useColors)}\n`);
     for (const target of targets) {
@@ -237,12 +264,7 @@ export async function runHostAuthentication(
             ? "Sign-in required"
             : "Sign-in status could not be checked";
       prose(`  ${target.agent.name}: ${label}`);
-      if (target.status === "authenticated")
-        result.authenticatedIds.push(target.agent.id);
     }
-    result.remaining = result.remaining.filter(
-      (agent) => !result.authenticatedIds.includes(agent.id),
-    );
     const required = targets.filter((target) => target.status === "required");
     console.log();
     if (!required.length) return result;
@@ -295,27 +317,12 @@ export async function runHostAuthentication(
       } catch {
         /* Native errors may contain configuration values; report only the outcome. */
       }
-      const controller = new AbortController();
-      const interrupt = (): void => controller.abort();
-      process.on("SIGINT", interrupt);
-      let status: HostAuthStatus;
-      try {
-        status = await probe(exec, target.native, {
-          ...context,
-          signal: controller.signal,
-        });
-      } finally {
-        process.removeListener("SIGINT", interrupt);
-      }
-      if (controller.signal.aborted) {
-        result.cancelled = true;
-        break;
-      }
+      const status = await checks((options) =>
+        probe(exec, target.native, options),
+      );
+      if (result.cancelled) break;
       if (completed && status === "authenticated") {
-        result.authenticatedIds.push(target.agent.id);
-        result.remaining = result.remaining.filter(
-          (agent) => agent.id !== target.agent.id,
-        );
+        confirm(target.agent.id);
         prose(`  ${target.agent.name}: Signed in.`);
       } else {
         prose(

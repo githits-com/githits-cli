@@ -326,7 +326,7 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
     )
     .option(
       "-v, --verbose",
-      "Show full batch reports, expand statement quotes and dependency change examples",
+      "Show all matching statements, full batch reports and expanded dependency examples",
     )
     .option("--json", "Emit the JSON envelope")
     .action(

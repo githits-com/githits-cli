@@ -2319,7 +2319,7 @@ function sourceReportDisplay(
 
 /** Quote source IDs as shell arguments and keep options outside the positional separator. */
 function advisoryReportCommand(id: string): string {
-  return `githits vulns --verbose -- ${shellQuoteExact(id)}`;
+  return `githits vulns --verbose --json -- ${shellQuoteExact(id)}`;
 }
 
 function formatHeader(

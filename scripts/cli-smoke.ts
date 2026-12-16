@@ -3876,11 +3876,11 @@ export function compareVulnerabilityText(
     );
   }
   const directSource =
-    /^Full advisory report: githits vulns --verbose -- [^\n]+$/m;
+    /^Full advisory report: githits vulns --verbose --json -- [^\n]+$/m;
   if (!directSource.test(actual) && directSource.test(expected)) {
     known.push("standalone advisory report action");
     expected = expected.replace(
-      /\nFull advisory report: githits vulns --verbose -- [^\n]+/,
+      /\nFull advisory report: githits vulns --verbose --json -- [^\n]+/,
       "",
     );
   }
@@ -6058,6 +6058,15 @@ async function assertPkgInfoCli(
       Array.isArray(batch.results) && batch.results.length === 30,
       "expected all 30 package positions",
     );
+    for (const result of batch.results) {
+      const license = result.info?.licenseInfo;
+      assert(
+        license &&
+          "identifiedExpression" in license &&
+          Array.isArray(license.publishedArtifacts),
+        "verbose pkg info must retain license conclusions and archive metadata",
+      );
+    }
   }
   const pkgInfoText = assertTerminalOutput(
     await runCli(["pkg", "info", "npm:express"]),
@@ -6096,6 +6105,14 @@ async function assertPkgInfoCli(
     "npm:express",
     "pkg info json",
   );
+  if (!publicApi) {
+    assertRecord(pkgInfoJson.licenseInfo, "pkg info license evidence");
+    assert(
+      "identifiedExpression" in pkgInfoJson.licenseInfo &&
+        !("publishedArtifacts" in pkgInfoJson.licenseInfo),
+      "pkg info JSON must show the conclusion without requesting originals",
+    );
+  }
   let rustVersion: string | undefined;
   for (const target of ["crates:serde", "cargo:serde"]) {
     const context = `pkg info ${target}`;
@@ -6655,6 +6672,9 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
       typeof support.status === "string" &&
       typeof support.stale === "boolean" &&
       Array.isArray(support.securityEvidence) &&
+      (!("statusEvidence" in support) ||
+        (Array.isArray(support.statusEvidence) &&
+          support.statusEvidence.length > 0)) &&
       Array.isArray(support.gaps),
     "missing selected release support evidence",
   );

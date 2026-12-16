@@ -40,16 +40,27 @@ ran or a file changed, including hosted setup and failed verification. Omit
 it when every operation was unchanged. Section headings are unnumbered
 because steps vary by route and existing configuration.
 
+Guided and `--yes` review show one “Skills and instructions” row with
+the selected tools in catalog order. Show “none” when the final selection
+has no guidance targets, including opt-out and verification-only runs.
+This row describes the selection, even if some files are already current.
+Use lowercase “none” for both empty lists. In review, name the tools
+beside each transport only when the selection mixes local and hosted MCP.
+The post-install summary still names the tools for each MCP server.
+
 Before confirmation, review names any existing GitHits entries being replaced
 and warns that their custom settings are removed; unrelated servers are retained.
 It never displays configuration values.
 
 After selection, the MCP summary groups the actual local and hosted targets.
+In terminal and staged text, indent the summary checkmark two spaces and
+leave one space before the text. Align wrapped lines with the text, with
+or without color.
 Hosted connections use https://mcp.githits.com; each host owns OAuth and the
 new-session tool-discovery step. CLI login only applies to local integrations.
-Human hosted-MCP next steps introduce the sign-in block and contain only
-authentication actions, grouped under bold tool names with indented prose and
-standalone CLI commands. Mixed hosted and local runs group local
+Hosted MCP sign-in steps name a single pending tool in the heading.
+For multiple tools, group the actions under bold tool names. Indent
+instructions and show CLI commands on their own lines. Mixed hosted and local runs group local
 authentication under GitHits CLI. The troubleshooting link follows all sign-in
 actions. Blank lines separate tools, and the layout also works without color.
 Cursor shows its UI sign-in route and the CLI login alternative. A single link
@@ -160,9 +171,12 @@ and host retain the same foreground group so the host can use the terminal
 immediately. A handled interrupt followed by an ordinary failure still
 gets a status check and leaves the next command available for consent.
 
-TypeScript passes an AbortSignal to the recheck and removes its SIGINT listener
-in a finally block. On abort it kills the captured process, closes its output
-pipes and waits for the process to close within the existing deadline. Neither
+TypeScript passes an AbortSignal through the initial checks and a fresh
+one to each recheck. Each scope removes its SIGINT listener in a finally
+block before returning control to a prompt or foreground login. On abort
+it kills the captured process and waits for close within the existing
+deadline. The process service closes the capture pipes on abort even if
+the launcher exited first and a descendant inherited its pipes. Neither
 host manages the full process tree. A detached descendant may keep the temporary
 working directory open on Windows, so directory cleanup is best effort.
 Both hosts keep installed configuration and print the remaining sign-in
@@ -198,10 +212,13 @@ shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
 Setup never reports Ready for these failures. Invalid overrides and
 unsaved refreshes proceed to installation without retrying sign-in.
-Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` or the
+Apply token and storage precedence before checking the selected setting.
+Guided and unattended terminal setup skip sign-in when `GITHITS_AUTH_STORAGE` or the
 selected `auth.storage` setting is invalid, including non-string TOML
 values. Explain the accepted values and how to sign in after correcting
-the setting. Read failures still allow retry.
+the setting. Continue installation without a retry prompt and name the
+setting again in Next Steps. Both login commands keep the selected `--no-browser` and
+`--port` options for remote sessions. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI
@@ -222,18 +239,34 @@ an instruction write.
 Guidance outcomes enumerate created, updated, unchanged, removed, and failed
 skill installations. Guidance-only repairs do not mutate MCP or start local CLI
 authentication. Human setup can separately offer hosted sign-in for those usable
-selected connections. During
-uninstall, unchanged guidance collapses to one summary line. Removed files
+selected connections. During user
+uninstall, TypeScript omits unchanged guidance and absent tools from the
+results. Native can summarize unchanged guidance in one line. Removed files
 and failed paths remain individually visible. Failure reasons are
 sanitized; the target path is retained. Guidance contributes to the overall
 failure status but not MCP agent counts.
+
+In TypeScript, guidance failures name each affected path once and distinguish
+read failures, update failures and invalid UTF-8. A single repair command
+preserves the original scope and consent flags. After a picker selection,
+manual cleanup instructions replace a broader guidance retry, even when
+the last configured tool was removed. A remaining
+config retry uses `--keep-guidance`.
 
 ## Uninstall UX
 
 User uninstall uses the same selection model as install: configured tools are
 preselected, the user deselects tools to retain, and the selection is the
 consent. `--yes` removes all configured user-level MCP targets. Project
-uninstall deduplicates project config paths and uses one confirmation.
+uninstall deduplicates project config paths and asks for confirmation only
+when there is something to remove. A project containing only guidance
+protected by user links lists the kept paths and reports that there is
+nothing to uninstall. An interactive preview names only configured paths. Neither host lists
+skipped config paths. The
+TypeScript CLI aligns changed config and guidance rows and ends successful
+removal with a single item count. A skill and its references count as one
+item even if partial cleanup leaves multiple file rows. Removing a reference
+alone does not hide the skill from other tools.
 
 Without `--keep-guidance`, interactive user uninstall best-effort removes the
 active and historical guidance targets owned by the selected tools. Guidance
@@ -285,14 +318,16 @@ Pi adapter removal command separate from the check and the uninstall retry.
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change
 is unchanged. Uninstall checks the effective configuration again. If the
-entry is absent, it shows the same “not configured” row as discovery,
-without a command detail. An entry still active in another layer fails
+entry is absent, TypeScript omits it like other absent tools. Native reports
+“not configured” without a command detail. An entry still active in another layer fails
 verification.
 
 ## Partial failures
 
 The interactive picker leaves disabled entries and failed probes unchecked.
-Skipped entries get a recovery hint after selection. Explicit selection and
+Keep the reason in the picker. After selection, explain each skipped
+entry once, naming the tool once. Separate the retry command from the
+surrounding text with a blank line on each side. Explicit selection and
 terminal `--yes` report recovery in the affected tool's failure row. These
 messages use the resolved config path when available. Blocked targets alone
 cannot trigger CLI sign-in. Staged
@@ -330,10 +365,14 @@ terminates by SIGINT on POSIX or exits with status 130 on Windows. An
 interrupted confirmation authorizes no writes. Optional hosted sign-in
 happens after installation and leaves completed configuration intact.
 
+The initial Exit choice shows `npx -y githits@latest init`. Distinguish CLI
+skills from MCP in sign-in recovery. After a local session check, cancellation
+describes only tool changes and omits further login instructions.
+
 Native guided setup treats Escape and EOF as cancellation. After writes,
-these choices and interruptions in the initial hosted checks, a host
-command or its recheck leave the setup status at 0 or 1 and print the
-remaining sign-in steps.
+both hosts keep the setup status at 0 or 1 when interrupted during an
+initial hosted check, a host command or its recheck. They print only the
+remaining sign-in steps, excluding hosts already confirmed as signed in.
 Ctrl-C at a GitHits prompt takes precedence over that status. After the
 screen restores the cursor and input mode and the update notice finishes,
 Unix init uses `signal_hook::low_level::emulate_default_handler(SIGINT)`.

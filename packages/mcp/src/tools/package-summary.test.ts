@@ -19,7 +19,17 @@ describe("createPackageSummaryTool — metadata", () => {
       createMockPackageIntelligenceService(),
     );
     expect(tool.name).toBe("pkg_info");
-    expect(tool.description).toContain("Assess package health and adoption");
+    const firstSentence = tool.description.match(/^[^.]+\./)?.[0] ?? "";
+    expect(firstSentence).toBe(
+      "Assess package health, adoption and upstream security support for each release.",
+    );
+    expect(firstSentence.length).toBeLessThanOrEqual(79);
+    expect(tool.description.slice(0, 80)).toBe(`${firstSentence} `);
+    expect(tool.description).toContain(
+      "security support end date when resolved",
+    );
+    expect(tool.description).toContain("one release per target");
+    expect(tool.description).toContain("verbose for competing dates");
     expect(tool.description).toContain("[ARCHIVED]");
     expect(tool.description).toContain("verbose: true");
     expect(tool.description).toContain("selected-release affected count");
@@ -29,6 +39,9 @@ describe("createPackageSummaryTool — metadata", () => {
     );
     expect(tool.schema.verbose?.description).toContain(
       "published-version count",
+    );
+    expect(tool.schema.verbose?.description).toContain(
+      "May request missing NuGet originals",
     );
     expect(tool.schema.format?.description).toContain("downloads.refreshedAt");
     expect(tool.schema.format?.description).toContain("advisoryHistory");
@@ -110,13 +123,21 @@ describe("createPackageSummaryTool — happy path", () => {
     await tool.handler({ target: "npm:express", verbose: true }, {});
     await tool.handler({ target: "npm:express", format: "json" }, {});
 
-    const calls = packageSummary.mock.calls as unknown as Array<
-      [{ includeVerboseFields: boolean }]
-    >;
-    expect(calls.map(([params]) => params.includeVerboseFields)).toEqual([
-      true,
-      true,
-    ]);
+    await tool.handler(
+      { target: "npm:express", format: "json", verbose: true },
+      {},
+    );
+    const detailed = {
+      registry: "NPM",
+      packageName: "express",
+      includeVerboseFields: true,
+    };
+    expect(packageSummary).toHaveBeenNthCalledWith(1, detailed);
+    expect(packageSummary).toHaveBeenNthCalledWith(2, {
+      ...detailed,
+      compactJson: true,
+    });
+    expect(packageSummary).toHaveBeenNthCalledWith(3, detailed);
   });
 
   it("returns compact text in content[0].text by default", async () => {

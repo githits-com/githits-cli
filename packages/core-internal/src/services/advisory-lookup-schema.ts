@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  type AdvisoryResult,
+  advisoryResultSchema,
+  detailedAdvisoryResultSchema,
+} from "./advisory-result.js";
+import {
   type OsvSourceMetadata,
   osvSourceDetailsSchema,
   osvSourceMetadataSchema,
@@ -133,6 +138,7 @@ const projectRecord: z.ZodType<ProjectRecord> = z.object({
 });
 const lookupSchema = z.object({
   requestedId: z.string(),
+  advisoryResult: advisoryResultSchema,
   githubProjectRecords: z.array(projectRecord).nullish(),
   advisory: compactAdvisory
     .extend(osvSourceMetadataSchema.partial().shape)
@@ -151,6 +157,7 @@ const lookupSchema = z.object({
   unknownDetails: z.array(lookupUnknownSchema),
 });
 const detailedLookupSchema = lookupSchema.extend({
+  advisoryResult: detailedAdvisoryResultSchema,
   advisory: fullAdvisorySchema.nullable().optional(),
   affectedPackages: connection
     .extend({
@@ -184,10 +191,10 @@ export function parseAdvisoryLookups(
 ): AdvisoryLookup[] | undefined {
   const shape = detailed
     ? continuation
-      ? detailedLookupSchema.omit({ advisory: true })
+      ? detailedLookupSchema.omit({ advisory: true, advisoryResult: true })
       : detailedLookupSchema.required({ advisory: true })
     : continuation
-      ? lookupSchema.omit({ advisory: true })
+      ? lookupSchema.omit({ advisory: true, advisoryResult: true })
       : lookupSchema.required({ advisory: true });
   const parsed = z.array(shape).safeParse(data);
   return parsed.success ? parsed.data : undefined;
@@ -319,6 +326,7 @@ export interface LookupPackageConnection {
 /** Evidence remains ordered and producer vocabularies remain open. */
 export interface AdvisoryLookup {
   requestedId: string;
+  advisoryResult?: AdvisoryResult;
   githubProjectRecords?: ProjectRecord[] | null;
   advisory?: AdvisorySummary | null;
   affectedPackages: LookupPackageConnection | null;

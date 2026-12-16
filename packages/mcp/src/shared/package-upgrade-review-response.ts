@@ -586,6 +586,22 @@ export function formatPackageUpgradeReviewTerminal(
       ),
     );
     appendSection(lines, formatReviewLifecycle(review, width, options));
+    if (review.unknownDetails?.length) {
+      const unknownLines = [
+        attentionSectionTitle("Unknown evidence", useColors),
+      ];
+      const details = review.unknownDetails ?? [];
+      for (const detail of details) {
+        appendWrappedText(
+          unknownLines,
+          "  - ",
+          safeRiskText(`${detail.section} (${detail.code}): ${detail.message}`),
+          width,
+          "    ",
+        );
+      }
+      appendSection(lines, unknownLines);
+    }
     lines.push(...formatMigrationGuides(review, options));
     appendSection(
       lines,
@@ -613,22 +629,6 @@ export function formatPackageUpgradeReviewTerminal(
         lines,
         formatDependencyIssuesSection(review.dependencyIssues, options),
       );
-    if (review.unknownDetails?.length) {
-      const unknownLines = [
-        attentionSectionTitle("Unknown evidence", useColors),
-      ];
-      const details = review.unknownDetails ?? [];
-      for (const detail of details) {
-        appendWrappedText(
-          unknownLines,
-          "  - ",
-          safeRiskText(`${detail.section} (${detail.code}): ${detail.message}`),
-          width,
-          "    ",
-        );
-      }
-      appendSection(lines, unknownLines);
-    }
   }
   if (reviews.length > 1) appendSection(lines, publicationLinks.format(width));
   return `${lines.join("\n").trimEnd()}\n`;
@@ -883,7 +883,7 @@ function formatVulnerabilitySection(
   lines.push(
     ...formatTransitiveVulnerabilitySummary(security.transitive, options),
   );
-  const limit = options.verbose ? Number.POSITIVE_INFINITY : 5;
+  const limit = options.verbose ? Number.POSITIVE_INFINITY : 2;
   appendAdvisoryLines(
     lines,
     "Added direct advisories",
@@ -1018,7 +1018,7 @@ function formatTransitiveVulnerabilityDetails(
   const useColors = options.useColors === true;
   const width = normaliseTerminalWidth(options.terminalWidth);
   const lines: string[] = [];
-  const limit = options.verbose ? Number.POSITIVE_INFINITY : 5;
+  const limit = options.verbose ? Number.POSITIVE_INFINITY : 2;
   appendTransitivePackageLines(
     lines,
     "Added transitive vulnerable packages",
@@ -1184,22 +1184,45 @@ function formatChangesSection(
     width,
     "  ",
   );
+  // Reserve preview space for action items, retaining release and source order.
+  const limit = 5;
+  let visible = statements.items;
+  if (!options.verbose && visible.length > limit) {
+    const actionCount = visible.filter(
+      (item) => item.classification?.tier === "must_act",
+    ).length;
+    let actions = Math.min(limit, actionCount);
+    let others = limit - actions;
+    visible = visible.filter((item) =>
+      item.classification?.tier === "must_act" ? actions-- > 0 : others-- > 0,
+    );
+    const flag = options.surface === "mcp" ? "verbose=true" : "--verbose";
+    appendWrappedText(
+      lines,
+      "  ",
+      `Showing ${limit} of ${statements.items.length} changes, prioritizing required actions. Use ${flag} for all matches.`,
+      width,
+      "  ",
+    );
+  }
   const entries = [
     ...(changelog.entries ?? []),
     ...(changelog.sampledEntries ?? []),
   ];
   for (const release of statements.coverage) {
-    const items = statements.items.filter(
-      (item) => item.version === release.version,
-    );
+    const items = visible.filter((item) => item.version === release.version);
     const metadata = entries.find((entry) => entry.version === release.version);
     const notices = changelog.analysis?.filter(
       (notice) => notice.version === release.version,
     );
+    const hiddenByPreview =
+      !items.length &&
+      visible !== statements.items &&
+      statements.items.some((item) => item.version === release.version);
     if (
       !items.length &&
       (release.statementsTotal ?? 0) > 0 &&
-      !release.generation &&
+      (!release.generation || hiddenByPreview) &&
       !notices?.length
     )
       continue;
@@ -1235,6 +1258,7 @@ function formatChangesSection(
         compactNonAction: !options.verbose,
       }).map((line) => `  ${line}`),
     );
+    if (hiddenByPreview) continue;
     if (!items.length && metadata?.htmlUrl) {
       const url = safeRiskText(metadata.htmlUrl);
       appendWrappedText(lines, "    ", url, width, "    ");

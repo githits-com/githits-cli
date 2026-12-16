@@ -477,15 +477,43 @@ impl Text {
         options: crate::ChangelogTextOptions,
     ) {
         let notices = analysis_notices(coverage, &review.registry, &review.name);
+        use githits_api::{ChangelogClassification, ChangelogTier};
+        const LIMIT: usize = 5;
+        let action = |item: &githits_api::ChangelogStatement| matches!(&item.classification,ChangelogClassification::Assessed(c) if c.tier == ChangelogTier::MustAct);
+        let preview = !self.options.verbose && items.len() > LIMIT;
+        let mut remaining = [0, 0];
+        if preview {
+            let count = items.iter().filter(|item| action(item)).take(LIMIT).count();
+            remaining = [LIMIT - count, count];
+            let flag = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => "--verbose",
+                UpgradeReviewSyntax::Mcp => "verbose=true",
+            };
+            self.wrapped("  ",&format!("Showing {LIMIT} of {} changes, prioritizing required actions. Use {flag} for all matches.",items.len()),"  ","");
+        }
         let mut items = items.iter().peekable();
         for release in coverage {
             let has_items = items
                 .peek()
                 .is_some_and(|item| item.version == release.version);
+            let mut selected =
+                std::iter::from_fn(|| items.next_if(|item| item.version == release.version))
+                    .filter(|item| {
+                        if !preview {
+                            return true;
+                        }
+                        let slots = &mut remaining[usize::from(action(item))];
+                        if *slots == 0 {
+                            return false;
+                        }
+                        *slots -= 1;
+                        true
+                    })
+                    .peekable();
             let notice = notices
                 .iter()
                 .find(|notice| notice.version == release.version);
-            if !has_items && release.statements_total > 0 && notice.is_none() {
+            if selected.peek().is_none() && release.statements_total > 0 && notice.is_none() {
                 continue;
             }
             let entry = review.changelog.as_ref().and_then(|log| {
@@ -503,12 +531,7 @@ impl Text {
                 render_notice(&mut self.lines, notice, options);
             }
             if has_items {
-                render_statements(
-                    &mut self.lines,
-                    std::iter::from_fn(|| items.next_if(|item| item.version == release.version)),
-                    options,
-                    !self.options.verbose,
-                );
+                render_statements(&mut self.lines, selected, options, !self.options.verbose);
             } else {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
@@ -527,6 +550,12 @@ impl Text {
         self.section(&identity(review), "1;36");
         self.guides(review, "  ");
         self.lifecycle(review, false);
+        if !review.unknown_details.is_empty() {
+            self.section("Unknown evidence", "1;33");
+            for detail in &review.unknown_details {
+                self.wrapped("  - ", &unknown(detail), "    ", "");
+            }
+        }
         if let Some(security) = &review.security {
             self.security(review, security);
         }
@@ -544,12 +573,6 @@ impl Text {
         }
         if let Some(issues) = &review.dependency_issues {
             self.issues(issues);
-        }
-        if !review.unknown_details.is_empty() {
-            self.section("Unknown evidence", "1;33");
-            for detail in &review.unknown_details {
-                self.wrapped("  - ", &unknown(detail), "    ", "");
-            }
         }
     }
 
@@ -755,7 +778,7 @@ impl Text {
             return;
         }
         self.line(&format!("  {label}"), style);
-        let limit = self.limit(5);
+        let limit = self.limit(2);
         for advisory in advisories.iter().take(limit) {
             let prefix = format!(
                 "    - {}{}",
@@ -787,7 +810,7 @@ impl Text {
             return;
         }
         self.line(&format!("  {label}"), style);
-        let limit = self.limit(5);
+        let limit = self.limit(2);
         for package in page.entries.iter().take(limit) {
             let severity = severity(
                 package.max_severity_label.as_deref(),

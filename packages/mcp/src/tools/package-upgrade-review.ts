@@ -100,7 +100,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Text output only. Batches default to triage rows; verbose adds full per-package reports, expands statement quotes up to backend bounds, and expands dependency change examples.",
+      "Text previews five changes per single review and summarizes batches. Set true for all matching statements, full batch reports and expanded examples. In JSON, adds lifecycle provenance.",
     ),
   format: z
     .enum(["text", "json"])
@@ -111,7 +111,10 @@ const schema: ZodRawShape = {
 };
 
 const DESCRIPTION =
-  "Review a package upgrade: vulnerabilities, releases, peers, dependency changes. Compares current and target versions, including target deprecation and optional transitive evidence diffs. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
+  "Compare package releases for advisories, breaking changes and upstream support. " +
+  "Use verbose to compare security support schedules for the current and target releases, including dates and sources when available. " +
+  "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
+  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;

@@ -1,7 +1,9 @@
 //! Advisory evidence by source ID, independent of package-version assessments.
 
 use crate::{ApiClient, ApiError, PublicProblem};
-use serde::Deserialize;
+mod result;
+pub use result::*;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -174,6 +176,8 @@ impl AdvisoryApi for ApiClient {
 #[derive(Debug, Deserialize)]
 pub struct AdvisoryReport {
     pub requested_id: String,
+    /// Absent on the pre-migration REST route; malformed supplied data is rejected.
+    pub advisory_result: Option<AdvisoryResult>,
     /// A selected empty array is a checked result. A failed read has a project diagnostic.
     pub github_project_records: Option<Vec<ProjectRecord>>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -273,7 +277,7 @@ pub struct Affected {
     pub versions: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Package {
     pub name: String,
     pub ecosystem: String,
@@ -281,7 +285,7 @@ pub struct Package {
     pub purl: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Range {
     pub r#type: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -289,7 +293,8 @@ pub struct Range {
     pub events: Vec<RangeEvent>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct RangeEvent {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub introduced: Option<String>,

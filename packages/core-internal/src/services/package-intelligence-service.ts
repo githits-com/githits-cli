@@ -203,8 +203,34 @@ export interface PackageIdentity {
   registryRepositoryError?: PackageSummaryMetadataError;
 }
 
-/** Provenance for the license displayed with the selected release. */
+/** Evidence belongs to the selected release. A null expression is an explicit non-conclusion. */
 export interface PackageOverviewLicenseInfo {
+  identifiedExpression?: string | null;
+  limitations?: Array<{ code: string; source: string; message: string }>;
+  publisherEvidence?: {
+    observations: Array<{
+      observation: { scope: string; field: string; statements: string[] };
+    }>;
+  };
+  repositoryInspectionAttempt?: { state: string; cause: string[] } | null;
+  repositoryEvidence?: {
+    repositoryUrl: string;
+    commitSha: string;
+    status: string;
+    fileSelection: { blockers: Array<{ path: string }> } | null;
+    files: Array<{ readTarget: { target: string; path: string | null } }>;
+  } | null;
+  publishedArtifacts?: Array<{
+    archiveUrl: string;
+    files: Array<{
+      originalAvailable: boolean;
+      retrieval: {
+        path: string | null;
+        archiveSha256: string;
+        readerRevision: number;
+      };
+    }>;
+  }>;
   displayValue?: string;
   releaseValue?: string;
   kind?: string;
@@ -1436,6 +1462,99 @@ const registryRepositorySchema = z.object({
   url: z.string(),
 });
 
+const licenseEvidenceSchema = z
+  .object({
+    identifiedExpression: z.string().nullable(),
+    limitations: z.array(
+      z.object({ code: z.string(), source: z.string(), message: z.string() }),
+    ),
+    publisherEvidence: z.object({
+      observations: z.array(
+        z.object({
+          observation: z.object({
+            scope: z.string(),
+            field: z.string(),
+            statements: z.array(z.string()),
+          }),
+        }),
+      ),
+    }),
+    repositoryInspectionAttempt: z
+      .object({
+        state: z.string(),
+        cause: z.array(z.string()),
+      })
+      .nullable(),
+    repositoryEvidence: z
+      .object({
+        repositoryUrl: z.string(),
+        commitSha: z.string(),
+        status: z.string(),
+        fileSelection: z
+          .object({ blockers: z.array(z.object({ path: z.string() })) })
+          .nullable(),
+        files: z.array(
+          z.object({
+            readTarget: z.object({
+              target: z.string(),
+              path: z.string().nullable(),
+            }),
+          }),
+        ),
+      })
+      .nullable(),
+    publishedArtifacts: z.array(
+      z.object({
+        archiveUrl: z.string(),
+        files: z.array(
+          z.object({
+            originalAvailable: z.boolean(),
+            retrieval: z.object({
+              path: z.string().nullable(),
+              archiveSha256: z.string(),
+              readerRevision: z.number(),
+            }),
+          }),
+        ),
+      }),
+    ),
+  })
+  .partial();
+
+// The parent already identifies the release. Spend the 30-target field budget
+// on blocking paths instead of repeating release coordinates on every member.
+// Selecting publishedArtifacts explicitly admits missing NuGet originals.
+// Only an explicit verbose request opts in, including for injected single-target clients.
+function licenseEvidenceFields(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): string {
+  if (params.includeVerboseFields === false) return "";
+  const originals = params.includeVerboseFields === true && !params.compactJson;
+  return `
+    identifiedExpression
+    limitations { code source message }
+    publisherEvidence { observations { observation { scope field statements } } }
+    repositoryInspectionAttempt { state cause }
+    repositoryEvidence {
+      repositoryUrl commitSha status
+      fileSelection { blockers { path } }
+      files { readTarget { target path } }
+    }
+    ${
+      originals
+        ? `
+    publishedArtifacts {
+      archiveUrl
+      files {
+        originalAvailable
+        retrieval { path archiveSha256 readerRevision }
+      }
+    }`
+        : ""
+    }
+  `;
+}
+
 const packageInfoOverviewSchema = z.object({
   package: packageInfoIdentitySchema,
   advisoryHistory: z
@@ -1455,8 +1574,8 @@ const packageInfoOverviewSchema = z.object({
       .nullable()
       .optional(),
     recentChangelogs: z.array(changelogEntrySchema).nullable().optional(),
-    licenseInfo: z
-      .object({
+    licenseInfo: licenseEvidenceSchema
+      .extend({
         displayValue: z.string().nullable().optional(),
         releaseValue: z.string().nullable().optional(),
         kind: z.string().optional(),
@@ -1492,11 +1611,18 @@ function overviewCorpusFields(
     : CORPUS_FIELDS;
 }
 
-function packageInfoOverviewQuery(
-  explicitSelection: boolean,
-  corpusFields: string,
-  fullSupport: boolean,
-): string {
+function overviewSupportView(
+  params: PackageSummaryParams | PackageSummaryBatchParams,
+): "text" | "json" | "verbose" {
+  return params.includeVerboseFields === false
+    ? "text"
+    : params.compactJson
+      ? "json"
+      : "verbose";
+}
+
+function packageInfoOverviewQuery(params: PackageSummaryParams): string {
+  const explicitSelection = params.version !== undefined;
   return `
 query PackageInfoOverview(
   $registry: Registry!
@@ -1536,9 +1662,10 @@ query PackageInfoOverview(
         kind @include(if: $includeVerboseFields)
         scope @include(if: $includeVerboseFields)
         status @include(if: $includeVerboseFields)
+        ${licenseEvidenceFields(params)}
       }
       lifecycle {
-        ${supportSelection(fullSupport)}
+        ${supportSelection(overviewSupportView(params))}
         findings { kind scope source sourceVersion observedAt reason reasonCodes replacement }
         retainedWarnings { classification reason }
         contentSafety { filtered }
@@ -1554,7 +1681,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${corpusFields} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1629,9 +1756,10 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
           kind @include(if: $includeVerboseFields)
           scope @include(if: $includeVerboseFields)
           status @include(if: $includeVerboseFields)
+          ${licenseEvidenceFields(params)}
         }
         lifecycle {
-          ${supportSelection(params.includeVerboseFields !== false)}
+          ${supportSelection(overviewSupportView(params))}
           findings {
             kind
             scope
@@ -3567,11 +3695,7 @@ export class PackageIntelligenceServiceImpl
   ): Promise<PackageSummary> {
     return this.requestPackageQuery(
       "pkg-intel.summary.request",
-      packageInfoOverviewQuery(
-        params.version !== undefined,
-        overviewCorpusFields(params),
-        params.includeVerboseFields !== false,
-      ),
+      packageInfoOverviewQuery(params),
       {
         registry: params.registry,
         name: params.packageName,
@@ -3894,11 +4018,10 @@ export class PackageIntelligenceServiceImpl
         license: license?.displayValue ?? undefined,
         licenseInfo: license
           ? {
+              ...license,
               displayValue: license.displayValue ?? undefined,
               releaseValue: license.releaseValue ?? undefined,
-              kind: license.kind,
               scope: license.scope ?? undefined,
-              status: license.status,
             }
           : undefined,
         registryLatestDifference:

@@ -964,7 +964,17 @@ async fn support_and_advisory_gaps_precede_the_findings() {
     filtered["filters"]["min_severity"] = json!("medium");
 
     for (query, response, heading) in [
-        (direct, report, "security support is disputed"),
+        (direct, report.clone(), "security support is disputed"),
+        (
+            input("npm:fixture@2.0.0", Format::Text),
+            {
+                let support = &mut report["lifecycle"]["upstream_support"];
+                support["status"] = json!("end_of_life");
+                support["status_evidence"] = json!([{"status":"end_of_life","source":"https://example.org/a","observed_at":"2026-01-02","authority":"publisher","method":"manual"}]);
+                report
+            },
+            "security support ended. Upstream security fixes",
+        ),
         (scoped, filtered, "severity >= medium"),
     ] {
         let api = Fixture::new([Ok(response)]);
@@ -981,6 +991,38 @@ async fn support_and_advisory_gaps_precede_the_findings() {
             assert!(gap < text.find("GHSA-example").unwrap());
         }
     }
+}
+
+#[tokio::test]
+async fn older_gateway_identifies_only_the_date_gap_source() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    report["lifecycle"] = json!({"findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Fixture","line":"2","version":"2.0.0","scope":"Security",
+            "status":"end_of_life","ends_on":null,"stale":false,"security_evidence":[],
+            "gaps":[{"source":"https://example.org/a","reason":"security_date_unknown"}]}
+    });
+    let api = Fixture::new([Ok(report)]);
+    let outcome = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 40,
+    });
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("WARNING: Fixture 2 security support ended. Upstream security fixes"),
+        "{words}"
+    );
+    assert!(words.contains("End date unavailable from example.org"));
+    assert!(!words.contains("Source:"));
 }
 
 #[tokio::test]

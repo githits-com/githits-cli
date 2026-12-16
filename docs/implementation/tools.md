@@ -146,8 +146,8 @@ Use the tools in these roles:
   The initial `search` call can complete directly; never repeat it to poll.
   A completed or terminal reference is stored; do not poll it or an unrecognized
   status. Start a later search when a fresh session is needed.
-- **Package intelligence:** Use `pkg_info` for a default or specified release health and
-  adoption overview, `pkg_vulns` for CVEs/advisories and affected or fixed
+- **Package intelligence:** Use `pkg_info` for health, adoption and upstream security
+  support for a selected release, `pkg_vulns` for CVEs/advisories and affected or fixed
   versions, `pkg_deps` for dependency graphs, `pkg_changelog` for release and
   changelog evidence, and `pkg_upgrade_review` for current-versus-target
   evidence. The routing guide selects among package tools; descriptions retain
@@ -174,11 +174,11 @@ callable.
 | `search` | `query`, `target?` (compact string), `targets?` (compact strings), `source?`, `public_only?`, `allow_partial_results?`, `limit?`, `offset?`, `wait_timeout_ms?`, `format?` | Discover relevant docs, code, and symbols in a known public target. Pass `query` and either `target` or `targets`, not both. Constraints belong in `query`; inspect qualifier/source warnings. Continue only with an explicit `searchRef` and `search_status` action. |
 | `search_status` | `search_ref`, `wait_timeout_ms?`, `format?` | Continue an explicit search reference for progress and results. Pass the returned `searchRef` as `search_ref` only with an explicit continuation action. Partial hits require the original opt-in; terminal or unrecognized statuses are not polled. |
 | `list` | `target`, `paths?`, `recursive?`, `file_types?`, `languages?`, `intents?`, `limit?`, `after?`, `wait_timeout_ms?`, `format?` | List files or documentation pages in one package, repository, or explicit site inventory. Target-relative literal paths and globs form a union for every target. Selected directories show immediate children unless `recursive` expands them; glob depth is independent. Default text is one path per line with direct read and continuation guidance. JSON preserves exact actions and metadata for programmatic consumers. |
-| `pkg_info` | `target` (package string) or `targets` (1–30 packages), `verbose?`, `format?` | Assess package health and adoption for a default or specified release. Selected-release affectedness, upstream security support and package-wide history are independent. |
+| `pkg_info` | `target` (package string) or `targets` (1–30 packages), `verbose?`, `format?` | Assess package health, adoption and upstream security support for each release. Each target selects one release. Advisory history, affectedness and support are independent. |
 | `pkg_vulns` | `target` (package string) or `targets` (1–30 exact pins), `min_severity?`, `advisory_scope?`, `include_withdrawn?`, `include_transitive?`, `details?`, `verbose?`, `format?` | Check package vulnerabilities and full advisory reports; never rely on memory. Batches accept only `verbose` and `format` alongside `targets`. For one `target`, set `details: true` for full current source Markdown and typed metadata on direct rows. Use current evidence, not memory or cutoff disclaimers; distinguish selected-version risk from package history. Transitive evidence is opt-in and adds graph-analysis cost; selected fields define filter/scope limits. |
 | `pkg_deps` | `target` (package string), `lifecycle?`, `include_importers?`, `include_issues?`, `max_depth?`, `format?` | Inspect what a package depends on, directly or transitively. Direct runtime dependencies are the default; fields opt into other groups, transitive footprint, importer provenance or issue analysis. Public graphs are not application lockfile/reachability evidence. |
 | `pkg_changelog` | `target`, `limit?`, `changes?`, `omit_bodies?`, `verbatim?`, `verbose?`, `body_lines?`, `format?` | All parsed statements with available classifications; `changes` filters before pagination. `verbatim` shows original notes instead; `verbose` is its deprecated alias. Body omission shows only the timeline. Latest mode caps entries; pins select one release; `@from..to` excludes `from` and includes `to`. Empty selections succeed. |
-| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Review a package upgrade: upstream security support, vulnerabilities, release statements, compatibility, and dependency changes. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect detailed quotes, not whole-range counters or batch ranking. Reports facts without an upgrade verdict; supports up to 30 packages. |
+| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use verbose for support schedules, release statements and dependency details in batches. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect detailed quotes, not whole-range counters or batch ranking. Reports facts without an upgrade verdict; supports up to 30 packages. |
 | `read` | `target` (string), `path?`, `selector?`, `start_line?`, `end_line?`, `wait_timeout_ms?`, `format?` | Pass a code file target + path, an explicit `site:` target + target-relative page path, a compact `target#symbol` or selector, or another emitted docs target to unified backend read; the returned type determines code/docs presentation. Preserve emitted site action values exactly; do not repeat the target's scope in the path. `/` reads the site's landing page. HTTP(S) docs fragments select sections unless explicit bounds override them. Text displays 150/300 lines; exact-file code caps before fetching, while docs JSON keeps the backend selection. The backend applies wait where relevant. See [unified read](unified-read.md). |
 | `grep` | `targets` (ordered `{target, corpus?, path_selectors?}` objects), `pattern`, `pattern_type?`, `ignore_case?`, `context_lines_before?`, `context_lines_after?`, `max_matches?`, `cursor?`, `wait_timeout_ms?`, `format?` | Search known regex or literal matches across package, repository, and explicit site targets. Regex, case-sensitive matching, zero context, all indexed repository files, 100 matches, and a 30,000 ms first-page preparation wait are the defaults. Package targets also include selected hosted docs. Follow exact read locators and replay partial pages with the same targets and controls. Legacy repository-file filters remain on CLI `githits code grep`. See [unified grep](unified-grep.md). |
 
@@ -438,6 +438,25 @@ collapses them. `search_status` uses the same projection for stored results;
 contributors are not copied onto generic progress targets, and
 `allowPartialResults` keeps its separate pair-omission meaning.
 
+### Upstream security support
+
+Use [package info](mcp-cli-parity.md#pkg_info) for one selected release per
+target and [upgrade review](pkg-upgrade-review.md#release-support) to compare
+current and target schedules. Use verbose text to see competing dates and
+sources, or to check a pair with no compact warning. Both JSON modes preserve
+available evidence. A missing warning does not establish support. A complete
+[advisory assessment](package-vulnerability-assessments.md#selected-release-lifecycle)
+can have zero matching advisories and still warn about end of support.
+
+PkgSeer owns the release identity, source precedence, support status and
+freshness. Clients use the returned evidence without consulting a local clock
+or inferring a runtime from an npm package, repository, branch or commit.
+TypeScript shares the selection in `core-internal`'s `package-lifecycle.ts`
+and the projection in `package-lifecycle-response.ts`. Native CLI and MCP share
+the [REST projection](rust-workspace.md) in `githits-tools`. Each report uses
+its existing package request. An incompatible schema is a protocol error.
+Older injected providers can omit lifecycle evidence.
+
 ### `pkg_info` response shape
 
 **Single-package target.** `pkg_info` accepts `registry:name` or
@@ -465,6 +484,23 @@ repository. Unpinned JSON `license` carries the display label. Pinned JSON
 `license` carries a release-qualified value when present. The `licenseInfo`
 object preserves display, attribution and release applicability, including
 publisher, repository and provider evidence classes.
+
+For CLI `pkg info` and MCP `pkg_info`, JSON and verbose text distinguish
+`licenseInfo.identifiedExpression` from display labels. A null expression leaves
+the release unresolved. Inspect `limitations`, scoped publisher statements
+(including license URLs), recorded checkout attempts and repository files'
+commit-pinned `readTarget` values. Repository `fileSelection.blockers` names
+paths preventing a conclusion. Long statements are excerpted in text and
+preserved in JSON. A publisher link can be mutable or unread.
+A repository no-match does not override an identified publisher expression.
+
+Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
+This can request missing NuGet originals for every applicable target, even
+with a known license. Use verbose JSON for the archive URL, original availability
+and `files[].retrieval` coordinates. Use the parent registry, name and resolved
+version together with the raw member path, archive SHA-256 and reader revision. Neither query selects license file bodies.
+The shared selection must fit one 30-target operation. Verify changes with the
+maximum mixed batch in the CLI smoke suite.
 
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed

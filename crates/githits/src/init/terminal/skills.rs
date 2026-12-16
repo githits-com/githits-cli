@@ -90,22 +90,7 @@ pub(super) async fn run(
     result.guidance = Some(install::guidance(
         outcome,
         paths,
-        || {
-            let mut retry = "npx -y githits@latest init".to_owned();
-            if project {
-                retry.push_str(" --project");
-            }
-            if flow.skip_login {
-                retry.push_str(" --skip-login");
-            }
-            if flow.no_browser {
-                retry.push_str(" --no-browser");
-            }
-            if let Some(port) = flow.port {
-                retry.push_str(&format!(" --port {port}"));
-            }
-            retry
-        },
+        || flow.retry(options),
         "CLI skill verification failed.",
         false,
     ));

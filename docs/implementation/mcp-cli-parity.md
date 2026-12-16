@@ -670,8 +670,13 @@ When a new tool lands with both MCP and CLI surfaces:
 - **Selected release lifecycle.** All modes select
   lifecycle evidence for the selected release within the same `packageInfo`
   request. Backend classification and content-safety normalization remain
-  authoritative. The service omits an independently failed lifecycle facet. Default text includes the selected line, end date and short source
-  when upstream support is mapped. Both JSON modes preserve
+  authoritative. The service omits an independently failed lifecycle facet.
+  Default text includes the selected line, status, any known
+  end date and short source when upstream support is mapped. Compact text shows
+  observation dates only for stale evidence. Both
+  clients rely on the returned status and freshness. GraphQL requires
+  `statusEvidence` on the server. A schema mismatch follows the standard
+  error path without a second package lookup. Both JSON modes preserve
   `results[].info.lifecycle.upstreamSupport`, including unresolved dates, source
   claims and gaps. Omit lifecycle when support, native findings and retained
   warnings are all absent. Silence makes no health claim. Each compact JSON finding retains
@@ -766,7 +771,7 @@ When a new tool lands with both MCP and CLI surfaces:
   errors retain useful assessments: CLI exits 1; MCP returns the result
   without `isError`. When reports were requested and dependency occurrences
   are also present, text explains that embedded source details cover direct
-  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose`, or
+  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose --json`, or
   MCP `pkg_vulns` on the dependency's `registry:name@resolvedVersion` with
   `details: true`. Transitive-only results also advertise the native
   dependency report route without claiming source reports were already

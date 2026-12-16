@@ -684,6 +684,45 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .count(),
         2
     );
+    let mut long = row.clone();
+    long["risk_coverage"]["items_should_know_confident"] = json!(6);
+    let block = &mut long["changelog_statements"];
+    for field in ["total_count", "matching_count"] {
+        block[field] = json!(7);
+    }
+    for field in ["statements_total", "statements_assessed"] {
+        block["coverage"][0][field] = json!(7);
+    }
+    block["items"] = Value::Array(
+        (0..7)
+            .map(|pos| {
+                let mut item = row["changelog_statements"]["items"][usize::from(pos != 6)].clone();
+                item["position"] = json!(pos);
+                item["source_position"] = json!(pos);
+                item["text"] = json!(format!("Evidence {pos}"));
+                item
+            })
+            .collect(),
+    );
+    let larger = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&long))
+        .await
+        .unwrap();
+    let preview = larger.text(options);
+    assert!(preview.contains("Showing 5 of 7 changes"));
+    assert!(preview.contains("Evidence 6"));
+    assert!(!preview.contains("Evidence 5"));
+    assert_eq!(preview.matches("Evidence ").count(), 5);
+    assert!(
+        larger
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("Evidence 5")
+    );
     row["changelog_statements"]["items"][1]["classification"]["tier"] = json!("unknown");
     let unknown = input(request.clone())
         .prepare()
@@ -824,6 +863,12 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
         "upstream_support":{"product":product,"line":"1","version":"1","scope":"Security",
             "status":"end_of_life","ends_on":"2025-01-01","stale":false,"gaps":[],"security_evidence":[]}
     });
+    row["lifecycle"]["target"] = json!({
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Sample","line":"2","version":"2","scope":"Security",
+        "status":"supported","ends_on":null,"stale":false,"gaps":[],"security_evidence":[],
+        "status_evidence":[{"status":"supported","source":"https://example.org/info","observed_at":"2026-12-16","authority":"publisher","method":"manual"}]}
+    });
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":1,"reviews":[row]}),
@@ -855,5 +900,11 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
         report.json()["reviews"][0]["lifecycle"]["current"]["upstreamSupport"]["product"],
         product
     );
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Target: Sample 2 supported"), "{words}");
+    assert!(words.contains("Source: example.org"));
+    assert!(!words.contains("observed 2026-12-16"));
+    assert!(!words.contains("date unknown"));
+    assert!(words.contains("for the current release."));
     assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
 }

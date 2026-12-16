@@ -12,6 +12,12 @@ use std::io::Write;
 const LOGIN: &str = "npx -y githits@latest login";
 const FORCE: &str = "npx -y githits@latest login --force";
 
+fn login_command(no_browser: bool, port: Option<u16>) -> String {
+    let flag = if no_browser { " --no-browser" } else { "" };
+    let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
+    format!("{LOGIN}{flag}{port}")
+}
+
 pub(in crate::init) struct Terminal<'a> {
     catalog: &'a Catalog,
     pub options: Options,
@@ -277,7 +283,7 @@ impl<'a> Terminal<'a> {
         let name = |id: &str| self.catalog.hosts[id].name.as_str();
         let list = |ids: &[&str]| {
             if ids.is_empty() {
-                "None".into()
+                "none".into()
             } else {
                 ids.iter().map(|id| name(id)).collect::<Vec<_>>().join(", ")
             }
@@ -295,9 +301,10 @@ impl<'a> Terminal<'a> {
                     local.push(name(id));
                 }
             }
+            let mixed = !local.is_empty() && !remote.is_empty();
             p.prose(&format!(
                 "    MCP transport: {}",
-                install::transport(local, remote)
+                install::transport(local, remote, mixed)
             ));
             let mut replace = Vec::new();
             for &id in &selected.mcp {
@@ -318,7 +325,7 @@ impl<'a> Terminal<'a> {
             }
         }
         p.prose(&format!(
-            "    Guidance targets: {}",
+            "    Skills and instructions: {}",
             list(&selected.guidance.iter().map(|g| g.0).collect::<Vec<_>>())
         ));
         if !selected.unchanged.is_empty() {
@@ -327,11 +334,6 @@ impl<'a> Terminal<'a> {
                 list(&selected.unchanged)
             ));
         }
-        p.prose(if self.options.guidance {
-            "    Supporting instructions: Install"
-        } else {
-            "    Supporting instructions: Do not install"
-        });
         println!();
         for item in REVIEW {
             p.prose(&format!("    • {item}"));
@@ -388,10 +390,18 @@ impl<'a> Terminal<'a> {
                 },
                 "",
             ),
-            Outcome::InvalidStorage { error, .. } => {
+            Outcome::InvalidStorage {
+                error,
+                no_browser,
+                port,
+                ..
+            } => {
                 self.task("⚠", &format!("Sign-in skipped: {}", error.message), "");
                 p.prose(r#"      Set it to "keychain" or "file", then sign in:"#);
-                println!("\n        {}", p.command(LOGIN));
+                println!(
+                    "\n        {}",
+                    p.command(&login_command(*no_browser, *port))
+                );
             }
             Outcome::InvalidOverride(reason) => self.task("⚠", &invalid_override(reason), ""),
             Outcome::Unsaved(reason) => self.task(
@@ -596,23 +606,29 @@ impl<'a> Terminal<'a> {
                 self.keychain_options(indent, prefix, path.as_deref())
             }
             Outcome::CallbackExpired { no_browser, port } => {
-                let port = port.map(|p| format!(" --port {p}")).unwrap_or_default();
-                let login =
-                    |flag: &str| p.command(&format!("npx -y githits@latest login{flag}{port}"));
+                let login = |manual| p.command(&login_command(manual, *port));
                 p.prose(&format!("{indent}{prefix}To get a new sign-in link, run:"));
                 if !no_browser {
-                    println!("\n{indent}  {}\n", login(""));
+                    println!("\n{indent}  {}\n", login(false));
                     p.prose(&format!(
                         "{indent}If the browser did not open or you are using SSH, run:"
                     ));
                 }
-                println!("\n{indent}  {}", login(" --no-browser"));
+                println!("\n{indent}  {}", login(true));
             }
-            Outcome::InvalidStorage { setting, .. } => {
+            Outcome::InvalidStorage {
+                setting,
+                no_browser,
+                port,
+                ..
+            } => {
                 p.prose(&format!(
                     r#"{indent}Set {setting} to "keychain" or "file", then sign in:"#
                 ));
-                println!("\n{indent}  {}", p.command(LOGIN));
+                println!(
+                    "\n{indent}  {}",
+                    p.command(&login_command(*no_browser, *port))
+                );
             }
             Outcome::InvalidOverride(_) => {
                 p.prose(&format!(

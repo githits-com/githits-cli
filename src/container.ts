@@ -254,7 +254,10 @@ export async function createAuthCommandDependencies(): Promise<AuthCommandDepend
 
 /** Resolve the active storage mode while allowing logout with malformed config. */
 export async function createLogoutCommandDependencies(): Promise<
-  Pick<AuthCommandDependencies, "authStorage" | "authDiagnostics" | "mcpUrl">
+  Pick<
+    AuthCommandDependencies,
+    "authStorage" | "authDiagnostics" | "mcpUrl"
+  > & { storageMode: AuthStorageMode }
 > {
   return withTelemetrySpan("container.create-logout-command", async () => {
     const fileSystemService = new FileSystemServiceImpl();
@@ -268,6 +271,7 @@ export async function createLogoutCommandDependencies(): Promise<
       },
     );
     return {
+      storageMode: config.storage,
       authStorage: createAuthStorageForMode(
         fileSystemService,
         config.storage,

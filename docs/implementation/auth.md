@@ -142,6 +142,11 @@ When a value exceeds `WINDOWS_MAX_ENTRY_SIZE` (1200 characters — a conservativ
 
 Each write uses a unique `writeId` to namespace chunk keys. This ensures atomicity: new chunks are written before the sentinel is updated, so a crash at any point leaves valid data. Old chunks are cleaned up after the sentinel is committed. The write reads the previous sentinel only to locate those chunks. If that read times out during sign-in, both clients stop before replacing either record so logout can still locate its chunks. Rotation proceeds because the new credential exists nowhere else. A delete stops on the same timeout. Chunks left behind by rotation are not reachable from the sentinel, so a later logout does not remove them. The OAuth issuer rotates the refresh token on every refresh, so after a refresh they hold a refresh token that is already spent.
 
+During deletion, chunk removal is best effort. If Credential Manager refuses
+a chunk deletion but removes the main entry, the sign-in is no longer
+loadable. Orphaned fragments can remain and a later logout cannot locate
+them through the deleted sentinel.
+
 Values under 1200 characters are stored directly with no sentinel, maintaining full backward compatibility with pre-chunking CLI versions. If a user downgrades the CLI after tokens were stored as chunks, the old CLI reads the sentinel as raw text, fails JSON parsing (via `parseJsonOrNull`), and prompts re-login. The same applies to chunked client registrations, which would trigger re-registration. Both are acceptable graceful degradation.
 
 The `getStorageLocation()` method returns a platform-specific label: "macOS Keychain (githits)" on macOS, "Windows Credential Manager (githits)" on Windows, and "System keychain (githits)" on Linux.
@@ -301,13 +306,38 @@ and direct the user to remove all matching entries for that server in their
 keychain manager.
 The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
 path. Both clients use the kernel keyring for cleanup when the Secret Service
-connection fails.
-File-mode logout reports failures clearing the active and legacy credential files
-and session metadata. An unreadable or invalid credential document is preserved
-and reported as a cleanup failure. This confirmation is specific to explicit
-logout. The sign-in storage probe and automatic refresh cleanup retain their
-normal handling of legacy documents.
-Logout leaves a non-secret diagnostic and performs no server revocation.
+connection fails. A successful kernel keyring cleanup can leave a desktop
+sign-in intact. After successful Linux keychain-mode logout, both CLIs remind
+the user to repeat logout from the desktop when the session bus address is
+unset or empty and there is no `$XDG_RUNTIME_DIR/bus`. This is a local hint,
+not a connectivity check. A stale bus address, stale socket or unavailable
+provider on a running bus can suppress the reminder even when the desktop
+sign-in remains. Missing entries still count as success.
+
+In keychain mode, explicit logout fails if either keychain record cannot be
+removed. A missing entry counts as cleared. If the Linux keychain service
+is unavailable and the kernel keyring cannot be used, start a Secret Service
+provider such as GNOME Keyring. For duplicate matches, remove the matching
+entries in the keychain manager. For denied access, unlock the keychain and
+approve the prompt. Recovery uses the existing deletion result without an
+additional read. When `GITHITS_ENV`, `GITHITS_MCP_URL` or
+`GITHITS_AUTH_STORAGE` is set, ask the user to repeat the original command.
+A copyable default command could otherwise sign out a different account.
+For inactive Linux cleanup that needs consent, show the keychain override
+only without a server or environment override. Otherwise ask the user to
+repeat the same command with `GITHITS_AUTH_STORAGE` set to `keychain`.
+
+In both modes, attempt every canonical and legacy file and session metadata
+under the auth lock. Preserve unreadable or invalid documents. Report every
+failed path alongside any active keychain failure, with one retry instruction.
+Only explicit logout requires strict UTF-8 before rewriting sign-in files.
+If inactive Linux keychain cleanup needs consent and file cleanup failed,
+the combined retry selects keychain mode to handle both. Storage probes and
+automatic refresh cleanup retain their existing behavior.
+
+Only successful logout records a non-secret diagnostic and prints
+`Logged out.` Incomplete logout exits 1. Neither path revokes credentials
+on the server.
 
 Native `githits auth token` writes only the access token and a newline to
 stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.

@@ -173,9 +173,9 @@ const DESCRIPTION_ROUTING: Record<
     ],
   },
   pkg_info: {
-    prefix: /^Assess package health and adoption/,
+    prefix: /^Assess package health, adoption and upstream security support/,
     exactPrefix:
-      "Assess package health and adoption for a default or specified release. Provide a",
+      "Assess package health, adoption and upstream security support for each release. ",
     body: [
       "optional exact version or numeric prefix",
       "default selected release",
@@ -224,9 +224,9 @@ const DESCRIPTION_ROUTING: Record<
     ],
   },
   pkg_upgrade_review: {
-    prefix: /^Review a package upgrade/,
+    prefix: /^Compare package releases for advisories, breaking changes/,
     exactPrefix:
-      "Review a package upgrade: vulnerabilities, releases, peers, dependency changes. ",
+      "Compare package releases for advisories, breaking changes and upstream support. ",
     body: [
       "facts only",
       "not package-level risk or an accept decision",

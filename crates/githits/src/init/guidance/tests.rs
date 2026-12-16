@@ -106,7 +106,7 @@ fn repair_and_cleanup_wait_for_verification() {
     assert!(stale.exists());
     let out = plan.install();
     assert!(
-        matches!(out.failures.as_slice(),[Failure::Cleanup(path,Error::Write(_))] if *path==blocked)
+        matches!(out.failures.as_slice(),[Failure::Cleanup(path,Error::Write(_),_)] if *path==blocked)
     );
     assert!(!stale.exists());
     fs::remove_dir(blocked).unwrap();
@@ -173,7 +173,7 @@ fn failed_instruction_step_preserves_earlier_changes() {
     let out = Plan::uninstall(&["cursor"], &[], Project, base);
     assert!(matches!(
         out.failures.as_slice(),
-        [Failure::Cleanup(_, Error::InvalidUtf8)]
+        [Failure::Cleanup(_, Error::InvalidUtf8, _)]
     ));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
@@ -419,7 +419,7 @@ fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
     let uninstall = || Plan::uninstall(&["cursor"], &[], Project, base);
     assert!(matches!(
         uninstall().failures.as_slice(),
-        [Failure::Cleanup(_, Error::InvalidUtf8)]
+        [Failure::Cleanup(_, Error::InvalidUtf8, _)]
     ));
     assert_eq!(fs::read(&file).unwrap(), utf16);
     write(&file, format!("  \n{text}"));
