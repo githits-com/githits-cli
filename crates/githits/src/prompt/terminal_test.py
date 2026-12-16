@@ -165,7 +165,7 @@ def windows(case):
                 # ConPTY sends only changed cells on redraw. Synchronize on the
                 # following question instead of expecting duplicate hint lines.
                 os.write(writer, b"\x1b[Bk\r")
-                receive(b"Space to toggle")
+                receive(b"Space toggle")
                 os.write(writer, b"j \r")
                 receive(b"(Y/n)")
                 os.write(writer, b"n\r")

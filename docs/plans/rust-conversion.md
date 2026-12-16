@@ -1298,10 +1298,12 @@ out of the transport-neutral tool library.
        thread only and restore the old mask before returning to the pool.
        Otherwise a late child exit can interrupt the read and look like
        Ctrl-C. Keep SIGINT unmasked. The library restores input modes
-       after each key. Restore cursor
-       visibility and clear the active prompt on every return. Return
-       cancellation separately from a negative answer or empty selection
-       for Esc, Ctrl-C and EOF (including Ctrl-D). Propagate I/O errors.
+       after each key. Restore cursor visibility and clear the active
+       prompt on every return. Esc and EOF (including Ctrl-D) return
+       `Ok(None)` and leave status 0. Ctrl-C returns `ErrorKind::Interrupted`
+       so callers can finish cleanup before SIGINT on POSIX or exit 130
+       on Windows. Keep both distinct from No or an empty selection.
+       Propagate other I/O errors.
      - Select returns a single index. Multi-select returns checked indices
        in input order. Show disabled reasons, skip disabled rows and never
        include them in results. Support wrapped arrow and j/k navigation,

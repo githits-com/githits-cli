@@ -56,7 +56,8 @@ fn decoded_console_events_do_not_submit_on_cancel_or_typing() {
         },
     ] {
         let mut p = fixture(mode);
-        for key in [Key::CtrlC, Key::Escape, Key::Char('\x04')] {
+        assert!(matches!(p.key(Key::CtrlC), Action::Interrupt));
+        for key in [Key::Escape, Key::Char('\x04')] {
             assert!(matches!(p.key(key), Action::Cancel));
         }
     }
@@ -220,11 +221,42 @@ async fn interactive_child() {
             Some(false)
         );
     } else {
-        assert_eq!(
-            select("Select a tool", options(), 0, false).await.unwrap(),
-            None
-        );
+        let result = select("Select a tool", options(), 0, false).await;
+        if case == "ctrl-c" {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        } else {
+            assert_eq!(result.unwrap(), None);
+        }
     }
     #[cfg(windows)]
     assert_eq!(input_mode(), before);
+}
+
+#[test]
+fn hints_at_standard_width_and_markers_in_narrow_frames() {
+    let mut p = fixture(Mode::Multi);
+    let concise = "Up/Down move, Space toggle, a all, i invert, Enter confirm, Esc cancel";
+    assert_eq!(p.frame(24, 80).last().unwrap().trim(), concise);
+    assert_eq!(
+        fixture(Mode::Select).frame(24, 80).last().unwrap().trim(),
+        "Up/Down move, Enter select, Esc cancel"
+    );
+    assert!(p.frame(24, 10).iter().any(|r| r.contains("> [x]")));
+    p.key(Key::Char(' '));
+    assert!(p.frame(24, 10).iter().any(|r| r.contains("> [ ]")));
+}
+
+#[test]
+fn confirmation_default_stays_with_the_question() {
+    let mut p = fixture(Mode::Confirm {
+        default: true,
+        input: None,
+    });
+    p.question = "Continue with GitHits setup?".into();
+    for cols in [33, 36, 80] {
+        assert!(p.frame(24, cols).last().unwrap().contains("setup? (Y/n)"));
+        p.key(Key::Char('n'));
+        assert!(p.frame(24, cols).last().unwrap().contains("setup? (Y/n) n"));
+        p.key(Key::Backspace);
+    }
 }

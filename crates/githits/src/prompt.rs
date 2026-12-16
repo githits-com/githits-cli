@@ -43,7 +43,8 @@ struct Prompt {
     color: bool,
 }
 
-/// A cancelled prompt returns None. Indices always refer to the original list.
+/// Return the original index. Esc and EOF return None. Ctrl-C returns
+/// ErrorKind::Interrupted after cleanup so the caller can preserve exit status.
 pub(crate) async fn select(
     question: &str,
     choices: Vec<Choice>,
@@ -55,7 +56,8 @@ pub(crate) async fn select(
         .map(|p| p.focus))
 }
 
-/// An empty selection is Some(vec![]), distinct from cancellation.
+/// An empty selection is Some(vec![]). Esc and EOF return None.
+/// Ctrl-C returns ErrorKind::Interrupted after cleanup.
 pub(crate) async fn multi_select(
     question: &str,
     choices: Vec<Choice>,
@@ -66,6 +68,8 @@ pub(crate) async fn multi_select(
         .map(|p| p.checked().collect()))
 }
 
+/// A decline is Some(false). Esc and EOF return None.
+/// Ctrl-C returns ErrorKind::Interrupted after cleanup.
 pub(crate) async fn confirm(
     question: &str,
     default: bool,
@@ -115,6 +119,7 @@ enum Action {
     Ignore,
     Submit,
     Cancel,
+    Interrupt,
 }
 
 impl Prompt {
@@ -134,7 +139,8 @@ impl Prompt {
 
     fn key(&mut self, key: Key) -> Action {
         match key {
-            Key::CtrlC | Key::Escape | Key::Char('\x04') => return Action::Cancel,
+            Key::CtrlC => return Action::Interrupt,
+            Key::Escape | Key::Char('\x04') => return Action::Cancel,
             Key::Enter => return Action::Submit,
             _ => {}
         }
@@ -207,6 +213,7 @@ impl Prompt {
                     Action::Ignore => continue,
                     Action::Redraw => break,
                     Action::Cancel => return Ok(None),
+                    Action::Interrupt => return Err(io::ErrorKind::Interrupted.into()),
                     Action::Submit => {
                         screen.clear()?;
                         screen

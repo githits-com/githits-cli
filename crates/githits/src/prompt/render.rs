@@ -1,9 +1,9 @@
 use super::{Mode, Prompt};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-const MOVE: &str = "Up/Down to move, Enter to select, Esc to cancel";
-const TOGGLE: &str = "Up/Down to move, Space to toggle, a all, i invert,";
-const SUBMIT: &str = "Enter to confirm, Esc to cancel";
+const MOVE: &str = "Up/Down move, Enter select, Esc cancel";
+const TOGGLE: &str = "Up/Down move, Space toggle, a all, i invert,";
+const SUBMIT: &str = "Enter confirm, Esc cancel";
 
 // The last column can trigger automatic wrapping before the explicit newline.
 // Split even long unbroken paths so the redraw counts physical rows.
@@ -12,8 +12,13 @@ fn lines(prefix: &str, text: &str, cols: usize) -> Vec<String> {
     let prefix = if prefix.len() + 2 <= width {
         prefix
     } else {
-        ""
+        prefix.trim_start()
     };
+    if !prefix.is_empty() && prefix.len() + 2 > width {
+        let mut marker = lines("", prefix.trim_end(), cols);
+        marker.extend(lines("", text, cols));
+        return marker;
+    }
     let indent = " ".repeat(prefix.len());
     let body = width - prefix.len();
     let mut result = Vec::new();
@@ -97,7 +102,17 @@ impl Prompt {
                 Some(false) => " n",
                 None => "",
             };
-            let mut question = lines("? ", &format!("{} {hint}{typed}", self.question), cols);
+            // Reserve the entire suffix, including a typed answer, so the
+            // question doesn't jump when the user types y or n.
+            let mut question = if cols >= 13 {
+                let mut question = lines("? ", &self.question, cols - 8);
+                if let Some(last) = question.last_mut() {
+                    last.push_str(&format!(" {hint}{typed}"));
+                }
+                question
+            } else {
+                lines("? ", &format!("{} {hint}{typed}", self.question), cols)
+            };
             return question.split_off(question.len().saturating_sub(limit));
         }
         let mut question = lines("? ", &self.question, cols);
