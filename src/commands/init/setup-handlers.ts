@@ -774,6 +774,7 @@ export interface SetupResult {
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
   readFailed?: boolean;
+  failedSkillOperation?: "unlink" | "prune";
   failedPath?: string;
   invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
@@ -2690,11 +2691,13 @@ export async function executeSkillUninstall(
 ): Promise<UninstallResult> {
   const removed: UninstallChange[] = [];
   let failedPath = setup.targetPath;
+  let failedSkillOperation: UninstallResult["failedSkillOperation"];
   try {
     const root = fs.getDirname(setup.targetPath);
     const paths = await removableSkillFiles(setup, fs);
     for (const path of paths) {
       failedPath = path;
+      failedSkillOperation = path === root ? "unlink" : undefined;
       await fs.deleteFile(path);
       removed.push({ kind: "skill", path, change: "removed" });
       const parent = fs.getDirname(path);
@@ -2702,8 +2705,10 @@ export async function executeSkillUninstall(
         path !== root &&
         parent !== root &&
         !(await fs.isSymbolicLink(parent))
-      )
+      ) {
+        failedPath = parent;
         await fs.deleteDirIfEmpty(parent);
+      }
     }
     if (!removed.length) {
       return {
@@ -2714,7 +2719,11 @@ export async function executeSkillUninstall(
         ],
       };
     }
-    if (!paths.includes(root)) await fs.deleteDirIfEmpty(root);
+    if (!paths.includes(root)) {
+      failedPath = root;
+      failedSkillOperation = "prune";
+      await fs.deleteDirIfEmpty(root);
+    }
     return {
       status: "removed",
       message: "Skill removed successfully",
@@ -2729,6 +2738,7 @@ export async function executeSkillUninstall(
   } catch (err) {
     return {
       status: "failed",
+      failedSkillOperation,
       failedPath:
         err instanceof Error && "path" in err && typeof err.path === "string"
           ? err.path

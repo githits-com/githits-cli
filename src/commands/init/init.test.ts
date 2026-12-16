@@ -9306,7 +9306,8 @@ describe("initUninstallAction", () => {
           '{"mcpServers":{"GitHits":{"command":"old"}}}',
         "/home/test/.cursor/mcp.json":
           '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}',
-        [path]: "caf�\n<!-- githits -->\nexisting\n<!-- githits -->\n",
+        [path]:
+          "caf�\n<!-- githits -->\nuser notes\n<!-- githits -->\nexisting\n<!-- githits -->\n",
       };
       if (mixed) files["/home/test/.qwen/settings.json"] = "{";
       const fs = createFsWithDetection(
@@ -9340,7 +9341,7 @@ describe("initUninstallAction", () => {
         "Uninstall completed with errors.",
       );
       expect(normalizeHumanOutput()).toContain(
-        "including both `<!-- githits -->` lines",
+        "the two `<!-- githits -->` lines around it. Keep all other text.",
       );
       if (mixed)
         expect(output).toContain(
@@ -9351,6 +9352,80 @@ describe("initUninstallAction", () => {
       expect(files["/home/test/.kiro/settings/mcp.json"]).not.toContain(
         "GitHits",
       );
+    },
+  );
+
+  it.each([true, false])(
+    "names the failed skill operation after a picker selection (link: %s)",
+    async (link) => {
+      const dir = "/home/test/.kiro/skills/githits-code";
+      const file = `${dir}/SKILL.md`;
+      const files: Record<string, string> = {
+        "/home/test/.kiro/settings/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+        [file]: "installed",
+      };
+      const fs = createFsWithDetection(["/home/test/.kiro"], files);
+      fs.isSymbolicLink = mock(async (path: string) => link && path === dir);
+      fs.deleteFile = mock(async (path: string) => {
+        if (path === dir) throw new Error("blocked unlink");
+        delete files[path];
+      });
+      fs.deleteDirIfEmpty = mock(async (path: string) => {
+        if (path === dir) throw new Error("blocked prune");
+      });
+      await initUninstallAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService: createAgentSelectionPromptService("kiro"),
+          execService: createMockExecService(),
+        },
+      );
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        link
+          ? "remove only the link. Keep its destination."
+          : "remove the folder only if it is empty.",
+      );
+      expect(output).toContain("`~/.kiro/skills/githits-code`");
+      expect(output).not.toContain("npx -y githits@latest uninstall");
+      expect(file in files).toBe(link);
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  it.each([true, false])(
+    "names the skill folder after a nested picker failure (pruning: %s)",
+    async (prune) => {
+      const dir = "/home/test/.kiro/skills/githits-code";
+      const ref = `${dir}/references/code-and-docs.md`;
+      const files: Record<string, string> = {
+        "/home/test/.kiro/settings/mcp.json": '{"mcpServers":{"GitHits":{}}}',
+        [`${dir}/SKILL.md`]: "installed",
+        [ref]: "reference",
+      };
+      const fs = createFsWithDetection(["/home/test/.kiro"], files);
+      fs.deleteFile = mock(async (path: string) => {
+        if (!prune && path === ref) throw new Error("blocked unlink");
+        delete files[path];
+      });
+      fs.deleteDirIfEmpty = mock(async (path: string) => {
+        if (path === `${dir}/references`) throw new Error("blocked prune");
+      });
+      await initUninstallAction(
+        {},
+        {
+          fileSystemService: fs,
+          promptService: createAgentSelectionPromptService("kiro"),
+          execService: createMockExecService(),
+        },
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "Could not clean up GitHits guidance in `~/.kiro/skills/githits-code`.",
+      );
+      expect(files[`${dir}/SKILL.md`]).toBe("installed");
+      expect(ref in files).toBe(!prune);
+      expect(process.exitCode).toBe(1);
     },
   );
 

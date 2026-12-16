@@ -5359,16 +5359,29 @@ async function uninstallGuidance(
       // Even the last configured tool can leave orphaned guidance outside
       // the selection. A subsequent run without the picker would remove it.
       if (selectionProtections) {
-        failures.push({
-          manual: true,
-          reason: result.invalidUtf8
-            ? `\`${name}\` is not valid UTF-8 text. Remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-            : result.readFailed
-              ? `Could not read \`${name}\`. Check file permissions. If you find a GitHits block, remove it manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-              : step.method === "managed-block"
-                ? `Could not update \`${name}\`. Check file permissions, then remove the GitHits block manually, including both \`${GITHITS_GUIDANCE_MARKER}\` lines.`
-                : `Could not clean up GitHits guidance in \`${name}\`. Check file permissions and remove only the GitHits guidance manually.`,
-        });
+        let reason: string;
+        if (step.method === "managed-block") {
+          const cause = result.invalidUtf8
+            ? `\`${name}\` is not valid UTF-8 text.`
+            : `Could not ${result.readFailed ? "read" : "update"} \`${name}\`. Check file permissions.`;
+          const action = result.readFailed
+            ? "If you find a GitHits block, remove only that block"
+            : "Remove only the GitHits block";
+          reason = `${cause} ${action} and the two \`${GITHITS_GUIDANCE_MARKER}\` lines around it. Keep all other text.`;
+        } else if (result.failedSkillOperation === "unlink") {
+          reason = `Could not remove the link at \`${name}\`. Check file permissions, then remove only the link. Keep its destination.`;
+        } else if (result.failedSkillOperation === "prune") {
+          reason = `Could not remove \`${name}\`. Check file permissions, then remove the folder only if it is empty.`;
+        } else {
+          // A reference failure can leave SKILL.md installed.
+          const folder = fileSystemService.getDirname(step.targetPath);
+          const target =
+            path === step.targetPath
+              ? name
+              : formatConfigPath(folder, fileSystemService);
+          reason = `Could not clean up GitHits guidance in \`${target}\`. Check file permissions and remove only the GitHits guidance manually.`;
+        }
+        failures.push({ manual: true, reason });
       } else {
         failures.push({
           reason: result.invalidUtf8
