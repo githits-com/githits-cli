@@ -129,6 +129,18 @@ impl Text {
                 summary.with_added_advisories
             ),
         ];
+        let gaps = reviews
+            .iter()
+            .filter_map(|review| review.risk_coverage.as_ref())
+            .filter(|risk| {
+                risk.versions_not_assessed > 0
+                    || risk.versions_without_notes > 0
+                    || risk.versions_unparseable > 0
+            })
+            .count();
+        if gaps > 0 {
+            clauses.insert(1, format!("{gaps} with classification coverage gaps"));
+        }
         if with_transitive == 0 {
             clauses.push("transitive security not checked".into());
         } else {
@@ -153,19 +165,27 @@ impl Text {
             "                 ",
             "",
         );
-        self.section("Batch triage", "1");
+        self.section("Batch triage - statement totals", "1");
         for review in reviews {
             self.triage(review, outcome);
         }
         self.wrapped(
             "  ",
-            "Ranked by confident action counts across the full range, before filtering. Uncertain counts are separate.",
+            "Counts separate backend-confident statements from uncertain ones; ranking uses only confident action totals. Totals cover the whole range independently of the detailed statement filter.",
             "  ",
             "",
         );
+        self.wrapped("  ", "Counts reflect available agent classifications. Missing or unparseable notes are not evidence of no risk.", "  ", "");
         if !self.options.verbose {
-            self.lines.push(String::new());
-            self.wrapped("  ", "Use verbose for full per-package evidence.", "  ", "");
+            self.wrapped(
+                "  ",
+                "Use verbose for full per-package quotes and evidence.",
+                "  ",
+                "",
+            );
+        }
+        if outcome.changes.is_some() {
+            self.wrapped("  ", &format!("Changes filter: {} (applies to detailed reports; triage shows whole-range totals).", outcome.selection()), "  ", "");
         }
     }
 
@@ -257,6 +277,7 @@ impl Text {
             if let Some(summary) = target {
                 self.compact_target_advisories(&summary.advisories);
             }
+            self.guides(review, "    ");
             for detail in &review.unknown_details {
                 self.wrapped("    Unknown: ", &unknown(detail), "      ", "");
             }
@@ -265,9 +286,6 @@ impl Text {
 
     fn evidence(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome, triage: bool) {
         let indent = if triage { "    " } else { "  " };
-        if !triage || !self.options.verbose {
-            self.guides(review, indent);
-        }
         let Some(block) = &review.changelog_statements else {
             self.wrapped(indent, "Statement evidence unavailable.", indent, "");
             return;
@@ -276,10 +294,29 @@ impl Text {
             self.wrapped(indent, "No release coverage available.", indent, "");
             return;
         }
-        if let Some(risk) = &review.risk_coverage {
-            self.risk_counts(risk, indent);
-        }
+        let Some(risk) = &review.risk_coverage else {
+            self.wrapped(indent, "Classification coverage unavailable.", indent, "");
+            return;
+        };
+        self.risk_counts(risk, triage);
         let selection = outcome.selection();
+        let options = crate::ChangelogTextOptions {
+            syntax: self.options.syntax,
+            width: self.options.width,
+            color: self.options.color,
+        };
+        if triage {
+            if !self.options.verbose && risk.versions_not_assessed > 0 {
+                let notice = crate::changelog::incomplete_notice(
+                    &review.registry,
+                    &review.name,
+                    &review.target_version,
+                );
+                render_notice(&mut self.lines, &notice, options);
+            }
+            return;
+        }
+        let Some(items) = &block.items else { return };
         self.wrapped(
             indent,
             &format!(
@@ -289,53 +326,55 @@ impl Text {
             indent,
             "",
         );
-        let options = crate::ChangelogTextOptions {
-            syntax: self.options.syntax,
-            width: self.options.width,
-            color: self.options.color,
-        };
-        if triage {
-            if !self.options.verbose
-                && let Some(notice) =
-                    analysis_notices(&block.coverage, &review.registry, &review.name).first()
-            {
-                render_notice(&mut self.lines, notice, options);
-            }
-            return;
+        if selection != "all" {
+            let no_impact = risk.items_no_impact;
+            let excluded = if selection == "focused" {
+                format!("Filter excludes {no_impact} no-impact statements.")
+            } else {
+                let unassessed: u64 = block
+                    .coverage
+                    .iter()
+                    .map(|release| u64::from(release.statements_not_assessed))
+                    .sum();
+                let extra = if selection == "actionable" {
+                    ", and should-know statements"
+                } else {
+                    ""
+                };
+                format!(
+                    "Filter excludes {no_impact} no-impact and {unassessed} unclassified statements, and {} too-long-to-classify statements{extra}.",
+                    risk.items_unclassified
+                )
+            };
+            self.wrapped(indent, &excluded, indent, "");
         }
-        let Some(items) = &block.items else { return };
-        let unassessed: u64 = block
-            .coverage
-            .iter()
-            .map(|release| u64::from(release.statements_not_assessed))
-            .sum();
-        if unassessed > 0 {
+        if risk.versions_without_notes > 0 || risk.versions_unparseable > 0 {
             self.wrapped(
                 indent,
-                &format!("{unassessed} statements not yet assessed."),
+                "Missing or unparseable notes are not evidence of no risk.",
                 indent,
                 "",
             );
         }
-        let excluded = match selection {
-            "focused" => "Filter excludes no-impact statements.",
-            "actionable" => {
-                "Only action items. Excludes should-know, no-impact, unassessed and oversized statements."
-            }
-            "important" => "Filter excludes no-impact, unassessed and oversized statements.",
-            _ => "",
-        };
-        if !excluded.is_empty() {
-            self.wrapped(indent, excluded, indent, "");
-        }
-        if !items.is_empty() {
+        if review
+            .changelog
+            .as_ref()
+            .and_then(|notes| notes.fallback.as_deref())
+            == Some("package_versions")
+        {
             self.wrapped(
-                indent,
-                "! requires action | kind tags: should know | plain: no impact identified",
-                indent,
+                "  ",
+                "Using package-version metadata for the release list.",
+                "  ",
                 "",
             );
         }
+        self.wrapped(
+            indent,
+            "! requires action | kind tags: should know | plain: no impact identified",
+            indent,
+            "",
+        );
         self.releases(review, &block.coverage, items, options);
     }
 
@@ -353,50 +392,49 @@ impl Text {
             };
             self.wrapped(
                 indent,
-                &format!("Migration guide{label}: {}", guide.url),
-                indent,
+                &format!("Migration guide available at {}{label}", guide.url),
+                "    ",
                 "",
             );
         }
     }
 
-    fn risk_counts(&mut self, risk: &githits_api::UpgradeRiskCoverage, indent: &str) {
+    fn risk_counts(&mut self, risk: &githits_api::UpgradeRiskCoverage, triage: bool) {
         let act = tier_count(
-            "require action",
+            if triage { "act" } else { "require action" },
             risk.items_must_act_confident,
             risk.items_must_act_ambiguous,
         );
         let know = tier_count(
-            "should know",
+            if triage { "know" } else { "should know" },
             risk.items_should_know_confident,
             risk.items_should_know_ambiguous,
         );
-        self.wrapped(
-            indent,
-            &format!(
-                "{act} | {know} | {} too long to classify | {} labeled no impact",
-                risk.items_unclassified, risk.items_no_impact
-            ),
-            indent,
-            "",
+        let counts = format!(
+            "{act} | {know} | {} too long to classify",
+            risk.items_unclassified
         );
-        self.wrapped(
-            indent,
-            &format!(
-                "Versions: {} classified | {} not assessed | {} without notes | {} unparseable",
-                risk.versions_classified,
-                risk.versions_not_assessed,
-                risk.versions_without_notes,
-                risk.versions_unparseable
-            ),
-            indent,
-            "",
+        let mut versions = format!(
+            "{} classified | {} not assessed | {} without notes in this review",
+            risk.versions_classified, risk.versions_not_assessed, risk.versions_without_notes
         );
-        if risk.versions_without_notes > 0 || risk.versions_unparseable > 0 {
+        if risk.versions_unparseable > 0 {
+            versions.push_str(&format!(" | {} unparseable", risk.versions_unparseable));
+        }
+        let no_impact = risk.items_no_impact;
+        if triage {
             self.wrapped(
-                indent,
-                "Missing or unparseable notes are not evidence of no risk.",
-                indent,
+                "    ",
+                &format!("{counts} | versions: {versions} | {no_impact} labeled no impact"),
+                "    ",
+                "",
+            );
+        } else {
+            self.wrapped("  ", &counts, "  ", "");
+            self.wrapped(
+                "  Classification coverage: ",
+                &format!("{versions} | {no_impact} statements labeled no impact"),
+                "    ",
                 "",
             );
         }
@@ -440,13 +478,14 @@ impl Text {
                     &mut self.lines,
                     std::iter::from_fn(|| items.next_if(|item| item.version == release.version)),
                     options,
+                    !self.options.verbose,
                 );
             } else {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
                 let message = match release.status.as_str() {
-                    "without_notes" => "Upstream release notes unavailable.",
+                    "without_notes" => "Upstream release notes aren't available to this request.",
                     "unparseable" => "Upstream notes contain no parsed statements.",
                     _ => "No statements match this filter.",
                 };
@@ -457,25 +496,13 @@ impl Text {
 
     fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome) {
         self.section(&identity(review), "1;36");
+        self.guides(review, "  ");
         if let Some(security) = &review.security {
             self.security(review, security);
         }
         self.deprecation(review.security.as_ref());
         self.section("Changelog statements", "1");
         self.evidence(review, outcome, false);
-        if review
-            .changelog
-            .as_ref()
-            .and_then(|notes| notes.fallback.as_deref())
-            == Some("package_versions")
-        {
-            self.wrapped(
-                "  ",
-                "Using package-version metadata for the release list.",
-                "  ",
-                "",
-            );
-        }
         if let Some(compatibility) = &review.compatibility {
             self.compatibility(compatibility);
         }

@@ -233,7 +233,13 @@ impl UpgradeReviewQuery {
             })
             .await
             .map_err(ToolError::from_batch_api)?;
-        if batch.total != packages.len() as u64 || batch.reviews.len() != packages.len() {
+        if batch.total != packages.len() as u64
+            || batch.reviews.len() != packages.len()
+            || batch
+                .reviews
+                .iter()
+                .any(|review| !complete_evidence(review, compact, self.changes, self.format))
+        {
             return Err(ToolError::from_batch_api(ApiError::MalformedResponse));
         }
         Ok(UpgradeReviewOutcome {
@@ -241,4 +247,85 @@ impl UpgradeReviewQuery {
             changes: self.changes,
         })
     }
+}
+
+/// The aggregate validates classification totals. Check the selected shape and
+/// ordered release membership before consuming the unpaged sequence in text.
+fn complete_evidence(
+    review: &githits_api::UpgradeReview,
+    compact: bool,
+    changes: Option<Changes>,
+    format: Format,
+) -> bool {
+    use githits_api::{ChangelogClassification, ChangelogTier};
+    let (Some(block), Some(risk), Some(_)) = (
+        &review.changelog_statements,
+        &review.risk_coverage,
+        &review.migration_guides,
+    ) else {
+        return false;
+    };
+    if block.matching_count > block.total_count
+        || block
+            .coverage
+            .iter()
+            .map(|release| u64::from(release.statements_total))
+            .sum::<u64>()
+            != u64::from(block.total_count)
+    {
+        return false;
+    }
+    if compact {
+        return true;
+    }
+    let Some(items) = &block.items else {
+        return false;
+    };
+    if items.len() != block.matching_count as usize {
+        return false;
+    }
+    let mut items = items.iter().peekable();
+    for release in &block.coverage {
+        let mut last = None;
+        let mut count = 0;
+        while let Some(item) = items.next_if(|item| item.version == release.version) {
+            if item.position >= release.statements_total
+                || last.is_some_and(|position| position >= item.position)
+                || (format == Format::Json
+                    && (item.full_text.is_none()
+                        || item
+                            .context
+                            .as_ref()
+                            .is_some_and(|context| context.full_text.is_none())))
+            {
+                return false;
+            }
+            let tier = match &item.classification {
+                ChangelogClassification::Assessed(label) => Some(label.tier),
+                ChangelogClassification::Unassessed(()) => None,
+                ChangelogClassification::Unselected => return false,
+            };
+            let selected = match changes {
+                None => tier != Some(ChangelogTier::NoImpact),
+                Some(Changes::Actionable) => tier == Some(ChangelogTier::MustAct),
+                Some(Changes::Important) => matches!(
+                    tier,
+                    Some(ChangelogTier::MustAct | ChangelogTier::ShouldKnow)
+                ),
+                Some(Changes::All) => true,
+            };
+            if !selected {
+                return false;
+            }
+            last = Some(item.position);
+            count += 1;
+        }
+        let omitted = release.statements_total - count;
+        if (changes.is_none() && omitted != release.statements_no_impact)
+            || (changes == Some(Changes::All) && omitted != 0)
+        {
+            return false;
+        }
+    }
+    items.next().is_none() && risk.items_no_impact <= block.total_count
 }

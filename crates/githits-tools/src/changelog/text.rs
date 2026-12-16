@@ -100,7 +100,7 @@ impl ChangelogOutcome {
                     .filter(|item| Some(item.version.as_str()) == version)
             });
             if let Some(items) = items.filter(|items| items.clone().next().is_some()) {
-                render_statements(&mut lines, items, options);
+                render_statements(&mut lines, items, options, false);
                 continue;
             }
             if let Some(url) = entry.html_url.as_deref().filter(|url| !url.is_empty()) {
@@ -246,6 +246,7 @@ pub(crate) fn render_statements<'a>(
     lines: &mut Vec<String>,
     items: impl Iterator<Item = &'a ChangelogStatement>,
     options: ChangelogTextOptions,
+    compact_non_action: bool,
 ) {
     let mut source_index = None;
     let mut heading = None;
@@ -300,7 +301,17 @@ pub(crate) fn render_statements<'a>(
             prefix.push_str("(uncertain) ");
         }
         let start = lines.len();
-        render_quote(lines, &item.text, &prefix, options.width);
+        let action = matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier == ChangelogTier::MustAct);
+        let excerpt = (compact_non_action && !action)
+            .then(|| item.text.char_indices().nth(240))
+            .flatten()
+            .map(|(end, _)| format!("{}...", &item.text[..end]));
+        render_quote(
+            lines,
+            excerpt.as_deref().unwrap_or(&item.text),
+            &prefix,
+            options.width,
+        );
         if options.color
             && let Some(line) = lines.get_mut(start)
         {
@@ -314,6 +325,14 @@ pub(crate) fn render_statements<'a>(
             if ambiguous {
                 *line = line.replacen("(uncertain)", &paint("(uncertain)", "2", true), 1);
             }
+        }
+        if excerpt.is_some() {
+            prose(
+                lines,
+                "Excerpt; use verbose for the full bounded quote.",
+                "      ",
+                options.width,
+            );
         }
         if item.text_truncated {
             prose(

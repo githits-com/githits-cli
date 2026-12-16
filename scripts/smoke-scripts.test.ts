@@ -181,6 +181,54 @@ it("rejects missing guide links, statement counts and reordered triage rows", ()
   }
 });
 
+it("compares wrapped upgrade rows without ignoring ranking or quoted evidence", () => {
+  const title = "Batch triage - statement totals";
+  const name = "  npm:example 1 -> 2 (major)";
+  const actual = [
+    title,
+    "",
+    name,
+    "    3 act | 1 labeled",
+    "    no impact",
+    "    not deprecated",
+  ].join("\n");
+  const expected = [
+    title,
+    `${name} | 3 act | 1 labeled no impact | not deprecated`,
+  ].join("\n");
+  expect(compareUpgradeReviewText(actual, expected).unexpected).toEqual([]);
+  expect(
+    compareUpgradeReviewText(actual.replace("3 act", "2 act"), expected)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  const quote = "Changelog statements\n  1.0\n    * [!removal] Old API removed";
+  expect(
+    compareUpgradeReviewText(
+      quote,
+      quote.replace("API removed", "API\n      removed"),
+    ).unexpected,
+  ).toEqual([]);
+  expect(
+    compareUpgradeReviewText(quote, quote.replace("removed", "deprecated"))
+      .unexpected,
+  ).toEqual(["terminal text"]);
+});
+
+it("distinguishes missing commit analysis from missing classification notices", () => {
+  const report = (kind: string) => ({
+    reviews: [{ changelog: { analysis: [{ kind }] } }],
+  });
+  const native = { reviews: [{ changelog: {} }] };
+  expect(
+    compareUpgradeReviewJson(native, report("commit_analysis_unavailable"))
+      .known,
+  ).toEqual(["reviews.0.changelog.analysis"]);
+  expect(
+    compareUpgradeReviewJson(native, report("classification_incomplete"))
+      .unexpected,
+  ).toEqual(["reviews.0.changelog.analysis"]);
+});
+
 it("keeps resolver replay gaps and numeric transport precision explicit", () => {
   expect(parseCliSmokeArgs(["--case", "resolve_target"]).caseName).toBe(
     "resolve_target",

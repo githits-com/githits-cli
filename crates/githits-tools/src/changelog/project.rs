@@ -143,30 +143,32 @@ pub(crate) fn analysis_notices<'a>(
         .filter(|coverage| {
             coverage.status == "not_assessed" || coverage.statements_not_assessed > 0
         })
-        .map(|coverage| {
-            let target = format!("{}:{}@{}", registry, name, coverage.version);
-            let operand = if target
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_:@/.-".contains(&byte))
-            {
-                target.clone()
-            } else {
-                crate::format::shell_quote(&target)
-            };
-            Notice {
-                version: &coverage.version,
-                kind: "classification_incomplete",
-                message: INCOMPLETE_CHANGELOG_ANALYSIS,
-                retry: Some(Retry {
-                    cli: format!("githits pkg changelog {operand}"),
-                    mcp: McpRetry {
-                        tool: "pkg_changelog",
-                        arguments: json!({"target": target}),
-                    },
-                }),
-            }
-        })
+        .map(|release| incomplete_notice(registry, name, &release.version))
         .collect()
+}
+
+pub(crate) fn incomplete_notice<'a>(registry: &str, name: &str, version: &'a str) -> Notice<'a> {
+    let target = format!("{registry}:{name}@{version}");
+    let operand = if target
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"_:@/.-".contains(&byte))
+    {
+        target.clone()
+    } else {
+        crate::format::shell_quote(&target)
+    };
+    Notice {
+        version,
+        kind: "classification_incomplete",
+        message: INCOMPLETE_CHANGELOG_ANALYSIS,
+        retry: Some(Retry {
+            cli: format!("githits pkg changelog {operand}"),
+            mcp: McpRetry {
+                tool: "pkg_changelog",
+                arguments: json!({"target": target}),
+            },
+        }),
+    }
 }
 
 pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {

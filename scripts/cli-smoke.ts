@@ -2499,15 +2499,32 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:latestVersion|lifecycle|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:advisoryPublications|assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    UPGRADE_REVIEW_JSON_GAPS.test(path),
-  );
+  return compareJsonFields(actual, expected, (path) => {
+    if (UPGRADE_REVIEW_JSON_GAPS.test(path)) return true;
+    const analysis = /^reviews\.(\d+)\.changelog\.analysis$/.exec(path);
+    const reviews = asComparisonRecord(expected)?.reviews;
+    if (!analysis || !Array.isArray(reviews)) return false;
+    const changelog = asComparisonRecord(
+      reviews[Number(analysis[1])],
+    )?.changelog;
+    const notices = asComparisonRecord(changelog)?.analysis;
+    return (
+      Array.isArray(notices) &&
+      notices.every((notice) => {
+        const kind = asComparisonRecord(notice)?.kind;
+        return (
+          kind === "commit_analysis_incomplete" ||
+          kind === "commit_analysis_unavailable"
+        );
+      })
+    );
+  });
 }
 
 export function compareUpgradeReviewText(
@@ -2520,6 +2537,28 @@ export function compareUpgradeReviewText(
   expected = `${expected.trimEnd()}\n`;
   const known = new Set<string>();
   let foldSecurity = false;
+  if (
+    actual.includes("No release coverage available.") &&
+    !expected.includes("\nDeprecation\n")
+  ) {
+    actual = actual.replace(
+      "\nDeprecation\n  Target: deprecation unknown\n",
+      "",
+    );
+  }
+  // The aggregate has no lifecycle or commit-generation selectors.
+  expected = expected
+    .replace(/^Upstream security support\n(?: [^\n]*\n)+\n/gm, () => {
+      known.add("lifecycle");
+      return "";
+    })
+    .replace(
+      /^ {4}Commit-based changelog analysis was unavailable \([a-z_]+\)\.\n/gm,
+      () => {
+        known.add("commit-based changelog generation");
+        return "";
+      },
+    );
   const withoutSources = expected.replace(
     /^Advisory sources\n(?:(?:[ \t][^\n]*)?\n)*/gm,
     "",
@@ -2533,7 +2572,42 @@ export function compareUpgradeReviewText(
     foldSecurity = true;
   }
   const comparable = (value: string): string => {
-    const sections = value.trimEnd().split(/\n{2,}/);
+    // Fold only the sections where native text wraps rows or quotes differently.
+    // Keep order, wording, counts, guides, quoted content and other sections intact.
+    const normalized = value
+      .replace(
+        /^Changelog statements\n(?:(?:[ \t][^\n]*)?\n)*/gm,
+        (section) => {
+          const words = section.trimEnd().replace(/\s+/g, " ");
+          if (
+            words ===
+            "Changelog statements 0 require action | 0 should know | 0 too long to classify Classification coverage: 0 classified | 0 not assessed | 0 without notes in this review | 0 statements labeled no impact Selection: focused | 0 matching statements of 0 parsed. Filter excludes 0 no-impact statements. ! requires action | kind tags: should know | plain: no impact identified"
+          ) {
+            return "Changelog statements No release coverage available.\n\n";
+          }
+          return words + "\n\n";
+        },
+      )
+      .replace(
+        /^Batch triage - statement totals\n(?:(?:[ \t][^\n]*)?\n)*/gm,
+        (section) => {
+          const hasDetails = value.includes("\nChangelog statements\n");
+          const words = section
+            .replace(/(\(\w+\))\n {4}(\d+ act)/g, "$1 | $2")
+            .replace(/(labeled\s+no\s+impact)\n {4}/g, "$1 | ")
+            .trimEnd()
+            .replace(/\s+/g, " ");
+          return (
+            (hasDetails
+              ? words.replace(
+                  / Use verbose for full per-package quotes and evidence\.$/,
+                  "",
+                )
+              : words) + "\n\n"
+          );
+        },
+      );
+    const sections = normalized.trimEnd().split(/\n{2,}/);
     return sections
       .map((section) => {
         if (foldSecurity && section.startsWith("Security\n")) {
@@ -2767,14 +2841,15 @@ async function runUpgradeReviewCliSubset(
         );
         if (options.target.kind === "native") {
           assert(
-            actual.includes("Selection:") ||
+            actual.includes("Batch triage - statement totals") ||
+              actual.includes("Selection:") ||
               actual.includes("No release coverage available."),
             `${context}: missing coverage guidance`,
           );
           if (identities.length > 1) {
             const rows = [
               ...actual.matchAll(
-                /^ {2}[^ :]+:([^ ]+) [^\n]+? \(\w+\)\n {4}(\d+) require action/gm,
+                /^ {2}[^ :]+:([^ ]+) [^\n]+? \(\w+\)\n {4}(\d+) act/gm,
               ),
             ];
             assertDeepEqual(

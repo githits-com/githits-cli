@@ -3,7 +3,7 @@ mod statements;
 mod text;
 
 pub use githits_api::ChangelogVersionCoverage;
-pub(crate) use project::{analysis_notices, project_statement};
+pub(crate) use project::{analysis_notices, incomplete_notice, project_statement};
 pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
 pub(crate) use text::{date_label, render_notice, render_statements};

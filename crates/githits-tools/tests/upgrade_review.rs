@@ -55,6 +55,12 @@ fn review(registry: &str, name: &str, from: &str, to: &str) -> Value {
         "registry":registry,"name":name,"current_version":from,"target_version":to,
         "version_delta":"major",
         "unknown_details":[],
+        "changelog_statements":{"total_count":0,"matching_count":0,"coverage":[],"items":[]},
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,"versions_without_notes":0,
+            "versions_unparseable":0,"items_no_impact":0,"items_must_act_confident":0,
+            "items_must_act_ambiguous":0,"items_should_know_confident":0,
+            "items_should_know_ambiguous":0,"items_unclassified":0},
+        "migration_guides":[],
         "security":{"introduced":[],"fixed":[],"unchanged":[]},
         "changelog":{"source":"changelog_file","fallback":null,"entries":[],
             "total_entries":0,"total_entries_with_bodies":0,"truncated":false,
@@ -128,6 +134,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             "classification":{"tier":"must_act","kind":"removes_or_renames_api","tier_confidence":0.95,
                 "model":"fixture","formulation":"v1","ambiguous":false}}]
     });
+    npm["risk_coverage"]["versions_not_assessed"] = json!(1);
     let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
     let api = Fixture {
         calls: AtomicUsize::new(0),
@@ -260,19 +267,32 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(!text.contains('\x1b'));
         assert!(words.contains("1 require action (+2 uncertain)"));
         assert!(words.contains("[!removal] Remove old"));
-        assert!(words.contains("Migration guide (Moving to v2): https://example.org/v2"));
+        assert!(
+            words.contains("Migration guide available at https://example.org/v2 (Moving to v2)")
+        );
         assert!(words.contains(advisory_action));
         assert!(words.contains(changelog_action));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
-        assert!(!words.contains("Use verbose for full per-package evidence."));
+        assert!(!words.contains("Use verbose for full per-package quotes and evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,
             color: false,
             verbose: false,
         });
-        assert!(compact.contains("  Use verbose for full per-package evidence."));
+        assert!(
+            compact
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("Use verbose for full per-package quotes and evidence.")
+        );
         assert!(!compact.contains("Remove old"));
+        let compact_words = compact.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact_words.contains("npm:@fixture/example@2.0.0"));
+        assert!(!compact_words.contains("npm:@fixture/example@1.5"));
+        assert!(!compact_words.contains("matching statements"));
+        assert!(compact_words.contains("triage shows whole-range totals"));
         assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
@@ -317,6 +337,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     });
     confirmed["risk_coverage"] = risk(0, 5);
     partial["risk_coverage"] = risk(1, 0);
+    partial["risk_coverage"]["versions_without_notes"] = json!(1);
     partial["migration_guides"] =
         json!([{"url":"https://example.org/guide","label":"Migration guide"}]);
     for row in [&mut confirmed, &mut partial] {
@@ -357,8 +378,9 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
     ));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
-    assert!(words.contains("Migration guide: https://example.org/guide"));
-    assert!(words.contains("0 require action (+5 uncertain)"));
+    assert!(words.contains("Migration guide available at https://example.org/guide"));
+    assert!(words.contains("0 act (+5 uncertain)"));
+    assert!(words.contains("1 with classification coverage gaps"));
     assert!(words.contains("1 without a verified fix"));
     assert!(words.contains("target: assessment incomplete"));
     assert_eq!(text.matches("Open on target:").count(), 1);
@@ -513,7 +535,7 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
         color: false,
         verbose: false,
     });
-    assert!(text.contains("Statement evidence unavailable"));
+    assert!(text.contains("No release coverage available"));
     assert!(!text.contains("pkg_changelog"));
     let projected = projected.json();
     assert!(projected.get("filter").is_none());
@@ -522,6 +544,92 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
             .get("transitive")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
+    let quote = "界".repeat(241);
+    let mut row = review("npm", "sample", "1", "2");
+    row["risk_coverage"] = risk(1, 0);
+    row["risk_coverage"]["items_no_impact"] = json!(0);
+    row["risk_coverage"]["items_should_know_confident"] = json!(1);
+    row["changelog_statements"] = json!({"total_count":2,"matching_count":2,"coverage":[
+        {"version":"2","status":"classified","statements_total":2,"statements_assessed":2,
+        "statements_not_assessed":0,"statements_no_impact":0,"statements_unclassified":0}],
+        "items":[]});
+    let request = json!({"registry":"npm","package_name":"sample","current_version":"1",
+        "target_version":"2","skip_transitive_security":true,"changes":"all"});
+    let fixture = |row: &Value| Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurity,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "all",
+        expected_severity: None,
+    };
+    for (position, tier) in ["must_act", "should_know"].iter().enumerate() {
+        let item = json!({"version":"2","position":position,"source_index":0,"source_position":position,
+            "text":quote,"text_truncated":true,"classification":{"tier":tier,"ambiguous":true,
+                "model":"fixture","formulation":"v1"}});
+        row["changelog_statements"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(item);
+    }
+    let report = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&row))
+        .await
+        .unwrap();
+    let options = UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Cli,
+        width: 80,
+        color: false,
+        verbose: false,
+    };
+    let text = report.text(options);
+    assert_eq!(text.matches(&quote).count(), 1);
+    assert!(text.contains(&format!("{}...", "界".repeat(240))));
+    assert!(text.contains("Excerpt; use verbose"));
+    assert!(text.contains("use --json"));
+    assert_eq!(
+        report
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .matches(&quote)
+            .count(),
+        2
+    );
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!([
+            row["changelog_statements"]["items"][0],
+            row["changelog_statements"]["items"][0]
+        ]),
+    ] {
+        row["changelog_statements"]["items"] = invalid;
+        let error = input(request.clone())
+            .prepare()
+            .unwrap()
+            .run(&fixture(&row))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "PROTOCOL_ERROR");
+    }
 }
 
 #[tokio::test]
