@@ -15,7 +15,7 @@ import { targets } from "../src/cli/native-targets.mjs";
 import { stageLauncher } from "./stage-native-npm.ts";
 
 it.each(
-  Array.from({ length: process.platform === "win32" ? 16 : 1 }, (_, i) => i),
+  Array.from({ length: process.platform === "win32" ? 80 : 1 }, (_, i) => i),
 )(
   "launches the matching optional package locally with unchanged streams, argv, caller and exit %i",
   async (i) => {
@@ -117,7 +117,12 @@ it.each(
       });
       exe = join(dir, target.executable);
       await copyFile(node, exe);
-      trace?.(`staged${i}`, root, exe, 0, 0);
+      if (i === 0 && trace) {
+        const { openSync, closeSync } = await import("node:fs");
+        const fd = openSync(exe, "r");
+        trace("control", root, exe, process.pid, process.ppid);
+        closeSync(fd);
+      }
       if (process.platform !== "win32") {
         execFileSync(
           "python3",
@@ -157,7 +162,6 @@ it.each(
       if (trace && child.status === 23) {
         pid = JSON.parse(child.stdout)[6];
         ppid = child.pid;
-        trace(`returned${i}`, root, exe, pid, ppid);
       }
       expect(child.stderr.trim()).toBe("stderr");
       expect(child.status).toBe(23);
@@ -175,11 +179,21 @@ it.each(
         }).trim(),
       ]);
     } finally {
-      trace?.(`cleanup${i}`, root, exe, pid, ppid);
       await rm(root, { recursive: true, force: true }).catch((error) => {
         trace?.("error", root, exe, pid, ppid);
         throw error;
       });
+      trace?.(`done${i}`, root, exe, pid, ppid);
+      if (trace && i === 0 && pid) {
+        try {
+          console.error("STAGELOCK pid probe", process.kill(pid, 0));
+        } catch (error) {
+          console.error(
+            "STAGELOCK pid probe",
+            (error as NodeJS.ErrnoException).code,
+          );
+        }
+      }
     }
   },
   20000,
@@ -292,3 +306,57 @@ it("exposes the staged version to an isolated NodeNext consumer", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 20000);
+
+it.skipIf(process.platform !== "win32")(
+  "measure native recursive rm retries with a deliberately held directory",
+  async () => {
+    const { lockDirectory, trace } = await import("./stage-lock-probe.ts");
+    const { existsSync } = await import("node:fs");
+    for (const impl of ["bun", "node"]) {
+      const root = await mkdtemp(join(tmpdir(), "locked-control-"));
+      const release = lockDirectory(root);
+      trace("locked", root, root, process.pid, process.ppid);
+      const start = Date.now();
+      try {
+        if (impl === "bun")
+          await rm(root, {
+            recursive: true,
+            force: true,
+            maxRetries: 3,
+            retryDelay: 100,
+          });
+        else {
+          const output = spawnSync(
+            "node",
+            [
+              "-e",
+              'const t=Date.now();require("fs/promises").rm(process.argv[1],{recursive:true,force:true,maxRetries:3,retryDelay:100}).catch(e=>{console.log(e.code,Date.now()-t);process.exitCode=1;})',
+              root,
+            ],
+            { encoding: "utf8" },
+          );
+          console.error(
+            "STAGELOCK node controlled",
+            output.status,
+            output.stdout.trim(),
+          );
+        }
+      } catch (e) {
+        console.error(
+          "STAGELOCK bun controlled",
+          (e as NodeJS.ErrnoException).code,
+          Date.now() - start,
+        );
+      } finally {
+        release();
+      }
+      console.error(
+        "STAGELOCK retained",
+        impl,
+        existsSync(root),
+        Date.now() - start,
+      );
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

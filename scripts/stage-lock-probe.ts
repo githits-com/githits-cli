@@ -65,14 +65,18 @@ export function trace(
   child: number,
   parent: number,
 ): void {
-  const paths = [root, `${root}\\dist`, `${root}\\node_modules`, exe];
+  const paths = label.startsWith("done")
+    ? []
+    : [exe, root, `${root}\\dist`, `${root}\\node_modules`];
   const info = paths.map((p) => `${basename(p)}=${holders(p)}`);
   if (label === "error") {
     try {
       const remaining = readdirSync(root, { recursive: true });
       info.push(`left=${remaining.length}`);
-      for (const path of remaining.slice(0, 12))
-        info.push(`${path}=${holders(`${root}\\${path}`)}`);
+      for (const path of remaining) {
+        const owner = holders(`${root}\\${path}`);
+        if (owner || remaining.length <= 10) info.push(`${path}=${owner}`);
+      }
     } catch {
       info.push("gone");
     }
@@ -89,4 +93,14 @@ export function trace(
     parent && describe(parent),
     ...info,
   );
+}
+
+export function lockDirectory(root: string): () => void {
+  const buf = Buffer.from(`${root}\0`, "utf16le");
+  const h = api.CreateFileW(ptr(buf), 0x80000000, 3, null, 3, 0x02000000, null);
+  if (Number(h) > 1e12 || Number(h) < 0)
+    throw new Error("could not lock control directory");
+  return () => {
+    api.CloseHandle(h);
+  };
 }
