@@ -196,7 +196,7 @@ fn linked_skill_migration_and_protection() {
     let claude = base.join(".claude/skills/githits-mcp");
     link_dir(&shared, &claude);
     let out = Plan::uninstall(&["codex-cli"], &["claude-code"], User, base);
-    assert_eq!(out.protected, 1);
+    assert_eq!(out.protected.len(), 1);
     assert!(skill.exists());
     success(Plan::uninstall(
         &["claude-code"],
@@ -649,7 +649,9 @@ fn resolved_instruction_destinations_respect_volume_case_rules() {
     std::os::unix::fs::symlink(&disk, &selected.path).unwrap();
     let insensitive = retained.path.exists();
     assert_eq!(
-        links::Protected::new(&[retained]).contains(&selected),
+        links::Protected::new(&[retained])
+            .retained_by(&selected)
+            .is_some(),
         insensitive
     );
 }

@@ -818,9 +818,23 @@ rejects setup flags before discovery, inspects project files without probing
 tools, and runs user removals through the same file and command transactions
 as setup. After removing the Pi adapter, verify both the package list and
 the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
-independent of how consent is collected. The staged binary supports redirected
-sessions and `--yes`. Interactive removal without `--yes` exits with an
-explanation before discovery until the shared prompts are available.
+independent of how consent is collected. Without `--yes`, a terminal offers user
+or project scope unless `--project` already chose the latter. The shared
+prompt layer collects the tool selection or a single default-no project
+confirmation before any writes. If a selected and a retained tool share
+the same entry in one physical config file, reject the selection before
+running any removal. Selecting both tools authorizes the shared change.
+Project removal rejects the home directory and any project entry that
+resolves to the same entry in user config, even with `--yes`. When cleanup
+would change user guidance through links in either direction, preserve the
+guidance and name the linked file or folder. A project-only skill file or
+skill directory link can still be unlinked without editing its destination.
+Independent project cleanup still proceeds.
+Interactive retries omit `--yes`. When the last MCP entry was removed,
+a new uninstall could clean guidance for every tool. For guidance failures
+with retained tools, show how to clean the affected file by hand. Keep
+`--keep-guidance` on any remaining config retry. Redirected sessions
+without `--yes` give instructions instead of accepting consent.
 
 ## Local checks
 
