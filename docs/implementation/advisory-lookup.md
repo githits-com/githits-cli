@@ -7,6 +7,54 @@ authentication and backend decoding. Root CLI owns admission, page drains,
 PkgSeer owns package identity, alias relationships, grouping and range derivation.
 The CLI never evaluates version ranges, guesses parent modules or joins other APIs.
 
+## Canonical publisher outcome
+
+Initial direct GraphQL reads select `vulnerabilityLookup.advisoryResult`.
+Native reads the public API's additive `advisory_result` with snake_case fields
+and lowercase known enum values. Native maps those known values to the CLI's
+uppercase vocabulary, preserving unknown producer strings. A pre-migration REST
+response without this field keeps legacy behavior; supplied malformed data fails
+decoding. REST must be deployed before native distribution depends on the field.
+The published TypeScript CLI depends on the deployed GraphQL field directly.
+
+Both projections add `advisoryResult: { status, advisory? }` in JSON. The
+advisory contains canonical `id`, `aliases`, `aliasesTruncated`, optional summary
+and `publications: { entries, truncated }`. Each entry keeps `originalId`,
+`sourcePublisher`, direct `url`, lifecycle `state` and `representative`.
+Legacy `advisory`, `githubProjectRecords`, package evidence, source indexes and
+coverage retain their original meaning. Canonical originals never replace or
+merge legacy OSV affected entries.
+
+FOUND and HISTORICAL are usable answers. Independent ADVISORY/NOT_FOUND or
+AMBIGUOUS_VULNERABILITY_ID and matching OSV coverage do not fail a resolved
+canonical lookup. JSON retains those diagnostics and candidates; text omits
+their redundant failure wording and recovery instructions. Required acquisition,
+optional display and continuation failures still yield partial/error with exit 1.
+A canonical NOT_FOUND, AMBIGUOUS or INCOMPLETE is never promoted by legacy data.
+Historical results and withdrawn/rejected/removed publications remain marked.
+
+Compact text leads with requested ID, resolved identity when different, summary
+and attributed publications. Existing project range and patch declarations stay
+beneath the matching publication. Compact JSON fetches canonical metadata only;
+verbose adds its bounded explanation and truncation marker, display dates and
+each original's severity, references and affected declarations. Severity vectors
+use `vector` and other reported strings use `value`; no score is computed.
+Provider attribution, CVE version rules, Git events and source-specific ranges
+stay attached to their own original, separate from grouped known packages and
+installed-release assessment. Text keeps the OSV publication heading/link and
+renders its declarations once in the full legacy Details section when that
+original is available, matching publisher and original ID independently of URL.
+It uses that full prose for the same representative original, avoiding a repeated
+bounded body, dates and aliases.
+JSON retains both source contracts. Text never follows publisher URLs.
+
+Canonical data is selected only on initial GraphQL reads and remains
+authoritative while package pages drain. The one-ID/five-group query admits
+compact and verbose canonical plus legacy selections within the backend's
+500-unit budget, including GHSA project evidence. The backend also supports
+four-ID compact/two-group reads at maxRanges 3; this CLI still admits IDs
+individually with maxRanges 10.
+
 ## Native command
 
 The native CLI owns admission, paging, projection and rendering in
@@ -234,8 +282,10 @@ or transport objects. Original prose/timelines are not fetched for default JSON.
 
 ## Transport, admission and failures
 
-The backend contract is PR3918/head
+The legacy source/package selection baseline is PR3918/head
 `1bc64a0486dc2d0d1c0417ed57389bc41ef50375` (SDL hash `27116f8dd2a5`).
+Initial reads also require the canonical GraphQL `advisoryResult` field.
+Native uses the public API's additive REST `advisory_result` contract.
 The existing authenticated GraphQL transport, token refresh, client headers and
 host diagnostics are reused. OAuth/terms failures can refresh once; static token
 providers do not refresh. Network configuration is validated at request time.
@@ -267,10 +317,10 @@ alongside OSV. Only nonempty project lists appear in CLI JSON. Read
 failures remain in diagnostics.
 Each retained original carries its ID, link, summary, withdrawal time and affected
 package declarations. Only nonempty `patchedVersions` declares a patch.
-An OSV miss still appears as `ADVISORY / NOT_FOUND`. A retained project original
-keeps the result partial with usable evidence even if the package connection is
-empty. A project field failure preserves independent OSV evidence. In TypeScript, older schemas
-that reject the field receive the original query once. Without an original or
+An OSV miss remains `ADVISORY / NOT_FOUND` in JSON. A resolved canonical original
+makes the lookup successful when the independent package read is complete,
+including an empty mapping. A project field failure preserves independent evidence.
+Without an original or
 casing correction the diagnostic points back to the package report.
 Producer enum strings and timestamps remain open/verbatim in JSON.
 
@@ -287,7 +337,8 @@ paths, never raw provider messages. The builder maps entry paths to packageIndex
 Unselected/required field errors and malformed responses remain fatal. A null
 display without a GraphQL error is valid and is not an acquisition failure.
 
-Exit 0 means a complete successful lookup, including checked empty mappings;
+Exit 0 means a complete successful lookup, including canonical publisher matches
+with an independent OSV miss/ambiguity and checked empty mappings;
 it never proves safety. Any validation, acquisition, supporting-display or
 continuation failure exits 1 while retaining usable results. Action JSON goes to
 stdout with clean stderr. Startup/parser/login failures before the action retain

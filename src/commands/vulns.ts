@@ -77,18 +77,38 @@ function classify(result: VulnsResult): VulnsResult {
     return result;
   }
   const connection = lookup.affectedPackages;
+  const canonical = lookup.advisoryResult;
+  const resolved =
+    !!canonical?.advisory && ["FOUND", "HISTORICAL"].includes(canonical.status);
+  const problems = lookup.unknownDetails.filter(
+    (detail) =>
+      !(
+        resolved &&
+        detail.section === "ADVISORY" &&
+        ["NOT_FOUND", "AMBIGUOUS_VULNERABILITY_ID"].includes(detail.code)
+      ),
+  );
   if (!result.error) {
     const problem =
-      lookup.unknownDetails.find((detail) => detail.code !== "NOT_FOUND") ??
-      lookup.unknownDetails[0];
+      problems.find((detail) => detail.code !== "NOT_FOUND") ?? problems[0];
     if (problem) result.error = typedError(problem);
   }
+  if (canonical && !resolved && !result.error)
+    result.error = {
+      code: canonical.status,
+      error: `Advisory lookup outcome: ${canonical.status}.`,
+      retryable: canonical.status === "INCOMPLETE",
+    };
   const failed =
     result.error ||
-    lookup.unknownDetails.length ||
+    problems.length ||
     !result.packagePagination?.complete ||
     !connection ||
-    connection.coverage.sourceStatus !== "AVAILABLE" ||
+    (connection.coverage.sourceStatus !== "AVAILABLE" &&
+      !(
+        resolved &&
+        ["NOT_FOUND", "AMBIGUOUS"].includes(connection.coverage.sourceStatus)
+      )) ||
     connection.coverage.localStatus !== "AVAILABLE";
   if (failed && !result.error)
     result.error = {
@@ -98,7 +118,8 @@ function classify(result: VulnsResult): VulnsResult {
       retryable: false,
     };
   result.status = failed
-    ? lookup.advisory ||
+    ? canonical?.advisory ||
+      lookup.advisory ||
       lookup.githubProjectRecords?.length ||
       connection?.entries.length
       ? "partial"
@@ -257,10 +278,13 @@ export function registerVulnsCommand(
 ): Command {
   return program
     .command("vulns")
-    .summary("Look up CVE/OSV IDs and their known affected packages")
-    .description(`Find packages linked to one or several CVE/OSV advisory IDs.
+    .summary(
+      "Look up advisory IDs across publishers and known affected packages",
+    )
+    .description(`Find publisher evidence and packages linked to advisory IDs.
 Shows package links, affected ranges, source-reported fixes and attributed
-sources. Reads every available package page; partial results retain evidence
+publications. Canonical publisher matches succeed even if OSV independently
+misses the ID or reports ambiguous aliases. Reads every available package page; partial results retain evidence
 and exit nonzero. Coverage is acquisition evidence, not a safety verdict.
 
 Examples:
@@ -271,7 +295,8 @@ Examples:
 --json includes every package, source reference, coverage and recovery field,
 with up to ten normalized affected spans. affectedRanges and sourceFixVersions
 are independent lists, not index-aligned; a range boundary is not necessarily a fix.
-Use --verbose for full untruncated source Markdown, schema version, related/upstream
+Use --verbose for bounded publisher descriptions and original declarations,
+plus full OSV source Markdown, schema version, related/upstream
 IDs, credits and original source detail, including package-less Git
 ranges, vectors, aliases, dates and references. Verbose JSON uses zero-based
 advisoryAffectedIndexes into advisory.originalAffected for exact same-record

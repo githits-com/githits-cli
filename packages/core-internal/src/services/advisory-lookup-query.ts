@@ -1,4 +1,5 @@
 import { PROJECT_FIELDS } from "./advisory-evidence.js";
+import { advisoryResultFields } from "./advisory-result.js";
 import { OSV_SOURCE_DETAILS_FIELDS } from "./osv-source-details.js";
 
 const unknown = `unknownDetails { section code message retryable candidateIds candidateIdsTruncated }`;
@@ -37,7 +38,8 @@ export function buildAdvisoryLookupQuery(
     : `osvId aliases sourceUrl summary severityScore severityType withdrawnAt isMalicious affectedVersionRanges fixedInVersions ${display(10)}`;
   return `query AdvisoryLookup($ids: [String!]!, $first: Int!, $after: String) {
     vulnerabilityLookup(ids: $ids) {
-      requestedId ${project && !continuation ? PROJECT_FIELDS : ""} ${continuation ? "" : root}
+      requestedId ${continuation ? "" : advisoryResultFields(detailed)}
+      ${project && !continuation ? PROJECT_FIELDS : ""} ${continuation ? "" : root}
       affectedPackages(first: $first, after: $after) {
         entries {
           package { name registry ecosystem }

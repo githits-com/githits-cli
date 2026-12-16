@@ -12,6 +12,7 @@ use std::process::ExitCode;
 #[command(
     override_usage = "githits vulns [OPTIONS] <ids...>",
     after_help = "Reads all available package pages. Input order and duplicates are preserved.
+Canonical publisher matches succeed despite an independent OSV miss or ambiguous aliases.
 Partial results retain earlier evidence and exit nonzero. Coverage records
 what was checked. Source fixes are unverified and ranges and fixes are
 independent lists. To assess an installed version, use
@@ -28,7 +29,7 @@ pub(crate) struct Args {
     /// Case-sensitive advisory IDs or recorded aliases.
     #[arg(required = true)]
     ids: Vec<String>,
-    /// Include full source text, credits, vectors, dates, references and original affected entries.
+    /// Include bounded publisher descriptions, full OSV text, vectors and original declarations.
     #[arg(short, long)]
     verbose: bool,
     /// Emit ordered package evidence, coverage and recovery actions as JSON.
@@ -127,6 +128,7 @@ impl Args {
 
 #[derive(Default)]
 struct Lookup {
+    canonical: Option<AdvisoryResult>,
     source: Option<SourceAdvisory>,
     projects: Vec<ProjectRecord>,
     packages: Option<Connection>,
@@ -144,6 +146,7 @@ impl Lookup {
             let mut item = diagnostic(&d.code, &d.message, d.retryable);
             item["section"] = json!(match d.section.as_str() {
                 "advisory" => "ADVISORY",
+                "advisory_result" => "ADVISORY_RESULT",
                 "affected_packages" => "AFFECTED_PACKAGES",
                 "github_project" => "GITHUB_PROJECT",
                 other => other,
@@ -254,6 +257,7 @@ async fn lookup(api: &ApiClient, request: AdvisoryRequest<'_>) -> Lookup {
         }
     };
     result.source = report.advisory;
+    result.canonical = report.advisory_result;
     result.projects = report.github_project_records.unwrap_or_default();
     result.packages = report.affected_packages;
     result.append(report.diagnostics, 0);

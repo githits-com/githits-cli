@@ -777,7 +777,7 @@ githits vulns CVE-2026-26996 --verbose
 githits vulns CVE-2026-26996 --json
 ```
 
-Looks up advisory IDs across packages with source-attributed affected ranges and
+Looks up advisory IDs across publishers and packages with source-attributed affected ranges and
 source-reported fixes. Exact source records and imported local associations remain
 separate; related CVE/GHSA records can contain different evidence. Package identity,
 alias membership, grouping and range derivation belong to PkgSeer. The CLI never
@@ -820,9 +820,18 @@ whitespace, control or format characters. Input order and duplicates survive.
 Invalid IDs produce per-input errors while other valid IDs run. Alias resolution
 is exact-first and backend-owned; requested and served IDs are shown separately.
 
+Canonical `advisoryResult` identifies the resolved advisory and attributed
+publications while legacy OSV `advisory`, project records and package source
+references remain compatible. Text leads with the canonical summary and publisher
+links. Verbose adds bounded publisher description, lifecycle state, reported
+severity and original declarations without joining their ranges. See
+[the advisory contract](advisory-lookup.md#canonical-publisher-outcome).
+
 Coverage describes independent live-source/local-corpus acquisition, not worldwide
 completeness. Checked empty mappings with an available source are successful,
-but never prove non-affectedness. Source/local acquisition, optional display and
+but never prove non-affectedness. Canonical FOUND/HISTORICAL succeeds despite an
+independent OSV NOT_FOUND or ambiguous alias; JSON keeps the source diagnostic.
+Other source/local acquisition, optional display and
 continuation failures retain usable evidence, mark partial/error and exit nonzero.
 An ambiguous source retains candidate IDs/truncation. A missing source plus failed
 local acquisition is an upstream failure, not NOT_FOUND. Auth/terms/access failures

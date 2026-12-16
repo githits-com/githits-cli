@@ -73,8 +73,10 @@ Markdown, schema version, related/upstream IDs and credits, also with `--json`.
 Partial results remain usable but exit nonzero; preserve diagnostics and coverage
 limits. Source fix lists are not verified releases or safe-upgrade advice.
 
-For an exact `GHSA-` ID, inspect `githubProjectRecords` even if OSV returns
-`NOT_FOUND`. Preserve the partial status and cite the project original.
+Use `advisoryResult` for canonical identity, lifecycle and attributed publisher
+links. FOUND or HISTORICAL can succeed with an independent OSV miss or ambiguous
+alias; preserve the command's status and independent JSON diagnostics. For an
+exact `GHSA-` ID, `githubProjectRecords` also retains its original range and patch.
 Only nonempty `patchedVersions` in a project declaration reports a patch.
 An exclusive upper bound alone does not establish a fix.
 

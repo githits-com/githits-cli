@@ -37,6 +37,78 @@ const REPORT: &str = r#"{
     "retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":"/affected_packages/entries/0/source_evidence/affected_version_display"}]
 }"#;
 
+// Public API canonical advisory contract fixture.
+const UNIFIED: &str = include_str!("fixtures/unified-advisory.json");
+
+#[tokio::test]
+async fn decodes_additive_canonical_public_contract_without_losing_source_claims() {
+    let (url, wire) = server(200, UNIFIED).await;
+    let report = client(url)
+        .advisory(AdvisoryRequest::new("CVE-2026-26996").unwrap())
+        .await
+        .unwrap();
+    assert!(
+        wire.await
+            .unwrap()
+            .starts_with("GET /v1/vulnerabilities/CVE-2026-26996 HTTP/1.1")
+    );
+    let result = report.advisory_result.unwrap();
+    assert_eq!(result.status, "found");
+    let advisory = result.advisory.unwrap();
+    assert_eq!(advisory.id, "CVE-2026-26996");
+    let publication = &advisory.advisory_publications.entries[0];
+    assert_eq!(publication.source_publisher, "osv");
+    assert_eq!(publication.state, "active");
+    assert_eq!(
+        publication.affected[0].ranges[0].events[1]
+            .last_affected
+            .as_deref(),
+        Some("abc")
+    );
+    assert_eq!(report.affected_packages.unwrap().entries.len(), 1);
+}
+
+#[test]
+fn rejects_malformed_canonical_fields_but_accepts_predeployment_wire() {
+    let mut value: serde_json::Value = serde_json::from_str(UNIFIED).unwrap();
+    value["advisory_result"]["advisory"]["advisory_publications"]["entries"][0]["affected"][0]["version_rules"] = serde_json::json!([{"version":"1", "version_type":"semver", "status":"affected", "less_than":"2", "less_than_or_equal":null, "changes":[{"at":"1.5","status":"unaffected"}]}]);
+    let report: AdvisoryReport = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(
+        report
+            .advisory_result
+            .unwrap()
+            .advisory
+            .unwrap()
+            .advisory_publications
+            .entries[0]
+            .affected[0]
+            .version_rules[0]
+            .changes[0]
+            .at
+            .as_deref(),
+        Some("1.5")
+    );
+    for path in [
+        "/advisory_result/status",
+        "/advisory_result/advisory/aliases_truncated",
+        "/advisory_result/advisory/advisory_publications/entries/0/representative",
+    ] {
+        let mut malformed = value.clone();
+        *malformed.pointer_mut(path).unwrap() = serde_json::json!(42);
+        assert!(
+            serde_json::from_value::<AdvisoryReport>(malformed).is_err(),
+            "{path}"
+        );
+    }
+    value.as_object_mut().unwrap().remove("advisory_result");
+    assert!(
+        serde_json::from_value::<AdvisoryReport>(value)
+            .unwrap()
+            .advisory_result
+            .is_none()
+    );
+}
+
 fn client(url: Url) -> ApiClient {
     ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap()
 }

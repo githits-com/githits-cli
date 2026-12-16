@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { defaultAdvisoryLookup } from "../../packages/core-internal/src/services/advisory-test-helpers.js";
+import {
+  canonicalAdvisoryLookup,
+  defaultAdvisoryLookup,
+} from "../../packages/core-internal/src/services/advisory-test-helpers.js";
 import { createIsolatedSmokeEnvironment } from "../../scripts/smoke-environment.js";
 
 /** Exercise the published CLI path against a local contract fixture, never a live credential. */
@@ -18,6 +21,7 @@ describe("vulns CLI contract smoke", () => {
           const body = (await request.json()) as (typeof requests)[number];
           requests.push(body);
           const lookup = structuredClone(defaultAdvisoryLookup);
+          lookup.advisoryResult = canonicalAdvisoryLookup().advisoryResult;
           if (body.variables.after === null)
             lookup.affectedPackages!.pageInfo = {
               totalCount: 2,

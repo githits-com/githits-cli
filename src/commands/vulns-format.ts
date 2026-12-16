@@ -64,6 +64,10 @@ export function formatVulns(
   for (const report of reports) {
     if (lines.length) add();
     const advisory = report.advisory;
+    const canonical = report.advisoryResult?.advisory;
+    const resolved =
+      !!canonical &&
+      ["FOUND", "HISTORICAL"].includes(report.advisoryResult?.status ?? "");
     const identifiedIds = new Set(
       advisory
         ? [
@@ -75,6 +79,10 @@ export function formatVulns(
           ]
         : [],
     );
+    if (canonical) {
+      identifiedIds.add(canonical.id);
+      for (const id of canonical.aliases) identifiedIds.add(id);
+    }
     const singleSource =
       report.sources?.length === 1 ? report.sources[0] : undefined;
     const equivalentSource = isEquivalentSource(singleSource);
@@ -162,7 +170,7 @@ export function formatVulns(
         ? ` | ${report.coverage.returned} package${report.coverage.returned === 1 ? "" : "s"}`
         : "";
     add(
-      `${input}${report.status === "success" ? "" : ` | ${report.status}`}${count}${advisory?.withdrawnAt ? " [WITHDRAWN]" : ""}`,
+      `${input}${report.status === "success" ? "" : ` | ${report.status}`}${count}${report.advisoryResult?.status === "HISTORICAL" ? " [HISTORICAL]" : ""}${!canonical && advisory?.withdrawnAt ? " [WITHDRAWN]" : ""}`,
     );
     const scores = new Map<string, number[]>();
     report.sources?.forEach((source, index) => {
@@ -174,9 +182,12 @@ export function formatVulns(
     });
     for (const [label, refs] of scores)
       add(`${label}${numberedSources ? ` [${refs.join(", ")}]` : ""}`);
-    if (advisory && advisory.id !== input)
+    if (canonical && canonical.id !== input)
+      add(`Resolved advisory: ${canonical.id}`);
+    else if (!canonical && advisory && advisory.id !== input)
       add(`Resolved advisory: ${advisory.id}`);
-    if (summary) {
+    if (canonical?.summary) add(canonical.summary);
+    else if (summary) {
       const attribution = advisory?.summary
         ? ""
         : numberedSources
@@ -184,12 +195,26 @@ export function formatVulns(
           : `${singleSource?.relationship === "alias" ? "Alias" : "Source"} summary: `;
       add(`${attribution}${summary}`);
     }
+    if (report.advisoryResult)
+      renderCanonical(report, options.verbose === true, add, lines);
     for (const diagnostic of report.diagnostics ?? []) {
+      if (
+        resolved &&
+        diagnostic.section === "ADVISORY" &&
+        ["NOT_FOUND", "AMBIGUOUS_VULNERABILITY_ID"].includes(diagnostic.code)
+      )
+        continue;
       const location =
         diagnostic.packageIndex !== undefined
           ? ` (package ${diagnostic.packageIndex + 1})`
           : "";
-      add(`  ${diagnostic.code}${location}: ${diagnostic.message}`);
+      const message =
+        report.advisoryResult?.status === "NOT_FOUND" &&
+        diagnostic.section === "ADVISORY" &&
+        diagnostic.code === "NOT_FOUND"
+          ? "No retained publisher record was found for this ID or its recorded aliases."
+          : diagnostic.message;
+      add(`  ${diagnostic.code}${location}: ${message}`);
       if (diagnostic.candidateIds) {
         add(
           `  Candidates${diagnostic.candidateIdsTruncated ? " (more omitted)" : ""}: ${diagnostic.candidateIds.join(", ") || "none supplied"}`,
@@ -199,7 +224,7 @@ export function formatVulns(
       }
       if (diagnostic.action && !diagnostic.message.includes(diagnostic.action))
         add(`  ${diagnostic.action}`);
-      if (diagnostic.hint && !diagnostic.message.includes(diagnostic.hint))
+      if (diagnostic.hint && !message.includes(diagnostic.hint))
         add(`  ${diagnostic.hint}`);
       if (diagnostic.retryable && !/try again|retry/i.test(diagnostic.message))
         add(
@@ -222,7 +247,9 @@ export function formatVulns(
             (d) => d.code === "AMBIGUOUS_VULNERABILITY_ID",
           )) ||
         (coverage.live === "NOT_FOUND" &&
-          (report.status === "error" || report.githubProjectRecords?.length) &&
+          (resolved ||
+            report.status === "error" ||
+            report.githubProjectRecords?.length) &&
           report.diagnostics?.some((d) => d.code === "NOT_FOUND"));
       const unavailable = [
         ...(coverage.live !== "AVAILABLE" && !liveStatusExplained
@@ -235,7 +262,9 @@ export function formatVulns(
       if (unavailable.length)
         add(`  Missing evidence: ${unavailable.join("; ")}.`);
     }
-    for (const project of report.githubProjectRecords ?? []) {
+    for (const project of canonical
+      ? []
+      : (report.githubProjectRecords ?? [])) {
       add(
         `GitHub project original: ${project.osvId}${project.withdrawnAt ? " [WITHDRAWN]" : ""}`,
       );
@@ -254,8 +283,14 @@ export function formatVulns(
       }
     }
     if (advisory) {
-      add(advisory.url);
-      if (advisory.withdrawnAt) add(`Withdrawn: ${advisory.withdrawnAt}`);
+      if (
+        !canonical?.publications.entries.some((p) => isServedOsv(p, advisory))
+      )
+        add(advisory.url);
+      if (advisory.withdrawnAt)
+        add(
+          `${canonical ? "OSV original withdrawn" : "Withdrawn"}: ${advisory.withdrawnAt}`,
+        );
     }
     if (singleSource && !numberedSources) renderSource(singleSource, 0);
     for (const pkg of report.packages ?? []) {
@@ -383,11 +418,136 @@ export function formatVulns(
       }
     }
   }
-  if (!options.verbose && reports.some((report) => report.advisory)) {
+  if (
+    !options.verbose &&
+    reports.some((report) => report.advisory || report.advisoryResult?.advisory)
+  ) {
     add();
     add("Full advisory report: add --verbose.");
   }
   return `${lines.map(sanitizeTerminalText).join("\n")}\n`;
+}
+
+/** Render each publisher's declarations independently from grouped package evidence. */
+function renderCanonical(
+  report: ReturnType<typeof buildVulnsResponse>["results"][number],
+  verbose: boolean,
+  add: (line?: string) => void,
+  lines: string[],
+): void {
+  const a = report.advisoryResult?.advisory;
+  if (!a) return;
+  if (a.aliases.length || a.aliasesTruncated)
+    add(
+      `Known IDs: ${a.aliases.join(", ") || "none returned"}${a.aliasesTruncated ? " (more omitted)" : ""}`,
+    );
+  const legacyRepresentative =
+    verbose &&
+    a.publications.entries.some(
+      (p) => p.representative && isServedOsv(p, report.advisory),
+    );
+  const legacyText = report.advisory?.explanation && legacyRepresentative;
+  if (verbose && a.explanation && !legacyText) {
+    add("Advisory text:");
+    lines.push(...literalMarkdownLines(a.explanation));
+  }
+  if (a.detailsTruncated && !legacyText)
+    add(
+      "Description truncated; open the representative publication for the full text.",
+    );
+  if (a.publishedAt && !legacyRepresentative)
+    add(`Published: ${a.publishedAt}`);
+  if (a.modifiedAt && a.modifiedAt !== a.publishedAt && !legacyRepresentative)
+    add(`Updated: ${a.modifiedAt}`);
+  for (const p of a.publications.entries) {
+    add(
+      `Publication: ${p.sourcePublisher} ${p.originalId}${p.state === "ACTIVE" ? "" : ` [${p.state}]`}${p.representative ? " (representative)" : ""}`,
+    );
+    add(`  ${p.url}`);
+    if (!verbose)
+      for (const project of report.githubProjectRecords ?? []) {
+        if (
+          p.sourcePublisher !== "GITHUB_PROJECT" ||
+          project.osvId !== p.originalId ||
+          project.sourceUrl !== p.url
+        )
+          continue;
+        for (const affected of project.affected)
+          add(
+            `  ${affected.package ? `${affected.package.ecosystem ? `${affected.package.ecosystem}:` : ""}${affected.package.name}` : "Affected"} ${affected.vulnerableVersionRange || "range unavailable"} | ${affected.patchedVersions?.trim() ? `source-reported patches: ${affected.patchedVersions.trim()}` : "no patch declared"}`,
+          );
+      }
+    if (!verbose) continue;
+    if (isServedOsv(p, report.advisory)) continue;
+    for (const severity of p.severity ?? [])
+      add(
+        `  ${originalSeverity(severity.type, "vector" in severity ? severity.vector : severity.value)}${severity.provider ? ` | provider: ${severity.provider}` : ""}${severity.source ? ` (${severity.source})` : ""}`,
+      );
+    for (const affected of p.affected ?? []) {
+      add(
+        `  Source affected: ${affected.package ? `${affected.package.ecosystem ? `${affected.package.ecosystem}:` : ""}${affected.package.name}` : affected.packageName || affected.product || affected.repository || "unspecified"}`,
+      );
+      for (const [label, value] of [
+        ["Provider", affected.provider],
+        ["Vendor", affected.vendor],
+        ["Product", affected.product],
+        ["Collection", affected.collectionUrl],
+        ["Repository", affected.repository],
+        ["Default status", affected.defaultStatus],
+        ["Vulnerable range", affected.vulnerableVersionRange],
+        ["Source-reported patches", affected.patchedVersions],
+      ] as const)
+        if (value) add(`    ${label}: ${value}`);
+      if (affected.versions.length)
+        add(`    Versions/tags: ${affected.versions.join(", ")}`);
+      for (const range of affected.ranges) {
+        add(`    ${range.type}${range.repo ? ` ${range.repo}` : ""}`);
+        for (const event of range.events)
+          for (const [key, value] of Object.entries(event))
+            if (value !== null)
+              add(
+                `      ${key === "lastAffected" ? "last affected" : key}: ${value}`,
+              );
+      }
+      for (const rule of affected.versionRules) {
+        add(
+          `    Version rule: ${[
+            ["version", rule.version],
+            ["scheme", rule.versionType],
+            ["status", rule.status],
+            ["less than", rule.lessThan],
+            ["at most", rule.lessThanOrEqual],
+          ]
+            .filter(([, value]) => value !== null)
+            .map(([label, value]) => `${label}: ${value}`)
+            .join("; ")}`,
+        );
+        for (const change of rule.changes)
+          add(
+            `      Change: ${change.at ?? "unknown version"} | ${change.status ?? "unknown status"}`,
+          );
+      }
+    }
+    for (const ref of p.references ?? [])
+      add(`  ${ref.type}: ${ref.url || "URL unavailable"}`);
+    const omitted = [
+      ["severity", p.severityTruncated],
+      ["references", p.referencesTruncated],
+      ["affected declarations", p.affectedTruncated],
+    ]
+      .filter(([, truncated]) => truncated)
+      .map(([label]) => label);
+    if (omitted.length) add(`  More ${omitted.join(", ")} omitted.`);
+  }
+  if (a.publications.truncated) add("More publications omitted.");
+}
+
+/** Publisher and original ID establish identity; publisher URLs may change. */
+function isServedOsv(
+  p: { sourcePublisher: string; originalId: string },
+  advisory: { id: string } | undefined,
+): boolean {
+  return p.sourcePublisher === "OSV" && p.originalId === advisory?.id;
 }
 
 /** The formatter uses one identity rule for heading facts and source-scoped facts. */
