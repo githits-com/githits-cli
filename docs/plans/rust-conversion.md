@@ -1427,7 +1427,7 @@ out of the transport-neutral tool library.
        init-setup-output.md. Add changes/native-guided-setup.added.md
        with no npm impact.
    - **Paired terminal corrections.** TypeScript still retries an invalid
-     `GITHITS_AUTH_STORAGE` setting and repeats the tool name when a
+     `GITHITS_AUTH_STORAGE` or `auth.storage` value and repeats the tool name when a
      failed check is skipped. Match guided native recovery, update both
      unattended paths for that setting, allow cancellation of the initial
      hosted sign-in checks without losing remaining instructions and align the configuration summary

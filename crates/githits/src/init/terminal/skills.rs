@@ -80,7 +80,7 @@ pub(super) async fn run(
         questions::confirm("Install CLI skills for these agents?", options.no_color).await?;
     }
     ui.heading("Sign in");
-    let auth = login(ui, flow, false).await?;
+    let auth = login(ui, flow, LocalTarget::Skills).await?;
     ui.heading("Install and verify");
     let outcome = if current {
         plan.verify_skills()

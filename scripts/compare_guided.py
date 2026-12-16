@@ -67,7 +67,9 @@ def drive(cli, home, args, prompts, width=80, shell=False):
                 for label, key in prompts:
                     start = len(output)
                     while not re.search(rb"\? +" + re.escape(label.encode()), output[start:]):
-                        assert read(), (label, output[-500:])
+                        if not read():
+                            calls = home / "calls"
+                            raise AssertionError((label, output[-500:], calls.read_text() if calls.exists() else ""))
                     if label == "Continue with browser" and (home / "edit-skill").exists():
                         (home / ".agents/skills/githits-package/references/package.md").write_text("edited")
                     os.write(master, key)
@@ -135,11 +137,17 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
             (home / ".cursor/mcp.json").write_text("{private-sentinel")
         if case == "recovery":
             (home / "bad-storage").touch()
-        if case == "bad-file":
+        if case in ("bad-file", "bad-type", "unreadable", "skills-recovery"):
+            if case == "skills-recovery":
+                (home / ".cursor").mkdir()
             settings = home / ".config/githits/config.toml"
             settings.parent.mkdir(parents=True)
-            settings.write_text('[auth]\nstorage="invalid"\n')
-        if case in ("basic", "blocked", "local", "skills", "recovery", "bad-file"):
+            if case in ("unreadable", "skills-recovery"):
+                settings.mkdir()
+            else:
+                value = '42' if case == "bad-type" else '"invalid"'
+                settings.write_text(f'[auth]\nstorage={value}\n')
+        if case in ("basic", "blocked", "local", "skills", "recovery", "bad-file", "bad-type", "unreadable"):
             (home / ".cline/data/settings").mkdir(parents=True)
         if case in ("basic", "skills"):
             (home / ".cursor").mkdir()
@@ -220,20 +228,35 @@ def compare_guided(commands):
     compare("local", ["--local", "--no-guidance"], [[*tools, ("Continue with browser", DOWN + ENTER)]],
             [["Sign-in skipped", "local stdio MCP"]])
     local = ["--local", "--no-guidance"]
-    compare("bad-file", local, [[*tools, ("Authentication failed", ENTER),
+    compare("unreadable", local, [[*tools, ("Authentication failed", ENTER),
                                  ("Authentication failed", DOWN + ENTER)]],
             [["Retry sign in", "Continue setup without signing in"]])
-    # Interim difference: TS offers retry even though this process cannot
-    # change its inherited setting. Both hosts still install the same files.
-    ts, _, expected, _ = exercise(typescript, "recovery", local,
-                                  [[*tools, ("Authentication failed", DOWN + ENTER)]])[0]
-    rs, text, tree, _ = exercise(native, "recovery", local, [tools])[0]
-    assert rs == ts == 0 and tree == expected
-    assert "Sign-in skipped:" in text and "Retry sign in" not in text
-    assert "Set `GITHITS_AUTH_STORAGE`" in text.split("Next Steps")[-1]
-    assert text.count("npx -y githits@latest login") == 2
+    # Interim difference: TS offers retry for invalid settings. Native
+    # explains how to fix each setting and installs the same files.
+    for case in ("recovery", "bad-file", "bad-type"):
+        ts, _, expected, _ = exercise(typescript, case, local,
+                                      [[*tools, ("Authentication failed", DOWN + ENTER)]])[0]
+        rs, text, tree, _ = exercise(native, case, local, [tools])[0]
+        assert rs == ts == 0 and tree == expected
+        setting = "`GITHITS_AUTH_STORAGE`" if case == "recovery" else "`auth.storage` in `~/.config/githits/config.toml`"
+        assert f"Sign-in skipped: {setting}" in text and "Retry sign in" not in text
+        assert 'Set it to "keychain" or "file"' in text.split("Install and verify")[0]
+        assert f'Set {setting} to "keychain" or "file"' in " ".join(text.split("Next Steps")[-1].split())
+        assert text.count("npx -y githits@latest login") == 2
+    # TS still mentions MCP on the skills-only route and uses the
+    # pre-auth cancellation message after checking saved sign-in.
+    _, recovery, _, _ = compare("skills-recovery", [], [[*skills, (INSTALL, ENTER),
+                                    ("Authentication failed", DOWN + ENTER)]],
+                               [["Retry sign in", "CLI skills installed"]])
+    assert "You can still install the CLI skills" in recovery and "still configure MCP" not in recovery
     for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT), (DOWN * 2 + ENTER, 0)):
-        compare("bad-file", local, [[*tools, ("Authentication failed", key)]],
+        _, cancellation, after, before = compare("local", local, [[*tools, ("Continue with browser", key)]],
+                                                  [["Setup cancelled."]], status)
+        # Both session checks can create the empty storage directory.
+        after.pop(Path("home/.githits"), None)
+        assert after == before
+        assert "No changes made to your tools." in cancellation
+        compare("unreadable", local, [[*tools, ("Authentication failed", key)]],
                 [["No changes made to your tools."]], status, unchanged=True)
     for key, status in ((EOF, 0), (INTERRUPT, -signal.SIGINT)):
         for i, (label, _) in enumerate(default):

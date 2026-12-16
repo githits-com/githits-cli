@@ -21,6 +21,12 @@ use crate::auth::setup;
 use indexmap::IndexMap;
 use std::process::ExitCode;
 
+#[derive(Clone, Copy)]
+pub(super) enum LocalTarget {
+    Mcp { cursor: bool },
+    Skills,
+}
+
 pub(super) struct Selection<'a> {
     pub mcp: Vec<&'a str>,
     pub guidance: Vec<(&'a str, Profile)>,
@@ -103,8 +109,8 @@ pub(super) async fn run(
     }
     ui.start();
     let scans = command::scan(catalog, paths, ui.options, |name| ui.progress(name)).await;
-    execute(catalog, paths, &mut ui, &scans, flow, async |ui, cursor| {
-        login(ui, flow, cursor).await
+    execute(catalog, paths, &mut ui, &scans, flow, async |ui, target| {
+        login(ui, flow, target).await
     })
     .await
     .unwrap_or_else(|exit| exit)
@@ -116,7 +122,7 @@ async fn execute<'a>(
     ui: &mut Terminal<'_>,
     scans: &IndexMap<&'a str, Scan>,
     flow: Flow,
-    sign_in: impl AsyncFnOnce(&Terminal<'_>, bool) -> Result<Option<setup::Outcome>, ExitCode>,
+    sign_in: impl AsyncFnOnce(&Terminal<'_>, LocalTarget) -> Result<Option<setup::Outcome>, ExitCode>,
 ) -> Result<ExitCode, ExitCode> {
     let entries: Vec<_> = scans
         .iter()
@@ -155,7 +161,13 @@ async fn execute<'a>(
     }
     let auth = if selection.needs_login(catalog, scans) {
         ui.heading("Sign in");
-        sign_in(ui, selection.mcp.contains(&"cursor")).await?
+        sign_in(
+            ui,
+            LocalTarget::Mcp {
+                cursor: selection.mcp.contains(&"cursor"),
+            },
+        )
+        .await?
     } else {
         None
     };
@@ -254,7 +266,7 @@ fn fatal(error: crate::Failure) -> ExitCode {
 async fn login(
     ui: &Terminal<'_>,
     flow: Flow,
-    cursor: bool,
+    target: LocalTarget,
 ) -> Result<Option<setup::Outcome>, ExitCode> {
     use setup::Outcome;
     if flow.skip_login {
@@ -262,10 +274,7 @@ async fn login(
         return Ok(None);
     }
     loop {
-        let outcome = match setup::check().await.map_err(fatal)? {
-            setup::Check::Done(Outcome::InvalidStorage(error)) if !flow.guided => {
-                Outcome::Failed(error)
-            }
+        let outcome = match setup::check(flow.guided).await.map_err(fatal)? {
             setup::Check::Done(outcome) => outcome,
             setup::Check::Login(pending) => {
                 ui.explain_login(flow.no_browser);
@@ -291,7 +300,7 @@ async fn login(
                     .map_err(fatal)?
             }
         };
-        ui.login_result(&outcome, cursor, flow.guided);
+        ui.login_result(&outcome, target, flow.guided);
         if flow.guided
             && matches!(
                 outcome,
@@ -361,11 +370,11 @@ mod tests {
             .await;
         let scans = IndexMap::from([("cline", scan)]);
         let mut called = false;
-        let sign_in = async |ui: &Terminal<'_>, cursor| {
+        let sign_in = async |ui: &Terminal<'_>, target| {
             assert!(!path.exists());
             called = true;
             let outcome = login(&path).map_err(fatal)?;
-            ui.login_result(&outcome, cursor, false);
+            ui.login_result(&outcome, target, false);
             Ok(Some(outcome))
         };
         let code = execute(&catalog, &paths, &mut ui, &scans, Flow::default(), sign_in)

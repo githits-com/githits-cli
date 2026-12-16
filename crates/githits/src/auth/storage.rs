@@ -42,6 +42,10 @@ fn session_namespace(scope: &str) -> &str {
 
 impl LocalAuth {
     pub(super) fn configured(scope: String) -> Result<Self, Failure> {
+        Self::resolve(scope).map_err(super::StorageError::into_failure)
+    }
+
+    pub(super) fn resolve(scope: String) -> Result<Self, super::StorageError> {
         let (mode, config_path) = super::storage_mode()?;
         let mut storage = Self::open(scope, mode)?;
         storage.config_path = config_path;

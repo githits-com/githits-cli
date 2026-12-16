@@ -16,8 +16,8 @@ fn exit(error: io::Error) -> ExitCode {
     }
 }
 
-fn cancel(recovery: bool) -> ExitCode {
-    if recovery {
+fn cancel(after_auth_check: bool) -> ExitCode {
+    if after_auth_check {
         println!("\n  Setup cancelled. No changes made to your tools.\n");
     } else {
         println!("\n  Setup cancelled. No changes made.\n");
@@ -29,15 +29,15 @@ fn answer<T>(result: io::Result<Option<T>>) -> Result<T, ExitCode> {
     reply(result, false)
 }
 
-fn reply<T>(result: io::Result<Option<T>>, recovery: bool) -> Result<T, ExitCode> {
+fn reply<T>(result: io::Result<Option<T>>, after_auth_check: bool) -> Result<T, ExitCode> {
     result
         .map_err(|e| {
             if e.kind() == io::ErrorKind::Interrupted {
-                let _ = cancel(recovery);
+                let _ = cancel(after_auth_check);
             }
             exit(e)
         })?
-        .ok_or_else(|| cancel(recovery))
+        .ok_or_else(|| cancel(after_auth_check))
 }
 
 pub(super) async fn confirm(label: &str, plain: bool) -> Result<(), ExitCode> {
@@ -294,13 +294,7 @@ pub(super) async fn local(
             "Authentication failed. What would you like to do?",
             Choice::new("Retry sign in"),
             choice("Continue setup without signing in", "", later),
-            usize::from(
-                !error.retryable
-                    && error
-                        .details
-                        .as_ref()
-                        .is_some_and(|d| d.get("action").is_some()),
-            ),
+            recovery_default(error),
         ),
         Some(_) => (
             "What would you like to do?",
@@ -312,10 +306,31 @@ pub(super) async fn local(
     let choices = vec![first, second, Choice::new("Cancel setup")];
     match reply(
         prompt::select(label, choices, default, ui.options.no_color).await,
-        failure.is_some(),
+        true,
     )? {
         0 => Ok(true),
         1 => Ok(false),
-        _ => Err(cancel(failure.is_some())),
+        _ => Err(cancel(true)),
+    }
+}
+
+fn recovery_default(error: &crate::Failure) -> usize {
+    usize::from(
+        !error.retryable
+            && error
+                .details
+                .as_ref()
+                .is_some_and(|d| d.get("action").is_some()),
+    )
+}
+
+#[test]
+fn default_retries_transient_failures_but_respects_non_retryable_advice() {
+    for retryable in [true, false] {
+        let error = crate::Failure {
+            details: Some(serde_json::json!({"action":"advice"})),
+            ..crate::Failure::new("TIMEOUT", "fixture", retryable)
+        };
+        assert_eq!(recovery_default(&error), usize::from(!retryable));
     }
 }

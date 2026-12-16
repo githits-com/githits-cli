@@ -3,7 +3,7 @@ use crate::auth::setup::Outcome;
 use crate::init::{
     host_auth::Hosted,
     status::{Check, Scan, State},
-    terminal::Selection,
+    terminal::{LocalTarget, Selection},
 };
 use indexmap::IndexMap;
 use std::cell::Cell;
@@ -358,7 +358,7 @@ impl<'a> Terminal<'a> {
         println!();
     }
 
-    pub fn login_result(&self, outcome: &Outcome, cursor: bool, guided: bool) {
+    pub fn login_result(&self, outcome: &Outcome, target: LocalTarget, guided: bool) {
         let p = &self.p;
         match outcome {
             Outcome::SignedIn | Outcome::AlreadySignedIn => {
@@ -367,7 +367,11 @@ impl<'a> Terminal<'a> {
                 } else {
                     "Already signed in"
                 };
-                let suffix = if cursor { " (local CLI auth only)" } else { "" };
+                let suffix = if matches!(target, LocalTarget::Mcp { cursor: true }) {
+                    " (local CLI auth only)"
+                } else {
+                    ""
+                };
                 self.task("✓", &format!("{label}{suffix}"), "");
             }
             Outcome::CallbackExpired { .. } => self.task(
@@ -384,9 +388,9 @@ impl<'a> Terminal<'a> {
                 },
                 "",
             ),
-            Outcome::InvalidStorage(error) => {
+            Outcome::InvalidStorage { error, .. } => {
                 self.task("⚠", &format!("Sign-in skipped: {}", error.message), "");
-                p.prose("      Fix the setting, then sign in:");
+                p.prose(r#"      Set it to "keychain" or "file", then sign in:"#);
                 println!("\n        {}", p.command(LOGIN));
             }
             Outcome::InvalidOverride(reason) => self.task("⚠", &invalid_override(reason), ""),
@@ -414,9 +418,10 @@ impl<'a> Terminal<'a> {
                 if let Some(action) = error.details.as_ref().and_then(|d| d["action"].as_str()) {
                     p.prose(&format!("    {action}"));
                 } else {
-                    p.prose(
-                        "    You can still configure MCP, but GitHits tools will require auth.",
-                    );
+                    p.prose(match target{
+                        LocalTarget::Mcp{..}=>"    You can still configure MCP, but GitHits tools will require auth.",
+                        LocalTarget::Skills=>"    You can still install the CLI skills, but GitHits commands will require sign-in.",
+                    });
                     p.prose("    Recovery steps:");
                     println!(
                         "      {}\n      {}",
@@ -489,7 +494,7 @@ impl<'a> Terminal<'a> {
         let correction = auth.filter(|outcome| {
             matches!(
                 outcome,
-                Outcome::InvalidStorage(_)
+                Outcome::InvalidStorage { .. }
                     | Outcome::InvalidOverride(_)
                     | Outcome::Unsaved(_)
                     | Outcome::LoginNotSaved(_)
@@ -603,9 +608,9 @@ impl<'a> Terminal<'a> {
                 }
                 println!("\n{indent}  {}", login(" --no-browser"));
             }
-            Outcome::InvalidStorage(_) => {
+            Outcome::InvalidStorage { setting, .. } => {
                 p.prose(&format!(
-                    r#"{indent}Set `GITHITS_AUTH_STORAGE` to "keychain" or "file", then sign in:"#
+                    r#"{indent}Set {setting} to "keychain" or "file", then sign in:"#
                 ));
                 println!("\n{indent}  {}", p.command(LOGIN));
             }

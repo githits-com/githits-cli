@@ -193,9 +193,10 @@ shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
 Setup never reports Ready for these failures. Invalid overrides and
 unsaved refreshes proceed to installation without retrying sign-in.
-Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` has an
-invalid value. The inherited setting cannot change during setup. Explain
-the accepted values and how to sign in after correcting the setting.
+Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` or the
+selected `auth.storage` setting is invalid, including non-string TOML
+values. Explain the accepted values and how to sign in after correcting
+the setting. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI
