@@ -393,6 +393,33 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     unexpected: [],
   });
 
+  expect(
+    compareVulnerabilityJson(
+      {},
+      { bundledUpgradeGuidance: { status: "CHECKS_IN_PROGRESS" } },
+    ),
+  ).toEqual({ known: ["bundledUpgradeGuidance"], unexpected: [] });
+  const artifact = "  SQLite 3.51.0 (Linux x64)";
+  const withGuidance = [
+    artifact,
+    "  Upstream SQLite releases (checked 2026-12-15)",
+    "    Fixed in 3.54.1: CVE-1",
+    "    An upstream fix helps only once this package ships a build that includes it.",
+    "  Incomplete check: Catalog unavailable.",
+    "  Package replacement checks are still in progress.",
+    "Use --verbose for bundled advisory evidence.",
+  ].join("\n");
+  const withoutGuidance = `${artifact}\nUse --verbose for bundled advisory evidence.`;
+  expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
+    known: ["bundled upgrade guidance"],
+    unexpected: [],
+  });
+  expect(
+    compareVulnerabilityText(
+      withoutGuidance.replace("3.51.0", "3.52.0"),
+      withGuidance,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";

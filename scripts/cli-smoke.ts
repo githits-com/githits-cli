@@ -3842,7 +3842,7 @@ export function compareVulnerabilityJson(
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3882,6 +3882,12 @@ export function compareVulnerabilityText(
   ) {
     known.push("direct report details action");
     expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
+  }
+  const guidance =
+    /\n {2}(?:Upstream .+ releases(?: \(checked [^\n]+\))?(?:\n {4}[^\n]+)+|Incomplete check: [^\n]+(?:\n {2}(?!Package replacement checks)[^\n]+)*|Package replacement checks are still in progress\.)/g;
+  if (!actual.match(guidance) && expected.match(guidance)) {
+    known.push("bundled upgrade guidance");
+    expected = expected.replace(guidance, "");
   }
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;

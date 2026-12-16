@@ -1670,12 +1670,16 @@ function formatBundledGroups(
   const guidance = payload.bundledUpgradeGuidance;
   const gaps = guidance?.coverageGaps ?? [];
   const gapLines = new Map<string | undefined, string[]>();
+  const gapIds = new Set<string>();
+  let truncated = false;
   for (const gap of gaps) {
     // Guidance gaps have no component field. Only attach one when its IDs
     // identify a single component across all installed artifacts.
     const ids = gap.advisoryId
       ? [gap.advisoryId]
       : (gap.sampleAdvisoryIds ?? []);
+    for (const id of ids) gapIds.add(id);
+    if (gap.advisoryCount && gap.advisoryCount > ids.length) truncated = true;
     const owners = [...byComponent].filter(
       ([, rows]) =>
         ids.length &&
@@ -1713,6 +1717,20 @@ function formatBundledGroups(
     const incomplete = gapLines.get(component) ?? [];
     if (!releases.length && !incomplete.length) continue;
     lines.push(...formatUpstreamReleases(component, releases, incomplete));
+    // Git-derived findings can lack a release check. A sampled gap might
+    // cover the remaining IDs, so only list them when the IDs are complete.
+    if (!truncated) {
+      const remaining = new Set(
+        rows.flatMap((row) => row.advisories?.map((a) => a.id) ?? []),
+      );
+      for (const release of releases)
+        for (const id of release.advisoryIds) remaining.delete(id);
+      for (const id of gapIds) remaining.delete(id);
+      if (remaining.size)
+        lines.push(
+          `    No release result: ${[...remaining].map((id) => sanitizeIdentity(id)).join(", ")}`,
+        );
+    }
   }
   if (guidance?.upstreamReleases.length)
     lines.push(

@@ -444,6 +444,12 @@ describe("ordinary package and Related output", () => {
         "Package replacement checks are still in progress.",
       );
     }
+    group.componentAdvisories.push({
+      advisoryId: "CVE-unchecked",
+      severityScore: null,
+    });
+    expect(render(40)).toContain("No release result: CVE-unchecked");
+    expect(render(40)).not.toContain("No release result: CVE-b");
     security.bundledUpgradeGuidance.upstreamReleases[1]!.checkedAt =
       "2026-12-16T00:01:00Z";
     const mixed = render(40);
@@ -478,6 +484,7 @@ describe("ordinary package and Related output", () => {
     grouped.advisoryCount = 4;
     grouped.message = "4 unresolved advisories (including CVE-a, CVE-b).";
     const truncated = render(80);
+    expect(truncated).not.toContain("No release result:");
     expect(truncated.indexOf(grouped.message)).toBeGreaterThan(
       truncated.indexOf("Other 3.51.0"),
     );
