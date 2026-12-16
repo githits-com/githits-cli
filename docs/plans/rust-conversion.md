@@ -167,11 +167,13 @@ keychain entries and every canonical, legacy and metadata file under
 the auth lock. Return the active keychain error first, then the first
 local failure. Missing entries succeed. Preserve read deadline handling.
 On failed deletion, say what may remain, explain how to restore service
-or grant access and give the logout command. Never print stored values.
+or grant access and give the logout command. On Linux also explain
+how to remove duplicate matches, and keep keychain mode in the retry
+so a one-shot override of file mode still prompts. Never print stored values.
 Keep file mode, inactive keychain handling, probes and automatic cleanup
 unchanged. Gate the TypeScript change on `confirmPlaintextRemoval`.
 
-Test refused and unavailable keychains, successful keychain removal
+Test refused, unavailable and duplicate keychain entries, successful removal
 followed by invalid files, metadata failures, combined errors and a
 probe with failed metadata cleanup. Use synthetic stores and a private
 Linux Secret Service. Verify remaining cleanup, document preservation,
