@@ -148,6 +148,12 @@ impl UninstallArgs {
     }
 }
 
+fn same_entry(target: &Path, route: &super::Route<'_>, other: &super::Route<'_>) -> bool {
+    route.key == other.key
+        && route.server_name.eq_ignore_ascii_case(other.server_name)
+        && fs::canonicalize(&other.path).is_ok_and(|path| path == target)
+}
+
 struct UserPlans<'a> {
     plans: Vec<Plan<'a>>,
     detected: Vec<&'a str>,
@@ -164,12 +170,34 @@ struct Removal<'a> {
 }
 
 impl<'a> Removal<'a> {
+    fn reject(&self, reason: &str, action: &str, retry: &str) -> ExitCode {
+        self.printer.prose(&format!("  {reason}"));
+        for line in action.lines() {
+            self.printer.prose(&format!("  {line}"));
+        }
+        println!("    {}", self.printer.command(retry));
+        self.printer.prose("  No changes made.");
+        ExitCode::FAILURE
+    }
+
     async fn project(&mut self, args: &UninstallArgs, interactive: bool) -> ExitCode {
         let paths = self.paths;
         let cwd = paths.cwd;
         let catalog = self.catalog;
         let ids: Vec<_> = catalog.hosts.keys().map(String::as_str).collect();
         let all = ids.as_slice();
+        if cwd == paths.home
+            || matches!(
+                (fs::canonicalize(cwd), fs::canonicalize(paths.home)),
+                (Ok(project), Ok(home)) if project == home
+            )
+        {
+            return self.reject(
+                "Your home folder is not a project: its config files are your user config.",
+                "To remove GitHits from your tools, run:",
+                &command(false, false, args.keep_guidance),
+            );
+        }
         let marker = cwd.join(".githits/init/project-setup.json");
         let mut plans = Vec::new();
         for plan in catalog.project_removals(paths) {
@@ -177,6 +205,25 @@ impl<'a> Removal<'a> {
                 Ok(true) => plans.push(plan),
                 Ok(false) => (),
                 Err(error) => self.file_failure(&plan.route.path, &error),
+            }
+        }
+        // Project consent never covers the matching user entry, even with --yes.
+        for plan in &plans {
+            let Ok(target) = fs::canonicalize(&plan.route.path) else {
+                continue;
+            };
+            for host in catalog.hosts.values() {
+                let Some(user) = catalog.route(host, paths, Scope::User, Profile::Local) else {
+                    continue;
+                };
+                if same_entry(&target, &plan.route, &user) {
+                    return self.reject(
+                        &format!("This project's {} config links to your user {} config (`{}`), so removing GitHits here would remove it everywhere.",
+                            catalog.hosts[plan.id].name, host.name, paths.display(&user.path)),
+                        "Give the project its own config file, then run:",
+                        &args.command(false),
+                    );
+                }
             }
         }
         let legacy = match marker.try_exists() {
@@ -221,6 +268,11 @@ impl<'a> Removal<'a> {
             };
             match prompt::confirm(question, false, args.no_color).await {
                 Ok(Some(true)) => (),
+                Ok(Some(false)) => {
+                    self.printer
+                        .prose("  Project uninstall skipped. No changes made.");
+                    return ExitCode::SUCCESS;
+                }
                 other => return cancelled(&self.printer, other.err()),
             }
         }
@@ -303,13 +355,9 @@ impl<'a> Removal<'a> {
             }
         };
         if let Some(reason) = self.shared_entry(&plans, selected.as_deref()) {
-            self.printer.prose(&format!("  {reason}"));
-            self.printer
-                .prose("  To remove GitHits from only one tool, give them separate config files.");
-            self.printer.prose("  To choose again, run:");
-            println!("    {}", self.printer.command(&self.retry));
-            self.printer.prose("  No changes made.");
-            return ExitCode::FAILURE;
+            return self.reject(&reason,
+                "To remove GitHits from only one tool, give them separate config files.\nTo choose again, run:",
+                &self.retry);
         }
         self.remove_selected(&plans, &detected, selected.as_deref(), args.keep_guidance)
             .await;
@@ -359,11 +407,7 @@ impl<'a> Removal<'a> {
     // the whole selection before any command or file mutation.
     fn shared_entry(&self, plans: &[Plan<'_>], selected: Option<&[&str]>) -> Option<String> {
         let selected = selected?;
-        let retained: Vec<_> = plans
-            .iter()
-            .filter(|p| !selected.contains(&p.id))
-            .filter_map(|p| Some((p, fs::canonicalize(&p.route.path).ok()?)))
-            .collect();
+        let retained: Vec<_> = plans.iter().filter(|p| !selected.contains(&p.id)).collect();
         if retained.is_empty() {
             return None;
         }
@@ -371,14 +415,10 @@ impl<'a> Removal<'a> {
             let Ok(path) = fs::canonicalize(&plan.route.path) else {
                 continue;
             };
-            if let Some((other, _)) = retained.iter().find(|(other, target)| {
-                *target == path
-                    && plan.route.key == other.route.key
-                    && plan
-                        .route
-                        .server_name
-                        .eq_ignore_ascii_case(other.route.server_name)
-            }) {
+            if let Some(other) = retained
+                .iter()
+                .find(|other| same_entry(&path, &plan.route, &other.route))
+            {
                 return Some(format!(
                     "{} and {} share the GitHits entry in `{}`.",
                     self.catalog.hosts[plan.id].name,
@@ -590,13 +630,23 @@ impl<'a> Removal<'a> {
             let mutation::Failure::Cleanup(path, error) = failure else {
                 unreachable!("install failure during removal")
             };
-            if !protected.is_empty() && matches!(error, file::Error::InvalidUtf8) {
+            if !protected.is_empty() {
+                self.retry = command(false, false, true);
                 // With no MCP entries left, another uninstall would clean all
                 // guidance, including targets protected by this selection.
-                self.problems.push((format!(
-                    "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
-                    self.paths.display(&path), guidance::marker()
-                ), Recovery::Manual));
+                let detail = if matches!(error, file::Error::InvalidUtf8) {
+                    format!(
+                        "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
+                        self.paths.display(&path),
+                        guidance::marker()
+                    )
+                } else {
+                    format!(
+                        "Could not clean up GitHits guidance in `{}`. Check file permissions and remove only the GitHits guidance manually.",
+                        self.paths.display(&path)
+                    )
+                };
+                self.problems.push((detail, Recovery::Manual));
             } else {
                 self.file_failure(&path, &error);
             }
@@ -610,8 +660,14 @@ impl<'a> Removal<'a> {
     fn check_failure(&mut self, name: &str, source: &FailedCheck, after: bool) {
         let detail =
             report::check_failure(name, self.paths, source, after.then_some(Action::Remove));
-        self.problems
-            .push((format!("{detail}."), Recovery::InlineCheck));
+        self.problems.push((
+            format!("{detail}."),
+            if after && !matches!(source, FailedCheck::File { .. }) {
+                Recovery::Verify
+            } else {
+                Recovery::InlineCheck
+            },
+        ));
     }
     fn file_failure(&mut self, path: &Path, error: &file::Error) {
         let name = self.paths.display(path);

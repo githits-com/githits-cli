@@ -1259,12 +1259,17 @@ def check_uninstall_terminal(commands):
             for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
+            if scenario == "cross":
+                (cwd / ".cursor").mkdir()
+                (cwd / cursor).symlink_to(home / cursor)
+            if scenario == "home":
+                cwd = home
             if scenario == "shared":
                 (home / cursor).rename(home / "shared.json")
                 (home / cursor).symlink_to("../shared.json")
                 (home / windsurf).unlink()
                 (home / windsurf).symlink_to("../../shared.json")
-            if scenario == "guidance":
+            if scenario in ("guidance", "permission", "mixed"):
                 (home / cursor).unlink()
                 (home / windsurf).unlink()
                 config = home / ".kiro/settings/mcp.json"
@@ -1273,6 +1278,14 @@ def check_uninstall_terminal(commands):
                 block = home / ".kiro/steering/AGENTS.md"
                 block.parent.mkdir()
                 block.write_bytes(b"\xff\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "permission":
+                    block.write_bytes(b"<!-- githits -->\nold\n<!-- githits -->\n")
+                    block.parent.chmod(0o555)
+                    stack.callback(block.parent.chmod, 0o755)
+                if scenario == "mixed":
+                    broken = home / ".qwen/settings.json"
+                    broken.parent.mkdir(parents=True)
+                    broken.write_bytes(b"{")
                 kept = home / ".cline/skills/githits-mcp/SKILL.md"
                 kept.parent.mkdir(parents=True)
                 kept.write_bytes(b"old")
@@ -1280,7 +1293,7 @@ def check_uninstall_terminal(commands):
                 broken = home / ".kiro/settings/mcp.json"
                 broken.parent.mkdir(parents=True)
                 broken.write_bytes(b"{private-sentinel")
-            for path in (home / skill, cwd / skill):
+            for path in {home / skill, cwd / skill}:
                 path.parent.mkdir(parents=True)
                 path.write_bytes(b"cli")
             before = snapshot(base)
@@ -1330,6 +1343,8 @@ def check_uninstall_terminal(commands):
         ("init uninstall --project --keep-guidance", [(project, b"y\r")], 0, [".mcp.json"]),
         ("uninstall", [(scope, b"\x1b[B\r"), (project, b"y\r")], 0, [".mcp.json", skill]),
     ]
+    for erase in (b"\x15", b"\x17", b"\x1b\x7f"):
+        cases.append(("uninstall --project", [(project, b"yes" + erase + b"\r")], 0, []))
     for key, status in [(b"\x04", 0), (b"\x03", -signal.SIGINT)]:
         cases += [("uninstall", [(scope, key)], status, []),
                   ("uninstall", user + [(tools, key)], status, []),
@@ -1356,6 +1371,8 @@ def check_uninstall_terminal(commands):
             assert b"\n      npx -y githits@latest uninstall\n" in native and b"--yes" not in native, native
         if steps and steps[-1][1] in (b"\x03", b"\x04"):
             assert b"Uninstall cancelled. No changes made." in native, native
+        if steps and steps[-1][0] == project and steps[-1][1].endswith(b"\r") and not changed:
+            assert b"Project uninstall skipped. No changes made." in native, native
         if not steps:
             assert all(len(line) <= 48 or line.startswith(b"    npx ") for line in native.splitlines())
             assert b"    npx -y githits@latest uninstall --project --yes --keep-guidance" in results[1][1]
@@ -1378,7 +1395,30 @@ def check_uninstall_terminal(commands):
             [(project, text + b"\r"), (b"Type y or n, then press Enter.", b"\x04")])
         assert code == 0 and before == after, output
         assert b"Uninstall cancelled. No changes made." in output, output
-    print(f"PASS interactive uninstall ({len(cases)+5} cases)")
+    for scenario in ("cross", "home"):
+        for args, steps in [(["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(commands[1], args, steps, scenario)
+            assert code == 1 and before == after, output
+            text = b" ".join(output.split())
+            assert text.endswith(b"No changes made."), text
+            if scenario == "cross":
+                assert b"Cursor config links to your user Cursor config" in text, text
+                assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
+            else:
+                assert b"Your home folder is not a project" in text and b"--project" not in text, text
+    for scenario in ("permission", "mixed"):
+        if scenario == "permission" and os.geteuid() == 0:
+            continue
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and b"AGENTS.md" in output, output
+        if scenario == "mixed":
+            assert b"npx -y githits@latest uninstall --keep-guidance" in output, output
+        else:
+            assert b"npx -y githits@latest uninstall" not in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+    print(f"PASS interactive uninstall ({len(cases)+11} cases)")
 
 
 def compare_terminal_yes(commands):

@@ -824,10 +824,12 @@ prompt layer collects the tool selection or a single default-no project
 confirmation before any writes. If a selected and a retained tool share
 the same entry in one physical config file, reject the selection before
 running any removal. Selecting both tools authorizes the shared change.
+Project removal rejects the home directory and any project entry that
+resolves to the same entry in user config, even with `--yes`.
 Interactive retries omit `--yes`. When the last MCP entry was removed,
-a new uninstall could clean guidance for every tool. For an invalid UTF-8
-instruction file in a partial selection, show how to remove the marked
-block by hand instead. Redirected sessions
+a new uninstall could clean guidance for every tool. For guidance failures
+with retained tools, show how to clean the affected file by hand. Keep
+`--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
 ## Local checks
