@@ -1,3 +1,4 @@
+mod bundled;
 use super::project::{
     advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
     severity_counts, upgrade_paths,
@@ -150,13 +151,18 @@ impl VulnerabilityOutcome {
                 },
             ));
         }
-        if !self.bundled.is_empty()
+        let show_bundled = !self.bundled.is_empty()
             && matches!(
                 scope,
                 VulnerabilityScope::Affected | VulnerabilityScope::All
-            )
-        {
-            blocks.push(self.bundled_text(options));
+            );
+        let choices = self.decisions();
+        if show_bundled {
+            blocks.push(if options.verbose {
+                self.bundled_text(options)
+            } else {
+                self.compact_bundled(options, &choices)
+            });
         }
         let paths = upgrade_paths(&self.upgrade_paths);
         if count > 0
@@ -174,7 +180,13 @@ impl VulnerabilityOutcome {
                     && paths
                         .iter()
                         .all(|v| self.advisories[0].fixed_in_versions.iter().any(|f| f == v));
-                if !repeated {
+                let shown = show_bundled
+                    && paths.iter().all(|version| {
+                        choices
+                            .iter()
+                            .any(|row| row.verified && row.candidate.version == *version)
+                    });
+                if !repeated && !shown {
                     let versions = paths
                         .iter()
                         .map(|value| sanitize(value))
@@ -267,10 +279,17 @@ impl VulnerabilityOutcome {
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
             let mut summary = compact_coverage_gaps(&self.summary.coverage_gaps);
-            summary.push(match options.syntax {
-                VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
-                VulnerabilitySyntax::Mcp => "Use verbose=true for complete evidence.".into(),
-            });
+            if self.bundled.is_empty()
+                || matches!(
+                    self.query.scope,
+                    Some(VulnerabilityScope::Unknown | VulnerabilityScope::NonAffecting)
+                )
+            {
+                summary.push(match options.syntax {
+                    VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
+                    VulnerabilitySyntax::Mcp => "Use verbose=true for complete evidence.".into(),
+                });
+            }
             blocks.push(
                 summary
                     .iter()
@@ -384,149 +403,116 @@ impl VulnerabilityOutcome {
 
     fn bundled_text(&self, options: VulnerabilityTextOptions) -> String {
         let mut lines = vec!["Potentially applicable advisories for bundled components".into()];
-        let mut previous_artifact = None;
-        for group in &self.bundled {
-            let platform = if group.platform == "linux-x64" {
-                "Linux x64".into()
-            } else {
-                sanitize(&group.platform)
-            };
-            let members = group.member_paths.len() as u64;
-            let files = group
-                .member_paths
-                .iter()
-                .map(|path| format!("    File: {}", escape_line_value(path)));
-            let count = group.advisory_count;
-            let noun = plural(count, "advisory", "advisories");
-            let distribution = bundled_severity_counts(group)
-                .into_iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(band, count)| format!("{count} {}", prose(band)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let highest = group
-                .component_severity
-                .highest_score
-                .map_or_else(String::new, |score| format!(" (highest {score})"));
-            let group_count = format!("{count} {noun}: {distribution}{highest}");
-            let mut proof = Vec::new();
-            if let Some(basis) = &group.match_basis {
-                proof.push(match basis.as_str() {
-                    "linked_code" => "linked into the binary".into(),
-                    "verified_nested_package" => "nested package verified".into(),
-                    "declared_source_release" => "package declares this source release".into(),
-                    "verified_native_identity" => "identified from the binary".into(),
-                    _ => prose(basis).to_ascii_lowercase().replace('_', " "),
-                });
-            }
-            if let Some(commit) = &group.upstream_commit {
-                let short: String = sanitize(commit).chars().take(12).collect();
-                proof.push(format!("upstream commit {short}"));
-            }
-            let identity = format!(
-                "{} {} ({platform})",
-                prose(&group.component),
-                sanitize(&group.component_version),
-            );
-            let uncertainty = group
-                .uncertainty_flags
-                .iter()
-                .flatten()
-                .map(|flag| match flag.as_str() {
-                    "downstream_patch_state" => "vendor patches not checked".into(),
-                    "optional_feature_applicability" => {
-                        "requires an optional feature that may be disabled".into()
-                    }
-                    _ => {
-                        let label = prose(flag).to_ascii_lowercase().replace('_', " ");
-                        format!("{label} unverified")
-                    }
-                })
-                .collect::<Vec<_>>();
-            if !options.verbose {
-                let mut heading = format!("  {identity}");
-                if !proof.is_empty() {
-                    heading.push_str(" | ");
-                    heading.push_str(&proof.join(", "));
-                }
-                let artifact = (heading, group.artifact_path.as_str());
-                if previous_artifact.as_ref() != Some(&artifact) {
-                    lines.push(artifact.0.clone());
-                }
-                previous_artifact = Some(artifact);
-                let mut row = format!("    {group_count}");
-                if !uncertainty.is_empty() {
-                    row.push_str(" | ");
-                    row.push_str(&uncertainty.join(", "));
-                }
-                lines.push(row);
-                let mut ranked = bundled_scores(group).collect::<Vec<_>>();
-                ranked.sort_by(|(left_id, left), (right_id, right)| {
-                    right
-                        .score
-                        .unwrap_or(f64::NEG_INFINITY)
-                        .total_cmp(&left.score.unwrap_or(f64::NEG_INFINITY))
-                        .then_with(|| left_id.cmp(right_id))
-                });
-                let ids = ranked.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
-                if !ids.is_empty() {
-                    let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
-                        "Top advisories"
-                    } else {
-                        "Advisories"
-                    };
-                    lines.push(format!("    {label}: {}", format_advisory_ids(&ids)));
-                }
-                continue;
-            }
-            proof.extend(uncertainty);
-            let mut line = format!(
-                "  {identity} | {group_count}, {members} matching {}",
-                plural(members, "file", "files")
-            );
-            if !proof.is_empty() {
-                line.push_str(" | ");
-                line.push_str(&proof.join(", "));
-            }
-            lines.push(format!(
-                "{line} | artifact {}",
-                sanitize(&group.artifact_path)
-            ));
-            lines.extend(files);
-            let scores: HashMap<_, _> = bundled_scores(group).collect();
-            for id in &group.advisory_ids {
-                let summary = self
-                    .bundled_advisories
-                    .get(id)
-                    .and_then(advisory_summary)
-                    .map_or_else(String::new, |value| format!(" {}", prose(value)));
-                let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
-                    let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
-                    let value = row
-                        .score
-                        .map_or_else(String::new, |score| format!(" {score}"));
-                    let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
-                        " (publisher label)"
-                    } else {
-                        ""
-                    };
-                    format!(" | {band}{value}{label}")
-                });
-                let separator = if score.is_empty() || summary.is_empty() {
-                    ""
+        for component in bundled::unique(self.bundled.iter().map(|g| g.component.as_str())) {
+            for group in self.bundled.iter().filter(|g| g.component == component) {
+                let platform = if group.platform == "linux-x64" {
+                    "Linux x64".into()
                 } else {
-                    " -"
+                    sanitize(&group.platform)
                 };
-                lines.push(format!("    {}{score}{separator}{summary}", sanitize(id)));
+                let members = group.member_paths.len() as u64;
+                let files = group
+                    .member_paths
+                    .iter()
+                    .map(|path| format!("    File: {}", escape_line_value(path)));
+                let count = group.advisory_count;
+                let noun = plural(count, "advisory", "advisories");
+                let distribution = bundled_severity_counts(group)
+                    .into_iter()
+                    .filter(|(_, count)| *count > 0)
+                    .map(|(band, count)| format!("{count} {}", prose(band)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let highest = group
+                    .component_severity
+                    .highest_score
+                    .map_or_else(String::new, |score| format!(" (highest {score})"));
+                let group_count = format!("{count} {noun}: {distribution}{highest}");
+                let mut proof = Vec::new();
+                if let Some(basis) = &group.match_basis {
+                    proof.push(match basis.as_str() {
+                        "linked_code" => "linked into the binary".into(),
+                        "verified_nested_package" => "nested package verified".into(),
+                        "declared_source_release" => "package declares this source release".into(),
+                        "verified_native_identity" => "identified from the binary".into(),
+                        _ => prose(basis).to_ascii_lowercase().replace('_', " "),
+                    });
+                }
+                if let Some(commit) = &group.upstream_commit {
+                    let short: String = sanitize(commit).chars().take(12).collect();
+                    proof.push(format!("upstream commit {short}"));
+                }
+                let identity = format!(
+                    "{} {} ({platform})",
+                    prose(&group.component),
+                    sanitize(&group.component_version),
+                );
+                let uncertainty = group
+                    .uncertainty_flags
+                    .iter()
+                    .flatten()
+                    .map(|flag| match flag.as_str() {
+                        "downstream_patch_state" => "vendor patches not checked".into(),
+                        "optional_feature_applicability" => {
+                            "requires an optional feature that may be disabled".into()
+                        }
+                        _ => {
+                            let label = prose(flag).to_ascii_lowercase().replace('_', " ");
+                            format!("{label} unverified")
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                proof.extend(uncertainty);
+                let mut line = format!(
+                    "  {identity} | {group_count}, {members} matching {}",
+                    plural(members, "file", "files")
+                );
+                if !proof.is_empty() {
+                    line.push_str(" | ");
+                    line.push_str(&proof.join(", "));
+                }
+                lines.push(format!(
+                    "{line} | artifact {}",
+                    sanitize(&group.artifact_path)
+                ));
+                lines.extend(files);
+                let scores: HashMap<_, _> = bundled_scores(group).collect();
+                for id in &group.advisory_ids {
+                    let summary = self
+                        .bundled_advisories
+                        .get(id)
+                        .and_then(advisory_summary)
+                        .map_or_else(String::new, |value| format!(" {}", prose(value)));
+                    let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
+                        let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
+                        let value = row
+                            .score
+                            .map_or_else(String::new, |score| format!(" {score}"));
+                        let label = if row.score_type.as_deref() == Some("SEVERITY_LABEL") {
+                            " (publisher label)"
+                        } else {
+                            ""
+                        };
+                        format!(" | {band}{value}{label}")
+                    });
+                    let separator = if score.is_empty() || summary.is_empty() {
+                        ""
+                    } else {
+                        " -"
+                    };
+                    lines.push(format!("    {}{score}{separator}{summary}", sanitize(id)));
+                }
+            }
+            if let Some(guidance) = &self.guidance {
+                lines.extend(bundled::release_details(
+                    guidance,
+                    component,
+                    &self.package.name,
+                ));
             }
         }
-        if !options.verbose && self.summary.coverage_gaps.is_empty() {
-            lines.push(match options.syntax {
-                VulnerabilitySyntax::Cli => "Use --verbose for bundled advisory evidence.".into(),
-                VulnerabilitySyntax::Mcp => {
-                    "Use verbose=true for bundled advisory evidence.".into()
-                }
-            });
+        if let Some(guidance) = &self.guidance {
+            lines.extend(bundled::guidance_notes(guidance));
         }
         lines
             .into_iter()
@@ -1027,7 +1013,12 @@ fn wrap_words(value: &str, width: usize, first: &str, continuation: &str) -> Str
     let mut words = safe.split_whitespace().peekable();
     while let Some(word) = words.next() {
         let joined;
-        let word = if word == "--scope" && words.peek() == Some(&"unknown") {
+        let word = if (word == "--scope" && words.peek() == Some(&"unknown"))
+            || (word
+                .strip_prefix('+')
+                .is_some_and(|count| count.parse::<u64>().is_ok())
+                && words.peek().is_some_and(|s| s.starts_with("more")))
+        {
             joined = format!("{word} {}", words.next().unwrap());
             joined.as_str()
         } else {

@@ -194,6 +194,16 @@ impl VulnerabilityOutcome {
                 projected
             }).collect());
         }
+        if let Some(guidance) = &self.guidance {
+            let mut projected = json!(guidance);
+            projected["status"] = json!(guidance.status.to_ascii_uppercase());
+            for (index, candidate) in guidance.candidates.iter().enumerate() {
+                let row = &mut projected["candidates"][index];
+                row["status"] = json!(candidate.status.to_ascii_uppercase());
+                row["packageCheck"] = json!(candidate.package_check.to_ascii_uppercase());
+            }
+            result["bundledUpgradeGuidance"] = projected;
+        }
         if !self.upgrade_paths.is_empty() {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
@@ -442,7 +452,7 @@ pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
     });
 }
 
-fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
+pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
     let (base, pre) = version
         .split_once('-')
         .map_or((version, None), |(base, pre)| (base, Some(pre)));

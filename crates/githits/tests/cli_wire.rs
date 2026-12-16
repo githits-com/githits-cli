@@ -1344,6 +1344,10 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     "assessment_status":"affected","assessment_reasons":[],
                 },
                 "advisories":{"entries":[],"page_info":{"total_count":0,"has_next_page":false}},
+                "upgrade_guidance":{
+                    "status":"no_fixed_upstream_release","coverage_gaps":[],"candidates":[],
+                    "upstream_releases":[{"component":component,"advisory_ids":["OSV-fixture"],"newest_release":"5.0","fixed_release":null,"checked_at":"2026-12-15T00:00:00Z"}]
+                },
                 "bundled":{"groups":[{
                     "component":component,"component_version":component_version,"platform":"linux-x64",
                     "artifact_path":artifact,"artifact_digest":"sha256:fixture","match_basis":basis,
@@ -1383,6 +1387,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     let request = read_request(&mut client);
                     assert!(request.starts_with(&request_prefix));
                     assert!(request.contains("vulnerabilities.bundled"));
+                    assert!(request.contains("vulnerabilities.upgrade_guidance"));
                     assert!(request.contains("include_bundled_only_findings=false"));
                     respond(&mut client, "200 OK", &first);
                     if verbose {
@@ -1390,6 +1395,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         let request = read_request(&mut client);
                         assert!(request.starts_with(&request_prefix));
                         assert!(request.contains("include_bundled_only_findings=true"));
+                        assert!(!request.contains("vulnerabilities.upgrade_guidance"));
                         respond(&mut client, "200 OK", &combined);
                     }
                 });
@@ -1468,6 +1474,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     }
                 }
                 assert!(cli.get("advisories").is_none());
+                let guidance = &cli["bundledUpgradeGuidance"];
+                assert_eq!(guidance["status"], "NO_FIXED_UPSTREAM_RELEASE");
+                assert_eq!(
+                    guidance["upstreamReleases"][0].get("fixedRelease"),
+                    Some(&Value::Null)
+                );
+                assert_eq!(
+                    guidance["upstreamReleases"][0]["advisoryIds"],
+                    json!(["OSV-fixture"])
+                );
                 let group = &cli["bundledAdvisoryGroups"][0];
                 assert_eq!(group["memberPaths"], json!(["package/.libs/component.so"]));
                 assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
@@ -1552,16 +1568,32 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         assert!(!flat.contains(next_step));
                         assert!(!flat.contains("projection incomplete"));
                     }
+                    assert_eq!(
+                        flat.contains(&format!("No fix yet: {component} has none through 5.0")),
+                        !verbose
+                    );
+                    assert_eq!(flat.contains("checked 2026-12-15"), verbose);
                     assert_eq!(flat.contains(&artifact), verbose);
                     assert_eq!(flat.contains("File: package/.libs/component.so"), verbose);
                     if name == "cryptography" {
-                        assert!(flat.contains("1 advisory: 1 high (highest 8.5)"));
+                        assert!(flat.contains(if verbose {
+                            "1 advisory: 1 high (highest 8.5)"
+                        } else {
+                            "1 advisory, 1 high (highest 8.5)"
+                        }));
                         assert_eq!(flat.contains("high 8.5"), verbose);
                     } else {
-                        assert!(flat.contains("1 advisory: 1 unscored"));
+                        assert!(flat.contains(if verbose {
+                            "1 advisory: 1 unscored"
+                        } else {
+                            "1 advisory, 1 unscored"
+                        }));
                     }
-                    for phrase in proof.split(", ") {
-                        assert!(flat.contains(phrase));
+                    for (i, phrase) in proof.split(", ").enumerate() {
+                        assert_eq!(
+                            flat.to_lowercase().contains(phrase),
+                            verbose || (i > 0 && !phrase.starts_with("upstream commit"))
+                        );
                     }
                 }
             }

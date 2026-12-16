@@ -421,12 +421,12 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
       {},
       { bundledUpgradeGuidance: { status: "CHECKS_IN_PROGRESS" } },
     ),
-  ).toEqual({ known: ["bundledUpgradeGuidance"], unexpected: [] });
+  ).toEqual({ known: [], unexpected: ["bundledUpgradeGuidance"] });
   const artifact = "  SQLite 3.51.0 (Linux x64)";
   const candidate = `${artifact}\n    Upgrade: example 2 bundles SQLite 3.55.1,\n    fixes 2 of 3`;
   expect(compareVulnerabilityText(artifact, candidate)).toEqual({
-    known: ["bundled upgrade guidance"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(artifact, `${candidate}\n    Advisories: CVE-new`)
@@ -455,8 +455,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ).toEqual(["terminal text"]);
   const withoutGuidance = `${artifact}\n  zlib 1.0 (Linux x64)\nUse --verbose for bundled advisory evidence.`;
   expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
-    known: ["bundled upgrade guidance"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(
@@ -472,7 +472,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ])
     expect(
       compareVulnerabilityText(artifact, `${artifact}\n  ${note}`),
-    ).toEqual({ known: ["bundled upgrade guidance"], unexpected: [] });
+    ).toEqual({ known: [], unexpected: ["terminal text"] });
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";

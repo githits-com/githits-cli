@@ -3789,7 +3789,7 @@ export function compareVulnerabilityJson(
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3830,26 +3830,6 @@ export function compareVulnerabilityText(
     known.push("direct report details action");
     expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
   }
-  const guidance =
-    /\n {2}(?:Upstream .+ releases(?: \(checked [^\n]+\))?(?:\n {4}[^\n]+)+|Incomplete check: [^\n]+(?:\n {2}[^\n]+)*)/g;
-  const packageChecks = [
-    "GitHits still needs to recheck the files shipped in this package version.",
-    "GitHits could not check which newer versions of this package are available.",
-    "GitHits has not finished checking newer package releases for these fixes.",
-    "Upstream fix unknown for some advisories.",
-  ];
-  const original = expected;
-  for (const note of packageChecks) {
-    if (!actual.includes(note)) expected = expected.replace(`\n  ${note}`, "");
-  }
-  if (!actual.match(guidance)) expected = expected.replace(guidance, "");
-  // Only TypeScript has package comparisons. Keep component and advisory rows strict.
-  if (!actual.includes("\n    Upgrade: "))
-    expected = expected.replace(
-      /\n {4}Upgrade: [^\n]+(?:\n {4}fixes \d+ of \d+[^\n]*)?/g,
-      "",
-    );
-  if (expected !== original) known.push("bundled upgrade guidance");
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
   if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
@@ -4487,7 +4467,7 @@ async function runVulnerabilityCliSubset(
                 `${context}: missing bundled member paths`,
               );
             }
-            if (options.target.kind !== "native") {
+            {
               const guidance = observed.bundledUpgradeGuidance;
               assertRecord(guidance, context);
               assert(
