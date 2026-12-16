@@ -155,16 +155,20 @@ async fn interactive_child() {
     }
     assert!(crate::terminal::can_prompt());
     #[cfg(windows)]
-    let input_mode = || {
-        use winsafe::{HSTD, co};
-        HSTD::GetStdHandle(co::STD_HANDLE::INPUT)
-            .unwrap()
-            .leak()
-            .GetConsoleMode()
-            .unwrap()
-    };
+    let input = winsafe::HSTD::GetStdHandle(winsafe::co::STD_HANDLE::INPUT)
+        .unwrap()
+        .leak();
     #[cfg(windows)]
-    let before = input_mode();
+    if case == "ctrl-c" {
+        // ConPTY can send the key as soon as the hint appears, before
+        // read_key_raw switches from signal delivery to key events.
+        let mode = input.GetConsoleMode().unwrap();
+        input
+            .SetConsoleMode(mode & !winsafe::co::CONSOLE::ENABLE_PROCESSED_INPUT)
+            .unwrap();
+    }
+    #[cfg(windows)]
+    let before = input.GetConsoleMode().unwrap();
     #[cfg(unix)]
     if case == "echo" {
         let mut screen = Screen {
@@ -254,7 +258,7 @@ async fn interactive_child() {
         }
     }
     #[cfg(windows)]
-    assert_eq!(input_mode(), before);
+    assert_eq!(input.GetConsoleMode().unwrap(), before);
     #[cfg(windows)]
     if case == "color" {
         let (output, vt) = output_mode();
