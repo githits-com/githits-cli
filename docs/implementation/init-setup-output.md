@@ -141,10 +141,12 @@ canonical endpoint and stays manual under managed-exclusive MCP configuration.
 No host token file is read or copied by GitHits.
 
 Ctrl-C during the native command stops the sequence on signal termination,
-exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). A new interrupt
-during the post-login status check cancels that check and the sequence.
+exit 130 or Windows STATUS_CONTROL_C_EXIT (0xC000013A). An interrupt during
+the initial capability or status checks or a new interrupt during the
+post-login status check cancels the checks and the sequence.
 
-On Unix, the native CLI uses a `signal-hook` flag scoped to the recheck.
+On Unix, the native CLI uses a `signal-hook` flag scoped to the initial
+checks and a fresh flag for each post-login recheck.
 Tokio broadcasts pending signals when its runtime processes the signal
 pipe. A newly subscribed listener can therefore receive a Ctrl-C that the
 previous command already handled. The flag records SIGINT at delivery and
@@ -191,6 +193,10 @@ shows the reason once in Sign in. Next Steps gives
 `npx -y githits@latest login --force` for use once storage works.
 Setup never reports Ready for these failures. Invalid overrides and
 unsaved refreshes proceed to installation without retrying sign-in.
+Native guided setup skips sign-in when `GITHITS_AUTH_STORAGE` or the
+selected `auth.storage` setting is invalid, including non-string TOML
+values. Explain the accepted values and how to sign in after correcting
+the setting. Read failures still allow retry.
 Guided setup still offers Retry, Continue and Cancel after an unavailable
 keychain, expired browser link or failed final save. Only Continue carries
 the corrective action into Next Steps, including failed installs and CLI
@@ -318,6 +324,17 @@ keep status 0. Ctrl-C allows cancellation cleanup to finish before the CLI
 terminates by SIGINT on POSIX or exits with status 130 on Windows. An
 interrupted confirmation authorizes no writes. Optional hosted sign-in
 happens after installation and leaves completed configuration intact.
+
+Native guided setup treats Escape and EOF as cancellation. After writes,
+these choices and interruptions in the initial hosted checks, a host
+command or its recheck leave the setup status at 0 or 1 and print the
+remaining sign-in steps.
+Ctrl-C at a GitHits prompt takes precedence over that status. After the
+screen restores the cursor and input mode and the update notice finishes,
+Unix init uses `signal_hook::low_level::emulate_default_handler(SIGINT)`.
+The shell observes signal termination even when a previous foreground login
+installed Tokio's handler. Windows returns 130. This rule is specific to
+init prompts. Research keeps its own numeric exit status.
 
 Interactive prompt rendering belongs to the prompt adapter. It wraps questions,
 choice labels/descriptions, disabled reasons and confirmations at word boundaries,

@@ -155,7 +155,14 @@ async fn main() -> ExitCode {
     {
         args.swap(1, 2);
     }
-    update_check::run(&args[1..], run_cli(&args)).await
+    let status = update_check::run(&args[1..], run_cli(&args)).await;
+    // A previous host login may have installed Tokio's SIGINT handler.
+    // Finish terminal and notice cleanup before reporting prompt interruption.
+    #[cfg(unix)]
+    if status == ExitCode::from(130) && args.get(1).is_some_and(|arg| arg == "init") {
+        let _ = signal_hook::low_level::emulate_default_handler(signal_hook::consts::SIGINT);
+    }
+    status
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {

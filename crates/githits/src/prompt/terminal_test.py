@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+import tempfile
 
 command = [sys.argv[1], "--exact", sys.argv[2], "--nocapture"]
 os.environ["NO_COLOR"] = "1"
@@ -72,7 +73,13 @@ def unix(case):
             assert select.select([slave], [], [], 4)[0]
         with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
-                if case != "echo":
+                if case == "redraw":
+                    receive(b"First frame")
+                    send(b"j")
+                    receive(b"Second frame")
+                    assert not termios.tcgetattr(slave)[3] & termios.ISIG, "signals enabled during redraw"
+                    os.write(master, b"\x03")
+                else:
                     exercise(case, send, receive)
                 assert child.wait(timeout=5) == 0, case
                 while select.select([master], [], [], 0)[0]:
@@ -80,8 +87,6 @@ def unix(case):
                 assert before == termios.tcgetattr(slave)
                 assert output.count(b"\x1b[?25l") == output.count(b"\x1b[?25h") > 0
                 assert b"\x1b[1;36m" not in output
-                if case == "echo":
-                    assert b"^[[B\r\x1b[2K" in output, output[-500:]
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -183,7 +188,9 @@ def windows(case):
 
         try:
             receive(b"cancel")
-            if case == "success":
+            if case == "guided":
+                os.write(writer, b"\x03")
+            elif case == "success":
                 # ConPTY sends only changed cells on redraw. Synchronize on the
                 # following question instead of expecting duplicate hint lines.
                 os.write(writer, b"\x1b[Bk\r")
@@ -198,13 +205,13 @@ def windows(case):
             assert api.WaitForSingleObject(process, 5000) == 0, case
             status = w.DWORD()
             check(api.GetExitCodeProcess(process, c.byref(status)))
-            assert status.value == 0, (case, status.value)
+            assert status.value == (130 if case == "guided" else 0), (case, status.value)
         finally:
             if api.WaitForSingleObject(process, 0) != 0:
                 api.TerminateProcess(process, 1)
 
 
-for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "queued", "pipe", "color"]:
+for scenario in ["success", "escape", "ctrl-c", "eof", "child", "redraw", "queued", "pipe", "color"]:
     os.environ["GITHITS_PROMPT_TEST_CHILD"] = scenario
     if scenario == "color":
         if sys.platform == "win32":
@@ -216,3 +223,13 @@ for scenario in ["success", "escape", "ctrl-c", "eof", "child", "echo", "queued"
         unix(scenario)
     elif scenario in ("success", "escape", "ctrl-c"):
         windows(scenario)
+
+if sys.platform == "win32":
+    with tempfile.TemporaryDirectory() as root:
+        os.chdir(root)
+        os.environ.update(HOME=root, USERPROFILE=root, APPDATA=root, LOCALAPPDATA=root,
+                          GITHITS_PROMPT_TEST_CHILD="guided", NO_COLOR="1", PATH=root)
+        try:
+            windows("guided")
+        finally:
+            os.chdir(os.path.dirname(__file__))

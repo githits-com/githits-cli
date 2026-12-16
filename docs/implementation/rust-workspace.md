@@ -724,10 +724,20 @@ produces a scoped failure. Claude Desktop gets a manual directory handoff.
 An unchanged target can still need guidance. When nothing needs work,
 setup reports already configured targets without checking sign-in.
 
-The auth module checks local sign-in before setup writes, only for
-actionable local MCP changes without `--skip-login`. Only it sees the
-session and can start the existing browser flow. Hosted sign-in stays
-manual. A service configuration error or early keychain read timeout
+Guided `init` asks for the profile first, defaulting to hosted MCP.
+Explicit profile and project flags bypass those questions. The terminal
+controller uses the same scan for the picker, review and installation.
+Disabled or unreadable tools can be selected explicitly. Unselected tools
+stay out of the review and sign-in instructions. Direct CLI skills check
+availability without reading MCP configuration. The guidance plan supplies
+the file list for review and verifies both skills and their references.
+A verification-only review never grants permission to write.
+
+The auth module checks local sign-in before setup writes for actionable
+local MCP changes and direct CLI skills, including repeat skill installs.
+`--skip-login` suppresses both local and hosted sign-in. Only auth sees the
+session and can start the existing browser flow. Guided setup requires
+consent and offers retries before changing agent files. A service configuration error or early keychain read timeout
 stops setup. Invalid storage settings, ordinary login failures and a
 failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
@@ -752,8 +762,11 @@ distinct from a negative answer or an empty selection. Ctrl-C returns
 `ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
 status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the
 original list and exclude disabled rows. Each question runs on a blocking
-thread so the runtime can continue the update check. Console reads Ctrl-C
-as a key and restores the terminal mode between reads. On Unix the reader
+thread so the runtime can continue the update check. The prompt screen
+keeps Ctrl-C in key mode between reads, including during redraws, until
+the cursor is visible again. On Unix it disables canonical input, echo and
+terminal signals. On Windows it disables processed input. Both restore
+the original mode when the question ends. On Unix the reader
 temporarily masks SIGCHLD so the exit of a background process cannot be
 mistaken for a cancellation. A split escape sequence can be read as Escape.
 The caller must await the prompt through cleanup before handing off the
@@ -761,7 +774,8 @@ terminal to another process.
 
 The native `init::host_auth` adapter implements the
 [guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
-with injected consent. The public `--yes` and staged routes use manual
+with an asynchronous chooser. Guided setup checks eligible hosts after
+the summary and asks before running each displayed command. The public `--yes` and staged routes use manual
 instructions and never invoke its checks. Setup owns the eligible host list,
 the capability and status probes and the order of login commands. The
 agent owns its credentials. Only the interactive child inherits the terminal.
