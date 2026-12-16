@@ -115,7 +115,10 @@ async fn token() -> Result<String, Failure> {
 }
 
 async fn status() -> Result<String, Failure> {
-    if super::env_api_token()?.is_some() {
+    if let Some(status) = super::override_status() {
+        if let super::StagedStatus::InvalidOverride(reason) = status {
+            return Err(crate::configuration(&super::invalid_override(reason)));
+        }
         return Ok(
             "Authenticated via environment variable.\n\n  Source: GITHITS_API_TOKEN\n".into(),
         );

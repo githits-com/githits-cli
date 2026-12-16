@@ -1,4 +1,3 @@
-import { validateHeaderValue } from "node:http";
 import {
   type AdvisoryService,
   AdvisoryServiceImpl,
@@ -50,6 +49,7 @@ import {
   AuthConfigError,
   type AuthStorageMode,
   loadAuthConfig,
+  overrideStatus,
 } from "./services/auth-config.js";
 import {
   AuthDiagnosticsStorage,
@@ -321,17 +321,7 @@ export type StagedSignIn =
 export async function readStagedSignIn(): Promise<StagedSignIn> {
   getGitHitsEnvironment();
   const deps = await createAuthStatusDependencies();
-  if (deps.envApiToken) {
-    // Fetch strips trailing HTTP whitespace from the complete header value.
-    const value = deps.envApiToken.replace(/[ \t\r\n]+$/, "");
-    if (!value) return "empty_override";
-    try {
-      validateHeaderValue("Authorization", `Bearer ${value}`);
-      return "authenticated";
-    } catch {
-      return "invalid_override";
-    }
-  }
+  if (deps.envApiToken) return overrideStatus(deps.envApiToken);
   const status = await new TokenManager(deps).savedSignInStatus();
   if (status === "required") {
     await new AuthSessionMetadataStorage(deps.fileSystemService).clear(
@@ -391,6 +381,7 @@ export interface Dependencies {
 }
 
 export interface CreateContainerOptions {
+  onUnsavedRefresh?: TokenManagerDeps["onUnsavedRefresh"];
   /** Observe CLI Research dispatch, response headers, and rejected-attempt refresh. */
   onResearchAttempt?: (event: "dispatch" | "refresh" | Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
@@ -445,6 +436,7 @@ function networkClients(
         authStorage,
         mcpUrl,
         refreshFailureMode: options.refreshFailureMode,
+        onUnsavedRefresh: options.onUnsavedRefresh,
         authDiagnostics,
       });
   const recoverProvider = createProviderRecoveryHandler(

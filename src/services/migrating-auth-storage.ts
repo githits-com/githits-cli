@@ -68,7 +68,7 @@ export class MigratingAuthStorage implements AuthStorage {
       }
       return tokens;
     } catch (error) {
-      throw this.toPolicyError(error);
+      throw this.toPolicyError(error, this.configPath);
     }
   }
 
@@ -307,7 +307,7 @@ export class MigratingAuthStorage implements AuthStorage {
       const primaryClient = await this.primary.loadClient(baseUrl);
       if (primaryClient) return primaryClient;
     } catch (error) {
-      throw this.toPolicyError(error);
+      throw this.toPolicyError(error, this.configPath);
     }
     return null;
   }
@@ -503,10 +503,14 @@ export class MigratingAuthStorage implements AuthStorage {
     );
   }
 
-  private toPolicyError(error: unknown): unknown {
+  private toPolicyError(
+    error: unknown,
+    keychainSettingsPath?: string,
+  ): unknown {
     if (!(error instanceof KeychainUnavailableError)) return error;
     return new AuthStoragePolicyError(
       `System keychain is unavailable. ${createFileAuthStorageGuidance(this.configPath)}`,
+      keychainSettingsPath,
     );
   }
 

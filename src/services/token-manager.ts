@@ -34,6 +34,8 @@ const PROACTIVE_REFRESH_RATIO = 0.9;
  * Dependencies needed by TokenManager.
  */
 export interface TokenManagerDeps {
+  /** Setup presents this warning alongside its own recovery steps. */
+  onUnsavedRefresh?: (reason: string) => void;
   authService: AuthService;
   authStorage: LockingAuthStorage;
   mcpUrl: string;
@@ -142,8 +144,10 @@ export class TokenManager implements TokenProvider {
   private softRefreshPromise: Promise<RefreshResult> | null = null;
   private forceRefreshPromise: Promise<RefreshResult> | null = null;
   private saveFailure?: string;
+  private readonly onUnsavedRefresh: (reason: string) => void;
 
   constructor(deps: TokenManagerDeps) {
+    this.onUnsavedRefresh = deps.onUnsavedRefresh ?? reportUnsavedSignIn;
     this.authService = deps.authService;
     this.authStorage = deps.authStorage;
     this.mcpUrl = deps.mcpUrl;
@@ -207,6 +211,13 @@ export class TokenManager implements TokenProvider {
         // An existing request may still use the bearer. Setup needs to
         // explain why the next session cannot refresh it.
         if (use === "status" && error instanceof ServiceUrlConfigError)
+          throw error;
+        // During terminal setup the next process needs a readable keychain.
+        if (
+          this.refreshFailureMode === "return-undefined" &&
+          error instanceof AuthStoragePolicyError &&
+          error.keychainSettingsPath
+        )
           throw error;
         const bearer = this.validCachedBearer();
         if (bearer) return bearer;
@@ -410,7 +421,7 @@ export class TokenManager implements TokenProvider {
       error instanceof AuthStoragePolicyError
         ? "the system keychain is unavailable"
         : "the sign-in file could not be written";
-    reportUnsavedSignIn(this.saveFailure);
+    this.onUnsavedRefresh(this.saveFailure);
   }
 
   private async clearTerminalRefreshFailure(

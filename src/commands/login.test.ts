@@ -747,6 +747,10 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
+      recovery: {
+        kind: "unsaved",
+        reason: "GitHits could not write the sign-in file.",
+      },
       message:
         "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.\nkeychain write failed",
     });
@@ -939,6 +943,7 @@ describe("loginFlow", () => {
         "Authentication timed out after 5 minutes",
       );
       expect(result.message).toContain("Run the same command again");
+      expect(result.recovery).toEqual({ kind: "expired" });
       expect(close).toHaveBeenCalledTimes(1);
       expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
       expect(authStorage.saveAuthSession).not.toHaveBeenCalledWith(

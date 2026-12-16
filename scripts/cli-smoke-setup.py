@@ -710,6 +710,12 @@ echo '{"name":"githits","transport":{"type":"streamable_http"}}'
                 env["GITHITS_API_TOKEN"] = "   "
             if scenario == "line-break":
                 env["GITHITS_API_TOKEN"] = "x\ny"
+            if scenario in ("blank", "line-break") and structured:
+                status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                assert status.returncode == 1 and not status.stdout, scenario
+                reason = "is set but empty" if scenario == "blank" else "contains a line break"
+                assert f"GITHITS_API_TOKEN {reason}" in " ".join(status.stderr.decode().split()), scenario
             if scenario == "invalid-utf8":
                 env["GITHITS_API_TOKEN"] = b"\xff"
             if scenario == "proxy":
@@ -1261,11 +1267,11 @@ def compare_terminal_yes(commands):
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
             if case in ("manual", "manual-mixed"):
                 folder("Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude")
-            if case in ("mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
+            if case in ("mixed", "invalid-mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
                 cursor = folder(".cursor") / "mcp.json"
                 if case == "alias":
                     cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
-            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+            if case in ("mixed", "invalid-mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
                 cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
                 if case == "color":
                     del env["NO_COLOR"]
@@ -1285,8 +1291,8 @@ def compare_terminal_yes(commands):
             if case in ("command", "probe", "verify", "failed"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
-if [ "$1" = --version ]; then echo fixture; exit 0; fi
 echo "$@" >> "$HOME/commands"
+if [ "$1" = --version ]; then echo fixture; exit 0; fi
 if [ "$2" = add ]; then
     if [ "$CASE" = failed ]; then echo failure >&2; exit 1; fi
     echo installed > "$HOME/installed"; exit 0
@@ -1301,7 +1307,7 @@ fi
                 stub.chmod(0o755)
                 env["CASE"] = case
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
-            if case in ("token", "invalid-token"):
+            if case in ("token", "invalid-token", "invalid-mixed"):
                 env["GITHITS_API_TOKEN"] = "fixture" if case == "token" else "   "
             elif case == "invalid-storage":
                 env["GITHITS_AUTH_STORAGE"] = "private-sentinel"
@@ -1321,6 +1327,8 @@ fi
                     args.remove("--no-guidance")
                 if case == "guidance" and run_number:
                     (home / ".agents/skills/githits-mcp/SKILL.md").unlink()
+                if case == "failed":
+                    (home / "commands").write_text("")
                 with ExitStack() as stack:
                     master, slave = terminal(stack)
                     termios.tcsetwinsize(slave, (24, width))
@@ -1334,6 +1342,13 @@ fi
                 # Progress is erased, and scan completions arrive in arbitrary order.
                 assert "Scanning " in text, (case, run_number, status, error[:240])
                 text = re.sub(r"[^\n]*\r\x1b\[2K", "", text)
+                if case == "failed":
+                    calls = (home / "commands").read_text().splitlines()
+                    phases = ["version" if c == "--version" else "get" if c.startswith("mcp get ")
+                              else "add" if c.startswith("mcp add ") else "other" for c in calls]
+                    assert phases.count("add") == 1 and status == 1, (
+                        case, Path(cli[0]).name, run_number, status, phases,
+                        "no tools" if "No supported AI coding tools" in text else "scan completed")
                 snapshot = {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
                             p.read_bytes() if p.is_file() else None
                             for tree in (home, cwd) for p in tree.rglob("*")}
@@ -1352,7 +1367,7 @@ fi
         ("command", 80, "--no-guidance"), ("failed", 80, "--no-guidance"),
         ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
         ("guidance-failure", 80, "--no-guidance"),
-        ("invalid-token", 80, "--no-guidance"),
+        ("invalid-token", 80, "--no-guidance"), ("invalid-mixed", 48, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
     ]
@@ -1375,14 +1390,13 @@ fi
                 assert left[0] == 1 and "Setup completed with errors." in right[1], label
                 assert "tool failed to configure" not in right[1], label
                 left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
+            if case == "invalid-mixed" and not i:
+                assert "GitHits CLI (local integrations)\n    Fix GITHITS_API_TOKEN" in right[1], label
+                assert "\n      npx -y githits@latest auth status" in right[1], label
             if case == "invalid-token" and not i:
-                # Interim until the paired TS correction. TS treats an invalid
-                # override and a refresh held only in memory as ready. The latter
-                # is exercised with a refused storage write in native tests.
-                assert "Ready" in left[1] and "Ready" not in right[1], label
+                assert "Ready" not in right[1], label
                 assert "GITHITS_API_TOKEN is set but empty." in right[1], label
                 assert "npx -y githits@latest auth status" in right[1] and "login" not in right[1], label
-                left = (left[0], right[1], *left[2:])
             for a, b in zip(left[1:3], right[1:3]):
                 assert a == b, (label, "".join(difflib.unified_diff(
                     a.splitlines(True), b.splitlines(True), n=1))[:1200])

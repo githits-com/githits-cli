@@ -10,6 +10,7 @@ import {
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
+import { getSystemErrorMap } from "node:util";
 import { ServiceUrlConfigError } from "@githits/core-internal";
 import { ExitPromptError } from "@inquirer/core";
 import { Command } from "commander";
@@ -22,7 +23,9 @@ import type {
 } from "../../services/exec-service.js";
 import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
+import { AuthStorageLockTimeoutError } from "../../services/locked-auth-storage.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
+import { AuthStoragePolicyError } from "../../services/mode-aware-file-auth-storage.js";
 import type {
   ConfirmChoice,
   PromptService,
@@ -36,7 +39,9 @@ import {
   createMockFileSystemService,
   createMockPromptService,
   createValidTokenData,
+  defaultClientRegistration,
 } from "../../services/test-helpers.js";
+import { TokenManager } from "../../services/token-manager.js";
 import type { LoginDependencies } from "../login.js";
 import {
   GITHITS_GUIDANCE_BLOCK,
@@ -6122,6 +6127,321 @@ describe("initAction", () => {
   });
 
   describe("login integration", () => {
+    it.each([-60000, 60000])(
+      "keeps refresh recovery in setup with expiry offset %d",
+      async (offset) => {
+        const deps = await createUnauthLoginDeps()();
+        const tokens = createValidTokenData({
+          createdAt: new Date(Date.now() - 7200_000).toISOString(),
+          expiresAt: new Date(Date.now() + offset).toISOString(),
+        });
+        const authStorage = createMockAuthStorage({
+          loadTokens: mock(async () => tokens),
+          loadClient: mock(async () => defaultClientRegistration),
+          saveTokens: mock(async () => {
+            throw new AuthStoragePolicyError("unavailable");
+          }),
+        });
+        const createLoginDeps = mock(() =>
+          createInitLoginDependencies(
+            { refreshFailureMode: "return-undefined" },
+            async (options) => {
+              const manager = new TokenManager({
+                ...deps,
+                authStorage,
+                ...options,
+              });
+              return {
+                ...deps,
+                authStorage,
+                hasValidToken: !!(await manager.getToken()),
+              };
+            },
+          ),
+        );
+        await initAction(
+          { yes: true, guidance: false },
+          {
+            fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+            promptService: createMockPromptService(),
+            execService: createMockExecService(),
+            createLoginDeps,
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(
+          output.match(/Could not save your refreshed GitHits sign-in/g),
+        ).toHaveLength(1);
+        expect(
+          output.match(/npx -y githits@latest login --force/g),
+        ).toHaveLength(1);
+        expect(output).not.toContain("Ready");
+        expect(getErrorOutput()).toEqual([]);
+        expect(deps.authService.refreshAccessToken).toHaveBeenCalledTimes(1);
+        expect(createLoginDeps).toHaveBeenCalledTimes(1);
+      },
+    );
+    it.each([false, true])(
+      "offers storage choices for unavailable keychain (shell override %s)",
+      async (shell) => {
+        const previous = process.env.GITHITS_AUTH_STORAGE;
+        if (shell) process.env.GITHITS_AUTH_STORAGE = "keychain";
+        else delete process.env.GITHITS_AUTH_STORAGE;
+        try {
+          await initAction(
+            { yes: true, guidance: false },
+            {
+              fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+              createLoginDeps: async () => {
+                throw new AuthStoragePolicyError(
+                  "private-path",
+                  "/home/test/.config/githits/config.toml",
+                );
+              },
+            },
+          );
+          const output = normalizeHumanOutput();
+          expect(output).toContain("Could not read your saved GitHits sign-in");
+          expect(output).toContain(
+            shell
+              ? "GITHITS_AUTH_STORAGE=file"
+              : "~/.config/githits/config.toml",
+          );
+          expect(output).not.toContain(
+            shell ? "[auth]" : "GITHITS_AUTH_STORAGE=file",
+          );
+          if (!shell)
+            expect(output).toContain(
+              "If the section already exists, update it.",
+            );
+          expect(output).not.toMatch(
+            /Login failed|private-path|Ready|Continuing without/,
+          );
+          expect(output.match(/npx -y githits@latest login/g)).toHaveLength(1);
+        } finally {
+          if (previous === undefined) delete process.env.GITHITS_AUTH_STORAGE;
+          else process.env.GITHITS_AUTH_STORAGE = previous;
+        }
+      },
+    );
+    it.each(["retry", "cancel"])(
+      "keeps guided %s after keychain read failure",
+      async (choice) => {
+        const fs = createFsWithDetection(["/home/test/.cline"]);
+        const promptService = createLocalFirstPromptService({
+          select: mock((message, choices, defaultValue) =>
+            Promise.resolve(
+              String(message).trim() === "What would you like to do?"
+                ? choice
+                : (defaultValue ?? choices[0]?.value),
+            ),
+          ),
+        });
+        let attempt = 0;
+        await initAction(
+          { guidance: false },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps: async () => {
+              if (++attempt === 1)
+                throw new AuthStoragePolicyError(
+                  "unavailable",
+                  "/home/test/.config/githits/config.toml",
+                );
+              return {
+                ...(await createUnauthLoginDeps()()),
+                hasValidToken: true,
+              };
+            },
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(output).toContain("Could not read your saved GitHits sign-in");
+        expect(output).not.toContain("Unlock or fix");
+        if (choice === "cancel")
+          expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+        else expect(output).toContain("Ready");
+      },
+    );
+    it.each([true, false])(
+      "retains callback port and browser choice after timeout (browser %s)",
+      async (browser) => {
+        const deps = await createUnauthLoginDeps()();
+        deps.authService.startCallbackServer = mock(async () => ({
+          result: new Promise<never>(() => {}),
+          close: async () => {},
+        }));
+        const original = setTimeout;
+        globalThis.setTimeout = ((callback: () => void, delay: number) =>
+          original(
+            callback,
+            delay === 300_000 ? 0 : delay,
+          )) as typeof setTimeout;
+        try {
+          await initAction(
+            { yes: true, guidance: false, port: 9001, browser },
+            {
+              fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+              createLoginDeps: async () => deps,
+            },
+          );
+          const output = normalizeHumanOutput();
+          expect(output).toContain("The browser link has expired.");
+          expect(output).toContain(
+            "npx -y githits@latest login --no-browser --port 9001",
+          );
+          expect(
+            output.includes("npx -y githits@latest login --port 9001"),
+          ).toBe(browser);
+          expect(output).not.toMatch(/Ready|Continuing without|Login failed/);
+        } finally {
+          globalThis.setTimeout = original;
+        }
+      },
+    );
+    it("keeps the override correction when MCP installation fails", async () => {
+      const fs = createFsWithDetection(["/home/test/.cline"]);
+      fs.atomicWriteFile = mock(async () => {
+        throw new Error("Read-only folder");
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            ...(await createUnauthLoginDeps()()),
+            envApiToken: "fixture\nline",
+            hasValidToken: true,
+          }),
+        },
+      );
+      expect(process.exitCode).toBe(1);
+      expect(normalizeHumanOutput()).toContain(
+        "GITHITS_API_TOKEN contains a line break",
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "npx -y githits@latest auth status",
+      );
+      expect(normalizeHumanOutput()).not.toMatch(
+        /Ready|MCP is configured|fixture|login/,
+      );
+    });
+    it("reports an unavailable client during early refresh instead of Ready", async () => {
+      const deps = await createUnauthLoginDeps()();
+      const tokens = createValidTokenData({
+        createdAt: new Date(Date.now() - 7200_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const authStorage = createMockAuthStorage({
+        loadTokens: mock(async () => tokens),
+        loadClient: mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        }),
+      });
+      const manager = new TokenManager({
+        ...deps,
+        authStorage,
+        refreshFailureMode: "return-undefined",
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => ({
+            ...deps,
+            hasValidToken: !!(await manager.getToken()),
+          }),
+        },
+      );
+      expect(normalizeHumanOutput()).toContain(
+        "Could not read your saved GitHits sign-in",
+      );
+      expect(normalizeHumanOutput()).not.toContain("Ready");
+      expect(deps.authService.refreshAccessToken).not.toHaveBeenCalled();
+      const requestManager = new TokenManager({ ...deps, authStorage });
+      expect(await requestManager.getToken()).toBeDefined();
+    });
+
+    it("preserves lock timeout recovery when the final save fails", async () => {
+      const deps = await createUnauthLoginDeps()();
+      deps.authStorage.saveAuthSession = mock(async (baseUrl: string) => {
+        if (!baseUrl.includes("__githits_storage_probe__"))
+          throw new AuthStorageLockTimeoutError(
+            "Timed out waiting for GitHits auth storage lock at ~/.githits/auth.lock. After stopping all GitHits CLI and MCP processes, remove this directory and retry.",
+          );
+      });
+      await initAction(
+        { yes: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection(["/home/test/.cline"]),
+          promptService: createMockPromptService(),
+          execService: createMockExecService(),
+          createLoginDeps: async () => deps,
+        },
+      );
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        "Timed out waiting for GitHits auth storage lock",
+      );
+      expect(output).toContain("remove this directory and retry.");
+      expect(output).toContain("npx -y githits@latest login --force");
+    });
+    it.each(["cancel", "continue_without_auth"])(
+      "keeps keychain recovery after confirming browser sign-in (%s)",
+      async (choice) => {
+        const fs = createFsWithDetection(["/home/test/.cline"]);
+        const deps = await createUnauthLoginDeps()();
+        deps.authStorage.loadTokens = mock(async () => {
+          throw new AuthStoragePolicyError(
+            "unavailable",
+            "/home/test/.config/githits/config.toml",
+          );
+        });
+        const promptService = createLocalFirstPromptService({
+          select: mock((message, choices, defaultValue) => {
+            if (String(message).trim() === "What would you like to do?") {
+              expect(JSON.stringify(choices)).not.toContain(
+                "githits@latest login",
+              );
+              return Promise.resolve(choice);
+            }
+            return Promise.resolve(defaultValue ?? choices[0]?.value);
+          }),
+        });
+        await initAction(
+          { guidance: false },
+          {
+            fileSystemService: fs,
+            promptService,
+            execService: createMockExecService(),
+            createLoginDeps: async () => deps,
+          },
+        );
+        const output = normalizeHumanOutput();
+        expect(output).toContain("Could not read your saved GitHits sign-in");
+        expect(deps.browserService.open).not.toHaveBeenCalled();
+        expect(output.match(/githits@latest login/g) ?? []).toHaveLength(
+          choice === "cancel" ? 0 : 1,
+        );
+        if (choice === "cancel") {
+          expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+          expect(output).not.toContain("Next Steps");
+        } else expect(output).toContain("Unlock or fix your system keychain");
+      },
+    );
     it("runs login flow and proceeds when already authenticated", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
@@ -6517,14 +6837,17 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
-    it("indents the storage error and prompts to continue when login cannot save credentials", async () => {
+    it("keeps hosted steps and gives one forced-login action after a guided save failure", async () => {
       const fs = createFsWithDetection([
         "/home/test/.cursor",
         "/home/test/.codeium/windsurf",
       ]);
       const promptService = createLocalFirstPromptService({
         select: mock((message, choices, defaultValue) => {
-          if (String(message).includes("Authentication failed")) {
+          if (String(message).trim() === "What would you like to do?") {
+            expect(JSON.stringify(choices)).not.toContain(
+              "githits@latest login",
+            );
             return Promise.resolve("continue_without_auth");
           }
           return Promise.resolve(defaultValue ?? choices[0]?.value);
@@ -6537,7 +6860,13 @@ describe("initAction", () => {
             saveAuthSession: mock((baseUrl: string) =>
               baseUrl.includes("__githits_storage_probe__")
                 ? Promise.resolve()
-                : Promise.reject(new Error("keychain write failed")),
+                : Promise.reject(
+                    Object.assign(new Error("ENOSPC: private-path"), {
+                      errno: [...getSystemErrorMap()].find(
+                        ([, [code]]) => code === "ENOSPC",
+                      )?.[0],
+                    }),
+                  ),
             ),
           }),
           browserService: createMockBrowserService(),
@@ -6555,30 +6884,20 @@ describe("initAction", () => {
         },
       );
 
-      const logCalls = getLogOutput();
-      expect(logCalls.join("\n")).toContain("Login failed: Sign-in completed");
-      expect(logCalls).toContain("    keychain write failed");
-      expect(
-        logCalls.some((msg) =>
-          msg.includes("Continuing without authentication"),
-        ),
-      ).toBe(true);
-      expect(
-        logCalls.some(
-          (msg) => msg.trim() === "npx -y githits@latest auth status",
-        ),
-      ).toBe(true);
-      expect(
-        logCalls.some(
-          (msg) => msg.trim() === "npx -y githits@latest login --force",
-        ),
-      ).toBe(true);
-      expect(logCalls.some((msg) => msg.trim() === "githits auth status")).toBe(
-        false,
+      const output = normalizeHumanOutput();
+      expect(output).toContain(
+        "Sign-in completed, but GitHits could not save it. No space left on device.",
       );
-      expect(
-        logCalls.some((msg) => msg.trim() === "githits login --force"),
-      ).toBe(false);
+      expect(output).not.toContain("private-path");
+      expect(output).not.toContain("Continuing without authentication");
+      expect(output).toContain("Complete sign-in in each tool");
+      expect(output).toContain(
+        "GitHits CLI (local integrations) Once credential storage works",
+      );
+      expect(output.match(/npx -y githits@latest login --force/g)).toHaveLength(
+        1,
+      );
+      expect(output).not.toContain("auth status");
       expect(fs.atomicWriteFile).toHaveBeenCalled();
     });
 
@@ -10465,6 +10784,7 @@ describe("registerInitCommand", () => {
 
     expect(result).toBe(deps);
     expect(containerFactory).toHaveBeenCalledWith({
+      onUnsavedRefresh: expect.any(Function),
       refreshFailureMode: "return-undefined",
     });
   });
@@ -10485,7 +10805,9 @@ describe("registerInitCommand", () => {
     );
 
     expect(result).toBe(deps);
-    expect(containerFactory).toHaveBeenCalledWith({});
+    expect(containerFactory).toHaveBeenCalledWith({
+      onUnsavedRefresh: expect.any(Function),
+    });
   });
 
   it("registers staged agent-safe init options", () => {

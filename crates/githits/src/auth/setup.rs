@@ -182,6 +182,17 @@ pub(crate) fn expired_callback_fixture(no_browser: bool, port: Option<u16>) -> O
 }
 
 #[cfg(test)]
+pub(crate) fn lock_timeout_fixture() -> Outcome {
+    let path = std::env::home_dir()
+        .unwrap()
+        .join(".githits")
+        .join("auth.lock");
+    let error = super::storage::file_error(super::lock::lock_timeout(&path));
+    let error = super::login::final_save_failure(error);
+    finish(StorageMode::Keychain, false, None, Err(error)).unwrap()
+}
+
+#[cfg(test)]
 pub(crate) fn failed_file_save_fixture() -> Outcome {
     let error = super::storage::file_error(std::io::Error::other("No space left on device"));
     let error = super::login::final_save_failure(error);

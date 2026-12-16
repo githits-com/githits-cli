@@ -12,6 +12,7 @@ import type {
   ClientRegistration,
   TokenData,
 } from "./auth-storage.js";
+import { formatSettingsPath } from "./config-diagnostics.js";
 import type { FileSystemService } from "./filesystem-service.js";
 
 const LOCK_DIR = "auth.lock";
@@ -289,7 +290,7 @@ export class LockedAuthStorage implements AuthStorage, AuthStorageLockProvider {
 
   private createLockTimeoutError(): AuthStorageLockTimeoutError {
     return new AuthStorageLockTimeoutError(
-      `Timed out waiting for GitHits auth storage lock at ${this.lockPath}. After stopping all GitHits CLI and MCP processes, remove this directory and retry.`,
+      `Timed out waiting for GitHits auth storage lock at ${formatSettingsPath(this.lockPath, this.fileSystemService)}. After stopping all GitHits CLI and MCP processes, remove this directory and retry.`,
     );
   }
 

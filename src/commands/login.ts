@@ -1,3 +1,4 @@
+import { getSystemErrorMap } from "node:util";
 import {
   getGitHitsEnvironment,
   isFetchTimeoutError,
@@ -23,9 +24,11 @@ import {
 import type { BrowserService } from "../services/browser-service.js";
 import { rethrowKeychainReadTimeout } from "../services/keyring-service.js";
 import {
+  AuthStorageLockTimeoutError,
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "../services/locked-auth-storage.js";
+import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { withCliAuthAttribution } from "../shared/oauth-attribution.js";
 import {
   addOAuthCallbackOptions,
@@ -44,6 +47,10 @@ export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
+  recovery?:
+    | { kind: "expired" }
+    | { kind: "unsaved"; reason: string }
+    | { kind: "keychain"; path: string };
   action?: string;
   retryable?: boolean;
 }
@@ -138,7 +145,10 @@ export async function loginFlow(
   try {
     existing = await authStorage.loadTokens(mcpUrl);
   } catch (error) {
-    return storageFailure(error);
+    const failure = storageFailure(error);
+    if (error instanceof AuthStoragePolicyError && error.keychainSettingsPath)
+      failure.recovery = { kind: "keychain", path: error.keychainSettingsPath };
+    return failure;
   }
 
   // Check if already logged in
@@ -253,11 +263,9 @@ export async function loginFlow(
 
   // Wait for callback with timeout
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Error(AUTH_TIMEOUT_MESSAGE);
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(
-      () => reject(new Error(AUTH_TIMEOUT_MESSAGE)),
-      TIMEOUT_MS,
-    );
+    timeoutId = setTimeout(() => reject(expired), TIMEOUT_MS);
   });
 
   let callback: Awaited<typeof callbackServer.result>;
@@ -270,7 +278,11 @@ export async function loginFlow(
     void callbackServer.close().catch(() => {});
     const msg =
       error instanceof Error ? error.message : "Authentication failed";
-    return { status: "failed", message: ensureTerminalPeriod(msg) };
+    return {
+      status: "failed",
+      message: ensureTerminalPeriod(msg),
+      ...(error === expired && { recovery: { kind: "expired" as const } }),
+    };
   }
 
   output.write("Sign-in callback received. Completing authentication...\n");
@@ -350,6 +362,7 @@ export async function loginFlow(
   } catch (error) {
     return {
       status: "failed",
+      recovery: { kind: "unsaved", reason: saveReason(error) },
       message: `${FINAL_SAVE_FAILURE_MESSAGE}\n${errorMessage(error)}`,
       ...(error instanceof KeychainReadTimeoutError && {
         code: "KEYCHAIN_TIMEOUT",
@@ -412,6 +425,23 @@ function storageFailure(error: unknown): LoginFlowResult {
     status: "failed",
     message: `${STORAGE_FAILURE_PREFIX}: ${errorMessage(error)}`,
   };
+}
+
+/** Keep setup diagnostics independent of Node's file paths and error prefixes. */
+function saveReason(error: unknown): string {
+  if (error instanceof AuthStoragePolicyError)
+    return "The system keychain is unavailable.";
+  if (
+    error instanceof KeychainReadTimeoutError ||
+    error instanceof AuthStorageLockTimeoutError
+  )
+    return errorMessage(error);
+  const errno = (error as NodeJS.ErrnoException | undefined)?.errno;
+  const reason =
+    typeof errno === "number" && getSystemErrorMap().get(errno)?.[1];
+  return reason
+    ? ensureTerminalPeriod(reason.charAt(0).toUpperCase() + reason.slice(1))
+    : "GitHits could not write the sign-in file.";
 }
 
 function errorMessage(error: unknown): string {

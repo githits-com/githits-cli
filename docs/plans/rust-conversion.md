@@ -1128,19 +1128,45 @@ out of the transport-neutral tool library.
        alone cannot separate these cases. Never launch a hosted login command
        in this path. Preserve manual instructions and the restart reminder
        after a command or file change, including partial success.
-     - **Paired correction immediately after A.** A session held only by
-       this process and an invalid environment token both make TypeScript
-       report Ready today. In native setup from the start, retain the
-       storage warning and recommend `login --force` for an unsaved refresh
-       without another exchange. For an invalid override show the staged
-       correction and no login command. Both continue installation without
-       claiming readiness. Record both interim differences until the
-       TypeScript correction and render both hosts for copy review.
-       Apply the same one-time forced-login recovery if a completed
-       browser sign-in could not be saved, including mixed or failed
-       installs and the TypeScript CLI skills route. If the keychain
-       cannot be read, report the failure once and give keychain,
-       automation and file storage choices in Next Steps.
+     - **TypeScript terminal sign-in after A.** Match native recovery
+       for guided and `--yes` setup. Keep the existing sign-in eligibility,
+       skip and fatal preflight rules. Share staged override validation
+       in the container. Let init capture a failed refresh save from the
+       token manager instead of printing the standalone warning. Add no
+       token reads. Keep the lock and login rechecks. Refresh at most once
+       per attempt. Carry typed outcomes for an unavailable
+       keychain, expired callback and unsaved browser sign-in from storage
+       and login. For these three and ordinary failures keep guided Retry,
+       Continue and Cancel. Ordinary failures keep recovery before the
+       prompt. For the three specific failures, show Next Steps only after
+       Continue and discard recovery on successful retry. An invalid
+       override or unsaved refresh
+       goes straight to installation without retry or browser login.
+       Preserve standalone login and staged output.
+       - Show one warning in Sign in and one action in Next Steps, including
+         mixed, failed and CLI skills installs. Never claim readiness on
+         these paths. Give the override correction and status command,
+         forced login after a failed save with the storage reason, and
+         login with the original browser and port choices after expiry.
+         For keychain reads show unlock, automation and plaintext choices,
+         respecting shell overrides and the active settings path.
+         Show CLI skills recovery under Next Steps after any reload
+         reminder, without claiming MCP was configured. Give the OS
+         reason for file errors without a Node error code or file path.
+       - Test early and expired refresh with a real token manager and
+         fake store and service. Check one exchange and one warning
+         (standalone stderr only outside init). Exercise unavailable
+         reads through migrating storage and expiry and save failures
+         through the login flow. Verify injected outcomes, text at two widths,
+         staged JSON, and isolated first and repeat PTY runs. Remove the
+         invalid override comparison exception. In the failing Codex
+         fixture verify each host reached one add and returned failure
+         on each run, reporting only the command phases and detection
+         outcome if the fixture missed the two-second probe deadline.
+         Fail even if both hosts miss it. Render both hosts for review,
+         including mixed and failed setup and TypeScript guided and
+         CLI skills success and failure. Update the setup output contract
+         and add a CLI patch fragment with no MCP package change.
      - **Two small TypeScript corrections after sign-in.** Exclude
        guidance failures from the number of failed MCP tools while
        retaining failure status and the guidance row. Compose only
