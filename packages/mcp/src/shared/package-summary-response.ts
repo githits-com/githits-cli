@@ -909,8 +909,13 @@ function formatLicenseEvidence(
   for (const archive of info.publishedArtifacts ?? []) {
     add(`Published archive: ${archive.archiveUrl}`);
     for (const { retrieval, originalAvailable } of archive.files) {
-      add(
-        `Member: ${retrieval.path ?? "path unavailable"} (original ${originalAvailable ? "available" : "unavailable"})`,
+      // A raw member identifier may contain significant whitespace.
+      const member =
+        retrieval.path === null
+          ? "path unavailable"
+          : JSON.stringify(retrieval.path);
+      lines.push(
+        `  Member: ${sanitizeTerminalText(member)} (original ${originalAvailable ? "available" : "unavailable"})`,
       );
       add(
         `Archive SHA-256: ${retrieval.archiveSha256} (reader revision ${retrieval.readerRevision})`,

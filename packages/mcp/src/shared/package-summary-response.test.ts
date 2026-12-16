@@ -728,12 +728,16 @@ describe("selected release and registry pointer", () => {
         repositoryUrl: "https://github.com/senchalabs/connect",
         commitSha,
         status: "classified",
-        files: [{ readTarget: { target, path: "LICENSE" } }],
+        files: [
+          { readTarget: { target, path: "LICENSE" } },
+          { readTarget: { target, path: "licenses/\tNOTICE" } },
+        ],
       },
     };
     const text = formatPackageSummaryTerminal(fixture, { verbose: true });
     expect(text).toContain("Identified expression: MIT");
     expect(text).toContain(`githits read '${target}' 'LICENSE'`);
+
     expect(
       formatPackageSummaryTerminal(fixture, { verbose: true, surface: "mcp" }),
     ).toContain(`read target="${target}" path="LICENSE"`);
@@ -750,7 +754,7 @@ describe("selected release and registry pointer", () => {
                 registry: "nuget",
                 name: "nunit",
                 version: "2.6.4",
-                path: "./license.txt",
+                path: "./License  Terms.txt",
                 archiveSha256: "b".repeat(64),
                 readerRevision: 1,
               },
@@ -761,9 +765,10 @@ describe("selected release and registry pointer", () => {
     };
     const archive = formatPackageSummaryTerminal(fixture, { verbose: true });
     expect(archive).toContain("Identified expression: zlib-acknowledgement");
-    expect(archive).toContain("./license.txt");
+    expect(archive).toContain('"./License  Terms.txt"');
     expect(archive).toContain("b".repeat(64));
     expect(archive).not.toContain(target);
+    expect(text).toContain(`githits read '${target}' $'licenses/\\x09NOTICE'`);
   });
 
   it("preserves the unpinned license label and scopes pinned license context", () => {
