@@ -380,16 +380,18 @@ export interface Dependencies {
   refreshSignIn?: TokenManager["refreshSignIn"];
 }
 
+export type InitAuthOptions = Pick<
+  TokenManagerDeps,
+  "refreshFailureMode" | "onUnsavedRefresh"
+>;
+
 export interface CreateContainerOptions {
-  onUnsavedRefresh?: TokenManagerDeps["onUnsavedRefresh"];
   /** Observe CLI Research dispatch, response headers, and rejected-attempt refresh. */
   onResearchAttempt?: (event: "dispatch" | "refresh" | Response) => void;
   /** Enabled only by interactive CLI commands and local stdio MCP. */
   openProviderRecovery?: boolean;
   /** Resolve stored OAuth immediately. Disable for MCP startup to avoid keychain prompts until first tool use. */
   resolveStoredToken?: boolean;
-  /** How stored OAuth refresh failures surface for this container's token manager, including later service refreshes. */
-  refreshFailureMode?: TokenManagerDeps["refreshFailureMode"];
   /** Client name for telemetry headers. Defaults to direct CLI mode. */
   clientName?: string;
   /** Optional per-request/client agent identity provider. */
@@ -423,8 +425,9 @@ interface NetworkClients {
 /** One credential provider and transport per host, shared by both endpoints. */
 function networkClients(
   local: LocalDependencies,
-  options: CreateContainerOptions,
-): NetworkClients & Pick<Dependencies, "mcpUrl" | "authService"> {
+  options: CreateContainerOptions & InitAuthOptions,
+): NetworkClients &
+  Pick<Dependencies, "mcpUrl" | "authService" | "tokenProvider"> {
   const fetchFn = createCliFetch();
   const authService = new AuthServiceImpl(fetchFn);
   const { authStorage, browserService, authDiagnostics, envApiToken } = local;
@@ -467,6 +470,7 @@ function networkClients(
   return {
     mcpUrl,
     authService,
+    tokenProvider,
     api() {
       const apiUrl = getApiUrl();
       const { onResearchAttempt } = options;
@@ -617,6 +621,51 @@ export async function createLocalMcpClients(
   return { services, api: getApi };
 }
 
+async function resolveApiToken(
+  local: LocalDependencies,
+  clients: Pick<Dependencies, "mcpUrl" | "tokenProvider">,
+  resolveStoredToken = true,
+): Promise<string | undefined> {
+  if (local.envApiToken) return local.envApiToken;
+  if (!resolveStoredToken) return undefined;
+  const token = await withTelemetrySpan("container.token.get", () =>
+    clients.tokenProvider.getToken(),
+  );
+  if (token === undefined)
+    await new AuthSessionMetadataStorage(local.fileSystemService).clear(
+      clients.mcpUrl,
+    );
+  return token;
+}
+
+/** Terminal MCP and CLI skills setup use sign-in without search or source clients. */
+export async function createInitAuthDependencies(
+  options: InitAuthOptions = {},
+): Promise<
+  Pick<
+    Dependencies,
+    | "authStorage"
+    | "authService"
+    | "browserService"
+    | "mcpUrl"
+    | "envApiToken"
+    | "hasValidToken"
+  >
+> {
+  return withTelemetrySpan("container.create-init-auth", async () => {
+    const local = await createLocalDependencies();
+    const clients = networkClients(local, options);
+    return {
+      authStorage: local.authStorage,
+      browserService: local.browserService,
+      authService: clients.authService,
+      mcpUrl: clients.mcpUrl,
+      envApiToken: local.envApiToken || undefined,
+      hasValidToken: (await resolveApiToken(local, clients)) !== undefined,
+    };
+  });
+}
+
 /** Direct CLI requests validate the network before token resolution or login. */
 export async function createContainer(
   options: CreateContainerOptions = {},
@@ -627,17 +676,11 @@ export async function createContainer(
     const api = clients.api();
     const tokenManager = api.tokenProvider;
     const source = clients.source();
-    let apiToken = local.envApiToken || undefined;
-    if (!apiToken && (options.resolveStoredToken ?? true)) {
-      apiToken = await withTelemetrySpan("container.token.get", () =>
-        api.tokenProvider.getToken(),
-      );
-      if (apiToken === undefined) {
-        await new AuthSessionMetadataStorage(local.fileSystemService).clear(
-          clients.mcpUrl,
-        );
-      }
-    }
+    const apiToken = await resolveApiToken(
+      local,
+      clients,
+      options.resolveStoredToken,
+    );
     return {
       ...local,
       authService: clients.authService,

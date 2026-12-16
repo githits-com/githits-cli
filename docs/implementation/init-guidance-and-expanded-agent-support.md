@@ -78,8 +78,9 @@ An unchanged skills install skips review/writes but still checks CLI auth.
 Authentication cancellation precedes writes; skipping or continuing without
 sign-in installs skills and prints login next steps without claiming readiness.
 Missing auth dependencies warn. Write/verification failures return nonzero.
-Ready requires both verified files and authenticated CLI. Shared-root visibility
-is disclosed, and a new agent session loads the installed skills.
+The success row requires verified skill files and CLI sign-in. It makes no
+claim about service readiness. Setup discloses shared-root visibility, and a
+new agent session loads the installed skills.
 
 `--remote` and `--local` are mutually exclusive profile selectors and bypass
 that profile prompt. `--remote --no-guidance` configures hosted MCP without

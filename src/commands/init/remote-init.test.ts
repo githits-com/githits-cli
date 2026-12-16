@@ -516,7 +516,7 @@ describe("remote init profile", () => {
     expect(f.files[CLINE]).toBe("{ malformed");
     expect(process.exitCode).toBe(1);
     expect(f.createLoginDeps).not.toHaveBeenCalled();
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
     f.files[CLINE] = "{}";
     process.exitCode = 0;
     f.deps.promptService.checkbox = defaultCheckbox;

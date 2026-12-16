@@ -12,8 +12,8 @@ import {
 import { ExitPromptError } from "@inquirer/core";
 import type { Command } from "commander";
 import {
-  type CreateContainerOptions,
-  createContainer,
+  createInitAuthDependencies,
+  type InitAuthOptions,
   readStagedSignIn,
   type StagedSignIn,
 } from "../../container.js";
@@ -168,11 +168,11 @@ export interface InitLoginDependencies extends LoginDependencies {
 }
 
 export interface InitLoginDependencyOptions {
-  refreshFailureMode?: CreateContainerOptions["refreshFailureMode"];
+  refreshFailureMode?: InitAuthOptions["refreshFailureMode"];
 }
 
 type InitContainerFactory = (
-  options?: CreateContainerOptions,
+  options?: InitAuthOptions,
 ) => Promise<InitLoginDependencies>;
 
 /**
@@ -183,7 +183,7 @@ type InitContainerFactory = (
  */
 export async function createInitLoginDependencies(
   options: InitLoginDependencyOptions = {},
-  containerFactory: InitContainerFactory = createContainer,
+  containerFactory: InitContainerFactory = createInitAuthDependencies,
 ): Promise<InitLoginDependencies> {
   let unsavedRefresh: string | undefined;
   const deps = await containerFactory({
@@ -5726,7 +5726,12 @@ async function runCliSkillsSetup(
   if (hasSharedGuidanceOutcome(guidance, fs, scope))
     printSharedGuidanceVisibility(scope);
   if (auth === "authenticated")
-    printTask("success", "GitHits CLI is ready", undefined, useColors);
+    printTask(
+      "success",
+      "CLI skills installed. You are signed in to GitHits.",
+      undefined,
+      useColors,
+    );
   else {
     printTask(
       "warning",
