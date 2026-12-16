@@ -602,7 +602,10 @@ pub(super) async fn install_agent<'a>(
             agent.retry = command;
             Some(message)
         }
-        Outcome::Absent | Outcome::Removed | Outcome::PiUnchecked { .. } => unreachable!("install"),
+        Outcome::Absent
+        | Outcome::Removed
+        | Outcome::PiStillInstalled(_)
+        | Outcome::PiUnchecked { .. } => unreachable!("install"),
     };
     if agent.message.is_some() {
         agent.status = Status::Failed;

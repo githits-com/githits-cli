@@ -1303,6 +1303,11 @@ out of the transport-neutral tool library.
    removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
    shared-root protection, failed removals and CLI-only installs. Exercise
    `init --yes uninstall`, inherited `--project` and unknown init actions.
+   - Deliver redirected and `--yes` paths first. Until B provides shared
+     prompts, refuse interactive removal without `--yes` before scanning.
+   - Before cutover, connect scope, tool selection and project confirmation
+     to B's prompt layer. Test refusal, cancellation, individual selections
+     and shared guidance with the TypeScript terminal oracle.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep
@@ -1483,6 +1488,10 @@ either local MCP or the isolated skills CLI shim. See
 [native Rust comparisons](../../eval/agentic/README.md#native-rust-comparisons).
 
 ## Cutover (Phase 7 distribution)
+
+Match the root help Research example (`githits research npm:express "How?"`)
+and pass `bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits`
+without weakening the exact command inventory or the subsequent help checks.
 
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).

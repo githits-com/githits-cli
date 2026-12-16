@@ -3,14 +3,20 @@ use crate::terminal;
 use regex::Regex;
 use std::env;
 
-struct Printer {
+pub(in crate::init) enum Recovery {
+    Retry,
+    Check(String),
+    Pi(String),
+}
+
+pub(in crate::init) struct Printer {
     width: usize,
     tokens: Regex,
     depth: u8,
 }
 
 impl Printer {
-    fn new(catalog: &Catalog, no_color: bool) -> Self {
+    pub(in crate::init) fn new(catalog: &Catalog, no_color: bool) -> Self {
         let names = catalog
             .hosts
             .values()
@@ -36,11 +42,44 @@ impl Printer {
         }
     }
 
-    fn prose(&self, text: &str) {
+    pub(in crate::init) fn prose(&self, text: &str) {
         for line in self.wrap(text) {
             println!("{line}");
         }
     }
+
+    pub(in crate::init) fn problems(&self, problems: &[(String, Recovery)], retry: &str) -> String {
+        let mut lines = Vec::new();
+        for (reason, fix) in problems {
+            lines.extend(self.wrap(&format!("  - {reason}")));
+            let check = match fix {
+                Recovery::Retry => continue,
+                Recovery::Check(text) => text.clone(),
+                Recovery::Pi(binary) => {
+                    let pi = pi_executable(binary);
+                    lines.push(format!(
+                        "      {}",
+                        self.command(&format!("{pi} remove npm:pi-mcp-adapter"))
+                    ));
+                    format!("Check that `{pi} list` no longer shows it")
+                }
+            };
+            let end = if problems.len() == 1 {
+                ", then run this again:"
+            } else {
+                "."
+            };
+            lines.extend(self.wrap(&format!("    {check}{end}")));
+        }
+        if matches!(problems, [(_, Recovery::Check(_) | Recovery::Pi(_))]) {
+            lines.push(format!("      {}", self.command(retry)));
+        } else {
+            lines.push("  Then run this again:".into());
+            lines.push(format!("    {}", self.command(retry)));
+        }
+        lines.join("\n")
+    }
+
     fn wrap(&self, text: &str) -> Vec<String> {
         let mut lines = Vec::new();
         let body = text.trim_start();
@@ -86,7 +125,7 @@ impl Printer {
         format!("{emphasis}\x1b[{code}m{text}\x1b[0m")
     }
 
-    fn command(&self, command: &str) -> String {
+    pub(in crate::init) fn command(&self, command: &str) -> String {
         self.paint(command, 4, true)
     }
 
@@ -457,39 +496,24 @@ pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String 
     printer.wrap(text).join("\n")
 }
 
-// The uninstall presenter supplies the retry command, including the user's original flags.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "native uninstall will consume this summary")
-)]
-pub(in crate::init) fn pi_unchecked(
-    catalog: &Catalog,
-    binary: &str,
-    settings: Option<&str>,
-    retry: &str,
-) -> (&'static str, String) {
-    let printer = Printer::new(catalog, true);
+pub(in crate::init) fn pi_unchecked(binary: &str, settings: Option<&str>) -> (String, Recovery) {
     let command = pi_executable(binary);
     let (reason, recovery) = if let Some(path) = settings {
         (
             format!(
                 "Pi could not read `{path}`. GitHits left the pi-mcp-adapter package unchanged."
             ),
-            format!("Fix the file and run `{command} list` to check it, then run this again:"),
+            format!("Fix the file and run `{command} list` to check it"),
         )
     } else {
         (
             format!(
-                "Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
+                "Pi: Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
             ),
-            format!("Run `{command} list` to see the error, then run this again:"),
+            format!("Run `{command} list` to see the error"),
         )
     };
-    let mut lines = printer.wrap(&format!("    - Pi: {reason}"));
-    lines.push(String::new());
-    lines.extend(printer.wrap(&recovery));
-    lines.push(format!("\n  {retry}"));
-    ("pi-mcp-adapter left unchanged", lines.join("\n"))
+    (reason, Recovery::Check(recovery))
 }
 
 mod install;

@@ -492,6 +492,19 @@ fn pi_executable(binary: &str) -> String {
     }
 }
 
+pub(super) fn codex_check(paths: &Paths<'_>) -> String {
+    let location = (paths.variable)("CODEX_HOME")
+        .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
+        .map(|home| {
+            format!(
+                " with `CODEX_HOME` set to `{}`,",
+                super::join(paths.cwd, &home).display()
+            )
+        })
+        .unwrap_or_default();
+    format!("From your home folder,{location} run `codex mcp get githits`")
+}
+
 pub(super) fn check_failure(
     host: &str,
     paths: &Paths<'_>,
@@ -505,21 +518,7 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
-        FailedCheck::Codex => {
-            let location = (paths.variable)("CODEX_HOME")
-                .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
-                .map(|home| {
-                    format!(
-                        " with `CODEX_HOME` set to `{}`,",
-                        super::join(paths.cwd, &home).display()
-                    )
-                })
-                .unwrap_or_default();
-            (
-                format!("From your home folder,{location} run `codex mcp get githits`"),
-                "to check the GitHits entry",
-            )
-        }
+        FailedCheck::Codex => (codex_check(paths), "to check the GitHits entry"),
         FailedCheck::Pi(binary, scope) => (
             format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
             if *scope == Scope::User {

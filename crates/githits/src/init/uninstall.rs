@@ -1,0 +1,546 @@
+//! Selection and consent are separate from the shared file and command transactions.
+use super::config::{Selection, file};
+use super::executor::{Change, Execution, Outcome, Plan};
+use super::guidance::{self, mutation};
+use super::report::{
+    self,
+    text::{Printer, Recovery},
+};
+use super::status::{Check, FailedCheck, Scan, State};
+use super::{Action, Catalog, Method, Paths, Profile, Scope};
+use futures_util::future::join_all;
+use std::{env, fs, io::IsTerminal, path::Path, process::ExitCode};
+
+#[derive(clap::Args)]
+#[command(args_override_self = true)]
+pub(crate) struct UninstallArgs {
+    /// Remove GitHits from all configured tools without prompting.
+    #[arg(short = 'y', long)]
+    pub(super) yes: bool,
+    /// Remove GitHits from the current project only.
+    #[arg(long)]
+    pub(super) project: bool,
+    /// Keep GitHits skills and managed instructions.
+    #[arg(long)]
+    keep_guidance: bool,
+    #[arg(long, hide = true)]
+    pub(super) no_color: bool,
+}
+
+pub(super) fn command(project: bool, yes: bool, keep_guidance: bool) -> String {
+    let scope = if project { " --project" } else { "" };
+    let yes = if yes { " --yes" } else { "" };
+    let keep = if keep_guidance {
+        " --keep-guidance"
+    } else {
+        ""
+    };
+    format!("npx -y githits@latest uninstall{scope}{yes}{keep}")
+}
+
+impl UninstallArgs {
+    pub(super) fn command(&self, yes: bool) -> String {
+        command(self.project, yes, self.keep_guidance)
+    }
+    pub(super) fn project_instruction(&self) -> &'static str {
+        if self.keep_guidance {
+            "To remove GitHits from this project's MCP files, run:"
+        } else {
+            "To remove GitHits from this project's MCP files and guidance, run:"
+        }
+    }
+
+    pub(crate) async fn run(self) -> ExitCode {
+        let catalog = Catalog::load();
+        let printer = Printer::new(&catalog, self.no_color);
+        let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        if !self.yes && (interactive || !self.project) {
+            printer.prose(if interactive {
+                "  Interactive uninstall is unavailable in this native build. No changes made."
+            } else {
+                "  Uninstall needs confirmation. No changes made."
+            });
+            for (project, label) in [
+                (false, "all configured tools for your user account"),
+                (true, "the current project"),
+            ] {
+                printer.prose(&format!("  To remove GitHits from {label}, run:"));
+                println!(
+                    "    {}",
+                    printer.command(&command(project, true, self.keep_guidance))
+                );
+            }
+            return if interactive {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            };
+        }
+        let Some(home) = env::home_dir() else {
+            eprintln!("Could not locate the home directory.");
+            return ExitCode::FAILURE;
+        };
+        let Ok(cwd) = env::current_dir() else {
+            eprintln!("Could not locate the working directory.");
+            return ExitCode::FAILURE;
+        };
+        let paths = Paths {
+            home: &home,
+            cwd: &cwd,
+            variable: &|key| env::var(key).ok(),
+        };
+        let mut removal = Removal {
+            catalog: &catalog,
+            paths: &paths,
+            printer,
+            retry: self.command(true),
+            problems: Vec::new(),
+            reported: false,
+        };
+        if self.project {
+            removal.project(&self).await
+        } else {
+            removal.user(self.keep_guidance).await
+        }
+    }
+}
+
+struct Removal<'a> {
+    catalog: &'a Catalog,
+    paths: &'a Paths<'a>,
+    printer: Printer,
+    retry: String,
+    problems: Vec<(String, Recovery)>,
+    reported: bool,
+}
+
+impl<'a> Removal<'a> {
+    async fn project(&mut self, args: &UninstallArgs) -> ExitCode {
+        let paths = self.paths;
+        let cwd = paths.cwd;
+        let catalog = self.catalog;
+        let ids: Vec<_> = catalog.hosts.keys().map(String::as_str).collect();
+        let all = ids.as_slice();
+        let marker = cwd.join(".githits/init/project-setup.json");
+        let mut plans = Vec::new();
+        for plan in catalog.project_removals(paths) {
+            match file::has_entry(&plan.route) {
+                Ok(true) => plans.push(plan),
+                Ok(false) => (),
+                Err(error) => self.file_failure(&plan.route.path, &error),
+            }
+        }
+        let legacy = match marker.try_exists() {
+            Ok(found) => found,
+            Err(_) => {
+                self.fail(&format!(
+                    "Could not check the old project setup marker at `{}`.",
+                    paths.display(&marker)
+                ));
+                false
+            }
+        };
+        if !args.yes {
+            if legacy
+                || !plans.is_empty()
+                || (!args.keep_guidance && guidance::Plan::has_removals(all, Scope::Project, cwd))
+            {
+                for (reason, _) in &self.problems {
+                    self.printer.prose(&format!("  - {reason}"));
+                }
+                self.printer
+                    .prose("  Project uninstall needs confirmation. No changes made.");
+                self.printer
+                    .prose(&format!("  {}", args.project_instruction()));
+                println!("    {}", self.printer.command(&self.retry));
+                return ExitCode::SUCCESS;
+            }
+            if args.keep_guidance {
+                self.kept(all, Scope::Project, cwd);
+            }
+            return self.finish();
+        }
+        for plan in plans {
+            self.execute(&plan).await;
+        }
+        if legacy {
+            match fs::remove_file(&marker) {
+                Ok(()) => self.change("Removed old project setup marker", &marker),
+                Err(_) => self.fail(&format!(
+                    "Could not remove the old project setup marker at `{}`.",
+                    paths.display(&marker)
+                )),
+            }
+        }
+        if args.keep_guidance {
+            self.kept(all, Scope::Project, cwd);
+        } else {
+            self.guidance(all, &[], Scope::Project, cwd);
+        }
+
+        self.finish()
+    }
+
+    async fn user(&mut self, keep_guidance: bool) -> ExitCode {
+        let catalog = self.catalog;
+        let paths = self.paths;
+        let all: Vec<_> = catalog.hosts.keys().map(String::as_str).collect();
+        let mut scans = join_all(all.iter().map(|id| async {
+            (
+                *id,
+                catalog
+                    .scan_host(id, paths, Scope::User, Some(Profile::Local), Action::Remove)
+                    .await,
+            )
+        }))
+        .await;
+        // Keep the same stable configured-first order as the setup scan.
+        scans.sort_by_key(|(_, scan)| match scan.state {
+            State::Checked(Check::Configured) => 0,
+            State::NotDetected => 2,
+            _ => 1,
+        });
+        let (plans, detected) = self.user_plans(&scans).await;
+        self.remove_selected(&plans, &detected, None, keep_guidance)
+            .await;
+        self.finish()
+    }
+
+    async fn user_plans<'b>(
+        &mut self,
+        scans: &'b [(&'b str, Scan)],
+    ) -> (Vec<Plan<'b>>, Vec<&'b str>)
+    where
+        'a: 'b,
+    {
+        let mut plans = Vec::new();
+        let mut detected = Vec::new();
+        for (id, scan) in scans {
+            if scan.state == State::NotDetected && *id != "pi" {
+                continue;
+            }
+            let previous = self.problems.len();
+            let plan = self.inspect(id, scan).await;
+            // A missing Pi executable only matters if its stale file
+            // needs removal or could not be inspected.
+            if scan.state != State::NotDetected || plan.is_some() || self.problems.len() != previous
+            {
+                detected.push(*id);
+            }
+            plans.extend(plan);
+        }
+        (plans, detected)
+    }
+
+    // None means scope-wide consent. A checkbox selection authorizes only
+    // those tools, and a failed removal still needs its guidance.
+    async fn remove_selected(
+        &mut self,
+        plans: &[Plan<'_>],
+        detected: &[&str],
+        selected: Option<&[&str]>,
+        keep_guidance: bool,
+    ) {
+        let mut removed = Vec::new();
+        for plan in plans {
+            if selected.is_none_or(|ids| ids.contains(&plan.id)) && self.execute(plan).await {
+                removed.push(plan.id);
+            }
+        }
+        let home = self.paths.home;
+        if keep_guidance || selected.is_none() || plans.is_empty() {
+            let all: Vec<_> = self.catalog.hosts.keys().map(String::as_str).collect();
+            if keep_guidance {
+                self.kept(&all, Scope::User, home);
+            } else {
+                self.guidance(&all, &[], Scope::User, home);
+            }
+        } else {
+            let protected: Vec<_> = detected
+                .iter()
+                .copied()
+                .filter(|id| !removed.contains(id))
+                .collect();
+            self.guidance(&removed, &protected, Scope::User, home);
+        }
+    }
+
+    async fn inspect<'b>(&mut self, id: &'b str, scan: &'b Scan) -> Option<Plan<'b>>
+    where
+        'a: 'b,
+    {
+        let name = &self.catalog.hosts[id].name;
+        let plan = self
+            .catalog
+            .plan(id, self.paths, Scope::User, scan, Action::Remove)
+            .await;
+        let Some(plan) = plan else {
+            if let Some(source) = &scan.failed_check {
+                self.check_failure(name, source, false);
+            } else {
+                self.fail(&format!("Could not check {name}."));
+            }
+            return None;
+        };
+        if plan.route.method == Method::Cli {
+            return (scan.state != State::Checked(Check::NotConfigured)).then_some(plan);
+        }
+        match file::has_entry(&plan.route) {
+            Ok(false) if !plan.adapter_present => {
+                if let Some((binary, settings)) = plan.unchecked_pi() {
+                    self.problems
+                        .push(report::text::pi_unchecked(binary, settings.as_deref()));
+                }
+                None
+            }
+            Ok(_) => Some(plan),
+            Err(error) => {
+                self.file_failure(&plan.route.path, &error);
+                None
+            }
+        }
+    }
+
+    async fn execute(&mut self, plan: &Plan<'_>) -> bool {
+        let name = &self.catalog.hosts[plan.id].name;
+        let Execution {
+            outcome,
+            changes,
+            warnings,
+        } = plan.execute(Selection::Preserve).await;
+        for change in changes {
+            match change {
+                Change::File { path, change } if change != file::Change::Unchanged => {
+                    self.change("Removed GitHits from", &path)
+                }
+                Change::Command { command, ran: true } => {
+                    self.reported = true;
+                    println!("  Ran: {command}");
+                }
+                _ => (),
+            }
+        }
+        for warning in warnings {
+            self.printer.prose(&format!("  Warning: {warning}"));
+        }
+        match outcome {
+            Outcome::Absent if plan.id == "codex-cli" => {
+                self.printer.prose(&format!("  {name} - not configured"));
+                self.reported = true;
+                return true;
+            }
+            Outcome::Removed | Outcome::Absent => return true,
+            Outcome::PiStillInstalled(binary) => {
+                self.problems.push((
+                    "Pi still lists pi-mcp-adapter under User packages. Remove it:".into(),
+                    Recovery::Pi(binary),
+                ));
+            }
+            Outcome::FileFailed(error) => self.file_failure(&plan.route.path, &error),
+            Outcome::CheckFailed { source, after } => self.check_failure(name, &source, after),
+            Outcome::PiUnchecked { binary, settings } => {
+                self.problems
+                    .push(report::text::pi_unchecked(&binary, settings.as_deref()));
+            }
+            Outcome::Failed(message) => self.problems.push((
+                format!("{name}: {message}"),
+                Recovery::Check("Run it yourself to see the error".into()),
+            )),
+            Outcome::VerificationFailed(State::Checked(_)) if plan.route.method == Method::Cli => {
+                let check = match plan.id {
+                    "codex-cli" => format!(
+                        "{} to check the GitHits entry",
+                        report::codex_check(self.paths)
+                    ),
+                    "gemini-cli" => "Run `gemini mcp list` to check".into(),
+                    _ => format!(
+                        "Check `{}` for the GitHits entry",
+                        self.paths.display(&plan.route.path)
+                    ),
+                };
+                self.problems.push((
+                    format!("{name} still lists GitHits after removal."),
+                    Recovery::Check(check),
+                ));
+            }
+            Outcome::VerificationFailed(state) => self.fail(&match state {
+                State::NotDetected => {
+                    format!("Could not confirm removal because {name} was no longer detected.")
+                }
+                _ if plan.id == "pi" => {
+                    format!(
+                        "Pi is still configured. Check `{}` and run `pi list`.",
+                        self.paths.display(&plan.route.path)
+                    )
+                }
+                _ => format!("{name} still lists GitHits after removal."),
+            }),
+            Outcome::Unchanged | Outcome::Success | Outcome::RepairFailed { .. } => {
+                unreachable!("setup outcome in removal")
+            }
+        }
+        false
+    }
+
+    fn kept(&mut self, ids: &[&str], scope: Scope, base: &Path) {
+        if guidance::Plan::has_removals(ids, scope, base) {
+            self.printer
+                .prose("  Kept GitHits guidance (--keep-guidance).");
+            self.reported = true;
+        }
+    }
+
+    fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
+        let result = guidance::Plan::uninstall(ids, protected, scope, base);
+        let shared = base.join(".agents/skills");
+        if self.reported
+            && result.failures.is_empty()
+            && result.protected == 0
+            && result
+                .changes
+                .iter()
+                .all(|change| change.effect == mutation::Effect::Unchanged)
+        {
+            self.printer.prose("  GitHits guidance unchanged.");
+        }
+        let mut removed_shared = false;
+        for change in result.changes {
+            if change.effect == mutation::Effect::Removed {
+                removed_shared |= change.path.starts_with(&shared);
+                self.change(
+                    if change.skill {
+                        "Removed skill file"
+                    } else {
+                        "Removed GitHits instructions from"
+                    },
+                    &change.path,
+                );
+            }
+        }
+        if removed_shared {
+            self.printer.prose(&format!(
+                "  `{}` is shared, so other tools that read it no longer see these skills.",
+                self.paths.display(&shared)
+            ));
+        }
+        for failure in result.failures {
+            let mutation::Failure::Cleanup(path, error) = failure else {
+                unreachable!("install failure during removal")
+            };
+            self.file_failure(&path, &error);
+        }
+    }
+
+    fn change(&mut self, label: &str, path: &Path) {
+        println!("  {label} {}", self.paths.display(path));
+        self.reported = true;
+    }
+    fn check_failure(&mut self, name: &str, source: &FailedCheck, after: bool) {
+        let detail =
+            report::check_failure(name, self.paths, source, after.then_some(Action::Remove));
+        self.fail(&format!("{detail}."));
+    }
+    fn file_failure(&mut self, path: &Path, error: &file::Error) {
+        let name = self.paths.display(path);
+        let detail = match error {
+            file::Error::InvalidUtf8 => {
+                format!("`{name}` is not valid UTF-8 text. Save it as UTF-8.")
+            }
+            file::Error::InvalidConfig(Some(detail)) => format!("`{name}` {detail}. Fix the file."),
+            file::Error::Read(_) => format!("Could not read `{name}`. Check file permissions."),
+            file::Error::Write(_) => format!("Could not update `{name}`. Check file permissions."),
+            _ => format!(
+                "Could not safely update `{name}`. Check the file and remove the GitHits entry manually."
+            ),
+        };
+        self.fail(&detail);
+    }
+    fn fail(&mut self, message: &str) {
+        self.problems.push((message.into(), Recovery::Retry));
+    }
+    fn finish(&self) -> ExitCode {
+        if !self.problems.is_empty() {
+            println!("{}", self.printer.problems(&self.problems, &self.retry));
+            self.printer.prose("  Uninstall completed with errors.");
+            ExitCode::FAILURE
+        } else {
+            if !self.reported {
+                self.printer.prose("  Nothing to uninstall.");
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn selection_preserves_shared_guidance_for_retained_and_failed_tools() {
+        let catalog = Catalog::load();
+        for failure in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path();
+            let paths = Paths {
+                home,
+                cwd: home,
+                variable: &|_| None,
+            };
+            let scan = |state| Scan {
+                state,
+                profile: Profile::Local,
+                available: None,
+                command_alias: None,
+                local_alias: None,
+                failed_check: None,
+                file_error: None,
+                config_path: None,
+            };
+            let scans = [
+                ("cline", scan(State::Checked(Check::Configured))),
+                ("cursor", scan(State::Checked(Check::Configured))),
+                ("pi", scan(State::NotDetected)),
+            ];
+            for id in ["cline", "cursor"] {
+                let route = catalog
+                    .route(&catalog.hosts[id], &paths, Scope::User, Profile::Local)
+                    .unwrap();
+                fs::create_dir_all(route.path.parent().unwrap()).unwrap();
+                fs::write(&route.path, r#"{"mcpServers":{"GitHits":{}}}"#).unwrap();
+            }
+            let shared = home.join(".agents/skills/githits-code/SKILL.md");
+            let historical = home.join(".cline/skills/githits-mcp/SKILL.md");
+            for path in [&shared, &historical] {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "old").unwrap();
+            }
+            let mut removal = Removal {
+                catalog: &catalog,
+                paths: &paths,
+                printer: Printer::new(&catalog, true),
+                retry: command(false, false, false),
+                problems: Vec::new(),
+                reported: false,
+            };
+            let (plans, detected) = removal.user_plans(&scans).await;
+            assert_eq!(detected, ["cline", "cursor"]);
+            let cursor = &plans[1].route.path;
+            let selected: &[&str] = if failure {
+                fs::write(cursor, "{").unwrap();
+                &detected
+            } else {
+                &["cline"]
+            };
+            let original = fs::read(cursor).unwrap();
+            removal
+                .remove_selected(&plans, &detected, Some(selected), false)
+                .await;
+            assert_eq!(!removal.problems.is_empty(), failure);
+            assert!(!file::has_entry(&plans[0].route).unwrap());
+            assert_eq!(fs::read(cursor).unwrap(), original);
+            assert!(shared.exists());
+            assert!(!historical.exists());
+        }
+    }
+}

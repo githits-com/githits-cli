@@ -64,6 +64,8 @@ enum Command {
     Login(auth::LoginArgs),
     /// Connect GitHits to your coding agents.
     Init(init::InitArgs),
+    /// Remove GitHits MCP configuration and supporting guidance.
+    Uninstall(init::UninstallArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -146,7 +148,9 @@ async fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().collect();
     // Init also accepts the TypeScript root spelling before the subcommand.
     if args.get(1).is_some_and(|arg| arg == "--no-color")
-        && args.get(2).is_some_and(|arg| arg == "init")
+        && args
+            .get(2)
+            .is_some_and(|arg| arg == "init" || arg == "uninstall")
     {
         args.swap(1, 2);
     }
@@ -162,6 +166,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
         Command::Init(args) => args.run().await,
+        Command::Uninstall(args) => args.run().await,
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -681,6 +686,8 @@ mod tests {
                 "init",
                 "Setup handles sign-in after the user chooses tools.",
             ),
+            ("uninstall", "Local removal never starts sign-in."),
+            ("init uninstall", "Alias for local removal."),
             ("mcp", "Setup instructions and stdio never start sign-in."),
             (
                 "mcp start",

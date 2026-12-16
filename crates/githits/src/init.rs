@@ -37,6 +37,8 @@ mod install;
 mod report;
 mod status;
 mod terminal;
+mod uninstall;
+pub(crate) use uninstall::UninstallArgs;
 #[cfg(test)]
 mod tests;
 

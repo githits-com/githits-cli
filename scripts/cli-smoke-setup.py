@@ -1240,6 +1240,42 @@ path.write_text(json.dumps({"mcpServers":servers}))
     print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
 
 
+def check_uninstall_terminal(native):
+    import select
+
+    # Until guided input lands, a terminal must neither imply consent nor
+    # silently fall back to redirected instructions.
+    for args, interactive in [(["uninstall"], True),
+                              (["init", "uninstall", "--project"], True),
+                              (["uninstall", "--keep-guidance"], False)]:
+        with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+            home = Path(root)
+            path = home / ".cursor/mcp.json"
+            path.parent.mkdir()
+            original = b'{"mcpServers":{"githits":{}}}'
+            path.write_bytes(original)
+            master, slave = terminal(stack)
+            result = subprocess.run(
+                [*native, *args], cwd=root,
+                env=dict(HOME=root, PATH=root, NO_COLOR="1", npm_lifecycle_event="npx"),
+                stdin=slave if interactive else subprocess.DEVNULL,
+                stdout=slave, stderr=slave, timeout=10,
+            )
+            # macOS discards unread output when the last slave closes.
+            chunks = []
+            while select.select([master], [], [], 0)[0]:
+                chunks.append(master.read(4096))
+            output = b"".join(chunks).decode().replace("\r", "")
+            assert result.returncode == int(interactive) and path.read_bytes() == original
+            assert all(len(line) <= 48 or line.startswith("    npx ") for line in output.splitlines()), output
+            if interactive:
+                assert "Interactive uninstall is unavailable" in output, output
+                assert "    npx -y githits@latest uninstall --yes" in output
+                assert "    npx -y githits@latest uninstall --project --yes" in output
+            else:
+                assert "    npx -y githits@latest uninstall --project --yes --keep-guidance" in output
+
+
 def compare_terminal_yes(commands):
     """Only isolated homes and stubs. Never let a test open a browser."""
     import difflib
@@ -1469,11 +1505,14 @@ def main():
 
     commands = (typescript, native)
     if os.name != "nt":
+        check_uninstall_terminal(native)
         compare_terminal_yes(commands)
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")
     compare_init(commands)
+    from compare_uninstall import compare_uninstall
+    compare_uninstall(commands)
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")
