@@ -119,7 +119,7 @@ async function run(): Promise<unknown> {
             status: "failed",
             message: formatPiInspectionSummary(
               inspection.piFailure,
-              "githits uninstall --yes",
+              "npx -y githits@latest uninstall --yes",
             ),
           };
           break;

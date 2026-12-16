@@ -31,7 +31,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
         "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.".into(),
     ];
     if legacy {
-        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.".into());
+        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.".into());
     }
     instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.".into());
     Manual { url, instructions }

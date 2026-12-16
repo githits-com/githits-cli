@@ -605,7 +605,12 @@ After successful cleanup, another guided run is a no-op for that migration.
 
 The canonical command is `githits uninstall`; `githits init uninstall` remains
 a compatibility alias with identical `--yes`, `--project`, and
-`--keep-guidance` behavior. Without `--keep-guidance`, interactive user
+`--keep-guidance` behavior. The alias inherits only `--yes` and `--project`
+from `init`. It rejects setup options on either side of `uninstall` before
+scanning or changing files. In particular, `--install-agents` cannot limit
+removal to a subset of tools. Recovery commands preserve scope and guidance
+choices and omit `--yes` on invalid input.
+Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP

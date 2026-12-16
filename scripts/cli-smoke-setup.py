@@ -338,7 +338,7 @@ def compare_init(commands):
                       "--json", "--remote --local --json", "--yes --detect-agents",
                       "--detect-agents --install-agents cursor --json", "--install-agents",
                       "--detect-agents --port x --json", "--bad --json", "bad",
-                      "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
+                      "--project uninstal --yes", "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
                       "--detect-agents --foo=bar", "--detect-agents --port --json",
                       "--bad -- --json", "--bad --port", "--bad --json --port",
                       "--detect-agents --bad --install-agents", "--verison", "-yxz",
