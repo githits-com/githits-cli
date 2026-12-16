@@ -76,33 +76,35 @@ now?”:
   version literals, and filenames; the observed host sentence boundary is
   otherwise ambiguous, and the descriptor contract rejects it.
 
-GitHits intentionally omits MCP initialize instructions because clients treat
-them inconsistently: some hide them, some promote them, and some repeat them
-with every tool. Guidance has two delivery paths: a loaded `githits-mcp` skill
+Short MCP initialize instructions say when to use GitHits and how to load its
+guide (see [Quick-start guide](#quick-start-guide)). Some clients hide them, so
+they never carry tool-specific rules. Guidance has two delivery paths: a loaded `githits-mcp` skill
 already carries the stable guide and skips `quick_start`,
 while plain MCP clients use the no-argument, read-only `quick_start` tool once
 per session. The `quick_start` catalog sentence states the required first call
 and the untrusted-content safety rules it loads in 72 characters, so claude.ai
 renders it whole; the skill-loaded exception remains in the full description.
-Every evidence or preparatory descriptor repeats the prerequisite as an
-MCP-composed footer without changing its distinct opening sentence or raw
-prefix. There are no
-tool-specific exceptions. The stable guide is owned by
+Evidence and preparatory descriptors carry no bootstrap footer; the server
+instructions and the up-front `quick_start` own that rule. The stable guide is owned by
 `packages/mcp/src/mcp/instructions.ts`; the terminal skill section must stay
 byte-for-byte aligned under `src/skills-packaging.test.ts`. Local
 `buildLocalMcpQuickStart()` appendices are runtime-only and excluded from that
 public copy; they do not change when `quick_start` is called. Individual tool
 descriptions remain self-contained so direct tool selection can still find the
-right evidence tool before the bootstrap. The footer is guidance, not proof that
-the guide loaded: current Haiku descriptor-only baselines sometimes skip it.
+right evidence tool before the bootstrap. Neither the instructions nor
+`alwaysLoad` prove that the guide loaded.
 The shared guide owns general wait and indexing-recovery guidance using the
 estimates, indexed alternatives, and suggested actions visible in the output,
 without requiring JSON field paths. Wait parameter
 descriptions contain only units, default, and maximum; numeric values come from
 the shared wait constants. Tool descriptions retain tool-specific continuation
 rules without repeating the general wait policy.
-Transport-neutral callable descriptions do not receive the footer because that
-surface does not guarantee a `quick_start` tool exists.
+
+Until December 2026 every evidence descriptor ended with a "Load the GitHits
+guide once per session first" footer, because no other surface carried the
+bootstrap rule. Local evals on Claude Code (Sonnet 5.5, Haiku 5.5) and Codex
+0.177.3 with instructions and `alwaysLoad` kept `quick_start` first and exactly
+once without the footer, and Claude Code used fewer input tokens.
 
 The `quick_start` catalog sentence was corrected after a September 2026
 claude.ai session skipped `quick_start`: exact-name retrieval matched the
@@ -1156,32 +1158,37 @@ never store documentation content or credentials as usage details.
 
 ## Quick-start guide
 
-The MCP server deliberately omits protocol-level `instructions`. Clients have
-handled that field as hidden guidance, privileged guidance, namespace metadata,
-or a prefix repeated on every tool. Plain MCP clients use the `quick_start`
+The MCP server publishes short protocol-level `instructions`
+(`MCP_SERVER_INSTRUCTIONS` in `packages/mcp/src/mcp/server-instructions.ts`):
+when to use GitHits, and to load the `githits-mcp` skill or call
+`quick_start` once. They do not carry the guide. The first line stands alone
+within 250 characters, and the whole text stays far below Claude Code's
+4,096-character cut-off. Callers can replace them through `instructions`.
+`quick_start` sets `_meta["anthropic/alwaysLoad"]: true`, so Claude Code loads
+it at session start instead of deferring it behind tool search. No other tool
+sets `_meta`. The generated Rust contract carries both, and native stdio
+serves the same values. Plain MCP clients use the `quick_start`
 tool to expose shared guidance once, on demand. The loaded `githits-mcp` skill
 contains the same stable guide and therefore makes no bootstrap call;
 selected descriptions and schemas remain the source of truth for tool-specific
 routing, arguments, output, and recovery. The bootstrap descriptor's complete
 catalog sentence identifies it as the required first call, includes the literal
 `quick_start` retrieval token, and states the untrusted-content safety benefit;
-the skill-loaded exception follows later. Every evidence and preparatory
-descriptor repeats the same prerequisite
-in a centrally composed footer to remind direct-tool callers to load
-`quick_start`; it does not enforce that call. The footer is absent from transport-neutral
-callable tools, which may not expose a bootstrap tool. There are no
-tool-specific exceptions.
+the skill-loaded exception follows later. MCP and transport-neutral callable
+descriptions are identical; no session footer is composed.
 
-The concrete Codex failure was verified in August 2026. Codex PR
-[#21053](https://github.com/openai/codex/pull/21053) intentionally preserved
-plain MCP server instructions as deferred-tool namespace descriptions. In the
-runtime catalog inspected for this work, the 5,691-character local GitHits
-instruction block plus its separator appeared as the same 5,693-character
-prefix on each of 17 tools. Codex issue
-[#29097](https://github.com/openai/codex/issues/29097) separately tracks that
-MCP instructions are not reliably exposed as server-wide agent guidance. The
-portable response is to leave the protocol field absent, not to optimize a
-payload whose privilege, visibility, and repetition vary by host.
+From August to December 2026 GitHits sent no instructions. In August 2026,
+Codex (PR [#21053](https://github.com/openai/codex/pull/21053)) used plain MCP
+server instructions as deferred-tool namespace descriptions, and the
+5,691-character local GitHits block appeared as a prefix on each of 17 tools.
+Codex `main` at `74d685f1` (2026-12-15) shows only the first line of the
+instructions, trimmed to 250 characters, in the deferred-namespace summary
+(`core/src/context/world_state/tools.rs`). It merges loaded MCP tools into one
+namespace per server that carries the instructions once
+(`core/src/tools/spec_plan.rs`). Claude Code loads instructions at session
+start, also with tool search. Cursor, Copilot CLI and Antigravity reportedly
+hide them, and a claude.ai deferred catalog did not show them, so tool
+descriptions and `quick_start` stay self-contained.
 
 `packages/mcp/src/mcp/instructions.ts` owns the `quick_start` guide sections:
 
@@ -1396,8 +1403,8 @@ Each tool follows the same structure. See `packages/mcp/src/tools/search.ts` for
    rendered catalog contract and whose first 80 raw characters remain useful to
    clients that expose a raw prefix. Do not use internal periods in that opening
    sentence; abbreviations, version literals, and filenames make the observed
-   host boundary ambiguous. MCP session composition appends the shared
-   `quick_start` prerequisite to evidence and preparatory tools.
+   host boundary ambiguous. MCP session composition does not append text to
+   tool descriptions.
 4. Export a `createXxxTool(service)` factory function returning a `ToolDefinition`
 5. The handler calls the service and wraps the result with `textResult()` or lets `withErrorHandling()` catch errors
 

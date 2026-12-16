@@ -1130,7 +1130,14 @@ async function assertMcpContractComparison(
       }
     }
     assertDeepEqual(actual.guide, expected.guide, "MCP quick_start guide");
-    console.log("Matched MCP tool descriptors and quick_start guide");
+    assertDeepEqual(
+      actual.instructions,
+      expected.instructions,
+      "MCP server instructions",
+    );
+    console.log(
+      "Matched MCP tool descriptors, quick_start guide and server instructions",
+    );
   } finally {
     isolated.cleanup();
   }

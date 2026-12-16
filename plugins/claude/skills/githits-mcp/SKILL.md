@@ -17,10 +17,11 @@ Load this guide through `githits-mcp` or `quick_start` once; do not load both.
 | --- | --- |
 | A known symbol, file, or docs section | `read` |
 | Relevant code/docs at an unknown location | `search` |
+| An unknown declaration | `search` with `source: "symbol"` |
 | Exact text, regex patterns, or call sites | `grep` |
 | File names or directory structure | `list` |
-| Investigating behavior across code/docs | `research` |
-| Examples from other projects | `get_example` |
+| A question about behavior across code, docs, or versions | `research` |
+| Usage patterns or examples from other projects | `get_example` |
 | Package metadata, registry source, or maintenance | `pkg_info` |
 | Vulnerabilities | `pkg_vulns` |
 | Dependencies | `pkg_deps` |
@@ -36,6 +37,10 @@ Use canonical targets without resolution; follow resolver ambiguity rules for un
 
 Reuse results. Investigate missing information that could change the implementation, decision, or answer. Stop when enough is known; state material gaps.
 
+When implementing, look things up to make a change, not to find changes to make. Draft once you know the entry points and types you will call; let errors and failing checks choose further lookups. Read public signatures, docs, or one example before implementation source. If two lookups have not changed what you will write, write or test the code.
+
+When the answer is the deliverable or spans files, projects, or versions, ask `research`; use `get_example` for cross-project usage patterns.
+
 For usage/setup, an authoritative example or declaration may suffice. For implementation, cover requested behavior, comparison alternatives, and deciding conditions. Keep separate implementations, versions, and execution paths distinct; state which were not inspected. Preserve which function each source assigns behavior to. Establish imports, call shapes, and lifecycle steps required by your code.
 
 Read known symbols with `read` selector before searching. Follow needed helpers/re-exports by declaration name and reuse definitions already read. Follow actual imports/calls: shared names or helpers do not establish shared behavior, and a call site alone does not establish implementation.
@@ -43,7 +48,7 @@ Read known symbols with `read` selector before searching. Follow needed helpers/
 ## Retrieval
 
 - Search concepts; literal-grep known text. Regex patterns use grep, never search. Omit project/version terms already in the target.
-- Use known locations before searching again. Revise failed queries from results; do not repeat equivalent searches.
+- Use known locations before searching again. Revise failed queries from results; do not repeat equivalent searches. After no matches, try `search` with `source: "symbol"` or `list`.
 - Use sufficient content directly. Read omitted deciding conditions or bodies; combine nearby needed code and avoid repeated small windows.
 - Batch independent calls with known arguments; inspect results before dependent calls.
 - Reuse returned targets, paths, selectors, and ranges: package-relative paths for packages, repository-relative paths for repositories. Discover docs with `search` and its `source: "docs"` argument; reuse returned site/page locators and exact heading IDs, not titles.

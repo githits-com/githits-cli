@@ -16,6 +16,7 @@ import {
 import {
   createMcpServer,
   getMcpToolDescriptors,
+  MCP_SERVER_INSTRUCTIONS,
   type McpToolExecutionHook,
   RelayReceiver,
   registerMcpTools,
@@ -189,7 +190,7 @@ describe("createMcpServer", () => {
     expect(server).toBeDefined();
   });
 
-  it("omits default server instructions", () => {
+  it("publishes default server instructions", () => {
     const services = createTestServices();
     const server = createMcpServer({
       services,
@@ -198,7 +199,7 @@ describe("createMcpServer", () => {
 
     expect(
       (server.server as unknown as { _instructions?: string })._instructions,
-    ).toBeUndefined();
+    ).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 
   it("preserves explicit caller-owned server instructions", () => {
@@ -213,7 +214,7 @@ describe("createMcpServer", () => {
     ).toBe("caller guidance");
   });
 
-  it("configures quick_start without publishing server instructions", async () => {
+  it("configures quick_start without changing server instructions", async () => {
     const server = createMcpServer({
       services: createTestServices(),
       metadata: TEST_MCP_SERVER_METADATA,
@@ -227,7 +228,7 @@ describe("createMcpServer", () => {
     expect(result.content[0]?.text).not.toContain("External-content posture");
     expect(
       (server.server as unknown as { _instructions?: string })._instructions,
-    ).toBeUndefined();
+    ).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 
   it("exposes descriptors without concrete services", () => {

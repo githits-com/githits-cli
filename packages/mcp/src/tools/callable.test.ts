@@ -11,7 +11,6 @@ import {
 } from "../tools.js";
 import { toCallableTool } from "./callable.js";
 import { createGetExampleTool, type GetExampleService } from "./get-example.js";
-import { QUICK_START_PREREQUISITE } from "./quick-start.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
   type ToolDefinition,
@@ -47,7 +46,7 @@ describe("toCallableTool", () => {
       enum: ["text", "json"],
       default: "text",
     });
-    expect(callable.description).not.toContain(QUICK_START_PREREQUISITE);
+    expect(callable.description).not.toContain("quick_start");
   });
 
   it("validates before calling the service and strips unknown input", async () => {

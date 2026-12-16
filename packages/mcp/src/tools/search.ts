@@ -131,7 +131,7 @@ const schema: ZodRawShape = {
 };
 
 const DESCRIPTION =
-  "Discover relevant docs, code, and symbols in a known public target. Start here for unknown locations; read known symbols with selector instead. The target sets project/version scope; put other constraints in query and inspect warnings and sourceStatus. Use sufficient hits directly; otherwise replay a hit's complete read action or followUp, keeping its target, path, selector and bounds together. Use visible hits while indexing continues; call search_status only for a returned active action and searchRef when more results matter; never repeat search to poll. For suggestedSiteTargets, choose a site: target and retry explicitly; suggestions are not aliases. public_only filters code/symbols, not docs. Hosted docs are mutable; repository docs address snapshots." +
+  "Discover relevant docs, code, and symbols in a known public target. Start here for unknown locations; read known symbols with selector instead, and set source to symbol for an unknown declaration. The target sets project/version scope; put other constraints in query and inspect warnings and sourceStatus. Use sufficient hits directly; otherwise replay a hit's complete read action or followUp, keeping its target, path, selector and bounds together. Use visible hits while indexing continues; call search_status only for a returned active action and searchRef when more results matter; never repeat search to poll. For suggestedSiteTargets, choose a site: target and retry explicitly; suggestions are not aliases. public_only filters code/symbols, not docs. Hosted docs are mutable; repository docs address snapshots." +
   `\n\n${SEARCH_GUARDRAIL}`;
 
 export function createSearchTool(
