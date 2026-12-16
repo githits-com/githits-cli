@@ -95,7 +95,8 @@ def windows(case):
     class StartupInfoEx(c.Structure):
         _fields_ = [
             ("cb", w.DWORD), ("reserved", w.LPWSTR), ("desktop", w.LPWSTR),
-            ("title", w.LPWSTR), ("dimensions", w.DWORD * 7), ("show", w.WORD),
+            ("title", w.LPWSTR), ("dimensions", w.DWORD * 7), ("flags", w.DWORD),
+            ("show", w.WORD),
             ("reserved_size", w.WORD), ("reserved_data", c.c_void_p),
             ("stdin", w.HANDLE), ("stdout", w.HANDLE), ("stderr", w.HANDLE),
             ("attributes", c.c_void_p),
@@ -149,8 +150,17 @@ def windows(case):
         child = ProcessInfo()
         args = c.create_unicode_buffer(subprocess.list2cmdline(command))
         extended_startup = 0x00080000
-        check(api.CreateProcessW(None, args, None, None, False, extended_startup,
-                                 None, None, c.byref(info), c.byref(child)))
+        # Do not let the test runner's pipes override the pseudoconsole.
+        # Only this launcher process is affected. Its drain thread uses a
+        # separate pipe and never touches the standard handles.
+        api.GetStdHandle.restype = w.HANDLE
+        with ExitStack() as restore:
+            for stream in (-10, -11, -12):  # STD_INPUT, STD_OUTPUT, STD_ERROR
+                previous = api.GetStdHandle(stream)
+                check(api.SetStdHandle(stream, None))
+                restore.callback(api.SetStdHandle, stream, w.HANDLE(previous))
+            check(api.CreateProcessW(None, args, None, None, False, extended_startup,
+                                     None, None, c.byref(info), c.byref(child)))
         process = w.HANDLE(child.process)
         cleanup.callback(api.CloseHandle, process)
         api.CloseHandle(w.HANDLE(child.thread))
