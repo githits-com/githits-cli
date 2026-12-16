@@ -821,8 +821,13 @@ the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-ag
 independent of how consent is collected. Without `--yes`, a terminal offers user
 or project scope unless `--project` already chose the latter. The shared
 prompt layer collects the tool selection or a single default-no project
-confirmation before any writes. Interactive retries omit `--yes` so they
-cannot silently expand a selection to every tool. Redirected sessions
+confirmation before any writes. If a selected and a retained tool share
+the same entry in one physical config file, reject the selection before
+running any removal. Selecting both tools authorizes the shared change.
+Interactive retries omit `--yes`. When the last MCP entry was removed,
+a new uninstall could clean guidance for every tool. For an invalid UTF-8
+instruction file in a partial selection, show how to remove the marked
+block by hand instead. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
 ## Local checks

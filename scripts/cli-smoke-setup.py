@@ -1246,7 +1246,7 @@ def check_uninstall_terminal(commands):
     import time
     from compare_uninstall import snapshot
 
-    def execute(cli, args, steps, broken_config):
+    def execute(cli, args, steps, scenario="files"):
         with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
             base = Path(root).resolve()
             home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
@@ -1259,7 +1259,24 @@ def check_uninstall_terminal(commands):
             for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
-            if broken_config:
+            if scenario == "shared":
+                (home / cursor).rename(home / "shared.json")
+                (home / cursor).symlink_to("../shared.json")
+                (home / windsurf).unlink()
+                (home / windsurf).symlink_to("../../shared.json")
+            if scenario == "guidance":
+                (home / cursor).unlink()
+                (home / windsurf).unlink()
+                config = home / ".kiro/settings/mcp.json"
+                config.parent.mkdir(parents=True)
+                config.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"}}}')
+                block = home / ".kiro/steering/AGENTS.md"
+                block.parent.mkdir()
+                block.write_bytes(b"\xff\n<!-- githits -->\nold\n<!-- githits -->\n")
+                kept = home / ".cline/skills/githits-mcp/SKILL.md"
+                kept.parent.mkdir(parents=True)
+                kept.write_bytes(b"old")
+            if scenario == "broken":
                 broken = home / ".kiro/settings/mcp.json"
                 broken.parent.mkdir(parents=True)
                 broken.write_bytes(b"{private-sentinel")
@@ -1318,7 +1335,7 @@ def check_uninstall_terminal(commands):
                   ("uninstall", user + [(tools, key)], status, []),
                   ("uninstall --project", [(project, key)], status, [])]
     for flags, steps, status, changed in cases:
-        results = [execute(cli, flags.split(), steps, broken_config=status == 1) for cli in commands]
+        results = [execute(cli, flags.split(), steps, "broken" if status == 1 else "files") for cli in commands]
         for code, output, before, after in results:
             assert code == status, (flags, steps, code, output[-500:])
             if not changed:
@@ -1330,6 +1347,9 @@ def check_uninstall_terminal(commands):
         assert results[0][3] == results[1][3], (flags, steps)
         native = results[1][1]
         assert b"private-sentinel" not in native
+        if changed == [windsurf]:
+            assert b"Kept GitHits guidance in 4 places other tools may still use." in b" ".join(native.split()), native
+            assert after[Path("home") / skill] == before[Path("home") / skill]
         if status == 1:
             assert b"Kiro (cannot inspect config)" in native, native
             assert b"Fix the file, then run this again:" in b" ".join(native.split()), native
@@ -1339,7 +1359,21 @@ def check_uninstall_terminal(commands):
         if not steps:
             assert all(len(line) <= 48 or line.startswith(b"    npx ") for line in native.splitlines())
             assert b"    npx -y githits@latest uninstall --project --yes --keep-guidance" in results[1][1]
-    print(f"PASS interactive uninstall ({len(cases)} cases)")
+    for cli in commands:
+        code, output, before, after = execute(cli, ["uninstall"], user + [(tools, b"\r")], "guidance")
+        assert code == 1 and b"npx -y githits@latest uninstall" not in output, output
+        assert b"<!-- githits -->" in output and b"AGENTS.md" in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+        code, output, _, after = execute(cli, ["uninstall", "--yes"], [], "shared")
+        assert code == 0 and json.loads(after[Path("home/shared.json")])["mcpServers"] == {"other": {}}, output
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "shared")
+    assert code == 1 and before == after, output
+    text = b" ".join(output.split())
+    assert b"Windsurf and Cursor share the GitHits entry in `~/shared.json`." in text, text
+    assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
+    assert b"completed with errors" not in text and b"--yes" not in text, text
+    print(f"PASS interactive uninstall ({len(cases)+3} cases)")
 
 
 def compare_terminal_yes(commands):

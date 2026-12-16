@@ -4,6 +4,7 @@ use regex::Regex;
 use std::env;
 
 pub(in crate::init) enum Recovery {
+    Manual,
     Retry,
     InlineCheck,
     Check(String),
@@ -63,7 +64,7 @@ impl Printer {
             };
             lines.extend(self.wrap(&item));
             let check = match fix {
-                Recovery::Retry | Recovery::InlineCheck => continue,
+                Recovery::Manual | Recovery::Retry | Recovery::InlineCheck => continue,
                 Recovery::Check(text) => text.clone(),
                 Recovery::Pi(binary) => {
                     let pi = pi_executable(binary);
@@ -80,6 +81,12 @@ impl Printer {
                 "."
             };
             lines.extend(self.wrap(&format!("    {check}{end}")));
+        }
+        if problems
+            .iter()
+            .all(|(_, fix)| matches!(fix, Recovery::Manual))
+        {
+            return lines.join("\n");
         }
         if problems.len() == 1 {
             lines.push(format!("      {}", self.command(retry)));

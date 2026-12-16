@@ -88,15 +88,22 @@ impl UninstallArgs {
             return ExitCode::SUCCESS;
         }
         if interactive && !self.project {
-            let choices = vec![
+            let choices =
+                vec![
                 Choice {
-                    description: Some("Remove GitHits from detected tools on this machine.".into()),
+                    description: Some(if self.keep_guidance {
+                        "Remove GitHits MCP config from your tools."
+                    } else {
+                        "Remove GitHits MCP config, skills and instructions from your tools."
+                    }.into()),
                     ..Choice::new("User-level config")
                 },
                 Choice {
-                    description: Some(
-                        "Remove GitHits from supported project-local MCP files.".into(),
-                    ),
+                    description: Some(if self.keep_guidance {
+                        "Remove GitHits from this project's MCP files."
+                    } else {
+                        "Remove GitHits from this project's MCP files, skills and instructions."
+                    }.into()),
                     ..Choice::new("Project-level config")
                 },
             ];
@@ -295,6 +302,15 @@ impl<'a> Removal<'a> {
                 other => return cancelled(&self.printer, other.err()),
             }
         };
+        if let Some(reason) = self.shared_entry(&plans, selected.as_deref()) {
+            self.printer.prose(&format!("  {reason}"));
+            self.printer
+                .prose("  To remove GitHits from only one tool, give them separate config files.");
+            self.printer.prose("  To choose again, run:");
+            println!("    {}", self.printer.command(&self.retry));
+            self.printer.prose("  No changes made.");
+            return ExitCode::FAILURE;
+        }
         self.remove_selected(&plans, &detected, selected.as_deref(), args.keep_guidance)
             .await;
         self.finish()
@@ -337,6 +353,41 @@ impl<'a> Removal<'a> {
             detected,
             disabled,
         }
+    }
+
+    // Two logical paths can link to the same entry via a third file. Check
+    // the whole selection before any command or file mutation.
+    fn shared_entry(&self, plans: &[Plan<'_>], selected: Option<&[&str]>) -> Option<String> {
+        let selected = selected?;
+        let retained: Vec<_> = plans
+            .iter()
+            .filter(|p| !selected.contains(&p.id))
+            .filter_map(|p| Some((p, fs::canonicalize(&p.route.path).ok()?)))
+            .collect();
+        if retained.is_empty() {
+            return None;
+        }
+        for plan in plans.iter().filter(|p| selected.contains(&p.id)) {
+            let Ok(path) = fs::canonicalize(&plan.route.path) else {
+                continue;
+            };
+            if let Some((other, _)) = retained.iter().find(|(other, target)| {
+                *target == path
+                    && plan.route.key == other.route.key
+                    && plan
+                        .route
+                        .server_name
+                        .eq_ignore_ascii_case(other.route.server_name)
+            }) {
+                return Some(format!(
+                    "{} and {} share the GitHits entry in `{}`.",
+                    self.catalog.hosts[plan.id].name,
+                    self.catalog.hosts[other.id].name,
+                    self.paths.display(&path)
+                ));
+            }
+        }
+        None
     }
 
     // None means scope-wide consent. A checkbox selection authorizes only
@@ -521,6 +572,14 @@ impl<'a> Removal<'a> {
                 );
             }
         }
+        if result.protected > 0 {
+            self.printer.prose(&format!(
+                "  Kept GitHits guidance in {} place{} other tools may still use.",
+                result.protected,
+                if result.protected == 1 { "" } else { "s" }
+            ));
+            self.reported = true;
+        }
         if removed_shared {
             self.printer.prose(&format!(
                 "  `{}` is shared, so other tools that read it no longer see these skills.",
@@ -531,7 +590,16 @@ impl<'a> Removal<'a> {
             let mutation::Failure::Cleanup(path, error) = failure else {
                 unreachable!("install failure during removal")
             };
-            self.file_failure(&path, &error);
+            if !protected.is_empty() && matches!(error, file::Error::InvalidUtf8) {
+                // With no MCP entries left, another uninstall would clean all
+                // guidance, including targets protected by this selection.
+                self.problems.push((format!(
+                    "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",
+                    self.paths.display(&path), guidance::marker()
+                ), Recovery::Manual));
+            } else {
+                self.file_failure(&path, &error);
+            }
         }
     }
 

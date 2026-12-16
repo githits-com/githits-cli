@@ -29,6 +29,10 @@ static GUIDANCE: LazyLock<Guidance> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../data/init-guidance.json"))
         .expect("checked-in guidance")
 });
+pub(super) fn marker() -> &'static str {
+    &GUIDANCE.marker
+}
+
 static SKILLS: LazyLock<mcp_skill::SkillData> = LazyLock::new(mcp_skill::data);
 
 // The catalog uses slash-separated names. Join each component so displayed
