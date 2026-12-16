@@ -453,12 +453,19 @@ fn compare(
                     assert_eq!(result["outcome"], "failed", "{result}");
                     assert_eq!(result["changes"].as_array().unwrap().len(), 1);
                     let summary = result["error"].as_str().unwrap();
-                    assert!(summary.ends_with("\n\n  npx -y githits@latest uninstall --yes"));
+                    let indent = if native { "\n      " } else { "\n\n  " };
+                    assert!(
+                        summary
+                            .ends_with(&format!("{indent}npx -y githits@latest uninstall --yes"))
+                    );
                     if scenario == "settings-warning" {
                         assert!(summary.contains("settings.json`"));
                     } else {
                         assert!(summary.contains("`pi list` failed."));
                     }
+                    // Native nests recovery and avoids the repeated "Pi: Pi" label.
+                    let text = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+                    result["error"] = json!(text.replacen("- Pi: Pi could", "- Pi could", 1));
                     assert!(!fs::read_to_string(&target).unwrap().contains("old"));
                     assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
@@ -605,9 +612,9 @@ async fn isolated_commands() {
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
-            Outcome::VerificationFailed(_) | Outcome::CheckFailed { after: true, .. } => {
-                ("verification_failed", None)
-            }
+            Outcome::PiStillInstalled(_)
+            | Outcome::VerificationFailed(_)
+            | Outcome::CheckFailed { after: true, .. } => ("verification_failed", None),
             Outcome::CheckFailed {
                 source,
                 after: false,
@@ -616,14 +623,10 @@ async fn isolated_commands() {
                 ("failed", Some(summary.as_str()))
             }
             Outcome::PiUnchecked { binary, settings } => {
-                let row;
-                (row, summary) = report::text::pi_unchecked(
-                    &catalog,
-                    binary,
-                    settings.as_deref(),
+                summary = report::text::Printer::new(&catalog, true).problems(
+                    &[report::text::pi_unchecked(binary, settings.as_deref())],
                     "npx -y githits@latest uninstall --yes",
                 );
-                assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))
             }
             Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
@@ -653,6 +656,8 @@ async fn isolated_commands() {
             .collect();
         let verification = if matches!(result.outcome, Outcome::CheckFailed { after: true, .. }) {
             Some("probe_failed")
+        } else if matches!(result.outcome, Outcome::PiStillInstalled(_)) {
+            Some("configured")
         } else if let Outcome::VerificationFailed(state) = result.outcome {
             Some(match state {
                 State::Checked(Check::Configured) => "configured",

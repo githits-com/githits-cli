@@ -147,11 +147,7 @@ async function run(): Promise<unknown> {
     ) {
       verification = (await inspectCompositeRemoval(agent, setup, fs, exec))
         .status;
-    } else if (
-      action === "install" ||
-      (removal?.method === "cli" &&
-        (outcome === "removed" || id === "codex-cli"))
-    ) {
+    } else if (action === "install" || removal?.method === "cli") {
       verification = (await scan()).resolvedSetupCheckStatus;
     }
   }

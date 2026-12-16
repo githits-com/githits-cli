@@ -121,13 +121,13 @@ describe("pkg upgrade-review help", () => {
 
 describe("pkgUpgradeReviewAction", () => {
   it.each([
-    ["single text", "npm:express@4.18.0", { to: "5.0.0" }, "text", undefined],
+    ["single text", "npm:express@4.18.0", { to: "5.0.0" }, "text", "focused"],
     [
       "verbose single",
       "npm:express@4.18.0",
       { to: "5.0.0", verbose: true, changes: "  AcTiOnAbLe  " },
       "text",
-      ["MUST_ACT"],
+      "actionable",
     ],
     [
       "batch triage",
@@ -137,7 +137,7 @@ describe("pkgUpgradeReviewAction", () => {
         changes: "important",
       },
       "triage",
-      ["MUST_ACT", "SHOULD_KNOW"],
+      "important",
     ],
     [
       "verbose batch",
@@ -148,7 +148,7 @@ describe("pkgUpgradeReviewAction", () => {
         changes: "all",
       },
       "text",
-      undefined,
+      "all",
     ],
     [
       "batch JSON",
@@ -159,18 +159,18 @@ describe("pkgUpgradeReviewAction", () => {
         changes: "   ",
       },
       "json",
-      undefined,
+      "focused",
     ],
     [
       "single JSON",
       "npm:express@4.18.0",
       { to: "5.0.0", json: true, changes: "all" },
       "json",
-      undefined,
+      "all",
     ],
   ] as const)(
     "selects upgrade changelog host projection: %s",
-    async (_case, spec, options, changelogView, statementTiers) => {
+    async (_case, spec, options, changelogView, changesSelection) => {
       process.stdout.write = (() => true) as typeof process.stdout.write;
       const service = createMockPackageIntelligenceService();
 
@@ -198,7 +198,7 @@ describe("pkgUpgradeReviewAction", () => {
       });
 
       expect(service.packageUpgradeReview).toHaveBeenCalledWith(
-        expect.objectContaining({ changelogView, statementTiers }),
+        expect.objectContaining({ changelogView, changesSelection }),
       );
     },
   );

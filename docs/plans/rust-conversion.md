@@ -371,16 +371,18 @@ unknowns. See the [public client and field contract](https://github.com/githits-
 and [native hosts and comparisons](https://github.com/githits-com/githits-cli/pull/633).
 [Compact native batches](../implementation/pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 request original publication links for target advisories and display links for
-up to two confirmed findings per target. Detailed text and JSON need
-publication records on introduced, fixed and unchanged direct advisories and
-on transitive package rows in the public aggregate. JSON also needs them on
-current-version advisories. Latest version, advisory assessment, statement
-evidence, ranking, migration guides and Pub admission remain public API gaps.
-Standalone changelog statements differ from upgrade review's range analysis.
-Complete statement evidence in the aggregate waits on the planned single-call
-backend field described in the
-[open backlog](open-backlog.md#single-call-statement-evidence); the public API
-replaces its per-package paging prerequisite with that field.
+up to two confirmed findings per target. Native detailed text and JSON still
+need to select the aggregate's `security.direct.all_publications` and
+`security.transitive.publications` for direct and transitive advisory links.
+The [lifecycle plan](package-lifecycle-ux.md) owns native integration of
+the existing `lifecycle` selector for upstream support dates and warnings. The native hosts now use the
+[public aggregate statement selectors](https://github.com/githits-com/githits-public-api/pull/208)
+for range evidence, risk counts, stable text ranking and migration guides.
+Compact batches request coverage without items. Detailed text and JSON share
+the standalone changelog renderer and projection without paging or a second
+request. See the [native contract](../implementation/rust-workspace.md)
+and the [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews).
+Latest version, advisory assessment and Pub admission remain gaps.
 
 Rust `resolve` and `resolve_target` rank packages, repositories and documentation
 sites through the public target resolution route. Both hosts keep rank and
@@ -1229,7 +1231,9 @@ out of the transport-neutral tool library.
        does not own another application's browser flow or storage. Keep
        prompt input injected until B. Leave `--yes`, `--skip-login`,
        staged, detection and redirected paths free of hosted probes and
-       login commands. No new flags or dependencies.
+       login commands. No new flags. The Unix recheck uses `signal-hook`
+       with default features disabled to distinguish a newly delivered
+       SIGINT from a delayed notification of a handled interrupt.
      - Check Claude Code user scope unless managed, Codex, Kilo and
        OpenCode. Retain manual instructions for every unsupported host.
        Use the scanned command and existing bounded probe runner. Check
@@ -1291,10 +1295,54 @@ out of the transport-neutral tool library.
      and standalone login unchanged. Remove the interim TypeScript login
      substitution from paired terminal comparisons. Test missing consent,
      cancellation, partial sign-in and local recovery. Add a CLI patch note.
-   - **B. Guided setup.** Compare a terminal input crate and line-based
-     prompts for accessibility, release size and dependency cost before
-     choosing the input layer. Handle Ctrl-C explicitly during input
-     even after Tokio has installed its persistent signal handler.
+   - **B1. Shared terminal prompts.** Add a crate-private `prompt` module
+     beside `terminal`. Setup and removal share editing, navigation and
+     rendering. Each caller owns questions, defaults, eligibility, scope,
+     consent, cancellation messages and exit codes. Leave dispatch,
+     redirected streams and `--yes` unchanged in this increment. Assume
+     one active prompt. Both callers use the shared eligibility check in
+     `terminal` for terminal stdin and stdout. Windows also needs a console
+     input handle (GetConsoleMode) since MSYS pipes can pass IsTerminal
+     but cannot deliver console input events. Otherwise use the existing
+     non-interactive route. Keep the module internal until callers land.
+     - Use `console` 0.16.8 with only `std`, the smallest measured release
+       probe for the three controls. Use `Term::read_key_raw` to receive
+       Ctrl-C as input even after Tokio has registered a signal listener.
+       Run each prompt in `spawn_blocking` so update checks can progress
+       on the single-thread runtime. On Unix, block SIGCHLD on the reading
+       thread only and restore the old mask before returning to the pool.
+       Otherwise a late child exit can interrupt the read and look like
+       Ctrl-C. Keep SIGINT unmasked. The library restores input modes
+       after each key. Restore cursor visibility and clear the active
+       prompt on every return. Esc and EOF (including Ctrl-D) return
+       `Ok(None)` and leave status 0. Ctrl-C returns `ErrorKind::Interrupted`
+       so callers can finish cleanup before SIGINT on POSIX or exit 130
+       on Windows. Keep both distinct from No or an empty selection.
+       Propagate other I/O errors.
+     - Select returns a single index. Multi-select returns checked indices
+       in input order. Show disabled reasons, skip disabled rows and never
+       include them in results. Support wrapped arrow and j/k navigation,
+       Space to toggle, a for all or none and i to invert enabled rows.
+       Confirm shows the default, accepts y/n and commits on Enter.
+       Accept Enter alone for defaults. Assume a selectable option for
+       selection prompts. Never turn a cancelled choice into consent.
+     - Keep the question, current option, description and key hints visible
+       as space permits. Wrap to display columns, scroll long lists and show
+       the visible range. Use ASCII markers and respect NO_COLOR and the
+       caller's color setting. Leave completed questions with a short answer
+       indented two more spaces. Callers print any cancellation message.
+     - Exercise key interpretation and narrow, tall and wide frames in unit
+       tests, including Windows key variants, disabled rows, empty selection
+       and cancellation. Drive a test-only child via Unix PTYs and Windows
+       ConPTY in the existing binary test jobs. Check restoration, successful
+       answers, Esc, Ctrl-C and a Unix child exiting during input. Check
+       rejection of a Windows pipe. No production test flag or workflow
+       change.
+       Compare real TypeScript and native prompt renders in the PR and record
+       dependency, release-size and Windows compile measurements there.
+   - **B2. Guided setup.** Consume the shared prompts only on interactive
+     paths. Adapt the injected hosted sign-in chooser to await consent.
+     Preserve the staged, redirected and terminal `--yes` routes.
      Add interactive profile, scope, agent,
      guidance and review prompts. Cover cancellation, empty selection,
      direct CLI skills without MCP probes, login consent and hosted checks.
@@ -1306,6 +1354,11 @@ out of the transport-neutral tool library.
    removal path. Match selection, `--keep-guidance`, project and bulk cleanup,
    shared-root protection, failed removals and CLI-only installs. Exercise
    `init --yes uninstall`, inherited `--project` and unknown init actions.
+   - Deliver redirected and `--yes` paths first. Until B provides shared
+     prompts, refuse interactive removal without `--yes` before scanning.
+   - Before cutover, connect scope, tool selection and project confirmation
+     to B's prompt layer. Test refusal, cancellation, individual selections
+     and shared guidance with the TypeScript terminal oracle.
 
 Simplify orchestration by resolving each selected host once into typed
 actions shared by review, execution, verification and reporting. Keep
@@ -1487,6 +1540,10 @@ either local MCP or the isolated skills CLI shim. See
 
 ## Cutover (Phase 7 distribution)
 
+Match the root help Research example (`githits research npm:express "How?"`)
+and pass `bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits`
+without weakening the exact command inventory or the subsequent help checks.
+
 The cutover release notes must tell users how to migrate custom CAs from
 `NODE_EXTRA_CA_CERTS` to the [native TLS configuration](../implementation/config.md#native-tls-trust).
 The TypeScript CLI retains its Node TLS behavior through cutover.
@@ -1661,8 +1718,12 @@ failure blocks cutover until the approved Linux targets pass.
   spaces, Unicode and literal shell punctuation. Compare success and nonzero
   statuses, redirected JSON and stderr, interactive prompts, MCP initialization,
   a tool call, cancellation and EOF. Keep stdout free of launcher text.
-  Test POSIX SIGINT and SIGTERM directed at the launcher and terminal Ctrl-C
-  through npm, plus Windows console Ctrl-C where supported. Propagate child
+  Test direct POSIX SIGINT with piped stdin, direct SIGTERM with both
+  stdin modes, and terminal Ctrl-C through npm. With terminal stdin the
+  launcher waits for the child and never forwards SIGINT, even when sent
+  only to its PID. Verify one delivery per key and no false cancellation
+  during a subsequent status check. Test Windows console Ctrl-C where
+  supported. Propagate child
   termination, verify client-observed status against the corresponding
   TypeScript launch path and check that no child or listener survives.
   Model a host stopping stdio MCP by closing stdin and terminating the

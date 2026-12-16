@@ -25,10 +25,7 @@ pub(crate) struct Change {
 pub(crate) enum Failure {
     Install(PathBuf, file::Error),
     Verification,
-    Cleanup(
-        PathBuf,
-        #[cfg_attr(not(test), expect(dead_code, reason = "uninstall diagnostics"))] file::Error,
-    ),
+    Cleanup(PathBuf, file::Error),
 }
 
 #[derive(Default, Debug)]
@@ -102,7 +99,6 @@ impl Plan {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
     fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
         let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
         let mut plan = Self::new(&agents, scope, base, false);
@@ -110,7 +106,24 @@ impl Plan {
         plan.active
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "uninstall is wired separately"))]
+    pub(crate) fn has_removals(ids: &[&str], scope: Scope, base: &Path) -> bool {
+        Self::removal(ids, scope, base)
+            .iter()
+            .any(|target| match target.kind {
+                Kind::Skill(_, files) => files.iter().any(|(relative, _)| {
+                    links::present(&target.path.with_file_name(catalog_path(relative)))
+                }),
+                Kind::Block { vscode } => match read(&target.path) {
+                    Ok(None) => false,
+                    Err(_) => true,
+                    Ok(Some(bytes)) => match std::str::from_utf8(&bytes) {
+                        Ok(text) => block::remove(text, vscode).is_some(),
+                        Err(_) => invalid_has_block(&bytes, vscode),
+                    },
+                },
+            })
+    }
+
     pub(crate) fn uninstall(
         ids: &[&str],
         protected: &[&str],
@@ -222,8 +235,7 @@ impl Target {
                 let Ok(text) = std::str::from_utf8(&bytes) else {
                     // A UTF-16 BOM and interleaved NULs can hide ASCII markers.
                     // This view can establish absence only, never supply a write.
-                    let probe = String::from_utf8_lossy(&bytes).replace('\0', "");
-                    if block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some() {
+                    if invalid_has_block(&bytes, vscode) {
                         return Err(file::Error::InvalidUtf8);
                     }
                     return Ok(false);
@@ -246,6 +258,11 @@ impl Target {
             }
         }
     }
+}
+
+fn invalid_has_block(bytes: &[u8], vscode: bool) -> bool {
+    let probe = String::from_utf8_lossy(bytes).replace('\0', "");
+    block::remove(probe.trim_start_matches('\u{fffd}'), vscode).is_some()
 }
 
 fn prune(dir: &Path) -> io::Result<()> {

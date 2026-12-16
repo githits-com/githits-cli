@@ -52,6 +52,8 @@ pub enum ChangelogTier {
     ShouldKnow,
     NoImpact,
     Unclassified,
+    #[serde(other)]
+    Unknown,
 }
 
 impl ChangelogTier {
@@ -61,6 +63,7 @@ impl ChangelogTier {
             Self::ShouldKnow => "should_know",
             Self::NoImpact => "no_impact",
             Self::Unclassified => "unclassified",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -156,6 +159,18 @@ pub struct ChangelogStatementCoverage {
     pub statements_not_assessed: Option<u32>,
     pub statements_no_impact: Option<u32>,
     pub statements_unclassified: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct ChangelogVersionCoverage {
+    pub version: String,
+    pub status: String,
+    pub statements_total: u32,
+    pub statements_assessed: u32,
+    pub statements_not_assessed: u32,
+    pub statements_no_impact: u32,
+    pub statements_unclassified: u32,
 }
 
 impl ChangelogApi for ApiClient {

@@ -106,7 +106,7 @@ const schema: ZodRawShape = {
     .enum(["text", "json"])
     .default("text")
     .describe(
-      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON includes selected statement pages, source positions/context and classifier provenance.",
+      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON includes all selected statements, source positions/context and classifier provenance.",
     ),
 };
 

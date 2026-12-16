@@ -182,6 +182,7 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
 Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
 and --json apply to batches. Each position costs one lookup, including duplicates.
+Each finding includes its title and source-reported fixes when known. Fixes can span branches. Verified upgrades apply to the package.
 Failed lookups set exit status 1 and keep other results in order.
 Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 
@@ -203,7 +204,9 @@ For one advisory report, including dependency advisories: githits vulns <id> --v
 
 Package spec: <registry>:<name>[@<version>]. Supported registries:
 npm, pypi, hex, crates, nuget, maven, vcpkg, packagist, rubygems, go, swift, pub.
-vcpkg advisory coverage is partial. Zig is unsupported.
+vcpkg advisory coverage is partial. Compare upstream ranges and advisory
+excerpts with local build settings and patches. A Git match alone cannot
+establish build exposure. Zig is unsupported.
 Omit @<version> to check the latest release.
 Version: exact published version, or numeric prefix (5, 1.43) selecting the newest eligible stable match; no ranges.
 Example: githits pkg vulns npm:lodash@4.17.20 --severity high

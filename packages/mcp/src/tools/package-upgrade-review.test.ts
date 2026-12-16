@@ -79,7 +79,7 @@ describe("createPackageUpgradeReviewTool", () => {
         target_version: "5.0.0",
       },
       "text",
-      undefined,
+      "focused",
     ],
     [
       "verbose single",
@@ -92,7 +92,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "  AcTiOnAbLe  ",
       },
       "text",
-      ["MUST_ACT"],
+      "actionable",
     ],
     [
       "batch triage",
@@ -114,7 +114,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "important",
       },
       "triage",
-      ["MUST_ACT", "SHOULD_KNOW"],
+      "important",
     ],
     [
       "verbose batch",
@@ -137,7 +137,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "all",
       },
       "text",
-      undefined,
+      "all",
     ],
     [
       "batch JSON",
@@ -160,7 +160,7 @@ describe("createPackageUpgradeReviewTool", () => {
         format: "json",
       },
       "json",
-      undefined,
+      "focused",
     ],
     [
       "single JSON",
@@ -173,11 +173,11 @@ describe("createPackageUpgradeReviewTool", () => {
         format: "json",
       },
       "json",
-      undefined,
+      "all",
     ],
   ] as const)(
     "selects MCP upgrade changelog host projection: %s",
-    async (_case, args, changelogView, statementTiers) => {
+    async (_case, args, changelogView, changesSelection) => {
       const packageUpgradeReview = mock((params) =>
         Promise.resolve({
           summary: {
@@ -216,7 +216,7 @@ describe("createPackageUpgradeReviewTool", () => {
 
       expect(result.isError).toBeUndefined();
       expect(packageUpgradeReview).toHaveBeenCalledWith(
-        expect.objectContaining({ changelogView, statementTiers }),
+        expect.objectContaining({ changelogView, changesSelection }),
       );
     },
   );

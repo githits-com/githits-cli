@@ -102,6 +102,8 @@ export interface ToolDefinition<
   description: string;
   schema: TSchema;
   annotations: CompleteToolAnnotations;
+  /** Optional MCP `_meta` published with the tool in `tools/list`. */
+  meta?: Readonly<Record<string, unknown>>;
   handler: ToolHandler<TArgs>;
 }
 

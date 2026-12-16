@@ -111,9 +111,9 @@ skill and generated copies match the released upgrade-review output contract in
 
 ## Upgrade review evidence completeness
 
-The new aggregate `changelog.statements` contract exposes per-version coverage
-membership and complete pages beyond the legacy risk-item cap. Client adoption
-is documented in [upgrade review](../implementation/pkg-upgrade-review.md).
+The aggregate `changelog.evidence` field returns per-version coverage and
+the complete selection beyond the legacy risk-item cap. See the
+[upgrade review contract](../implementation/pkg-upgrade-review.md).
 
 Structured supersession/revert relationships remain unavailable. That requires
 backend API design, not client heuristics, and stays outside this migration.
@@ -135,74 +135,36 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
-### Single-call statement evidence
+## MCP output size for large upgrade reviews
 
-Detailed TypeScript reviews currently fetch statement pages with sequential
-continuations: a warm Django review takes 7 requests and 5.5 to 6.9 seconds.
-The backend plans an additive
-`PackageUpgradeChangelog.evidence(selection: UpgradeEvidenceSelection! = FOCUSED)`
-field. It returns `totalCount`, `matchingCount`, `coverage` and `items`, using the
-existing statement types, for 1 to 30 ordered reviews in one aggregate request.
-It has no offsets, no cap and no partial results. If the backend cannot deliver
-a complete response, that becomes a product decision before any limit is added.
+On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
+dependency issues returned 41,280 statements. JSON occupied 32,189,853 bytes
+on one stdio line. The MCP client SDK rejected it at its 10 MiB limit, although
+the raw response decoded and matched the CLI. The same request used 25,709
+bytes in compact text and 8,590,884 bytes in verbose text.
 
-- `FOCUSED` drops only statements classified as no impact. `ACTIONABLE` keeps
-  must-act statements, `IMPORTANT` adds should-know statements, and `ALL` keeps
-  everything. These map one-to-one onto the existing `focused`, `actionable`,
-  `important` and `all` filters. One selection applies to every review in the
-  request.
-- Coverage separates unassessed statements (null classification) from oversized
-  unclassified ones. Both stay visible, so a partly assessed review never reads
-  as clean.
-- `items(detail: UpgradeEvidenceDetail! = FULL)` returns one JSON-array scalar
-  without a child selection, which keeps backend memory bounded. `TEXT` matches
-  today's text projection (positions, heading, source, URL, bounded text and
-  context, classification tier, kind and ambiguity). `FULL` adds commits,
-  `sourcePosition`, full statement and context text, confidences, model,
-  formulation, and nullable classification `fix` and `security` flags (additive
-  keys kept in parity fixtures; no rendering change). Clients always pass `detail` explicitly and validate every item
-  with the existing statement schema; unknown keys are ignored, and missing
-  required keys, wrong types or unknown enum values are protocol errors. The
-  backend documents the keys in the schema and covers them with a contract test.
-- Compact triage selects counts and coverage only, never `items`. Wire-selection
-  tests assert this for compact and detailed views, including the `detail`
-  value for text and JSON views.
-- `riskCoverage` and `migrationGuides` remain sibling fields. Legacy statement
-  fields are unchanged.
+The client line limit applies independently of GraphQL fetching. Establish how
+MCP clients can receive the complete selection and verify this batch through
+the SDK against CLI JSON without truncation or lost coverage. Verify hosted
+MCP result handling with the same 30-review request.
 
-Client adoption replaces the `changelog.statements` page loop and the per-package
-continuations in TypeScript and in the public API. Rust already makes one public
-aggregate request. Statement evidence reaches it when the public API adds its
-planned statement selection on top of this field.
-Measured development envelope for detailed JSON (statement items only):
+## Native upgrade-review JSON memory
 
-| Range | `all` | `focused` |
-| --- | --- | --- |
-| Django 3.2 to 5.2.1 | 1,376 items, 1.06 MB | 600 items, 485 KB |
-| Biome 2.4.2 to 2.4.15 | 875 items, 820 KB | 8 items, 6 KB |
+The same 30 Django reviews with all statements and dependency issues produced
+41,280 items and 27.9 MB of CLI JSON from a 41.8 MB public API response.
+Moving the projected array into the envelope reduced median peak RSS from
+403 to 292 MB for the native CLI and from 426 to 293 MB for raw stdio MCP
+([release replay](https://github.com/githits-com/githits-cli/pull/821)).
+Both hosts still hold the typed batch, the full projected JSON tree and the
+output string together during serialization.
 
-With full item arrays, security and dependency issues, the estimated full
-response for 30 identical Django reviews is 38.6 MB under `all` and 21.2 MB
-under `focused` (Biome: 31.4 MB and 7.0 MB). One Django review is about 1.3 MB.
-No fixed byte maximum applies while statements carry full text.
-
-Acceptance:
-
-- One request per review batch in every host, compared with the 7-request
-  Django baseline.
-- A rich 30-review response under `all` completes inside the existing timeout
-  chain, with backend memory verified by the backend plan. A development
-  prototype of the scalar served three overlapping 30-review Django `all`
-  requests at 1,881 to 1,904 MiB of 2,048 MiB; real application qualification
-  is still required.
-- Consumers decode it: the TypeScript CLI and local MCP, the public API relay,
-  and the Rust CLI and MCP each complete a 30-review `all` request within the
-  timeout chain, with peak memory measured. The hosted MCP server's result
-  handling is verified with the same request.
-- Compact and text views stay small because they never select full text or
-  items beyond their view.
-
-Start once the field exists in the development backend.
+To reduce peak memory further, have the shared upgrade-review formatter
+serialize one projected review at a time into the output buffer. This bounds
+temporary JSON trees by the largest review while preserving a single result.
+Replay the same input in fresh release processes and demonstrate lower peak
+RSS on both hosts with byte-identical JSON, including key order, duplicate
+reviews, complete statement text and coverage. This leaves the MCP client
+line limit above unchanged.
 
 ## MCP upgrade-review package coordinates
 

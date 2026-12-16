@@ -106,6 +106,11 @@ it("launches the matching optional package locally with unchanged streams, argv,
     });
     await copyFile(node, join(dir, target.executable));
     if (process.platform !== "win32") {
+      execFileSync(
+        "python3",
+        [join(import.meta.dir, "native-npm/launcher_signals.py"), node, entry],
+        { cwd: root, env: { HOME: root, PATH: process.env.PATH } },
+      );
       const link = join(root, "consumer", "node_modules", ".bin", "githits");
       await mkdir(join(root, "consumer", "node_modules", ".bin"), {
         recursive: true,

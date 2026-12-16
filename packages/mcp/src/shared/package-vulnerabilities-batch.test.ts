@@ -103,3 +103,129 @@ it("keeps support with its own position even for zero findings and incomplete co
     "lifecycle",
   );
 });
+
+it("keeps an unknown finding distinct from package upgrades and prefers the original citation", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 1,
+          upgradePaths: ["3"],
+          findings: [
+            {
+              osvId: "GHSA-example",
+              sourceUrl: "https://example.org/mirror",
+              summary: "No summary available",
+              fixedInVersions: null,
+              severityScore: null,
+              severityType: null,
+              isMalicious: false,
+              assessmentStatus: "unknown",
+              assessmentComplete: false,
+              advisoryPublications: [
+                {
+                  originalId: "GHSA-example",
+                  sourcePublisher: "github_project",
+                  url: "https://example.org/original",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli" },
+  );
+  expect(output).toContain("GHSA-example | unknown | severity unknown");
+  expect(output).toContain(
+    "Fix not reported\nhttps://example.org/original\nVerified upgrades: 3",
+  );
+  expect(output).not.toMatch(/mirror|No summary/);
+});
+
+it("retains version-specific upstream status and both branches without deciding build exposure", async () => {
+  const versions = ["2.1", "2.2"];
+  const rows = versions.map((version, index) => ({
+    assessment: {
+      version,
+      assessmentStatus: "unknown",
+      assessmentComplete: false,
+      assessmentReasons: [],
+      coverageGaps: [
+        {
+          reason: "partial",
+          message: "Limited coverage",
+          nextStep: "Check the port",
+        },
+      ],
+      affectedVulnerabilityCount: 0,
+      unknownVulnerabilityCount: 0,
+      upgradePaths: [],
+      findings: [],
+      upstreamAdvisories: {
+        truncated: false,
+        entries: [
+          {
+            osvId: "CVE-example",
+            ghsaId: "GHSA-example",
+            sourceUrl: "https://example.org/advisory",
+            summary: "Optional image codec",
+            descriptionExcerpt: "Requires CODEC=ON.\n\x1b[31mCheck build logs.",
+            descriptionTruncated: true,
+            repositoryUrl: "https://example.org/codec",
+            commitSha: String(index).repeat(40),
+            commitStatus:
+              index === 0 ? ("AFFECTED" as const) : ("NON_AFFECTING" as const),
+            complete: true,
+            components: ["1.5", "2.2"].map((v) => ({
+              ecosystem: null,
+              name: "decoder",
+              vulnerableVersionRange: `<${v}`,
+              patchedVersions: v,
+            })),
+          },
+        ],
+      },
+    },
+  }));
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => rows,
+  });
+  const targets = versions.map((v) => `vcpkg:codec@${v}`);
+  for (const verbose of [false, true]) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(targets, { verbose }),
+      { surface: "mcp" },
+    );
+    expect(output).toContain("0/2 complete");
+    expect(output).toContain("Git commit: affected");
+    expect(output).toContain("Git commit: non-affecting");
+    expect(output).toContain("decoder | affected: <1.5 | source patches: 1.5");
+    expect(output).toContain("decoder | affected: <2.2 | source patches: 2.2");
+    expect(output).toContain("https://example.org/advisory");
+    expect(output).not.toContain("\x1b");
+    expect(output.match(/Requires CODEC=ON/g)).toHaveLength(verbose ? 2 : 1);
+    expect(output.includes("Same advisory excerpt as [1]")).toBe(!verbose);
+  }
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(targets, { json: true }),
+    { surface: "cli" },
+  );
+  expect(
+    JSON.parse(output).results.map(
+      (r: { assessment: unknown }) => r.assessment,
+    ),
+  ).toEqual(rows.map((r) => r.assessment));
+});

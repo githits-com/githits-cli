@@ -28,7 +28,7 @@ pub use vulnerabilities::{
 
 pub use catalog::{
     McpSkill, ToolAnnotations, ToolDefinition, definitions, grep_definition,
-    mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,
+    mcp_server_instructions, mcp_skill, quick_start_guide, search_definition, tool_definition,
 };
 pub use changelog::{
     ChangelogInput, ChangelogMode, ChangelogOutcome, ChangelogQuery, ChangelogStatements,

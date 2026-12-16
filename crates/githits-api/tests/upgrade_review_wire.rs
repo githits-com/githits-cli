@@ -55,9 +55,14 @@ async fn posts_one_ordered_batch_with_explicit_evidence_selectors() {
         .review_package_upgrades(UpgradeReviewRequest {
             packages: &[PAIR, PAIR],
             min_severity: Some(VulnerabilitySeverity::High),
+            changes: Some("all"),
             fields: &[
                 UpgradeReviewGroup::DirectSecurityPublications,
                 UpgradeReviewGroup::ChangelogBody,
+                UpgradeReviewGroup::StatementClassification,
+                UpgradeReviewGroup::StatementFullText,
+                UpgradeReviewGroup::RiskCoverage,
+                UpgradeReviewGroup::MigrationGuides,
             ],
         })
         .await
@@ -65,7 +70,7 @@ async fn posts_one_ordered_batch_with_explicit_evidence_selectors() {
     let wire = capture.await.unwrap();
     let (headers, body) = wire.split_once("\r\n\r\n").unwrap();
     assert!(headers.starts_with(
-        "POST /v1/package-upgrade-reviews?fields=security.direct.publications%2Cchangelog.body HTTP/1.1\r\n"
+        "POST /v1/package-upgrade-reviews?fields=security.direct.publications%2Cchangelog.body%2Cchangelog.statements.classification%2Cchangelog.statements.full_text%2Crisk_coverage%2Cmigration_guides&changes=all HTTP/1.1\r\n"
     ));
     let pair = json!({"registry":"npm","name":"@fixture/example","current_version":"1.0.0","target_version":"2.0.0"});
     assert_eq!(
@@ -96,6 +101,7 @@ async fn omits_an_unfiltered_threshold_and_preserves_a_public_problem() {
         .review_package_upgrades(UpgradeReviewRequest {
             packages: &[PAIR],
             min_severity: None,
+            changes: None,
             fields: &[],
         })
         .await

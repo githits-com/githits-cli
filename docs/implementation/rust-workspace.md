@@ -66,8 +66,8 @@ embedded frontmatter, byte size and SHA-256 digest agree with TypeScript.
 Cargo embeds the generated contract from inside the crate. Rust callers can
 inspect the whole stable catalogue by name through `tool_definition()`.
 `definitions()` returns the descriptors for the implemented tools. Hosts that
-also expose `quick_start` can return `quick_start_guide()` and append
-`mcp_session_prerequisite()` to their operational tool descriptions. A host
+also expose `quick_start` can return `quick_start_guide()`, advertise
+`mcp_server_instructions()`, and publish each definition's `meta`. A host
 can obtain the skill catalog entry and Markdown through `mcp_skill()`. The Rust
 suite checks the advertised `grep`, `pkg_info`, and `pkg_changelog` schemas
 against native input support.
@@ -317,29 +317,41 @@ The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
 prepare and run the query with the host's public API client. The query accepts
 one pair or an ordered batch of up to 30 nonblank pairs. Requests preserve
-duplicates and select direct security, dependencies, compatibility and release
-metadata. Transitive security is selected by default, dependency issues are
-opt-in, and complete note bodies are selected for JSON. The shared outcome
-projects the available evidence and preserves missing-version notices within
-the batch. The CLI command is `pkg upgrade-review` and the stdio tool uses
-`pkg_upgrade_review`. Both use the same formatter, with caller width, color,
-verbosity and follow-up syntax supplied by the host. Text shows available
-security, compatibility and dependency evidence. It marks classification
-coverage and ranking unavailable and keeps batches in caller order. Compact
-batches select `security.direct.publications` and show up to two confirmed
+duplicates and select direct security, dependencies and compatibility.
+Transitive security is selected by default and dependency issues are opt-in.
+The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
+one formatter, with caller width, color, verbosity and follow-up syntax.
+
+Every request selects `risk_coverage` and `migration_guides`. The aggregate
+applies a single `changes` selection (focused by default) across the range.
+Compact batches select `changelog.statements.coverage` without items or
+release entries. Detailed text selects release metadata and
+`changelog.statements.classification`. JSON adds full statement and context
+text and release bodies. Statement coverage drives the release list even when
+the sampled entries omit a version. The standalone changelog and upgrade
+review share quote rendering, classification notices and item projection.
+Upgrade reviews need no changelog pagination. The JSON projection maps
+`items_no_impact` to `changelog.riskCoverage.unitsNoImpact` and preserves API
+order. Text ranks by descending confident action count across the unfiltered
+range, retaining input order for ties. Empty coverage cannot establish safety.
+
+Compact batches select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
 
-The public selector supplies `advisory_publications` only on target-version
+The gateway offers `lifecycle`, `security.direct.all_publications` and
+`security.transitive.publications`. Native reviews do not yet request these
+selectors, so they omit upstream support dates and end-of-support warnings.
+The native compact selector supplies `advisory_publications` only on target-version
 direct advisories. Detailed text and JSON also need original links on the
 introduced, fixed and unchanged lists and on transitive packages. Transitive
 rows identify findings only by `advisory_ids`. JSON also needs links on
 current-version advisories. The host keeps the single aggregate request so
 evidence comes from one comparison.
 
-The aggregate currently lacks latest-version metadata, statement selection and
-coverage, migration guides, and per-advisory assessment status and reasons.
+The native review lacks latest-version metadata and per-advisory assessment
+status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
 unavailable for upgrade review.
@@ -712,6 +724,30 @@ failure saving a completed login allow installation to proceed. Setup
 reports whether the next process can use the sign-in, including a
 refresh held only in memory.
 
+The CLI's `prompt` module provides select, multi-select and confirmation
+for guided setup and removal. Command handlers own the options, defaults,
+consent and cancellation messages. Check `terminal::can_prompt()` only for
+paths that need keyboard input. Windows input must accept console events.
+Await one prompt at a time. Each question discards pending input just
+before its first frame so an earlier Enter cannot grant consent. Redraws
+keep input queued within the question. A confirmation parses the whole
+trimmed answer on Enter. It accepts `y`, `yes`, `n` and `no` regardless of
+case. An empty answer uses the default. Other answers leave the question
+open with one correction hint. In selectors, arrows and j/k move the
+focus. In multi-select, Space toggles a choice, a toggles all and i
+inverts the selection. Only Enter submits.
+Escape, Ctrl-D and EOF return `Ok(None)`,
+distinct from a negative answer or an empty selection. Ctrl-C returns
+`ErrorKind::Interrupted` after cleanup. Callers preserve the interrupt
+status (SIGINT on POSIX, 130 on Windows). Selection indices refer to the
+original list and exclude disabled rows. Each question runs on a blocking
+thread so the runtime can continue the update check. Console reads Ctrl-C
+as a key and restores the terminal mode between reads. On Unix the reader
+temporarily masks SIGCHLD so the exit of a background process cannot be
+mistaken for a cancellation. A split escape sequence can be read as Escape.
+The caller must await the prompt through cleanup before handing off the
+terminal to another process.
+
 The native `init::host_auth` adapter implements the
 [guided hosted sign-in contract](init-setup-output.md#guided-hosted-sign-in)
 with injected consent. The public `--yes` and staged routes use manual
@@ -764,6 +800,17 @@ to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
 bytes. On removal drop at most one preceding blank separator at EOF or
 before another blank line. Keep the paragraph break before following text.
 
+### Uninstall
+
+Both `uninstall` and `init uninstall` use the same removal coordinator. It
+rejects setup flags before discovery, inspects project files without probing
+tools, and runs user removals through the same file and command transactions
+as setup. After removing the Pi adapter, verify both the package list and
+the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
+independent of how consent is collected. The staged binary supports redirected
+sessions and `--yes`. Interactive removal without `--yes` exits with an
+explanation before discovery until the shared prompts are available.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
@@ -778,12 +825,16 @@ After `bun run build` and the release build, run
 `python3 scripts/cli-smoke-setup.py target/release/githits` from the repository
 root. It compares setup output, exit codes, agent detection and stdio
 discovery in isolated homes and projects. Detection cases also compare
-the files before and after each invocation.
+the files before and after each invocation. Uninstall comparisons check
+both spellings, setup-option rejection, ordered tool calls, failure recovery
+and the resulting file bytes and links.
 On Windows pass `target/release/githits.exe` for the redirected cases. Unix
 pseudo-terminals additionally cover terminal help and mixed input/output.
 
 The Rust toolchain file pins the compiler and installs rustfmt and Clippy.
 Install `cargo-nextest` and `cargo-deny` to run the same checks as CI.
+The prompt tests use Python 3.8 or later (`python3` on Unix, `python` on Windows)
+to drive a pseudoterminal using only the standard library.
 
 ```sh
 cargo build --locked --workspace --release
