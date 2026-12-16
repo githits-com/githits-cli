@@ -31,7 +31,13 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
     let mut command = root;
     let mut args = &argv[1..];
     while let Some(first) = args.first() {
-        if settings && first == "--json" {
+        if (settings && first == "--json")
+            || (command.get_name() == "init"
+                && matches!(
+                    first.to_str(),
+                    Some("--yes" | "-y" | "--project" | "--no-color")
+                ))
+        {
             args = &args[1..];
         } else if let Some(sub) = first
             .to_str()

@@ -251,14 +251,6 @@ fn inspect_file(id: &str, route: &Route<'_>, selection: Option<Selection>) -> Pr
                 Err(_) => (Status(Check::ProbeFailed), None),
             }
         }
-        Err(error)
-            if error.kind() == io::ErrorKind::InvalidData
-                && selection.is_none()
-                && route.method == Method::Cli
-                && matches!(config::file::has_entry(route), Ok(false)) =>
-        {
-            (Status(Check::NotConfigured), None)
-        }
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
             detail = Some(config::file::Diagnostic::Encoding);
             (Status(Check::ProbeFailed), Some(FileError::InvalidUtf8))
@@ -315,7 +307,28 @@ async fn probe(
         };
     }
 
-    inspect_file(id, route, mode.filter(|_| route.directory_url.is_none()))
+    let mut result = inspect_file(id, route, mode.filter(|_| route.directory_url.is_none()));
+    // A lossy read can prove absence for removal, never authorize a write.
+    // Use the command's own name matching (in particular Claude's exact key).
+    if mode.is_none()
+        && route.method == Method::Cli
+        && matches!(result.issue, Some(FileError::InvalidUtf8))
+        && let Ok(bytes) = std::fs::read(&route.path)
+        && matches!(
+            config::inspect(
+                id == "claude-code",
+                route,
+                &String::from_utf8_lossy(&bytes),
+                None
+            ),
+            Ok(Status(Check::NotConfigured))
+        )
+    {
+        result.inspection = Status(Check::NotConfigured);
+        result.issue = None;
+        result.failure = None;
+    }
+    result
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {

@@ -41,18 +41,19 @@ def exercise(cli, args, scenario):
 
         config = b'{// preserve\r\n"mcpServers":{"other":{}, "GitHits":{"disabled":true}, "githits":null}}\r\n'
         selected = cwd if "--project" in args else home
-        if scenario != "empty":
+        if scenario not in ("empty", "no-guidance"):
             write(selected / ".agents/skills/githits-code/SKILL.md", b"cli")
             write(selected / ".agents/skills/githits-code/references/code-and-docs.md", b"ref")
             write(selected / ".agents/skills/githits-code/keep", b"mine")
             write(selected / ".cline/skills/githits-mcp/SKILL.md", b"old")
-        if scenario in ("files", "broken", "link", "rejection"):
+        if scenario in ("no-guidance", "files", "broken", "link", "rejection"):
             write(home / ".cursor/mcp.json", config)
             write(home / ".pi/agent/mcp.json", config)
             write(cwd / ".mcp.json", config)
             write(cwd / ".codex/config.toml", b'# keep\n[mcp_servers.githits]\ncommand="custom"\n')
             write(cwd / ".githits/init/project-setup.json", b"old")
-            write(cwd / "AGENTS.md", b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+            if scenario != "no-guidance":
+                write(cwd / "AGENTS.md", b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
             if scenario == "broken":
                 write(selected / ".kiro/settings/mcp.json", b'{private-sentinel')
                 write(selected / ".qwen/settings.json", b'{"mcpServers":{"GitHits":"\xff"}}')
@@ -62,6 +63,8 @@ def exercise(cli, args, scenario):
                 write(selected / "actual.json", config)
                 path.unlink(missing_ok=True)
                 path.symlink_to("../actual.json")
+        if scenario == "hermes":
+            write(home / ".hermes/config.yaml", b"# empty\n")
         if scenario == "catalog":
             app = home if os.name == "nt" else home / (
                 "Library/Application Support" if sys.platform == "darwin" else ".config")
@@ -95,32 +98,37 @@ def exercise(cli, args, scenario):
                   else b'{"mcpServers":{"githits":{"command":"custom"}}}')
             if scenario == "command-claude-unrelated":
                 write(path, b'{"note":"\xff"}')
+            if scenario == "command-claude-case":
+                write(path, b'{"note":"\xff","mcpServers":{"GitHits":{}}}')
             env.update(TARGET=str(path), CASE=scenario)
             stub = binaries / binary
             stub.write_text("""#!/bin/sh
 echo "$@" >> "$HOME/calls"
+if [ "$CASE" = command-gemini-absent ]; then echo "Unknown server githits" >&2; exit 1; fi
 case "$2" in
   get) if [ -f "$TARGET" ]; then /bin/cat "$TARGET"; else
     echo "Error: No MCP server named 'githits' found." >&2; exit 1; fi ;;
   remove) if [ "$CASE" = command-claude-fail ]; then echo "removal failed" >&2; exit 2; fi
+    if [ "$CASE" = command-codex-absent ]; then echo "No MCP server named 'githits' found."; fi
     if [ "$CASE" != command-gemini-stale ]; then /bin/rm -f "$TARGET"; fi ;;
 esac
 exit 0
 """)
             stub.chmod(0o755)
         if scenario.startswith("pi-"):
-            if scenario not in ("pi-adapter", "pi-unreadable"):
+            if scenario not in ("pi-adapter", "pi-unreadable", "pi-settings"):
                 write(home / ".pi/agent/mcp.json", config)
             stub = binaries / "pi"
             stub.write_text("""#!/bin/sh
 echo "$@" >> "$HOME/calls"
 if [ "$1" = list ]; then
+  if [ "$CASE" = pi-settings ]; then echo 'Warning (package command, global settings): unreadable settings' >&2; exit 0; fi
   if [ "$CASE" = pi-error ] || [ "$CASE" = pi-unreadable ]; then echo private-sentinel >&2; exit 1; fi
   if [ ! -f "$HOME/removed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
 fi
 if [ "$1" = remove ]; then
   if [ "$CASE" = pi-fail ]; then exit 2; fi
-  echo ok > "$HOME/removed"
+  if [ "$CASE" != pi-stale ]; then echo ok > "$HOME/removed"; fi
   if [ "$CASE" = pi-recreate ]; then echo '{"mcpServers":{"githits":{}}}' > "$HOME/.pi/agent/mcp.json"; fi
 fi
 exit 0
@@ -149,6 +157,10 @@ def compare_uninstall(commands):
         ("init --remote uninstall --yes", "rejection"),
         ("init --yes uninstall --remote --project", "rejection"),
         ("init help", "rejection"),
+        ("init --project uninstall extra --json", "rejection"),
+        ("init --yes uninstall extra", "rejection"),
+        ("uninstall --yes", "hermes"),
+        ("uninstall --project --yes", "no-guidance"),
         ("init uninstall --yes --no-guidance", "rejection"),
         ("init --skip-login uninstall --yes", "rejection"),
         ("init uninstall --no-browser --yes", "rejection"),
@@ -172,12 +184,18 @@ def compare_uninstall(commands):
         cases += [("uninstall --yes", scenario) for scenario in
                   ("link", "command-claude", "command-gemini", "command-codex", "command-q",
                    "command-claude-fail", "command-gemini-stale", "pi-ok", "pi-fail", "pi-error",
-                   "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated")]
+                   "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated",
+                   "command-claude-case", "pi-settings", "pi-stale", "command-codex-absent",
+                   "command-gemini-absent")]
     for flags, scenario in cases:
         args = flags.split()
         control, native = [exercise(cli, args, scenario) for cli in commands]
         status, out, err, before, after = native
-        assert (status, err) == (control[0], control[2]), (flags, scenario, control[:3], native[:3])
+        if scenario == "command-gemini-absent":
+            # TypeScript skips verification after two already-absent responses.
+            assert (control[0], status) == (0, 1) and "still lists GitHits" in out, out
+        else:
+            assert (status, err) == (control[0], control[2]), (flags, scenario, control[:3], native[:3])
         assert before == control[3]
         assert after == control[4], (flags, scenario, {
             str(k): (control[4].get(k), after.get(k))
@@ -187,6 +205,16 @@ def compare_uninstall(commands):
             assert not out and before == after
         else:
             assert out and not err
+            if scenario == "no-guidance":
+                assert out.count("GitHits guidance unchanged.") == 1, out
+            if scenario == "command-codex-absent":
+                assert "Codex CLI" in out and "not configured" in out and "mcp remove" not in out
+            if scenario == "pi-stale":
+                assert "User packages" in out and "\n      pi remove npm:pi-mcp-adapter" in out, out
+                assert "\n    Check that `pi list`" in out and "\n      npx " in out, out
+            if scenario == "pi-settings":
+                assert "Pi: Pi" not in out
+                assert "settings.json" in out and "left the pi-mcp-adapter package unchanged" in " ".join(out.split())
             if scenario == "empty":
                 assert out.strip() == "Nothing to uninstall.", out
             if "--keep-guidance" in args and "--yes" in args:

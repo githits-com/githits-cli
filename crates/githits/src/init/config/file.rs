@@ -126,6 +126,9 @@ pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
     let inspect = || {
         let root = super::parse_checked(route.format, &text)
             .map_err(|detail| Error::InvalidConfig(Some(detail)))?;
+        if route.format == ConfigFormat::Yaml && root.is_null() {
+            return Ok(false);
+        }
         let root = root
             .as_object()
             .ok_or_else(|| Error::InvalidConfig(Some(super::invalid_root(route.format))))?;

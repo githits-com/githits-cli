@@ -3,6 +3,12 @@ use crate::terminal;
 use regex::Regex;
 use std::env;
 
+pub(in crate::init) enum Recovery {
+    Retry,
+    Check(String),
+    Pi(String),
+}
+
 pub(in crate::init) struct Printer {
     width: usize,
     tokens: Regex,
@@ -42,24 +48,30 @@ impl Printer {
         }
     }
 
-    pub(in crate::init) fn problems(
-        &self,
-        problems: &[(String, Option<String>)],
-        retry: &str,
-    ) -> String {
+    pub(in crate::init) fn problems(&self, problems: &[(String, Recovery)], retry: &str) -> String {
         let mut lines = Vec::new();
         for (reason, fix) in problems {
             lines.extend(self.wrap(&format!("  - {reason}")));
-            if let Some(fix) = fix {
-                let end = if problems.len() == 1 {
-                    ", then run this again:"
-                } else {
-                    "."
-                };
-                lines.extend(self.wrap(&format!("    {fix}{end}")));
-            }
+            let check = match fix {
+                Recovery::Retry => continue,
+                Recovery::Check(text) => text.clone(),
+                Recovery::Pi(binary) => {
+                    let pi = pi_executable(binary);
+                    lines.push(format!(
+                        "      {}",
+                        self.command(&format!("{pi} remove npm:pi-mcp-adapter"))
+                    ));
+                    format!("Check that `{pi} list` no longer shows it")
+                }
+            };
+            let end = if problems.len() == 1 {
+                ", then run this again:"
+            } else {
+                "."
+            };
+            lines.extend(self.wrap(&format!("    {check}{end}")));
         }
-        if matches!(problems, [(_, Some(_))]) {
+        if matches!(problems, [(_, Recovery::Check(_) | Recovery::Pi(_))]) {
             lines.push(format!("      {}", self.command(retry)));
         } else {
             lines.push("  Then run this again:".into());
@@ -484,10 +496,7 @@ pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String 
     printer.wrap(text).join("\n")
 }
 
-pub(in crate::init) fn pi_unchecked(
-    binary: &str,
-    settings: Option<&str>,
-) -> (String, Option<String>) {
+pub(in crate::init) fn pi_unchecked(binary: &str, settings: Option<&str>) -> (String, Recovery) {
     let command = pi_executable(binary);
     let (reason, recovery) = if let Some(path) = settings {
         (
@@ -499,12 +508,12 @@ pub(in crate::init) fn pi_unchecked(
     } else {
         (
             format!(
-                "Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
+                "Pi: Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
             ),
             format!("Run `{command} list` to see the error"),
         )
     };
-    (format!("Pi: {reason}"), Some(recovery))
+    (reason, Recovery::Check(recovery))
 }
 
 mod install;

@@ -28,6 +28,7 @@ pub(super) enum Outcome {
         source: status::FailedCheck,
         after: bool,
     },
+    PiStillInstalled(String),
     PiUnchecked {
         binary: String,
         settings: Option<String>,
@@ -162,10 +163,7 @@ impl Catalog {
                             adapter_present = check == Check::Configured;
                             vec![Step::File, adapter("remove")]
                         }
-                        Err(failure) if matches!(file::has_entry(&route), Ok(true)) => {
-                            vec![Step::FileWithoutAdapter(name, failure)]
-                        }
-                        Err(_) => return None,
+                        Err(failure) => vec![Step::FileWithoutAdapter(name, failure)],
                     }
                 } else {
                     vec![adapter("install"), Step::File]
@@ -306,6 +304,17 @@ fn cli_commands(
 }
 
 impl Plan<'_> {
+    pub(super) fn unchecked_pi(&self) -> Option<(&str, Option<String>)> {
+        let [Step::FileWithoutAdapter(binary, failure)] = self.steps.as_slice() else {
+            return None;
+        };
+        let settings = matches!(failure, status::PiListFailure::Settings).then(|| {
+            self.paths
+                .display(&self.route.path.with_file_name("settings.json"))
+        });
+        Some((binary, settings))
+    }
+
     pub(super) fn preview(&self) -> impl Iterator<Item = Preview<'_>> + '_ {
         self.steps.iter().map(|step| match step {
             Step::File | Step::FileWithoutAdapter(..) => Preview::File(&self.route.path),
@@ -384,11 +393,10 @@ impl Plan<'_> {
                         path: path.to_owned(),
                         change,
                     });
-                    if let Step::FileWithoutAdapter(binary, failure) = step {
+                    if let Some((binary, settings)) = self.unchecked_pi() {
                         result.outcome = Outcome::PiUnchecked {
-                            binary: (*binary).to_owned(),
-                            settings: matches!(failure, status::PiListFailure::Settings)
-                                .then(|| self.paths.display(&path.with_file_name("settings.json"))),
+                            binary: binary.to_owned(),
+                            settings,
                         };
                         return result;
                     }
@@ -484,11 +492,9 @@ impl Plan<'_> {
                 };
             }
         }
-        // Codex can still see the server in a different configuration layer.
-        if self.route.method == Method::Composite
-            || self.id == "codex-cli"
-            || !matches!(result.outcome, Outcome::Absent)
-        {
+        // A tool can report absence while its effective configuration still
+        // lists GitHits. Verify unchanged commands as well as successful ones.
+        if self.route.method != Method::ConfigFile || self.action == Action::Install {
             let state = if self.action == Action::Remove && self.route.method != Method::Cli {
                 // File steps verify their own writes. A missing entry alone would mask a stale adapter.
                 let Some(Step::Command(binary, _)) = self.steps.last() else {
@@ -500,6 +506,10 @@ impl Plan<'_> {
                         source: status::FailedCheck::Pi(PathBuf::from(binary), self.scope),
                         after: true,
                     };
+                    return result;
+                }
+                if check == Check::Configured {
+                    result.outcome = Outcome::PiStillInstalled((*binary).to_owned());
                     return result;
                 }
                 // The package command runs after the file transaction and may

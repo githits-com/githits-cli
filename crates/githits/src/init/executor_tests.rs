@@ -463,9 +463,9 @@ fn compare(
                     } else {
                         assert!(summary.contains("`pi list` failed."));
                     }
-                    // The native list nests recovery under the failed item.
-                    result["error"] =
-                        json!(summary.split_whitespace().collect::<Vec<_>>().join(" "));
+                    // Native nests recovery and avoids the repeated "Pi: Pi" label.
+                    let text = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+                    result["error"] = json!(text.replacen("- Pi: Pi could", "- Pi could", 1));
                     assert!(!fs::read_to_string(&target).unwrap().contains("old"));
                     assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
@@ -612,9 +612,9 @@ async fn isolated_commands() {
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
-            Outcome::VerificationFailed(_) | Outcome::CheckFailed { after: true, .. } => {
-                ("verification_failed", None)
-            }
+            Outcome::PiStillInstalled(_)
+            | Outcome::VerificationFailed(_)
+            | Outcome::CheckFailed { after: true, .. } => ("verification_failed", None),
             Outcome::CheckFailed {
                 source,
                 after: false,
@@ -656,6 +656,8 @@ async fn isolated_commands() {
             .collect();
         let verification = if matches!(result.outcome, Outcome::CheckFailed { after: true, .. }) {
             Some("probe_failed")
+        } else if matches!(result.outcome, Outcome::PiStillInstalled(_)) {
+            Some("configured")
         } else if let Outcome::VerificationFailed(state) = result.outcome {
             Some(match state {
                 State::Checked(Check::Configured) => "configured",

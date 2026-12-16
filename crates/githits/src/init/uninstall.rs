@@ -2,7 +2,10 @@
 use super::config::{Selection, file};
 use super::executor::{Change, Execution, Outcome, Plan};
 use super::guidance::{self, mutation};
-use super::report::{self, text::Printer};
+use super::report::{
+    self,
+    text::{Printer, Recovery},
+};
 use super::status::{Check, FailedCheck, Scan, State};
 use super::{Action, Catalog, Method, Paths, Profile, Scope};
 use futures_util::future::join_all;
@@ -107,7 +110,7 @@ struct Removal<'a> {
     paths: &'a Paths<'a>,
     printer: Printer,
     retry: String,
-    problems: Vec<(String, Option<String>)>,
+    problems: Vec<(String, Recovery)>,
     reported: bool,
 }
 
@@ -265,7 +268,14 @@ impl<'a> Removal<'a> {
             return (scan.state != State::Checked(Check::NotConfigured)).then_some(plan);
         }
         match file::has_entry(&plan.route) {
-            Ok(present) => (present || plan.adapter_present).then_some(plan),
+            Ok(false) if !plan.adapter_present => {
+                if let Some((binary, settings)) = plan.unchecked_pi() {
+                    self.problems
+                        .push(report::text::pi_unchecked(binary, settings.as_deref()));
+                }
+                None
+            }
+            Ok(_) => Some(plan),
             Err(error) => {
                 self.file_failure(&plan.route.path, &error);
                 None
@@ -296,7 +306,18 @@ impl<'a> Removal<'a> {
             self.printer.prose(&format!("  Warning: {warning}"));
         }
         match outcome {
+            Outcome::Absent if plan.id == "codex-cli" => {
+                self.printer.prose(&format!("  {name} - not configured"));
+                self.reported = true;
+                return true;
+            }
             Outcome::Removed | Outcome::Absent => return true,
+            Outcome::PiStillInstalled(binary) => {
+                self.problems.push((
+                    "Pi still lists pi-mcp-adapter under User packages. Remove it:".into(),
+                    Recovery::Pi(binary),
+                ));
+            }
             Outcome::FileFailed(error) => self.file_failure(&plan.route.path, &error),
             Outcome::CheckFailed { source, after } => self.check_failure(name, &source, after),
             Outcome::PiUnchecked { binary, settings } => {
@@ -305,12 +326,12 @@ impl<'a> Removal<'a> {
             }
             Outcome::Failed(message) => self.problems.push((
                 format!("{name}: {message}"),
-                Some("Run it yourself to see the error".into()),
+                Recovery::Check("Run it yourself to see the error".into()),
             )),
             Outcome::VerificationFailed(State::Checked(_)) if plan.id == "gemini-cli" => {
                 self.problems.push((
                     "Gemini CLI still lists GitHits after removal.".into(),
-                    Some("Run `gemini mcp list` to check".into()),
+                    Recovery::Check("Run `gemini mcp list` to check".into()),
                 ));
             }
             Outcome::VerificationFailed(state) => self.fail(&match state {
@@ -343,6 +364,16 @@ impl<'a> Removal<'a> {
     fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
         let result = guidance::Plan::uninstall(ids, protected, scope, base);
         let shared = base.join(".agents/skills");
+        if self.reported
+            && result.failures.is_empty()
+            && result.protected == 0
+            && result
+                .changes
+                .iter()
+                .all(|change| change.effect == mutation::Effect::Unchanged)
+        {
+            self.printer.prose("  GitHits guidance unchanged.");
+        }
         let mut removed_shared = false;
         for change in result.changes {
             if change.effect == mutation::Effect::Removed {
@@ -396,7 +427,7 @@ impl<'a> Removal<'a> {
         self.fail(&detail);
     }
     fn fail(&mut self, message: &str) {
-        self.problems.push((message.into(), None));
+        self.problems.push((message.into(), Recovery::Retry));
     }
     fn finish(&self) -> ExitCode {
         if !self.problems.is_empty() {
