@@ -440,3 +440,10 @@ They include process statuses and cold and warm time to MCP initialization.
 The workflow exercises all approved targets with the pinned Node version,
 plus the Node engine floor on Linux and Windows x64. These are unsigned
 test artifacts for validating installation, upgrade and rollback.
+
+The concurrent cold npx check starts two commands against one empty cache.
+On Windows x64 with Node 20.18.1, either launch can fail with or without
+an npm tar `EPERM` warning. Successful launches can also show the warning.
+The report records both exit codes, whether each version matched and
+whether npm logged the tar warning. A failed pair on that target is informational. Every other target
+and Node version must pass the pair, and all other checks remain required.
