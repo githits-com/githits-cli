@@ -8574,6 +8574,63 @@ describe("initUninstallAction", () => {
     expect(text).not.toContain("completed with errors");
   });
 
+  it("protects the shared settings of an agent missing from PATH", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const gemini = "/home/test/.gemini/settings.json";
+    const fs = createFsWithDetection(["/home/test/.cursor"], {
+      [cursor]: CLAUDE_USER_CONFIG,
+      [gemini]: CLAUDE_USER_CONFIG,
+    });
+    fs.realpath = mock(async (path: string) =>
+      path === gemini ? cursor : path,
+    );
+    await initUninstallAction(
+      { keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createAgentSelectionPromptService("cursor"),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).toContain(
+      "Cursor and Gemini CLI share the GitHits entry",
+    );
+    expect(normalizeHumanOutput()).toContain(
+      "uninstall --keep-guidance No changes made.",
+    );
+  });
+
+  it("checks a linked project entry before writing siblings even when decoding fails", async () => {
+    const cursor = "/home/test/.cursor/mcp.json";
+    const linked = "/repo/.cursor/mcp.json";
+    const fs = createFsWithDetection(["/repo"], {
+      "/repo/.mcp.json": CLAUDE_USER_CONFIG,
+      [linked]: '{"note":"�","mcpServers":{"GitHits":{}}}',
+    });
+    fs.getCwd = mock(() => "/repo");
+    fs.realpath = mock(async (path: string) =>
+      path === linked ? cursor : path,
+    );
+    const read = fs.readFile;
+    fs.readFile = mock(async (path: string, mode?: "strict") => {
+      if (path === linked && mode) throw new InvalidUtf8Error(path);
+      return read(path);
+    });
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService: createMockExecService(),
+      },
+    );
+    expect(fs.atomicWriteFile).not.toHaveBeenCalled();
+    expect(normalizeHumanOutput()).toContain(
+      "Cursor config links to your user Cursor config",
+    );
+  });
+
   for (const yes of [false, true]) {
     it(`rejects project removal through a linked user config before writes (yes: ${yes})`, async () => {
       const cursor = "/home/test/.cursor/mcp.json";
@@ -8789,7 +8846,7 @@ describe("initUninstallAction", () => {
     ).toBe(false);
   });
 
-  it("summarizes absent guidance separately from protected shared files", async () => {
+  it("does not claim to keep guidance for MCP-only installs", async () => {
     const fs = createFsWithDetection(
       [
         "/home/test/.cursor",
@@ -8811,8 +8868,7 @@ describe("initUninstallAction", () => {
       },
     );
     const output = normalizeHumanOutput();
-    expect(output).toContain("places other tools may still use.");
-    expect(output).toContain("Other GitHits guidance unchanged.");
+    expect(output).not.toContain("Kept GitHits guidance");
   });
 
   it("preserves shared guidance usable by an unselected detected tool", async () => {

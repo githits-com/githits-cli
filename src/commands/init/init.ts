@@ -91,7 +91,11 @@ import {
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
   SHARED_AGENTS_SKILL_ROOT,
 } from "./guidance-assets.js";
-import { removableSkillFiles, unprotectedGuidance } from "./guidance-paths.js";
+import {
+  containsGuidance,
+  removableSkillFiles,
+  unprotectedGuidance,
+} from "./guidance-paths.js";
 import { runHostAuthentication } from "./host-auth.js";
 import {
   CHANGE_VERB_WIDTH,
@@ -3609,7 +3613,7 @@ async function runProjectMcpUninstall(
     (entry) => entry.check.status === "configured",
   );
   const shared = await sharedUninstallEntry(
-    configured,
+    checks.filter(({ check }) => check.status !== "not_configured"),
     agentDefinitions,
     fileSystemService,
   );
@@ -4308,7 +4312,9 @@ async function runUserMcpUninstall(
       name: agent.name,
       setup: userConfigFile(agent, fileSystemService),
     })),
-    scan.configured.filter((agent) => !selectedIds.has(agent.id)),
+    options.yes
+      ? []
+      : agentDefinitions.filter((agent) => !selectedIds.has(agent.id)),
     fileSystemService,
   );
   if (shared) {
@@ -5381,7 +5387,14 @@ async function uninstallGuidance(
     getGuidanceUninstallSteps(protectedAgents, fileSystemService, scope),
     fileSystemService,
   );
-  const protectedCount = selectedSteps.length - steps.length;
+  let protectedCount = 0;
+  for (const step of selectedSteps) {
+    if (
+      !steps.includes(step) &&
+      (await containsGuidance(step, fileSystemService))
+    )
+      protectedCount++;
+  }
   if (steps.length === 0) {
     return {
       status: "skipped",

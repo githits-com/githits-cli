@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
+import { hasManagedBlock } from "./guidance-block.js";
 
 type Target = SkillSetup | ManagedBlockSetup;
 
@@ -11,6 +12,21 @@ function files(step: Target, fs: FileSystemService): string[] {
   return getSkillFilePaths(step.skillName).map((relative) =>
     fs.joinPath(root, ...relative.split("/")),
   );
+}
+
+/** Skipping a catalog target does not imply that guidance is installed. */
+export async function containsGuidance(
+  step: Target,
+  fs: FileSystemService,
+): Promise<boolean> {
+  if (step.method === "skill") {
+    for (const path of files(step, fs)) {
+      if (await fs.exists(path)) return true;
+    }
+    return false;
+  }
+  const content = await fs.readFile(step.targetPath).catch(() => undefined);
+  return content !== undefined && hasManagedBlock(content, step.marker);
 }
 
 /** An instruction link can belong to a tool omitted from uninstall. */
