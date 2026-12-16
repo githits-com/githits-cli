@@ -1673,8 +1673,8 @@ function packageUpgrades(
   name: string,
   groups: Map<string, LeanBundledAdvisoryGroup[]>,
   guidance: LeanVulnerabilityReport["bundledUpgradeGuidance"],
-): string[] {
-  if (!guidance) return [];
+): { lines: string[]; verified: boolean } {
+  if (!guidance) return { lines: [], verified: false };
   const installed = new Map(
     [...groups].map(([component, rows]) => [
       component,
@@ -1689,6 +1689,7 @@ function packageUpgrades(
       : "";
     const blocked = (reason: string) => ({
       fixed: 0,
+      verified: false,
       line: `${prefix} ${reason}${platform}`,
     });
     switch (candidate.status) {
@@ -1724,9 +1725,14 @@ function packageUpgrades(
       for (const id of row.remainingAdvisoryIds) remaining.add(id);
       for (const id of row.unresolvedAdvisoryIds) unresolved.add(id);
     }
-    for (const row of candidate.components)
+    for (const row of candidate.components) {
       for (const id of row.introducedAdvisoryIds)
         (ids.has(id) ? remaining : added).add(id);
+      // Candidate-only is relative to one component. Another installed
+      // component can carry that same ID, preventing package-wide clearance.
+      for (const id of row.unresolvedCandidateAdvisoryIds ?? [])
+        if (ids.has(id)) unresolved.add(id);
+    }
     for (const id of remaining) unresolved.delete(id);
     const fixed = ids.size - remaining.size - unresolved.size;
     const versions = candidate.components[0];
@@ -1747,7 +1753,7 @@ function packageUpgrades(
     if (fixed && added.size) details.push(`${added.size} new`);
     if (candidate.packageCheck && candidate.packageCheck !== "NON_AFFECTING")
       details.push(
-        candidate.packageCheck === "AFFECTING"
+        candidate.packageCheck === "AFFECTED"
           ? "package itself affected"
           : "package check incomplete",
       );
@@ -1772,13 +1778,20 @@ function packageUpgrades(
         : "no confirmed fixes";
     return {
       fixed,
+      verified:
+        candidate.status === "VERIFIED" &&
+        fixed === ids.size &&
+        !details.length,
       line: `${prefix}${bundle} ${verdict}${details.length ? ` (${details.join(", ")})` : ""}${platform}`,
     };
   });
   const helps = choices.some((choice) => choice.fixed > 0);
-  return choices
-    .filter((choice) => !helps || choice.fixed > 0)
-    .map((choice) => choice.line);
+  return {
+    verified: choices.some((choice) => choice.verified),
+    lines: choices
+      .filter((choice) => !helps || choice.fixed > 0)
+      .map((choice) => choice.line),
+  };
 }
 
 /** Release checks name IDs, not files. Count each ID once, including conflicting results. */
@@ -1806,7 +1819,9 @@ function upstreamCounts(
     const label = !results
       ? "unknown"
       : results.size > 1
-        ? "with differing results"
+        ? incomplete?.has(id)
+          ? "with differing results (incomplete check)"
+          : "with differing results"
         : incomplete?.has(id)
           ? "incomplete"
           : (results.values().next().value ?? "unknown");
@@ -2073,9 +2088,12 @@ function formatBundledGroups(
   const platforms = new Set(groups.map((row) => bundledPlatform(row.platform)));
   const sharedPlatform = platforms.size === 1;
   const noFix = new Set<string>();
+  let verified = false;
   if (!verbose) {
     lines[0] = `Potentially affected bundled components${sharedPlatform ? ` (${[...platforms][0]})` : ""}`;
-    lines.push(...packageUpgrades(payload.name, byComponent, guidance));
+    const upgrades = packageUpgrades(payload.name, byComponent, guidance);
+    verified = upgrades.verified;
+    lines.push(...upgrades.lines);
     if (guidance && !guidance.candidates.length) {
       for (const [component, rows] of byComponent) {
         const ids = new Set(
@@ -2129,9 +2147,6 @@ function formatBundledGroups(
         version.push(row);
         versions.set(row.componentVersion, version);
       }
-      const verified = guidance?.candidates.some(
-        (c) => c.status === "VERIFIED",
-      );
 
       for (const version of versions.values()) {
         lines.push(

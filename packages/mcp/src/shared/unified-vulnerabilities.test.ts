@@ -364,11 +364,19 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
     expect(render()).toContain("Vendor patches not checked for Other.");
     expect(render()).not.toContain("example 3");
+    guidance.candidates[0]!.components[1]!.unresolvedCandidateAdvisoryIds = [
+      "A",
+      "D",
+    ];
+    expect(render()).toContain(
+      "Upgrade: example 2 fixes 1 of 3 (1 unresolved)",
+    );
     guidance.candidates = [candidate];
     expect(render()).toContain("comparison incomplete");
+    expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
     security.bundledAdvisoryGroups = original;
     guidance.candidates = [
-      { ...candidate, status: "PARTIAL", packageCheck: "AFFECTING" },
+      { ...candidate, status: "PARTIAL", packageCheck: "AFFECTED" },
     ];
     expect(render()).toContain("fixes 2 of 2 (package itself affected)");
     guidance.candidates = [candidate];
@@ -806,6 +814,8 @@ describe("ordinary package and Related output", () => {
         "1 not fixed through 3.55.0, 2 with differing results, 3 unknown",
       );
     }
+    guidance.coverageGaps = [{ ...gap, advisoryId: "CVE-a" }];
+    expect(render(80)).toContain("1 with differing results (incomplete check)");
     const scored = {
       ...second,
       componentAdvisories: second.componentAdvisories.map((row) => ({
