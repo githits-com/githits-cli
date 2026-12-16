@@ -31,7 +31,7 @@ describe("createPackageSummaryTool — metadata", () => {
       "published-version count",
     );
     expect(tool.schema.verbose?.description).toContain(
-      "TypeScript MCP servers can request missing NuGet originals",
+      "May request missing NuGet originals",
     );
     expect(tool.schema.format?.description).toContain("downloads.refreshedAt");
     expect(tool.schema.format?.description).toContain("advisoryHistory");

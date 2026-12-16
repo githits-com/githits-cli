@@ -215,6 +215,7 @@ export interface PackageOverviewLicenseInfo {
     repositoryUrl: string;
     commitSha: string;
     status: string;
+    fileSelection: { blockers: Array<{ path: string }> } | null;
     files: Array<{ readTarget: { target: string; path: string | null } }>;
   } | null;
   publishedArtifacts?: Array<{
@@ -222,9 +223,6 @@ export interface PackageOverviewLicenseInfo {
     files: Array<{
       originalAvailable: boolean;
       retrieval: {
-        registry: string;
-        name: string;
-        version: string;
         path: string | null;
         archiveSha256: string;
         readerRevision: number;
@@ -1483,6 +1481,9 @@ const licenseEvidenceSchema = z
         repositoryUrl: z.string(),
         commitSha: z.string(),
         status: z.string(),
+        fileSelection: z
+          .object({ blockers: z.array(z.object({ path: z.string() })) })
+          .nullable(),
         files: z.array(
           z.object({
             readTarget: z.object({
@@ -1500,9 +1501,6 @@ const licenseEvidenceSchema = z
           z.object({
             originalAvailable: z.boolean(),
             retrieval: z.object({
-              registry: z.string(),
-              name: z.string(),
-              version: z.string(),
               path: z.string().nullable(),
               archiveSha256: z.string(),
               readerRevision: z.number(),
@@ -1514,6 +1512,8 @@ const licenseEvidenceSchema = z
   })
   .partial();
 
+// The parent already identifies the release. Spend the 30-target field budget
+// on blocking paths instead of repeating release coordinates on every member.
 // Selecting publishedArtifacts explicitly admits missing NuGet originals.
 // Only an explicit verbose request opts in, including for injected single-target clients.
 function licenseEvidenceFields(
@@ -1528,6 +1528,7 @@ function licenseEvidenceFields(
     repositoryInspectionAttempt { state cause }
     repositoryEvidence {
       repositoryUrl commitSha status
+      fileSelection { blockers { path } }
       files { readTarget { target path } }
     }
     ${
@@ -1537,7 +1538,7 @@ function licenseEvidenceFields(
       archiveUrl
       files {
         originalAvailable
-        retrieval { registry name version path archiveSha256 readerRevision }
+        retrieval { path archiveSha256 readerRevision }
       }
     }`
         : ""

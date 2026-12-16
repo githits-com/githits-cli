@@ -51,7 +51,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Full publisher explanations and source evidence in text or JSON. TypeScript MCP servers can request missing NuGet originals and return license evidence with archive retrieval pointers. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
+      "Full publisher explanations and source evidence in text or JSON. May request missing NuGet originals. Includes license evidence and archive retrieval pointers when available. Text also adds GitHub language/topics/last-pushed, published-version count, download refresh date, package-wide advisory history (all versions), and recent changes or exact selected-release notes.",
     ),
   format: z
     .enum(["text", "json"])

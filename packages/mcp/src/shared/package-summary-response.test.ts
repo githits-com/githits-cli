@@ -717,6 +717,49 @@ describe("selected release and registry pointer", () => {
     }
   });
 
+  it("keeps long publisher text in JSON and exposes blocking paths and complete links in text", () => {
+    const fixture = happyFixture();
+    const statement = "BSD License ".repeat(120) + "End of terms";
+    const url = "https://example.org/" + "a".repeat(220);
+    fixture.package.licenseInfo = {
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              field: "license",
+              scope: "RELEASE",
+              statements: [statement, url],
+            },
+          },
+        ],
+      },
+      repositoryEvidence: {
+        repositoryUrl: "https://github.com/pandas-dev/pandas",
+        commitSha: "f".repeat(40),
+        status: "unclassified",
+        files: [],
+        fileSelection: { blockers: [{ path: "LICENSES" }] },
+      },
+    };
+    expect(
+      buildPackageSummarySuccessPayload(fixture).licenseInfo?.publisherEvidence
+        ?.observations[0]?.observation.statements,
+    ).toEqual([statement, url]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose: true,
+        terminalWidth: 60,
+      });
+      expect(text).toContain("BSD License");
+      expect(text).not.toContain("End of terms");
+      expect(text).toContain(surface === "cli" ? "--json" : 'format="json"');
+      expect(text).toContain(url);
+      expect(text).toContain('Blocking path: "LICENSES"');
+    }
+  });
+
   it("keeps the original archive member and repository read target distinct", () => {
     const fixture = happyFixture();
     const commitSha = "ea549b790ae9903f9bf455d0ae4ac31257e89ba1";
@@ -728,6 +771,7 @@ describe("selected release and registry pointer", () => {
         repositoryUrl: "https://github.com/senchalabs/connect",
         commitSha,
         status: "classified",
+        fileSelection: null,
         files: [
           { readTarget: { target, path: "LICENSE" } },
           { readTarget: { target, path: "licenses/\tNOTICE" } },
@@ -751,9 +795,6 @@ describe("selected release and registry pointer", () => {
             {
               originalAvailable: true,
               retrieval: {
-                registry: "nuget",
-                name: "nunit",
-                version: "2.6.4",
                 path: "./License  Terms.txt",
                 archiveSha256: "b".repeat(64),
                 readerRevision: 1,

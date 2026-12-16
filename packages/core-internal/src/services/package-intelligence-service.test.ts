@@ -4541,7 +4541,7 @@ describe("packageSummaryBatch", () => {
   it.each([
     [false, false, 100],
     [true, false, 142],
-    [true, true, 129],
+    [true, true, 132],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4591,12 +4591,13 @@ describe("packageSummaryBatch", () => {
           ? "corpusChecks { corpus state acquisitionStatus }"
           : "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
       );
-      expect(query.replace(/retrieval \{[^}]+\}/, "")).not.toMatch(
-        /\b(?:registry|requestedVersion)\b/,
-      );
+      expect(query).not.toMatch(/\b(?:registry|requestedVersion)\b/);
       expect(query.includes("identifiedExpression")).toBe(includeVerboseFields);
       expect(query.includes("publisherEvidence")).toBe(includeVerboseFields);
       expect(query.includes("readTarget")).toBe(includeVerboseFields);
+      expect(query.includes("fileSelection { blockers { path } }")).toBe(
+        includeVerboseFields,
+      );
       expect(query.includes("publishedArtifacts")).toBe(
         includeVerboseFields && !compactJson,
       );
@@ -4681,9 +4682,6 @@ describe("packageSummaryBatch", () => {
             {
               originalAvailable: true,
               retrieval: {
-                registry: "nuget",
-                name: "nunit",
-                version: "2.6.4",
                 path: "./license.txt",
                 archiveSha256: "a".repeat(64),
                 readerRevision: 1,

@@ -903,8 +903,18 @@ function formatLicenseEvidence(
       `Source: ${[info.kind, info.scope, info.status].filter(Boolean).join(" / ")}`,
     );
   for (const { observation } of info.publisherEvidence?.observations ?? []) {
-    for (const value of observation.statements)
-      add(`Publisher ${observation.field} (${observation.scope}): ${value}`);
+    for (const value of observation.statements) {
+      // Publisher metadata sometimes contains the complete license text.
+      const chars = Array.from(value);
+      const json = surface === "cli" ? "--json" : 'format="json"';
+      const statement =
+        chars.length > 200 && !/^https?:\/\//i.test(value.trim())
+          ? `${chars.slice(0, 160).join("").trimEnd()}... (${chars.length} characters, full statement in ${json})`
+          : value;
+      add(
+        `Publisher ${observation.field} (${observation.scope}): ${statement}`,
+      );
+    }
   }
   for (const archive of info.publishedArtifacts ?? []) {
     add(`Published archive: ${archive.archiveUrl}`);
@@ -927,6 +937,10 @@ function formatLicenseEvidence(
     add(
       `Repository (${repo.status}): ${repo.repositoryUrl} at ${repo.commitSha}`,
     );
+    for (const { path } of repo.fileSelection?.blockers ?? [])
+      lines.push(
+        `  Blocking path: ${sanitizeTerminalText(JSON.stringify(path))}`,
+      );
     for (const {
       readTarget: { target, path },
     } of repo.files) {

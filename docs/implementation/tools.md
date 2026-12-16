@@ -468,14 +468,16 @@ For CLI `pkg info` and MCP `pkg_info`, JSON and verbose text distinguish
 `licenseInfo.identifiedExpression` from display labels. A null expression leaves
 the release unresolved. Inspect `limitations`, scoped publisher statements
 (including license URLs), recorded checkout attempts and repository files'
-commit-pinned `readTarget` values. A publisher link can be mutable or unread.
+commit-pinned `readTarget` values. Repository `fileSelection.blockers` names
+paths preventing a conclusion. Long statements are excerpted in text and
+preserved in JSON. A publisher link can be mutable or unread.
 A repository no-match does not override an identified publisher expression.
 
 Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
 This can request missing NuGet originals for every applicable target, even
 with a known license. Use verbose JSON for the archive URL, original availability
-and exact `files[].retrieval` coordinates including the raw member path, archive
-SHA-256 and reader revision. Neither query selects license file bodies.
+and `files[].retrieval` coordinates. Use the parent registry, name and resolved
+version together with the raw member path, archive SHA-256 and reader revision. Neither query selects license file bodies.
 The shared selection must fit one 30-target operation. Verify changes with the
 maximum mixed batch in the CLI smoke suite.
 
