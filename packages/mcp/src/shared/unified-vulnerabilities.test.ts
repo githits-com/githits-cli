@@ -396,6 +396,11 @@ describe("ordinary package and Related output", () => {
       expect(render(verbose)).toContain("--to '2'");
       expect(render(verbose, "mcp")).toContain('target_version="2"');
     }
+    const regular = security.vulnerabilities;
+    security.vulnerabilities = [];
+    expect(render()).toContain("--to '2'");
+    expect(render(false, "mcp")).toContain('target_version="2"');
+    security.vulnerabilities = regular;
     for (const blocked of [
       { packageCheck: "AFFECTED" },
       { packageCheck: "UNKNOWN" },

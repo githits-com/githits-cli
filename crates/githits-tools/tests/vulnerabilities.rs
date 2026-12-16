@@ -1528,6 +1528,11 @@ async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
 async fn review_target_prefers_package_paths_then_a_single_helpful_bundled_candidate() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut regular = guidance_report();
+    assert!(
+        compact_guidance(regular.clone())
+            .await
+            .contains("--to '2.1'")
+    );
     let report = &mut regular["vulnerabilities"];
     report["advisories"] =
         page(&[row("package")], 1, None, false)["vulnerabilities"]["advisories"].clone();

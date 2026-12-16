@@ -165,8 +165,14 @@ impl VulnerabilityOutcome {
             });
         }
         let paths = upgrade_paths(&self.upgrade_paths);
+        let bundled_target = if show_bundled {
+            bundled::review_target(&choices)
+        } else {
+            None
+        };
         if count > 0
-            && (!paths.is_empty()
+            && (bundled_target.is_some()
+                || !paths.is_empty()
                 || self
                     .advisories
                     .iter()
@@ -203,7 +209,7 @@ impl VulnerabilityOutcome {
             {
                 let target = match paths.as_slice() {
                     [only] => Some(*only),
-                    [] if show_bundled => bundled::review_target(&choices),
+                    [] => bundled_target,
                     _ => None,
                 };
                 guidance.push(match options.syntax {

@@ -1489,7 +1489,11 @@ export function formatPackageVulnerabilitiesTerminal(
   if (bundledBlock) blocks.push(bundledBlock.text);
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
-  if (upgradeFooter || payload.advisories?.some((a) => a.fixEvidence)) {
+  if (
+    upgradeFooter ||
+    bundledBlock?.reviewTarget ||
+    payload.advisories?.some((a) => a.fixEvidence)
+  ) {
     const fixes =
       payload.advisories?.length === 1
         ? payload.advisories[0]?.fixedIn
