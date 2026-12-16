@@ -188,6 +188,22 @@ npx githits@latest list npm:express
 npx githits@latest read https://expressjs.com/en/4x/api/ --lines 20-80
 ```
 
+### Check an advisory against a build
+
+Run one direct check for both releases. Each advisory lists source-reported
+fixes when known. These can span several branches. Use **Verified upgrades**
+for package-level candidates and `--json` for the structured evidence.
+
+```sh
+npx githits@latest pkg vulns vcpkg:libgit2@1.9.6 vcpkg:libgit2@1.9.7
+```
+
+For [CVE-2026-5917](https://github.com/libgit2/libgit2/security/advisories/GHSA-xqj4-2j5v-rr75),
+compare the upstream evidence with `USE_SSH` in your build's `CMakeCache.txt`.
+On libgit2 1.9.6, `ON` selects the affected libssh2 backend and `OFF` excludes
+it. Version 1.9.7 contains the upstream fix. Check local patches before
+deciding exposure. The vcpkg coverage warning still applies to both releases.
+
 ## Source Diffs
 
 `githits code diff` and the public MCP `code_diff` tool are available by default.
