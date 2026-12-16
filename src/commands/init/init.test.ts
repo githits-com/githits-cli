@@ -8,6 +8,14 @@ import {
   spyOn,
 } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { getSystemErrorMap } from "node:util";
@@ -21,7 +29,10 @@ import type {
   ExecResult,
   ExecService,
 } from "../../services/exec-service.js";
-import { InvalidUtf8Error } from "../../services/filesystem-service.js";
+import {
+  FileSystemServiceImpl,
+  InvalidUtf8Error,
+} from "../../services/filesystem-service.js";
 import { KeychainReadTimeoutError } from "../../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../../services/locked-auth-storage.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
@@ -7252,6 +7263,62 @@ describe("initUninstallAction", () => {
     );
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });
+
+  for (const reverse of [false, true]) {
+    it.skipIf(process.platform === "win32")(
+      `preserves project links to user guidance (reverse: ${reverse})`,
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), "githits-guidance-"));
+        try {
+          const home = join(root, "home");
+          const project = join(root, "project");
+          const fs = new FileSystemServiceImpl();
+          fs.getHomeDir = () => home;
+          fs.getCwd = () => project;
+          await mkdir(join(home, ".claude"), { recursive: true });
+          await mkdir(join(project, ".agents"), { recursive: true });
+          const skills = join(home, ".agents", "skills");
+          const skill = join(skills, "githits-code", "SKILL.md");
+          await mkdir(join(skills, "githits-code"), { recursive: true });
+          await writeFile(skill, "installed");
+          await symlink(skills, join(project, ".agents", "skills"));
+          const userFile = join(home, ".claude", "CLAUDE.md");
+          const projectFile = join(project, "CLAUDE.md");
+          const text = "keep\n<!-- githits -->\nold\n<!-- githits -->\n";
+          await writeFile(reverse ? projectFile : userFile, text);
+          await symlink(
+            reverse ? projectFile : userFile,
+            reverse ? userFile : projectFile,
+          );
+          const config = join(project, ".mcp.json");
+          await writeFile(config, CLAUDE_USER_CONFIG);
+          await initUninstallAction(
+            { project: true, yes: true },
+            {
+              fileSystemService: fs,
+              promptService: createMockPromptService(),
+              execService: createMockExecService(),
+            },
+          );
+          expect(await readFile(userFile, "utf8")).toBe(text);
+          expect(await readFile(skill, "utf8")).toBe("installed");
+          expect(JSON.parse(await readFile(config, "utf8")).mcpServers).toEqual(
+            {},
+          );
+          expect(normalizeHumanOutput()).toContain(
+            reverse
+              ? "Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it."
+              : "Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`.",
+          );
+          expect(normalizeHumanOutput()).toContain(
+            "Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`.",
+          );
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      },
+    );
+  }
 
   it("does not write project uninstall when config is missing", async () => {
     const fs = createFsWithDetection(["/repo"]);

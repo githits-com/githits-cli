@@ -93,6 +93,7 @@ import {
 } from "./guidance-assets.js";
 import {
   containsGuidance,
+  partitionGuidance,
   removableSkillFiles,
   unprotectedGuidance,
 } from "./guidance-paths.js";
@@ -299,6 +300,7 @@ interface GuidanceUninstallOutcome {
   failures?: GuidanceUninstallFailure[];
   /** Selected target paths skipped because tools may still need them. */
   protectedCount?: number;
+  keptLinks?: string[];
 }
 
 interface GuidanceUninstallFailure {
@@ -5210,7 +5212,12 @@ function printGuidanceUninstallOutcome(
   fileSystemService: FileSystemService,
   useColors: boolean,
 ): void {
-  if (outcome.status === "skipped" && !outcome.protectedCount) return;
+  if (
+    outcome.status === "skipped" &&
+    !outcome.protectedCount &&
+    !outcome.keptLinks?.length
+  )
+    return;
   const rows: ChangeRow[] = [];
   const changes = outcome.changes ?? [];
   for (const change of changes) {
@@ -5251,6 +5258,7 @@ function printGuidanceUninstallOutcome(
   for (const failure of outcome.failures ?? []) {
     if (failure.manual) printInitProse(`    - ${failure.reason}`);
   }
+  for (const line of outcome.keptLinks ?? []) printInitProse(`    ${line}`);
   if (outcome.protectedCount) {
     printInitProse(
       `    Kept GitHits guidance in ${outcome.protectedCount} place${outcome.protectedCount === 1 ? "" : "s"} other tools may still use.`,
@@ -5258,7 +5266,10 @@ function printGuidanceUninstallOutcome(
   }
   if (changes.some((change) => change.change === "unchanged")) {
     printInitProse(
-      rows.length || outcome.protectedCount || outcome.failures?.length
+      rows.length ||
+        outcome.protectedCount ||
+        outcome.keptLinks?.length ||
+        outcome.failures?.length
         ? "    Other GitHits guidance unchanged."
         : "    GitHits guidance unchanged.",
     );
@@ -5365,6 +5376,24 @@ async function removeHistoricalGuidanceSkills(
   return { changes, failures };
 }
 
+async function keptProjectLink(
+  path: string,
+  owner: string,
+  fs: FileSystemService,
+): Promise<string> {
+  for (
+    let at = path;
+    at !== fs.getCwd() && fs.getDirname(at) !== at;
+    at = fs.getDirname(at)
+  ) {
+    if (!(await fs.isSymbolicLink(at))) continue;
+    const target = await fs.realpath(at);
+    const kind = (await fs.isDirectory(at)) ? "folder" : "file";
+    return `Kept \`${formatConfigPath(at, fs)}\`: it links to your user ${kind} \`${formatConfigPath(target, fs)}\`.`;
+  }
+  return `Kept \`${formatConfigPath(path, fs)}\`: your user file \`${formatConfigPath(owner, fs)}\` links to it.`;
+}
+
 /**
  * Remove guidance for the requested agents while retaining any target path
  * also owned by a protected agent. Protection is path-based because multiple
@@ -5382,24 +5411,31 @@ async function uninstallGuidance(
     fileSystemService,
     scope,
   );
-  const steps = await unprotectedGuidance(
+  const { removable: steps, protectedBy } = await partitionGuidance(
     selectedSteps,
-    getGuidanceUninstallSteps(protectedAgents, fileSystemService, scope),
+    getGuidanceUninstallSteps(
+      scope === "project" ? agentDefinitions : protectedAgents,
+      fileSystemService,
+      "user",
+    ),
     fileSystemService,
   );
   let protectedCount = 0;
-  for (const step of selectedSteps) {
-    if (
-      !steps.includes(step) &&
-      (await containsGuidance(step, fileSystemService))
-    )
-      protectedCount++;
+  const keptLinks = new Set<string>();
+  for (const [step, owner] of protectedBy) {
+    if (!(await containsGuidance(step, fileSystemService))) continue;
+    if (scope === "project")
+      keptLinks.add(
+        await keptProjectLink(step.targetPath, owner, fileSystemService),
+      );
+    else protectedCount++;
   }
+  const retained = { protectedCount, keptLinks: [...keptLinks] };
   if (steps.length === 0) {
     return {
       status: "skipped",
       message: "no guidance targets",
-      ...(protectedCount > 0 ? { protectedCount } : {}),
+      ...retained,
     };
   }
 
@@ -5449,7 +5485,7 @@ async function uninstallGuidance(
       message: "One or more GitHits guidance targets failed to uninstall.",
       changes,
       failures,
-      ...(protectedCount > 0 ? { protectedCount } : {}),
+      ...retained,
     };
   }
 
@@ -5458,14 +5494,14 @@ async function uninstallGuidance(
       status: "removed",
       message: "Guidance removed successfully",
       changes,
-      ...(protectedCount > 0 ? { protectedCount } : {}),
+      ...retained,
     };
   }
   return {
     status: anyNotConfigured ? "not_configured" : "skipped",
     message: "GitHits guidance not configured",
     changes,
-    ...(protectedCount > 0 ? { protectedCount } : {}),
+    ...retained,
   };
 }
 

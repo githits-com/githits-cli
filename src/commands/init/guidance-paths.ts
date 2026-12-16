@@ -73,65 +73,73 @@ export async function removableSkillFiles(
   return paths;
 }
 
-/** Preserve every alias needed to reach retained files. Resolve only the
- * parent when comparing entries we would unlink, including a directory link. */
 export async function unprotectedGuidance<T extends Target>(
   selected: T[],
   retained: Target[],
   fs: FileSystemService,
 ): Promise<T[]> {
-  if (!selected.length || !retained.length) return selected;
-  const kept = new Set<string>();
+  return (await partitionGuidance(selected, retained, fs)).removable;
+}
+
+/** Preserve every alias needed to reach retained files. Resolve only the
+ * parent when comparing entries we would unlink, including a directory link. */
+export async function partitionGuidance<T extends Target>(
+  selected: T[],
+  retained: Target[],
+  fs: FileSystemService,
+): Promise<{ removable: T[]; protectedBy: Map<T, string> }> {
+  const protectedBy = new Map<T, string>();
+  if (!selected.length || !retained.length)
+    return { removable: selected, protectedBy };
+  const kept = new Map<string, string>();
   const resolve = async (path: string): Promise<string> =>
     fs.realpath(path).catch(() => path);
   const entry = async (path: string): Promise<string> =>
     fs.joinPath(await resolve(fs.getDirname(path)), basename(path));
-  async function protectedEntry(path: string): Promise<boolean> {
+  async function protectedEntry(path: string): Promise<string | undefined> {
     const name = await entry(path);
-    if (kept.has(name)) return true;
+    if (kept.has(name)) return kept.get(name);
     // Do not infer the volume's case sensitivity from the platform.
-    for (const other of kept) {
+    for (const [other, owner] of kept) {
       if (
         other.toLowerCase() === name.toLowerCase() &&
         (await resolve(other)) === (await resolve(name))
       )
-        return true;
+        return owner;
     }
-    return false;
   }
-  async function keep(path: string): Promise<void> {
+  async function keep(path: string, owner: string): Promise<void> {
     for (let at = path; fs.getDirname(at) !== at; at = fs.getDirname(at)) {
       const name = await entry(at);
       if (kept.has(name)) continue;
-      kept.add(name);
+      kept.set(name, owner);
       // Keep the named entry even if this retained tool cannot be read.
       // An inaccessible selected entry is reported by its own removal step.
       const target = await fs.linkTarget(name).catch(() => undefined);
-      if (target) await keep(target);
+      if (target) await keep(target, owner);
     }
   }
   for (const step of retained)
-    for (const path of files(step, fs)) await keep(path);
-  const result: T[] = [];
-  for (const step of selected) {
+    for (const path of files(step, fs)) await keep(path, step.targetPath);
+  async function ownerOf(step: T): Promise<string | undefined> {
     if (step.method === "managed-block") {
-      if (
-        !(await protectedEntry(step.targetPath)) &&
-        !(await protectedEntry(await resolve(step.targetPath)))
-      )
-        result.push(step);
-      continue;
+      return (
+        (await protectedEntry(step.targetPath)) ??
+        protectedEntry(await resolve(step.targetPath))
+      );
     }
     const dir = fs.getDirname(step.targetPath);
-    if (await protectedEntry(dir)) continue;
-    if (await fs.isSymbolicLink(dir).catch(() => false)) {
-      result.push(step);
-      continue;
-    }
-    const protectedFiles = await Promise.all(
-      files(step, fs).map(protectedEntry),
-    );
-    if (!protectedFiles.includes(true)) result.push(step);
+    const owner = await protectedEntry(dir);
+    if (owner || (await fs.isSymbolicLink(dir).catch(() => false)))
+      return owner;
+    const owners = await Promise.all(files(step, fs).map(protectedEntry));
+    return owners.find(Boolean);
   }
-  return result;
+  const removable: T[] = [];
+  for (const step of selected) {
+    const owner = await ownerOf(step);
+    if (owner) protectedBy.set(step, owner);
+    else removable.push(step);
+  }
+  return { removable, protectedBy };
 }
