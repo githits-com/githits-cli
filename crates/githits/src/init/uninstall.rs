@@ -288,7 +288,7 @@ impl<'a> Removal<'a> {
         if args.keep_guidance {
             self.kept(all, Scope::Project, cwd);
         } else {
-            self.guidance(all, &[], Scope::Project, cwd);
+            self.guidance(all, None, Scope::Project, cwd);
         }
 
         self.finish()
@@ -463,7 +463,7 @@ impl<'a> Removal<'a> {
             if keep_guidance {
                 self.kept(&all, Scope::User, home);
             } else {
-                self.guidance(&all, &[], Scope::User, home);
+                self.guidance(&all, None, Scope::User, home);
             }
         } else {
             let protected: Vec<_> = detected
@@ -471,7 +471,7 @@ impl<'a> Removal<'a> {
                 .copied()
                 .filter(|id| !removed.contains(id))
                 .collect();
-            self.guidance(&removed, &protected, Scope::User, home);
+            self.guidance(&removed, Some(&protected), Scope::User, home);
         }
     }
 
@@ -627,10 +627,21 @@ impl<'a> Removal<'a> {
         }
     }
 
-    fn guidance(&mut self, ids: &[&str], protected: &[&str], scope: Scope, base: &Path) {
+    fn guidance(
+        &mut self,
+        ids: &[&str],
+        selection_protections: Option<&[&str]>,
+        scope: Scope,
+        base: &Path,
+    ) {
         let result = match scope {
             Scope::Project => guidance::Plan::uninstall_project(ids, base, self.paths.home),
-            Scope::User => guidance::Plan::uninstall(ids, protected, scope, base),
+            Scope::User => guidance::Plan::uninstall(
+                ids,
+                selection_protections.unwrap_or_default(),
+                scope,
+                base,
+            ),
         };
         let shared = base.join(".agents/skills");
         if self.reported
@@ -681,10 +692,10 @@ impl<'a> Removal<'a> {
             let mutation::Failure::Cleanup(path, error) = failure else {
                 unreachable!("install failure during removal")
             };
-            if !protected.is_empty() {
+            if selection_protections.is_some() {
                 self.retry = command(false, false, true);
                 // With no MCP entries left, another uninstall would clean all
-                // guidance, including targets protected by this selection.
+                // guidance, including orphaned files outside this selection.
                 let detail = if matches!(error, file::Error::InvalidUtf8) {
                     format!(
                         "`{}` is not valid UTF-8 text. Remove the GitHits block manually, including both `{}` lines.",

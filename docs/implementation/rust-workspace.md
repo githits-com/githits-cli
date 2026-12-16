@@ -845,8 +845,9 @@ guidance and name the linked file or folder. A project-only skill file or
 skill directory link can still be unlinked without editing its destination.
 Independent project cleanup still proceeds.
 Interactive retries omit `--yes`. When the last MCP entry was removed,
-a new uninstall could clean guidance for every tool. For guidance failures
-with retained tools, show how to clean the affected file by hand. Keep
+a new uninstall could clean guidance for every tool. For every guidance failure
+after a picker selection, show how to clean the affected file by hand,
+even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 

@@ -1258,7 +1258,8 @@ def check_uninstall_terminal(commands):
                        NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
                        GITHITS_AUTH_STORAGE="file")
             (binaries / "which").symlink_to("/usr/bin/which")
-            for path in (home / cursor, home / windsurf, cwd / ".mcp.json"):
+            configs = () if scenario == "last-tool" else (home / cursor, home / windsurf)
+            for path in (*configs, cwd / ".mcp.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
             if scenario in ("gemini", "claude"):
@@ -1286,9 +1287,9 @@ def check_uninstall_terminal(commands):
                 (home / cursor).symlink_to("../shared.json")
                 (home / windsurf).unlink()
                 (home / windsurf).symlink_to("../../shared.json")
-            if scenario in ("guidance", "permission", "mixed"):
-                (home / cursor).unlink()
-                (home / windsurf).unlink()
+            if scenario in ("guidance", "permission", "mixed", "last-tool"):
+                for path in configs:
+                    path.unlink()
                 config = home / ".kiro/settings/mcp.json"
                 config.parent.mkdir(parents=True)
                 config.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"}}}')
@@ -1303,9 +1304,10 @@ def check_uninstall_terminal(commands):
                     broken = home / ".qwen/settings.json"
                     broken.parent.mkdir(parents=True)
                     broken.write_bytes(b"{")
-                kept = home / ".cline/skills/githits-mcp/SKILL.md"
-                kept.parent.mkdir(parents=True)
-                kept.write_bytes(b"old")
+                if scenario != "last-tool":
+                    kept = home / ".cline/skills/githits-mcp/SKILL.md"
+                    kept.parent.mkdir(parents=True)
+                    kept.write_bytes(b"old")
             if scenario == "broken":
                 broken = home / ".kiro/settings/mcp.json"
                 broken.parent.mkdir(parents=True)
@@ -1513,6 +1515,13 @@ def check_uninstall_terminal(commands):
                 assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text
+    # No other detected tool protects the orphaned skill. After the last
+    # configured entry is gone, a second uninstall would clean all guidance.
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], "last-tool")
+    assert code == 1 and b"AGENTS.md" in output and b"<!-- githits -->" in output, output
+    assert b"npx -y githits@latest uninstall" not in output, output
+    assert b"githits" not in after[Path("home/.kiro/settings/mcp.json")].lower()
+    assert before[Path("home") / skill] == after[Path("home") / skill]
     for scenario in ("permission", "mixed"):
         if scenario == "permission" and os.geteuid() == 0:
             continue
@@ -1524,7 +1533,7 @@ def check_uninstall_terminal(commands):
             assert b"npx -y githits@latest uninstall" not in output, output
         kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
         assert before[kept] == after[kept]
-    print(f"PASS interactive uninstall ({len(cases)+25+(2 if os.geteuid() != 0 else 0)} cases)")
+    print(f"PASS interactive uninstall ({len(cases)+26+(2 if os.geteuid() != 0 else 0)} cases)")
 
 
 def compare_terminal_yes(commands):
