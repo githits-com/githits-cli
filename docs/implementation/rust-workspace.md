@@ -732,7 +732,8 @@ Await one prompt at a time. Each question discards pending input just
 before its first frame so an earlier Enter cannot grant consent. Redraws
 keep input queued within the question. A confirmation parses the whole
 trimmed answer on Enter. It accepts `y`, `yes`, `n` and `no` regardless of
-case. Backspace removes one character and Ctrl-U clears the answer.
+case. Backspace removes one character, Ctrl-W deletes the previous
+word and Ctrl-U clears the answer.
 An empty answer uses the default. Other answers leave the question
 open with one correction hint. In selectors, arrows and j/k move the
 focus. In multi-select, Space toggles a choice, a toggles all and i

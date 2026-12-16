@@ -176,6 +176,13 @@ impl Prompt {
                 Key::Char(c) if !c.is_control() => input.push(c),
                 Key::Tab => input.push(' '),
                 Key::Char('\x15') => input.clear(), // Ctrl-U
+                Key::Char('\x17') => {
+                    // Ctrl-W erases trailing whitespace and the preceding word.
+                    let end = input
+                        .trim_end()
+                        .trim_end_matches(|c: char| !c.is_whitespace());
+                    input.truncate(end.len());
+                }
                 Key::Backspace => {
                     input.pop();
                 }

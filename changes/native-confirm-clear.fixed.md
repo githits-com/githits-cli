@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Native confirmations** - Ctrl-U clears the typed answer. Pressing Enter afterward accepts the displayed default.
+- **Native confirmations** - Ctrl-U clears the typed answer and Ctrl-W deletes the previous word. Pressing Enter with an empty answer accepts the displayed default.

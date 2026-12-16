@@ -67,6 +67,19 @@ fn decoded_console_events_do_not_submit_on_cancel_or_typing() {
 }
 
 #[test]
+fn confirmation_erases_the_previous_word_before_enter() {
+    for (text, expected) in [("yes", false), ("yes please  ", true)] {
+        let mut p = fixture(Mode::confirmation(false));
+        for c in text.chars() {
+            p.key(Key::Char(c));
+        }
+        assert!(matches!(p.key(Key::Char('\x17')), Action::Redraw));
+        assert!(matches!(p.key(Key::Enter), Action::Submit));
+        assert_eq!(p.confirmed(), expected);
+    }
+}
+
+#[test]
 fn confirmation_requires_a_whole_answer_on_enter() {
     for default in [true, false] {
         for (text, expected) in [
