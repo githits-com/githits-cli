@@ -6611,6 +6611,16 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
+    assert(Array.isArray(row.assessment.findings), "missing batch findings");
+    for (const finding of row.assessment.findings) {
+      assertRecord(finding, "batch finding");
+      assert(
+        (finding.summary === null || typeof finding.summary === "string") &&
+          (finding.fixedInVersions === null ||
+            Array.isArray(finding.fixedInVersions)),
+        "missing advisory title or source fixes",
+      );
+    }
     assert(
       row.target === pins[index] &&
         typeof row.assessment.assessmentComplete === "boolean",
