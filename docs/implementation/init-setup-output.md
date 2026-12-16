@@ -204,6 +204,10 @@ skills. An ordinary failure shows its advice before the prompt. Other callers
 still receive the ordinary storage warning. JSON remains exclusive to
 detection and staged installation.
 
+Native setup updates the scan line only when stdout supports ANSI controls.
+Otherwise the initial scanning message stands on its own. Disabling color
+does not disable line updates on a capable stream.
+
 ## Guidance reporting
 
 Remote guided setup converges only `githits-mcp`; local-first converges all

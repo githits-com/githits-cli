@@ -1483,7 +1483,7 @@ def compare_terminal_yes(commands):
     import re
     import termios
 
-    def execute(cli, case, width, flags):
+    def execute(cli, case, width, flags, term="xterm"):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root).resolve()
             home, cwd, binaries = (base / name for name in ("home", "work", "bin"))
@@ -1493,7 +1493,7 @@ def compare_terminal_yes(commands):
             env = dict(HOME=str(home), PATH=str(binaries), TMPDIR=root,
                        GITHITS_AUTH_STORAGE="file", XDG_CONFIG_HOME=str(home / ".config"),
                        GITHITS_MCP_URL="http://127.0.0.1:1", npm_lifecycle_event="npx",
-                       NO_COLOR="1", TERM="xterm")
+                       NO_COLOR="1", TERM=term)
             def folder(name):
                 path = home / name
                 path.mkdir(parents=True, exist_ok=True)
@@ -1586,6 +1586,10 @@ fi
                 assert "private-sentinel" not in text + error
                 # Progress is erased, and scan completions arrive in arbitrary order.
                 assert "Scanning " in text, (case, run_number, status, error[:240])
+                if term == "dumb":
+                    assert "\x1b" not in text and text.count("Scanning ") == 1, text
+                elif cli == commands[1]:
+                    assert "\x1b[2K" in text, text
                 text = re.sub(r"[^\n]*\r\x1b\[2K", "", text)
                 if case == "failed":
                     calls = (home / "commands").read_text().splitlines()
@@ -1600,6 +1604,7 @@ fi
                 results.append((status, text.replace(str(base), "<root>"), error.replace(str(base), "<root>"), snapshot))
             return results
 
+    execute(commands[1], "none", 80, "", term="dumb")
     cases = [
         ("shared", 80, "--project --no-guidance"), ("color", 80, "--no-guidance"),
         ("migrate", 80, "--local --no-guidance"), ("migrate", 80, "--no-guidance"),

@@ -273,6 +273,28 @@ async fn interactive_child() {
         (output, co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING)
     };
     #[cfg(windows)]
+    if case == "escape" {
+        // This ConPTY child runs with NO_COLOR. Redraw must follow the actual
+        // mode of the output stream without enabling ANSI for a color probe.
+        use winsafe::{HSTD, co};
+        for (stream, supports) in [
+            (
+                co::STD_HANDLE::OUTPUT,
+                crate::terminal::stdout_ansi as fn() -> bool,
+            ),
+            (co::STD_HANDLE::ERROR, crate::terminal::stderr_ansi),
+        ] {
+            let handle = HSTD::GetStdHandle(stream).unwrap().leak();
+            let original = handle.GetConsoleMode().unwrap();
+            let vt = co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            handle.SetConsoleMode(original & !vt).unwrap();
+            assert!(!supports());
+            handle.SetConsoleMode(original | vt).unwrap();
+            assert!(supports());
+            handle.SetConsoleMode(original).unwrap();
+        }
+    }
+    #[cfg(windows)]
     if case == "color" {
         let (output, vt) = output_mode();
         output

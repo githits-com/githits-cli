@@ -17,6 +17,7 @@ pub(in crate::init) struct Terminal<'a> {
     pub options: Options,
     pub p: Printer,
     scanned: Cell<usize>,
+    redraw: bool,
 }
 
 fn plural(n: usize) -> &'static str {
@@ -30,6 +31,7 @@ impl<'a> Terminal<'a> {
             options,
             p: Printer::new(catalog, options.no_color),
             scanned: Cell::new(0),
+            redraw: crate::terminal::stdout_ansi(),
         }
     }
 
@@ -104,6 +106,9 @@ impl<'a> Terminal<'a> {
     }
 
     pub fn progress(&self, name: &str) {
+        if !self.redraw {
+            return;
+        }
         let total = self.catalog.hosts.len();
         let n = self.scanned.get() + 1;
         self.scanned.set(n);
@@ -133,7 +138,9 @@ impl<'a> Terminal<'a> {
     }
 
     pub fn detected(&self, entries: &[Entry<'_>]) -> bool {
-        print!("\r\x1b[2K");
+        if self.redraw {
+            print!("\r\x1b[2K");
+        }
         let project = self.options.scope == Scope::Project;
         let mut supported = 0;
         for e in entries.iter().filter(|e| e.status == "already_configured") {

@@ -7,12 +7,35 @@ pub(crate) fn stdout_width(fallback_width: usize) -> usize {
 }
 
 pub(crate) fn stdout_color() -> bool {
-    let color = stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
-    // A Windows console can be a TTY with ANSI processing disabled.
-    // Console enables it when supported, otherwise use plain text.
+    env::var_os("NO_COLOR").is_none() && stdout_ansi()
+}
+
+pub(crate) fn stdout_ansi() -> bool {
+    let ansi = stdout().is_terminal() && env::var("TERM").as_deref() != Ok("dumb");
     #[cfg(windows)]
-    let color = color && console::Term::stdout().features().colors_supported();
-    color
+    let ansi = ansi && console_ansi(console::Term::stdout(), winsafe::co::STD_HANDLE::OUTPUT);
+    ansi
+}
+
+pub(crate) fn stderr_ansi() -> bool {
+    let ansi = stderr().is_terminal() && env::var("TERM").as_deref() != Ok("dumb");
+    #[cfg(windows)]
+    let ansi = ansi && console_ansi(console::Term::stderr(), winsafe::co::STD_HANDLE::ERROR);
+    ansi
+}
+
+#[cfg(windows)]
+fn console_ansi(term: console::Term, stream: winsafe::co::STD_HANDLE) -> bool {
+    use winsafe::{HSTD, co};
+    // Console enables VT on this stream unless NO_COLOR disables its probe.
+    // In that case an already-enabled terminal can still redraw without color.
+    if env::var_os("NO_COLOR").is_none() {
+        return term.features().colors_supported();
+    }
+    let vt = co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+    HSTD::GetStdHandle(stream)
+        .and_then(|mut handle| handle.leak().GetConsoleMode())
+        .is_ok_and(|mode| mode & vt == vt)
 }
 
 pub(crate) fn stderr_width(fallback_width: usize) -> usize {

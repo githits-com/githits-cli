@@ -483,6 +483,12 @@ def check_research_terminal(server, entry, research_path):
     assert RESEARCH_ANSWER["display_markdown"] in terminal
 
     if research_path == RESEARCH_STREAM:
+        code, terminal, _, calls = run(server, entry, RESEARCH_ARGS, tty=(False, True),
+                                       stderr_width=24, seed="env", overrides={"TERM": "dumb"})
+        assert code == 0 and calls.count(("POST", research_path)) == 1
+        assert "\x1b" not in terminal and terminal.splitlines().count("Resolving npm:express...") == 1, terminal
+        assert RESEARCH_ANSWER["display_markdown"] in terminal
+
         code, stdout, stderr, calls = run(
             server, entry, ["research", "github:org/repo#release  candidate", "why"],
             tty=(False, False), stderr_width=24,
