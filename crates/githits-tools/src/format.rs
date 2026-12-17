@@ -13,6 +13,15 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
 
+/// Preserve fractional confidence and severity while matching integer JSON spelling.
+pub(crate) fn json_score(value: f64) -> Value {
+    if value.fract() == 0.0 && (0.0..=10.0).contains(&value) {
+        json!(value as u8)
+    } else {
+        json!(value)
+    }
+}
+
 /// Fit a plain, single-line label into terminal cells without cutting a grapheme.
 pub fn truncate_terminal_label(label: &str, width: usize) -> String {
     use unicode_segmentation::UnicodeSegmentation;
