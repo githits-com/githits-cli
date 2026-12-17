@@ -15,7 +15,7 @@ one login flow:
 - manual-browser output identifies the listener and prints an SSH
   local-forward command using the effective port.
 
-Without an explicit port, native sign-in reuses the saved port if available
+Without an explicit port, sign-in reuses the saved port if available
 or asks the operating system for a free port. Use the port printed by the CLI
 when starting a tunnel. An explicit port never changes automatically.
 

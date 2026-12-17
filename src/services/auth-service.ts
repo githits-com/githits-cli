@@ -1,5 +1,5 @@
 import { createServer, type Server, type ServerResponse } from "node:http";
-import type { Socket } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import {
   ApiRateLimitError,
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -189,6 +189,7 @@ export interface AuthService {
 }
 
 export interface CallbackServerHandle {
+  port: number;
   result: Promise<CallbackResult>;
   close(): Promise<void>;
 }
@@ -353,14 +354,12 @@ export class AuthServiceImpl implements AuthService {
     });
 
     return new Promise<CallbackServerHandle>((resolve, reject) => {
-      const onError = (err: Error) => {
-        reject(new Error(`Failed to start callback server: ${err.message}`));
-      };
-      server.once("error", onError);
+      server.once("error", reject);
       server.listen(port, "127.0.0.1", () => {
-        server.off("error", onError);
+        server.off("error", reject);
         server.on("error", () => {});
         resolve({
+          port: (server.address() as AddressInfo).port,
           result,
           close: () => closeCallbackServerConnections(server, connections),
         });
