@@ -5308,7 +5308,7 @@ mod vulnerability_batch {
                     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(!words.contains("FUTURE_REASON"));
                     assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
-                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
+                    assert_eq!(words.matches("For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
                 }
             }
         }

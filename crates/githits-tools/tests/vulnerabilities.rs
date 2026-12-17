@@ -954,7 +954,10 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
     status["unknown_vulnerability_count"] = json!(1);
     status["all_vulnerability_count"] = json!(1);
 
-    let api = Fixture::new([Ok(clear), Ok(unknown)]);
+    let mut future = unknown.clone();
+    future["vulnerabilities"]["advisories"]["entries"][0]["assessment_reasons"] =
+        json!(["FUTURE_REASON"]);
+    let api = Fixture::new([Ok(clear), Ok(unknown), Ok(future)]);
     let text = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
         .unwrap()
@@ -978,6 +981,17 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
     assert!(text.contains("1 unknown"));
     assert!(text.contains("[unknown]"));
     assert!(text.contains("Advisory range could not be evaluated"));
+    let mut query = input("npm:fixture@2.0.0", Format::Text);
+    query.advisory_scope = Some("unknown".into());
+    let text = query
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("Some advisory results could not be determined."));
+    assert!(!text.contains("FUTURE_REASON"));
 }
 
 #[tokio::test]
@@ -2214,40 +2228,46 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
         rows.push(last);
         let mut report = page(&rows, rows.len() as u64, None, false);
         summary(&mut report, rows.len() as u64, &[]);
-        let security = &mut report["vulnerabilities"]["summary"];
-        security["assessment_reasons"] = reasons.clone();
-        security["assessment_complete"] = json!(true);
-        for syntax in [Cli, Mcp] {
-            let api = Fixture::new([Ok(report.clone())]);
-            let outcome = input("npm:fixture@2.0.0", Format::Text)
-                .prepare_for(syntax)
-                .unwrap()
-                .run(&api)
-                .await
-                .unwrap();
-            let json = outcome.json();
-            assert_eq!(json["summary"]["assessmentReasons"], reasons);
-            assert_eq!(json["summary"]["assessmentStatus"], "AFFECTED");
-            assert_eq!(json["summary"]["assessmentComplete"], true);
-            for width in [40, 80] {
-                let text = outcome.text(VulnerabilityTextOptions {
-                    syntax,
-                    width,
-                    color: false,
-                    verbose: false,
-                });
-                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert_eq!(text.matches(sentence).count(), 1, "{text}");
-                assert!(
-                    !text.contains("FUTURE_REASON")
-                        && !text.contains("incomplete")
-                        && !text.contains("could not be determined")
-                );
-                if hidden && syntax == Mcp {
-                    assert!(!text.contains(id));
-                    assert!(text.find(sentence) < text.find("EXAMPLE-0"));
-                } else {
-                    assert!(text.find(sentence) > text.find(id));
+        for gap in [false, true] {
+            let security = &mut report["vulnerabilities"]["summary"];
+            security["assessment_reasons"] = reasons.clone();
+            security["assessment_complete"] = json!(!gap);
+            if gap {
+                security["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"GHSA-other","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
+            }
+            for syntax in [Cli, Mcp] {
+                let api = Fixture::new([Ok(report.clone())]);
+                let outcome = input("npm:fixture@2.0.0", Format::Text)
+                    .prepare_for(syntax)
+                    .unwrap()
+                    .run(&api)
+                    .await
+                    .unwrap();
+                let json = outcome.json();
+                assert_eq!(json["summary"]["assessmentReasons"], reasons);
+                assert_eq!(json["summary"]["assessmentStatus"], "AFFECTED");
+                assert_eq!(json["summary"]["assessmentComplete"], !gap);
+                for width in [40, 80] {
+                    let text = outcome.text(VulnerabilityTextOptions {
+                        syntax,
+                        width,
+                        color: false,
+                        verbose: false,
+                    });
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert_eq!(text.matches(sentence).count(), 1, "{text}");
+                    assert!(
+                        !text.contains("FUTURE_REASON")
+                            && !text.contains("incomplete")
+                            && !text.contains("could not be determined")
+                    );
+                    assert_eq!(text.contains("Tags unavailable."), gap, "{text}");
+                    if hidden && syntax == Mcp {
+                        assert!(text.contains(&format!("{id}: {sentence}")), "{text}");
+                        assert!(text.find(sentence) < text.find("EXAMPLE-0"));
+                    } else {
+                        assert!(text.find(sentence) > text.find(id));
+                    }
                 }
             }
         }

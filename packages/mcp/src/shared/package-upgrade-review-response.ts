@@ -255,13 +255,21 @@ export async function renderUpgradeReview(
   const params = upgradeParams(packages, options);
   const args = serviceRequestArgs(signal);
   const response: PackageUpgradeSummaryResponse = service.packageUpgradeSummary
-    ? await service.packageUpgradeSummary(params, ...args)
+    ? await service.packageUpgradeSummary(
+        { ...params, includeTargetReasons: !output.json },
+        ...args,
+      )
     : await service.packageUpgradeReview(
         { ...params, changelogView: "text" },
         ...args,
       );
   const reviews = response.reviews.map((row) =>
-    summarizeReview(row, options.changesSelection, packages.length === 1),
+    summarizeReview(
+      row,
+      options.changesSelection,
+      packages.length === 1,
+      !output.json,
+    ),
   );
   if (output.json)
     return JSON.stringify({
@@ -320,6 +328,7 @@ function summarizeReview(
   row: WireReview & { unknowns?: string[] },
   selection: UpgradeChangelogSelection,
   single: boolean,
+  text: boolean,
 ) {
   const {
     security: s,
@@ -382,6 +391,7 @@ function summarizeReview(
         severityLabel,
         isMalicious,
         fixedIn,
+        assessmentReasons,
         advisoryPublications,
       }) => {
         const original = advisoryPublications?.find(
@@ -390,6 +400,9 @@ function summarizeReview(
         return {
           id,
           summary: compactAdvisorySummary(summary),
+          notice: text
+            ? reviewedFixNotice(assessmentReasons ?? undefined)
+            : undefined,
           severity,
           severityLabel: lowerEnum(severityLabel),
           isMalicious,
@@ -647,6 +660,7 @@ function compactText(
           "    ",
         );
         if (a.summary) line(a.summary, "      ");
+        if (a.notice) line(a.notice, "      ");
       }
       if (s.targetExamplesOmitted)
         line(`+${s.targetExamplesOmitted} more confirmed`, "    ");

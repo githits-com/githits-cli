@@ -2192,6 +2192,15 @@ describe("direct assessment evidence", () => {
     expect(text).toContain("Advisory has no affected ranges");
     expect(text).not.toContain("FUTURE_REASON");
   });
+  it("explains an unknown row with only an unfamiliar reason and no completeness field", () => {
+    const report = unknownFixture();
+    report.security!.vulnerabilities![0]!.assessmentReasons = ["FUTURE_REASON"];
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      filter: { advisoryScope: "unknown" },
+    });
+    expect(text).toContain("Some advisory results could not be determined.");
+    expect(text).not.toContain("FUTURE_REASON");
+  });
   it("renders future status values verbatim and wraps prose", () => {
     const report = unknownFixture();
     report.security!.assessmentStatus = "FUTURE_STATUS";
@@ -3656,54 +3665,67 @@ it("explains reviewed fixes at the visible finding or once above capped results"
   const sentence =
     "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
   const reasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
-  for (const hidden of [false, true]) {
-    const report = cloneFixture();
-    const rows = report.security!.vulnerabilities!;
-    const last = rows[rows.length - 1]!;
-    if (!hidden) rows.splice(0, rows.length - 1);
-    Object.assign(report.security!, {
-      assessmentComplete: true,
-      assessmentStatus: "AFFECTED",
-      assessmentReasons: reasons,
-      affectedVulnerabilityCount: rows.length,
-      allVulnerabilityCount: rows.length,
-    });
-    Object.assign(last, {
-      osvId: hidden ? "GHSA-42h9-826w-cgv3" : "GHSA-3g3m-2fjr-6pw4",
-      severityScore: 0.1,
-      assessmentComplete: true,
-      affectsInspectedVersion: true,
-      assessmentStatus: "AFFECTED",
-      assessmentReasons: reasons,
-    });
-    for (const surface of ["cli", "mcp"] as const)
-      for (const terminalWidth of [40, 80]) {
-        const text = formatPackageVulnerabilitiesTerminal(report, {
-          surface,
-          terminalWidth,
-        }).replace(/\s+/g, " ");
-        expect(text.split(sentence)).toHaveLength(2);
-        expect(text).not.toMatch(
-          /FUTURE_REASON|incomplete|could not be determined/,
-        );
-        if (hidden && surface === "mcp") {
-          expect(text).not.toContain(last.osvId!);
-          expect(text.indexOf(sentence)).toBeLessThan(
-            text.indexOf(rows[0]!.osvId!),
+  for (const hidden of [false, true])
+    for (const gap of [false, true]) {
+      const report = cloneFixture();
+      const rows = report.security!.vulnerabilities!;
+      const last = rows[rows.length - 1]!;
+      if (!hidden) rows.splice(0, rows.length - 1);
+      Object.assign(report.security!, {
+        coverageGaps: gap
+          ? [
+              {
+                check: "release",
+                reason: "unavailable",
+                advisoryId: "GHSA-other",
+                message: "Tags unavailable.",
+                nextStep: "Retry.",
+              },
+            ]
+          : [],
+        assessmentComplete: !gap,
+        assessmentStatus: "AFFECTED",
+        assessmentReasons: reasons,
+        affectedVulnerabilityCount: rows.length,
+        allVulnerabilityCount: rows.length,
+      });
+      Object.assign(last, {
+        osvId: hidden ? "GHSA-42h9-826w-cgv3" : "GHSA-3g3m-2fjr-6pw4",
+        severityScore: 0.1,
+        assessmentComplete: true,
+        affectsInspectedVersion: true,
+        assessmentStatus: "AFFECTED",
+        assessmentReasons: reasons,
+      });
+      for (const surface of ["cli", "mcp"] as const)
+        for (const terminalWidth of [40, 80]) {
+          const text = formatPackageVulnerabilitiesTerminal(report, {
+            surface,
+            terminalWidth,
+          }).replace(/\s+/g, " ");
+          expect(text.split(sentence)).toHaveLength(2);
+          expect(text).not.toMatch(
+            /FUTURE_REASON|incomplete|could not be determined/,
           );
-        } else
-          expect(text.indexOf(sentence)).toBeGreaterThan(
-            text.indexOf(last.osvId!),
-          );
-      }
-    expect(
-      buildPackageVulnerabilitiesSuccessPayload(report).summary,
-    ).toMatchObject({
-      assessmentReasons: reasons,
-      assessmentStatus: "AFFECTED",
-      assessmentComplete: true,
-    });
-  }
+          expect(text.includes("Tags unavailable.")).toBe(gap);
+          if (hidden && surface === "mcp") {
+            expect(text).toContain(`${last.osvId}: ${sentence}`);
+            expect(text.indexOf(sentence)).toBeLessThan(
+              text.indexOf(rows[0]!.osvId!),
+            );
+          } else
+            expect(text.indexOf(sentence)).toBeGreaterThan(
+              text.indexOf(last.osvId!),
+            );
+        }
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report).summary,
+      ).toMatchObject({
+        assessmentReasons: reasons,
+        assessmentStatus: "AFFECTED",
+        assessmentComplete: !gap,
+      });
+    }
 });
 
 it("explains an affected dependency even when no direct advisory applies", () => {

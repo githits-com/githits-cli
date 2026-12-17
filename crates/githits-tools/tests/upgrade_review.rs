@@ -290,7 +290,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 verbose: true,
             });
             let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
+            assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),2,"{text}");
             assert!(!words.contains("future_reason"));
         }
         let text = outcome.text(UpgradeReviewTextOptions {
@@ -382,7 +382,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
         "advisories": [
             {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
-            {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
+            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity_label": "high", "fixed_in": []},
             {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
@@ -448,7 +448,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(&format!(
-        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high +1 more confirmed",
+        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected. +1 more confirmed",
         "🐛".repeat(137)
     )));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());

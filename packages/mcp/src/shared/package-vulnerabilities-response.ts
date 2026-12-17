@@ -1284,12 +1284,27 @@ export function formatPackageVulnerabilitiesTerminal(
         .filter(Boolean)
         .join("\n")
     : undefined;
-  const directNotice = reviewedFixNotice(payload.summary.assessmentReasons);
-  const showNotice =
-    directNotice &&
-    !visibleAdvisories(payload.advisories ?? [], verbose, surface).some((row) =>
-      reviewedFixNotice(row.assessmentReasons),
-    );
+  const directRows = payload.advisories ?? [];
+  const visible = visibleAdvisories(directRows, verbose, surface);
+  const notices: string[] = [];
+  if (!visible.some((row) => reviewedFixNotice(row.assessmentReasons))) {
+    const hidden = directRows
+      .slice(visible.length)
+      .filter((row) => reviewedFixNotice(row.assessmentReasons));
+    const notice =
+      reviewedFixNotice(payload.summary.assessmentReasons) ??
+      reviewedFixNotice(hidden[0]?.assessmentReasons);
+    if (notice) {
+      const ids = hidden.flatMap((row) =>
+        row.id ? [sanitizeIdentity(row.id)] : [],
+      );
+      notices.push(
+        ids.length
+          ? `${ids.join(", ")}: ${notice}`
+          : `For at least one advisory, ${notice}`,
+      );
+    }
+  }
   const reasons = assessmentExplanations(
     (payload.summary.assessmentReasons ?? []).filter(
       (reason) =>
@@ -1300,7 +1315,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const gaps = payload.summary.coverageGaps ?? [];
   const gapCount = gaps.length;
   const assessmentNotice = [
-    ...(showNotice ? [directNotice] : []),
+    ...notices,
     ...(report.paginationComplete === false
       ? [
           "Results changed during pagination; shown findings are incomplete. Run the report again for a complete list.",
@@ -2811,8 +2826,12 @@ function formatAdvisoryLines(
     );
   const reasons = assessmentExplanations(advisory.assessmentReasons).join("; ");
   if (
-    advisory.assessmentComplete === false &&
-    advisory.relationship !== "RELATED"
+    advisory.relationship !== "RELATED" &&
+    (advisory.assessmentComplete === false ||
+      (assessment === "unknown" &&
+        advisory.assessmentReasons?.length &&
+        !reasons &&
+        !notice))
   ) {
     lines.push(
       ...wrapTerminalProse(
@@ -2966,7 +2985,9 @@ function formatEvidenceLines(
     `    Evidence: ${human(evidence.kind)} | ${human(evidence.relationship)} | ${sanitizeIdentity(evidence.sourceId)} | ${human(evidence.assessmentStatus)}${evidence.complete ? "" : "; incomplete"}`,
   ];
   const reasons = assessmentExplanations(evidence.reasons);
-  if (reasons.length) lines.push("      Reason: " + reasons.join("; "));
+  if (reasons.length) lines.push(`      Reason: ${reasons.join("; ")}`);
+  else if (!evidence.complete && evidence.reasons.length)
+    lines.push(`      Reason: ${incompleteAssessment}`);
   const location = [
     evidence.repositoryUrl
       ? sanitizeIdentity(evidence.repositoryUrl)

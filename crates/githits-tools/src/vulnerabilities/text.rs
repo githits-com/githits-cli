@@ -362,12 +362,26 @@ impl VulnerabilityOutcome {
 
     fn assessment_notice(&self, options: VulnerabilityTextOptions) -> String {
         let mut blocks = Vec::new();
-        if let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons)
-            && !visible_advisories(&self.advisories, options)
+        let visible = visible_advisories(&self.advisories, options);
+        let disagrees =
+            |row: &VulnerabilityAdvisory| reviewed_fix_notice(&row.assessment_reasons).is_some();
+        if !visible.iter().any(disagrees) {
+            let ids = self.advisories[visible.len()..]
                 .iter()
-                .any(|row| reviewed_fix_notice(&row.assessment_reasons).is_some())
-        {
-            blocks.push(wrap_indented(notice, options.width));
+                .filter(|row| disagrees(row))
+                .map(|row| sanitize(&row.osv_id))
+                .collect::<Vec<_>>();
+            if !ids.is_empty() {
+                blocks.push(wrap_indented(
+                    &format!("{}: {REVIEWED_FIX}", ids.join(", ")),
+                    options.width,
+                ));
+            } else if let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons) {
+                blocks.push(wrap_indented(
+                    &format!("For at least one advisory, {notice}"),
+                    options.width,
+                ));
+            }
         }
         let mut reasons = self
             .summary
@@ -1004,7 +1018,8 @@ fn advisory_text(
             lines.push(wrap_words(&summary, options.width, "    ", "    "));
         }
     }
-    if let Some(notice) = reviewed_fix_notice(&row.assessment_reasons) {
+    let notice = reviewed_fix_notice(&row.assessment_reasons);
+    if let Some(notice) = notice {
         lines.push(wrap_words(notice, options.width, "    ", "    "));
     }
     let incomplete = row.assessment_complete == Some(false) && style != AdvisoryStyle::Related;
@@ -1014,7 +1029,13 @@ fn advisory_text(
         .filter_map(|r| assessment_reason(r))
         .collect::<Vec<_>>()
         .join("; ");
-    if incomplete {
+    if incomplete
+        || (assessment == "unknown"
+            && !row.assessment_reasons.is_empty()
+            && reasons.is_empty()
+            && notice.is_none()
+            && style != AdvisoryStyle::Related)
+    {
         let message = if reasons.is_empty() {
             INCOMPLETE_ASSESSMENT
         } else {
@@ -1196,6 +1217,8 @@ fn evidence_lines(
         .collect::<Vec<_>>();
     if !reasons.is_empty() {
         push("      Reason:", &reasons.join("; "));
+    } else if !e.complete && !e.reasons.is_empty() {
+        push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
     let mut location = Vec::new();
     if let Some(url) = &e.repository_url {
@@ -1288,10 +1311,14 @@ fn unknown_hint(scope: VulnerabilityScope, syntax: VulnerabilitySyntax) -> &'sta
 
 pub(crate) const INCOMPLETE_ASSESSMENT: &str = "Some advisory results could not be determined";
 
+const REVIEWED_FIX: &str = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+
 /// A source disagreement explains an affected finding, independent of completeness.
 pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
-    reasons.iter().any(|reason| reason.eq_ignore_ascii_case("REVIEWED_FIX_DISAGREEMENT"))
-        .then_some("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.")
+    reasons
+        .iter()
+        .any(|reason| reason.eq_ignore_ascii_case("REVIEWED_FIX_DISAGREEMENT"))
+        .then_some(REVIEWED_FIX)
 }
 
 pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
@@ -1306,6 +1333,13 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "UNSUPPORTED_NATIVE_CORPUS" => "Advisory corpus coverage is incomplete for this registry",
         "LOOKUP_FAILED" => "Advisory lookup failed",
         "INVALID_VERSION" => "Version could not be evaluated",
+        "STANDALONE_NPM_ROOT_VERIFIED" => {
+            "The repository evidence was verified against the npm package root"
+        }
+        "UNSUPPORTED_BRANCH_VERSION" => "This branch version could not be evaluated",
+        "DIVERGED_GIT_FIX_BOUNDARY" => {
+            "The fix history diverges on this branch. Check the original fix and branch"
+        }
         "INVALID_RANGE" => "Advisory range could not be evaluated",
         "MISSING_RANGES" => "Advisory has no affected ranges",
         _ => return None,

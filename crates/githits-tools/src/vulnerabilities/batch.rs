@@ -211,7 +211,7 @@ impl VulnerabilityBatchOutcome<'_> {
             let summary_end = lines.len();
             let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
             if let Some(notice) = notice {
-                lines.push(notice.into());
+                lines.push(format!("For at least one advisory, {notice}"));
             }
             if options.verbose || assessment.coverage_gaps.is_empty() {
                 let reasons = assessment

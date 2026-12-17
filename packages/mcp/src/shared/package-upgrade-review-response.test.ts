@@ -14,6 +14,7 @@ import type {
 import {
   buildPackageUpgradeReview,
   formatPackageUpgradeReviewTerminal,
+  renderUpgradeReview,
 } from "./package-upgrade-review-response.js";
 
 const ANSI_SGR_PATTERN = new RegExp(
@@ -1782,4 +1783,43 @@ it("explains reviewed fixes on affected upgrade advisories", () => {
       ).toHaveLength(2);
       expect(text).not.toContain("FUTURE_REASON");
     }
+});
+
+it("uses target advisory reasons only for compact upgrade text", async () => {
+  const backend = structuredClone(backendResponse);
+  const row = backend.reviews[0]!;
+  row.security.target!.advisories = [
+    {
+      ...row.security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: mock(async () => backend),
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = await renderUpgradeReview(service, request, {
+        surface,
+        terminalWidth,
+        json: false,
+      });
+      expect(
+        text
+          .replace(/\s+/g, " ")
+          .split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+      ).toHaveLength(2);
+    }
+  const json = await renderUpgradeReview(service, request, { json: true });
+  expect(json).not.toMatch(
+    /REVIEWED_FIX_DISAGREEMENT|GitHub's reviewed advisory/,
+  );
 });

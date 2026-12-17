@@ -135,7 +135,7 @@ function assessmentLines(
     ...upstreamAdvisoryLines(a.upstreamAdvisories, excerpts, position),
   );
   const disagreement = reviewedFixNotice(a.assessmentReasons);
-  if (disagreement) lines.push(disagreement);
+  if (disagreement) lines.push(`For at least one advisory, ${disagreement}`);
   if (verbose || !a.coverageGaps.length) {
     const reasons = assessmentExplanations(a.assessmentReasons);
     lines.push(...reasons);

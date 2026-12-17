@@ -1286,7 +1286,7 @@ export interface PackageIntelligenceService {
     options?: ServiceRequestOptions,
   ): Promise<DependencyReport>;
   packageUpgradeSummary?(
-    params: PackageUpgradeReviewParams,
+    params: PackageUpgradeReviewParams & { includeTargetReasons?: boolean },
     options?: ServiceRequestOptions,
   ): Promise<PackageUpgradeSummaryResponse>;
   packageUpgradeReview(
@@ -2027,7 +2027,7 @@ query PackageTransitiveVulnerabilityAudit(
               version
               affectsResolvedVersion
               ${scope === "ALL" || scope === "UNKNOWN" ? "assessmentStatus" : ""}
-              assessmentReasons ${scope === "ALL" || scope === "UNKNOWN" ? "" : "@include(if: $includeTransitiveAdvisoryDetails)"}
+              assessmentReasons ${scope === "NON_AFFECTING" ? "@include(if: $includeTransitiveAdvisoryDetails)" : ""}
               matchedAffectedVersionRanges
               fixVersionsAboveResolved
               nearestFixedVersion
@@ -3001,7 +3001,10 @@ const summaryGraphQL = z.object({
     .nullish(),
 });
 
-export function packageUpgradeSummaryQuery(single: boolean): string {
+export function packageUpgradeSummaryQuery(
+  single: boolean,
+  includeTargetReasons = false,
+): string {
   const lifecycle = lifecycleFields("json");
   const version =
     "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
@@ -3015,7 +3018,7 @@ export function packageUpgradeSummaryQuery(single: boolean): string {
  migrationGuides { url label }
  security {
  current { ${version} }
- target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${ADVISORY_PUBLICATIONS_FIELDS} } }
+ target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
  added { id } removed { id } notAddressed { id }
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected
@@ -4664,7 +4667,7 @@ export class PackageIntelligenceServiceImpl
   }
 
   async packageUpgradeSummary(
-    params: PackageUpgradeReviewParams,
+    params: PackageUpgradeReviewParams & { includeTargetReasons?: boolean },
     options?: ServiceRequestOptions,
   ): Promise<PackageUpgradeSummaryResponse> {
     const response = await this.fetchUpgradeReview(
@@ -4673,7 +4676,10 @@ export class PackageIntelligenceServiceImpl
         changelogView: "text",
         changesSelection: params.changesSelection ?? "focused",
       },
-      packageUpgradeSummaryQuery(params.packages.length === 1),
+      packageUpgradeSummaryQuery(
+        params.packages.length === 1,
+        params.includeTargetReasons,
+      ),
       options,
     );
     const parsed = summaryGraphQL.safeParse(response.parsedBody);

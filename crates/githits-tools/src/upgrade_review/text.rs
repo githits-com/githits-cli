@@ -1018,6 +1018,13 @@ impl Text {
             if let Some(title) = super::project::compact_summary(advisory.summary.as_deref()) {
                 self.wrapped("      ", &title, "        ", "");
             }
+            if let Some(notice) = advisory
+                .assessment_reasons
+                .as_deref()
+                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+            {
+                self.wrapped("      ", notice, "        ", "");
+            }
         }
         if advisories.len() > 2 {
             self.line(&format!("    +{} more confirmed", advisories.len() - 2), "");

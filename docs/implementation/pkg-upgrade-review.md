@@ -143,6 +143,8 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
   Unicode code points end in `...` within that limit. Verbose preserves
   the original summary. Compact GraphQL requests summaries only on target
   advisories because the client ranks those rows before choosing two.
+  Compact text also selects target advisory reasons to explain reported fix
+  disagreements. Compact JSON omits them.
   Transitive totals count packages. The three groups can overlap.
   An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
   `security.current`, `security.target` or `security.transitive`, including
@@ -437,8 +439,8 @@ again. Detailed text renders `unknownDetails` alone. Details retain the
 backend section, arbitrary code, message and optional retryability. Compact text
 shows readable section labels under Coverage gaps.
 Verbose text preserves section, code and message, including future codes and version suggestions.
-Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
-from compact batch queries.
+Retryability is selected for summaries and verbose JSON. Compact batch queries
+omit assessment details except for target reasons used in text.
 
 Advisory lists contain affected advisories from a comparison side, so JSON omits
 implied AFFECTED status and empty assessment-reason arrays on current/target and
