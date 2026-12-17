@@ -797,6 +797,39 @@ describe("selected-release CLI/MCP parity", () => {
 
 describe("combined overview compatibility parity", () => {
   it.each([true, false])(
+    "scopes unpinned CLI and MCP affectedness when registry latest is skipped=%s",
+    async (skipped) => {
+      const summary = structuredClone(defaultPackageSummary);
+      if (skipped) {
+        Object.assign(summary.package, {
+          name: "path-is-absolute",
+          version: "1.0.1",
+          latestVersion: "2.0.0",
+          registryLatestDifference: { version: "2.0.0", reason: "DEPRECATED" },
+        });
+      }
+      const target = `npm:${summary.package.name}`;
+      const packageSummary = mock(() => Promise.resolve(summary));
+      const cli = await cliJson(
+        target,
+        cliDeps({
+          packageIntelligenceService: createMockPackageIntelligenceService({
+            packageSummary,
+          }),
+        }),
+      );
+      const mcp = await mcpJson({ target }, packageSummary);
+      expect(mcp.isError).toBeUndefined();
+      expect(cli).toEqual(mcp.json);
+      const selected = "vulnerabilities.affectsSelectedVersion";
+      const latest = "vulnerabilities.affectsLatest";
+      expect(cli).toHaveProperty(skipped ? selected : latest, true);
+      expect(cli).not.toHaveProperty(skipped ? latest : selected);
+      expect(cli).toHaveProperty("vulnerabilities.recent");
+    },
+  );
+
+  it.each([true, false])(
     "preserves independent history with selected security available=%s",
     async (available) => {
       const summary = structuredClone(defaultPackageSummary);
