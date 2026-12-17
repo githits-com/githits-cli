@@ -4,7 +4,7 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
 const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
@@ -294,20 +294,50 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
     use nix::errno::Errno;
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
-    use time::PrimitiveDateTime;
-    use time::macros::format_description;
 
     match kill(Pid::from_raw(pid), None) {
         Err(Errno::ESRCH) => return (true, None),
         Err(_) => return (false, None),
         Ok(()) => {}
     }
+    #[cfg(target_os = "macos")]
+    let start = mac_process_start(pid);
+    #[cfg(not(target_os = "macos"))]
+    let start = ps_process_start(pid);
+    (
+        false,
+        start.and_then(|time| unambiguous_start_time(time, &jiff::tz::TimeZone::system())),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn mac_process_start(pid: i32) -> Option<time::OffsetDateTime> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = Pid::from_u32(pid.try_into().ok()?);
+    let mut system = System::new().ok()?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    // sysinfo uses zero for processes without readable start information.
+    // Unknown identity cannot prove PID reuse.
+    let seconds = std::num::NonZeroU64::new(system.process(pid)?.start_time())?;
+    time::OffsetDateTime::from_unix_timestamp(seconds.get().try_into().ok()?).ok()
+}
+
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+fn ps_process_start(pid: i32) -> Option<time::OffsetDateTime> {
+    use time::PrimitiveDateTime;
+    use time::macros::format_description;
+
     let mut command = Command::new("ps");
     command
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
         .args(["-p", &pid.to_string(), "-o", "lstart="]);
-    let start = process_output(command).and_then(|(status, output)| {
+    process_output(command).and_then(|(status, output)| {
         if !status.success() {
             return None;
         }
@@ -320,9 +350,8 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
             ),
         )
         .ok()?;
-        unambiguous_start_time(parsed.assume_utc(), &jiff::tz::TimeZone::system())
-    });
-    (false, start)
+        Some(parsed.assume_utc())
+    })
 }
 
 #[cfg(unix)]
@@ -383,7 +412,7 @@ fn inspect_process(_pid: i32) -> (bool, Option<String>) {
     (false, None)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(not(target_os = "macos"), test)))]
 fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)> {
     let mut child = command
         .stdin(Stdio::null())
@@ -470,6 +499,14 @@ mod tests {
         drop(lock);
         assert!(!path.exists());
         assert!(AuthLock::acquire(home.path()).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_lock_identity_matches_the_shared_ps_timestamp() {
+        let pid = i32::try_from(process::id()).unwrap();
+        let observed = mac_process_start(pid).expect("current process start time");
+        assert_eq!(Some(observed), ps_process_start(pid));
     }
 
     #[cfg(unix)]

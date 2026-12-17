@@ -584,8 +584,12 @@ intact. Token rotation still saves the new credential on a sentinel timeout
 because the previous refresh token has already been spent.
 Linux file-mode logout leaves duplicate Secret Service entries untouched
 and names the affected records and server for manual removal.
-For the shared auth lock,
-the native host checks the Windows process handle's termination signal
+For the shared auth lock, macOS reads the process start time through
+`sysinfo` at the same whole-second precision as TypeScript's `ps` lookup.
+An unavailable start time or a repeated local time during a daylight saving
+transition cannot prove PID reuse. Other Unix systems still use `ps`.
+
+The native host checks the Windows process handle's termination signal
 without blocking. An exited
 owner can still appear in a process snapshot. For a live process, the same
 handle provides the creation timestamp at the same precision and in the same
