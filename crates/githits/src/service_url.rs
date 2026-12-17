@@ -3,6 +3,7 @@
 use githits_tools::{ApiClient, Url};
 use std::ffi::OsStr;
 
+pub(crate) const ACCOUNTS_URL_ENV: &str = "GITHITS_ACCOUNTS_URL";
 pub(crate) const PUBLIC_API_URL_ENV: &str = "GITHITS_PUBLIC_API_URL";
 
 pub(crate) fn default_api_url(development: bool) -> &'static str {
@@ -28,9 +29,8 @@ fn service_base(value: &OsStr, name: &str) -> Result<Url, String> {
 
 /// Keep invalid OS strings distinct from an absent override in Settings and doctor.
 pub(crate) fn accounts_override() -> Option<Result<String, String>> {
-    const NAME: &str = "GITHITS_ACCOUNTS_URL";
-    std::env::var_os(NAME).map(|value| {
-        let url = service_base(&value, NAME)?;
+    std::env::var_os(ACCOUNTS_URL_ENV).map(|value| {
+        let url = service_base(&value, ACCOUNTS_URL_ENV)?;
         Ok(url.as_str().trim_end_matches('/').to_owned())
     })
 }

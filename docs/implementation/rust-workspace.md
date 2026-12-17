@@ -18,6 +18,13 @@ stdio adapter validates the shared schema, calls the tool, and builds the MCP
 response and retry action. Credential and validation precedence stays specific
 to each transport. Each tool supplies its own request and formatting options.
 
+The CLI starts TLS entropy initialization at the automatic sign-in step
+for HTTPS tool and settings commands. This one-shot thread calls the same
+AWS-LC provider used by rustls. It does no network or credential work and
+the process can exit without waiting for it on sign-in failure. Actual TLS
+connections still perform their own random generation and verification.
+Local commands and stdio MCP startup do not run this preparation.
+
 The binary's terminal module detects the width of the selected output stream
 and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
 redirected output. The tool library accepts width and color as formatter inputs,

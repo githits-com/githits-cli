@@ -93,6 +93,28 @@ fn select_roots(
     }
 }
 
+// Both host defaults use HTTPS. Leave endpoint validation to the request path.
+fn uses_tls(endpoint: Option<&std::ffi::OsStr>) -> bool {
+    endpoint.is_none_or(|value| {
+        value
+            .to_str()
+            .and_then(|s| Url::parse(s).ok())
+            .is_some_and(|url| url.scheme() == "https")
+    })
+}
+
+/// Overlap AWS-LC's process-wide entropy initialization with sign-in and connection setup.
+pub(crate) fn prepare_tls(endpoint: Option<&std::ffi::OsStr>) {
+    if uses_tls(endpoint) {
+        // Tokio waits for blocking tasks on exit, including failed sign-ins. This
+        // one-shot thread owns no request state and need not outlive the command.
+        // TLS still initializes and checks its own randomness if this cannot run.
+        let _ = std::thread::Builder::new().spawn(|| {
+            let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
+        });
+    }
+}
+
 pub(crate) fn client_builder() -> Result<ClientBuilder, Failure> {
     let (http, https) = scheme_proxies()?;
     let builder = Client::builder().no_proxy();
@@ -212,6 +234,14 @@ mod tests {
     use super::*;
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn only_https_service_endpoints_need_tls_preparation() {
+        assert!(super::uses_tls(None));
+        assert!(super::uses_tls(Some("HTTPS://example.org".as_ref())));
+        assert!(!super::uses_tls(Some("http://127.0.0.1:8080".as_ref())));
+        assert!(!super::uses_tls(Some("invalid".as_ref())));
+    }
+
     #[test]
     fn empty_directory_entries_allow_system_and_bundled_roots() {
         for value in ["", ":", "::"] {

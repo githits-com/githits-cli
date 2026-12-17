@@ -1,7 +1,7 @@
 use super::login::{LoginArgs, LoginOutcome, auto_login_recovery, needs_login_recovery};
 use super::session::{blocking, resolve};
 use super::{Credential, LocalAuth, auth_scope, write_stderr};
-use crate::{Failure, error_text, terminal};
+use crate::{Failure, error_text, service_url, terminal};
 use std::io::{IsTerminal, stdin, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -39,6 +39,13 @@ impl AutoLogin {
     }
 
     pub(crate) async fn run(&self) -> Result<Option<Credential>, ExitCode> {
+        // CLI-only boundary after request validation, before credential lookup.
+        let endpoint = match self.service {
+            LoginService::PublicApi => service_url::PUBLIC_API_URL_ENV,
+            LoginService::Accounts => service_url::ACCOUNTS_URL_ENV,
+        };
+        crate::proxy::prepare_tls(std::env::var_os(endpoint).as_deref());
+
         if !stdin().is_terminal() || !stdout().is_terminal() || super::raw_env_api_token().is_some()
         {
             return Ok(None);
