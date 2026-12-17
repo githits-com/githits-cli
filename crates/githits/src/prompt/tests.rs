@@ -202,11 +202,44 @@ fn terminal_driver() {
     );
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn colorless_msys_pipe_still_supports_redraw() {
+    // MSYS uses a named pipe for terminal output. There is no console mode
+    // on that handle, even when the terminal supports ANSI.
+    let pipe = format!(r"\\.\pipe\msys-{}-pty0-to-master", std::process::id());
+    let _server = tokio::net::windows::named_pipe::ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&pipe)
+        .unwrap();
+    let output = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CHILD, "--nocapture"])
+        .env("GITHITS_PROMPT_TEST_CHILD", "msys")
+        .env("TERM", "xterm")
+        .env("NO_COLOR", "1")
+        .stdout(output)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
 #[tokio::test]
 async fn interactive_child() {
     let Ok(case) = std::env::var("GITHITS_PROMPT_TEST_CHILD") else {
         return;
     };
+    #[cfg(windows)]
+    if case == "msys" {
+        assert!(crate::terminal::stdout_ansi());
+        assert!(!crate::terminal::stdout_color());
+        assert!(!crate::terminal::stderr_ansi());
+        return;
+    }
     if case == "pipe" {
         assert!(!crate::terminal::can_prompt());
         return;
@@ -272,6 +305,28 @@ async fn interactive_child() {
         let output = HSTD::GetStdHandle(co::STD_HANDLE::OUTPUT).unwrap().leak();
         (output, co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING)
     };
+    #[cfg(windows)]
+    if case == "escape" {
+        // This ConPTY child runs with NO_COLOR. Redraw must follow the actual
+        // mode of the output stream without enabling ANSI for a color probe.
+        use winsafe::{HSTD, co};
+        for (stream, supports) in [
+            (
+                co::STD_HANDLE::OUTPUT,
+                crate::terminal::stdout_ansi as fn() -> bool,
+            ),
+            (co::STD_HANDLE::ERROR, crate::terminal::stderr_ansi),
+        ] {
+            let handle = HSTD::GetStdHandle(stream).unwrap().leak();
+            let original = handle.GetConsoleMode().unwrap();
+            let vt = co::CONSOLE::ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            handle.SetConsoleMode(original & !vt).unwrap();
+            assert!(!supports());
+            handle.SetConsoleMode(original | vt).unwrap();
+            assert!(supports());
+            handle.SetConsoleMode(original).unwrap();
+        }
+    }
     #[cfg(windows)]
     if case == "color" {
         let (output, vt) = output_mode();

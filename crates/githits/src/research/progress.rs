@@ -32,6 +32,13 @@ pub(super) async fn terminal(
     target: Option<&str>,
     mut updates: watch::Receiver<Option<ResearchProgress>>,
 ) {
+    if !crate::terminal::stderr_ansi() {
+        let label = spinner_label(&opening(target));
+        let line =
+            githits_tools::truncate_terminal_label(&label, crate::terminal::stderr_width(80));
+        let _ = writeln!(stderr().lock(), "{line}");
+        return;
+    }
     let _line = SpinnerLine;
     let color = terminal_color();
     let mut animator = Animator::new(target);
@@ -242,7 +249,7 @@ enum Color {
 
 fn terminal_color() -> Color {
     use std::env::var;
-    if !crate::terminal::stdout_color() || var("TERM").as_deref() == Ok("dumb") {
+    if std::env::var_os("NO_COLOR").is_some() {
         Color::Plain
     } else if matches!(var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")) {
         Color::Rgb

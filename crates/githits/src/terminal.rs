@@ -7,12 +7,32 @@ pub(crate) fn stdout_width(fallback_width: usize) -> usize {
 }
 
 pub(crate) fn stdout_color() -> bool {
-    let color = stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
-    // A Windows console can be a TTY with ANSI processing disabled.
-    // Console enables it when supported, otherwise use plain text.
+    env::var_os("NO_COLOR").is_none() && stdout_ansi()
+}
+
+pub(crate) fn stdout_ansi() -> bool {
+    let ansi = stdout().is_terminal() && env::var("TERM").as_deref() != Ok("dumb");
     #[cfg(windows)]
-    let color = color && console::Term::stdout().features().colors_supported();
-    color
+    let ansi = ansi && console_ansi(console::Term::stdout());
+    ansi
+}
+
+pub(crate) fn stderr_ansi() -> bool {
+    let ansi = stderr().is_terminal() && env::var("TERM").as_deref() != Ok("dumb");
+    #[cfg(windows)]
+    let ansi = ansi && console_ansi(console::Term::stderr());
+    ansi
+}
+
+#[cfg(windows)]
+fn console_ansi(term: console::Term) -> bool {
+    // console's color probe enables VT unless NO_COLOR is set. Its MSYS
+    // probe recognizes both named PTYs and already-enabled VT consoles.
+    if env::var_os("NO_COLOR").is_some() {
+        term.features().is_msys_tty()
+    } else {
+        term.features().colors_supported()
+    }
 }
 
 pub(crate) fn stderr_width(fallback_width: usize) -> usize {
