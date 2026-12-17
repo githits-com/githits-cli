@@ -102,7 +102,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 
 | Surface | Evidence still needed |
 | --- | --- |
-| `pkg info` | Check detailed license observations, skipped releases, registry repository and security coverage gaps. |
+| `pkg info` | Check detailed license observations, single-lookup coverage gaps and advisory corpus checks. |
 | `grep` | Check logical target resolutions, path warnings and indexing estimates. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
@@ -122,6 +122,9 @@ Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
 
 - Compare publisher statements, repository inspection and published archive
   evidence once the public API exposes them under `selected_version.license_info`.
+- When GET package inspection supports `security.coverage_gaps`, move the
+  batch-only selection to the shared overview fields. Verify four unresolved
+  checks on `npm:next@13.5.0` against the batch result if still present.
 - Derive **Records** and **Empty** coverage from corpus checks, including
   unchecked and untracked publishers. When an inspected release lacks an
   eligible public source ref, include the source-ref note and publisher

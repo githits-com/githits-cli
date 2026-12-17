@@ -754,19 +754,54 @@ it("compares available package evidence and reports missing observations by posi
   });
 });
 
+it("requires assessment and registry evidence and checks gaps on the batch route", () => {
+  const actual = { results: [{ info: { vulnerabilities: {} } }] };
+  const expected = {
+    results: [
+      {
+        info: {
+          registryRepository: {},
+          registryLatestDifference: {},
+          vulnerabilities: {
+            assessmentComplete: false,
+            assessmentReasons: ["INVALID_RANGE"],
+            coverageGaps: [{ message: "Invalid range" }],
+          },
+        },
+      },
+    ],
+  };
+  const fields = [
+    "results.0.info.registryRepository",
+    "results.0.info.registryLatestDifference",
+    "results.0.info.vulnerabilities.assessmentComplete",
+    "results.0.info.vulnerabilities.assessmentReasons",
+  ];
+  const gaps = "results.0.info.vulnerabilities.coverageGaps";
+  expect(comparePkgInfoJson(actual, expected, "single")).toEqual({
+    known: [gaps],
+    unexpected: fields,
+  });
+  expect(comparePkgInfoJson(actual, expected, "batch")).toEqual({
+    known: [],
+    unexpected: [...fields, gaps],
+  });
+});
+
 it("requires recent changes and license context while reporting unsupported publisher rows", () => {
   const expected =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n  Publisher license (RELEASE): MIT\n\nRecent changes\n  1.0.0";
   const native =
-    "License context  MIT\n\nLicense evidence\n\nRecent changes\n  1.0.0";
+    "License context  MIT\nPackage registry  registry\n\nLicense evidence\n\nRecent changes\n  1.0.0";
   expect(comparePkgInfoText(native, expected)).toEqual({
-    known: ["Package registry", "publisher observations"],
+    known: ["publisher observations"],
     unexpected: [],
   });
   for (const changed of [
     native.replace("1.0.0", "2.0.0"),
     native.split("Recent changes")[0]!,
     native.replace("License context  MIT\n", ""),
+    native.replace("Package registry  registry\n", ""),
   ]) {
     expect(comparePkgInfoText(changed, expected).unexpected).toEqual([
       "terminal text",

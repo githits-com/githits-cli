@@ -1229,11 +1229,6 @@ const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "licenseInfo.repositoryInspectionAttempt",
   "licenseInfo.repositoryEvidence",
   "licenseInfo.publishedArtifacts",
-  "registryLatestDifference",
-  "registryRepository",
-  "vulnerabilities.assessmentComplete",
-  "vulnerabilities.assessmentReasons",
-  "vulnerabilities.coverageGaps",
   "vulnerabilities.corpusChecks",
 ]);
 
@@ -1322,6 +1317,7 @@ function compareJsonFields(
 export function comparePkgInfoJson(
   actual: unknown,
   expected: unknown,
+  route: "single" | "batch" = "single",
 ): PackageComparison {
   const native = normalizePkgInfoComparisonJson(actual);
   const items = asComparisonRecord(native)?.results;
@@ -1346,6 +1342,7 @@ export function comparePkgInfoJson(
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
+      if (field === "vulnerabilities.coverageGaps") return route === "single";
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
@@ -1427,14 +1424,11 @@ export function comparePkgInfoText(
       index++;
       continue;
     }
-    const gap = /^(Package registry) +|^ {2}Publisher [^ ]+ \([^)]+\):/.exec(
-      line,
-    );
-    if (!gap) {
+    if (!/^ {2}Publisher [^ ]+ \([^)]+\):/.test(line)) {
       diff.unexpected.push("terminal text");
       return diff;
     }
-    diff.known.push(gap[1] ?? "publisher observations");
+    diff.known.push("publisher observations");
   }
   if (index !== native.length) diff.unexpected.push("terminal text");
   return diff;
@@ -1494,7 +1488,11 @@ async function assertPkgInfoComparison(
         const actual = await run(cliLaunchTarget);
         const diff =
           format === "json"
-            ? comparePkgInfoJson(actual, expected)
+            ? comparePkgInfoJson(
+                actual,
+                expected,
+                "targets" in fixture.mcp ? "batch" : "single",
+              )
             : comparePkgInfoText(String(actual), String(expected));
         if (diff.known.length) {
           console.log(
