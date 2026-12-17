@@ -1,4 +1,4 @@
-use super::{ChangelogMode, ChangelogOutcome, ChangelogView, EXACT_STATEMENTS_UNAVAILABLE};
+use super::{ChangelogMode, ChangelogOutcome, ChangelogView};
 use githits_api::{ChangelogClassification, ChangelogEntry, ChangelogStatement};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -73,19 +73,6 @@ impl ChangelogOutcome {
                 self.query.target.registry,
                 &self.query.target.name,
             )
-        } else if self.query.mode() == ChangelogMode::Exact
-            && self.query.view == ChangelogView::Statements
-            && self.has_changelog != Some(false)
-        {
-            vec![Notice {
-                version: self.entries[0]
-                    .version
-                    .as_deref()
-                    .expect("exact resolved version"),
-                kind: "exact_statements_unavailable",
-                message: EXACT_STATEMENTS_UNAVAILABLE.into(),
-                retry: None,
-            }]
         } else {
             Vec::new()
         }

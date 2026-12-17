@@ -358,8 +358,8 @@ tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package inspection as the authority for
 release metadata, `hasChangelog` and version recovery. The statement view pins
 `/v1/changelog?version=...` to the resolved release on every page, even without
-notes. It needs neither recent releases nor bodies. Pub still lacks standalone
-timeline support, so exact Pub reads retain inspection metadata alone.
+notes. It needs neither recent releases nor bodies. Pub follows the same exact,
+latest and range selection rules as the other package registries.
 
 Changelog and upgrade statements share commit citations (`commits` and
 `commitsOmitted`), release generation status and reason, and analysis notices.

@@ -16,6 +16,7 @@ enum Call {
         groups: Vec<DataGroup>,
     },
     Timeline {
+        registry: String,
         version: Option<String>,
         name: String,
         from: Option<String>,
@@ -66,6 +67,7 @@ impl ChangelogApi for Fixture {
         request: ChangelogRequest<'_>,
     ) -> Result<ChangelogTimeline, ApiError> {
         self.calls.lock().unwrap().push(Call::Timeline {
+            registry: request.registry.to_owned(),
             version: request.version.map(str::to_owned),
             name: request.name.to_owned(),
             from: request.from_version.map(str::to_owned),
@@ -385,23 +387,50 @@ async fn distinguishes_changed_coverage_from_a_nonadvancing_page() {
 }
 
 #[tokio::test]
-async fn exact_pub_keeps_package_evidence_without_calling_the_unavailable_timeline() {
-    let mut exact = package();
-    exact["package"]["registry"] = json!("pub");
-    exact["package"]["name"] = json!("collection");
-    let api = Fixture::new([Ok(exact)]);
-    let json = input("pub:collection@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(json["registry"], "pub");
-    assert_eq!(json["entries"]["items"][0]["hasChangelog"], true);
-    assert_eq!(json["analysis"][0]["kind"], "exact_statements_unavailable");
-    assert!(matches!(&api.calls.lock().unwrap()[..],
-        [Call::Package {groups,..}] if groups == &[DataGroup::ChangelogMetadata, DataGroup::VersionRecovery]));
+async fn pub_uses_the_same_exact_and_timeline_statement_requests() {
+    for version in [Some("2.0.0"), None] {
+        let mut page = if version.is_some() {
+            exact_page(vec![statement(0)], 1, 0, None)
+        } else {
+            timeline(vec![statement(0)], 1, 0, None)
+        };
+        page["package"]["registry"] = json!("pub");
+        page["package"]["name"] = json!("collection");
+        let mut responses = Vec::new();
+        if version.is_some() {
+            let mut exact = package();
+            exact["package"] = json!({"registry":"pub","name":"collection"});
+            responses.push(Ok(exact));
+        }
+        responses.push(Ok(page));
+        let api = Fixture::new(responses);
+        let target = if version.is_some() {
+            "pub:collection@2.0.0"
+        } else {
+            "pub:collection"
+        };
+        let report = input(target, Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let data = report.json();
+        assert_eq!(data["registry"], "pub");
+        assert_eq!(data["statements"]["count"], 1);
+        assert!(data.get("analysis").is_none());
+        assert!(
+            matches!(api.calls.lock().unwrap().last(),Some(Call::Timeline{registry,version:requested,groups,..}) if registry=="pub" && requested.as_deref()==version && groups.contains(&ChangelogGroup::Statements))
+        );
+        for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+            let text = report.text(ChangelogTextOptions {
+                syntax,
+                width: 100,
+                color: false,
+            });
+            assert!(text.contains("Version change"), "{text}");
+        }
+    }
 }
 
 #[tokio::test]

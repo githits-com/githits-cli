@@ -15,9 +15,6 @@ use githits_api::{
 };
 use serde::Deserialize;
 
-const EXACT_STATEMENTS_UNAVAILABLE: &str =
-    "Exact-version statements aren't available from the public changelog API for this release.";
-
 #[derive(Debug, Deserialize)]
 pub struct ChangelogInput {
     pub target: String,
@@ -321,8 +318,6 @@ impl ChangelogQuery {
         self,
         api: &(impl ChangelogApi + PackageApi),
     ) -> Result<ChangelogOutcome, ToolError> {
-        let select_statements =
-            self.view == ChangelogView::Statements && self.target.registry != "pub";
         let group = if self.view == ChangelogView::Verbatim {
             DataGroup::ChangelogBody
         } else {
@@ -346,7 +341,7 @@ impl ChangelogQuery {
             .and_then(clean_source);
         let has_changelog = exact.as_ref().map(|value| value.has_changelog);
         let mut entry = exact.map_or_else(empty_entry, |value| value.entry);
-        let statements = if select_statements {
+        let statements = if self.view == ChangelogView::Statements {
             let groups = self.timeline_groups();
             let request = ChangelogRequest {
                 version: Some(&resolved_version),
