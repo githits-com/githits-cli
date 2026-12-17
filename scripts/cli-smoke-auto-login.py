@@ -556,7 +556,19 @@ def check_accounts_config(server, entry):
         assert "Invalid GITHITS_ACCOUNTS_URL" in json.loads(stderr)["error"], args
 
 
-def check(server, entry, research_path):
+def sign_in_failure(client, mode, code, stdout, stderr, calls, expected_calls):
+    # The browser URL contains per-attempt OAuth state and a PKCE challenge.
+    def redact(text):
+        text = re.sub(r'https?://[^\s"]+', "[URL]", text)
+        for value in (TOKENS["access_token"], TOKENS["refresh_token"], "fixture-secret", "fixture-code"):
+            text = text.replace(value, "[redacted]")
+        return text
+
+    return (f"{client} {mode}: code={code}, stdout={redact(stdout)!r}, stderr={redact(stderr)!r}, "
+            f"calls={redact(repr(calls))}, expected_calls={expected_calls!r}")
+
+
+def check(server, entry, research_path, client):
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS, "--json"], seed="stale", accounts_url=server.base + " ",
     )
@@ -757,7 +769,9 @@ def check(server, entry, research_path):
         ("save", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
     ]:
         code, stdout, stderr, calls = run(server, entry, eligible, mode=mode)
-        assert code == 1 and stdout == "" and calls == expected_calls, mode
+        assert code == 1 and stdout == "" and calls == expected_calls, sign_in_failure(
+            client, mode, code, stdout, stderr, calls, expected_calls,
+        )
         error = json.loads(stderr.splitlines()[-1])
         assert error.keys() == {"error", "code", "retryable"}, mode
         assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, mode
@@ -838,7 +852,7 @@ def main():
                     assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
                 check_preparation(server, entry, name == "Rust")
                 check_accounts_config(server, entry)
-                check(server, entry, research_path)
+                check(server, entry, research_path, name)
                 print(f"{name} automatic sign-in parity cases passed")
             code, stdout, stderr, calls = run(
                 server, [str(native)], ["auth", "token"], tty=(False, False), stderr_width=24,
