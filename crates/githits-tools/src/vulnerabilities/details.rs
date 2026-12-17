@@ -4,6 +4,7 @@ use super::{
     text::{severity_label, wrap_words},
 };
 use crate::{ApiError, ToolError, sanitize};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use githits_api::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest, SourceAdvisory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -147,23 +148,9 @@ impl Sources {
             let mut pending = requests
                 .by_ref()
                 .take(4)
-                .map(|request| {
-                    let id = request.id();
-                    let lookup = api.advisory(request);
-                    (id, Box::pin(lookup))
-                })
-                .collect::<Vec<_>>();
-            while !pending.is_empty() {
-                let (index, response) = std::future::poll_fn(|cx| {
-                    for (i, (_, lookup)) in pending.iter_mut().enumerate() {
-                        if let std::task::Poll::Ready(result) = lookup.as_mut().poll(cx) {
-                            return std::task::Poll::Ready((i, result));
-                        }
-                    }
-                    std::task::Poll::Pending
-                })
-                .await;
-                let (id, _) = pending.remove(index);
+                .map(|request| async move { (request.id(), api.advisory(request).await) })
+                .collect::<FuturesUnordered<_>>();
+            while let Some((id, response)) = pending.next().await {
                 sources
                     .reports
                     .insert(id.to_owned(), source_result(id, response)?);
