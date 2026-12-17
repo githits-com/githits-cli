@@ -603,9 +603,15 @@ export interface PackageUpgradeTransitiveSecurity {
   stillAffectedPackageDetails: PackageUpgradeTransitivePackagePage;
 }
 
-export type PackageUpgradeBundledComponent = z.infer<
-  typeof bundledComponentSchema
->;
+export interface PackageUpgradeBundledComponent {
+  component: string;
+  currentVersions: string[] | null;
+  targetVersions: string[] | null;
+  fixedCount: number;
+  notAddressedCount: number;
+  introducedCount: number;
+  targetAffectedCount: number | null;
+}
 
 export interface PackageUpgradeSecurity {
   bundledComponents?: PackageUpgradeBundledComponent[];
@@ -2713,15 +2719,16 @@ const packageUpgradeTransitiveSecuritySchema = z
   .nullable()
   .optional();
 
-const bundledComponentSchema = z.object({
-  component: z.string(),
-  currentVersions: z.array(z.string()).nullable(),
-  targetVersions: z.array(z.string()).nullable(),
-  fixedCount: z.number().int().nonnegative(),
-  notAddressedCount: z.number().int().nonnegative(),
-  introducedCount: z.number().int().nonnegative(),
-  targetAffectedCount: z.number().int().nonnegative().nullable(),
-});
+const bundledComponentSchema: z.ZodType<PackageUpgradeBundledComponent> =
+  z.object({
+    component: z.string(),
+    currentVersions: z.array(z.string()).nullable(),
+    targetVersions: z.array(z.string()).nullable(),
+    fixedCount: z.number().int().nonnegative(),
+    notAddressedCount: z.number().int().nonnegative(),
+    introducedCount: z.number().int().nonnegative(),
+    targetAffectedCount: z.number().int().nonnegative().nullable(),
+  });
 const bundledComponents = z.array(bundledComponentSchema).nullish();
 const bundledComponentFields =
   "bundledComponents { component currentVersions targetVersions fixedCount notAddressedCount introducedCount targetAffectedCount }";
