@@ -1937,7 +1937,7 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
     assert!(request.contains("security.assessment"));
-    assert!(!request.contains("security.coverage_gaps"));
+    assert!(request.contains("security.coverage_gaps"));
     assert!(request.contains("selected_version.registry_repository"));
     assert!(request.contains("selected_version.registry_latest_difference"));
     assert!(request.contains("selected_version.changelog.body"));

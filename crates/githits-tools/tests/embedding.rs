@@ -47,6 +47,7 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -59,6 +60,7 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -72,6 +74,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -86,6 +89,7 @@ const LATEST: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -917,7 +921,9 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     fixture["security"] = json!({
         "selected_version_affected":true,"affected_vulnerability_count":39,
         "assessment_status":"affected","unknown_vulnerability_count":0,
-        "assessment_complete":false,"assessment_reasons":["invalid_range"],"coverage_gaps":gaps
+        "assessment_complete":false,"assessment_reasons":["invalid_range"],"coverage_gaps":gaps,
+        "source_checks":[{"source":"osv_packages","state":"read","refresh":"partial",
+            "last_success_at":"2026-01-02T00:00:00Z","last_full_success_at":"2026-01-01T00:00:00Z"}]
     });
     let wire = fixture.to_string();
     let target = Target::parse("npm:tiny").unwrap();
@@ -943,6 +949,17 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         )
         .await
         .unwrap();
+    assert_eq!(
+        format_json(&compact)["vulnerabilities"]["corpusChecks"],
+        json!({
+            "OSV_PACKAGES":{"state":"READ","refresh":"PARTIAL"}
+        })
+    );
+    let single = format_text(&compact, TextOptions::default());
+    assert!(
+        single.contains("Records: OSV registry (refresh partial)\n4 unresolved advisory checks")
+    );
+    assert!(!single.contains("Check current maintainer"));
     let text = format_pkg_info_batch(
         &[("npm:tiny", Ok(compact))],
         Format::Text,
@@ -956,6 +973,14 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
     let data = format_json(&detailed);
+    assert!(verbose.contains("OSV registry: records read, refresh partial, success 2026-01-02 00:00Z, full\n  2026-01-01 00:00Z"));
+    assert_eq!(
+        data["vulnerabilities"]["corpusChecks"],
+        json!([{
+            "corpus":"OSV_PACKAGES","state":"READ","acquisitionStatus":"PARTIAL",
+            "lastSuccessAt":"2026-01-02T00:00:00Z","lastFullSuccessAt":"2026-01-01T00:00:00Z"
+        }])
+    );
     let gaps = data["vulnerabilities"]["coverageGaps"].as_array().unwrap();
     assert_eq!(gaps.len(), 4);
     assert_eq!(

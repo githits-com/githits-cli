@@ -367,17 +367,24 @@ fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<S
         return Vec::new();
     };
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
+    let mut lines = crate::vulnerabilities::source_checks::lines(
+        &security.source_checks,
+        verbose,
+        width,
+        !gaps.is_empty(),
+    );
     if !verbose
         && gaps
             .iter()
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
-        return crate::vulnerabilities::compact_coverage_gaps(gaps)
-            .iter()
-            .map(|line| wrap(line, width, true))
-            .collect();
+        lines.extend(
+            crate::vulnerabilities::compact_coverage_gaps(gaps)
+                .iter()
+                .map(|line| wrap(line, width, true)),
+        );
+        return lines;
     }
-    let mut lines = Vec::new();
     for gap in gaps {
         let mut explanation = format!("{} {}", gap.message, gap.next_step);
         if let Some(retry) = &gap.retry_at {

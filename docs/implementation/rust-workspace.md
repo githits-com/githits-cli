@@ -259,6 +259,13 @@ direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+Package security and vulnerability summaries share the `source_checks`
+projection. Compact text groups sources by lookup state in first-seen order.
+Verbose text shows the lookup and collection history independently. Compact
+JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
+including nullable collection times. A lookup can find records even when a
+refresh failed or no advisory affects the release.
+
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
@@ -437,11 +444,10 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, advisory history and `selected_version.lifecycle`. All modes select
-`security.assessment` for counts, completion and reasons. Array lookups also
-select `security.coverage_gaps`, which only the batch route accepts. Both
-paths render supplied gaps with the same advisory guidance as the vulnerability
-report. When only reasons are available, an incomplete assessment explains
+metadata, advisory history and `selected_version.lifecycle`. Both single and
+batch requests select `security.assessment` for counts, completion and reasons
+and `security.coverage_gaps` for unresolved advisory checks. Both paths
+render supplied gaps with the same guidance as the vulnerability report. When only reasons are available, an incomplete assessment explains
 them without inventing advisory IDs. The package summary JSON keeps each
 gap's check, reason, message, next step and optional retry time.
 

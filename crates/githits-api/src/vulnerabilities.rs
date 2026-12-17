@@ -171,6 +171,8 @@ pub struct VulnerabilityPublication {
 
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilitySummary {
+    #[serde(default)]
+    pub source_checks: Vec<SourceCheck>,
     pub affected_vulnerability_count: u64,
     pub regular_affected_vulnerability_count: u64,
     pub bundled_group_count: u64,
@@ -184,6 +186,16 @@ pub struct VulnerabilitySummary {
     pub assessment_reasons: Vec<String>,
     #[serde(default)]
     pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
+}
+
+/// A local advisory lookup and the independently reported collection history.
+#[derive(Debug, Deserialize)]
+pub struct SourceCheck {
+    pub source: String,
+    pub state: String,
+    pub refresh: Option<String>,
+    pub last_success_at: Option<String>,
+    pub last_full_success_at: Option<String>,
 }
 
 /// An unresolved advisory check and the available recovery step.

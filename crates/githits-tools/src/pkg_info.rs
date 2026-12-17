@@ -25,6 +25,7 @@ const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -199,12 +200,7 @@ impl Target {
     ) -> Result<Vec<Result<PackageResult, ToolError>>, ToolError> {
         let groups = targets
             .iter()
-            .map(|target| {
-                let mut fields = target.info_groups(format, verbose);
-                // Only the batch route accepts detailed coverage gaps.
-                fields.push(DataGroup::SecurityCoverageGaps);
-                fields
-            })
+            .map(|target| target.info_groups(format, verbose))
             .collect::<Vec<_>>();
         let requests = targets
             .iter()

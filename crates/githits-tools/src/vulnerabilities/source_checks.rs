@@ -1,0 +1,155 @@
+//! Package overviews and vulnerability reports use the same local lookup and
+//! refresh evidence. Neither tells us whether a release is affected.
+use super::text::wrap_words;
+use githits_api::SourceCheck;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::sync::LazyLock;
+
+pub(crate) fn evidence(checks: &[SourceCheck], compact: bool) -> Option<Value> {
+    if checks.is_empty() {
+        return None;
+    }
+    let mut result = if compact { json!({}) } else { json!([]) };
+    for check in checks {
+        let corpus = check.source.to_ascii_uppercase();
+        let state = check.state.to_ascii_uppercase();
+        let refresh = check.refresh.as_deref().map(str::to_ascii_uppercase);
+        if compact {
+            let mut item = json!({"state":state});
+            if let Some(refresh) = refresh {
+                item["refresh"] = json!(refresh);
+            }
+            result[corpus] = item;
+        } else {
+            result.as_array_mut().unwrap().push(json!({
+                "corpus": corpus, "state": state, "acquisitionStatus":refresh,
+                "lastSuccessAt":check.last_success_at, "lastFullSuccessAt":check.last_full_success_at
+            }));
+        }
+    }
+    Some(result)
+}
+
+fn scope(source: &str, verbose: bool) -> &str {
+    match source {
+        "osv_packages" => "OSV registry",
+        "cve_list_packages" if verbose => "CVE compatible import",
+        "cve_list_packages" => "CVE",
+        "github_project_packages" if verbose => "GitHub project poll",
+        "github_project_packages" => "GitHub project",
+        "osv_repository" if verbose => "OSV repository",
+        "osv_repository" => "OSV repo",
+        "vcpkg" => "vcpkg ports",
+        other => other,
+    }
+}
+
+fn state(value: &str, verbose: bool) -> &str {
+    match (value, verbose) {
+        ("read", true) => "records read",
+        ("read", false) => "Records",
+        ("empty", true) => "no records",
+        ("empty", false) => "Empty",
+        ("partial", true) => "partial",
+        ("partial", false) => "Partial",
+        ("unavailable", true) => "unavailable",
+        ("unavailable", false) => "Unavailable",
+        ("not_checked", true) => "not checked",
+        ("not_checked", false) => "Not checked",
+        _ => value,
+    }
+}
+
+fn refresh(value: &str) -> &str {
+    match value {
+        "failed" => "refresh failed",
+        "partial" => "refresh partial",
+        "not_tracked" => "untracked",
+        "not_started" => "no poll yet",
+        "running" => "refresh running",
+        "unavailable" => "refresh history unavailable",
+        "succeeded" => "refresh succeeded",
+        other => other,
+    }
+}
+
+fn clock(value: &str) -> String {
+    static UTC: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"T(\d\d:\d\d):\d\d(?:\.\d+)?Z$").unwrap());
+    UTC.replace(value, " ${1}Z").into_owned()
+}
+
+fn detailed(check: &SourceCheck) -> String {
+    let mut parts = vec![state(&check.state, true).to_owned()];
+    if let Some(status) = check.refresh.as_deref()
+        && (status != "succeeded" || check.last_success_at.is_none())
+    {
+        parts.push(refresh(status).to_owned());
+    }
+    if check.source != "osv_repository"
+        && let Some(time) = &check.last_success_at
+    {
+        parts.push(format!("success {}", clock(time)));
+    }
+    if check.source == "osv_packages"
+        && let Some(time) = &check.last_full_success_at
+    {
+        parts.push(format!("full {}", clock(time)));
+    }
+    format!("{}: {}", scope(&check.source, true), parts.join(", "))
+}
+
+fn compact(checks: &[SourceCheck]) -> String {
+    // Preserve first-seen group order and the order of sources within each group.
+    let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+    for check in checks {
+        let mut name = scope(&check.source, false).to_owned();
+        if let Some(status) = check.refresh.as_deref().filter(|s| *s != "succeeded") {
+            name.push_str(&format!(" ({})", refresh(status)));
+        }
+        if let Some((_, names)) = groups.iter_mut().find(|(key, _)| *key == check.state) {
+            names.push(name);
+        } else {
+            groups.push((&check.state, vec![name]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(key, names)| format!("{}: {}", state(key, false), names.join(", ")))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+pub(crate) fn lines(
+    checks: &[SourceCheck],
+    verbose: bool,
+    width: usize,
+    has_gaps: bool,
+) -> Vec<String> {
+    if checks.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = if verbose {
+        checks.iter().map(detailed).collect()
+    } else {
+        vec![compact(checks)]
+    };
+    if !has_gaps
+        && checks.iter().any(|check| {
+            matches!(
+                check.refresh.as_deref(),
+                Some("failed" | "partial" | "unavailable")
+            ) || matches!(
+                check.state.as_str(),
+                "partial" | "not_checked" | "unavailable"
+            )
+        })
+    {
+        lines.push("Check current maintainer advisories before relying on these results.".into());
+    }
+    lines
+        .into_iter()
+        .map(|line| wrap_words(&line, width, "", "  "))
+        .collect()
+}

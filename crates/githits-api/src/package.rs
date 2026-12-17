@@ -229,6 +229,8 @@ pub struct ContentSafety {
 
 #[derive(Debug, Deserialize)]
 pub struct Security {
+    #[serde(default)]
+    pub source_checks: Vec<crate::SourceCheck>,
     pub affected_vulnerability_count: u64,
     pub selected_version_affected: bool,
     pub assessment_status: String,
