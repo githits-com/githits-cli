@@ -318,16 +318,21 @@ pub(super) async fn local(
 
 fn recovery_default(error: &crate::Failure) -> usize {
     usize::from(
-        !error.retryable
-            && error
-                .details
-                .as_ref()
-                .is_some_and(|d| d.get("action").is_some()),
+        error.code == "RATE_LIMITED"
+            || !error.retryable
+                && error
+                    .details
+                    .as_ref()
+                    .is_some_and(|d| d.get("action").is_some()),
     )
 }
 
 #[test]
 fn default_retries_transient_failures_but_respects_non_retryable_advice() {
+    assert_eq!(
+        recovery_default(&crate::Failure::rate_limited("Wait.", Some(17))),
+        1
+    );
     for retryable in [true, false] {
         let error = crate::Failure {
             details: Some(serde_json::json!({"action":"advice"})),

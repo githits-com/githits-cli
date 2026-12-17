@@ -24,6 +24,23 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         && error
             .get(ContextKind::InvalidArg)
             .is_some_and(|arg| arg.to_string() == "--port <port>");
+    if !json
+        && error.kind() == ErrorKind::InvalidSubcommand
+        && argv
+            .get(1)
+            .and_then(|arg| arg.to_str())
+            .is_some_and(|name| {
+                root.find_subcommand(name).is_none() && name != "help" && !name.starts_with('-')
+            })
+    {
+        let name = argv[1].to_string_lossy();
+        let hint = suggestion(&name, root.get_subcommands().map(Command::get_name), "");
+        let _ = writeln!(
+            io::stderr().lock(),
+            "error: unknown command '{name}'{hint}\n\nUsage: githits [OPTIONS] <COMMAND>\n\nFor help, run\n  githits --help"
+        );
+        return;
+    }
     if !json && !init && !settings && !port_error {
         let _ = error.print();
         return;

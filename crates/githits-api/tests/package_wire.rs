@@ -1,4 +1,6 @@
-use githits_api::{ApiClient, ApiError, BearerToken, DataGroup, PackageApi, PackageRequest, Url};
+use githits_api::{
+    ApiClient, ApiError, BearerToken, DataGroup, PackageApi, PackageBatchApi, PackageRequest, Url,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -243,7 +245,28 @@ async fn refuses_path_segments_the_url_library_would_drop() {
         |_| panic!("invalid paths must never send an HTTP request"),
     )
     .unwrap();
+    let valid = PackageRequest {
+        registry: "npm",
+        name: "express",
+        version: None,
+        groups: &[],
+    };
+    for requests in [vec![], vec![valid; 31]] {
+        assert!(matches!(
+            client.package_info_batch(&requests).await,
+            Err(ApiError::InvalidRequest { .. })
+        ));
+    }
     for (registry, name) in [("", "express"), ("npm", "."), ("npm", ".."), ("npm", "")] {
+        let invalid = PackageRequest {
+            registry,
+            name,
+            ..valid
+        };
+        assert!(matches!(
+            client.package_info_batch(&[valid, invalid]).await,
+            Err(ApiError::InvalidRequest { .. })
+        ));
         let error = client
             .package_info(PackageRequest {
                 registry,

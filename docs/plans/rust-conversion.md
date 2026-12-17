@@ -99,7 +99,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 
 | Surface | Evidence still needed |
 | --- | --- |
-| `pkg info` | Move ordered multi-target requests to `POST /v1/packages/batch` with partial results per facet. Check license provenance, skipped releases, registry repository, advisory history, recent changes and security coverage gaps. Select `version_recovery` for registry latest and compare a mixed batch containing an unavailable version. |
+| `pkg info` | Check detailed license observations, skipped releases, registry repository and security coverage gaps. |
 | `grep` | Check logical target resolutions, path warnings, indexing estimates and typed missing-ref recovery. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
@@ -114,17 +114,15 @@ Keep the [discovery comparisons](../implementation/rust-workspace.md#read)
 strict for supported selectors, guidance, provenance, estimates, typed ref
 alternatives, hit evidence, progress and replayable follow-up actions.
 
-**Package overview.** Native info uses `advisory_history.total` for all
-releases. Complete the overview with the selectors and batch migration.
+**Package overview.** Complete the overview with the remaining selectors.
 Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
 
-- Show **License context** and provenance for selected releases even when
-  compact batch headers omit the license.
+- Compare publisher statements, repository inspection and published archive
+  evidence once the public API exposes them under `selected_version.license_info`.
 - Derive **Records** and **Empty** coverage from corpus checks, including
   unchecked and untracked publishers. When an inspected release lacks an
   eligible public source ref, include the source-ref note and publisher
   recovery guidance.
-- Include recent package advisories in verbose text and JSON.
 
 **Bundled vulnerabilities.** Move the upstream commit from the compact
 header to verbose text and retain it in JSON. Once the public API exposes
@@ -133,8 +131,10 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
-**Upgrade review.** Close the latest version, advisory assessment and Pub
-admission gaps. Preserve direct and transitive original publication links
+**Upgrade review.** Close the latest version, sampled changelog entries,
+advisory assessment and Pub admission gaps. The aggregate response does not
+expose `latestVersion` or `changelog.sampledEntries`. Do not substitute the
+target version or a prefix of the full entry list. Preserve direct and transitive original publication links
 in detailed text and JSON and the [shared lifecycle formatter](../implementation/rust-workspace.md#embedding)
 for package info, vulnerability reports and upgrade reviews. Public aggregate
 selectors supply range evidence, risk counts, stable text ranking and
@@ -161,22 +161,11 @@ root help inventory.
 
 ### Error classification and paid request recovery
 
-Preserve HTTP 429 advice and `Retry-After` during native OAuth client
-registration and code exchange to match TypeScript.
-
 Verify rollout separately from client implementation. Hosted MCP needs a
 released `@githits/mcp` and a host dependency update. Compare deployed
 behavior with [Research recovery](../implementation/research.md#timeouts-and-cancellation),
 [example recovery](../implementation/rust-workspace.md#generated-examples),
 [OAuth](../implementation/auth.md#token-lifecycle) and [Settings](../implementation/cli-commands.md#githits-settings).
-Compare refused connections before example submission. Native distinguishes
-a proven connect failure from a lost response. TypeScript treats request
-transport errors as potentially saved. Reconcile retry guidance across CLI
-and MCP without automatically resubmitting a potentially completed run.
-Use synthetic failures to distinguish refusal, proxy reset, body stall and
-malformed JSON from OAuth timeout or throttling before submission. Check
-initial and forced refresh, retry delays, one-shot terms recovery and
-sanitized text and JSON errors.
 
 ## Distribution (Phase 6)
 
@@ -190,10 +179,10 @@ to qualify the candidate.
 
 ### Candidate acceptance
 
-- Match the root help example `githits research npm:express "How?"` and pass
+- Decide whether to retain the legacy code commands. The unauthenticated
+  CLI suite still requires `code read` and `code grep`. Pass
   `bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits`
-  without relaxing inventory or subsequent help checks. Compare legacy and
-  native help and verify `docs` migration errors in text and JSON.
+  with the agreed command inventory.
 - Run the [unsigned rehearsal](../implementation/native-distribution.md)
   at the candidate SHA. Require evidence for all five targets. Compare
   compressed sizes and cold and warm npx time to MCP initialization against

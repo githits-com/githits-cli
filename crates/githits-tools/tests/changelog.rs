@@ -183,7 +183,10 @@ async fn renders_statement_context_and_host_specific_recovery() {
 
 #[tokio::test]
 async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
-    let api = Fixture::new([Ok(package()), Ok(timeline(vec![statement(0)], 1, 0, None))]);
+    let mut item = statement(0);
+    item["classification"]["tier_confidence"] = json!(1.0);
+    item["classification"]["kind_confidence"] = json!(0.875);
+    let api = Fixture::new([Ok(package()), Ok(timeline(vec![item], 1, 0, None))]);
     let response = input("npm:@fixture/example@2.0.0", Format::Json)
         .prepare()
         .unwrap()
@@ -199,6 +202,9 @@ async fn exact_statement_composition_keeps_authoritative_entry_metadata() {
     );
     assert_eq!(response["entries"]["items"][0]["hasChangelog"], true);
     assert_eq!(response["statements"]["count"], 1);
+    let classification = &response["statements"]["items"][0]["classification"];
+    assert_eq!(classification["tierConfidence"].to_string(), "1");
+    assert_eq!(classification["kindConfidence"], 0.875);
     assert_eq!(
         response["statements"]["items"][0]["classification"]["tier"],
         "should_know"

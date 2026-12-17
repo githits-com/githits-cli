@@ -157,6 +157,31 @@ pub enum ApiError {
     Connect,
 }
 
+#[derive(Deserialize)]
+struct PackageProblem {
+    code: String,
+    detail: Option<String>,
+    reason: Option<String>,
+    #[serde(default)]
+    available_package_versions: Vec<String>,
+    latest_version: Option<String>,
+    retryable: Option<bool>,
+}
+
+fn validate_package_identity(registry: &str, name: &str) -> Result<(), ApiError> {
+    // The URL library drops dot segments rather than encoding them.
+    if [registry, name]
+        .into_iter()
+        .any(|value| matches!(value, "" | "." | ".."))
+    {
+        return Err(ApiError::InvalidRequest {
+            code: None,
+            detail: None,
+        });
+    }
+    Ok(())
+}
+
 impl ApiError {
     fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
         if status == StatusCode::FORBIDDEN {
@@ -169,18 +194,18 @@ impl ApiError {
                 _ => Self::Forbidden,
             };
         }
-        #[derive(Deserialize)]
-        struct Problem {
-            code: String,
-            detail: Option<String>,
-            reason: Option<String>,
-            #[serde(default)]
-            available_package_versions: Vec<String>,
-            latest_version: Option<String>,
-            retryable: Option<bool>,
-        }
+        Self::from_package_problem(
+            status,
+            serde_json::from_slice(bytes).ok(),
+            retry_after_seconds,
+        )
+    }
 
-        let problem = serde_json::from_slice::<Problem>(bytes).ok();
+    fn from_package_problem(
+        status: StatusCode,
+        problem: Option<PackageProblem>,
+        retry_after_seconds: Option<u64>,
+    ) -> Self {
         let retryable = problem
             .as_ref()
             .and_then(|problem| problem.retryable)
@@ -360,12 +385,7 @@ impl ApiClient {
 
     async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
         let url = self.package_url(request.registry, request.name, None)?;
-        let fields = request
-            .groups
-            .iter()
-            .map(|group| group.selector())
-            .collect::<Vec<_>>()
-            .join(",");
+        let fields = request.fields();
         let mut http_request = self.http.get(url.clone());
         if !fields.is_empty() {
             http_request = http_request.query(&[("fields", fields)]);
@@ -388,16 +408,7 @@ impl ApiClient {
         name: &str,
         operation: Option<&str>,
     ) -> Result<Url, ApiError> {
-        // The URL library drops dot segments rather than encoding them.
-        if [registry, name]
-            .into_iter()
-            .any(|value| matches!(value, "" | "." | ".."))
-        {
-            return Err(ApiError::InvalidRequest {
-                code: None,
-                detail: None,
-            });
-        }
+        validate_package_identity(registry, name)?;
         self.url(
             ["v1", "packages", registry, name]
                 .into_iter()

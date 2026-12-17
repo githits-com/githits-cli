@@ -10,6 +10,12 @@ use std::{
 };
 
 #[derive(Args)]
+#[command(
+    after_help = "Read a known symbol with --selector or target#symbol. Line bounds do not
+disambiguate symbols. For docs URLs, a fragment selects a heading and its
+subsections. Explicit line bounds override that selection. Hosted pages can
+change between reads. Use list for directories."
+)]
 pub(crate) struct ReadArgs {
     /// Docs locator, compact package/repository target, or path with --repo-url.
     target_or_path: Option<String>,

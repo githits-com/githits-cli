@@ -1225,12 +1225,12 @@ const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
 );
 
 const PUBLIC_API_PKG_INFO_GAPS = new Set([
-  "licenseInfo",
+  "licenseInfo.publisherEvidence",
+  "licenseInfo.repositoryInspectionAttempt",
+  "licenseInfo.repositoryEvidence",
+  "licenseInfo.publishedArtifacts",
   "registryLatestDifference",
   "registryRepository",
-  "recentChanges",
-  "advisoryHistory.recent",
-  "vulnerabilities.recent",
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
   "vulnerabilities.coverageGaps",
@@ -1323,14 +1323,34 @@ export function comparePkgInfoJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(
-    normalizePkgInfoComparisonJson(actual),
+  const native = normalizePkgInfoComparisonJson(actual);
+  const items = asComparisonRecord(native)?.results;
+  const extras: string[] = [];
+  if (Array.isArray(items)) {
+    for (const [index, item] of items.entries()) {
+      const license = asComparisonRecord(
+        asComparisonRecord(asComparisonRecord(item)?.info)?.licenseInfo,
+      );
+      if (
+        license &&
+        typeof license.explanation === "string" &&
+        license.explanation.trim()
+      ) {
+        extras.push(`results.${index}.info.licenseInfo.explanation`);
+        delete license.explanation;
+      }
+    }
+  }
+  const diff = compareJsonFields(
+    native,
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
+  diff.known.push(...extras);
+  return diff;
 }
 
 const PUBLIC_API_GREP_GAPS = new Set([
@@ -1397,46 +1417,26 @@ export function comparePkgInfoText(
   expected: string,
 ): PackageComparison {
   const diff: PackageComparison = { known: [], unexpected: [] };
-  function compareParts(
-    left: string[],
-    right: string[],
-    gapLabel: RegExp,
-    compare: (actual: string, expected: string) => boolean,
-  ): boolean {
-    let index = 0;
-    for (const part of right) {
-      const native = left[index];
-      if (native !== part) {
-        const gap = gapLabel.exec(part)?.[1];
-        if (gap && (!native || gapLabel.exec(native)?.[1] !== gap)) {
-          diff.known.push(gap);
-          continue;
-        }
-        if (native === undefined || !compare(native, part)) return false;
-      }
-      index++;
-    }
-    return index === left.length;
-  }
   const baseline = normalizePkgInfoComparisonText(
     withoutCorpusRows(actual, expected, diff.known),
   );
-  const native = normalizePkgInfoComparisonText(actual);
-  if (
-    !compareParts(
-      native.split("\n\n"),
-      baseline.split("\n\n"),
-      /^(Native advisory history \(all versions\)|Recent changes)\n/,
-      (left, right) =>
-        compareParts(
-          left.split("\n"),
-          right.split("\n"),
-          /^(Package registry|License context) +/,
-          () => false,
-        ),
-    )
-  )
-    diff.unexpected.push("terminal text");
+  const native = normalizePkgInfoComparisonText(actual).split("\n");
+  let index = 0;
+  for (const line of baseline.split("\n")) {
+    if (native[index] === line) {
+      index++;
+      continue;
+    }
+    const gap = /^(Package registry) +|^ {2}Publisher [^ ]+ \([^)]+\):/.exec(
+      line,
+    );
+    if (!gap) {
+      diff.unexpected.push("terminal text");
+      return diff;
+    }
+    diff.known.push(gap[1] ?? "publisher observations");
+  }
+  if (index !== native.length) diff.unexpected.push("terminal text");
   return diff;
 }
 

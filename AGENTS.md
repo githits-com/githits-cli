@@ -166,7 +166,9 @@ and embedding.
 - Every notable user-, agent-, operator-, or public-API-visible change must add
   one independent `changes/<unique-name>.<category>.md` fragment with an
   explicit pending SemVer impact for every public artifact. Do not edit
-  `CHANGELOG.md` outside release preparation. Follow
+  `CHANGELOG.md` outside release preparation. The fragment is the final public
+  release note: write it for users, and correct any pending fragment your change
+  makes wrong. Follow
   `docs/implementation/release-process.md` and `changes/README.md`.
 - Treat dated, versioned changelog sections as immutable historical records. Change them only to correct blatant, demonstrable factual errors, and keep any correction minimal.
 - `githits` and `@githits/mcp` have separate release flows. They may be bumped together when both surfaces changed, but CLI-only changes should not bump `@githits/mcp`.

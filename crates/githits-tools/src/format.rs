@@ -1,4 +1,5 @@
 pub(crate) mod lifecycle;
+mod overview;
 pub(crate) mod source;
 mod text;
 
@@ -12,6 +13,15 @@ use std::{borrow::Cow, fmt::Write as _};
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
+
+/// Preserve fractional confidence and severity while matching integer JSON spelling.
+pub(crate) fn json_score(value: f64) -> Value {
+    if value.fract() == 0.0 && (0.0..=10.0).contains(&value) {
+        json!(value as u8)
+    } else {
+        json!(value)
+    }
+}
 
 /// Fit a plain, single-line label into terminal cells without cutting a grapheme.
 pub fn truncate_terminal_label(label: &str, width: usize) -> String {
@@ -99,7 +109,8 @@ pub fn format_json(result: &PackageResult) -> Value {
     let package = &report.package;
     let release = &report.selected_version;
     let explicit = release.requested_version.is_some();
-    let vulnerabilities = report.security.as_ref().map(|security| {
+    let recent = overview::advisories(report);
+    let mut vulnerabilities = report.security.as_ref().map(|security| {
         let affects_key = if explicit {
             "affectsSelectedVersion"
         } else {
@@ -112,10 +123,17 @@ pub fn format_json(result: &PackageResult) -> Value {
             "unknownVulnerabilityCount": security.unknown_vulnerability_count,
         })
     });
-    let advisory_history = report
-        .advisory_history
-        .as_ref()
-        .map(|history| json!({"total": history.total}));
+    if !explicit
+        && !recent.is_empty()
+        && let Some(data) = &mut vulnerabilities
+    {
+        data["recent"] = json!(recent);
+    }
+    let advisory_history = report.advisory_history.as_ref().map(|history| {
+        without_nulls(
+            json!({"total": history.total, "recent": (!recent.is_empty()).then_some(recent)}),
+        )
+    });
     let downloads = package.downloads.as_ref().and_then(|data| {
         nonempty_object(json!({
             "lastMonth": data.last_month,
@@ -146,7 +164,7 @@ pub fn format_json(result: &PackageResult) -> Value {
         });
     let lifecycle = lifecycle_json(release.lifecycle.as_ref(), result.verbose);
 
-    without_nulls(json!({
+    let mut data = without_nulls(json!({
         "registry": package.registry,
         "name": package.name,
         "requestedVersion": release.requested_version,
@@ -155,7 +173,9 @@ pub fn format_json(result: &PackageResult) -> Value {
         "latestVersionPublishedAt": date(package.latest_version_published_at.as_deref()),
         "versionCount": package.version_count,
         "description": package.description,
-        "license": release.license,
+        "license": overview::license(release),
+        "licenseInfo": release.license_info.as_ref().map(overview::license_json),
+        "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
         "publishedAt": date(release.published_at.as_deref()),
@@ -165,7 +185,26 @@ pub fn format_json(result: &PackageResult) -> Value {
         "vulnerabilities": vulnerabilities,
         "lifecycle": lifecycle,
         "selectedChangelog": changelog,
-    }))
+    }));
+    for failure in &report.facet_errors {
+        let field = match failure.facet.as_str() {
+            "package.github_repository" => "githubError",
+            "selected_version.registry_repository" => "provenanceError",
+            "security" => "securityError",
+            "advisory_history" => "advisoryHistoryError",
+            "selected_version.changelog" | "selected_version.recent_changelogs" => "changelogError",
+            other => other,
+        };
+        let error = without_nulls(
+            json!({"code":failure.code,"message":failure.detail,"retryable":failure.retryable}),
+        );
+        if field == failure.facet {
+            data["facetErrors"][field] = error;
+        } else {
+            data[field] = error;
+        }
+    }
+    data
 }
 
 pub(crate) fn lifecycle_json(raw: Option<&githits_api::Lifecycle>, verbose: bool) -> Option<Value> {

@@ -39,6 +39,8 @@ Checklist for reviewing code changes in githits-cli.
 - [ ] Implementation docs updated if needed
 - [ ] `AGENTS.md` updated if agent-facing patterns change
 - [ ] Notable changes add an independent valid `changes/` fragment with every public artifact's pending bump
+- [ ] The fragment reads as a finished public release note, without internal service names or deployment steps
+- [ ] Pending fragments that mention the changed commands, tools or messages are still true
 - [ ] Feature pull requests do not edit `CHANGELOG.md`
 - [ ] Historical changelog sections are unchanged unless a minimal edit corrects a blatant factual error
 

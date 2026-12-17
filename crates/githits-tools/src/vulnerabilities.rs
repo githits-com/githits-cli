@@ -2,6 +2,7 @@ mod batch;
 mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
+pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
 mod text;
 

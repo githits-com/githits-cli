@@ -67,6 +67,9 @@ fn cached_required_update_runs_before_cli_parsing_and_mcp_startup() {
         )
     );
 
+    let plain = run(&["--no-color", "help", "search"]);
+    assert!(plain.status.success());
+    assert!(plain.stderr.is_empty());
     let help = run(&["pkg", "--help"]);
     assert!(help.status.success());
     assert!(help.stderr.is_empty());

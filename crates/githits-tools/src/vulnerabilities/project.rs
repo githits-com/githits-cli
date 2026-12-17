@@ -507,7 +507,7 @@ pub(super) fn severity_counts(rows: &[VulnerabilityAdvisory]) -> [usize; 6] {
     counts
 }
 
-pub(super) fn severity_band(score: Option<f64>) -> Option<&'static str> {
+pub(crate) fn severity_band(score: Option<f64>) -> Option<&'static str> {
     [
         None,
         Some("low"),
