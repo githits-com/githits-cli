@@ -190,6 +190,7 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
                 &mut lines,
                 &result.requested_target,
                 "indexing",
+                &[],
                 options.width,
             );
         }
@@ -293,14 +294,22 @@ pub(super) fn retry_action(
     format!("{retry} with {wait}.{}", if has_after { after } else { "" })
 }
 
-pub(super) fn append_preparing(lines: &mut Vec<String>, target: &str, state: &str, width: usize) {
+pub(super) fn append_preparing(
+    lines: &mut Vec<String>,
+    target: &str,
+    state: &str,
+    timing: &[String],
+    width: usize,
+) {
+    let timing = if timing.is_empty() {
+        "no estimate available".to_owned()
+    } else {
+        timing.join(", ")
+    };
     lines.push(String::new());
     lines.push("Preparing:".into());
     lines.push(source_bullet(
-        &format!(
-            "{} ({state}, no estimate available)",
-            escape_line_value(target)
-        ),
+        &format!("{} ({state}, {timing})", escape_line_value(target)),
         width,
     ));
 }
