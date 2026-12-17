@@ -87,8 +87,9 @@ Run `Target::run()` with the host's `PackageApi` implementation. Use
 just the successful overview, or `format_text()` for its text. Text takes
 the host's width, color setting, clock, and optional unresolved-advisory
 action through `TextOptions`.
-Use `format_pkg_info_batch()` for an ordered set of results and errors. The host
-owns request concurrency and supplies any retry or unresolved-advisory action.
+Use `Target::run_info_batch()` with `PackageBatchApi` and
+`format_pkg_info_batch()` for an ordered set of results and errors. The host
+supplies any retry or unresolved-advisory action.
 Leave `TextOptions.unresolved_advisory_action` unset for a host without an advisory
 tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
@@ -405,9 +406,17 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, `advisory_history` and `selected_version.lifecycle`. For JSON or verbose text with an
-explicit version, it also requests the selected-release changelog body to
-derive a short summary. Optional public API data is omitted from JSON when
+metadata, security counts, advisory history and `selected_version.lifecycle`.
+All modes request `selected_version.license_info` to distinguish a default
+display label from a release license. Compact text requests only the history
+total. JSON and verbose text also request `advisory_history.recent`. JSON
+retains the public explanation
+and qualified policy terms when available. Publisher observations, repository
+inspection and archive members are unavailable from this selector.
+Default lookups in these detailed modes request `selected_version.recent_changelogs.body`
+for up to three summaries. Explicit versions request only the selected-release
+changelog body and include `version_recovery` in all modes for registry latest
+on a version miss. Optional public API data is omitted from JSON when
 unavailable. Only `advisory_history.total` counts active OSV advisories across
 releases. The release assessment's `security.package_vulnerability_count` includes
 shipped code and all verdicts, so it cannot substitute for package history.
@@ -537,11 +546,15 @@ previews in text. Both surfaces preserve the failed side in recovery actions.
 `code_diff` over stdio. Native search uses the shared wait bounds and
 the public API's signed 32-bit offset maximum.
 Use a positional package spec or up to 30 repeated `--package` flags in
-the CLI, and `target` or `targets` in MCP. The native host sends at most four
-package requests concurrently for each batch. JSON has one `results` entry for
+the CLI, and `target` or `targets` in MCP. The native host sends one
+`POST /v1/packages/batch` for the array form with fields per target and
+validates result indexes and count. Single targets use GET. Both preserve
+optional facet failures alongside available data, including the code, message
+and retryability when supplied. JSON has one `results` entry for
 each input position, including duplicates and lookup errors. Batch text numbers
 the positions and reports how many resolved. The CLI exits with status 1 when
-any lookup fails. MCP returns a tool error if every lookup fails.
+any lookup fails or a facet is rate limited. MCP returns a tool error if every
+lookup fails.
 The public API URL defaults to `https://api.githits.dev`.
 `GITHITS_ENV=dev` selects `https://api-dev.githits.dev`, and
 `GITHITS_PUBLIC_API_URL` overrides either preset and accepts HTTPS and HTTP

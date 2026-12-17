@@ -4,8 +4,6 @@ use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
@@ -1753,50 +1751,24 @@ fn cli_reports_terms_acceptance_in_text_and_json() {
 }
 
 #[test]
-fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
+fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
     let targets = [
-        "npm:slow-fixture",
+        "npm:express",
         "npm:missing-fixture",
-        "npm:duplicate-fixture",
-        "npm:duplicate-fixture",
-        "npm:fifth-fixture",
-        "npm:sixth-fixture",
+        "npm:express@4.21.2",
+        "npm:express@4.21.2",
+        "npm:express@999",
     ];
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let active = Arc::new(AtomicUsize::new(0));
-        let mut peak = 0;
-        let mut requests = Vec::new();
-        for _ in targets {
-            let (mut client, _) = listener.accept().unwrap();
-            peak = peak.max(active.fetch_add(1, Ordering::SeqCst) + 1);
-            let active = Arc::clone(&active);
-            requests.push(std::thread::spawn(move || {
-                let request = read_request(&mut client);
-                let delay = if request.starts_with("GET /v1/packages/npm/slow-fixture?") {
-                    160
-                } else {
-                    80
-                };
-                std::thread::sleep(Duration::from_millis(delay));
-                active.fetch_sub(1, Ordering::SeqCst);
-                if request.starts_with("GET /v1/packages/npm/missing-fixture?") {
-                    respond(
-                        &mut client,
-                        "404 Not Found",
-                        r#"{"code":"PACKAGE_NOT_FOUND"}"#,
-                    );
-                } else {
-                    respond(&mut client, "200 OK", EXPRESS);
-                }
-            }));
-        }
-        for request in requests {
-            request.join().unwrap();
-        }
-        peak
-    });
+    let mut partial: Value = serde_json::from_str(EXPRESS).unwrap();
+    partial["security"] = Value::Null;
+    let complete: Value = serde_json::from_str(EXPRESS).unwrap();
+    let (url,server)=api_fixture_server("200 OK",json!({"results":[
+        {"index":0,"info":partial,"facet_errors":[{"facet":"security","code":"TIMEOUT","detail":"Assessment timed out.","retryable":true}]},
+        {"index":1,"error":{"status":404,"code":"PACKAGE_NOT_FOUND"}},
+        {"index":2,"info":complete},
+        {"index":3,"info":complete},
+        {"index":4,"error":{"status":404,"code":"VERSION_NOT_FOUND","latest_version":"5.3.0","detail":"Unknown release."}}
+    ]}).to_string());
     let output = without_npm_update_check()
         .args(["pkg", "info", "--json"])
         .args(targets.into_iter().flat_map(|target| ["--package", target]))
@@ -1808,7 +1780,22 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stderr.is_empty());
-    assert!((2..=4).contains(&server.join().unwrap()));
+    let request = server.join().unwrap();
+    assert!(request.starts_with("POST /v1/packages/batch HTTP/1.1"));
+    let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let posted = body["targets"].as_array().unwrap();
+    assert_eq!(posted.len(), 5);
+    assert_eq!(posted[2], posted[3]);
+    assert_eq!(posted[4]["version"], "999");
+    assert_eq!(posted[1]["name"], "missing-fixture");
+    assert!(posted[0].get("version").is_none());
+    let latest = posted[0]["fields"].as_str().unwrap();
+    assert!(latest.contains("selected_version.recent_changelogs.body"));
+    assert!(!latest.contains("version_recovery"));
+    let selected = posted[2]["fields"].as_str().unwrap();
+    assert!(selected.contains("selected_version.changelog.body"));
+    assert!(selected.contains("version_recovery"));
+    assert!(!selected.contains("recent_changelogs"));
     let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
     let items = payload["results"].as_array().unwrap();
     assert_eq!(
@@ -1820,7 +1807,17 @@ fn pkg_info_batch_bounds_parallel_requests_and_preserves_every_position() {
     );
     assert_eq!(items[1]["code"], "NOT_FOUND");
     assert_eq!(items[2], items[3]);
-    assert_eq!(items[5]["info"]["version"], "4.21.2");
+    assert_eq!(items[0]["info"]["version"], "4.21.2");
+    assert_eq!(
+        items[0]["info"]["securityError"],
+        json!({"code":"TIMEOUT","message":"Assessment timed out.","retryable":true})
+    );
+    assert!(items[0]["info"].get("vulnerabilities").is_none());
+    assert_eq!(items[4]["details"]["latestVersion"], "5.3.0");
+    assert_eq!(
+        items[4]["details"]["action"],
+        "Try: githits pkg info npm:express@5.3.0 --json"
+    );
 }
 
 #[test]
@@ -1839,20 +1836,7 @@ fn pkg_info_batch_reports_auth_and_access_failures_for_the_whole_call() {
             "TERMS_ACCEPTANCE_REQUIRED",
         ),
     ] {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            for _ in 0..2 {
-                let (mut client, _) = listener.accept().unwrap();
-                let request = read_request(&mut client);
-                if request.starts_with("GET /v1/packages/npm/express?") {
-                    respond(&mut client, "200 OK", EXPRESS);
-                } else {
-                    assert!(request.starts_with("GET /v1/packages/npm/blocked-fixture?"));
-                    respond(&mut client, status, body);
-                }
-            }
-        });
+        let (url, server) = api_fixture_server(status, body);
         let output = without_npm_update_check()
             .args([
                 "pkg",
@@ -6135,5 +6119,64 @@ fn advisory_evidence_keeps_withdrawals_partial_displays_and_raw_ranges_distinct(
                 }
             }
         }
+    }
+}
+
+#[test]
+fn pkg_info_keeps_a_throttled_overview_on_stdout_and_signals_partial_success() {
+    let report = json!({
+        "package":{"name":"express","registry":"npm"},
+        "selected_version":{"resolved_version":"5.3.0","is_latest":true,"recent_changelogs":null},
+        "facet_errors":[{"facet":"selected_version.recent_changelogs","code":"RATE_LIMITED","detail":"Recent changelogs temporarily unavailable.","retryable":true},{"facet":"security","code":"RATE_LIMITED","detail":"Assessment temporarily unavailable.","retryable":true}]
+    });
+    for option in ["--json", "--verbose"] {
+        let (url, server) = api_fixture_server("200 OK", report.to_string());
+        let output = without_npm_update_check()
+            .args(["pkg", "info", "npm:express", option])
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.contains("selected_version.recent_changelogs.body"));
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        if option == "--json" {
+            let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let info = &data["results"][0]["info"];
+            assert_eq!(info["version"], "5.3.0");
+            assert_eq!(info["changelogError"]["code"], "RATE_LIMITED");
+            assert_eq!(info["changelogError"]["retryable"], true);
+            assert!(info.get("recentChanges").is_none());
+        } else {
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert!(text.contains("express @ 5.3.0"));
+            assert_eq!(text.matches("RATE_LIMITED").count(), 1);
+            assert_eq!(text.matches("Try again.").count(), 1);
+            assert!(text.contains("Recent changelogs, Selected-release vulnerability assessment"));
+        }
+    }
+}
+
+#[test]
+fn pkg_info_rejects_misaligned_batch_results() {
+    for results in [
+        json!([]),
+        json!([{"index":1,"error":{"status":404,"code":"PACKAGE_NOT_FOUND"}}]),
+        json!([{"index":0}]),
+    ] {
+        let (url, server) = api_fixture_server("200 OK", json!({"results":results}).to_string());
+        let output = without_npm_update_check()
+            .args(["pkg", "info", "--package", "npm:express", "--json"])
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")
+            .env_remove("GITHITS_DEBUG")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "PROTOCOL_ERROR");
     }
 }

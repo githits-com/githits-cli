@@ -30,7 +30,6 @@ mod vulns;
 use auth::{AutoLogin, Credential, Environment};
 use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
-use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
     format_pkg_info_batch, format_pkg_info_json, format_text,
@@ -405,8 +404,6 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     Err(ExitCode::FAILURE)
 }
 
-const PACKAGE_REQUEST_CONCURRENCY: usize = 4;
-
 #[derive(Clone, Copy)]
 enum Surface {
     Cli,
@@ -466,32 +463,26 @@ async fn execute(
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
     let api = client(environment, credential)?;
-    let reports: Vec<_> = stream::iter(targets)
-        .map(|target| {
-            let api = &api;
-            async move {
-                let result = target.run(api, input.format, input.verbose).await;
-                Ok(match result {
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            "AUTH_REQUIRED" | "ACCESS_DENIED" | "TERMS_ACCEPTANCE_REQUIRED"
-                        ) =>
-                    {
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        Err(error.with_version_retry(|target| surface.retry(target, input)))
-                    }
-                    Ok(report) => Ok(report),
-                })
-            }
+    let reports = if batch {
+        Target::run_info_batch(&targets, &api, input.format, input.verbose).await?
+    } else {
+        vec![targets[0].run(&api, input.format, input.verbose).await]
+    };
+    let results = specs
+        .iter()
+        .map(String::as_str)
+        .zip(reports.into_iter().map(|result| {
+            result.map_err(|error| error.with_version_retry(|target| surface.retry(target, input)))
+        }))
+        .collect::<Vec<_>>();
+    let failed = results
+        .iter()
+        .filter(|(_, result)| {
+            result.is_err()
+                || (matches!(surface, Surface::Cli)
+                    && result.as_ref().is_ok_and(|report| report.throttled()))
         })
-        .buffered(PACKAGE_REQUEST_CONCURRENCY)
-        .try_collect()
-        .await?;
-    let results: Vec<_> = specs.iter().map(String::as_str).zip(reports).collect();
-    let failed = results.iter().filter(|(_, result)| result.is_err()).count();
+        .count();
     let text = if batch {
         format_pkg_info_batch(&results, input.format, options)
     } else {

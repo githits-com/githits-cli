@@ -47,8 +47,20 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
-    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
+    DataGroup::LicenseInfo,
+    DataGroup::AdvisoryHistory,
+];
+const SELECTED: &[DataGroup] = &[
+    DataGroup::Package,
+    DataGroup::SelectedVersion,
+    DataGroup::Downloads,
+    DataGroup::GithubRepository,
+    DataGroup::Security,
+    DataGroup::Lifecycle,
+    DataGroup::LicenseInfo,
+    DataGroup::AdvisoryHistory,
+    DataGroup::VersionRecovery,
 ];
 const DETAILED: &[DataGroup] = &[
     DataGroup::Package,
@@ -56,9 +68,22 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
-    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
+    DataGroup::LicenseInfo,
+    DataGroup::RecentAdvisories,
     DataGroup::ChangelogBody,
+    DataGroup::VersionRecovery,
+];
+const LATEST: &[DataGroup] = &[
+    DataGroup::Package,
+    DataGroup::SelectedVersion,
+    DataGroup::Downloads,
+    DataGroup::GithubRepository,
+    DataGroup::Security,
+    DataGroup::Lifecycle,
+    DataGroup::LicenseInfo,
+    DataGroup::RecentAdvisories,
+    DataGroup::RecentChangelogBodies,
 ];
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 const CORE_JS: &str = include_str!("core-js-2.6.12.json");
@@ -173,7 +198,7 @@ async fn a_host_registers_runs_and_formats_a_tool_through_the_library() {
 
 #[tokio::test]
 async fn missing_facets_render_as_absent_and_unavailable() {
-    let host = TestHost {
+    let mut host = TestHost {
         registry: definitions()
             .into_iter()
             .map(|tool| (tool.name, tool))
@@ -187,6 +212,7 @@ async fn missing_facets_render_as_absent_and_unavailable() {
         host.call("pkg_info", json!({"target":"npm:tiny"})).await,
         "tiny @ 1.0.0\n\nVulnerabilities  Latest: unavailable\n                 Native history: unavailable\n"
     );
+    host.api.groups = LATEST;
     assert_eq!(
         host.call("pkg_info", json!({"target":"npm:tiny","format":"json"}))
             .await,
@@ -203,7 +229,7 @@ async fn unresolved_advisories_include_the_host_action_for_the_resolved_release(
     let result = target
         .run(
             &TestApi {
-                groups: COMPACT,
+                groups: SELECTED,
                 fixture: &fixture,
             },
             Format::Text,
@@ -275,7 +301,7 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
     let compact = target
         .run(
             &TestApi {
-                groups: COMPACT,
+                groups: SELECTED,
                 fixture: CORE_JS,
             },
             Format::Text,
@@ -589,5 +615,150 @@ async fn blank_research_never_resolves_embedding_credentials() {
             .err()
             .unwrap();
         assert_eq!(failure.error.code, "INVALID_ARGUMENT");
+    }
+}
+
+#[tokio::test]
+async fn detailed_overview_projects_license_and_history_without_claiming_release_matches() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    fixture["security"] = json!({"selected_version_affected":false,"affected_vulnerability_count":0,"assessment_status":"non_affecting","unknown_vulnerability_count":0});
+    fixture["advisory_history"] = json!({"total":4,"recent":[
+        {"osv_id":"GHSA-one","severity_score":9.0,"published_at":"2026-01-03T02:03:04Z","summary":"a\u{1b}[31m"},
+        {"severity_score":0,"summary":"no score"},{}
+    ]});
+    let release = &mut fixture["selected_version"];
+    release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match was established for the package with the supplied repository data and license expression."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
+    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
+    let target = Target::parse("npm:tiny").unwrap();
+    let result = target
+        .run(
+            &TestApi {
+                groups: LATEST,
+                fixture: &fixture.to_string(),
+            },
+            Format::Text,
+            true,
+        )
+        .await
+        .unwrap();
+    let data = format_json(&result);
+    assert_eq!(
+        data["licenseInfo"].get("identifiedExpression"),
+        Some(&Value::Null)
+    );
+    assert!(data["licenseInfo"].get("releaseValue").is_none());
+    assert_eq!(data["license"], "MIT");
+    assert_eq!(
+        data["licenseInfo"]["limitations"][0]["code"],
+        "RELATIONSHIP_UNRESOLVED"
+    );
+    assert_eq!(
+        data["licenseInfo"]["policyEvidence"]["references"][0],
+        json!({"label":"source"})
+    );
+    assert_eq!(
+        data["advisoryHistory"]["recent"],
+        data["vulnerabilities"]["recent"]
+    );
+    assert_eq!(
+        data["advisoryHistory"]["recent"][0]["severityLabel"],
+        "critical"
+    );
+    assert_eq!(
+        data["advisoryHistory"]["recent"][1],
+        json!({"summary":"no score","severity":0.0})
+    );
+    assert_eq!(
+        data["advisoryHistory"]["recent"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        data["recentChanges"],
+        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"},{"version":"0.9.0"}])
+    );
+    let text = format_text(
+        &result,
+        TextOptions {
+            width: 40,
+            ..Default::default()
+        },
+    );
+    assert!(text.contains("Identified expression: unresolved"));
+    assert!(
+        text.split_once("License evidence")
+            .unwrap()
+            .1
+            .split_once("Native advisory history")
+            .unwrap()
+            .0
+            .lines()
+            .all(|line| line.len() <= 40)
+    );
+    assert!(text.contains("critical  GHSA-one  2026-01-03"));
+    assert!(text.contains("Recent changes\n  1.0.0  2026-01-03  Changes"));
+    assert!(!text.contains('\u{1b}'));
+    fixture["selected_version"]["requested_version"] = json!("1.0.0");
+    fixture["selected_version"]["license"] = json!("MIT");
+    let target = Target::parse("npm:tiny@1.0.0").unwrap();
+    let result = target
+        .run(
+            &TestApi {
+                groups: DETAILED,
+                fixture: &fixture.to_string(),
+            },
+            Format::Json,
+            false,
+        )
+        .await
+        .unwrap();
+    let data = format_json(&result);
+    assert!(data.get("license").is_none());
+    assert!(data.get("recentChanges").is_none());
+    assert!(data["vulnerabilities"].get("recent").is_none());
+    assert_eq!(data["advisoryHistory"]["total"], 4);
+    let text = format_pkg_info_batch(
+        &[("npm:tiny@1.0.0", Ok(result))],
+        Format::Text,
+        TextOptions::default(),
+    );
+    assert!(text.contains("License context  MIT"));
+    assert!(!text.contains("License evidence"));
+}
+
+#[tokio::test]
+async fn facet_retry_guidance_follows_the_reported_flag_and_existing_message() {
+    for (retryable, detail, expected) in [
+        (Some(true), "Lookup timed out.", 1),
+        (Some(true), "Lookup timed out. Try again.", 1),
+        (Some(true), "Retry after refresh.", 0),
+        (Some(false), "Lookup failed.", 0),
+        (None, "Lookup failed.", 0),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["facet_errors"] = json!([{
+            "facet":"security","code":"UPSTREAM_ERROR","detail":detail,"retryable":retryable
+        }]);
+        let result = Target::parse("npm:tiny")
+            .unwrap()
+            .run(
+                &TestApi {
+                    groups: COMPACT,
+                    fixture: &fixture.to_string(),
+                },
+                Format::Text,
+                false,
+            )
+            .await
+            .unwrap();
+        let text = format_text(
+            &result,
+            TextOptions {
+                width: 40,
+                ..Default::default()
+            },
+        );
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains(detail));
+        assert_eq!(words.matches("Try again.").count(), expected, "{text}");
     }
 }
