@@ -16,6 +16,8 @@ pub const MAX_READ_WAIT_TIMEOUT_MS: u32 = 210_000;
 /// One indexed file or page locator. The API interprets the opaque target.
 #[derive(Debug, Serialize)]
 pub struct ReadRequest {
+    #[serde(skip)]
+    pub source_details: bool,
     pub target: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -44,12 +46,16 @@ pub struct ReadCode {
     pub code_index_state: String,
     pub indexing_ref: Option<String>,
     pub target_resolution: ReadCodeResolution,
+    pub indexing_estimates: Option<Vec<crate::IndexingWorkEstimate>>,
     pub metadata: ReadCodeMetadata,
     pub content: ReadCodeContent,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ReadCodeResolution {
+    pub available_versions: Option<Vec<crate::SourceAlternative>>,
+    pub available_refs: Option<Vec<crate::SourceAlternative>>,
+    pub suggested_refs: Option<Vec<crate::SourceAlternative>>,
     pub requested: ReadCodeIdentity,
     pub resolved_requested: ReadCodeIdentity,
     pub served: ReadCodeIdentity,
@@ -67,6 +73,8 @@ pub struct ReadCodeIdentity {
     pub git_ref: Option<String>,
     pub commit_sha: Option<String>,
     pub committed_at: Option<String>,
+    #[serde(default, deserialize_with = "crate::discovery::selected_release")]
+    pub release_correspondence: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,12 +94,24 @@ pub struct ReadCodeContent {
 /// A symbol lookup that did not select one definition to read.
 #[derive(Debug, Deserialize)]
 pub struct ReadSymbolResolution {
+    pub message: Option<String>,
     pub status: String,
     pub candidates: Vec<ReadSymbolCandidate>,
+    #[serde(default)]
+    pub suggestions: Option<Vec<ReadSymbolSuggestion>>,
     pub has_more: bool,
     pub repo_url: String,
     pub git_ref: String,
     pub code_index_state: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReadSymbolSuggestion {
+    pub name: String,
+    pub qualified_path: Option<String>,
+    pub arity: Option<u32>,
+    pub file_path: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,7 +189,7 @@ impl ReadApi for ApiClient {
             request.path = None;
         }
         let url = self.url(["v1", "read"])?;
-        // The public API returns metadata and content under its default selection.
+        // An explicit selection replaces both default groups.
         let http_request = self
             .http
             .get(url.clone())
@@ -177,6 +197,14 @@ impl ReadApi for ApiClient {
                 request.wait_timeout_ms.min(MAX_READ_WAIT_TIMEOUT_MS),
             ))
             .query(&request);
+        let http_request = if request.source_details {
+            http_request.query(&[(
+                "fields",
+                "metadata,content,resolution_details,indexing_estimates",
+            )])
+        } else {
+            http_request
+        };
         let response = self.send(http_request, "GET", url.path()).await?;
         if response.status.is_success() {
             return serde_json::from_slice(&response.bytes)
@@ -185,5 +213,21 @@ impl ReadApi for ApiClient {
         let problem =
             response.public_problem(|problem: &mut RepositoryProblem| &mut problem.common)?;
         Err(Box::new(problem).into())
+    }
+}
+
+impl ReadCodeIdentity {
+    pub fn source_identity(&self) -> crate::SourceIdentity {
+        crate::SourceIdentity {
+            kind: self.kind.clone(),
+            registry: self.registry.clone(),
+            package_name: self.name.clone(),
+            version: self.version.clone(),
+            repo_url: self.repo_url.clone(),
+            git_ref: self.git_ref.clone(),
+            commit_sha: self.commit_sha.clone(),
+            committed_at: self.committed_at.clone(),
+            release_correspondence: self.release_correspondence.clone().flatten(),
+        }
     }
 }

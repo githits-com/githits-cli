@@ -39,6 +39,7 @@ impl CodeDiffOutcome {
             format!("Summary: {}", summary_label(result)),
             format!("Content: {}", safe(&result.content_coverage)),
         ];
+        output.extend(self.release_notes(80));
         let uncertain_patch = view == CodeDiffView::Patch && uncertain_patch(result);
         warnings(&mut output, result, view, uncertain_patch);
         let previews = file_rows(&mut output, result, view);

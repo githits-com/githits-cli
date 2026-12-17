@@ -163,6 +163,80 @@ pub(crate) fn preparation<'a>(
     }
 }
 
+pub(crate) fn append_preparing(
+    lines: &mut Vec<String>,
+    target: &str,
+    state: &str,
+    timing: &[String],
+    width: usize,
+) {
+    use crate::format::{escape_line_value, source::source_bullet};
+    let timing = if timing.is_empty() {
+        "no estimate available".to_owned()
+    } else {
+        timing.join(", ")
+    };
+    lines.push(String::new());
+    lines.push("Preparing:".into());
+    lines.push(source_bullet(
+        &format!("{} ({state}, {timing})", escape_line_value(target)),
+        width,
+    ));
+}
+
+pub(crate) fn pending_error(
+    error: &crate::ToolError,
+    target: &str,
+    width: usize,
+    headline: &str,
+) -> String {
+    use crate::format::{source::effective_width, wrap_terminal_prose};
+    let site = target.starts_with("site:");
+    let mut lines = vec![headline.to_owned()];
+    let details = error.details.as_ref().unwrap_or(&serde_json::Value::Null);
+    let estimate = &details["indexingEstimate"];
+    let timing = duration_parts(
+        estimate["lowerSeconds"].as_u64(),
+        estimate["upperSeconds"].as_u64(),
+        estimate["elapsedSeconds"].as_u64(),
+    );
+    let state = if site {
+        "preparing documentation"
+    } else {
+        "indexing"
+    };
+    append_preparing(&mut lines, target, state, &timing, width);
+    if let Some(rows) = details["availableVersions"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+    {
+        let mut summary = rows
+            .iter()
+            .take(5)
+            .filter_map(|row| row["version"].as_str().or_else(|| row["ref"].as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if rows.len() > 5 {
+            summary.push_str(&format!(" (+{} more)", rows.len() - 5));
+        }
+        lines.push(wrap_terminal_prose(
+            &format!("    Indexed alternatives: versions/refs {summary}"),
+            effective_width(width),
+        ));
+    }
+    if let Some(hint) = details["hint"].as_str().filter(|h| {
+        !h.is_empty() && !lines.join("\n").contains(h) && Some(*h) != details["action"].as_str()
+    }) {
+        lines.push(String::new());
+        lines.push(wrap_terminal_prose(hint, effective_width(width)));
+    }
+    if let Some(action) = details["action"].as_str() {
+        lines.push(String::new());
+        lines.push(action.to_owned());
+    }
+    lines.join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,11 @@ struct Source {
 
 impl ReadApi for Source {
     async fn read(&self, request: ReadRequest) -> Result<ReadResponse, ReadError> {
+        if self.expected_target.starts_with("site:") {
+            assert!(!request.source_details);
+        } else if self.result["kind"] == "code" || self.result["kind"] == "symbol_resolution" {
+            assert!(request.source_details);
+        }
         assert_eq!(request.target, self.expected_target);
         assert_eq!(request.path.as_deref(), self.expected_path);
         assert_eq!((request.start_line, request.end_line), self.expected_range);
@@ -667,4 +672,72 @@ async fn empty_repo_docs_keep_the_locator_and_render_an_empty_range() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+#[tokio::test]
+async fn selected_read_retains_nullable_release_evidence_timing_and_actions() {
+    let mut api = code_source("npm:express", Some("package.json"));
+    api.result = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/read-selected.json"
+    ))
+    .unwrap();
+    let source = &mut api.result["target_resolution"];
+    source["served"]["release_correspondence"] = json!("unverified");
+    source["served"]["name"] = json!("express");
+    source["served"]["registry"] = json!("npm");
+    source["freshness"] = json!("fallback_recent");
+    source["available_versions"] = json!([{"version":"4.0","ref":"v4.0"}]);
+    source["available_refs"] = json!([{"ref":"main","version":null}]);
+    source["suggested_refs"] = json!([{"ref":"dev","version":null}]);
+    for syntax in [ReadSyntax::Mcp, ReadSyntax::Cli] {
+        let data: Value = serde_json::from_str(&read_fixture(&api, syntax, "json").await).unwrap();
+        assert_eq!(
+            data["targetResolution"]["requested"].get("releaseCorrespondence"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            data["targetResolution"]["served"]["releaseCorrespondence"],
+            "unverified"
+        );
+        assert_eq!(
+            data["targetResolution"]["availableRefs"],
+            json!([{"ref":"main"}])
+        );
+        assert_eq!(
+            data["indexingEstimates"][0]["estimate"],
+            json!({"lowerSeconds":12,"upperSeconds":31})
+        );
+        let text = read_fixture(&api, syntax, "text")
+            .await
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for phrase in [
+            "queryable now: versions=4.0@v4.0 | refs=main",
+            "suggested refs (may need indexing): dev",
+            "match to express unconfirmed",
+            "estimated total: 12-31s",
+            "retry read with",
+            "50000",
+        ] {
+            assert!(text.contains(phrase), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn symbol_suggestions_replace_the_generic_search_action() {
+    let mut api = code_source("npm:demo#fun", None);
+    api.result = json!({"kind":"symbol_resolution","status":"NOT_FOUND","message":"Choose a nearby definition.",
+        "repo_url":"https://github.com/example/demo","git_ref":"main","code_index_state":"current","has_more":false,
+        "candidates":[],"suggestions":[{"name":"run","qualified_path":"Demo.run","arity":2,"file_path":"src/demo.ts","reason":"similar name"}]});
+    let data: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Mcp, "json").await).unwrap();
+    assert_eq!(data["suggestions"][0]["arity"], 2);
+    assert_eq!(data["message"], "Choose a nearby definition.");
+    assert!(data.get("action").is_none());
+    let text = read_fixture(&api, ReadSyntax::Cli, "text").await;
+    assert!(text.contains(
+        "Choose a nearby definition.\nSuggestion: Demo.run | src/demo.ts | similar name"
+    ));
 }

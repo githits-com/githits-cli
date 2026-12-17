@@ -35,6 +35,23 @@ pub(super) fn map(error: CodeDiffError, syntax: Syntax) -> ToolError {
         _ => "BACKEND_ERROR",
     };
     let mut details = json!({});
+    if let (Some(from), Some(to)) = (&problem.from_resolution, &problem.to_resolution) {
+        // Partial errors preserve the service enums. Successful diff JSON uses
+        // the lower-case presentation vocabulary instead.
+        let side = |r: &githits_api::CodeDiffResolution| {
+            let mut v = super::project::resolution(r);
+            v["refKind"] = json!(r.ref_kind.to_ascii_uppercase());
+            if let Some(source) = &r.version_source {
+                v["versionSource"] = json!(source.to_ascii_uppercase());
+            }
+            v
+        };
+        let mut pair = json!({"from":side(from),"to":side(to)});
+        if let Some(package) = &problem.package {
+            pair["package"] = json!({"registry":package.registry.to_ascii_uppercase(),"name":package.name,"repoUrl":package.repo_url});
+        }
+        details["codeDiffResolution"] = pair;
+    }
     if let Some(side) = problem.side {
         details["side"] = json!(side);
     }
@@ -317,6 +334,13 @@ pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> Str
         if let Some(limit) = limit {
             rows.push(format!("Limit: {limit}"));
         }
+    }
+    let pair = &details["codeDiffResolution"];
+    if let (Some(from), Some(to)) = (
+        pair["from"]["commitSha"].as_str(),
+        pair["to"]["commitSha"].as_str(),
+    ) {
+        rows.push(format!("Compared commits: {from} -> {to}"));
     }
     let timing = if error.code == "RATE_LIMITED" && error.retryable {
         details["retryAfterSeconds"].as_u64().or_else(|| {

@@ -271,3 +271,90 @@ pub(crate) fn alternatives(rows: &[githits_api::SourceAlternative]) -> Vec<serde
         })
         .collect()
 }
+
+/// Describe only uncertainty supplied by the release assessment.
+pub(crate) fn correspondence(
+    role: &str,
+    package: Option<&str>,
+    version: Option<&str>,
+    assessment: Option<&str>,
+    repo_url: Option<&str>,
+    git_ref: Option<&str>,
+    commit_sha: Option<&str>,
+) -> Option<String> {
+    use super::sanitize;
+    let target = match (package, version) {
+        (Some(name), Some(version)) => format!("{name}@{version}"),
+        (Some(name), None) => name.to_owned(),
+        _ => "the requested package".to_owned(),
+    };
+    let notice = match assessment? {
+        "tag_inferred" => format!("version tag, match to {target} unconfirmed"),
+        "unverified" => format!("match to {target} unconfirmed"),
+        "declared_revision_unavailable" => {
+            format!("listed revision for {target} unavailable; another revision selected")
+        }
+        _ => return None,
+    };
+    let commit = commit_sha.map(|sha| {
+        if sha.len() >= 12 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            &sha[..7]
+        } else {
+            sha
+        }
+    });
+    let revision = git_ref.or(commit);
+    let locator = match (repo_url, revision) {
+        (Some(url), Some(reference)) => format!("{}@{reference}", repository_name(url)),
+        (Some(url), None) => repository_name(url),
+        (None, Some(reference)) => reference.to_owned(),
+        _ => return Some(sanitize(&format!("{role}: {notice}"))),
+    };
+    let detail = match (git_ref, commit) {
+        (Some(_), Some(sha)) if git_ref != commit_sha => {
+            format!("commit {sha}, ")
+        }
+        _ => String::new(),
+    };
+    Some(sanitize(&format!("{role}: {locator} ({detail}{notice})")))
+}
+pub(crate) fn recovery_details(
+    available_versions: &[githits_api::SourceAlternative],
+    available_refs: &[githits_api::SourceAlternative],
+    suggested_refs: &[githits_api::SourceAlternative],
+) -> Vec<String> {
+    let labels = |versions: &[githits_api::SourceAlternative]| {
+        versions
+            .iter()
+            .map(|value| {
+                match value
+                    .version
+                    .as_deref()
+                    .filter(|version| !version.is_empty())
+                {
+                    Some(version) => format!("{version}@{}", value.r#ref),
+                    None => value.r#ref.clone(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut parts = Vec::new();
+    if !available_versions.is_empty() {
+        parts.push(format!("versions={}", labels(available_versions)));
+    }
+    if !available_refs.is_empty() {
+        parts.push(format!("refs={}", labels(available_refs)));
+    }
+    let mut details = Vec::new();
+    if !parts.is_empty() {
+        details.push(format!("queryable now: {}", parts.join(" | ")));
+    }
+    if !suggested_refs.is_empty() {
+        details.push(format!(
+            "suggested refs (may need indexing): {}",
+            labels(suggested_refs)
+        ));
+    }
+    details
+}

@@ -60,6 +60,7 @@ const PREPARING: &str = r#"{
 
 fn request(target: &str) -> ReadRequest {
     ReadRequest {
+        source_details: false,
         target: target.into(),
         selector: None,
         path: None,
@@ -318,5 +319,38 @@ async fn sends_selector_as_one_exact_query_value_with_site_path_and_bounds() {
             ("end_line".into(), "8".into()),
             ("wait_timeout_ms".into(), "0".into())
         ])
+    );
+}
+
+#[tokio::test]
+async fn source_groups_preserve_content_and_metadata_and_include_timing() {
+    let (url, capture) = server(200, include_str!("fixtures/read-selected.json")).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let result = client
+        .read(ReadRequest {
+            source_details: true,
+            path: Some("package.json".into()),
+            ..request("npm:express")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        query(&capture.await.unwrap())["fields"],
+        "metadata,content,resolution_details,indexing_estimates"
+    );
+    let ReadResponse::Code(code) = result else {
+        panic!("expected code")
+    };
+    assert_eq!(
+        code.target_resolution.served.release_correspondence,
+        Some(None)
+    );
+    assert_eq!(
+        code.indexing_estimates.unwrap()[0]
+            .estimate
+            .as_ref()
+            .unwrap()
+            .upper_seconds,
+        Some(31)
     );
 }

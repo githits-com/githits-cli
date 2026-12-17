@@ -1765,30 +1765,49 @@ async function runGrepCliSubset(options: CliSmokeOptions): Promise<void> {
   console.log("CLI grep live smoke passed");
 }
 
-const PUBLIC_API_READ_GAPS = new Set([
-  "indexingEstimates",
-  "targetResolution.availableVersions",
-  "targetResolution.availableRefs",
-  "targetResolution.suggestedRefs",
-  ...["requested", "resolvedRequested", "served"].map(
-    (side) => `targetResolution.${side}.releaseCorrespondence`,
-  ),
-]);
-
 export function compareReadJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const symbolResolution = Array.isArray(
-    asComparisonRecord(expected)?.candidates,
-  );
-  return compareJsonFields(
+  const reference = structuredClone(expected);
+  const a = asComparisonRecord(actual);
+  const b = asComparisonRecord(reference);
+  const pending = a?.code === "INDEXING" && b?.code === "INDEXING";
+  const details = asComparisonRecord(a?.details);
+  const expectedDetails = asComparisonRecord(b?.details);
+  const hints: string[] = [];
+  if (
+    pending &&
+    details &&
+    expectedDetails &&
+    details.hint !== expectedDetails.hint &&
+    Array.isArray(details.availableVersions) &&
+    details.availableVersions.length &&
+    typeof expectedDetails.hint === "string"
+  ) {
+    const versioned = details.availableVersions.some(
+      (entry) => typeof asComparisonRecord(entry)?.version === "string",
+    );
+    const advice = versioned
+      ? "Choose an indexed package version for immediate results."
+      : "Target the repository at an indexed ref for immediate results.";
+    if (details.hint === advice) {
+      expectedDetails.hint = advice;
+      hints.push("details.hint (native wording)");
+    }
+  }
+  // Neither identifier is an accepted retry operand. Actual retry choices,
+  // durations, symbol paths, messages and actions are compared literally.
+  const comparison = compareJsonFields(
     actual,
-    expected,
+    reference,
     (path) =>
-      PUBLIC_API_READ_GAPS.has(path) ||
-      (symbolResolution && (path === "suggestions" || path === "message")),
+      (pending && path === "details.indexingRef") ||
+      (Array.isArray(b?.candidates) &&
+        /^suggestions\.\d+\.localId$/.test(path)),
   );
+  comparison.known.push(...hints);
+  return comparison;
 }
 
 export function compareReadText(
@@ -3779,14 +3798,7 @@ export function compareCodeDiffJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) =>
-      path === "from.releaseCorrespondence" ||
-      path === "to.releaseCorrespondence" ||
-      path === "details.codeDiffResolution",
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 export function compareVulnerabilityJson(
