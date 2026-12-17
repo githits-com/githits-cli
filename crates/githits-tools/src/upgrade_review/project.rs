@@ -438,6 +438,18 @@ pub(super) fn ranked(advisories: &[UpgradeAdvisory]) -> Vec<&UpgradeAdvisory> {
     rows
 }
 
+pub(super) fn incomplete(review: &UpgradeReview, section: &str) -> bool {
+    let code = if section == "transitive_security" {
+        "transitive_vulnerability_checks_incomplete"
+    } else {
+        "vulnerability_checks_incomplete"
+    };
+    review
+        .unknown_details
+        .iter()
+        .any(|u| u.section.eq_ignore_ascii_case(section) && u.code == code)
+}
+
 fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
     use crate::format::lifecycle::has_notice;
     let mut value = json!({});
@@ -455,6 +467,9 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
     ] {
         if let Some(v) = version {
             value[key] = json!({"affectedCount":v.affected_count,"unknownVulnerabilityCount":v.unknown_count,"assessmentStatus":v.assessment_status.to_ascii_uppercase(),"allCount":v.all_count});
+            if incomplete(review, &format!("{key}_vulnerabilities")) {
+                value[key]["coverageIncomplete"] = json!(true);
+            }
             if v.deprecated == Some(true) && !native.is_some_and(has_notice) {
                 value[key]["deprecated"] = json!(true);
                 optional(
@@ -504,6 +519,9 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
         value["transitive"] = json!({"currentAffected":t.current_affected,"targetAffected":t.target_affected,
  "introducedCount":t.introduced_package_details.total_count,"fixedCount":t.fixed_package_details.total_count,"stillAffectedCount":t.still_affected_package_details.total_count,
  "introducedTruncated":t.introduced_package_details.truncated,"fixedTruncated":t.fixed_package_details.truncated,"stillAffectedTruncated":t.still_affected_package_details.truncated});
+        if incomplete(review, "transitive_security") {
+            value["transitive"]["coverageIncomplete"] = json!(true);
+        }
     }
     value
 }

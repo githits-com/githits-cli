@@ -350,6 +350,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     confirmed["security"]["unchanged"] =
         json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
+    partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
     partial["security"]["target"] = json!({
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
@@ -408,19 +409,26 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(
-        "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
+        "Open on target: MALICIOUS-ON-TARGET malicious HIGH-ON-TARGET high +1 more confirmed"
     ));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
     assert!(words.contains("Migration guide available at https://example.org/guide"));
     assert!(words.contains("0 require action (+5 uncertain)"));
     assert!(words.contains("1 without notes"));
-    assert!(words.contains("1 without a verified fix"));
+    assert!(words.contains("1 not confirmed fixed"));
+    assert!(text.contains("Target coverage incomplete"));
+    assert!(text.contains("Check CVE-2022-24999."));
+    assert!(!text.contains("vulnerability_checks_incomplete"));
     assert!(words.contains("Target: assessment incomplete"));
     assert!(words.contains(
         "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert_eq!(
+        payload["reviews"][1]["security"]["target"]["coverageIncomplete"],
+        true
+    );
     let analysis = &payload["reviews"][1]["changelog"]["analysis"];
     assert_eq!(analysis.as_array().unwrap().len(), 1);
     assert_eq!(analysis[0]["count"], 9);
@@ -523,10 +531,10 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         });
         let (body, footer) = text.split_once("Advisory sources\n").unwrap();
         let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
-        let preview = first.split_once("Open on target: ").unwrap().1;
+        let preview = first.split_once("Open on target:").unwrap().1;
         let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(preview.starts_with(&format!(
-            "{ID} high [1], SECOND-ON-TARGET medium(6.9) [1] (+1 more confirmed)"
+            "{ID} high [1] SECOND-ON-TARGET medium(6.9) [1] +1 more confirmed"
         )));
         assert!(!second.contains("Open on target:"));
         assert_eq!(text.matches(URL).count(), 1);
@@ -609,7 +617,7 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
     assert_eq!(text.matches("Yanked: Publisher warning").count(), 1);
     assert!(text.contains("Publisher text filtered."));
     assert!(!text.contains("Deprecation"));
-    assert!(text.contains("unknown affected"));
+    assert!(text.contains("Direct: unknown -> 0 affected"));
     assert!(text.contains("No release coverage available"));
     assert!(!text.contains("pkg_changelog"));
     let projected = projected.json();

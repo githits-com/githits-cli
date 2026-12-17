@@ -906,6 +906,70 @@ describe("complete statement CLI/MCP parity", () => {
     expect(text).not.toContain("change 1");
     expect(text).toContain("change 3");
   });
+  it("keeps incomplete coverage next to counts and explains gaps without wire labels", async () => {
+    const { service, response } = evidenceService();
+    const row = response.reviews[0]!;
+    const empty = { entries: [], totalCount: 0, truncated: false };
+    row.security.transitive = {
+      currentAffected: 0,
+      targetAffected: 0,
+      introducedPackages: [],
+      fixedPackages: [],
+      introducedPackageDetails: empty,
+      fixedPackageDetails: empty,
+      stillAffectedPackageDetails: empty,
+    };
+    row.unknownDetails = [
+      {
+        section: "CURRENT_VULNERABILITIES",
+        code: "vulnerability_checks_incomplete",
+        message: "Check CVE-2022-24999.",
+      },
+      {
+        section: "TRANSITIVE_SECURITY",
+        code: "transitive_vulnerability_checks_incomplete",
+        message: "14 sources not assessed.",
+      },
+    ];
+    const { json } = await mcpJson(args, service);
+    expect(json).toHaveProperty(
+      "reviews.0.security.current.coverageIncomplete",
+      true,
+    );
+    expect(json).not.toHaveProperty(
+      "reviews.0.security.target.coverageIncomplete",
+    );
+    expect(json).toHaveProperty("reviews.0.unknownDetails", row.unknownDetails);
+    const text = await mcpText(args, service);
+    expect(json).toHaveProperty(
+      "reviews.0.security.transitive.coverageIncomplete",
+      true,
+    );
+    expect(text).toContain(
+      "Transitive: incomplete | 0 -> 0 confirmed affected packages",
+    );
+    expect(text).not.toContain("0 fixed");
+    expect(text).toContain("Current coverage incomplete");
+    expect(text).toContain("Check CVE-2022-24999.");
+    expect(text).not.toContain("vulnerability_checks_incomplete");
+  });
+  it("routes confirmed target findings to the exact release on each host", async () => {
+    const { service, response } = evidenceService();
+    const target = response.reviews[0]!.security.target!;
+    target.affectedCount = target.allCount = 1;
+    target.advisories = [
+      { id: "GHSA-example", aliases: [], fixedIn: ["5.1.0"] },
+    ];
+    const cli = await cliText(
+      "npm:express@4.18.0..5.0.0",
+      {},
+      cliDeps({ packageIntelligenceService: service }),
+    );
+    expect(cli).toContain("githits pkg vulns npm:express@5.0.0");
+    expect(await mcpText(args, service)).toContain(
+      'pkg_vulns target="npm:express@5.0.0"',
+    );
+  });
   it("groups repeated notices, keeps an exact retry and preserves legacy warnings", async () => {
     const { service, response } = evidenceService();
     const row = response.reviews[0]!;

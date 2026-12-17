@@ -322,6 +322,15 @@ function summarizeReview(
     unknownDetails,
   } = row;
   const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
+  const incomplete = (section: string): true | undefined =>
+    unknownDetails?.some(
+      (u) =>
+        u.section === section &&
+        u.code ===
+          (section === "TRANSITIVE_SECURITY"
+            ? "transitive_vulnerability_checks_incomplete"
+            : "vulnerability_checks_incomplete"),
+    ) || undefined;
   const assessment = (side: "current" | "target") => {
     const v = s[side];
     if (!v) return undefined;
@@ -334,6 +343,11 @@ function summarizeReview(
     const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
     return {
       affectedCount,
+      coverageIncomplete: incomplete(
+        side === "current"
+          ? "CURRENT_VULNERABILITIES"
+          : "TARGET_VULNERABILITIES",
+      ),
       unknownVulnerabilityCount,
       assessmentStatus,
       allCount,
@@ -448,6 +462,7 @@ function summarizeReview(
         ? Math.max(0, targets.length - 2)
         : undefined,
       transitive: t && {
+        coverageIncomplete: incomplete("TRANSITIVE_SECURITY"),
         currentAffected: t.currentAffected,
         targetAffected: t.targetAffected,
         introducedCount: t.introducedPackageDetails.totalCount,
@@ -537,8 +552,8 @@ function compactText(
   const width = normaliseTerminalWidth(options.terminalWidth);
   const lines: string[] = [];
   const links = new AdvisoryPublicationLinks();
-  const line = (value: string): void =>
-    appendWrappedText(lines, "", safeRiskText(value), width, "  ");
+  const line = (value: string, indent: string = ""): void =>
+    appendWrappedText(lines, indent, safeRiskText(value), width, indent + "  ");
   const ordered = reviews
     .map((r, i) => ({ r, i }))
     .sort(
@@ -561,13 +576,27 @@ function compactText(
     appendWrappedText(
       lines,
       "  Direct: ",
-      `${s.current?.affectedCount ?? "unknown"} affected -> ${s.target?.affectedCount ?? "unknown"} affected | ${s.fixedCount} fixed | ${s.addedCount} added | ${s.notAddressedCount} without a verified fix`,
+      [
+        `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected`,
+        s.fixedCount && `${s.fixedCount} fixed`,
+        s.addedCount && `${s.addedCount} added`,
+        s.notAddressedCount && `${s.notAddressedCount} not confirmed fixed`,
+      ]
+        .filter(Boolean)
+        .join(" | "),
       width,
     );
     for (const side of ["current", "target"] as const) {
       const v = s[side];
       if (!v) continue;
       const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
+      if (v.coverageIncomplete)
+        line(
+          side === "current"
+            ? "Current coverage incomplete"
+            : "Target coverage incomplete",
+          "  ",
+        );
       if (v.deprecated)
         line(
           `${side} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
@@ -582,61 +611,66 @@ function compactText(
         );
       else if (uncertain) line(`${side}: ${uncertain}`);
     }
+    if (s.targetExamples?.length) {
+      lines.push("  Open on target:");
+      for (const a of s.targetExamples) {
+        const publication =
+          a.id && a.url && a.sourcePublisher && a.originalId
+            ? [
+                {
+                  advisoryId: a.id,
+                  originalId: a.originalId,
+                  sourcePublisher: a.sourcePublisher,
+                  url: a.url,
+                },
+              ]
+            : undefined;
+        line(
+          formatAdvisoryPrefix(a) +
+            links.references(a.id, publication) +
+            (a.fixedIn ? ` fixed in ${a.fixedIn.join(", ")}` : ""),
+          "    ",
+        );
+      }
+      if (s.targetExamplesOmitted)
+        line(`+${s.targetExamplesOmitted} more confirmed`, "    ");
+    }
     const t = s.transitive;
     if (t)
       appendWrappedText(
         lines,
         "  Transitive: ",
-        `${t.currentAffected} affected packages -> ${t.targetAffected} | ${t.fixedCount} fixed | ${t.introducedCount} added | ${t.stillAffectedCount} still affected`,
+        [
+          t.coverageIncomplete && "incomplete",
+          `${t.currentAffected} -> ${t.targetAffected} confirmed affected packages`,
+          t.fixedCount && `${t.fixedCount} fixed`,
+          t.introducedCount && `${t.introducedCount} added`,
+          t.stillAffectedCount && `${t.stillAffectedCount} still affected`,
+        ]
+          .filter(Boolean)
+          .join(" | "),
         width,
         "             ",
       );
     else lines.push("  Transitive: not checked");
-    if (s.targetExamples?.length) {
-      const preview = s.targetExamples
-        .map((a) => {
-          const publication =
-            a.id && a.url && a.sourcePublisher && a.originalId
-              ? [
-                  {
-                    advisoryId: a.id,
-                    originalId: a.originalId,
-                    sourcePublisher: a.sourcePublisher,
-                    url: a.url,
-                  },
-                ]
-              : undefined;
-          return safeRiskText(
-            formatAdvisoryPrefix(a) +
-              links.references(a.id, publication) +
-              (a.fixedIn ? ` fixed in ${a.fixedIn.join(", ")}` : ""),
-          );
-        })
-        .join(", ");
-      appendWrappedText(
-        lines,
-        "    Open on target: ",
-        preview +
-          (s.targetExamplesOmitted
-            ? ` (+${s.targetExamplesOmitted} more confirmed)`
-            : ""),
-        width,
-        "      ",
-      );
-    }
     appendSection(
       lines,
       formatReviewLifecycle(r, width, options, false, r[sameNotices]),
     );
+    if (r.unknownDetails?.length || r.unknowns?.length)
+      lines.push("", "Coverage gaps");
     for (const u of r.unknownDetails ?? [])
-      line(`${u.section} (${u.code}): ${u.message}`);
-    for (const message of r.unknowns ?? []) line(message);
+      line(
+        `${u.section.toLowerCase().replaceAll("_", " ")}: ${u.message}`,
+        "  ",
+      );
+    for (const message of r.unknowns ?? []) line(message, "  ");
     lines.push(...formatMigrationGuides(r, options, ""));
     for (const peer of compat?.peerDependencyChanges ?? [])
       line(`Peer: ${peer}`);
     if (compat?.omittedCount) line(`+${compat.omittedCount} peer changes`);
     const d = r.dependencyChanges?.direct;
-    if (d)
+    if (d && (d.addedCount || d.removedCount || d.changedCount))
       line(
         `Direct dependencies: ${d.addedCount} added, ${d.removedCount} removed, ${d.changedCount} changed`,
       );
@@ -661,13 +695,13 @@ function compactText(
     appendWrappedText(
       lines,
       "  ",
-      `${formatRiskTierCount(c, "must_act", "require action")} | ${formatRiskTierCount(c, "should_know", "should know")} | ${c.riskCoverage.itemsUnclassified} too long to classify`,
+      `${formatRiskTierCount(c, "must_act", "require action")} | ${formatRiskTierCount(c, "should_know", "should know")}${c.riskCoverage.itemsUnclassified ? ` | ${c.riskCoverage.itemsUnclassified} too long to classify` : ""}`,
       width,
     );
     appendWrappedText(
       lines,
       "  ",
-      `Releases: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} statements labeled no impact`,
+      `Releases: ${riskCoverageText(c, true)} | ${c.riskCoverage.unitsNoImpact} statements labeled no impact`,
       width,
       "    ",
     );
@@ -707,6 +741,13 @@ function compactText(
     if (e?.omittedCount) line(`+${e.omittedCount} more matching changes`);
   }
   appendSection(lines, links.format(width));
+  const single = reviews.length === 1 ? reviews[0] : undefined;
+  if (single?.security.target?.affectedCount) {
+    const target = `${single.registry}:${single.name}@${single.targetVersion}`;
+    line(
+      `Target advisories: ${options.surface === "mcp" ? `pkg_vulns target=${JSON.stringify(target)}` : `githits pkg vulns ${target}`}`,
+    );
+  }
   line(
     `Full evidence: ${options.surface === "mcp" ? "verbose=true" : "--verbose"} (use ${options.surface === "mcp" ? 'changes="actionable"' : "--changes actionable"} for required actions).`,
   );
@@ -1817,9 +1858,19 @@ function formatRiskTierCount(
 
 function riskCoverageText(
   changelog: Pick<UpgradeChangelog, "riskCoverage">,
+  compact: boolean = false,
 ): string {
   const c = changelog.riskCoverage;
-  return `${c.versionsClassified} classified | ${c.versionsNotAssessed} not assessed | ${c.versionsWithoutNotes} without notes in this review${c.versionsUnparseable > 0 ? ` | ${c.versionsUnparseable} unparseable` : ""}`;
+  return [
+    `${c.versionsClassified} classified`,
+    (!compact || c.versionsNotAssessed) &&
+      `${c.versionsNotAssessed} not assessed`,
+    (!compact || c.versionsWithoutNotes) &&
+      `${c.versionsWithoutNotes} without notes in this review`,
+    c.versionsUnparseable && `${c.versionsUnparseable} unparseable`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 
 /** Share compact guide links across detailed reports and batch triage rows. */

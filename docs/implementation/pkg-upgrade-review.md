@@ -138,6 +138,11 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
   `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
   Up to two confirmed `targetExamples` include reported fixes and links.
   Transitive totals count packages. The three groups can overlap.
+  A matching incomplete-check notice adds `coverageIncomplete: true` to
+  `security.current`, `security.target` or `security.transitive`, including
+  when the affected count is zero. Absence of the flag makes no completeness
+  guarantee. Read assessment status, unknown counts and `unknownDetails`
+  together. Advisory IDs mentioned only in prose stay in the producer message.
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
   `riskCoverage` and analysis notices remain separate. Summary notices group
@@ -214,7 +219,11 @@ items. Missing or unparseable notes are never evidence of no risk.
 Default text leads with the package and release pair. Preserve upstream
 support warnings, registry facts, direct exposure and assessment gaps even
 with zero confirmed findings. Include the unknown-advisory lookup when
-needed. For single pairs, show up to two matching changes. Give confident
+needed. Compact text keeps the before and after counts, omits zero deltas
+and labels incomplete coverage alongside the affected counts. Each confirmed
+target example has its own line. A single review with confirmed direct
+findings links to the target version through `pkg vulns` or `pkg_vulns`.
+For single pairs, show up to two matching changes. Give confident
 action labels priority over uncertain actions and then other matches.
 Retain producer order among selected items. Whole-range counts include
 uncertainty independently of the filter. Batch rows show original positions
@@ -358,8 +367,8 @@ and dependency-issue evidence returned all 30 reviews with guide metadata.
 
 Direct advisory deltas use backend logical advisory identities (`id` and
 aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
-Text counts retained current advisories as findings without a verified
-fix. Use the confirmed target list for affectedness. Transitive diffs are
+Retained current advisories have no confirmed fix in this comparison.
+A later release may fix them. Use the confirmed target list for affectedness. Transitive diffs are
 package/advisory-aware. A changed dependency version with the same affected
 advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
@@ -417,8 +426,8 @@ The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
-backend section, arbitrary code, message and optional retryability. Text renders
-section/code/message generically, including future codes and version suggestions.
+backend section, arbitrary code, message and optional retryability. Compact text groups messages by readable section labels under Coverage gaps.
+Verbose text preserves section, code and message, including future codes and version suggestions.
 Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
 from compact batch queries.
 

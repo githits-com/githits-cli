@@ -49,6 +49,19 @@ impl UpgradeReviewOutcome {
                 report.compact(review, self, batch.then_some(index + 1));
             }
             report.advisory_sources();
+            if let [r] = self.batch.reviews.as_slice()
+                && r.security
+                    .as_ref()
+                    .and_then(|s| s.target.as_ref())
+                    .is_some_and(|v| v.affected_count > 0)
+            {
+                let target = format!("{}:{}@{}", r.registry, r.name, r.target_version);
+                let command = match options.syntax {
+                    UpgradeReviewSyntax::Cli => format!("githits pkg vulns {target}"),
+                    UpgradeReviewSyntax::Mcp => format!("pkg_vulns target={target:?}"),
+                };
+                report.wrapped("", &format!("Target advisories: {command}"), "  ", "");
+            }
             let hint = match options.syntax {
                 UpgradeReviewSyntax::Cli => {
                     "--verbose (use --changes actionable for required actions)."
@@ -114,8 +127,12 @@ impl Text {
         }
         self.lifecycle(r, false);
         self.deprecation(r);
-        for detail in &r.unknown_details {
-            self.wrapped("", &unknown(detail), "  ", "33");
+        if !r.unknown_details.is_empty() {
+            self.section("Coverage gaps", "33");
+            for detail in &r.unknown_details {
+                let label = detail.section.to_ascii_lowercase().replace('_', " ");
+                self.wrapped("  ", &format!("{label}: {}", detail.message), "    ", "33");
+            }
         }
         self.guides(r, "");
         if let Some(c) = &r.compatibility {
@@ -133,6 +150,7 @@ impl Text {
             .dependency_changes
             .as_ref()
             .and_then(|d| d.direct.as_ref())
+            && has_changes(d)
         {
             self.wrapped(
                 "Direct dependencies: ",
@@ -672,14 +690,22 @@ impl Text {
             risk.items_should_know_confident,
             risk.items_should_know_ambiguous,
         );
-        let counts = format!(
-            "{act} | {know} | {} too long to classify",
-            risk.items_unclassified
-        );
-        let mut versions = format!(
-            "{} classified | {} not assessed | {} without notes in this review",
-            risk.versions_classified, risk.versions_not_assessed, risk.versions_without_notes
-        );
+        let mut counts = format!("{act} | {know}");
+        if self.options.verbose || risk.items_unclassified > 0 {
+            counts.push_str(&format!(
+                " | {} too long to classify",
+                risk.items_unclassified
+            ));
+        }
+        let mut versions = format!("{} classified", risk.versions_classified);
+        for (n, label) in [
+            (risk.versions_not_assessed, "not assessed"),
+            (risk.versions_without_notes, "without notes in this review"),
+        ] {
+            if self.options.verbose || n > 0 {
+                versions.push_str(&format!(" | {n} {label}"));
+            }
+        }
         if risk.versions_unparseable > 0 {
             versions.push_str(&format!(" | {} unparseable", risk.versions_unparseable));
         }
@@ -798,42 +824,96 @@ impl Text {
         let fixed = count(&evidence.fixed);
         let unchanged = count(&evidence.unchanged);
         let attention = added.unwrap_or(0) > 0 || unchanged.unwrap_or(0) > 0;
+        let mut direct = format!(
+            "{}{} -> {} affected",
+            display_count(current, "unknown"),
+            if self.options.verbose {
+                " affected"
+            } else {
+                ""
+            },
+            display_count(target, "unknown")
+        );
+        for (n, label) in [
+            (fixed, "fixed"),
+            (added, "added"),
+            (
+                unchanged,
+                if self.options.verbose {
+                    "without a verified fix"
+                } else {
+                    "not confirmed fixed"
+                },
+            ),
+        ] {
+            if self.options.verbose || n != Some(0) {
+                direct.push_str(&format!(" | {} {label}", display_count(n, "unknown")));
+            }
+        }
         self.wrapped(
             "  Direct: ",
-            &format!(
-                "{} affected -> {} affected | {} fixed | {} added | {} without a verified fix",
-                display_count(current, "unknown"),
-                display_count(target, "unknown"),
-                display_count(fixed, "unknown"),
-                display_count(added, "unknown"),
-                display_count(unchanged, "unknown"),
-            ),
+            &direct,
             "          ",
             if attention { "33" } else { "" },
         );
         for (label, summary) in [("Current", &evidence.current), ("Target", &evidence.target)] {
             if let Some(summary) = summary {
+                if !self.options.verbose
+                    && super::project::incomplete(review, &format!("{label}_vulnerabilities"))
+                {
+                    self.line(&format!("  {label} coverage incomplete"), "33");
+                }
                 self.assessment(review, label, summary);
             }
+        }
+        if !self.options.verbose
+            && let Some(target) = &evidence.target
+        {
+            self.compact_target_advisories(&target.advisories);
         }
         if let Some(transitive) = &evidence.transitive {
             let introduced = transitive.introduced_package_details.total_count;
             let fixed = transitive.fixed_package_details.total_count;
             let remaining = transitive.still_affected_package_details.total_count;
+            let mut summary = if self.options.verbose {
+                format!(
+                    "{} affected packages -> {}",
+                    transitive.current_affected, transitive.target_affected
+                )
+            } else {
+                let gap = if super::project::incomplete(review, "transitive_security") {
+                    "incomplete | "
+                } else {
+                    ""
+                };
+                format!(
+                    "{gap}{} -> {} confirmed affected packages",
+                    transitive.current_affected, transitive.target_affected
+                )
+            };
+            for (n, label) in [
+                (fixed, "fixed"),
+                (introduced, "added"),
+                (remaining, "still affected"),
+            ] {
+                if self.options.verbose || n > 0 {
+                    summary.push_str(&format!(" | {n} {label}"));
+                }
+            }
             self.wrapped(
                 "  Transitive: ",
-                &format!("{} affected packages -> {} | {fixed} fixed | {introduced} added | {remaining} still affected",
-                    transitive.current_affected, transitive.target_affected),
+                &summary,
                 "             ",
-                if introduced > 0 || remaining > 0 { "33" } else { "" },
+                if introduced > 0 || remaining > 0 {
+                    "33"
+                } else {
+                    ""
+                },
             );
         } else {
             self.line("  Transitive: not checked", "33");
         }
         if !self.options.verbose {
-            if let Some(target) = &evidence.target {
-                self.compact_target_advisories(&target.advisories);
-            }
             return;
         }
         for (label, findings, style) in [
@@ -910,28 +990,18 @@ impl Text {
         if advisories.is_empty() {
             return;
         }
-        let ranked = super::project::ranked(advisories);
-        let mut preview = ranked
-            .iter()
-            .take(2)
-            .map(|advisory| {
-                format!(
-                    "{}{}{}",
-                    advisory_label(advisory),
-                    self.references(advisory.advisory_publications.iter(), 1),
-                    if advisory.fixed_in.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" fixed in {}", advisory.fixed_in.join(", "))
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        if advisories.len() > 2 {
-            preview.push_str(&format!(" (+{} more confirmed)", advisories.len() - 2));
+        self.line("  Open on target:", "");
+        for advisory in super::project::ranked(advisories) {
+            let mut row = advisory_label(advisory)
+                + &self.references(advisory.advisory_publications.iter(), 1);
+            if !advisory.fixed_in.is_empty() {
+                row.push_str(&format!(" fixed in {}", advisory.fixed_in.join(", ")));
+            }
+            self.wrapped("    ", &row, "      ", "");
         }
-        self.wrapped("    Open on target: ", &preview, "      ", "");
+        if advisories.len() > 2 {
+            self.line(&format!("    +{} more confirmed", advisories.len() - 2), "");
+        }
     }
 
     fn references<'a>(
