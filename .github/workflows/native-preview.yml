@@ -108,13 +108,13 @@ jobs:
           if [[ "$RUNNER_OS" == macOS ]]; then checksum=(shasum -a 256); fi
           "${checksum[@]}" "$archive" > "$archive.sha256"
           "${checksum[@]}" -c "$archive.sha256"
-          mkdir "$RUNNER_TEMP/extracted"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/extracted"
+          mkdir "extracted"
+          tar -xzf "$archive" -C "extracted"
           for file in "${notices[@]}"; do
-            test -s "$RUNNER_TEMP/extracted/$file"
-            cmp "$dir/$file" "$RUNNER_TEMP/extracted/$file"
+            test -s "extracted/$file"
+            cmp "$dir/$file" "extracted/$file"
           done
-          bin="$RUNNER_TEMP/extracted/$exe"
+          bin="extracted/$exe"
           if [[ "$RUNNER_OS" == Linux ]]; then
             readelf -ld "$bin" > "$RUNNER_TEMP/elf"
             if grep -E 'INTERP|NEEDED' "$RUNNER_TEMP/elf"; then
