@@ -4,7 +4,7 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const RETRY_DELAY: Duration = Duration::from_millis(25);
-#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+#[cfg(unix)]
 const PROCESS_POLL_DELAY: Duration = Duration::from_millis(1);
 const OWNER_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const ABANDONED_AFTER: Duration = Duration::from_secs(5);
@@ -300,8 +300,14 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
         Err(_) => return (false, None),
         Ok(()) => {}
     }
+    // A signalable setuid process (e.g. login) may hide its start time from
+    // proc_pidinfo. Keep ps for reclaiming another process's lock.
     #[cfg(target_os = "macos")]
-    let start = mac_process_start(pid);
+    let start = if pid == process::id() as i32 {
+        mac_process_start(pid).or_else(|| ps_process_start(pid))
+    } else {
+        ps_process_start(pid)
+    };
     #[cfg(not(target_os = "macos"))]
     let start = ps_process_start(pid);
     (
@@ -327,7 +333,7 @@ fn mac_process_start(pid: i32) -> Option<time::OffsetDateTime> {
     time::OffsetDateTime::from_unix_timestamp(seconds.get().try_into().ok()?).ok()
 }
 
-#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+#[cfg(unix)]
 fn ps_process_start(pid: i32) -> Option<time::OffsetDateTime> {
     use time::PrimitiveDateTime;
     use time::macros::format_description;
@@ -412,7 +418,7 @@ fn inspect_process(_pid: i32) -> (bool, Option<String>) {
     (false, None)
 }
 
-#[cfg(all(unix, any(not(target_os = "macos"), test)))]
+#[cfg(unix)]
 fn process_output(mut command: Command) -> Option<(process::ExitStatus, String)> {
     let mut child = command
         .stdin(Stdio::null())
@@ -499,6 +505,31 @@ mod tests {
         drop(lock);
         assert!(!path.exists());
         assert!(AuthLock::acquire(home.path()).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_reused_pid_can_belong_to_a_setuid_process() {
+        // Like login, top can be signalable while its start time is hidden from proc_pidinfo.
+        let mut child = Command::new("/usr/bin/top")
+            .args(["-l", "0", "-pid", &process::id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let expected = ps_process_start(pid);
+        let observed = inspect_process(pid);
+        let _ = child.kill();
+        child.wait().unwrap();
+        let start = expected.expect("ps can inspect top");
+        assert_eq!(
+            observed,
+            (
+                false,
+                unambiguous_start_time(start, &jiff::tz::TimeZone::system())
+            )
+        );
     }
 
     #[cfg(target_os = "macos")]
