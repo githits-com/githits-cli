@@ -551,11 +551,13 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. Start and status select the same hit highlights, repository
-evidence, documentation previews, read actions, locator details, source
-indexing status, resolution details and aggregate progress estimates. The
-child groups select their parents. The highlights group is atomic even when
-only title spans are consumed. Summary text cannot substitute for a preview.
+status action. Pass the output format and text options to `run()`. Start and
+status select the same repository evidence, documentation previews, read
+actions, locator details, source indexing status, resolution details and
+aggregate progress estimates. The child groups select their parents.
+Only JSON and colored text select the hit highlights group for title spans.
+Matched source lines and documentation previews retain their own highlights
+in every mode. Summary text cannot substitute for a preview.
 
 `SearchOutcome::text()` uses the typed observation to render provenance,
 coverage, preparation, semantic scopes, numbered source and preview text.
@@ -637,8 +639,14 @@ intact. Token rotation still saves the new credential on a sentinel timeout
 because the previous refresh token has already been spent.
 Linux file-mode logout leaves duplicate Secret Service entries untouched
 and names the affected records and server for manual removal.
-For the shared auth lock,
-the native host checks the Windows process handle's termination signal
+For the shared auth lock, macOS reads its own start time through `sysinfo`
+at the same whole-second precision as TypeScript's `ps` lookup. It uses
+`ps` if that lookup fails and for other processes, including setuid
+programs whose start time may be hidden from the native lookup.
+An unavailable start time or a repeated local time during a daylight saving
+transition cannot prove PID reuse. Other Unix systems still use `ps`.
+
+The native host checks the Windows process handle's termination signal
 without blocking. An exited
 owner can still appear in a process snapshot. For a live process, the same
 handle provides the creation timestamp at the same precision and in the same
@@ -938,6 +946,13 @@ after a picker selection, show how to clean the affected file by hand,
 even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
+
+## Release profile
+
+The workspace release profile optimizes for size and strips symbols from
+native builds. Keep panic unwinding so terminal and lock cleanup still runs.
+Direct release builds, native previews and npm rehearsals use this profile.
+For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
 
 ## Local checks
 

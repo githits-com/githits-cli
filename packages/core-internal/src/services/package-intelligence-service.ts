@@ -3015,7 +3015,7 @@ export function packageUpgradeSummaryQuery(single: boolean): string {
  migrationGuides { url label }
  security {
  current { ${version} }
- target { ${version} advisories { id severity severityLabel fixedIn isMalicious ${ADVISORY_PUBLICATIONS_FIELDS} } }
+ target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${ADVISORY_PUBLICATIONS_FIELDS} } }
  added { id } removed { id } notAddressed { id }
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected

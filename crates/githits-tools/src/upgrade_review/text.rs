@@ -1013,6 +1013,9 @@ impl Text {
                 row.push_str(&format!(" fixed in {}", advisory.fixed_in.join(", ")));
             }
             self.wrapped("    ", &row, "      ", "");
+            if let Some(title) = super::project::compact_summary(advisory.summary.as_deref()) {
+                self.wrapped("      ", &title, "        ", "");
+            }
         }
         if advisories.len() > 2 {
             self.line(&format!("    +{} more confirmed", advisories.len() - 2), "");
