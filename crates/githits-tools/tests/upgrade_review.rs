@@ -999,3 +999,85 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
     assert!(words.contains("for the current release."));
     assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
 }
+
+#[tokio::test]
+async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
+    let pair = json!({"registry":"pypi","package_name":"sample","current_version":"1","target_version":"2"});
+    let mut row = review("pypi", "sample", "1", "2");
+    row["security"]["bundled_components"] = json!([
+        {"component":"OpenSSL","current_versions":["3.3.1"],"target_versions":["3.5.10"],"fixed_count":22,"unchanged_count":0,"introduced_count":0,"target_affected_count":0},
+        {"component":"Other","current_versions":["1"],"target_versions":null,"fixed_count":0,"unchanged_count":11,"introduced_count":0,"target_affected_count":null},
+        {"component":"Mixed","current_versions":["1"],"target_versions":["2"],"fixed_count":0,"unchanged_count":1,"introduced_count":1,"target_affected_count":1},
+        {"component":"New","current_versions":[],"target_versions":["2","3"],"fixed_count":0,"unchanged_count":0,"introduced_count":1,"target_affected_count":12},
+        {"component":"Removed","current_versions":["1"],"target_versions":[],"fixed_count":0,"unchanged_count":1,"introduced_count":0,"target_affected_count":0}
+    ]);
+    let mut other = review("npm", "other", "1", "2");
+    other["security"]["bundled_components"] = Value::Null;
+    for verbose in [false, true] {
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":2,"reviews":[row,other]}),
+            expected_pairs: vec![("pypi", "sample", "1", "2"), ("npm", "other", "1", "2")],
+            expected_fields: if verbose {
+                &[
+                    DirectSecurityAllPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    TransitiveDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                ]
+            } else {
+                &[
+                    DirectSecurityPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    Compatibility,
+                    StatementCoverage,
+                    RiskCoverage,
+                    MigrationGuides,
+                ]
+            },
+            expected_changes: "focused",
+            expected_severity: None,
+        };
+        let outcome=input(json!({"packages":[pair,{"registry":"npm","package_name":"other","current_version":"1","target_version":"2"}],"skip_transitive_security":true,"verbose":verbose})).prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        let rows = &data["reviews"][0]["security"]["bundledComponents"];
+        assert_eq!(
+            rows[1],
+            json!({"component":"Other","currentVersions":["1"],"targetVersions":null,"fixedCount":0,"notAddressedCount":11,"introducedCount":0,"targetAffectedCount":null})
+        );
+        assert_eq!(rows[3]["targetAffectedCount"], 12);
+        assert!(
+            data["reviews"][1]["security"]
+                .get("bundledComponents")
+                .is_none()
+        );
+        for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+            let text = outcome.text(UpgradeReviewTextOptions {
+                syntax,
+                width: 100,
+                color: false,
+                verbose,
+            });
+            assert_eq!(text.matches("Bundled:").count(), 5);
+            assert!(text.contains("Bundled: OpenSSL 3.3.1 -> 3.5.10, 22 fixed, none left"));
+            assert!(text.contains("New not found -> 2, 3, 0 fixed, 1 introduced, 12 left"));
+            assert!(text.contains("none known in target"));
+            if verbose {
+                assert!(text.contains("11 without a verified fix, 0 introduced"));
+            } else {
+                assert!(text.contains(
+                    "Other 1 -> unknown, 0 fixed, 11 not confirmed fixed, target count unknown"
+                ));
+                assert!(text.contains(
+                    "Mixed 1 -> 2, 0 fixed, 1 introduced, 1 not confirmed fixed, 1 left"
+                ));
+            }
+        }
+    }
+}

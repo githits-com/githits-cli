@@ -377,6 +377,13 @@ Transitive security is selected by default and dependency issues are opt-in.
 The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
 one formatter, with caller width, color, verbosity and follow-up syntax.
 
+Both direct security publication selections include `security.bundled_components`.
+The service returns one row per component with known advisories in either
+release. Both JSON views map `unchanged_count` to `notAddressedCount`, which
+includes fixes that could not be verified. Use `target_affected_count` directly
+for the known findings on the target. Unknown counts and versions remain null.
+A null component list adds no output. An empty list stays empty in JSON.
+
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or
