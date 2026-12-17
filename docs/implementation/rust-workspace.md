@@ -187,8 +187,13 @@ a request and uses the same indexing deadline as list.
 
 The `DependencyApi` boundary reads one package release through
 `GET /v1/packages/{registry}/{name}/dependencies`. A request can select direct
-items, declaration groups, graph, importers, and issues independently. The
-lifecycle filter applies to declaration groups. Traversal depth applies to
+items, declaration groups, graph, importers, and issues independently. Maven
+JSON also selects `package.registry_repository` for the root release and emits
+`registryRepository` when available. Text and other registries omit this selector.
+Dependency targets use the full package registry list, including NuGet,
+Maven, Packagist and Pub. Graph nodes and importers can use additional
+namespaces such as `flutter_sdk`, which is not an addressable package registry.
+The lifecycle filter applies to declaration groups. Traversal depth applies to
 graph-derived evidence. Interpret graph indices against the returned node array
 and preserve unavailable evidence separately from empty evidence.
 
@@ -374,18 +379,18 @@ and page progress. After a full first page it reads up to three subsequent
 pages concurrently and validates them in offset order. A short nonfinal page
 discards later reads and resumes serially from the returned offset. With no
 tier filter, counts reflect the collected labels,
-which may arrive between pages. Exact selections keep package-inspection
-metadata. A capped timeline supplies statements only when the release,
-normalized version, link and source match. The recent-release window
-corroborates the link. GitHub Releases also require equal original note bodies.
-One package inspection selects the original body for eligible exact statement
-requests because the note source is learned from that response. The capped
-timeline selects the body only for GitHub Releases. This keeps both source
-types at two initial reads and the returned statement view omits both bodies.
-An exact selection uses the unavailable-statements notice when the match
-cannot be established and the release has not explicitly reported an absence
-of notes. Request failures and inconsistent pages remain errors. The tool
-never infers commit references or generation coverage.
+which may arrive between pages. Exact selections keep package inspection as the authority for
+release metadata, `hasChangelog` and version recovery. The statement view pins
+`/v1/changelog?version=...` to the resolved release on every page, even without
+notes. It needs neither recent releases nor bodies. Pub follows the same exact,
+latest and range selection rules as the other package registries.
+
+Changelog and upgrade statements share commit citations (`commits` and
+`commitsOmitted`), release generation status and reason, and analysis notices.
+Pending analysis offers a host-specific retry. Unavailable analysis explains
+the reason when supplied. A generated release with zero statements does not
+establish that nothing changed. Changes to generation evidence across pages
+invalidate the selection.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
@@ -442,8 +447,11 @@ every returned publication in verbose mode. See the [compact JSON contract](pkg-
 
 The native review lacks per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
-matches do not stand in for statements or the sampled release set. Pub is
-unavailable for upgrade review.
+matches do not stand in for statements or the sampled release set. All 13
+package registries support upgrade reviews, including Pub with the default
+transitive security selection. Shared report validation preserves numeric
+Git tags for Swift and Packagist and adds a lowercase `v` to bare numeric
+Go versions.
 
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
@@ -480,8 +488,9 @@ For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
 query with a `CodeDiffApi`. The tool library owns shared validation, repository
 normalization with search, and the JSON projection. Native code diff admits
 GitHub, GitLab, and Codeberg repository roots because these are the providers
-supported by the public code diff endpoint. Launchpad, kernel.org, public Googlesource,
-and the pub registry remain available through the wider TypeScript contract.
+supported by the public code diff endpoint. Package comparisons use the full
+package registry list, including Pub. Launchpad, kernel.org and public
+Googlesource remain available through the wider TypeScript contract.
 `CodeDiffOutcome::json()`
 retains the selected view and coverage, and binds raw patch placeholders to the
 returned Git-quoted path. `code_diff_retry()` returns the failed side and typed

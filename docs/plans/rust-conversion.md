@@ -102,26 +102,21 @@ back every shared descriptor claim with output or revise the shared descriptor.
 
 | Surface | Evidence still needed |
 | --- | --- |
-| `grep` | Verify selected resolution, path and timing groups after deployment, including continuation. Check timing on preparation errors separately. |
-| `read` | Verify selected release and retry evidence, pending reads and symbol guidance after deployment. Check continuation actions. |
-| `list` | Verify structured preparation failures against a pending target after deployment. |
+| `grep` and `list` | Check estimates on preparation errors and indexed alternatives for pending targets. |
+| `read` | Check continuation actions on long files and symbol results. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
-| `code diff` | Verify release and failed-comparison identities after deployment. Check support for Pub, Launchpad, kernel.org and Googlesource targets. |
+| `code diff` | Check support for Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` | Match [pagination churn handling](../implementation/package-vulnerability-assessments.md) across all advisory streams. Native returns a retryable error on changed pages. TypeScript restarts once and reports incomplete results from the latest attempt if churn persists. Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
-| `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
-| `resolve_target` | Verify Pub and replay addresses on deployment. Check secondary canonical keys when addresses differ. Compare fractional ranking scores when both producers supply the same precision. |
+| `resolve_target` | Check secondary canonical keys when addresses differ. Compare fractional ranking scores when both producers supply the same precision. |
 | `get_example` | Verify explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
 
 Keep the [discovery comparisons](../implementation/rust-workspace.md#read)
 strict for supported selectors, guidance, provenance, estimates, typed ref
 alternatives, hit evidence, progress and replayable follow-up actions.
 
-**Package overview.** Complete the overview with the remaining selectors.
-Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
-
-- When an inspected release lacks an
-  eligible public source ref, include the source-ref note and publisher
-  recovery guidance.
+**Package overview.** Verify that releases without an eligible public source
+ref explain the missing source and how to obtain the exact revision from
+the publisher, including when there are no advisory coverage gaps.
 
 **Bundled vulnerabilities.** Move the upstream commit from the compact
 header to verbose text and retain it in JSON. Once the public API exposes
@@ -130,15 +125,11 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
-**Upgrade review.** Close the sampled changelog entries, advisory assessment
-and Pub admission gaps. The aggregate response does not expose
-`changelog.sampledEntries`. Do not substitute a prefix of the full entry list. Preserve direct and transitive original publication links
-in detailed text and JSON and the [shared lifecycle formatter](../implementation/rust-workspace.md#embedding)
-for package info, vulnerability reports and upgrade reviews. Public aggregate
-selectors supply range evidence, risk counts, stable text ranking and
-migration guides. Compact batches request coverage without items. Detailed
-text and JSON reuse the standalone changelog renderer and projection without
-paging or a second request. See the [MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews).
+**Upgrade review.** Compare advisory assessments and sampled changelog
+entries when the aggregate provides them. Do not substitute a prefix of
+the full entry list for `changelog.sampledEntries`. Check the
+[MCP client size limit](open-backlog.md#mcp-output-size-for-large-upgrade-reviews)
+on large reports.
 
 **Research.** Verify deployed stream and blocking display support, progress,
 thread continuation and recovery against the [native contract](../implementation/research.md#native-cli-and-mcp).

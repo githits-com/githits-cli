@@ -133,10 +133,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     npm["migration_guides"] = json!([{"label":"Moving to v2","url":"https://example.org/v2"}]);
     npm["changelog_statements"] = json!({
         "matching_count":1,"total_count":8,
-        "coverage":[{"version":"1.5","status":"not_assessed","statements_total":8,
+        "coverage":[{"version":"1.5","status":"not_assessed","generation":{"status":"generated"},"statements_total":8,
             "statements_assessed":7,"statements_not_assessed":1,"statements_no_impact":4,
             "statements_unclassified":0}],
-        "items":[{"version":"1.5","position":2,"source_index":0,"source_position":2,
+        "items":[{"version":"1.5","commits":["abc"],"commits_omitted":1,"position":2,"source_index":0,"source_position":2,
             "source":"github_release","url":"https://example.org/1.5","heading":"Breaking",
             "text":"Remove old","text_truncated":true,"full_text":"Remove old interface.",
             "context":{"text":"Before","text_truncated":true,"full_text":"Before upgrading"},
@@ -267,6 +267,12 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     assert_eq!(item["fullText"], "Remove old interface.");
     assert_eq!(item["classification"]["tierConfidence"], 0.95);
     assert_eq!(item["context"]["fullText"], "Before upgrading");
+    assert_eq!(
+        log["statements"]["coverage"][0]["generation"]["status"],
+        "generated"
+    );
+    assert_eq!(log["statements"]["items"][0]["commits"], json!(["abc"]));
+    assert_eq!(log["statements"]["items"][0]["commitsOmitted"], 1);
     assert_eq!(log["analysis"][0]["version"], "1.5");
     assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
     assert_eq!(supported["latestVersion"], "3.0.0");
@@ -410,6 +416,12 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
     }
     partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
+    for index in [0, 6] {
+        partial["changelog_statements"]["coverage"][index]["generation"] =
+            json!({"status":"pending","reason":"budget"});
+    }
+    partial["changelog_statements"]["coverage"][8]["generation"] =
+        json!({"status":"not_generated","reason":"unavailable"});
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -473,7 +485,14 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         true
     );
     let analysis = &payload["reviews"][1]["changelog"]["analysis"];
-    assert_eq!(analysis.as_array().unwrap().len(), 1);
+    assert_eq!(analysis.as_array().unwrap().len(), 3);
+    assert_eq!(analysis[1]["count"], 2);
+    assert_eq!(
+        analysis[1]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert!(analysis[2].get("retry").is_none());
+    assert!(words.contains("Commit-based changelog analysis was unavailable (unavailable)."));
     assert_eq!(analysis[0]["count"], 9);
     assert_eq!(analysis[0]["lastVersion"], "1");
     assert_eq!(
@@ -622,6 +641,51 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         .run(&verbose_api)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn pub_uses_the_standard_upgrade_review_selection() {
+    let mut row = review("pub", "http", "1.2.0", "1.2.1");
+    row["version_delta"] = json!("patch");
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    let report = input(
+        json!({"registry":"pub","package_name":"http","current_version":"1.2.0",
+        "target_version":"1.2.1","skip_transitive_security":true}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    assert_eq!(report.json()["reviews"][0]["registry"], "pub");
+    for syntax in [UpgradeReviewSyntax::Mcp, UpgradeReviewSyntax::Cli] {
+        assert!(
+            report
+                .text(UpgradeReviewTextOptions {
+                    syntax,
+                    width: 80,
+                    color: false,
+                    verbose: false
+                })
+                .contains("pub:http 1.2.0 -> 1.2.1 (patch)")
+        );
+    }
 }
 
 #[tokio::test]
@@ -941,7 +1005,7 @@ fn rejects_invalid_addressing_before_request() {
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
-            "Package upgrade review is unavailable for the pub registry.",
+            "Invalid target_version 'v1.2.0': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '1.2.0').",
         ),
     ] {
         let Err(error) = input(value).prepare() else {

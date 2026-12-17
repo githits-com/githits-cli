@@ -241,9 +241,7 @@ impl VulnerabilityOutcome {
                     .into(),
                 );
             }
-            if let Some(version) = &package.version
-                && package.registry != "pub"
-            {
+            if let Some(version) = &package.version {
                 let target = match paths.as_slice() {
                     [only] => Some(*only),
                     [] => bundled_target,

@@ -497,6 +497,14 @@ async fn pub_target_exposes_the_public_api_validation_reason() {
     let fallback = "The public API rejected the request.";
     for (detail, message) in [
         (Some(reason), reason),
+        (
+            Some("registry: is not supported by dependency analysis."),
+            "Registry 'pub' is not supported by dependency analysis.",
+        ),
+        (
+            Some("registry: pub is not supported by dependency analysis."),
+            "registry: pub is not supported by dependency analysis.",
+        ),
         (Some(" \t"), fallback),
         (None, fallback),
     ] {

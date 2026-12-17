@@ -136,11 +136,6 @@ impl UpgradePairInput {
 
     fn prepare(self, current_field: &str, target_field: &str) -> Result<UpgradePair, ToolError> {
         let registry = parse_registry(&self.registry)?;
-        if registry == "pub" {
-            return Err(ToolError::argument(
-                "Package upgrade review is unavailable for the pub registry.",
-            ));
-        }
         let name = self.package_name.trim();
         validate_package_name(name)?;
         let current_version = prepare_version(registry, current_field, &self.current_version)?;

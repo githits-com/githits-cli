@@ -240,14 +240,14 @@ it("compares wrapped upgrade rows without ignoring ranking or quoted evidence", 
   ).toEqual(["terminal text"]);
 });
 
-it("distinguishes missing commit analysis from missing classification notices", () => {
+it("requires both commit analysis and classification notices", () => {
   const report = (kind: string) => ({
     reviews: [{ changelog: { analysis: [{ kind }] } }],
   });
   const native = { reviews: [{ changelog: {} }] };
   expect(
     compareUpgradeReviewJson(native, report("commit_analysis_unavailable"))
-      .known,
+      .unexpected,
   ).toEqual(["reviews.0.changelog.analysis"]);
   expect(
     compareUpgradeReviewJson(native, report("classification_incomplete"))
@@ -315,80 +315,40 @@ it("requires exact resolver addresses and isolates secondary identity and numeri
   ).toEqual([]);
 });
 
-it("keeps unavailable changelog generation separate from release evidence", () => {
+it("requires changelog analysis, coverage and statement citations", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_changelog"]).caseName).toBe(
     "pkg_changelog",
   );
-  const native = {
-    mode: "exact",
-    entries: { count: 1, items: [{ version: "1.0.0", hasChangelog: false }] },
-  };
-  const expected = {
-    ...native,
-    analysis: [{ version: "1.0.0", kind: "commit_analysis_unavailable" }],
+  expect(compareChangelogJson({}, { analysis: [], statements: {} })).toEqual({
+    known: [],
+    unexpected: ["analysis", "statements"],
+  });
+  const sparse = { statements: { items: [{}], coverage: [{}] } };
+  const full = {
     statements: {
-      count: 0,
-      totalCount: 0,
-      matchingCount: 0,
-      items: [],
-      coverage: [{ version: "1.0.0", status: "without_notes" }],
+      items: [{ commits: ["abc"], commitsOmitted: 1 }],
+      coverage: [{ generation: { status: "generated" } }],
     },
   };
-  expect(compareChangelogJson(native, expected)).toEqual({
-    known: ["analysis", "statements"],
-    unexpected: [],
-  });
-  expect(
-    compareChangelogJson(native, {
-      ...expected,
-      statements: {
-        ...expected.statements,
-        count: 1,
-        items: [{ text: "Evidence" }],
-      },
-    }),
-  ).toEqual({ known: [], unexpected: ["analysis", "statements"] });
-  expect(
-    compareChangelogJson(
-      { ...native, entries: { count: 0, items: [] } },
-      expected,
-    ),
-  ).toEqual({
-    known: ["analysis", "statements"],
-    unexpected: ["entries.count", "entries.items"],
-  });
-});
-
-it("reports the exact changelog generation text gap without ignoring a release title", () => {
-  const notes = "  Upstream release notes aren't available to this request.";
-  const native = `npm:fixture | exact 1.0.0 | 1 release\n\n1.0.0\n${notes}`;
-  const expected = [
-    "npm:fixture | exact 1.0.0 | 1 release",
-    "",
-    "Changelog statements",
-    "  0 statements of 0 parsed | versions: 0 classified | 0 not assessed | 1 without",
-    "  notes in this response | 0 without parsed statements",
-    "  Missing or unparseable notes are not evidence of no risk.",
-    "",
-    "1.0.0",
-    "  Commit-based changelog analysis was unavailable (version_not_found).",
-    notes,
-  ].join("\n");
-  const known = [
-    "empty statement coverage",
-    "commit-based changelog generation",
+  const paths = [
+    "statements.items.0.commits",
+    "statements.items.0.commitsOmitted",
+    "statements.coverage.0.generation",
   ];
-  expect(compareChangelogText(native, expected)).toEqual({
-    known,
-    unexpected: [],
-  });
+  expect(compareChangelogJson(sparse, full).unexpected.sort()).toEqual(
+    paths.sort(),
+  );
+  const review = (changelog: unknown) => ({ reviews: [{ changelog }] });
   expect(
-    compareChangelogText(native.replace("1.0.0", "2.0.0"), expected),
-  ).toEqual({ known, unexpected: ["terminal text"] });
-  expect(compareChangelogText(expected, expected)).toEqual({
-    known: [],
-    unexpected: [],
-  });
+    compareUpgradeReviewJson(review(sparse), review(full)).unexpected.sort(),
+  ).toEqual(paths.map((path) => `reviews.0.changelog.${path}`));
+  const notice =
+    "    Commit-based changelog analysis was unavailable (budget).";
+  for (const compare of [compareChangelogText, compareUpgradeReviewText]) {
+    expect(compare("1.0", `1.0\n${notice}`).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
 });
 
 it("rejects missing advisory publications, report details and artifact evidence", () => {
@@ -684,6 +644,12 @@ it("requires code diff correspondence and partial error identity", () => {
     known: [],
     unexpected: ["details.side", "details.codeDiffResolution"],
   });
+});
+
+it("requires the dependency registry repository when supplied", () => {
+  expect(
+    compareDependencyJson({}, { registryRepository: { id: "maven:central" } }),
+  ).toEqual({ known: [], unexpected: ["registryRepository"] });
 });
 
 it("requires typed dependency alternatives and retry actions", () => {

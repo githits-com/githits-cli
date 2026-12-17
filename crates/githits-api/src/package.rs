@@ -38,7 +38,6 @@ pub enum DataGroup {
     RecentChangelogBodies,
     ChangelogMetadata,
     ChangelogBody,
-    RecentChangelogs,
     VersionRecovery,
     Lifecycle,
 }
@@ -64,7 +63,6 @@ impl DataGroup {
             Self::AdvisoryHistory => "advisory_history",
             Self::ChangelogMetadata => "selected_version.changelog",
             Self::ChangelogBody => "selected_version.changelog.body",
-            Self::RecentChangelogs => "selected_version.recent_changelogs",
             Self::VersionRecovery => "version_recovery",
             Self::Lifecycle => "selected_version.lifecycle",
         }

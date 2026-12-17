@@ -517,6 +517,42 @@ async fn keeps_typed_missing_version_alternatives() {
 }
 
 #[tokio::test]
+async fn pub_findings_offer_upgrade_reviews_on_both_hosts() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut first = page(&[row("finding")], 1, None, false);
+    summary(&mut first, 1, &[]);
+    first["package"] = json!({"registry":"pub","name":"http","version":"2.0.0"});
+    let api = Fixture::new([Ok(first)]);
+    let report = input("pub:http@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    for (syntax, action) in [
+        (
+            VulnerabilitySyntax::Cli,
+            "githits pkg upgrade-review 'pub:http@2.0.0'",
+        ),
+        (
+            VulnerabilitySyntax::Mcp,
+            r#"pkg_upgrade_review registry="pub" package_name="http""#,
+        ),
+    ] {
+        assert!(
+            report
+                .text(VulnerabilityTextOptions {
+                    syntax,
+                    verbose: false,
+                    color: false,
+                    width: 120
+                })
+                .contains(action)
+        );
+    }
+}
+
+#[tokio::test]
 async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
     for (registry, version) in [("pypi", "2.0.0"), ("pub", "2.0.0"), ("vcpkg", "2.0.0#2")] {
         let mut first = page(&[row("finding")], 1, None, false);
