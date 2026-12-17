@@ -156,6 +156,7 @@ pub struct VulnerabilityTransitiveAdvisory {
     pub matched_affected_version_ranges: Vec<String>,
     pub fixed_in_versions: Option<Vec<String>>,
     pub nearest_fixed_version: Option<String>,
+    pub higher_fixed_versions: Vec<String>,
     pub advisory_publications: Option<Vec<VulnerabilityPublication>>,
 }
 

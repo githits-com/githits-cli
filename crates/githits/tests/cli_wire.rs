@@ -5075,7 +5075,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
                             "entries":[{"registry":"npm","name":"past","version":"2.0.0","osv_id":"GHSA-past",
                                 "severity_score":8.0,"assessment_status":"non_affecting","assessment_reasons":[],
-                                "matched_affected_version_ranges":[],"advisory_publications":[]}]}
+                                "matched_affected_version_ranges":[],"higher_fixed_versions":[],"advisory_publications":[]}]}
                     }
                 }
             });
@@ -5128,6 +5128,10 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             assert_eq!(
                 graph["packages"][0]["occurrences"][0]["affectsResolvedVersion"],
                 false
+            );
+            assert_eq!(
+                graph["packages"][0]["occurrences"][0]["fixVersionsAboveResolved"],
+                json!([])
             );
             reports.push(report);
         } else {
@@ -5196,7 +5200,7 @@ mod vulnerability_batch {
         if matches!(status, "affected" | "unknown") {
             assessment["findings"] = json!([{
                 "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
-                "severity_type":null, "is_malicious":false, "assessment_status":status,
+                "severity_type":null, "is_malicious":false, "assessment_status":status, "fixed_in_versions":[],
                 "assessment_complete":complete, "advisory_publications":[{
                     "original_id":"example",
                     "source_publisher":"github","url":"https://example.org/advisory"
@@ -5216,6 +5220,8 @@ mod vulnerability_batch {
         let mut affected = result(0, "affected", Some("4.0.6"));
         let finding = &mut affected["assessment"]["findings"][0];
         finding["severity_score"] = json!(8.0);
+        finding["summary"] = json!("Request parsing error");
+        finding["fixed_in_versions"] = json!(["4.0.7", "2.5.5"]);
         finding["advisory_publications"] = json!([
             {"original_id":"CVE-example","source_publisher":"cve_list","url":"https://example.org/alias"},
             {"original_id":"GHSA-example","source_publisher":"osv","url":"https://example.org/source"},
@@ -5260,6 +5266,11 @@ mod vulnerability_batch {
                     let report: Value = serde_json::from_str(&text).unwrap();
                     let row = &report["results"][0]["assessment"]["findings"][0];
                     assert_eq!(row["severityScore"].as_u64(), Some(8));
+                    assert_eq!(row["summary"], "Request parsing error");
+                    assert_eq!(row["fixedInVersions"], json!(["4.0.7", "2.5.5"]));
+                    let unknown = &report["results"][1]["assessment"]["findings"][0];
+                    assert_eq!(unknown.get("summary"), Some(&Value::Null));
+                    assert_eq!(unknown["fixedInVersions"], json!([]));
                     assert_eq!(row["advisoryPublications"].as_array().unwrap().len(), 3);
                     assert!(
                         report["results"][1]["assessment"]["findings"][0]["severityScore"]
@@ -5269,6 +5280,16 @@ mod vulnerability_batch {
                     assert!(
                         text.contains("GHSA-example | unknown | severity unknown"),
                         "{text}"
+                    );
+                    assert!(
+                        text.contains(
+                            "Request parsing error\nSource-reported fixes: 4.0.7, 2.5.5\n"
+                        )
+                    );
+                    assert!(
+                        text.contains(
+                            "GHSA-example | unknown | severity unknown\nFix not reported\n"
+                        )
                     );
                     assert!(text.contains("https://example.org/original"));
                     assert_eq!(
@@ -5622,6 +5643,8 @@ mod vulnerability_batch {
             .map(|index| result(index, "affected", Some("1.2.3")))
             .collect();
         rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
+        rows[0]["assessment"]["findings"][0]["summary"] = json!("  No  summary available  ");
+        rows[1]["assessment"]["findings"][0]["summary"] = json!("  Two\nlines  ");
         rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
             json!("https://example.org/source");
         let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
@@ -5640,6 +5663,8 @@ mod vulnerability_batch {
         assert_eq!(body["targets"].as_array().unwrap().len(), 30);
         assert_eq!(body["targets"][0]["name"], "@scope/demo");
         let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Two lines\nFix not reported"));
+        assert!(!text.contains("summary available"));
         assert_eq!(text.matches("https://example.org/source").count(), 30);
         assert_eq!(text.matches("https://example.org/advisory").count(), 28);
         assert!(text.contains("Aliases: CVE-example"));
@@ -5650,6 +5675,11 @@ mod vulnerability_batch {
         let first = result(0, "non_affecting", Some("4.0.6"));
         let mut both = result(1, "affected", Some("1.2"));
         both["error"] = json!({"code":"UPSTREAM_ERROR","detail":"Failure"});
+        let mut missing_fixes = result(1, "unknown", Some("1.2"));
+        missing_fixes["assessment"]["findings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fixed_in_versions");
         let mut missing_finding = result(1, "unknown", Some("1.2"));
         missing_finding["assessment"]["findings"] = json!([]);
         let mut missing_version = result(1, "non_affecting", None);
@@ -5664,6 +5694,7 @@ mod vulnerability_batch {
             json!([first, both]),
             json!([first,{"index":1,"assessment":null}]),
             json!([first, missing_finding]),
+            json!([first, missing_fixes]),
         ] {
             let (url, server) =
                 api_fixture_server("200 OK", json!({"results":results}).to_string());

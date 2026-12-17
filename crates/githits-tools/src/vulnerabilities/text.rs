@@ -736,44 +736,43 @@ impl VulnerabilityOutcome {
             } else {
                 lines.push(title);
             }
-            let mut detail = |name: &str, value: &str| {
+            let detail = |name: &str, value: &str| {
                 let prefix = format!("{indent}{name:<15}");
-                lines.push(wrap_words(
-                    value,
-                    width,
-                    &prefix,
-                    &" ".repeat(prefix.len() + 1),
-                ));
+                wrap_words(value, width, &prefix, &" ".repeat(prefix.len() + 1))
             };
             if row.assessment_status == "affected" {
                 if !row.matched_affected_version_ranges.is_empty() {
-                    detail("matched", &list(&row.matched_affected_version_ranges));
+                    lines.push(dependency_list(
+                        "matched",
+                        &row.matched_affected_version_ranges,
+                        width,
+                    ));
                 }
-                detail(
+                lines.push(detail(
                     "nearest fix",
                     row.nearest_fixed_version
                         .as_deref()
                         .unwrap_or("no higher fixed version known"),
-                );
+                ));
+                let fixes = &row.higher_fixed_versions;
                 if options.verbose
-                    && let Some(fixes) = &row.fixed_in_versions
                     && !fixes.is_empty()
                     && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
                 {
-                    detail("reported fixes", &list(fixes));
+                    lines.push(dependency_list("higher fixes", fixes, width));
                 }
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
-                detail("reason", "This finding could not be evaluated.");
+                lines.push(detail("reason", "This finding could not be evaluated."));
             } else {
                 for reason in &row.assessment_reasons {
-                    detail("reason", &assessment_reason(reason));
+                    lines.push(detail("reason", &assessment_reason(reason)));
                 }
             }
             if options.verbose
                 && let Some(ids) = &row.aliases
                 && !ids.is_empty()
             {
-                detail("aliases", &list(ids));
+                lines.push(dependency_list("aliases", ids, width));
             }
         }
         if page.truncated && self.query.compact_mcp {
@@ -1272,6 +1271,27 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
     output.join("\n")
 }
 
+/// Keep each version, range or alias intact when a dependency detail wraps.
+fn dependency_list(label: &str, values: &[String], width: usize) -> String {
+    let mut line = format!("            {label:<15} ");
+    let continuation = " ".repeat(line.len());
+    let mut rows = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        let value = sanitize(value);
+        if index > 0 {
+            if line.width() + 2 + value.width() > width {
+                rows.push(line);
+                line = continuation.clone();
+            } else {
+                line.push_str(", ");
+            }
+        }
+        line.push_str(&value);
+    }
+    rows.push(line);
+    rows.join("\n")
+}
+
 fn list(items: &[String]) -> String {
     items
         .iter()
@@ -1483,7 +1503,7 @@ fn join_gap_phrases(phrases: &[&str]) -> String {
     }
 }
 
-fn prose(value: &str) -> String {
+pub(super) fn prose(value: &str) -> String {
     sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
         .split_whitespace()
         .collect::<Vec<_>>()

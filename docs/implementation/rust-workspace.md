@@ -210,7 +210,10 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 `target` and contains an `assessment` or the error, code, retryability and problem
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
-`osvId` and `sourceUrl`. Each publication retains its `originalId`,
+`osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
+`fixedInVersions` list, including an empty list. Text hides placeholder titles
+and separates source-reported fixes from verified package upgrades.
+Each publication retains its `originalId`,
 `sourcePublisher` and `url`. Compact text shows one publisher URL per
 finding, preferring the representative ID and then a non-OSV publication.
 Verbose text includes the source URL, distinct publication URLs, aliases and
@@ -316,11 +319,13 @@ status and reason strings. Text omits reasons on confirmed matches and
 points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
-The API supplies matched ranges, publisher fixes, the nearest confirmed
-higher fix when available, and original links. Verbose text skips a repeated
-publisher fix when the nearest fix already gives the entire list.
+The API supplies matched ranges, publisher fixes and original links. JSON
+keeps publisher fixes in `fixedIn` and maps `higher_fixed_versions` to
+`fixVersionsAboveResolved` in the checked order, including an empty list.
+Text shows the nearest confirmed higher fix when available. Verbose text
+lists higher fixes unless the list only repeats that nearest version.
 The API does not expose graph calculation time, per-package excluded counts,
-full historical advisory ranges, dates, or the full list of checked higher fixes.
+full historical advisory ranges or dates.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report

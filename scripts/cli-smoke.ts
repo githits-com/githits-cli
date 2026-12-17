@@ -4555,17 +4555,10 @@ async function runVulnerabilityCliSubset(
         if (!(key in expected.results[2].details))
           delete report.results[2].details[key];
       }
-      const diff = compareJsonFields(report, expected, (path) =>
-        /^results\.\d+\.assessment\.findings\.\d+\.(?:summary|fixedInVersions)$/.test(
-          path,
-        ),
+      reportToolComparison(
+        context,
+        compareJsonFields(report, expected, () => false),
       );
-      reportToolComparison(context, {
-        ...diff,
-        known: [
-          ...new Set(diff.known.map((path) => path.replace(/\.\d+/g, ".*"))),
-        ],
-      });
     }
   }
   console.log("CLI vulnerability live smoke passed");

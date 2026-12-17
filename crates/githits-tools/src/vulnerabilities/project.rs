@@ -291,7 +291,9 @@ impl VulnerabilityOutcome {
                     "assessmentReasons":some_items(&row.assessment_reasons),
                     "affectsResolvedVersion":row.assessment_status == "affected",
                     "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
-                    "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
+                    "fixedIn":row.fixed_in_versions.as_ref().filter(|versions| !versions.is_empty()),
+                    "nearestFixedVersion":row.nearest_fixed_version,
+                    "fixVersionsAboveResolved":row.higher_fixed_versions,
                     "advisoryPublications":row.advisory_publications.as_ref().map(|ps|ps.iter().map(|p|publication_json(Some(&row.osv_id),p)).collect::<Vec<_>>()),
                 }));
                 packages

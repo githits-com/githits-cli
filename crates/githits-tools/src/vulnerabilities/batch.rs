@@ -241,6 +241,16 @@ impl VulnerabilityBatchOutcome<'_> {
                     score,
                     if f.is_malicious { " | malicious" } else { "" }
                 ));
+                if let Some(title) = f.summary.as_deref().map(super::text::prose)
+                    && super::visible_summary(Some(&title)).is_some()
+                {
+                    lines.push(title);
+                }
+                lines.push(if f.fixed_in_versions.is_empty() {
+                    "Fix not reported".into()
+                } else {
+                    format!("Source-reported fixes: {}", f.fixed_in_versions.join(", "))
+                });
                 if !options.verbose {
                     let primary = crate::publications::primary_by(
                         &f.osv_id,
