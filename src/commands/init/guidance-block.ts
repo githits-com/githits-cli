@@ -29,6 +29,39 @@ export function isCliGuidanceBody(body: string): boolean {
   );
 }
 
+/**
+ * Text between a pair's marker lines, without the two delimiting line endings
+ * and with LF line endings. Other whitespace is kept, so an edited block does
+ * not match shipped text.
+ */
+function pairBody(pair: string, marker: string): string {
+  return pair
+    .slice(marker.length, pair.length - marker.length)
+    .replaceAll("\r\n", "\n")
+    .replace(/^\n/, "")
+    .replace(/\n$/, "");
+}
+
+const GITHITS_HEADERS = [guidance.vscodeHeader, guidance.cliVscodeHeader].map(
+  (header) => header.trim(),
+);
+
+/**
+ * When a file starts with only a GitHits-supplied header that differs from the
+ * wanted one, return the replacement prefix. Customized front matter is kept.
+ */
+function headerReplacement(
+  prefix: string,
+  fileHeader: string | undefined,
+  eol: string,
+): string | undefined {
+  const wanted = fileHeader?.trim().replaceAll("\r\n", "\n");
+  const current = prefix.replaceAll("\r\n", "\n").trim();
+  if (!wanted || current === wanted || !GITHITS_HEADERS.includes(current))
+    return;
+  return wanted.replaceAll("\n", eol) + eol + eol;
+}
+
 function shipped(body: string): boolean {
   return (
     body === guidance.block ||
@@ -66,10 +99,7 @@ function locate(source: string, marker: string): Markers | undefined {
     marker === guidance.marker
   ) {
     const between = (a: number, b: number): string =>
-      source
-        .slice(a + marker.length, b)
-        .replace(/^\r?\n/, "")
-        .replace(/\r?\n$/, "");
+      pairBody(source.slice(a, b + marker.length), marker);
     if (shipped(between(second, third)) && !shipped(between(first, second)))
       return { start: second, end: third + marker.length };
   }
@@ -101,19 +131,23 @@ export function mergeManagedBlock(
   if (
     options.keepNonCliBlock &&
     old !== undefined &&
-    !isCliGuidanceBody(
-      old
-        .slice(marker.length, old.length - marker.length)
-        .replaceAll("\r\n", "\n")
-        .trim(),
-    )
+    !isCliGuidanceBody(pairBody(old, marker))
   )
     return { status: "already_configured" };
   const eol = ending(old ?? source);
   const block = [marker, body.trim().replaceAll("\r\n", "\n"), marker].join(
     "\n",
   );
-  if (old?.replaceAll("\r\n", "\n") === block)
+  const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const header =
+    marks?.end === undefined
+      ? undefined
+      : headerReplacement(
+          source.slice(bom.length, marks.start),
+          fileHeader,
+          eol,
+        );
+  if (old?.replaceAll("\r\n", "\n") === block && header === undefined)
     return { status: "already_configured" };
   const content = block.replaceAll("\n", eol);
   if (marks) {
@@ -121,12 +155,11 @@ export function mergeManagedBlock(
     return {
       status: marks.end === undefined ? "added" : "updated",
       content:
-        source.slice(0, marks.start) +
+        (header === undefined ? source.slice(0, marks.start) : bom + header) +
         replacement +
         source.slice(marks.end ?? marks.start),
     };
   }
-  const bom = source.startsWith("\uFEFF") ? "\uFEFF" : "";
   let before = source;
   if (!source.trim() && fileHeader?.trim())
     before = bom + fileHeader.trim().replace(/\r?\n/g, eol);
@@ -149,12 +182,15 @@ export function removeManagedBlock(
     before = before.replace(/\r?\n$/, "");
   const content = before + after;
   const remaining = content.trim().replaceAll("\r\n", "\n");
-  // Either setup may have created the file, so both GitHits headers count.
-  const headers = [fileHeader, guidance.vscodeHeader, guidance.cliVscodeHeader]
-    .filter((header): header is string => header !== undefined)
-    .map((header) => header.trim().replaceAll("\r\n", "\n"));
+  // Only header targets (the VS Code user file) seed a header. Either setup
+  // may have created that file, so both GitHits headers count there.
+  const headerOnly =
+    fileHeader !== undefined &&
+    [fileHeader.trim().replaceAll("\r\n", "\n"), ...GITHITS_HEADERS].includes(
+      remaining,
+    );
   return {
     status: "removed",
-    content: !remaining || headers.includes(remaining) ? "" : content,
+    content: !remaining || headerOnly ? "" : content,
   };
 }

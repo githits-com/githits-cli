@@ -927,10 +927,11 @@ never write those decoded bytes. Match whole marker lines with LF or CRLF.
 A standalone marker is reserved even inside a code fence.
 Insert before a single orphan marker. With exactly three markers an older
 installer may have appended a complete block after an orphan. Prefer
-the last pair only if its body is a shipped block and the first is not.
-Otherwise use the first pair. When changing the canonical block, add the
-SHA-256 of the outgoing UTF-8 body without marker lines or a final newline
-to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
+the last pair only if its body is a shipped block and the first is not;
+compare bodies with LF endings. Otherwise use the first pair. When changing
+a canonical block, add the SHA-256 of the outgoing UTF-8 body without marker
+lines or a final newline to `historicalBlockHashes` (MCP) or
+`historicalCliBlockHashes` (CLI) in the shared guidance data. Preserve unrelated
 bytes. On removal drop at most one preceding blank separator at EOF or
 before another blank line. Keep the paragraph break before following text.
 

@@ -5881,7 +5881,7 @@ async function runCliSkillsSetup(
     message:
       verified || result.status === "failed"
         ? result.message
-        : "CLI skill verification failed.",
+        : "CLI skill or instruction verification failed.",
     changes: result.changes,
   };
   if (result.retrySetup) {
