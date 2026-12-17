@@ -649,7 +649,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         expected_severity: None,
     };
     for (position, tier) in ["must_act", "should_know"].iter().enumerate() {
-        let item = json!({"version":"2","position":position,"source_index":0,"source_position":position,
+        let item = json!({"version":"2","source":"changelog_file","url":"https://example.test/notes","position":position,"source_index":0,"source_position":position,
             "text":quote,"text_truncated":true,"classification":{"tier":tier,"ambiguous":true,
                 "model":"fixture","formulation":"v1"}});
         row["changelog_statements"]["items"]
@@ -670,6 +670,17 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         verbose: false,
     };
     let text = report.text(options);
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let nested = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 40,
+            ..options
+        });
+        assert!(
+            nested.contains("\n    Changelog:\n    https://example.test/notes\n      * "),
+            "{nested}"
+        );
+    }
     assert_eq!(text.matches(&quote).count(), 1);
     assert!(text.contains(&format!("{}...", "界".repeat(240))));
     assert!(text.contains("Excerpt; use verbose"));

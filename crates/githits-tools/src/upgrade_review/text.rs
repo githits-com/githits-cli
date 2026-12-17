@@ -527,12 +527,24 @@ impl Text {
             }
             self.lines.push(String::new());
             self.wrapped("  ", &title, "  ", "1");
+            // The standalone renderer owns source and quote indentation within a release.
+            let start = self.lines.len();
+            let nested = crate::ChangelogTextOptions {
+                width: options.width.saturating_sub(2),
+                ..options
+            };
             if let Some(notice) = notice {
-                render_notice(&mut self.lines, notice, options);
+                render_notice(&mut self.lines, notice, nested);
             }
             if has_items {
-                render_statements(&mut self.lines, selected, options, !self.options.verbose);
-            } else {
+                render_statements(&mut self.lines, selected, nested, !self.options.verbose);
+            }
+            for line in &mut self.lines[start..] {
+                if !line.is_empty() {
+                    line.insert_str(0, "  ");
+                }
+            }
+            if !has_items {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }

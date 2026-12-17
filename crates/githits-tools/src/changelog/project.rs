@@ -180,6 +180,15 @@ pub(crate) fn incomplete_notice<'a>(registry: &str, name: &str, version: &'a str
     }
 }
 
+// TypeScript serializes integral probabilities as 0 and 1.
+fn confidence(value: f64) -> Value {
+    match value {
+        0.0 => json!(0),
+        1.0 => json!(1),
+        _ => json!(value),
+    }
+}
+
 pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
     let mut result = json!({
         "version": item.version,
@@ -227,13 +236,21 @@ pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
             "model": label.model,
             "formulation": label.formulation,
         });
-        optional(&mut classification, "tierConfidence", label.tier_confidence);
+        optional(
+            &mut classification,
+            "tierConfidence",
+            label.tier_confidence.map(confidence),
+        );
         optional(
             &mut classification,
             "kind",
             label.kind.as_deref().map(str::to_ascii_lowercase),
         );
-        optional(&mut classification, "kindConfidence", label.kind_confidence);
+        optional(
+            &mut classification,
+            "kindConfidence",
+            label.kind_confidence.map(confidence),
+        );
         result["classification"] = classification;
     } else {
         result["classificationStatus"] = json!("unclassified");
