@@ -1830,3 +1830,122 @@ it("uses target advisory reasons only for compact upgrade text", async () => {
     /REVIEWED_FIX_DISAGREEMENT|GitHub's reviewed advisory/,
   );
 });
+
+it("distinguishes known target findings from fixes that could not be checked", async () => {
+  const backend = structuredClone(backendResponse);
+  const component = {
+    component: "libxml2",
+    currentVersions: ["2.12.9"],
+    targetVersions: ["2.14.6"],
+    fixedCount: 2,
+    notAddressedCount: 1,
+    introducedCount: 1,
+    targetAffectedCount: 12,
+  };
+  const rows = [
+    component,
+    { ...component, component: "Mixed", targetAffectedCount: 1 },
+    {
+      ...component,
+      component: "TLS",
+      targetVersions: null,
+      targetAffectedCount: null,
+      notAddressedCount: 11,
+      introducedCount: 0,
+    },
+    {
+      ...component,
+      component: "Other",
+      targetVersions: [],
+      fixedCount: 0,
+      introducedCount: 0,
+      targetAffectedCount: 0,
+    },
+  ];
+  backend.reviews[0]!.security.bundledComponents = rows;
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    const text = await renderUpgradeReview(service, request, {
+      json: false,
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      "Bundled: libxml2 2.12.9 -> 2.14.6: 12 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Bundled: TLS 2.12.9 -> unknown: affected count unknown | 2 fixed | 11 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Mixed 2.12.9 -> 2.14.6: 1 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Other 2.12.9 -> none found: 0 affected | 1 not confirmed fixed",
+    );
+    expect(text).not.toContain("0 introduced");
+    const result = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(result.reviews[0].security.bundledComponents).toEqual(rows);
+  }
+});
+
+it("shows a bundled component and a reviewed fix disagreement once each in the same review", async () => {
+  const backend = structuredClone(backendResponse);
+  const security = backend.reviews[0]!.security;
+  security.bundledComponents = [
+    {
+      component: "libxml2",
+      currentVersions: ["2.12.9"],
+      targetVersions: ["2.14.6"],
+      fixedCount: 0,
+      notAddressedCount: 0,
+      introducedCount: 1,
+      targetAffectedCount: 1,
+    },
+  ];
+  security.target!.advisories = [
+    {
+      ...security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            json: false,
+            surface,
+            terminalWidth,
+          })
+        ).replace(/\s+/g, " ");
+        expect(
+          text.split("Bundled: libxml2 2.12.9 -> 2.14.6: 1 affected | 1 added"),
+        ).toHaveLength(2);
+        expect(
+          text.split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+        ).toHaveLength(2);
+      }
+  }
+});

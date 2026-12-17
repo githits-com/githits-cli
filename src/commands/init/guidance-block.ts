@@ -14,13 +14,35 @@ interface Markers {
   end?: number;
 }
 
+function sha256(body: string): string {
+  return createHash("sha256").update(body).digest("hex");
+}
+
+/** Whether a block body is a current or earlier CLI-only GitHits block. */
+export function isCliGuidanceBody(body: string): boolean {
+  return (
+    body === guidance.cliBlock ||
+    // The checked-in list starts empty, which JSON typing infers as never[].
+    (guidance.historicalCliBlockHashes as readonly string[]).includes(
+      sha256(body),
+    )
+  );
+}
+
 function shipped(body: string): boolean {
   return (
     body === guidance.block ||
-    guidance.historicalBlockHashes.includes(
-      createHash("sha256").update(body).digest("hex"),
-    )
+    guidance.historicalBlockHashes.includes(sha256(body)) ||
+    isCliGuidanceBody(body)
   );
+}
+
+export interface MergeManagedBlockOptions {
+  /**
+   * Keep an existing block unless it is a CLI-only block. CLI-only setup uses
+   * this so it never replaces the MCP block or a block the user edited.
+   */
+  keepNonCliBlock?: boolean;
 }
 
 /** Offsets include the marker lines but leave their surrounding line endings intact. */
@@ -71,10 +93,22 @@ export function mergeManagedBlock(
   marker: string,
   body: string,
   fileHeader?: string,
+  options: MergeManagedBlockOptions = {},
 ): ManagedBlockMergeResult {
   const marks = locate(source, marker);
   const old =
     marks?.end === undefined ? undefined : source.slice(marks.start, marks.end);
+  if (
+    options.keepNonCliBlock &&
+    old !== undefined &&
+    !isCliGuidanceBody(
+      old
+        .slice(marker.length, old.length - marker.length)
+        .replaceAll("\r\n", "\n")
+        .trim(),
+    )
+  )
+    return { status: "already_configured" };
   const eol = ending(old ?? source);
   const block = [marker, body.trim().replaceAll("\r\n", "\n"), marker].join(
     "\n",
@@ -115,11 +149,12 @@ export function removeManagedBlock(
     before = before.replace(/\r?\n$/, "");
   const content = before + after;
   const remaining = content.trim().replaceAll("\r\n", "\n");
+  // Either setup may have created the file, so both GitHits headers count.
+  const headers = [fileHeader, guidance.vscodeHeader, guidance.cliVscodeHeader]
+    .filter((header): header is string => header !== undefined)
+    .map((header) => header.trim().replaceAll("\r\n", "\n"));
   return {
     status: "removed",
-    content:
-      !remaining || remaining === fileHeader?.trim().replaceAll("\r\n", "\n")
-        ? ""
-        : content,
+    content: !remaining || headers.includes(remaining) ? "" : content,
   };
 }

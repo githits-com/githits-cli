@@ -699,21 +699,12 @@ describe("upgrade advisory publications", () => {
         ?.split("        added {\n")[0];
       expect(current?.includes(fields)).toBe(false);
       expect(target?.includes(fields)).toBe(changelogView === "triage");
-      for (const name of [
-        "added",
-        "removed",
-        "notAddressed",
-        "fixed",
-        "introduced",
-        "unchanged",
-      ]) {
+      expect(query).not.toMatch(/\b(fixed|introduced|unchanged)\s*\{/);
+      for (const name of ["added", "removed", "notAddressed"]) {
         const row = query
           .split(`        ${name} {\n`)[1]
           ?.split("\n        }")[0];
-        expect(row?.includes(fields)).toBe(
-          changelogView === "text" &&
-            ["added", "removed", "notAddressed"].includes(name),
-        );
+        expect(row?.includes(fields)).toBe(changelogView === "text");
       }
       expect(
         query
@@ -946,5 +937,43 @@ describe("summary wire projection", () => {
       );
       expect(requests).toHaveLength(1);
     });
+  }
+});
+
+it("selects only advisory component data and restores direct aliases without duplicate lists", async () => {
+  const component = {
+    component: "OpenSSL",
+    currentVersions: ["3"],
+    targetVersions: null,
+    fixedCount: 1,
+    notAddressedCount: 2,
+    introducedCount: 0,
+    targetAffectedCount: null,
+  };
+  const body = initial();
+  const security = body.data.packageUpgradeReview.reviews[0]!.security;
+  const row = { id: "one", aliases: [], fixedIn: [] };
+  Object.assign(security, {
+    bundledComponents: [component],
+    removed: [row],
+    added: [{ ...row, id: "two" }],
+    notAddressed: [{ ...row, id: "three" }],
+  });
+  const { compact, run, requests } = setup([body, body]);
+  const full = (await run()).reviews[0]!.security;
+  expect(full.fixed).toEqual([row]);
+  expect(full.introduced).toEqual(full.added);
+  expect(full.unchanged).toEqual(full.notAddressed);
+  expect(full.bundledComponents).toEqual([component]);
+  expect((await compact()).reviews[0]!.security.bundledComponents).toEqual([
+    component,
+  ]);
+  for (const { query } of requests) {
+    expect(query).toContain(
+      "bundledComponents { component currentVersions targetVersions fixedCount notAddressedCount introducedCount targetAffectedCount }",
+    );
+    expect(query).not.toMatch(
+      /unidentified|\b(fixed|introduced|unchanged)\s*\{/i,
+    );
   }
 });

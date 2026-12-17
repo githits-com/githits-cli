@@ -373,6 +373,18 @@ on 2026-10-27 (PR #519). Release verification on 2026-10-29 also passed against
 production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive security
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
+Both JSON views include `reviews[].security.bundledComponents` when the service
+reports bundled software with known advisories. A null result is normal and adds
+no output. An empty list means both checks finished without matching advisories.
+A null version list means unknown, while an empty list means no copy was found.
+Both text views show the target count first, followed by nonzero counts for
+fixed, added and unverified findings. These groups can overlap. Use
+`targetAffectedCount` directly for known target findings. It may be null or
+include findings that could not be classified as new or retained. Counts can
+overlap across components and must not be added to the package totals.
+
+The detailed query fetches each direct advisory list once and restores the
+equivalent JSON names locally to stay within the 30-package query budget.
 Direct advisory deltas use backend logical advisory identities (`id` and
 aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
 Retained current advisories have no confirmed fix in this comparison.

@@ -603,7 +603,18 @@ export interface PackageUpgradeTransitiveSecurity {
   stillAffectedPackageDetails: PackageUpgradeTransitivePackagePage;
 }
 
+export interface PackageUpgradeBundledComponent {
+  component: string;
+  currentVersions: string[] | null;
+  targetVersions: string[] | null;
+  fixedCount: number;
+  notAddressedCount: number;
+  introducedCount: number;
+  targetAffectedCount: number | null;
+}
+
 export interface PackageUpgradeSecurity {
+  bundledComponents?: PackageUpgradeBundledComponent[];
   current?: PackageUpgradeVersionVulnerabilitySummary;
   target?: PackageUpgradeVersionVulnerabilitySummary;
   added: PackageUpgradeAdvisorySummary[];
@@ -744,6 +755,7 @@ export interface PackageUpgradeSummaryResponse {
         added: { id?: string }[];
         removed: { id?: string }[];
         notAddressed: { id?: string }[];
+        bundledComponents?: PackageUpgradeBundledComponent[];
         transitive?: Pick<
           PackageUpgradeTransitiveSecurity,
           "currentAffected" | "targetAffected"
@@ -2707,15 +2719,27 @@ const packageUpgradeTransitiveSecuritySchema = z
   .nullable()
   .optional();
 
+const bundledComponentSchema: z.ZodType<PackageUpgradeBundledComponent> =
+  z.object({
+    component: z.string(),
+    currentVersions: z.array(z.string()).nullable(),
+    targetVersions: z.array(z.string()).nullable(),
+    fixedCount: z.number().int().nonnegative(),
+    notAddressedCount: z.number().int().nonnegative(),
+    introducedCount: z.number().int().nonnegative(),
+    targetAffectedCount: z.number().int().nonnegative().nullable(),
+  });
+const bundledComponents = z.array(bundledComponentSchema).nullish();
+const bundledComponentFields =
+  "bundledComponents { component currentVersions targetVersions fixedCount notAddressedCount introducedCount targetAffectedCount }";
+
 const packageUpgradeSecuritySchema = z.object({
   current: packageUpgradeVersionVulnerabilitySummarySchema,
   target: packageUpgradeVersionVulnerabilitySummarySchema,
   added: z.array(packageUpgradeAdvisorySchema),
   removed: z.array(packageUpgradeAdvisorySchema),
   notAddressed: z.array(packageUpgradeAdvisorySchema),
-  fixed: z.array(packageUpgradeAdvisorySchema),
-  introduced: z.array(packageUpgradeAdvisorySchema),
-  unchanged: z.array(packageUpgradeAdvisorySchema),
+  bundledComponents,
   transitive: packageUpgradeTransitiveSecuritySchema,
 });
 
@@ -2962,6 +2986,7 @@ const summaryReview = packageUpgradeReviewSchema.extend({
     added: deltaRows,
     removed: deltaRows,
     notAddressed: deltaRows,
+    bundledComponents,
     transitive: z
       .object({
         currentAffected: z.number().int().nonnegative(),
@@ -3020,6 +3045,7 @@ export function packageUpgradeSummaryQuery(
  current { ${version} }
  target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
  added { id } removed { id } notAddressed { id }
+ ${bundledComponentFields}
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected
  introducedPackageDetails(first:50) { totalCount truncated }
@@ -3123,6 +3149,9 @@ function parseUpgradeSummary(
         ...(stripNullProperties(rest) as object),
         ...(lifecycle ? { lifecycle } : {}),
       } as PackageUpgradeSummaryResponse["reviews"][number];
+      // Null versions and counts mean unknown. Preserve them in both projections.
+      if (row.security.bundledComponents)
+        review.security.bundledComponents = row.security.bundledComponents;
       if (params.packages.length === 1) {
         const items = e.items ?? invalid();
         const statements = collectChangelogStatements(
@@ -3228,15 +3257,7 @@ query PackageUpgradeReview(
           ...PackageUpgradeAdvisoryFields
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
-        fixed {
-          ...PackageUpgradeAdvisoryFields
-        }
-        introduced {
-          ...PackageUpgradeAdvisoryFields
-        }
-        unchanged {
-          ...PackageUpgradeAdvisoryFields
-        }
+        ${bundledComponentFields}
         transitive @include(if: $includeTransitiveSecurity) {
           currentAffected
           targetAffected
@@ -4789,14 +4810,24 @@ export class PackageIntelligenceServiceImpl
     const normalize = ({
       lifecycle,
       ...review
-    }: (typeof reviews)[number]): PackageUpgradeReview => ({
-      ...(stripNullProperties(review) as Omit<
+    }: (typeof reviews)[number]): PackageUpgradeReview => {
+      const normalized = stripNullProperties(review) as Omit<
         PackageUpgradeReview,
         "unknowns"
-      >),
-      unknowns: (review.unknownDetails ?? []).map((detail) => detail.message),
-      ...(lifecycle ? { lifecycle } : {}),
-    });
+      >;
+      const security = normalized.security;
+      // The three pairs are schema aliases. Fetch each list once for large batches.
+      security.fixed = security.removed;
+      security.introduced = security.added;
+      security.unchanged = security.notAddressed;
+      if (review.security.bundledComponents)
+        security.bundledComponents = review.security.bundledComponents;
+      return {
+        ...normalized,
+        unknowns: (review.unknownDetails ?? []).map((detail) => detail.message),
+        ...(lifecycle ? { lifecycle } : {}),
+      };
+    };
     const detailed = (params.changelogView ?? "text") !== "triage";
     if (!detailed)
       return { summary: data.summary, reviews: reviews.map(normalize) };
