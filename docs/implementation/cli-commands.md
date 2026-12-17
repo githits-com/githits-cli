@@ -1074,13 +1074,11 @@ input selects `focused`, which excludes only classified `NO_IMPACT` statements.
 no-impact, null-classification, and oversized units. This upgrade-review default
 is focused; standalone `pkg changelog` still defaults to all parsed statements.
 
-The human-readable CLI and MCP `pkg_upgrade_review` output use one shared
-formatter. It starts with `Upgrade review - N package(s)`, adds one
-`Across packages:` line and a triage table only for batches. Compact batch text
-does not fetch statements. Its coverage counters and row ranking use
-whole-range evidence, regardless of `--changes`; default rows are sorted by
-confident action-statement totals and include classification coverage,
-peer-change, and compatibility-note counts.
+Text and `--json` default to compact comparisons. One pair previews up to
+two matching statements. Batches show matching counts and rank by confident
+actions across the full range. JSON retains input order. For complete selected
+items and evidence, add `--verbose` to `--json`. See the
+[summary fields and migration](pkg-upgrade-review.md#compact-json-for-triage).
 
 One aggregate request covers up to 30 packages, including all matching
 statement evidence for detailed reports. See [Upgrade review](pkg-upgrade-review.md)

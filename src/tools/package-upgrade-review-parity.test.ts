@@ -241,8 +241,10 @@ describe("package_upgrade_review parity", () => {
     });
     const deps = cliDeps({ packageIntelligenceService: service });
     for (const changes of [undefined, "all", "actionable", "important"]) {
-      const cli = await cliJson(spec, { changes }, deps);
-      expect(cli).toEqual((await mcpJson({ ...args, changes }, service)).json);
+      const cli = await cliJson(spec, { changes, verbose: true }, deps);
+      expect(cli).toEqual(
+        (await mcpJson({ ...args, changes, verbose: true }, service)).json,
+      );
       expect(cli).toHaveProperty(
         "reviews.0.changelog.analysis.0.kind",
         "classification_incomplete",
@@ -278,12 +280,11 @@ describe("package_upgrade_review parity", () => {
           "unclassified",
         );
       }
-      const cliRendered = (await cliText(spec, { changes }, deps)).replace(
-        /\s+/g,
-        " ",
-      );
+      const cliRendered = (
+        await cliText(spec, { changes, verbose: true }, deps)
+      ).replace(/\s+/g, " ");
       const mcpRendered = (
-        await mcpText({ ...args, changes }, service)
+        await mcpText({ ...args, changes, verbose: true }, service)
       ).replace(/\s+/g, " ");
       for (const text of [cliRendered, mcpRendered]) {
         expect(text.includes(`[unclassified] ${upstreamNote}`)).toBe(
@@ -367,10 +368,10 @@ describe("package_upgrade_review parity", () => {
       };
       const cli = await cliText(
         "npm:express@4.18.0",
-        { to: "5.0.0" },
+        { to: "5.0.0", verbose: true },
         cliDeps({ packageIntelligenceService: service }),
       );
-      const mcp = await mcpText(args, service);
+      const mcp = await mcpText({ ...args, verbose: true }, service);
       expect(cli.trimEnd()).toBe(mcp);
       expect(mcp.match(/Migration guide available at/g) ?? []).toHaveLength(
         migrationGuides?.length ?? 0,
@@ -389,10 +390,13 @@ describe("package_upgrade_review parity", () => {
       }
       const cliPayload = await cliJson(
         "npm:express@4.18.0",
-        { to: "5.0.0" },
+        { to: "5.0.0", verbose: true },
         cliDeps({ packageIntelligenceService: service }),
       );
-      const { json, isError } = await mcpJson(args, service);
+      const { json, isError } = await mcpJson(
+        { ...args, verbose: true },
+        service,
+      );
       expect(isError).toBeUndefined();
       expect(cliPayload).toEqual(json);
       expect(
@@ -426,11 +430,15 @@ describe("package_upgrade_review parity", () => {
       });
       delete process.env.NO_COLOR;
 
-      const cli = await cliText("npm:express@4.18.0", { to: "5.0.0" });
+      const cli = await cliText("npm:express@4.18.0", {
+        to: "5.0.0",
+        verbose: true,
+      });
       expect(process.stdout.columns).toBe(132);
       expect(process.stdout.isTTY).toBe(true);
       expect(process.env.NO_COLOR).toBeUndefined();
       const mcp = await mcpText({
+        verbose: true,
         registry: "npm",
         package_name: "express",
         current_version: "4.18.0",
@@ -500,11 +508,12 @@ describe("package_upgrade_review parity", () => {
     });
     const cli = await cliJson(
       `pub:Synthetic_Pub@${currentVersion}`,
-      { to: targetVersion },
+      { to: targetVersion, verbose: true },
       cliDeps({ packageIntelligenceService: service }),
     );
     const { json, isError } = await mcpJson(
       {
+        verbose: true,
         registry: "pub",
         package_name: "Synthetic_Pub",
         current_version: currentVersion,
@@ -694,11 +703,13 @@ describe("package_upgrade_review parity", () => {
     );
 
     expect(cli).toEqual(json);
-    const reviews = (cli as { reviews: Array<{ unknowns: string[] }> }).reviews;
+    const reviews = (
+      cli as { reviews: Array<{ unknownDetails: { message: string }[] }> }
+    ).reviews;
     expect(reviews).toHaveLength(2);
-    expect(reviews[1]?.unknowns.join("\n")).toContain(
-      "vulnerability check failed",
-    );
+    expect(
+      reviews[1]?.unknownDetails.map((d) => d.message).join("\n"),
+    ).toContain("vulnerability check failed");
   });
 
   it("PARITY-ERROR-ENVELOPE: invalid target version shape matches", async () => {
@@ -828,6 +839,73 @@ describe("complete statement CLI/MCP parity", () => {
       response,
     };
   }
+  it("keeps the first two confident actions, source order and full counts in both summaries", async () => {
+    const { service, response, packageUpgradeReview } = evidenceService();
+    const review = response.reviews[0]!;
+    const statements = review.changelog.statements!;
+    const action = statements.items[0]!;
+    statements.items = [true, true, false, false].map(
+      (ambiguous, position) => ({
+        ...action,
+        position,
+        text: "change " + position,
+        classification: { ...action.classification!, ambiguous },
+      }),
+    );
+    statements.matchingCount = statements.totalCount = 4;
+    const reason = "Publisher advice ".repeat(15);
+    const side = (label: string) => ({
+      findings: [],
+      retainedWarnings: [
+        { classification: "legacy_unclassified", reason: reason + label },
+      ],
+      contentSafety: { filtered: false },
+    });
+    Reflect.set(review, "lifecycle", {
+      current: side("current"),
+      target: side("target"),
+    });
+    review.compatibility = {
+      peerDependencyChanges: ["added a", "added b", "removed a", "removed b"],
+      notes: [],
+    };
+    const deps = cliDeps({ packageIntelligenceService: service });
+    const cli = await cliJson("npm:express@4.18.0..5.0.0", {}, deps);
+    const mcp = await mcpJson(args, service);
+    expect(cli).toEqual(mcp.json);
+    expect(packageUpgradeReview).toHaveBeenCalledTimes(2);
+    expect(cli).toMatchObject({
+      view: "summary",
+      checks: {
+        transitiveSecurity: true,
+        dependencyIssues: false,
+        minSeverity: "low",
+      },
+      reviews: [
+        {
+          compatibility: {
+            peerChangeCount: 4,
+            peerDependencyChanges: review.compatibility.peerDependencyChanges,
+          },
+          changelog: {
+            statements: {
+              matchingCount: 4,
+              omittedCount: 2,
+              changeExamples: [{ text: "change 2" }, { text: "change 3" }],
+            },
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(cli)).not.toMatch(
+      /"items"|"fullText"|"model"|"unknowns"/,
+    );
+    const text = await mcpText(args, service);
+    expect(text).toContain("Current registry notice");
+    expect(text).toContain("Target registry notice");
+    expect(text).not.toContain("change 1");
+    expect(text).toContain("change 3");
+  });
   it("preserves generated statement and coverage evidence across CLI and MCP", async () => {
     const { service, response } = evidenceService();
     const statements = response.reviews[0]!.changelog.statements!;
@@ -847,10 +925,10 @@ describe("complete statement CLI/MCP parity", () => {
     statements.coverage[0]!.generation = generation;
     const cli = await cliJson(
       "npm:express@4.18.0..5.0.0",
-      {},
+      { verbose: true },
       cliDeps({ packageIntelligenceService: service }),
     );
-    const mcp = await mcpJson(args, service);
+    const mcp = await mcpJson({ ...args, verbose: true }, service);
     expect(cli).toEqual(mcp.json);
     expect(cli).toHaveProperty(
       "reviews.0.changelog.statements.items.1.commits",
@@ -862,11 +940,13 @@ describe("complete statement CLI/MCP parity", () => {
     );
     const cliResult = await cliText(
       "npm:express@4.18.0..5.0.0",
-      {},
+      { verbose: true },
       cliDeps({ packageIntelligenceService: service }),
     );
-    const mcpResult = await mcpText(args, service);
-    expect(cliResult.trimEnd()).toBe(mcpResult);
+    const mcpResult = await mcpText({ ...args, verbose: true }, service);
+    expect(cliResult.trimEnd()).toBe(
+      mcpResult.replace('verbose=true with format="json"', "--verbose --json"),
+    );
     expect(mcpResult.replace(/\s+/g, " ")).toContain(
       "(generated from commits)",
     );
@@ -905,9 +985,14 @@ describe("complete statement CLI/MCP parity", () => {
           cliDeps({ packageIntelligenceService: service }),
         );
         const mcp = await mcpText({ ...args, changes, verbose }, service);
-        expect(cli.trimEnd()).toBe(mcp);
-        expect(mcp).toContain("* [!behavior] Changed behavior");
-        expect(mcp).toContain("* [deprecation] (uncertain)");
+        expect(cli.split("Full evidence:")[0]?.trimEnd()).toBe(
+          mcp
+            .replace('verbose=true with format="json"', "--verbose --json")
+            .split("Full evidence:")[0]
+            ?.trimEnd(),
+        );
+        expect(mcp).toContain("Changed behavior");
+        expect(mcp).toContain("uncertain");
         expect(mcp).toContain("https://example.com/History.md#section");
         expect(mcp).not.toContain("Uncut statement");
         expect(packageUpgradeReview.mock.calls.at(-1)?.[0].changelogView).toBe(
@@ -916,10 +1001,10 @@ describe("complete statement CLI/MCP parity", () => {
       }
       const cli = await cliJson(
         "npm:express@4.18.0..5.0.0",
-        { changes },
+        { changes, verbose: true },
         cliDeps({ packageIntelligenceService: service }),
       );
-      const mcp = await mcpJson({ ...args, changes }, service);
+      const mcp = await mcpJson({ ...args, changes, verbose: true }, service);
       expect(cli).toEqual(mcp.json);
       const payload = cli as {
         filter?: { changes: string };
@@ -952,7 +1037,7 @@ describe("complete statement CLI/MCP parity", () => {
           ?.tier,
       ).toBe("MUST_ACT");
     });
-  it("matches compact batch triage without selecting statement arrays", async () => {
+  it("projects compact batch from one injected legacy provider call per host", async () => {
     const { service, packageUpgradeReview } = evidenceService();
     const packages = [
       {
@@ -977,9 +1062,14 @@ describe("complete statement CLI/MCP parity", () => {
       cliDeps({ packageIntelligenceService: service }),
     );
     const mcp = await mcpText({ packages, changes: "important" }, service);
-    expect(cli.trimEnd()).toBe(mcp);
+    expect(cli.split("Full evidence:")[0]?.trimEnd()).toBe(
+      mcp
+        .replace('verbose=true with format="json"', "--verbose --json")
+        .split("Full evidence:")[0]
+        ?.trimEnd(),
+    );
     expect(packageUpgradeReview.mock.calls.at(-1)?.[0].changelogView).toBe(
-      "triage",
+      "text",
     );
   });
   it("matches invalid changes error envelopes", async () => {

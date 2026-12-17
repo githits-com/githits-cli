@@ -6,10 +6,7 @@ import {
   buildPackageUpgradeReviewRequest,
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES,
 } from "../shared/package-upgrade-review-request.js";
-import {
-  buildPackageUpgradeReview,
-  formatPackageUpgradeReviewTerminal,
-} from "../shared/package-upgrade-review-response.js";
+import { renderUpgradeReview } from "../shared/package-upgrade-review-response.js";
 import { PKG_UPGRADE_REVIEW_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
@@ -94,27 +91,27 @@ const schema: ZodRawShape = {
     .string()
     .optional()
     .describe(
-      "Filter detailed statement quotes only: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
+      "Filter statement previews and detailed quotes: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
     ),
   verbose: z
     .boolean()
     .optional()
     .describe(
-      "Text previews five changes per single review and summarizes batches. Set true for all matching statements, full batch reports and expanded examples. In JSON, adds lifecycle provenance.",
+      "Omit for comparisons. Single reviews preview two prioritized changes and batches show counts. Set true only for full reports, which can be very large.",
     ),
   format: z
     .enum(["text", "json"])
     .default("text")
     .describe(
-      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON includes all selected statements, source positions/context and classifier provenance.",
+      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON defaults to a summary. Set verbose=true for full JSON with statement sources and classifier provenance.",
     ),
 };
 
 const DESCRIPTION =
   "Compare package releases for advisories, breaking changes and upstream support. " +
-  "Use verbose to compare security support schedules for the current and target releases, including dates and sources when available. " +
+  "Start with one summary call. For current and target releases, format=json includes support dates and sources when available, direct exposure, action counts and evidence gaps without verbose. " +
   "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
-  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
+  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;
@@ -147,18 +144,13 @@ export function createPackageUpgradeReviewTool(
           format: args.format,
           verbose: args.verbose === true,
         });
-        const response = await buildPackageUpgradeReview(
-          service,
-          request.packages,
-          request.options,
-          context?.signal,
-        );
-        if (args.format === "json") return textResult(JSON.stringify(response));
         return textResult(
-          formatPackageUpgradeReviewTerminal(response, {
-            surface: "mcp",
-            verbose: args.verbose === true,
-          }).trimEnd(),
+          await renderUpgradeReview(
+            service,
+            request,
+            { json: args.format === "json", surface: "mcp" },
+            context?.signal,
+          ),
         );
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);

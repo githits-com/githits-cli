@@ -178,7 +178,7 @@ callable.
 | `pkg_vulns` | `target` (package string) or `targets` (1–30 exact pins), `min_severity?`, `advisory_scope?`, `include_withdrawn?`, `include_transitive?`, `details?`, `verbose?`, `format?` | Check package vulnerabilities and full advisory reports; never rely on memory. Batches accept only `verbose` and `format` alongside `targets`. For one `target`, set `details: true` for full current source Markdown and typed metadata on direct rows. Use current evidence, not memory or cutoff disclaimers; distinguish selected-version risk from package history. Transitive evidence is opt-in and adds graph-analysis cost; selected fields define filter/scope limits. |
 | `pkg_deps` | `target` (package string), `lifecycle?`, `include_importers?`, `include_issues?`, `max_depth?`, `format?` | Inspect what a package depends on, directly or transitively. Direct runtime dependencies are the default; fields opt into other groups, transitive footprint, importer provenance or issue analysis. Public graphs are not application lockfile/reachability evidence. |
 | `pkg_changelog` | `target`, `limit?`, `changes?`, `omit_bodies?`, `verbatim?`, `verbose?`, `body_lines?`, `format?` | All parsed statements with available classifications; `changes` filters before pagination. `verbatim` shows original notes instead; `verbose` is its deprecated alias. Body omission shows only the timeline. Latest mode caps entries; pins select one release; `@from..to` excludes `from` and includes `to`. Empty selections succeed. |
-| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use verbose for support schedules, release statements and dependency details in batches. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect detailed quotes, not whole-range counters or batch ranking. Reports facts without an upgrade verdict; supports up to 30 packages. |
+| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use verbose for support schedules, release statements and dependency details in batches. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect previews, matches and quotes. Whole-range counts and ranking stay fixed. Reports facts without an upgrade verdict; supports up to 30 packages. |
 | `read` | `target` (string), `path?`, `selector?`, `start_line?`, `end_line?`, `wait_timeout_ms?`, `format?` | Pass a code file target + path, an explicit `site:` target + target-relative page path, a compact `target#symbol` or selector, or another emitted docs target to unified backend read; the returned type determines code/docs presentation. Preserve emitted site action values exactly; do not repeat the target's scope in the path. `/` reads the site's landing page. HTTP(S) docs fragments select sections unless explicit bounds override them. Text displays 150/300 lines; exact-file code caps before fetching, while docs JSON keeps the backend selection. The backend applies wait where relevant. See [unified read](unified-read.md). |
 | `grep` | `targets` (ordered `{target, corpus?, path_selectors?}` objects), `pattern`, `pattern_type?`, `ignore_case?`, `context_lines_before?`, `context_lines_after?`, `max_matches?`, `cursor?`, `wait_timeout_ms?`, `format?` | Search known regex or literal matches across package, repository, and explicit site targets. Regex, case-sensitive matching, zero context, all indexed repository files, 100 matches, and a 30,000 ms first-page preparation wait are the defaults. Package targets also include selected hosted docs. Follow exact read locators and replay partial pages with the same targets and controls. Legacy repository-file filters remain on CLI `githits code grep`. See [unified grep](unified-grep.md). |
 
@@ -730,30 +730,11 @@ only classified `NO_IMPACT` statements; `actionable` selects `MUST_ACT`, includi
 uncertain labels; `important` selects `MUST_ACT` and `SHOULD_KNOW`; `all` includes
 all parsed statements, including no-impact, null-classification, and oversized
 units. Standalone `pkg_changelog` still defaults to all parsed statements.
-Filters select detailed quotes only. Compact batch triage fetches no statement
-items, and its whole-range coverage counters and package ranking do not change
-with the selected filter.
-
-The JSON envelope preserves `summary`, `reviews`, security/dependency evidence,
-and unknowns. Upgrade changelog JSON replaces `changelog.riskItems` with the
-complete selected `changelog.statements` collection, including `count`, `totalCount`,
-`matchingCount`, `selection`, `items`, and `coverage`; detailed results always
-include the effective `selection`. Statement items retain source positions,
-context, uncut `fullText` when distinct from text, and nullable classification with provenance. The
-whole-range `riskCoverage` counters remain, except `itemsOmitted`, which is
-removed. CLI `--json` and MCP `format: "json"` use this same envelope and are
-compared by the package-upgrade-review parity test. `text-v1` evolves in place
-and is not a byte-stable contract.
-
-Default text is one shared formatter for CLI and MCP. It leads with
-`Upgrade review - N package(s)`, then groups each package as identity,
-`Security`, with direct and optional transitive summary rows before non-empty
-advisory groups, target `Deprecation`, `Changes`,
-`Compatibility`, `Dependencies`, returned `Dependency issues`, and final
-`Unknown evidence`. A batch adds one `Across packages:` summary; zero and one
-package omit it. The formatter removes internal tool headers and repeated
-field scaffolding while retaining concrete samples, stable package/advisory
-locators, truncation facts, and follow-up guidance.
+Filters affect previews, matching totals and detailed quotes. Whole-range
+counts and batch ranking stay fixed. Default text and JSON show up to two
+changes per single request, or counts for batches. Use `format: "json"` with
+`verbose: true` to keep reading the complete statement collection and provenance.
+See the [summary contract](pkg-upgrade-review.md#compact-json-for-triage).
 
 The formatter accepts ANSI and width as inputs. CLI supplies its current
 terminal width and enables ANSI when supported; MCP uses no ANSI and the

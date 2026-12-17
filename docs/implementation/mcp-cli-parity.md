@@ -934,22 +934,11 @@ When a new tool lands with both MCP and CLI surfaces:
 `pkg_upgrade_review` and `githits pkg upgrade-review` use the same pure
 human-readable formatter. The CLI supplies `process.stdout.columns` and ANSI
 enablement; MCP supplies no ANSI and uses the formatter's 80-column default.
-With the same width and ANSI disabled, the text is equivalent apart from the
-CLI's existing trailing newline convention. `text-v1` is an evolving
-presentation contract, so parity covers hierarchy and wording invariants rather
-than byte stability: the outcome headline, package coordinate, evidence-group
-headings, stable locators, bounded samples, and explicit unknown/zero states.
-
-The default order is identity, `Security` with direct and optional transitive
-summary rows before non-empty advisory groups, target `Deprecation`, `Changes`,
-`Compatibility`, `Dependencies`, returned
-`Dependency issues`, and `Unknown evidence`. A batch adds one `Across packages:`
-summary. The formatter keeps JSON unchanged and lossless for machine callers;
-CLI `--json` and MCP `format: "json"` are the structured parity boundary. ANSI
-is semantic styling only: bold outcome/headings, bold cyan identity, and yellow
-compact attention summaries and labels. Action tags are red, should-know tags
-yellow, and uncertain tags muted. Evidence detail and locators remain plain. Words remain sufficient
-without color, authored punctuation is ASCII, and backend Unicode is preserved.
+The two surfaces use host-specific expansion and retry syntax. Check compact
+and verbose views independently. Compare ordered summary JSON including
+effective checks, filtered counts, uncertainty and bounded examples. Compare
+detailed evidence with `--verbose --json` and `verbose: true, format: "json"`.
+See the [migration guide](pkg-upgrade-review.md#compact-json-for-triage).
 
 ### `list` / `read` / `grep` (inventory and file-exploration bundle)
 

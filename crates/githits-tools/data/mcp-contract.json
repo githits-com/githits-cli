@@ -808,7 +808,7 @@
     },
     {
       "name": "pkg_upgrade_review",
-      "description": "Compare package releases for advisories, breaking changes and upstream support. Use verbose to compare security support schedules for the current and target releases, including dates and sources when available. Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most 30).\n\n",
+      "description": "Compare package releases for advisories, breaking changes and upstream support. Start with one summary call. For current and target releases, format=json includes support dates and sources when available, direct exposure, action counts and evidence gaps without verbose. Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most 30).\n\n",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -872,16 +872,16 @@
             "type": "string"
           },
           "changes": {
-            "description": "Filter detailed statement quotes only: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
+            "description": "Filter statement previews and detailed quotes: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
             "type": "string"
           },
           "verbose": {
-            "description": "Text previews five changes per single review and summarizes batches. Set true for all matching statements, full batch reports and expanded examples. In JSON, adds lifecycle provenance.",
+            "description": "Omit for comparisons. Single reviews preview two prioritized changes and batches show counts. Set true only for full reports, which can be very large.",
             "type": "boolean"
           },
           "format": {
             "default": "text",
-            "description": "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON includes all selected statements, source positions/context and classifier provenance.",
+            "description": "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON defaults to a summary. Set verbose=true for full JSON with statement sources and classifier provenance.",
             "type": "string",
             "enum": [
               "text",

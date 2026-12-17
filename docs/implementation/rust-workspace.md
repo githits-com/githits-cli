@@ -325,8 +325,8 @@ one formatter, with caller width, color, verbosity and follow-up syntax.
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or
-release entries. Detailed text selects release metadata and
-`changelog.statements.classification`. JSON adds full statement and context
+release entries. Single previews and verbose text select release metadata and
+`changelog.statements.classification`. Verbose JSON adds full statement and context
 text and release bodies. Statement coverage drives the release list even when
 the sampled entries omit a version. The standalone changelog and upgrade
 review share quote rendering, classification notices and item projection.
@@ -335,7 +335,7 @@ Upgrade reviews need no changelog pagination. The JSON projection maps
 order. Text ranks by descending confident action count across the unfiltered
 range, retaining input order for ties. Empty coverage cannot establish safety.
 
-Compact batches select `security.direct.publications` and show up to two confirmed
+Compact reports select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
@@ -343,14 +343,14 @@ prints a shared URL once across the batch.
 Every review selects `lifecycle` for current and target releases independently
 of security assessment availability. The shared formatter presents
 [release support and registry notices](pkg-upgrade-review.md#release-support).
-Single reviews, verbose batches and JSON select `security.direct.all_publications`
+Verbose text and JSON select `security.direct.all_publications`
 and, when transitive checks are enabled, `security.transitive.publications`.
 Direct findings own their original links. On transitive rows, match a
 publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
 identifies the original publication. Include linked finding IDs omitted from the
 dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
-every returned publication, including those outside the text preview.
+every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.

@@ -31,13 +31,13 @@ pub(crate) struct UpgradeReviewArgs {
     /// Minimum direct advisory severity: low, medium, high, or critical.
     #[arg(long)]
     min_severity: Option<String>,
-    /// Detailed changelog filter: actionable, important, or all (default: focused).
+    /// Changelog filter: actionable, important, or all (default: focused).
     #[arg(long)]
     changes: Option<String>,
     /// Show all matching statements, full batch reports and expanded dependency examples.
     #[arg(short, long)]
     verbose: bool,
-    /// Emit the JSON envelope.
+    /// Emit summary JSON. Combine with --verbose for full evidence.
     #[arg(long)]
     json: bool,
 }

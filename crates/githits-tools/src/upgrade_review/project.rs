@@ -22,12 +22,22 @@ impl UpgradeReviewOutcome {
     /// Project the available aggregate evidence into the shared upgrade review envelope.
     pub fn json(&self) -> Value {
         let mut result = json!({"summary": self.summary()});
+        if !self.verbose {
+            result["view"] = json!("summary");
+            result["checks"] = self.checks.clone();
+        }
         // Move the projected values into the envelope. json! would serialize them again.
         result["reviews"] = self
             .batch
             .reviews
             .iter()
-            .map(|review| project_review(review, self.selection(), self.verbose))
+            .map(|review| {
+                if self.verbose {
+                    project_review(review, self.selection(), true)
+                } else {
+                    compact_review(review, self.selection(), self.batch.reviews.len() == 1)
+                }
+            })
             .collect();
         optional(
             &mut result,
@@ -391,4 +401,200 @@ fn optional(object: &mut Value, key: &str, value: Option<impl Serialize>) {
     if let Some(value) = value {
         object[key] = json!(value);
     }
+}
+pub(super) fn change_preview(
+    items: &[githits_api::ChangelogStatement],
+) -> Vec<&githits_api::ChangelogStatement> {
+    use githits_api::{ChangelogClassification, ChangelogTier};
+    let priority = |item: &githits_api::ChangelogStatement| match &item.classification {
+        ChangelogClassification::Assessed(c) if c.tier == ChangelogTier::MustAct => {
+            u8::from(c.ambiguous)
+        }
+        _ => 2,
+    };
+    let mut selected: Vec<_> = (0..=2)
+        .flat_map(|tier| {
+            items
+                .iter()
+                .enumerate()
+                .filter(move |(_, item)| priority(item) == tier)
+        })
+        .take(2)
+        .collect();
+    selected.sort_by_key(|(index, _)| *index);
+    selected.into_iter().map(|(_, item)| item).collect()
+}
+
+pub(super) fn ranked(advisories: &[UpgradeAdvisory]) -> Vec<&UpgradeAdvisory> {
+    let mut rows: Vec<_> = advisories.iter().collect();
+    rows.sort_by(|a, b| {
+        (b.is_malicious == Some(true))
+            .cmp(&(a.is_malicious == Some(true)))
+            .then_with(|| {
+                super::text::advisory_sort_score(b).total_cmp(&super::text::advisory_sort_score(a))
+            })
+    });
+    rows.truncate(2);
+    rows
+}
+
+fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
+    use crate::format::lifecycle::has_notice;
+    let mut value = json!({});
+    for (key, rows) in [
+        ("addedCount", &s.introduced),
+        ("fixedCount", &s.fixed),
+        ("notAddressedCount", &s.unchanged),
+    ] {
+        optional(&mut value, key, rows.as_ref().map(Vec::len));
+    }
+    let pair = review.lifecycle.as_ref();
+    for (key, version, native) in [
+        ("current", &s.current, pair.and_then(|p| p.current.as_ref())),
+        ("target", &s.target, pair.and_then(|p| p.target.as_ref())),
+    ] {
+        if let Some(v) = version {
+            value[key] = json!({"affectedCount":v.affected_count,"unknownVulnerabilityCount":v.unknown_count,"assessmentStatus":v.assessment_status.to_ascii_uppercase(),"allCount":v.all_count});
+            if v.deprecated == Some(true) && !native.is_some_and(has_notice) {
+                value[key]["deprecated"] = json!(true);
+                optional(
+                    &mut value[key],
+                    "deprecationReason",
+                    v.deprecation_reason.as_ref(),
+                );
+            }
+        }
+    }
+    if let Some(target) = &s.target {
+        let examples: Vec<_> = ranked(&target.advisories)
+            .into_iter()
+            .map(|a| {
+                let mut example = json!({});
+                optional(&mut example, "id", a.id.as_ref());
+                optional(&mut example, "severity", a.severity);
+                optional(
+                    &mut example,
+                    "severityLabel",
+                    a.severity_label
+                        .as_ref()
+                        .map(|label| label.to_ascii_lowercase()),
+                );
+                optional(&mut example, "isMalicious", a.is_malicious);
+                if !a.fixed_in.is_empty() {
+                    example["fixedIn"] = json!(a.fixed_in);
+                }
+                optional(
+                    &mut example,
+                    "url",
+                    a.advisory_publications
+                        .iter()
+                        .find(|p| super::text::is_publication_url(&p.advisory_url))
+                        .map(|p| &p.advisory_url),
+                );
+                example
+            })
+            .collect();
+        value["targetExamplesOmitted"] = json!(target.advisories.len() - examples.len());
+        if !examples.is_empty() {
+            value["targetExamples"] = Value::Array(examples);
+        }
+    }
+    if let Some(t) = &s.transitive {
+        value["transitive"] = json!({"currentAffected":t.current_affected,"targetAffected":t.target_affected,
+ "introducedCount":t.introduced_package_details.total_count,"fixedCount":t.fixed_package_details.total_count,"stillAffectedCount":t.still_affected_package_details.total_count,
+ "introducedTruncated":t.introduced_package_details.truncated,"fixedTruncated":t.fixed_package_details.truncated,"stillAffectedTruncated":t.still_affected_package_details.truncated});
+    }
+    value
+}
+
+fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
+    let mut value = json!({"registry":r.registry,"name":r.name,"currentVersion":r.current_version,"targetVersion":r.target_version,"versionDelta":r.version_delta});
+    if !r.unknown_details.is_empty() {
+        value["unknownDetails"] = r.unknown_details.iter().map(project_unknown).collect();
+    }
+    if let Some(pair) = &r.lifecycle {
+        for (key, side) in [("current", &pair.current), ("target", &pair.target)] {
+            if let Some(v) = crate::format::lifecycle_json(side.as_ref(), false) {
+                value["lifecycle"][key] = v;
+            }
+        }
+    }
+    optional(
+        &mut value,
+        "security",
+        r.security.as_ref().map(|s| summary_security(r, s)),
+    );
+    optional(
+        &mut value,
+        "migrationGuides",
+        r.migration_guides.as_ref().filter(|g| !g.is_empty()),
+    );
+    if let Some(d) = r
+        .dependency_changes
+        .as_ref()
+        .and_then(|d| d.direct.as_ref())
+    {
+        value["dependencyChanges"]["direct"] = json!({"addedCount":d.added.len(),"removedCount":d.removed.len(),"changedCount":d.changed.len()});
+    }
+    if let Some(c) = &r.compatibility {
+        let peers = &c.peer_dependency_changes;
+        value["compatibility"] = json!({"peerChangeCount":peers.len(),"peerDependencyChanges":&peers[..peers.len().min(10)],"omittedCount":peers.len().saturating_sub(10),"noteCount":c.notes.len()});
+    }
+    if let Some(i) = &r.dependency_issues {
+        value["dependencyIssues"] = json!({"currentTotal":i.current_total,"targetTotal":i.target_total,"introducedDeprecated":i.introduced_deprecated.len(),"introducedDuplicates":i.introduced_duplicates.len(),"introducedConflicts":i.introduced_conflicts.len(),"introducedOutdated":i.introduced_outdated.len()});
+    }
+    let c = &mut value["changelog"];
+    *c = json!({"riskCoverage":r.risk_coverage});
+    if let Some(b) = &r.changelog_statements {
+        let notices = crate::changelog::analysis_notices(&b.coverage, &r.registry, &r.name);
+        if !notices.is_empty() {
+            c["analysis"] = json!(notices);
+        }
+        let e = &mut c["statements"];
+        *e = json!({"selection":selection,"totalCount":b.total_count,"matchingCount":b.matching_count});
+        if single && let Some(items) = &b.items {
+            e["omittedCount"] = json!(items.len().saturating_sub(2));
+            e["changeExamples"] = change_preview(items)
+                .into_iter()
+                .map(|item| {
+                    let mut row = crate::changelog::project_statement(item);
+                    if let Some(map) = row.as_object_mut() {
+                        map.retain(|key, _| {
+                            matches!(
+                                key.as_str(),
+                                "version"
+                                    | "heading"
+                                    | "source"
+                                    | "url"
+                                    | "text"
+                                    | "textTruncated"
+                                    | "context"
+                                    | "classification"
+                            )
+                        });
+                    }
+                    if let Some(map) = row["classification"].as_object_mut() {
+                        map.retain(|key, _| matches!(key.as_str(), "kind" | "tier" | "ambiguous"));
+                    }
+                    if let Some(entry) = r.changelog.as_ref().and_then(|c| {
+                        c.entries
+                            .iter()
+                            .find(|e| e.version.as_deref() == Some(&item.version))
+                    }) {
+                        optional(&mut row, "publishedAt", entry.published_at.as_ref());
+                        if item.url.is_none() {
+                            optional(&mut row, "url", entry.html_url.as_ref());
+                        }
+                    }
+                    row
+                })
+                .collect();
+            optional(
+                c,
+                "fallback",
+                r.changelog.as_ref().and_then(|c| c.fallback.as_ref()),
+            );
+        }
+    }
+    value
 }

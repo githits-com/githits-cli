@@ -136,7 +136,7 @@ describe("pkgUpgradeReviewAction", () => {
         package: ["npm:express@4.18.0..5.0.0", "npm:lodash@4.0.0..5.0.0"],
         changes: "important",
       },
-      "triage",
+      "text",
       "important",
     ],
     [
@@ -158,14 +158,14 @@ describe("pkgUpgradeReviewAction", () => {
         json: true,
         changes: "   ",
       },
-      "json",
+      "text",
       "focused",
     ],
     [
       "single JSON",
       "npm:express@4.18.0",
       { to: "5.0.0", json: true, changes: "all" },
-      "json",
+      "text",
       "all",
     ],
   ] as const)(
@@ -574,8 +574,8 @@ describe("pkgUpgradeReviewAction", () => {
       },
     );
 
-    expect(output).toStartWith("Upgrade review - 1 package");
-    expect(output).toContain("\n          affected | 0 fixed |");
+    expect(output).toStartWith("npm:express");
+    expect(output).toContain("\n  ");
     expect(output).not.toContain("pkg_upgrade_review");
   });
 });
