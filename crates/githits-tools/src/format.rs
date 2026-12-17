@@ -16,8 +16,8 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 /// Match JavaScript integer spelling without rounding fractional scores.
 pub(crate) fn json_score(value: f64) -> Value {
-    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-    if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
+    // Only convert integers that are safe in both Rust and JavaScript.
+    if value.fract() == 0.0 && value.abs() < 2_f64.powi(53) {
         json!(value as i64)
     } else {
         json!(value)

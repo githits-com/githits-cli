@@ -1,5 +1,5 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
-use crate::format::date;
+use crate::format::{date, json_score};
 use crate::publications::{primary, publication_json, publisher};
 use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
@@ -173,7 +173,7 @@ impl VulnerabilityOutcome {
                     for (band, count) in bundled_severity_counts(group) {
                         severity_summary[band] = json!(count);
                     }
-                    severity_summary["highestScore"] = json!(group.component_severity.highest_score);
+                    severity_summary["highestScore"] = json!(group.component_severity.highest_score.map(json_score));
                     projected["componentSeveritySummary"] = severity_summary;
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
@@ -184,7 +184,7 @@ impl VulnerabilityOutcome {
                             }))
                         } else { json!({"id":id}) };
                         if let Some(severity) = scores.get(id.as_str()) {
-                            advisory["severityScore"] = json!(severity.score);
+                            advisory["severityScore"] = json!(severity.score.map(json_score));
                             advisory["severityType"] = json!(severity.score_type);
                             advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
                         }
@@ -192,10 +192,10 @@ impl VulnerabilityOutcome {
                     }).collect());
                 } else {
                     projected["componentSeverity"] = json!({
-                        "highestScore":group.component_severity.highest_score,
+                        "highestScore":group.component_severity.highest_score.map(json_score),
                         "scores":group.component_severity.scores.iter().map(|score| json!({
                             "band":score.band,
-                            "score":score.score,
+                            "score":score.score.map(json_score),
                             "scoreType":score.score_type,
                             "advisoryIds":score.advisory_ids,
                         })).collect::<Vec<_>>(),
@@ -279,7 +279,7 @@ impl VulnerabilityOutcome {
                     "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
-                    "severity":row.severity_score.filter(|score| *score > 0.0),
+                    "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
                     "isMalicious":row.is_malicious.filter(|value| *value),
                     "assessmentStatus":match row.assessment_status.as_str() {
                         "affected" | "non_affecting" => None,
@@ -361,7 +361,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "id":row.osv_id,
         "aliases":some_items(&row.aliases),
         "summary":advisory_summary(row),
-        "severity":row.severity_score.filter(|score| *score > 0.0),
+        "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
         "severityLabel":severity_band(row.severity_score),
         "assessmentStatus":(status != assumed).then_some(&status),
         "assessmentReasons":(!row.assessment_reasons.is_empty()).then(|| row.assessment_reasons.iter().map(|reason| reason.to_ascii_uppercase()).collect::<Vec<_>>()),
