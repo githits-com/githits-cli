@@ -3789,6 +3789,6 @@ it("only names filters that hide affected advisories", () => {
             expect(text).toContain(
               "Omit " + flags.join(" and ") + " to see it.",
             );
-          else expect(text).toContain("See which:");
+          else expect(text).not.toContain("See which:");
         }
 });

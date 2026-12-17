@@ -383,10 +383,8 @@ fn advisory_coverage(
             "{}:{}@{}",
             report.package.registry, report.package.name, report.selected_version.resolved_version
         );
-        lines.push(wrap(
-            &crate::vulnerabilities::reviewed_fix_pointer(&target, syntax),
-            width,
-            true,
+        lines.push(crate::vulnerabilities::reviewed_fix_pointer(
+            &target, syntax, width,
         ));
     }
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();

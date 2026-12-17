@@ -2332,7 +2332,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
                     let words = output.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(words.contains("This version is affected."), "{words}");
                     if flags.is_empty() {
-                        assert!(words.contains("See which:"), "{words}");
+                        assert!(!words.contains("See which:"), "{words}");
                     } else {
                         assert!(
                             words.contains(&format!("Omit {} to see it.", flags.join(" and "))),

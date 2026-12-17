@@ -144,14 +144,6 @@ function assessmentLines(
     finding.assessmentStatus === "affected" &&
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
-  if (disagreement && !a.findings.some(matches)) {
-    lines.push(
-      reviewedFixPointer(
-        { ...target, version: a.version ?? requested },
-        surface,
-      ),
-    );
-  }
   if (verbose || !a.coverageGaps.length) {
     const reasons = assessmentExplanations(a.assessmentReasons);
     lines.push(...reasons);
@@ -216,11 +208,35 @@ function assessmentLines(
   }
   if (a.upgradePaths.length)
     lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
-  if (notice) {
-    const separator = lines.length > summaryEnd ? [""] : [];
-    lines.splice(summaryEnd, 0, "", ...notice.split("\n"), ...separator);
+  const output = lines.map((line) =>
+    wrapTerminalProse(sanitizeTerminalText(line), width).join("\n"),
+  );
+  if (disagreement && !a.findings.some(matches)) {
+    output.splice(
+      summaryEnd,
+      0,
+      reviewedFixPointer(
+        { ...target, version: a.version ?? requested },
+        surface,
+        width,
+      ),
+    );
   }
-  return lines;
+  if (notice) {
+    const separator = output.length > summaryEnd ? [""] : [];
+    output.splice(
+      summaryEnd,
+      0,
+      "",
+      ...notice
+        .split("\n")
+        .flatMap((line) =>
+          wrapTerminalProse(sanitizeTerminalText(line), width),
+        ),
+      ...separator,
+    );
+  }
+  return output;
 }
 
 interface RenderOptions {
@@ -304,8 +320,6 @@ export async function renderVulnerabilityBatch(
         options.width ?? 80,
         i + 1,
         excerpts,
-      ).flatMap((line) =>
-        wrapTerminalProse(sanitizeTerminalText(line), options.width),
       ),
     ].join("\n");
   });

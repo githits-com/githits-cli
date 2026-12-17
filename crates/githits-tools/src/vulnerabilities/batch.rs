@@ -219,13 +219,6 @@ impl VulnerabilityBatchOutcome<'_> {
                             .is_some_and(|fixes| fixes.contains(version))
                     })
             };
-            if notice.is_some() && !assessment.findings.iter().any(matches) {
-                let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
-                    (Some((name, _)), Some(version)) => format!("{name}@{version}"),
-                    _ => target.to_string(),
-                };
-                lines.push(super::reviewed_fix_pointer(&inspected, options.syntax));
-            }
             if options.verbose || assessment.coverage_gaps.is_empty() {
                 let reasons = assessment
                     .assessment_reasons
@@ -302,14 +295,25 @@ impl VulnerabilityBatchOutcome<'_> {
                     assessment.upgrade_paths.join(", ")
                 ));
             }
+            let mut lines = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
+            if notice.is_some() && !assessment.findings.iter().any(matches) {
+                let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
+                    (Some((name, _)), Some(version)) => format!("{name}@{version}"),
+                    _ => target.to_string(),
+                };
+                lines.insert(
+                    summary_end,
+                    super::reviewed_fix_pointer(&inspected, options.syntax, options.width),
+                );
+            }
             if !notices.is_empty() {
                 let separator = if lines.len() > summary_end { "\n" } else { "" };
                 lines.insert(
                     summary_end,
-                    format!("\n{}{separator}", notices.join("\n\n")),
+                    wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
                 );
             }
-            output.extend(lines.iter().map(|line| wrap(line)));
+            output.extend(lines);
         }
         output.join("\n")
     }

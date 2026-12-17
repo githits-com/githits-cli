@@ -27,14 +27,20 @@ pub struct VulnerabilityTextOptions {
     pub width: usize,
 }
 
-pub(crate) fn reviewed_fix_pointer(target: &str, syntax: VulnerabilitySyntax) -> String {
+pub(crate) fn reviewed_fix_pointer(
+    target: &str,
+    syntax: VulnerabilitySyntax,
+    width: usize,
+) -> String {
     let call = match syntax {
-        VulnerabilitySyntax::Cli => format!("githits pkg vulns {}", shell_quote(target)),
+        VulnerabilitySyntax::Cli => format!("githits pkg vulns {}", crate::quote_cli_arg(target)),
         VulnerabilitySyntax::Mcp => format!("pkg_vulns target={}", serde_json::json!(target)),
     };
-    format!(
-        "GitHub and the project disagree about vulnerability fixes in this version. See which: {call}"
-    )
+    let explanation = wrap_terminal_prose(
+        "GitHub and the project disagree about fixes in this version. See which:",
+        width,
+    );
+    format!("{explanation}\n{}", sanitize(&call))
 }
 
 impl VulnerabilityOutcome {
@@ -407,12 +413,7 @@ impl VulnerabilityOutcome {
                 });
             }
             let message = if flags.is_empty() {
-                let mut target = format!("{}:{}", self.package.registry, self.package.name);
-                if let Some(version) = &self.package.version {
-                    target.push('@');
-                    target.push_str(version);
-                }
-                reviewed_fix_pointer(&target, options.syntax)
+                notice.to_owned()
             } else {
                 format!(
                     "Your filter hides a disputed advisory. {notice} Omit {} to see it.",

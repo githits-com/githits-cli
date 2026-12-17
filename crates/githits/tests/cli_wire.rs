@@ -5355,9 +5355,9 @@ mod vulnerability_batch {
                 let action = if mcp {
                     format!("pkg_vulns target={}", json!(target))
                 } else {
-                    format!("githits pkg vulns '{target}'")
+                    format!("githits pkg vulns {target}")
                 };
-                assert!(words.contains(&action), "{words}");
+                assert!(text.lines().any(|line| line == action), "{words}");
             }
         }
     }

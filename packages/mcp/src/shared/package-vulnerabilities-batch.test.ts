@@ -267,9 +267,14 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
       expect(text).toContain("1/2 complete, 1 incomplete");
       expect(
         text.split(
-          "GitHub and the project disagree about vulnerability fixes in this version.",
+          "GitHub and the project disagree about fixes in this version.",
         ),
       ).toHaveLength(2);
+      expect(output.split("\n")).toContain(
+        surface === "cli"
+          ? "githits pkg vulns npm:glob@13.0.7"
+          : 'pkg_vulns target="npm:glob@13.0.7"',
+      );
       expect(text).not.toMatch(/future_reason/i);
       expect(
         text.split("Some advisory results could not be determined."),

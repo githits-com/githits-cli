@@ -613,7 +613,7 @@ function formatAdvisoryCoverage(
     verbose,
     assessment.coverageGaps,
   );
-  if (notice) lines.push(wrapText(reviewedFixPointer(lean, surface), width));
+  if (notice) lines.push(reviewedFixPointer(lean, surface, width));
   if (
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)

@@ -1412,6 +1412,7 @@ it("shows security support near the selected identity even for a supported relea
 
 it("explains a source disagreement without declaring incomplete coverage", () => {
   const fixture = happyFixture();
+  fixture.package.name = "@scope/a-package-name-longer-than-forty-columns";
   fixture.security = {
     vulnerabilityCount: 1,
     hasCurrentVulnerabilities: true,
@@ -1421,19 +1422,20 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
   };
   for (const surface of ["cli", "mcp"] as const)
     for (const terminalWidth of [40, 80]) {
-      const text = formatPackageSummaryTerminal(fixture, {
+      const output = formatPackageSummaryTerminal(fixture, {
         surface,
         terminalWidth,
-      }).replace(/\s+/g, " ");
+      });
+      const text = output.replace(/\s+/g, " ");
       expect(
         text.split(
-          "GitHub and the project disagree about vulnerability fixes in this version.",
+          "GitHub and the project disagree about fixes in this version.",
         ),
       ).toHaveLength(2);
-      expect(text).toContain(
+      expect(output.split("\n")).toContain(
         surface === "cli"
-          ? "githits pkg vulns 'npm:express@4.18.2'"
-          : 'pkg_vulns target="npm:express@4.18.2"',
+          ? "githits pkg vulns npm:@scope/a-package-name-longer-than-forty-columns@4.18.2"
+          : 'pkg_vulns target="npm:@scope/a-package-name-longer-than-forty-columns@4.18.2"',
       );
       expect(text).not.toMatch(
         /incomplete|FUTURE_REASON|could not be determined/,

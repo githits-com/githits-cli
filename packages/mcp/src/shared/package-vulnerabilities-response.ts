@@ -86,7 +86,6 @@ import {
   incompleteAssessment,
   isAssessmentStatusImplied,
   reviewedFixNotice,
-  reviewedFixPointer,
 } from "./vulnerability-assessment.js";
 
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
@@ -1312,7 +1311,7 @@ export function formatPackageVulnerabilitiesTerminal(
         notices.push(
           flags.length
             ? `Your filter hides a disputed advisory. ${notice} Omit ${flags.join(" and ")} to see it.`
-            : reviewedFixPointer(payload, surface),
+            : notice,
         );
       }
     }

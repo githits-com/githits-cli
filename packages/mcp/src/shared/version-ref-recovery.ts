@@ -4,7 +4,7 @@ import {
 } from "@githits/core-internal/browser";
 import type { MappedError, MappedErrorDetails } from "./mapped-error.js";
 import { parseRepositoryTargetSpec } from "./repository-target.js";
-import { shellQuoteExact } from "./shell-quote.js";
+import { quoteCliArg } from "./shell-quote.js";
 
 export type VersionRefActionContext =
   | { syntax: "cli"; argv: readonly string[] }
@@ -319,11 +319,7 @@ function cliAction(
     }
   }
   if (!changed) return undefined;
-  const quote = (value: string): string =>
-    /^[A-Za-z0-9_:@%+=,./-]+$/.test(value) && value.length > 0
-      ? value
-      : shellQuoteExact(value);
-  return `Try: githits ${[...rootOptions, ...next].map(quote).join(" ")}`;
+  return `Try: githits ${[...rootOptions, ...next].map(quoteCliArg).join(" ")}`;
 }
 
 function mcpAction(
