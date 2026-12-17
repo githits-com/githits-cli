@@ -9,7 +9,6 @@ import {
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
-import { advisoryRecordUrl } from "../packages/mcp/src/shared/package-vulnerabilities-response.js";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
 import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
@@ -1804,27 +1803,6 @@ export function compareReadText(
   expected: string,
 ): PackageComparison {
   return { known: [], unexpected: actual === expected ? [] : ["read text"] };
-}
-
-function compareSourceDateText(
-  actual: string,
-  expected: string,
-  label: string,
-): PackageComparison {
-  if (actual === expected) return { known: [], unexpected: [] };
-  const expectedLines = expected.split("\n");
-  const sourceIndex = expectedLines.indexOf("Sources:");
-  const sourceLine = expectedLines[sourceIndex + 1];
-  if (sourceIndex >= 0 && sourceLine?.startsWith("  - ")) {
-    expectedLines[sourceIndex + 1] = sourceLine.replace(
-      / \(committed \d{4}-\d{2}-\d{2}\)$|committed \d{4}-\d{2}-\d{2}, /,
-      "",
-    );
-    if (actual === expectedLines.join("\n")) {
-      return { known: ["Sources date (committedAt)"], unexpected: [] };
-    }
-  }
-  return { known: [], unexpected: [label] };
 }
 
 export function compareListJson(
@@ -3780,23 +3758,12 @@ export function compareDependencyJson(
   expected: unknown,
 ): PackageComparison {
   const record = asComparisonRecord(actual);
-  const details = asComparisonRecord(record?.details);
-  return compareJsonFields(actual, expected, (path) => {
-    if (
-      path === "registryRepository" &&
-      record?.registryRepository === undefined
-    )
-      return true;
-    if (
-      record?.code === "VERSION_NOT_FOUND" &&
-      details?.availablePackageVersions === undefined
-    ) {
-      return (
-        path === "details.availablePackageVersions" || path === "details.action"
-      );
-    }
-    return false;
-  });
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) =>
+      path === "registryRepository" && record?.registryRepository === undefined,
+  );
 }
 
 export function compareCodeDiffJson(
@@ -3817,8 +3784,6 @@ export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  // REST only has a record locator. Verify that locator, even when GraphQL
-  // has an original publication URL instead.
   const reference = structuredClone(expected);
   const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
   if (
@@ -3829,26 +3794,8 @@ export function compareVulnerabilityJson(
     summary.sourceCoverage = "unknown";
     summary.feedFreshness = "unknown";
   }
-  for (const section of [undefined, "related"]) {
-    const owner = (report: unknown): Record<string, unknown> | undefined =>
-      section
-        ? asComparisonRecord(asComparisonRecord(report)?.[section])
-        : asComparisonRecord(report);
-    const nativeRows = owner(actual)?.advisories;
-    const rows = owner(reference)?.advisories;
-    if (Array.isArray(nativeRows) && Array.isArray(rows)) {
-      for (const [index, row] of rows.entries()) {
-        if (
-          row.sourcePublisher &&
-          !nativeRows[index]?.sourcePublisher &&
-          typeof row.id === "string"
-        )
-          row.advisoryUrl = advisoryRecordUrl(row.id);
-      }
-    }
-  }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:summary\.(?:corpusChecks|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
       path,
     ),
   );
@@ -3883,19 +3830,6 @@ export function compareVulnerabilityText(
     }
   }
   if (
-    !actual.includes("Details: ") &&
-    /^Details: (?:--details|details=true)$/m.test(expected)
-  ) {
-    known.push("direct report details action");
-    expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
-  }
-  const inlinePublication =
-    /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
-  if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
-    known.push("inline advisory publications");
-    expected = expected.replace(inlinePublication, "");
-  }
-  if (
     !actual.includes("Latest advisory edit:") &&
     expected.includes("Latest advisory edit:")
   ) {
@@ -3903,17 +3837,13 @@ export function compareVulnerabilityText(
     expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
   }
   if (
+    known.includes("excluded advisory sample") &&
+    /^No known direct vulnerabilities found/m.test(expected) &&
     !actual.includes("Advisory sources\n") &&
     expected.includes("Advisory sources\n")
   ) {
     known.push("advisory publications");
-    expected = expected
-      .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
-      .replace(
-        /^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}(?:\[|\d{4}-\d{2}-\d{2}))/gm,
-        "$1",
-      )
-      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
+    expected = expected.replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "");
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
@@ -3942,18 +3872,6 @@ export function compareVulnerabilityText(
       /\nFull advisory report: githits vulns --verbose --json -- [^\n]+/,
       "",
     );
-  }
-  const sourceGuidance = [
-    "Full reports: add --details for selected package advisories.",
-    "Full reports: add --details for selected package and Related advisories.",
-    "Full advisory report: use details=true for selected package advisories.",
-    "Full advisory report: use details=true for selected package and Related\nadvisories.",
-  ];
-  for (const guidance of sourceGuidance) {
-    if (!actual.includes(guidance) && expected.includes(guidance)) {
-      known.push("full source report guidance");
-      expected = expected.replace(`\n${guidance}`, "");
-    }
   }
   return {
     known,
