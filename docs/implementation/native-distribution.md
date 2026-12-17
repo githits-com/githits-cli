@@ -39,8 +39,16 @@ independent of the MCP package.
   and populated stores and PEM overrides, and run the [Secret Service fixture](rust-workspace.md#native-auth-storage)
   on a private session bus. Both Linux targets must pass.
 - [Stage](../../scripts/stage-native-npm.ts) a restricted
-  `@githits/cli-<os>-<cpu>` package per executable with its license and
-  `bin/githits[.exe]`. Pin every optional dependency exactly. Keep the root
+  `@githits/cli-<os>-<cpu>` package per executable with `LICENSE`,
+  `THIRD-PARTY-NOTICES.txt`, `COPYRIGHT-library.html` and `bin/githits[.exe]`. The build host uses
+  the target's locked Cargo dependency tree and local source files to gather
+  licenses and attributions, including nested notices. It copies the standard
+  library notices from the pinned compiler’s sysroot. The collector checks
+  both the executable and notice digests. Verify the notices after unpacking
+  each npm tarball. Both Linux packages must include the CDLA-Permissive-2.0
+  text for the bundled root certificates and the musl copyright and license.
+  Check the musl version in Rust’s `src/ci/docker/scripts/musl.sh` when
+  upgrading the toolchain. Pin every optional dependency exactly. Keep the root
   engine range, public version export and types, metadata, skills and assistant
   assets. Exclude the TypeScript command bundle, its runtime dependencies,
   private workspace references and extra bins.
@@ -90,5 +98,7 @@ loopback. Disable audit and fail external registry attempts during launch.
    child termination. Observe the child PID when closing stdin and
    terminating the outer npm process.
    Require child shutdown and no surviving listener. Compare process
-   statuses with the equivalent TypeScript path and inspect prompt
-   interruption separately.
+   statuses with the equivalent TypeScript path. At the POSIX terms prompt
+   on both global and npx installs, require SIGINT (shell status 130) for
+   Ctrl-C and status zero for decline and Ctrl-D. Reject stack traces and
+   any API or accounts request during prompt and shutdown checks.

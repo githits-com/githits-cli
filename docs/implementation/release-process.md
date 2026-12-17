@@ -418,8 +418,10 @@ platform and launch requirements shared by the build and verification jobs.
 The published bunup build still ships the TypeScript CLI. For a local
 rehearsal on a POSIX collection host, run
 `bun scripts/stage-native-npm.ts <collected> <tarballs>` with a verified
-executable at `<collected>/<triple>/bin/githits[.exe]` per target and an
-empty output directory. The script stages outside the workspace and packs
+executable at `<collected>/<triple>/bin/githits[.exe]` and its matching
+`THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` in each target
+folder. Supply an empty output directory. The script stages outside the
+workspace and packs
 offline with lifecycle scripts disabled. It compares extracted file lists,
 bytes and executable permissions with the staged inputs. It never publishes.
 
@@ -453,8 +455,8 @@ committed version and derives two successive patch versions for the native
 candidate and TypeScript rollback. It never pushes these versions or uses
 registry credentials.
 
-Each build uploads an executable and its manifest in a tar archive. The
-collector validates the target set, revision, version and binary hashes
+Each build uploads its executable, third-party notices and manifest in a tar archive. The
+collector validates the target set, revision, version, binary and notice hashes
 before packing. It fetches the TypeScript dependencies anonymously and
 checks the bytes against `bun.lock`. The `local-registry` artifact contains
 the tarballs and `manifest.json` with versions, build digests and sizes.

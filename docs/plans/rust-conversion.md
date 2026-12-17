@@ -195,12 +195,8 @@ to qualify the candidate.
   compressed sizes and cold and warm npx time to MCP initialization against
   the TypeScript control on the same runner and registry. Attach the manifest,
   comparisons and platform gaps to the PR.
-- Compare POSIX prompt interruption directly across packed launch paths.
-  Require SIGINT (shell status 130), no stack or partial writes, and status
-  zero for ordinary decline and Ctrl-D. The rehearsal compares other process
-  statuses separately.
-- Include third-party notices in each platform package and verify them
-  after unpacking, including CDLA-Permissive-2.0 for bundled Linux roots.
+  In particular, verify Linux global and npx prompt EOF, clean output and
+  absence of writes on both architectures with the packed checks.
 
 ### Signing and release
 
