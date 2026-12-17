@@ -1346,19 +1346,14 @@ export function comparePkgInfoJson(
   return diff;
 }
 
-const PUBLIC_API_GREP_GAPS = new Set([
-  "targetResolutions",
-  "pathWarnings",
-  "indexingEstimates",
-  "details.indexingEstimate",
-]);
-
 export function compareGrepJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) =>
-    PUBLIC_API_GREP_GAPS.has(path),
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) => path === "details.indexingEstimate",
   );
 }
 
