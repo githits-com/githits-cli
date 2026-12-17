@@ -101,8 +101,8 @@ jobs:
           exe="${BINARY##*/}"
           export COPYFILE_DISABLE=1
           tar -czf "$archive" -C "$dir" "$exe" "${notices[@]}"
-          tar -czf "$RUNNER_TEMP/executable-only.tar.gz" -C "$dir" "$exe"
-          echo "Archive bytes without notices: $(wc -c < "$RUNNER_TEMP/executable-only.tar.gz")"
+          tar -czf "executable-only.tar.gz" -C "$dir" "$exe"
+          echo "Archive bytes without notices: $(wc -c < "executable-only.tar.gz")"
           echo "Archive bytes with notices: $(wc -c < "$archive")"
           checksum=(sha256sum)
           if [[ "$RUNNER_OS" == macOS ]]; then checksum=(shasum -a 256); fi
