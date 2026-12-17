@@ -98,9 +98,9 @@ export interface LeanVulnerability {
 
 export interface LeanVulnerabilities {
   total: number;
-  /** Combined selected-release affectedness; compatibility name, not registry latest. */
+  /** Affectedness when the default lookup assessed the registry latest. */
   affectsLatest?: boolean;
-  /** Combined affectedness for a release selected by an explicit request. */
+  /** Affectedness for an explicit selection or a default that skipped the registry latest. */
   affectsSelectedVersion?: boolean;
   assessmentStatus?: string;
   assessmentComplete?: boolean;
@@ -224,9 +224,10 @@ export function buildPackageSummarySuccessPayload(
   const advisoryHistory = buildAdvisoryHistory(summary.security);
   if (advisoryHistory) payload.advisoryHistory = advisoryHistory;
   const vulns = buildVulnerabilities(
-    summary.security,
-    advisoryHistory?.recent,
-    summary.requestedVersion !== undefined,
+    summary,
+    summary.requestedVersion === undefined
+      ? advisoryHistory?.recent
+      : undefined,
     !options.verbose,
   );
   if (vulns) payload.vulnerabilities = vulns;
@@ -310,17 +311,31 @@ function buildGithub(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function assessesSelectedVersion(summary: PackageSummary): boolean {
+  const { version, latestVersion, registryLatestDifference, isLatest } =
+    summary.package;
+  return (
+    summary.requestedVersion !== undefined ||
+    registryLatestDifference !== undefined ||
+    version === undefined ||
+    isLatest === false ||
+    (isLatest === undefined &&
+      latestVersion !== undefined &&
+      version !== latestVersion)
+  );
+}
+
 function buildVulnerabilities(
-  security: PackageSecurityOverview | undefined,
+  summary: PackageSummary,
   recent: LeanVulnerability[] | undefined,
-  explicitSelection: boolean,
   compact: boolean,
 ): LeanVulnerabilities | undefined {
+  const { security } = summary;
   if (typeof security?.vulnerabilityCount !== "number") return undefined;
   return {
     total: security.vulnerabilityCount,
     ...(security.hasCurrentVulnerabilities !== undefined
-      ? explicitSelection
+      ? assessesSelectedVersion(summary)
         ? { affectsSelectedVersion: security.hasCurrentVulnerabilities }
         : { affectsLatest: security.hasCurrentVulnerabilities }
       : {}),
@@ -342,7 +357,7 @@ function buildVulnerabilities(
     ...(security.unknownVulnerabilityCount !== undefined
       ? { unknownVulnerabilityCount: security.unknownVulnerabilityCount }
       : {}),
-    ...(recent && !explicitSelection ? { recent } : {}),
+    ...(recent ? { recent } : {}),
   };
 }
 
@@ -787,10 +802,7 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      lean.requestedVersion !== undefined ||
-        lean.registryLatestDifference !== undefined ||
-        summary.package.isLatest === false ||
-        lean.version === undefined,
+      assessesSelectedVersion(summary),
     ),
   });
 
