@@ -758,7 +758,10 @@ impl VulnerabilityOutcome {
                 links.references(row.advisory_publications.iter().flatten(), usize::MAX)
             ));
             let indent = "            ";
-            if let Some(summary) = row.summary.as_deref().map(prose).filter(|s| !s.is_empty()) {
+            if let Some(summary) = super::visible_summary(row.summary.as_deref())
+                .map(prose)
+                .filter(|s| !s.is_empty())
+            {
                 if title.width() + 2 + summary.split_whitespace().next().unwrap_or("").width()
                     <= width
                 {
@@ -768,44 +771,43 @@ impl VulnerabilityOutcome {
             } else {
                 lines.push(title);
             }
-            let mut detail = |name: &str, value: &str| {
+            let detail = |name: &str, value: &str| {
                 let prefix = format!("{indent}{name:<15}");
-                lines.push(wrap_words(
-                    value,
-                    width,
-                    &prefix,
-                    &" ".repeat(prefix.len() + 1),
-                ));
+                wrap_words(value, width, &prefix, &" ".repeat(prefix.len() + 1))
             };
             if row.assessment_status == "affected" {
                 if !row.matched_affected_version_ranges.is_empty() {
-                    detail("matched", &list(&row.matched_affected_version_ranges));
+                    lines.push(dependency_list(
+                        "matched",
+                        &row.matched_affected_version_ranges,
+                        width,
+                    ));
                 }
-                detail(
+                lines.push(detail(
                     "nearest fix",
                     row.nearest_fixed_version
                         .as_deref()
                         .unwrap_or("no higher fixed version known"),
-                );
-                if options.verbose
-                    && let Some(fixes) = &row.fixed_in_versions
-                    && !fixes.is_empty()
-                    && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
-                {
-                    detail("reported fixes", &list(fixes));
+                ));
+                if options.verbose && row.higher_fixed_versions.len() > 1 {
+                    let others = row
+                        .higher_fixed_versions
+                        .iter()
+                        .filter(|version| Some(*version) != row.nearest_fixed_version.as_ref());
+                    lines.push(dependency_list("other fixes", others, width));
                 }
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
-                detail("reason", "This finding could not be evaluated.");
+                lines.push(detail("reason", "This finding could not be evaluated."));
             } else {
                 for reason in &row.assessment_reasons {
-                    detail("reason", &assessment_reason(reason));
+                    lines.push(detail("reason", &assessment_reason(reason)));
                 }
             }
             if options.verbose
                 && let Some(ids) = &row.aliases
                 && !ids.is_empty()
             {
-                detail("aliases", &list(ids));
+                lines.push(dependency_list("aliases", ids, width));
             }
         }
         if page.truncated && self.query.compact_mcp {
@@ -1331,7 +1333,32 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
     output.join("\n")
 }
 
-fn list(items: &[String]) -> String {
+/// Keep each version, range or alias intact when a dependency detail wraps.
+fn dependency_list<'a>(
+    label: &str,
+    values: impl IntoIterator<Item = &'a String>,
+    width: usize,
+) -> String {
+    let mut line = format!("            {label:<15} ");
+    let continuation = " ".repeat(line.len());
+    let mut rows = Vec::new();
+    for (index, value) in values.into_iter().enumerate() {
+        let value = sanitize(value);
+        if index > 0 {
+            if line.width() + 2 + value.width() > width {
+                rows.push(line);
+                line = continuation.clone();
+            } else {
+                line.push_str(", ");
+            }
+        }
+        line.push_str(&value);
+    }
+    rows.push(line);
+    rows.join("\n")
+}
+
+pub(super) fn list(items: &[String]) -> String {
     items
         .iter()
         .map(|value| sanitize(value))
@@ -1542,7 +1569,7 @@ fn join_gap_phrases(phrases: &[&str]) -> String {
     }
 }
 
-fn prose(value: &str) -> String {
+pub(super) fn prose(value: &str) -> String {
     sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
         .split_whitespace()
         .collect::<Vec<_>>()

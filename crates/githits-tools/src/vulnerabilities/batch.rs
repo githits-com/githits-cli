@@ -229,6 +229,18 @@ impl VulnerabilityBatchOutcome<'_> {
                     &assessment.coverage_gaps,
                 ));
             }
+            let missing_fixes = assessment
+                .findings
+                .iter()
+                .filter(|finding| finding.fixed_in_versions.is_empty())
+                .count();
+            let summarize_missing = !options.verbose && missing_fixes > 1;
+            if summarize_missing {
+                lines.push(format!(
+                    "No source-reported fix for {missing_fixes} of {} findings.",
+                    assessment.findings.len()
+                ));
+            }
             for f in &assessment.findings {
                 let score = f
                     .severity_score
@@ -241,6 +253,19 @@ impl VulnerabilityBatchOutcome<'_> {
                     score,
                     if f.is_malicious { " | malicious" } else { "" }
                 ));
+                if let Some(title) = f.summary.as_deref().map(super::text::prose)
+                    && super::visible_summary(Some(&title)).is_some()
+                {
+                    lines.push(title);
+                }
+                if !f.fixed_in_versions.is_empty() {
+                    lines.push(format!(
+                        "Source-reported fixes: {}",
+                        super::text::list(&f.fixed_in_versions)
+                    ));
+                } else if !summarize_missing {
+                    lines.push("Fix not reported".into());
+                }
                 if !options.verbose {
                     let primary = crate::publications::primary_by(
                         &f.osv_id,
