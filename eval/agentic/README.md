@@ -9,10 +9,8 @@ Agentic evals exercise agent behavior end-to-end.
 
 Use this harness locally to understand how MCP tool-description, quick-start,
 or skill changes affect real agent behavior. The dedicated CI workflow
-temporarily runs a small Luna matrix on every push to `main`, as well as daily
-and on explicitly authorized same-repository pull requests. This elevated
-cadence collects enough comparable history to measure variance and identify
-workloads worth optimizing; it should be reconsidered after that data exists.
+runs a small Luna matrix when a release merges to `main`, on manual dispatch and
+on explicitly authorized same-repository pull requests.
 Do not treat a live agent pass/fail result as a deterministic
 regression test: model behavior, backend indexing state, auth state, network
 conditions, and package data can all change. The useful output is the artifact
@@ -21,8 +19,8 @@ and `isolation-violations.json`.
 
 The repository-local named-suite commands below are the local measurement
 workflow. They run the fixed Luna matrix and produce validated suite and
-comparison artifacts. The CI workflow composes the same commands for main
-pushes, daily runs, and explicitly authorized pull-request runs; it retains raw
+comparison artifacts. The CI workflow composes the same commands for release
+merges, manual runs and explicitly authorized pull-request runs; it retains raw
 artifacts for diagnosis and exports normalized rows to Braintrust, but does not
 judge answer quality.
 
@@ -246,7 +244,7 @@ The shared `.github/workflows/agent-evals.yml` owns this coverage. It requires
 `OPENROUTER_API_KEY`, `GITHITS_API_TOKEN`, and `BRAINTRUST_API_KEY` repository
 secrets, pins Codex `0.154.0`, and uses prompt-json with unchanged final validation.
 The old `agent-eval-deepseek` label no longer starts a run. Luna stays the default
-for schedules, main pushes, manual-main runs and the `agent-eval` PR label.
+for release merges, manual-main runs and the `agent-eval` PR label.
 OpenRouter trials remain PR experiments linked to the latest main Luna baseline;
 inspect actual model/reasoning/report-format metadata and linked base before
 interpreting differences. No automatic quality grade or replacement decision
@@ -399,7 +397,7 @@ access was needed for this diagnostic; the normal temporary-workspace trust
 prompt required human approval. Two earlier stable intent attempts that waited
 at an unattended macOS Keychain approval prompt are invalid/excluded evidence,
 not a harness timeout defect. Local subscription/keychain-backed runs can
-require operator presence. The daily CI workflow uses separately provisioned
+require operator presence. The CI workflow uses separately provisioned
 non-interactive API credentials without copying or reading credentials into
 artifacts.
 
@@ -820,15 +818,14 @@ parallel on GitHub-hosted Ubuntu:
 | intent    | `stable-full`           | `intent`    |                    4 |
 | full      | `stable-full`           | `full`      |                    4 |
 
-The workflow runs on every push to `main`, at 03:00 UTC from the default
-branch, on manual `workflow_dispatch`, and for a `pull_request` `labeled` event
-targeting `main`. The push trigger is intentionally temporary while
-maintainers collect run-to-run variance and workload-optimization evidence; it
-does not change the advisory, non-gating policy. A pull request run is
+The workflow runs on a push to `main` that changes `CHANGELOG.md`, which only
+release preparation does, on manual `workflow_dispatch`, and for a
+`pull_request` `labeled` event targeting `main`. It stays advisory and
+non-gating. A pull request run is
 authorized only when the event label is exactly
 `agent-eval` (Luna) or `agent-eval-openrouter` (explicit candidate), with
 `github.event.pull_request.head.repo.full_name` equal to the repository; forks cannot consume the provider secrets. The workflow checks out
-the immutable labeled head SHA for that event and `github.sha` for scheduled or
+the immutable labeled head SHA for that event and `github.sha` for release and
 manual runs. Later commits on a still-labeled pull request do not rerun the
 workflow; remove and re-add the label to authorize the newer SHA. Applying the
 label is an explicit maintainer review of the code and any changes to

@@ -51,7 +51,7 @@ When this effort is complete:
 - a local paired run can compare a candidate checkout with a main baseline while
   holding agent harness versions and model settings constant;
 - a clean automation runner executes the two-workload neutral discovery canary
-  and normal Luna intent suite daily from `main`, or on an explicitly
+  and normal Luna intent suite on release merges to `main`, or on an explicitly
   maintainer-authorized pull request, preserves raw artifacts, and renders a
   concise report without manufacturing a baseline comparison;
 - the Braintrust integration persists the same normalized records for
@@ -461,7 +461,7 @@ Automation policy after Phase 3:
 - do not run neutral descriptors across the remaining stable workloads and do
   not schedule full guidance by default;
 - keep experimental workloads manual;
-- run daily from the default branch and when a maintainer adds the exact
+- run on each release merge and when a maintainer adds the exact
   `agent-eval` label to a same-repository pull request; later commits require
   removing and re-adding the label rather than silently reusing authorization;
 - keep the scheduled workflow advisory. Deterministic tests remain the merge
@@ -1425,7 +1425,7 @@ access was needed for this diagnostic; the normal temporary-workspace trust
 prompt required human approval. Two earlier stable intent attempts that waited
 at an unattended macOS Keychain approval prompt are invalid/excluded evidence,
 not a harness timeout defect. Local subscription/keychain-backed runs can
-require operator presence. The daily CI workflow uses separately provisioned
+require operator presence. The CI workflow uses separately provisioned
 non-interactive API credentials without copying or reading credentials into
 artifacts.
 
@@ -1826,11 +1826,10 @@ No product choice blocks the implementation. The selected policy is:
   workflow status so missing persistence cannot be silent;
 - retention: Braintrust is the durable normalized history. GitHub raw artifacts
   remain at 14 days until observed operations justify a change; and
-- cadence: every push to `main` temporarily runs the existing Luna matrix while
-  enough Braintrust history is collected to measure variance and select
-  workloads to optimize. The schedule/manual/label triggers remain, and the
-  workflow stays advisory rather than becoming a merge gate. Reconsider the
-  push trigger after that evidence exists.
+- cadence: each release merge to `main` runs the existing Luna matrix. Manual and
+  label triggers remain, and the workflow stays advisory rather than becoming a
+  merge gate. The temporary per-merge and daily runs ended on 2026-12-17 to
+  limit model spend.
 
 The built-in experiment comparison behavior observed on prior custom-only rows
 is a historical limitation, not a native-first result: its exercised output

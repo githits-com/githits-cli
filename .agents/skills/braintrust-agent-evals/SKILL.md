@@ -80,9 +80,8 @@ at SHA `40796bd0eabaf87afec5ea0e4460ff47e7448603`. Experiment
 `main-r33477846273-a1` (ID `6f3847fc-3816-4b32-b1f6-65019c2757b7`) read back
 23 eval roots and 112 tool children, zero CLI calls, 3,024,404 tokens,
 445.728 seconds cumulative agent duration, and estimated cost `$0.24188221`.
-Its null base is the expected one-time bootstrap result. Main pushes now
-temporarily run the same matrix, in addition to the daily/manual/label paths,
-to collect variance and workload-optimization evidence.
+Its null base is the expected one-time bootstrap result. Release
+merges run the same matrix, in addition to the manual and label paths.
 
 The current `agent-eval-openrouter` label runs the shared main matrix on
 trusted same-repository PRs: `canary` discovery plus `stable-full` intent and
