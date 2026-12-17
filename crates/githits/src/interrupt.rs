@@ -12,6 +12,12 @@ static CANCEL: Notify = Notify::const_new();
 static IMMEDIATE: std::sync::LazyLock<std::sync::Arc<AtomicBool>> =
     std::sync::LazyLock::new(|| std::sync::Arc::new(AtomicBool::new(true)));
 
+// From here on the command handles Ctrl-C itself (including output).
+pub(crate) fn command_handles_interrupts() {
+    #[cfg(unix)]
+    IMMEDIATE.store(false, Ordering::SeqCst);
+}
+
 pub(crate) fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
@@ -29,7 +35,7 @@ fn terminate() -> ! {
 /// request to HTTP. After that point the issuer may consume the credential.
 pub(crate) async fn protect<T>(exchange: impl Future<Output = T>) -> T {
     #[cfg(unix)]
-    IMMEDIATE.store(false, Ordering::SeqCst);
+    let previous = IMMEDIATE.swap(false, Ordering::SeqCst);
     tokio::pin!(exchange);
     tokio::select! {
         biased;
@@ -55,24 +61,22 @@ pub(crate) async fn protect<T>(exchange: impl Future<Output = T>) -> T {
             }
         }
         result = &mut exchange => {
+            // Research may have been handling Ctrl-C before a rejected request.
             #[cfg(unix)]
-            IMMEDIATE.store(true, Ordering::SeqCst);
+            IMMEDIATE.store(previous, Ordering::SeqCst);
             result
-        }
+        },
     }
 }
 
-pub(crate) async fn run(command: impl Future<Output = ExitCode>, _own_handler: bool) -> ExitCode {
+pub(crate) async fn run(command: impl Future<Output = ExitCode>) -> ExitCode {
     // Unix Tokio keeps its handler after the listener drops. Preserve default
     // SIGINT outside rotation, including during a synchronous pipe write.
-    // Research and init already own signal handling outside the exchange.
     #[cfg(unix)]
-    if !_own_handler {
-        let _ = signal_hook::flag::register_conditional_default(
-            signal_hook::consts::SIGINT,
-            IMMEDIATE.clone(),
-        );
-    }
+    let _ = signal_hook::flag::register_conditional_default(
+        signal_hook::consts::SIGINT,
+        IMMEDIATE.clone(),
+    );
     let status = tokio::select! {
         biased;
         () = CANCEL.notified() => ExitCode::from(130),

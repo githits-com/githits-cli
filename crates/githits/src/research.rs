@@ -117,6 +117,7 @@ impl ResearchArgs {
                 match authenticated_client().await {
                     Err(error) => Err(error.into()),
                     Ok(client) => {
+                        crate::interrupt::command_handles_interrupts();
                         let mut state = ResearchState::Idle;
                         let display = tokio::select! {
                             biased;

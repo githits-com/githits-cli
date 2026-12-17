@@ -183,12 +183,9 @@ async fn main() -> ExitCode {
         operands |= arg == "--";
         operands || arg != "--no-color"
     });
-    let own_handler = args
-        .get(1)
-        .is_some_and(|arg| arg == "init" || arg == "research");
     // Keep the large CLI future off the Windows main thread's 1 MiB stack.
     let command = Box::pin(update_check::run(&args[1..], run_cli(&args)));
-    let status = interrupt::run(command, own_handler).await;
+    let status = interrupt::run(command).await;
     // A previous host login may have installed Tokio's SIGINT handler.
     // Finish terminal and notice cleanup before reporting prompt interruption.
     #[cfg(unix)]
