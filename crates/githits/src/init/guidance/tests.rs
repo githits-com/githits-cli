@@ -44,13 +44,16 @@ fn markers_preserve_surrounding_bytes() {
         for before in ["", "\u{feff}", "\u{feff}# Hello  \n\n\nBody  \n", "A\n\n"] {
             let before = before.replace('\n', eol);
             let orphan = format!("{before}{marker}{eol}My instructions  {eol}");
-            let new = block::install(&orphan, false).unwrap();
-            assert!(block::current(&new));
-            assert_eq!(block::install(&new, false), None);
+            let new = block::install(&orphan, false, false).unwrap();
+            assert!(block::current(&new, false));
+            assert_eq!(block::install(&new, false, false), None);
             assert_eq!(block::remove(&new, false), Some(orphan));
             let stale = format!("{before}{}{eol}Tail  {eol}\t", old.replace('\n', eol));
-            let updated = block::install(&stale, false).unwrap();
-            assert_eq!(updated, stale.replace("stale", &GUIDANCE.block));
+            let updated = block::install(&stale, false, false).unwrap();
+            assert_eq!(
+                updated,
+                stale.replace("stale", &GUIDANCE.block.replace('\n', eol))
+            );
             assert_eq!(
                 block::remove(&updated, false).unwrap(),
                 format!("{before}Tail  {eol}\t")
@@ -72,9 +75,60 @@ fn markers_preserve_surrounding_bytes() {
     }
     let second = format!("{old}\n\n{old}\n");
     assert_eq!(block::remove(&second, false).unwrap(), format!("\n{old}\n"));
-    let vscode = block::install("\u{feff}", true).unwrap();
+    let vscode = block::install("\u{feff}", true, false).unwrap();
     assert!(vscode.starts_with("\u{feff}---"));
     assert_eq!(block::remove(&vscode, true).unwrap(), "");
+}
+
+#[test]
+fn cli_block_never_replaces_another_block() {
+    let marker = &GUIDANCE.marker;
+    let file = |body: &str| format!("Notes\n\n{marker}\n{body}\n{marker}\n");
+    let previous_mcp = "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.";
+    assert_eq!(
+        block::install("Notes\n", false, true).unwrap(),
+        file(&GUIDANCE.cli_block)
+    );
+    for kept in [&GUIDANCE.block[..], previous_mcp, "my own GitHits notes"] {
+        assert_eq!(block::install(&file(kept), false, true), None);
+        assert!(block::current(&file(kept), true));
+    }
+    assert_eq!(
+        block::install(&file(&GUIDANCE.cli_block), false, true),
+        None
+    );
+    for replaced in [&GUIDANCE.cli_block[..], previous_mcp] {
+        assert_eq!(
+            block::install(&file(replaced), false, false).unwrap(),
+            file(&GUIDANCE.block)
+        );
+        assert!(!block::current(&file(replaced), false));
+    }
+    let cli_vscode = block::install("", true, true).unwrap();
+    assert!(cli_vscode.starts_with(GUIDANCE.cli_vscode_header.trim()));
+    assert_eq!(block::remove(&cli_vscode, true).unwrap(), "");
+}
+
+#[test]
+fn direct_plan_installs_cli_block_and_keeps_mcp_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let marker = &GUIDANCE.marker;
+    let plan = Plan::new(&[("claude-code", Local)], Project, base, true);
+    assert_eq!(
+        plan.block_files().collect::<Vec<_>>(),
+        [base.join("CLAUDE.md").as_path()]
+    );
+    success(plan.install());
+    assert_eq!(
+        fs::read_to_string(base.join("CLAUDE.md")).unwrap(),
+        format!("{marker}\n{}\n{marker}\n", GUIDANCE.cli_block)
+    );
+    let mcp = format!("{marker}\n{}\n{marker}\n", GUIDANCE.block);
+    write(&base.join("CLAUDE.md"), &mcp);
+    assert!(plan.current());
+    success(plan.install());
+    assert_eq!(fs::read_to_string(base.join("CLAUDE.md")).unwrap(), mcp);
 }
 
 #[test]
@@ -85,8 +139,8 @@ fn recover_orphan_after_older_setup() {
     for body in [&GUIDANCE.block[..], historical] {
         let prior = format!("{original}\n{marker}\n{body}\n{marker}\n");
         assert_eq!(block::remove(&prior, false).unwrap(), original);
-        let new = block::install(&prior, false).unwrap_or(prior);
-        assert!(block::current(&new));
+        let new = block::install(&prior, false, false).unwrap_or(prior);
+        assert!(block::current(&new, false));
         assert_eq!(block::remove(&new, false).unwrap(), original);
     }
 }
@@ -165,7 +219,7 @@ fn failed_instruction_step_preserves_earlier_changes() {
         success(Plan::uninstall(&["cursor"], &[], Project, base)).last(),
         Some(&Effect::Unchanged)
     );
-    let bytes = format!("x\n{}\n", block::install("", false).unwrap());
+    let bytes = format!("x\n{}\n", block::install("", false, false).unwrap());
     let mut bytes = bytes.into_bytes();
     bytes[0] = 255;
     write(&path, &bytes);
@@ -410,7 +464,7 @@ fn utf16_markers_are_not_absence_and_blank_files_are_removed() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
     let file = base.join("AGENTS.md");
-    let text = block::install("", false).unwrap();
+    let text = block::install("", false, false).unwrap();
     let utf16: Vec<_> = format!("\u{feff}{text}")
         .encode_utf16()
         .flat_map(u16::to_le_bytes)
@@ -503,7 +557,7 @@ fn dangling_reference_refuses_before_changing_entrypoint() {
 #[test]
 fn vscode_header_is_seeded_for_whitespace_only_files() {
     let source = "\u{feff} \r\n";
-    let installed = block::install(source, true).unwrap();
+    let installed = block::install(source, true, false).unwrap();
     assert!(installed.starts_with("\u{feff}---\r\n"));
     assert!(installed.contains("applyTo:"));
     assert_eq!(block::remove(&installed, true).unwrap(), "");
@@ -639,7 +693,10 @@ fn resolved_instruction_destinations_respect_volume_case_rules() {
     let disk = base.join("claude.md");
     let retained = Target {
         path: base.join("CLAUDE.md"),
-        kind: Kind::Block { vscode: false },
+        kind: Kind::Block {
+            vscode: false,
+            cli: false,
+        },
     };
     let selected = Target {
         path: base.join("AGENTS.md"),
@@ -668,13 +725,13 @@ fn empty_instruction_target_survives_selected_or_unselected_alias() {
         let base = dir.path();
         let target = base.join("AGENTS.md");
         let alias = base.join("CLAUDE.md");
-        write(&target, block::install("", false).unwrap());
+        write(&target, block::install("", false, false).unwrap());
         std::os::unix::fs::symlink("AGENTS.md", &alias).unwrap();
         success(Plan::uninstall(ids, &[], Project, base));
         assert!(alias.is_symlink());
         assert_eq!(fs::read(&alias).unwrap(), b"");
         success(Plan::new(&[("claude-code", Remote)], Project, base, false).install());
-        assert!(block::current(&fs::read_to_string(&target).unwrap()));
+        assert!(block::current(&fs::read_to_string(&target).unwrap(), false));
     }
 }
 

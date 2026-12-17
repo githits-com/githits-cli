@@ -9,11 +9,45 @@ struct Markers {
     orphan: Option<usize>,
 }
 
+/// Whether a block body is a current or earlier CLI-only GitHits block.
+fn is_cli(body: &str) -> bool {
+    body == GUIDANCE.cli_block
+        || GUIDANCE
+            .historical_cli_block_hashes
+            .contains(&mcp_skill::hash(body))
+}
+
 fn shipped(body: &str) -> bool {
     body == GUIDANCE.block
         || GUIDANCE
             .historical_block_hashes
             .contains(&mcp_skill::hash(body))
+        || is_cli(body)
+}
+
+fn body(cli: bool) -> &'static str {
+    if cli {
+        &GUIDANCE.cli_block
+    } else {
+        &GUIDANCE.block
+    }
+}
+
+/// Body between the markers of an owned pair, with normalized line endings.
+fn pair_body(pair: &str) -> String {
+    let marker = &GUIDANCE.marker;
+    let text = pair.replace("\r\n", "\n");
+    text.strip_prefix(marker.as_str())
+        .and_then(|rest| rest.strip_suffix(marker.as_str()))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// CLI-only setup keeps any existing block that is not a CLI block, so a
+/// configured MCP block or a block the user edited wins.
+fn kept(pair: &str, cli: bool) -> bool {
+    cli && !is_cli(&pair_body(pair))
 }
 
 // Ranges exclude the line ending of the final marker. A fourth marker
@@ -50,19 +84,19 @@ fn locate(text: &str) -> Markers {
     }
 }
 
-fn block(eol: &str) -> String {
+fn block(eol: &str, cli: bool) -> String {
     let marker = &GUIDANCE.marker;
     format!(
         "{marker}{eol}{}{eol}{marker}",
-        GUIDANCE.block.trim().replace('\n', eol)
+        body(cli).trim().replace('\n', eol)
     )
 }
 
-pub(super) fn current(source: &str) -> bool {
+pub(super) fn current(source: &str, cli: bool) -> bool {
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
-    locate(text)
-        .pair
-        .is_some_and(|pair| text[pair].replace("\r\n", "\n") == block("\n"))
+    locate(text).pair.is_some_and(|pair| {
+        text[pair.clone()].replace("\r\n", "\n") == block("\n", cli) || kept(&text[pair], cli)
+    })
 }
 
 fn ending(text: &str) -> &'static str {
@@ -76,15 +110,17 @@ fn ending(text: &str) -> &'static str {
     }
 }
 
-pub(super) fn install(source: &str, vscode: bool) -> Option<String> {
+pub(super) fn install(source: &str, vscode: bool, cli: bool) -> Option<String> {
     let text = source.strip_prefix('\u{feff}').unwrap_or(source);
     let bom = &source[..source.len() - text.len()];
     let marks = locate(text);
     if let Some(pair) = marks.pair {
-        if text[pair.clone()].replace("\r\n", "\n") == block("\n") {
+        if text[pair.clone()].replace("\r\n", "\n") == block("\n", cli)
+            || kept(&text[pair.clone()], cli)
+        {
             return None;
         }
-        let replacement = block(ending(&text[pair.clone()]));
+        let replacement = block(ending(&text[pair.clone()]), cli);
         return Some(format!(
             "{bom}{}{}{}",
             &text[..pair.start],
@@ -93,12 +129,17 @@ pub(super) fn install(source: &str, vscode: bool) -> Option<String> {
         ));
     }
     let eol = ending(text);
-    let content = block(eol);
+    let content = block(eol, cli);
     if let Some(at) = marks.orphan {
         return Some(format!("{bom}{}{content}{eol}{}", &text[..at], &text[at..]));
     }
+    let header = if cli {
+        &GUIDANCE.cli_vscode_header
+    } else {
+        &GUIDANCE.vscode_header
+    };
     let mut result = if vscode && text.trim().is_empty() {
-        format!("{bom}{}", GUIDANCE.vscode_header.trim().replace('\n', eol))
+        format!("{bom}{}", header.trim().replace('\n', eol))
     } else {
         source.to_owned()
     };
@@ -136,9 +177,14 @@ pub(super) fn remove(source: &str, vscode: bool) -> Option<String> {
         before = without_eol(before);
     }
     let remaining = format!("{before}{after}");
-    if remaining.trim().is_empty()
-        || (vscode && remaining.replace("\r\n", "\n").trim() == GUIDANCE.vscode_header.trim())
-    {
+    // Either setup may have created the file, so both GitHits headers count.
+    let only_header = || {
+        let rest = remaining.replace("\r\n", "\n");
+        [&GUIDANCE.vscode_header, &GUIDANCE.cli_vscode_header]
+            .iter()
+            .any(|header| rest.trim() == header.trim())
+    };
+    if remaining.trim().is_empty() || (vscode && only_header()) {
         return Some(String::new());
     }
     Some(format!("{bom}{remaining}"))

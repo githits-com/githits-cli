@@ -67,6 +67,13 @@ pub(super) async fn run(
         for file in plan.skill_files() {
             println!("      {}", paths.display(&file));
         }
+        let blocks: Vec<_> = plan.block_files().collect();
+        if !blocks.is_empty() {
+            p.prose("    Add GitHits CLI instructions unless a GitHits block is already present:");
+            for file in blocks {
+                println!("      {}", paths.display(file));
+            }
+        }
         p.prose(
             "    These skills use the GitHits CLI or npx; a global CLI install is not required.",
         );
