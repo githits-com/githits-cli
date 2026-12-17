@@ -1162,12 +1162,32 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert!(!text.contains("future_Reason"));
         assert_eq!(text.contains("other"), limit.is_none());
         assert_eq!(text.contains("Showing 1 of 2"), limit.is_some());
-        assert!(text.contains("Showing 5 of 13"));
+        assert_eq!(text.contains("Showing 5 of 13"), limit.is_none());
+        assert_eq!(
+            text.contains("... (+8 more; use verbose=true or format=json)"),
+            limit.is_some()
+        );
         assert_eq!(text.contains("verbose=true"), limit.is_some());
         assert!(text.contains("matched         <1.2.0"));
         assert!(text.contains("nearest fix     1.3.0"));
         assert!(text.contains("dep@1.0.0"));
     }
+}
+
+#[tokio::test]
+async fn source_details_keep_the_dependency_preview_on_mcp() {
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    let api = Fixture::new([Ok(first)]);
+    let mut args = input("npm:fixture", Format::Text);
+    args.include_transitive = Some(true);
+    args.details = Some(true);
+    args.prepare_for(githits_tools::VulnerabilitySyntax::Mcp)
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, Some(5));
 }
 
 #[tokio::test]

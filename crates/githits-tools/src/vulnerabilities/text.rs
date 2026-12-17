@@ -690,15 +690,10 @@ impl VulnerabilityOutcome {
         if !bands.is_empty() {
             lines.push(wrap_words(&bands.join(" | "), width, "  ", "  "));
         }
-        if page.truncated {
-            let hint = if self.query.compact_mcp {
-                "Use verbose=true or format=json for up to 500."
-            } else {
-                "The dependency list is capped at 500."
-            };
+        if page.truncated && !self.query.compact_mcp {
             lines.push(wrap_prose(
                 &format!(
-                    "Showing {} of {} findings. {hint}",
+                    "Showing {} of {} findings. The dependency list is capped at 500.",
                     page.entries.len(),
                     page.total_count
                 ),
@@ -779,6 +774,13 @@ impl VulnerabilityOutcome {
             {
                 detail("aliases", &list(ids));
             }
+        }
+        if page.truncated && self.query.compact_mcp {
+            let hidden = page.total_count.saturating_sub(page.entries.len() as u64);
+            lines.push(wrap_prose(
+                &format!("... (+{hidden} more; use verbose=true or format=json)"),
+                width,
+            ));
         }
         lines.join("\n")
     }

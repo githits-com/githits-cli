@@ -122,8 +122,7 @@ impl VulnerabilityInput {
             include_transitive: self.include_transitive == Some(true),
             compact_mcp: syntax == VulnerabilitySyntax::Mcp
                 && self.format == Format::Text
-                && self.verbose != Some(true)
-                && self.details != Some(true),
+                && self.verbose != Some(true),
             json_output: self.format == Format::Json,
         })
     }
@@ -330,7 +329,7 @@ impl VulnerabilityQuery {
             if !page.page_info.has_next_page && count != total {
                 return Err(malformed());
             }
-            if self.compact_mcp && request.fields.contains(&Related) {
+            if self.compact_mcp && !self.details && request.fields.contains(&Related) {
                 // Validate the entire first page before limiting the preview.
                 rows.truncate(usize::from(MCP_PREVIEW));
                 return Ok(rows);
