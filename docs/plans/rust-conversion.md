@@ -182,6 +182,12 @@ to qualify the candidate.
 
 ### Candidate acceptance
 
+- At the candidate SHA, require the full unauthenticated CLI suite to pass.
+
+  ```sh
+  bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits
+  ```
+
 - Run the [unsigned rehearsal](../implementation/native-distribution.md)
   at the candidate SHA. Require evidence for all five targets. Compare
   compressed sizes and cold and warm npx time to MCP initialization against
