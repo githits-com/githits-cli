@@ -223,8 +223,16 @@ or MCP `target` retains the single release report below.
 `VulnerabilityApi` reads package advisories through
 `GET /v1/packages/{registry}/{name}/vulnerabilities`. The shared tool requests
 the regular-only page and bundled component groups for every supported registry.
-Compact text displays the match basis, uncertainty
-flags, and abbreviated upstream commit when the public API supplies them.
+The first page selects `vulnerabilities.upgrade_guidance` for JSON and
+for affected or all text. Compact text leads with package upgrades and
+summarizes each installed component version across platforms and files.
+Count an installed advisory as fixed only if every component clears it,
+including candidate-only comparisons that mention the installed ID.
+Upstream counts preserve conflicting results and qualify sampled gaps.
+Verbose text includes the match basis, uncertainty flags, abbreviated
+upstream commit and files. Guidance JSON retains all public comparison
+fields. Read installed versions from the bundled groups. The public
+guidance response omits Git fix boundaries and installed-version arrays.
 JSON preserves the corresponding fields, including the artifact path and full
 commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
 and join it by group member ID. The public API owns registry admission, distinct

@@ -172,7 +172,8 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
                 UpgradePaths,
                 Bundled,
                 Related,
-                Lifecycle
+                Lifecycle,
+                VulnerabilityGroup::UpgradeGuidance
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
@@ -263,7 +264,8 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
                 UpgradePaths,
                 Bundled,
                 Related,
-                Lifecycle
+                Lifecycle,
+                VulnerabilityGroup::UpgradeGuidance
             ]
         );
         assert_eq!(calls[1].fields, [Related]);
@@ -438,7 +440,8 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
                 UpgradePaths,
                 Bundled,
                 Related,
-                Lifecycle
+                Lifecycle,
+                VulnerabilityGroup::UpgradeGuidance
             ]
         );
         assert_eq!(calls[0].bundled_only, Some(false));
@@ -516,6 +519,11 @@ async fn normalizes_scope_and_blank_severity_without_requesting_unselected_evide
     let calls = api.calls.lock().unwrap();
     assert_eq!(calls[0].min_severity, None);
     assert_eq!(calls[0].scope, Some(VulnerabilityScope::NonAffecting));
+    assert!(
+        !calls[0]
+            .fields
+            .contains(&VulnerabilityGroup::UpgradeGuidance)
+    );
 }
 
 #[test]
@@ -591,11 +599,10 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
         concat!(
             "fixture @ 2.0.0 | npm\n",
             "0 regular package advisories affect this version (direct package)\n\n",
-            "Potentially applicable advisories for bundled components\n",
-            "  Go standard library 1.22.10 (Linux x64)\n",
-            "    1 advisory: 1 unscored\n",
-            "    Advisories: bundled\n",
-            "Use --verbose for bundled advisory evidence.\n",
+            "Potentially affected bundled components (Linux x64)\n",
+            "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
+            "    Top: bundled\n",
+            "Use --verbose for files, IDs and evidence.\n",
         )
     );
     assert!(
@@ -604,7 +611,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
                 syntax: VulnerabilitySyntax::Mcp,
                 ..options
             })
-            .ends_with("Use verbose=true for bundled advisory evidence.\n")
+            .ends_with("Use verbose=true for files, IDs and evidence.\n")
     );
 }
 
@@ -685,12 +692,19 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
         color: false,
         width: 80,
     });
+    assert!(output.lines().any(|line| {
+        line == ranking["expected_ranked_line"]
+            .as_str()
+            .unwrap()
+            .replace("Top advisories:", "Top:")
+    }));
     assert!(
         output
-            .lines()
-            .any(|line| line == ranking["expected_ranked_line"].as_str().unwrap())
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("6 advisories, 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)")
     );
-    assert!(output.contains("6 advisories: 1 critical, 3 high, 1 low, 1 unscored (highest 9.8)"));
     let json = report.json();
     let group = &json["bundledAdvisoryGroups"][0];
     assert!(group.get("componentSeveritySummary").is_none());
@@ -1100,6 +1114,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 Bundled,
                 Related,
                 Lifecycle,
+                VulnerabilityGroup::UpgradeGuidance,
                 TransitiveAdvisories,
                 Evidence
             ]
@@ -1414,4 +1429,267 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
             assert!(text.contains(&action), "{text}");
         }
     }
+}
+
+fn guidance_report() -> Value {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["A", "B", "C", "D"]);
+    let report = &mut regular["vulnerabilities"];
+    report["upgrade_paths"] = json!([]);
+    report["bundled"]["groups"][0]["component"] = json!("SQLite");
+    report["upgrade_guidance"] = json!({
+        "status":"no_verified_replacement","coverage_gaps":[],
+        "upstream_releases":[{"component":"SQLite","advisory_ids":["A","B","C"],"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"}],
+        "candidates":[{"status":"partial","version":"2.1","package_check":"non_affecting","coverage_gaps":[],
+        "components":[{"component":"SQLite","candidate_versions":["3.10"],"cleared_advisory_count":3,"remaining_advisory_ids":["D"],"unresolved_advisory_ids":[],"introduced_advisory_ids":["E"],"unresolved_candidate_advisory_ids":[]}]}]
+    });
+    regular
+}
+
+async fn compact_guidance(report: Value) -> String {
+    let api = Fixture::new([Ok(report)]);
+    let result = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    assert!(
+        api.calls.lock().unwrap()[0]
+            .fields
+            .contains(&VulnerabilityGroup::UpgradeGuidance)
+    );
+    let text = result.text(githits_tools::VulnerabilityTextOptions {
+        syntax: githits_tools::VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 40,
+    });
+    assert!(!text.contains("+1\n"));
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[tokio::test]
+async fn package_decisions_deduplicate_across_components_and_preserve_pending_checks() {
+    let mut regular = guidance_report();
+    let report = &mut regular["vulnerabilities"];
+    let mut second = report["bundled"]["groups"][0].clone();
+    second["component"] = json!("Other");
+    second["platform"] = json!("macOS");
+    second["uncertainty_flags"] = json!(["downstream_patch_state"]);
+    second["advisory_ids"] = json!(["B", "D"]);
+    second["advisory_count"] = json!(2);
+    second["component_severity"]["scores"][0]["advisory_ids"] = json!(["B", "D"]);
+    report["bundled"]["groups"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    report["summary"]["bundled_group_count"] = json!(2);
+    let candidates = report["upgrade_guidance"]["candidates"]
+        .as_array_mut()
+        .unwrap();
+    candidates[0]["components"].as_array_mut().unwrap().push(json!({
+        "component":"Other","candidate_versions":["2"],"cleared_advisory_count":1,"remaining_advisory_ids":["D"],
+        "unresolved_advisory_ids":[],"introduced_advisory_ids":["E"],"unresolved_candidate_advisory_ids":["A","F"]
+    }));
+    candidates.push(json!({"status":"checks_in_progress","version":"3","package_check":"unknown","components":[],"coverage_gaps":[]}));
+    let text = compact_guidance(regular).await;
+    assert!(text.contains("Upgrade: fixture 2.1 fixes 2 of 4 (1 unresolved, 1 new) Upgrade: fixture 3 checks in progress"));
+    assert!(text.contains("SQLite 1.22.10 (Linux x64): 4 advisories"));
+    assert!(text.contains("Other 1.22.10 (macOS): 2 advisories"));
+    assert!(text.contains("Vendor patches not checked for Other."));
+    assert!(text.contains("Top: A, B, C +1 more"));
+}
+
+#[tokio::test]
+async fn sampled_gaps_qualify_release_counts_and_no_fix_requires_a_shared_boundary() {
+    let mut regular = guidance_report();
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["candidates"] = json!([]);
+    guidance["coverage_gaps"] = json!([{"check":"release","reason":"future","advisory_id":null,"advisory_count":3,"sample_advisory_ids":["A"],"retry_at":null,"message":"Pending","next_step":"Check again."}]);
+    assert!(
+        compact_guidance(regular.clone())
+            .await
+            .contains("Upstream: 3 fixed in 3.10, 1 unknown (incomplete check)")
+    );
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["coverage_gaps"] = json!([]);
+    guidance["upstream_releases"][0]["fixed_release"] = Value::Null;
+    assert!(
+        !compact_guidance(regular.clone())
+            .await
+            .contains("No fix yet")
+    );
+    regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"][0]["advisory_ids"] =
+        json!(["A", "B", "C", "D"]);
+    let text = compact_guidance(regular).await;
+    assert!(text.contains("No fix yet: SQLite has none through 3.11"));
+    assert!(!text.contains("Upstream:"));
+}
+
+#[tokio::test]
+async fn verified_conditional_incomplete_and_unknown_verdicts_stay_distinct() {
+    let mut regular = guidance_report();
+    let candidate = &mut regular["vulnerabilities"]["upgrade_guidance"]["candidates"][0];
+    candidate["components"][0]["remaining_advisory_ids"] = json!([]);
+    candidate["components"][0]["introduced_advisory_ids"] = json!([]);
+    candidate["components"][0]["cleared_advisory_count"] = json!(4);
+    candidate["status"] = json!("verified");
+    regular["vulnerabilities"]["upgrade_paths"] = json!(["2.1"]);
+    let text = compact_guidance(regular.clone()).await;
+    assert!(text.contains("Upgrade: fixture 2.1 (SQLite 3.10) fixes 4 of 4"));
+    assert!(!text.contains("Candidate fix version"));
+    assert!(!text.contains("Upstream:"));
+    regular["vulnerabilities"]["upgrade_paths"] = json!([]);
+    for (status, check, expected) in [
+        (
+            "conditional_platform",
+            "non_affecting",
+            "platform requirements apply",
+        ),
+        ("partial", "affected", "package itself affected"),
+        ("partial", "unknown", "package check incomplete"),
+        (
+            "partial",
+            "non_affecting",
+            "other checks failed or incomplete",
+        ),
+        ("unverified", "unknown", "unverified"),
+        ("future", "unknown", "verdict unknown"),
+    ] {
+        let candidate = &mut regular["vulnerabilities"]["upgrade_guidance"]["candidates"][0];
+        candidate["status"] = json!(status);
+        candidate["package_check"] = json!(check);
+        let text = compact_guidance(regular.clone()).await;
+        assert!(text.contains(expected), "{text}");
+        assert!(text.contains("Upstream:"));
+    }
+}
+
+#[tokio::test]
+async fn review_target_prefers_package_paths_then_a_single_helpful_bundled_candidate() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = guidance_report();
+    assert!(
+        compact_guidance(regular.clone())
+            .await
+            .contains("--to '2.1'")
+    );
+    let report = &mut regular["vulnerabilities"];
+    report["advisories"] =
+        page(&[row("package")], 1, None, false)["vulnerabilities"]["advisories"].clone();
+    report["summary"]["regular_affected_vulnerability_count"] = json!(1);
+    let first = report["upgrade_guidance"]["candidates"][0].clone();
+    let mut another = first.clone();
+    another["version"] = json!("2.2");
+    let mut blocked = first.clone();
+    blocked["package_check"] = json!("affected");
+    for (candidates, paths, cli, mcp) in [
+        (
+            json!([first]),
+            json!([]),
+            "--to '2.1'",
+            "target_version=\"2.1\"",
+        ),
+        (
+            json!([first, another]),
+            json!([]),
+            "--to TARGET",
+            "target_version=\"TARGET\"",
+        ),
+        (
+            json!([blocked]),
+            json!([]),
+            "--to TARGET",
+            "target_version=\"TARGET\"",
+        ),
+        (
+            json!([first]),
+            json!(["3"]),
+            "--to '3'",
+            "target_version=\"3\"",
+        ),
+    ] {
+        let mut data = regular.clone();
+        data["vulnerabilities"]["upgrade_guidance"]["candidates"] = candidates;
+        data["vulnerabilities"]["upgrade_paths"] = paths.clone();
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(data)]))
+            .await
+            .unwrap();
+        for (syntax, expected) in [
+            (VulnerabilitySyntax::Cli, cli),
+            (VulnerabilitySyntax::Mcp, mcp),
+        ] {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            });
+            assert!(text.contains(expected), "{text}");
+        }
+        if paths == json!([]) {
+            assert!(outcome.json().get("upgradePaths").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn verbose_guidance_distinguishes_unchecked_ids_and_pending_packages() {
+    let mut regular = guidance_report();
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["status"] = json!("checks_in_progress");
+    guidance["candidates"] = json!([]);
+    let render = async |data: Value| {
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(data)]))
+            .await
+            .unwrap();
+        outcome.text(githits_tools::VulnerabilityTextOptions {
+            syntax: githits_tools::VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 80,
+        })
+    };
+    let text = render(regular.clone()).await;
+    assert!(text.contains("No release result: D"));
+    assert!(text.contains("GitHits has not finished checking newer package releases"));
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"A","advisory_count":null,"sample_advisory_ids":null,"retry_at":null,"message":"Tags unavailable.","next_step":"Retry."}]);
+    guidance["upstream_releases"] = json!([]);
+    let text = render(regular.clone()).await;
+    assert!(text.contains("No release result: B, C, D"), "{text}");
+    assert!(text.contains("Not determined: A. Tags unavailable. Retry."));
+    let release = |ids: Vec<&str>| json!({"component":"SQLite","advisory_ids":ids,"fixed_release":"3.10","newest_release":"3.11","checked_at":"2026-12-15T00:00:00Z"});
+    regular["vulnerabilities"]["upgrade_guidance"]["upstream_releases"] =
+        json!([release(vec!["A"]), release(vec!["B", "C"])]);
+    let text = render(regular).await;
+    assert!(text.contains("Fixed in 3.10: A, B, C"));
+    assert!(text.contains("Incomplete check: A. Tags unavailable. Retry."));
+}
+
+#[tokio::test]
+async fn guidance_json_retains_unfamiliar_status_spelling() {
+    let mut regular = guidance_report();
+    let guidance = &mut regular["vulnerabilities"]["upgrade_guidance"];
+    guidance["status"] = json!("future_Status");
+    guidance["candidates"][0]["status"] = json!("newVerdict");
+    guidance["candidates"][0]["package_check"] = json!("other_check");
+    let report = input("npm:fixture@2.0.0", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap()
+        .json();
+    let projected = &report["bundledUpgradeGuidance"];
+    assert_eq!(projected["status"], "future_Status");
+    assert_eq!(projected["candidates"][0]["status"], "newVerdict");
+    assert_eq!(projected["candidates"][0]["packageCheck"], "other_check");
 }
