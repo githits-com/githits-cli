@@ -261,7 +261,8 @@ actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-Every selected advisory page includes `vulnerabilities.evidence`. The package
+Advisory pages include `vulnerabilities.evidence` except when the combined
+page supplies only the bundled source order for non-verbose text. The package
 and upgrade reports share publisher attribution, URL validation and reference
 numbering. Compact release checks prefer the representative publisher over
 an alias or mirror. Verbose reports include individual checks, assessment
@@ -273,6 +274,10 @@ CLI `--details` and MCP `details=true` additionally request
 or Related ID with `advisory.source_metadata` and the minimum package page.
 The client reads up to four IDs concurrently and checks each group for fatal
 errors before starting the next. Missing OSV records are null results.
+Source arrays preserve advisory page order in JSON. Direct text reports follow
+the ranked findings. Bundled reports use the combined affected page filtered
+to group IDs in both formats. Non-verbose details text requests only the
+advisory list for that ordering. Whole severity scores use integer JSON numbers.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.
 A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
@@ -306,9 +311,10 @@ points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed
-higher fix when available, and original links. It does not expose graph
-calculation time, per-package excluded counts, full historical advisory
-ranges, dates, or the full list of checked higher fixes.
+higher fix when available, and original links. Verbose text skips a repeated
+publisher fix when the nearest fix already gives the entire list.
+The API does not expose graph calculation time, per-package excluded counts,
+full historical advisory ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
@@ -351,8 +357,8 @@ one formatter, with caller width, color, verbosity and follow-up syntax.
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or
-release entries. Detailed text selects release metadata and
-`changelog.statements.classification`. JSON adds full statement and context
+release entries. Single previews and verbose text select release metadata and
+`changelog.statements.classification`. Verbose JSON adds full statement and context
 text and release bodies. Statement coverage drives the release list even when
 the sampled entries omit a version. The standalone changelog and upgrade
 review share quote rendering, classification notices and item projection.
@@ -364,7 +370,7 @@ Upgrade reviews need no changelog pagination. The JSON projection maps
 order. Text ranks by descending confident action count across the unfiltered
 range, retaining input order for ties. Empty coverage cannot establish safety.
 
-Compact batches select `security.direct.publications` and show up to two confirmed
+Compact reports select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
@@ -372,14 +378,14 @@ prints a shared URL once across the batch.
 Every review selects `lifecycle` for current and target releases independently
 of security assessment availability. The shared formatter presents
 [release support and registry notices](pkg-upgrade-review.md#release-support).
-Single reviews, verbose batches and JSON select `security.direct.all_publications`
+Verbose text and JSON select `security.direct.all_publications`
 and, when transitive checks are enabled, `security.transitive.publications`.
 Direct findings own their original links. On transitive rows, match a
 publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
 identifies the original publication. Include linked finding IDs omitted from the
 dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
-every returned publication, including those outside the text preview.
+every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
@@ -390,8 +396,10 @@ unavailable for upgrade review.
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
 use its shared JSON projection. Text requests select details and availability;
-verbose text and JSON also select ranking. The result preserves public canonical
-identities and source-owned ambiguity, confidence, and malicious-content
+verbose text and JSON also select ranking. JSON uses lowercase registry names
+and writes whole ranking values as integers within the JavaScript safe integer
+range. Fractional scores retain the supplied value. The result preserves public
+canonical identities and source-owned ambiguity, confidence, and malicious-content
 decisions. Use `next_target()` for direct continuation, which requires a
 nonambiguous exact or high best match with an allowed malicious-content decision
 and a target accepted by native search. Distinct replay locators and Pub filter
@@ -1046,9 +1054,10 @@ original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
 users to Agent sessions for other failures where the example may have been
 saved. `--explain` exits before sending a request while the public API lacks that
-option. Public results carry source
-URLs rather than native read actions. Live stage updates and language
-suggestions are also unavailable from the public route. Provider reauthentication
+option. Generated Markdown can include source URLs and host-specific read
+actions. Preserve the supplied commands or tool calls along with their paths
+and line ranges. Live stage updates and language suggestions are unavailable
+from the public route. Provider reauthentication
 keeps the recovery status and uses GitHits app guidance because the public
 route omits the provider URL. Public success requires a canonical saved footer
 and a valid evidence status. The native tool uses the returned `solution_id`

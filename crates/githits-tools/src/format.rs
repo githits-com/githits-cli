@@ -14,10 +14,11 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
 
-/// Preserve fractional confidence and severity while matching integer JSON spelling.
+/// Match JavaScript integer spelling without rounding fractional scores.
 pub(crate) fn json_score(value: f64) -> Value {
-    if value.fract() == 0.0 && (0.0..=10.0).contains(&value) {
-        json!(value as u8)
+    // Only convert integers that are safe in both Rust and JavaScript.
+    if value.fract() == 0.0 && value.abs() < 2_f64.powi(53) {
+        json!(value as i64)
     } else {
         json!(value)
     }
@@ -431,4 +432,15 @@ pub fn shell_quote(value: &str) -> String {
     }
     quoted.push('\'');
     quoted
+}
+
+#[test]
+fn json_scores_use_integer_spelling_only_for_safe_whole_numbers() {
+    assert_eq!(json_score(0.92), json!(0.92));
+    assert_eq!(
+        json_score(9_007_199_254_740_991.0),
+        json!(9_007_199_254_740_991_i64)
+    );
+    assert_eq!(json_score(-11.0), json!(-11));
+    assert!(json_score(9_007_199_254_740_992.0).is_f64());
 }

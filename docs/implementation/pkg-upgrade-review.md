@@ -85,7 +85,7 @@ off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 `--min-severity` / `min_severity` accepts low, medium, high or critical; low is
 unfiltered, while the other values map to CVSS 4, 7 and 9.
 
-### Detailed statement filters
+### Statement filters
 
 CLI `--changes <view>` and MCP `changes` share these meanings:
 
@@ -103,28 +103,61 @@ The backend excludes only `NO_IMPACT` in focused mode. Both null classifications
 (unassessed) and oversized `UNCLASSIFIED` statements remain visible. Actionable
 and important include only their named tiers. Coverage always spans the range.
 
-Filters limit detailed quotes only. Whole-range security, classification counters
+Filters affect matching totals, previews and detailed quotes. Whole-range security, classification counters
 and batch ranking do not change. Detailed text always names the effective
 selection and its exclusions. JSON always includes `statements.selection`, even
 for an implicit default, and echoes only an explicitly supplied filter in the
-top-level `filter.changes`. Compact batch text explains an explicit filter applies
-to detailed reports.
+top-level `filter.changes`.
 
 ## Compact JSON for triage
 
-From the checkout root, filter a single report or batch with
-[upgrade-summary.jq](upgrade-summary.jq) and jq 1.6 or later.
+Text and JSON default to a summary. For automation that reads statement
+items, raw dependency changes, advisory lists, aliases or provenance, keep
+the same input and filters and request the detailed view explicitly.
 
 ```sh
-githits pkg upgrade-review npm:express@3.21.2..4.21.2 --json |
-  jq -c -f docs/implementation/upgrade-summary.jq
+githits pkg upgrade-review npm:express@3.21.2..4.21.2 --json
+githits pkg upgrade-review npm:express@3.21.2..4.21.2 --verbose --json
 ```
 
-This optional local projection keeps release identities, registry notices,
-support, direct and transitive counts, changelog coverage, migration links
-and unknowns. It omits individual advisories, dependency diffs and notes.
-Use the original JSON for those details. Filtering does not reduce the
-server response or change the CLI's JSON contract.
+MCP callers use `format: "json", verbose: true` for the second form.
+Check `view === "summary"` before reading the compact shape. Older servers
+and detailed results omit this field. CLI and local MCP use the same
+projection. The hosted service must adopt the updated package and smoke
+checks before its defaults change. Split large verbose requests or use CLI
+JSON when a full MCP report would exceed client transport limits.
+
+The compact envelope has `summary`, optional `filter`, ordered `reviews`
+(including duplicates) and effective `checks` with `transitiveSecurity`,
+`dependencyIssues` and `minSeverity`. Each review keeps package identity,
+both versions, delta, lifecycle by side, available migration guides and
+structured `unknownDetails`. Only older injected providers without structured
+warnings retain their `unknowns` strings. Missing values differ from measured zeroes.
+
+- `security.current` and `security.target` carry counts and assessment status.
+  `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
+  Up to two confirmed `targetExamples` include reported fixes and links.
+  Transitive totals count packages. The three groups can overlap.
+  An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
+  `security.current`, `security.target` or `security.transitive`, including
+  when the affected count is zero. Absence of the flag makes no completeness
+  guarantee. Read assessment status, unknown counts and `unknownDetails`
+  together. Advisory IDs mentioned only in prose stay in the producer message.
+- `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
+  Single pairs add `changeExamples` and `omittedCount`. Whole-range
+  `riskCoverage` and analysis notices remain separate. Summary notices group
+  equal kinds and messages. `count`, `version` and `lastVersion` describe the
+  affected releases in source order. A retry addresses the target when affected
+  or the first affected release otherwise. Verbose preserves each notice.
+- `dependencyChanges.direct` counts added, changed and removed dependencies.
+  `compatibility` keeps up to ten peer constraint strings, the total, omitted
+  and note counts. Requested dependency issues retain totals and counts by
+  introduced category.
+
+The optional service method `packageUpgradeSummary` returns the reduced
+wire facts. Existing injected providers with only `packageUpgradeReview`
+receive a single detailed call and use the same summary projector.
+Service errors never trigger a second request.
 
 ## Backend operation and projections
 
@@ -144,9 +177,9 @@ and review-level `migrationGuides` are independent of evidence selection.
 
 | Host view | Selected changelog evidence |
 | --- | --- |
-| Compact multi-package text | Whole-range coverage/tier counters, source/fallback, entry totals; no evidence field or entry arrays |
-| Single text / verbose batch | Bounded statements, context, classification tier/kind/ambiguity, full assessment coverage and entry locator metadata |
-| JSON | All matching items with uncut statement/context text, source positions, confidence and per-item model/formulation; ordinary entry bodies and metadata retained |
+| Compact batches | Selected totals and release coverage, no item or entry arrays |
+| Compact single / verbose text | Bounded statements, context, classification tier/kind/ambiguity, full assessment coverage and entry locator metadata |
+| Verbose JSON | All matching items with uncut statement/context text, source positions, confidence and per-item model/formulation; ordinary entry bodies and metadata retained |
 
 Text does not fetch `fullText`, confidence, model or formulation. It omits
 ordinary note bodies and duplicate sampled previews.
@@ -183,17 +216,20 @@ items. Missing or unparseable notes are never evidence of no risk.
 
 ## Text evidence
 
-Unknown evidence follows lifecycle notices so incomplete checks are visible
-before advisory details. Compact single-package text shows at most two
-examples per direct advisory or transitive package group and five matching
-changelog statements. Reserve slots for action items, then fill remaining
-slots in source order. Keep the original display order and full counts.
-Verbose text expands these examples. JSON keeps all matches. Changes leads with whole-range confident
-and uncertain counts and classified/not-assessed/without-notes coverage. Versions
-and sources follow backend order, with authoritative URLs beside their bullets.
-There is no duplicate sampled-note dump or global numbered source table.
+Default text leads with the package and release pair. Preserve upstream
+support warnings, registry facts, direct exposure and assessment gaps even
+with zero confirmed findings. Include the unknown-advisory lookup when
+needed. Compact text keeps the before and after counts, omits zero deltas
+and labels incomplete coverage alongside the affected counts. Each confirmed
+target example has its own line. A single review with confirmed direct
+findings links to the target version through `pkg vulns` or `pkg_vulns`.
+For single pairs, show up to two matching changes. Give confident
+action labels priority over uncertain actions and then other matches.
+Retain producer order among selected items. Whole-range counts include
+uncertainty independently of the filter. Batch rows show original positions
+and omit quotes. Request one pair for a preview or use verbose for all matches.
 
-Statement tags preserve meaning without color:
+Detailed text uses these tags.
 
 - MUST_ACT: `[!behavior]`, or `[!]` when kind is absent.
 - SHOULD_KNOW: `[security fix]`, or `[should know]` when kind is absent.
@@ -207,7 +243,7 @@ uncertain action statements use full backend-bounded text. Compact non-action
 quotes use at most 240 Unicode characters and an explicit verbose expansion
 hint. `--verbose` / `verbose: true` expands all bounded quotes, batch reports and
 security/dependency examples. It does not fetch uncut text or original notes.
-Backend text/context truncation separately points to JSON full text.
+Backend text/context truncation separately requires verbose JSON for full text.
 
 The API deprecated the keyword heuristic in favour of classified changelog
 statements. Upgrade reviews no longer request or expose entry `signals`,
@@ -226,13 +262,12 @@ Compact batches show one triage row per review, sorted by whole-range confident
 MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key;
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
-Compact triage uses the existing range totals to flag incomplete classification
-and suggest an exact changelog check for the target. Detailed text and JSON have
-per-release assessment and commit-generation evidence. They report exactly which
-analysis is incomplete and point to a retry for that release. An upstream note
-availability gap refers to evidence acquired for the request.
+Summary and verbose views retain available release-specific classification
+gaps and retry targets. GraphQL also supplies generation notices and latest
+version. Native REST lacks those two fields. No claim about commit analysis
+can be inferred from missing evidence.
 
-## JSON migration
+## Verbose JSON migration
 
 The top-level summary/reviews envelope and security, compatibility, dependency,
 unknown and ordinary entry facts remain. Deprecated keyword heuristic fields
@@ -331,15 +366,15 @@ production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive securi
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
 Direct advisory deltas use backend logical advisory identities (`id` and
-aliases). JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
-Text counts retained current advisories as findings without a verified
-fix. Use the confirmed target list for affectedness. Transitive diffs are
+aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
+Retained current advisories have no confirmed fix in this comparison.
+A later release may fix them. Use the confirmed target list for affectedness. Transitive diffs are
 package/advisory-aware. A changed dependency version with the same affected
 advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
-Detailed review text and JSON select PkgSeer's `advisoryPublications` on
+Verbose review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's
 `advisoryIds`. Text gives each visible finding a reference to its original
@@ -354,10 +389,10 @@ incomplete coverage separately. The compact GraphQL request selects publications
 only on target advisories. The native CLI and MCP request
 `security.direct.publications` for compact text batches. Both implementations
 reference one original URL per displayed finding when available and print each
-shared URL once across the batch. Native detailed views and JSON select
+shared URL once across the batch. Native verbose views select
 `security.direct.all_publications` and, with transitive security enabled,
 `security.transitive.publications`. Text numbers only sources for displayed
-findings. JSON keeps original IDs, publisher names, URLs and finding IDs.
+findings. Verbose JSON keeps original IDs, publisher names, URLs and finding IDs.
 
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;
@@ -391,9 +426,10 @@ The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
-backend section, arbitrary code, message and optional retryability. Text renders
-section/code/message generically, including future codes and version suggestions.
-Retryability is selected only for JSON; advisory assessment detail is omitted
+backend section, arbitrary code, message and optional retryability. Compact text
+shows readable section labels under Coverage gaps.
+Verbose text preserves section, code and message, including future codes and version suggestions.
+Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
 from compact batch queries.
 
 Advisory lists contain affected advisories from a comparison side, so JSON omits

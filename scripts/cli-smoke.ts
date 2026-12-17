@@ -2555,7 +2555,7 @@ export function compareUpgradeReviewText(
   const known = new Set<string>();
   // The aggregate omits commit-generation evidence.
   expected = expected.replace(
-    /^ {4}Commit-based changelog analysis was unavailable \([a-z_]+\)\.\n/gm,
+    /^(?: {4}|[^\s]+ |\d+ releases \(\S+ \.\.\. \S+\): )Commit-based changelog analysis\s+was\s+unavailable\s+\([a-z_]+\)\.\n/gm,
     () => {
       known.add("commit-based changelog generation");
       return "";
@@ -2787,7 +2787,25 @@ async function runUpgradeReviewCliSubset(
           actual.summary.total === identities.length,
           `${context}: incorrect review count`,
         );
-        if (options.target.kind === "native") {
+        if (!mcp.verbose) {
+          assert(actual.view === "summary", context);
+          for (const row of actual.reviews) {
+            assertRecord(row, context);
+            assertRecord(row.changelog, context);
+            const e = row.changelog.statements;
+            assertRecord(e, context);
+            assert(
+              e.selection === (mcp.changes ?? "focused") &&
+                typeof e.matchingCount === "number" &&
+                !("items" in e) &&
+                (identities.length > 1
+                  ? !("changeExamples" in e)
+                  : Array.isArray(e.changeExamples) &&
+                    e.changeExamples.length <= 2),
+              context,
+            );
+          }
+        } else if (options.target.kind === "native") {
           for (const review of actual.reviews) {
             assertRecord(review, context);
             assertRecord(review.changelog, context);
@@ -2817,10 +2835,32 @@ async function runUpgradeReviewCliSubset(
         }
       } else {
         assert(
-          typeof actual === "string" && actual.startsWith("Upgrade review - "),
+          typeof actual === "string" &&
+            (mcp.verbose
+              ? actual.startsWith("Upgrade review - ")
+              : actual.includes("Changes:") &&
+                actual.includes("Full evidence:")),
           `${context}: missing report headline`,
         );
-        if (options.target.kind === "native") {
+        if (!mcp.verbose && identities.length > 1) {
+          const rows = [
+            ...actual.matchAll(
+              /^#(\d+) npm:([^ ]+) .*?\n[\s\S]*?(\d+) require action/gm,
+            ),
+          ];
+          assertDeepEqual(
+            rows.map((m) => m[2]).sort(),
+            [...identities].sort(),
+            context,
+          );
+          const counts = rows.map((m) => Number(m[3]));
+          assertDeepEqual(
+            counts,
+            [...counts].sort((a, b) => b - a),
+            context,
+          );
+        }
+        if (mcp.verbose && options.target.kind === "native") {
           assert(
             actual.includes("Batch triage - statement totals") ||
               actual.includes("Selection:") ||
@@ -7131,13 +7171,13 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   const upgradeReviewFirstLine = upgradeReviewText.split("\n")[0]?.trim();
   assert(
-    upgradeReviewFirstLine === "Upgrade review - 1 package",
+    upgradeReviewFirstLine?.startsWith("npm:express 5.0.0 -> 5.2.1") === true,
     "pkg upgrade-review terminal missing outcome headline",
   );
   assert(
     upgradeReviewText.includes("npm:express 5.0.0 -> 5.2.1") &&
-      upgradeReviewText.includes("\nSecurity\n") &&
-      upgradeReviewText.includes("\nChangelog statements\n"),
+      upgradeReviewText.includes("Direct:") &&
+      upgradeReviewText.includes("Changes:"),
     "pkg upgrade-review terminal missing grouped evidence",
   );
   assert(
@@ -7147,12 +7187,41 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
 
   assert(
-    upgradeReviewText.includes("Classification coverage:") &&
-      upgradeReviewText.includes("labeled no impact") &&
-      upgradeReviewText.includes("Selection: focused"),
+    upgradeReviewText.includes("classified") &&
+      upgradeReviewText.includes("match focused") &&
+      upgradeReviewText.includes("Full evidence:"),
     "pkg upgrade-review text missing classification coverage or selection",
   );
 
+  const compactUpgrade = assertJsonOutput(
+    await runCli([
+      "pkg",
+      "upgrade-review",
+      "npm:express@5.0.0",
+      "--to",
+      "5.2.1",
+      "--no-transitive-security",
+      "--json",
+    ]),
+    "pkg upgrade-review json",
+  );
+  assertRecord(compactUpgrade, "compact upgrade");
+  assert(
+    compactUpgrade.view === "summary" && Array.isArray(compactUpgrade.reviews),
+    "expected summary view",
+  );
+  const compactRow = compactUpgrade.reviews[0];
+  assertRecord(compactRow, "compact review");
+  assertRecord(compactRow.changelog, "compact changes");
+  const compactStatements = compactRow.changelog.statements;
+  assertRecord(compactStatements, "compact statements");
+  assert(
+    typeof compactStatements.matchingCount === "number" &&
+      !("items" in compactStatements) &&
+      Array.isArray(compactStatements.changeExamples) &&
+      compactStatements.changeExamples.length <= 2,
+    "expected bounded statement preview",
+  );
   const upgradeReviewJson = assertJsonOutput(
     await runCli([
       "pkg",
@@ -7161,6 +7230,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
       "--to",
       "5.2.1",
       "--no-transitive-security",
+      "--verbose",
       "--json",
     ]),
     "pkg upgrade-review json",

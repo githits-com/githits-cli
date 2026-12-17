@@ -1834,13 +1834,13 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   const upgradeReviewFirstLine = upgradeReviewText.split("\n")[0]?.trim();
   assert(
-    upgradeReviewFirstLine === "Upgrade review - 1 package",
+    upgradeReviewFirstLine?.startsWith("npm:express 5.0.0 -> 5.2.1") === true,
     "pkg_upgrade_review default missing outcome headline",
   );
   assert(
     upgradeReviewText.includes("npm:express 5.0.0 -> 5.2.1") &&
-      upgradeReviewText.includes("\nSecurity\n") &&
-      upgradeReviewText.includes("\nChangelog statements\n"),
+      upgradeReviewText.includes("Direct:") &&
+      upgradeReviewText.includes("Changes:"),
     "pkg_upgrade_review default missing grouped evidence",
   );
   assert(
@@ -1850,12 +1850,40 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
 
   assert(
-    upgradeReviewText.includes("Classification coverage:") &&
-      upgradeReviewText.includes("labeled no impact") &&
-      upgradeReviewText.includes("Selection: focused"),
+    upgradeReviewText.includes("classified") &&
+      upgradeReviewText.includes("match focused") &&
+      upgradeReviewText.includes("Full evidence:"),
     "pkg_upgrade_review text missing classification coverage or selection",
   );
 
+  const compactUpgrade = assertJsonResult(
+    await callTool(caller, "pkg_upgrade_review", {
+      registry: "npm",
+      package_name: "express",
+      current_version: "5.0.0",
+      target_version: "5.2.1",
+      skip_transitive_security: true,
+      format: "json",
+    }),
+    "pkg_upgrade_review json",
+  );
+  assertRecord(compactUpgrade, "compact upgrade");
+  assert(
+    compactUpgrade.view === "summary" && Array.isArray(compactUpgrade.reviews),
+    "expected summary view",
+  );
+  const compactRow = compactUpgrade.reviews[0];
+  assertRecord(compactRow, "compact review");
+  assertRecord(compactRow.changelog, "compact changes");
+  const compactStatements = compactRow.changelog.statements;
+  assertRecord(compactStatements, "compact statements");
+  assert(
+    typeof compactStatements.matchingCount === "number" &&
+      !("items" in compactStatements) &&
+      Array.isArray(compactStatements.changeExamples) &&
+      compactStatements.changeExamples.length <= 2,
+    "expected bounded statement preview",
+  );
   const upgradeReviewJson = assertJsonResult(
     await callTool(caller, "pkg_upgrade_review", {
       registry: "npm",
@@ -1863,6 +1891,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
       current_version: "5.0.0",
       target_version: "5.2.1",
       skip_transitive_security: true,
+      verbose: true,
       format: "json",
     }),
     "pkg_upgrade_review json",

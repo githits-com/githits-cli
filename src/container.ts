@@ -599,6 +599,8 @@ export async function createLocalMcpClients(
         getSource().packageIntelligenceService.packageUpgradeDependencyProbe(
           ...args,
         ),
+      packageUpgradeSummary: async (...args) =>
+        getSource().packageIntelligenceService.packageUpgradeSummary(...args),
       packageUpgradeReview: async (...args) =>
         getSource().packageIntelligenceService.packageUpgradeReview(...args),
       packageChangelog: async (...args) =>

@@ -758,6 +758,7 @@ impl VulnerabilityOutcome {
                 if options.verbose
                     && let Some(fixes) = &row.fixed_in_versions
                     && !fixes.is_empty()
+                    && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
                 {
                     detail("reported fixes", &list(fixes));
                 }
