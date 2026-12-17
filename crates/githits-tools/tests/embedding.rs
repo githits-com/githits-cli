@@ -48,10 +48,10 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
-    DataGroup::RegistryLatestDifference,
 ];
 const SELECTED: &[DataGroup] = &[
     DataGroup::Package,
@@ -60,6 +60,7 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
@@ -72,6 +73,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::RecentAdvisories,
@@ -85,11 +87,11 @@ const LATEST: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::RecentAdvisories,
     DataGroup::RecentChangelogBodies,
-    DataGroup::RegistryLatestDifference,
 ];
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 const CORE_JS: &str = include_str!("core-js-2.6.12.json");
@@ -960,4 +962,90 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         gaps[3],
         json!({"check":"package_version_ranges","reason":"invalid_range","message":"D — Invalid range.","nextStep":"Check the release."})
     );
+}
+
+#[tokio::test]
+async fn explicit_latest_keeps_registry_ordering_evidence() {
+    let wire = json!({
+        "package":{"registry":"go","name":"github.com/coreos/etcd"},
+        "selected_version":{"requested_version":"latest","resolved_version":"v3.3.27+incompatible",
+          "is_latest":false,"registry_latest_difference":{"version":"v2.3.8+incompatible","reason":"native_ordering"}}
+    }).to_string();
+    let report = Target::parse("go:github.com/coreos/etcd@latest")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: SELECTED,
+                fixture: &wire,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(&report, TextOptions::default());
+    assert!(
+        text.contains("latest v2.3.8+incompatible is lower in the registry's release ordering")
+    );
+    assert_eq!(
+        format_json(&report)["registryLatestDifference"]["reason"],
+        "NATIVE_ORDERING"
+    );
+}
+
+#[tokio::test]
+async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplicates() {
+    let retry = json!({"check":"release_metadata","reason":"pending","message":"Waiting.",
+        "next_step":"Check later.","retry_at":"2026-12-17T14:30:00Z","advisory_id":null});
+    let target = Target::parse("npm:tiny").unwrap();
+    for (status, reasons, gaps, unknown, expected) in [
+        (
+            "non_affecting",
+            json!([]),
+            json!([retry, retry]),
+            0,
+            Some("Waiting. Check later. Scheduled retry: 2026-12-17T14:30:00Z."),
+        ),
+        (
+            "unknown",
+            json!([]),
+            json!([]),
+            0,
+            Some("Some advisory results could not be determined."),
+        ),
+        (
+            "unsupported",
+            json!(["unsupported_native_corpus"]),
+            json!([]),
+            0,
+            None,
+        ),
+        ("unknown", json!([]), json!([]), 1, None),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["security"] = json!({
+            "selected_version_affected":false,"affected_vulnerability_count":0,
+            "assessment_status":status,"unknown_vulnerability_count":unknown,
+            "assessment_complete":false,"assessment_reasons":reasons,"coverage_gaps":gaps
+        });
+        let wire = fixture.to_string();
+        let report = target
+            .run(
+                &TestApi {
+                    groups: COMPACT,
+                    fixture: &wire,
+                },
+                Format::Text,
+                false,
+            )
+            .await
+            .unwrap();
+        let text = format_text(&report, TextOptions::default());
+        if let Some(expected) = expected {
+            assert_eq!(text.matches(expected).count(), 1, "{text}");
+        } else {
+            assert!(!text.contains("Some advisory results"));
+            assert!(!text.contains("Advisory corpus coverage"));
+        }
+    }
 }

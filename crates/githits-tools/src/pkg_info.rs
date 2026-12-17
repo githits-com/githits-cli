@@ -26,6 +26,7 @@ const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
 ];
 
@@ -185,8 +186,6 @@ impl Target {
         }
         if self.version.is_some() {
             groups.push(DataGroup::VersionRecovery);
-        } else {
-            groups.push(DataGroup::RegistryLatestDifference);
         }
         groups
     }

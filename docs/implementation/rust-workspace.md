@@ -440,7 +440,8 @@ them without inventing advisory IDs. The package summary JSON keeps each
 gap's check, reason, message, next step and optional retry time.
 
 `selected_version.registry_repository` identifies the package registry
-separately from the source repository. Default lookups select
+separately from the source repository. A supplied version can be a selector
+such as Go's `latest`, so both explicit and default lookups select
 `selected_version.registry_latest_difference` to explain a skipped release
 without choosing a different version in the client. A skipped latest release,
 an explicit selection or an assessment marked non-latest uses
