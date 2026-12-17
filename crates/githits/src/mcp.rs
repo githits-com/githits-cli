@@ -715,6 +715,11 @@ async fn call_read(mut arguments: Value) -> CallToolResult {
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
+                Format::Text if error.code == "INDEXING" => githits_tools::format_read_indexing(
+                    &error,
+                    arguments["target"].as_str().unwrap_or_default(),
+                    80,
+                ),
                 Format::Text => error.text(80, None),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])

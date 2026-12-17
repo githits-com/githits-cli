@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, Default)]
 pub struct CodeDiffTerminalOptions {
+    pub width: usize,
     pub color: bool,
     pub verbose: bool,
 }
@@ -73,6 +74,38 @@ impl CodeDiffOutcome {
         }
     }
 
+    fn release_notes(&self, width: usize) -> Vec<String> {
+        let Some(package) = &self.result.package else {
+            return Vec::new();
+        };
+        let name = if package.registry.eq_ignore_ascii_case("maven") {
+            package.name.rsplit(':').next()
+        } else {
+            Some(package.name.as_str())
+        };
+        [
+            ("From source", &self.result.from_resolution),
+            ("To source", &self.result.to_resolution),
+        ]
+        .into_iter()
+        .filter_map(|(role, side)| {
+            let note = crate::format::source::correspondence(
+                role,
+                name,
+                side.resolved_version.as_deref(),
+                side.release_correspondence.as_ref()?.as_deref(),
+                Some(&package.repo_url),
+                Some(&side.r#ref),
+                Some(&side.commit_sha),
+            )?;
+            Some(crate::format::wrap_terminal_prose(
+                &note,
+                crate::format::source::effective_width(width),
+            ))
+        })
+        .collect()
+    }
+
     fn diagnostics(&self, options: CodeDiffTerminalOptions) -> Vec<String> {
         let result = &self.result;
         let view = self.query.view;
@@ -82,6 +115,7 @@ impl CodeDiffOutcome {
         } else {
             Vec::new()
         };
+        diagnostics.extend(self.release_notes(options.width));
         let mut warning = |message: &str| diagnostics.push(warn(message, options.color));
         if scope.status == "unknown" {
             warning(if nonempty(scope.path_glob.as_deref()).is_some() {

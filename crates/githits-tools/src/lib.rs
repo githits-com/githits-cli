@@ -77,7 +77,7 @@ pub use pkg_info::{Format, MAX_PKG_INFO_TARGETS, PackageResult, PkgInfoInput, Ta
 
 pub use read::{
     DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
-    is_exact_file, validate_read_file_target,
+    format_read_indexing, is_exact_file, validate_read_file_target,
 };
 pub use repository_target::validate_repository_target;
 

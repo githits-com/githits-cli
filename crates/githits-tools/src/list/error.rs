@@ -2,11 +2,7 @@ use super::{DEFAULT_LIST_WAIT_MS, ListSyntax, ListTextOptions, output};
 use crate::{
     Format, ToolError,
     error::{source_auth, source_terms, source_transport},
-    format::{
-        repository_name, shell_quote,
-        source::{alternatives, effective_width},
-        wrap_terminal_prose,
-    },
+    format::{repository_name, shell_quote, source::alternatives},
     indexing,
 };
 use githits_api::{ListError, ListRequest};
@@ -197,47 +193,5 @@ pub fn format_list_error(error: &ToolError, target: &str, width: usize) -> Strin
         return error.text(width, None);
     }
     let site = target.starts_with("site:");
-    let mut lines = vec![output::empty_message(site, true).into()];
-    let details = error.details.as_ref().unwrap_or(&serde_json::Value::Null);
-    let estimate = &details["indexingEstimate"];
-    let timing = indexing::duration_parts(
-        estimate["lowerSeconds"].as_u64(),
-        estimate["upperSeconds"].as_u64(),
-        estimate["elapsedSeconds"].as_u64(),
-    );
-    let state = if site {
-        "preparing documentation"
-    } else {
-        "indexing"
-    };
-    output::append_preparing(&mut lines, target, state, &timing, width);
-    if let Some(rows) = details["availableVersions"]
-        .as_array()
-        .filter(|v| !v.is_empty())
-    {
-        let mut summary = rows
-            .iter()
-            .take(5)
-            .filter_map(|row| row["version"].as_str().or_else(|| row["ref"].as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        if rows.len() > 5 {
-            summary.push_str(&format!(" (+{} more)", rows.len() - 5));
-        }
-        lines.push(wrap_terminal_prose(
-            &format!("    Indexed alternatives: versions/refs {summary}"),
-            effective_width(width),
-        ));
-    }
-    if let Some(hint) = details["hint"].as_str().filter(|h| {
-        !h.is_empty() && !lines.join("\n").contains(h) && Some(*h) != details["action"].as_str()
-    }) {
-        lines.push(String::new());
-        lines.push(wrap_terminal_prose(hint, effective_width(width)));
-    }
-    if let Some(action) = details["action"].as_str() {
-        lines.push(String::new());
-        lines.push(action.to_owned());
-    }
-    lines.join("\n")
+    indexing::pending_error(error, target, width, output::empty_message(site, true))
 }

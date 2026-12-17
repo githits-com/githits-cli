@@ -446,7 +446,11 @@ URL with both Git refs. Select `files` for inventory, `files.stats` for line
 counts, or `files.patch` for patch content. Successful replies retain the
 inventory and report optional content failure separately. `CodeDiffProblem`
 preserves the comparison side, repository identity and ordered version or ref
-alternatives when the API supplies them.
+alternatives when the API supplies them. The tool selects `resolution_details`
+for both package diff formats and repository JSON. Plain repository text
+needs no release assessment. A failed raw comparison preserves both resolved
+endpoints together. The CLI writes release notices to stderr so stdout
+remains usable as a patch or inventory.
 
 For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
 `CodeDiffMcpInput::prepare()` with separate endpoints, then run the prepared
@@ -537,8 +541,19 @@ also works by itself. Reject blank selectors, controls and selector/fragment
 conflicts before transport. Both content and metadata are needed to distinguish
 binary, empty, bounded and whole reads and to present the served identity.
 Read preserves section and exclusion reasons even for unfamiliar values.
-Symbol suggestions, explanatory messages, code release correspondence,
-continuation and preparation estimates still depend on the public API.
+Source reads select `metadata,content,resolution_details,indexing_estimates`.
+A file request can return a pending problem instead of content, even for
+plain CLI output. Site and page-only reads use the default groups. Preserve
+symbol suggestions and explanations, and suppress the generic search action
+when there are suggestions. For pending reads derive advice from the indexed
+versions or refs and cap the suggested retry wait at 60 seconds. Never use
+elapsed time as a remaining duration.
+
+The paired comparison accepts omitted non-actionable identifiers on symbol
+suggestions and pending read errors, and native hint wording supported by
+the indexed choices. It requires the choices, timing, paths and actions.
+Resolve comparisons require exact replay addresses and accept a missing
+secondary canonical key on a matching address.
 [Read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract)
 
 ### List

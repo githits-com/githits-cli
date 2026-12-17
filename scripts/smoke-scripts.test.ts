@@ -655,15 +655,15 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ]);
 });
 
-it("reports only absent code diff correspondence and partial error identity as gaps", () => {
+it("requires code diff correspondence and partial error identity", () => {
   expect(parseCliSmokeArgs(["--case", "code_diff"]).caseName).toBe("code_diff");
   const expected = {
     from: { releaseCorrespondence: null },
     to: { releaseCorrespondence: "unverified" },
   };
   expect(compareCodeDiffJson({ from: {}, to: {} }, expected)).toEqual({
-    known: ["from.releaseCorrespondence", "to.releaseCorrespondence"],
-    unexpected: [],
+    known: [],
+    unexpected: ["from.releaseCorrespondence", "to.releaseCorrespondence"],
   });
   expect(compareCodeDiffJson(expected, expected)).toEqual({
     known: [],
@@ -681,8 +681,8 @@ it("reports only absent code diff correspondence and partial error identity as g
       { details: { side: "from", codeDiffResolution: { from: "a", to: "b" } } },
     ),
   ).toEqual({
-    known: ["details.codeDiffResolution"],
-    unexpected: ["details.side"],
+    known: [],
+    unexpected: ["details.side", "details.codeDiffResolution"],
   });
 });
 
@@ -1934,7 +1934,7 @@ it("selects the grep smoke subset and reports gaps without hiding mismatches", (
   });
 });
 
-it("requires the read commit date and reports undeployed evidence as known", () => {
+it("requires read commit dates and indexing evidence", () => {
   expect(parseCliSmokeArgs(["--case", "read"]).caseName).toBe("read");
   expect(parseMcpSmokeArgs(["--case", "read"]).caseName).toBe("read");
   const expected = {
@@ -1953,8 +1953,12 @@ it("requires the read commit date and reports undeployed evidence as known", () 
       expected,
     ),
   ).toEqual({
-    known: ["indexingEstimates"],
-    unexpected: ["content", "targetResolution.served.committedAt"],
+    known: [],
+    unexpected: [
+      "content",
+      "indexingEstimates",
+      "targetResolution.served.committedAt",
+    ],
   });
   expect(compareReadJson(expected, expected)).toEqual({
     known: [],
@@ -1976,7 +1980,7 @@ it("requires the read commit date and reports undeployed evidence as known", () 
   });
 });
 
-it("reports absent read suggestions without overlooking candidate differences", () => {
+it("requires read suggestions and explanations alongside candidates", () => {
   const expected = {
     status: "NOT_FOUND",
     candidates: [],
@@ -1985,7 +1989,7 @@ it("reports absent read suggestions without overlooking candidate differences", 
   };
   expect(
     compareReadJson({ status: "NOT_FOUND", candidates: [] }, expected),
-  ).toEqual({ known: ["suggestions", "message"], unexpected: [] });
+  ).toEqual({ known: [], unexpected: ["suggestions", "message"] });
   expect(
     compareReadJson(
       { status: "NOT_FOUND", candidates: [] },
@@ -1994,7 +1998,45 @@ it("reports absent read suggestions without overlooking candidate differences", 
         candidates: [{ name: "candidate" }],
       },
     ),
-  ).toEqual({ known: ["suggestions", "message"], unexpected: ["candidates"] });
+  ).toEqual({
+    known: [],
+    unexpected: ["candidates", "suggestions", "message"],
+  });
+});
+
+it("accepts only unused read IDs and advice matching the returned choices", () => {
+  const details = {
+    availableVersions: [{ ref: "main" }],
+    hint: "Target the repository at an indexed ref for immediate results.",
+    indexingEstimate: { upperSeconds: 12 },
+  };
+  const actual = { code: "INDEXING", details };
+  const reference = {
+    code: "INDEXING",
+    details: { ...details, indexingRef: "unused", hint: "Use an indexed ref." },
+  };
+  expect(compareReadJson(actual, reference)).toEqual({
+    known: ["details.indexingRef", "details.hint (native wording)"],
+    unexpected: [],
+  });
+  expect(
+    compareReadJson(
+      {
+        code: "INDEXING",
+        details: { ...details, hint: "wrong", indexingEstimate: {} },
+      },
+      reference,
+    ).unexpected,
+  ).toEqual(["details.hint", "details.indexingEstimate.upperSeconds"]);
+  expect(
+    compareReadJson(
+      { candidates: [], suggestions: [{ name: "abc" }] },
+      { candidates: [], suggestions: [{ name: "abd", localId: "unused" }] },
+    ),
+  ).toEqual({
+    known: ["suggestions.0.localId"],
+    unexpected: ["suggestions.0.name"],
+  });
 });
 
 it("detects absent list evidence and changed cursors", () => {

@@ -44,9 +44,14 @@ pub(super) fn project(outcome: &CodeDiffOutcome) -> Value {
     payload
 }
 
-fn resolution(resolution: &CodeDiffResolution) -> Value {
+pub(super) fn resolution(resolution: &CodeDiffResolution) -> Value {
     let mut value = json!({"requested": resolution.requested, "ref": resolution.r#ref,
         "commitSha": resolution.commit_sha, "refKind": resolution.ref_kind.to_lowercase()});
+    optional(
+        &mut value,
+        "releaseCorrespondence",
+        resolution.release_correspondence.as_ref(),
+    );
     optional(
         &mut value,
         "resolvedVersion",
