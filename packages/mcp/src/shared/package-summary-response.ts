@@ -68,6 +68,7 @@ import {
   assessmentExplanations,
   incompleteAssessment,
   reviewedFixNotice,
+  reviewedFixPointer,
 } from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
@@ -612,8 +613,7 @@ function formatAdvisoryCoverage(
     verbose,
     assessment.coverageGaps,
   );
-  if (notice)
-    lines.push(wrapText(`For at least one advisory, ${notice}`, width));
+  if (notice) lines.push(reviewedFixPointer(lean, surface, width));
   if (
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)

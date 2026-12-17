@@ -1313,11 +1313,19 @@ export function formatPackageVulnerabilitiesTerminal(
       const ids = hidden.flatMap((row) =>
         row.id ? [sanitizeIdentity(row.id)] : [],
       );
-      notices.push(
-        ids.length
-          ? `${ids.join(", ")}: ${notice}`
-          : `For at least one advisory, ${notice}`,
-      );
+      if (ids.length) notices.push(`${ids.join(", ")}: ${notice}`);
+      else {
+        const flags: string[] = [];
+        if (payload.filter?.minSeverity)
+          flags.push(surface === "cli" ? "--severity" : "min_severity");
+        if (scope === "non_affecting" || scope === "unknown")
+          flags.push(surface === "cli" ? "--scope" : "advisory_scope");
+        notices.push(
+          flags.length
+            ? `Your filter hides a disputed advisory. ${notice} Omit ${flags.join(" and ")} to see it.`
+            : notice,
+        );
+      }
     }
   }
   const reasons = assessmentExplanations(
@@ -2567,6 +2575,8 @@ function formatNoAffectedVulnerabilitiesLine(
     return "Direct vulnerability assessment unavailable.";
   if (payload.summary.affectedVulnerabilityCount === undefined)
     return "Direct vulnerability assessment unavailable.";
+  if (reviewedFixNotice(payload.summary.assessmentReasons))
+    return "This version is affected.";
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   if (incompleteDirectCheck(payload.summary, false)) {
     if (payload.upstreamAdvisories?.entries.length)

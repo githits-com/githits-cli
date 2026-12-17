@@ -8,7 +8,8 @@ mod text;
 
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, assessment_reason, compact_coverage_gaps,
-    no_severity_match, reviewed_fix_notice, severity_filter_hint, severity_name,
+    no_severity_match, reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint,
+    severity_name,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
