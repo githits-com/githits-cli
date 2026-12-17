@@ -28,6 +28,7 @@ are historical records and change only to correct blatant factual errors.
 - **Discover upstream security support** - The MCP descriptions for `pkg_info` and `pkg_upgrade_review` now highlight support dates for individual releases and comparisons across upgrades.
 - **Setup review** - `githits init` now lists the tools selected for skills and instructions in one row. The project notice explains that changing the shared GitHits entry affects both Claude Code and Pi.
 - **Upgrade evidence** - Single-package reviews flag gaps in advisory coverage early and show examples of advisories that still affect the target, with links to the original publications when available.
+- **Upgrade advisory titles** - Compact CLI and MCP upgrade reviews now show a short description of each previewed target advisory when available. JSON includes it in `security.targetExamples[].summary`.
 
 ### Fixed
 
@@ -48,6 +49,7 @@ are historical records and change only to correct blatant factual errors.
 - **Uninstall** - When GitHits cannot remove guidance, the CLI identifies each affected path once, explains how to fix it and gives a scoped retry command when safe. Results omit absent tools and unchanged guidance.
 - **Complete advisory evidence follow-up** - Package vulnerability text now points CLI users to `githits vulns --verbose --json` for complete returned source details, rather than a bounded text preview. Package assessments and MCP source-detail requests are unchanged.
 - **Agent evals** - Isolate descriptor runs from shell skill probes, report Codex startup failures on each failing shard, and check MCP discovery in pull requests.
+- **Package info JSON** - When GitHits skips the newest release of a package, for example because it is deprecated, `githits pkg info --json` and `pkg_info` now report the security result as `vulnerabilities.affectsSelectedVersion`, for the release in `version`. Before, the result appeared as `vulnerabilities.affectsLatest`, as if the newest release had been checked. Nothing changes when the newest release is the one checked.
 
 ### Security
 
@@ -73,12 +75,14 @@ are historical records and change only to correct blatant factual errors.
 - **One retrieval workflow for MCP and CLI guidance** - `quick_start` and the `githits-mcp` skill now carry the same retrieval workflow as the `githits-code` skill, rendered with MCP tool names: name the missing fact, request selectors or line ranges directly, batch independent lookups, and fix rejected arguments before reading results.
 - **Discover upstream security support** - The MCP descriptions for `pkg_info` and `pkg_upgrade_review` now highlight support dates for individual releases and comparisons across upgrades.
 - **Upgrade evidence** - Single-package reviews flag gaps in advisory coverage early and show examples of advisories that still affect the target, with links to the original publications when available.
+- **Upgrade advisory titles** - Compact CLI and MCP upgrade reviews now show a short description of each previewed target advisory when available. JSON includes it in `security.targetExamples[].summary`.
 
 ### Fixed
 
 - **Package license evidence** - Show the identified release expression, publisher links, pinned repository reads and inspection limits in package info JSON and verbose text. Verbose mode also requests archive retrieval metadata and may trigger acquisition of missing NuGet originals.
 - **Upgrade review targets** - When one bundled upgrade candidate fixes advisories and passes the package and platform checks, `githits pkg vulns` and `pkg_vulns` can fill its version into the upgrade-review command. The report still shows how many advisories it fixes.
 - **Complete advisory evidence follow-up** - Package vulnerability text now points CLI users to `githits vulns --verbose --json` for complete returned source details, rather than a bounded text preview. Package assessments and MCP source-detail requests are unchanged.
+- **Package info JSON** - When GitHits skips the newest release of a package, for example because it is deprecated, `githits pkg info --json` and `pkg_info` now report the security result as `vulnerabilities.affectsSelectedVersion`, for the release in `version`. Before, the result appeared as `vulnerabilities.affectsLatest`, as if the newest release had been checked. Nothing changes when the newest release is the one checked.
 
 ## [githits 0.46.0] - 2026-12-15
 
