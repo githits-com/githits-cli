@@ -2922,17 +2922,13 @@ async function runUpgradeReviewCliSubset(
   console.log("CLI upgrade review live smoke passed");
 }
 
-interface ResolveTargetComparison extends PackageComparison {
-  locators: Map<string, string>;
-}
-
 export function compareResolveTargetJson(
   actual: unknown,
   expected: unknown,
-): ResolveTargetComparison {
+): PackageComparison {
   const reference = structuredClone(expected);
   const known: string[] = [];
-  const locators = new Map<string, string>();
+
   const record = asComparisonRecord(reference);
   const actualRecord = asComparisonRecord(actual);
   const left = actualRecord?.candidates;
@@ -2942,21 +2938,16 @@ export function compareResolveTargetJson(
       const provided = asComparisonRecord(left[index]);
       const requested = asComparisonRecord(item);
       if (!provided || !requested) continue;
-      const canonical = requested.canonicalKey;
-      const replay = requested.target;
+      // The public row has one address. Compare it exactly. Only the
+      // additional identity key on a matching address can be unavailable.
       if (
-        typeof canonical === "string" &&
-        typeof replay === "string" &&
-        canonical !== replay &&
-        provided.target === canonical &&
+        provided.target === requested.target &&
+        typeof requested.canonicalKey === "string" &&
+        requested.canonicalKey !== requested.target &&
         provided.canonicalKey === undefined
       ) {
-        locators.set(replay, canonical);
-        requested.target = canonical;
         delete requested.canonicalKey;
-        known.push(
-          `candidates.${index}.target (distinct public replay locator unavailable)`,
-        );
+        known.push(`candidates.${index}.canonicalKey`);
       }
       for (const field of ["score", "nameSimilarity"] as const) {
         const a = provided[field];
@@ -2973,59 +2964,17 @@ export function compareResolveTargetJson(
         }
       }
     }
-    const replay =
-      typeof record.best === "string" ? locators.get(record.best) : undefined;
-    if (replay && replay === actualRecord.best) {
-      record.best = replay;
-      known.push("best (distinct public replay locator unavailable)");
-    }
-    if (
-      Array.isArray(record.protectedMatches) &&
-      Array.isArray(actualRecord.protectedMatches)
-    ) {
-      record.protectedMatches = record.protectedMatches.map((target, index) => {
-        const canonical =
-          typeof target === "string" ? locators.get(target) : undefined;
-        if (
-          canonical &&
-          canonical === (actualRecord.protectedMatches as unknown[])[index]
-        ) {
-          known.push(
-            `protectedMatches.${index} (distinct public replay locator unavailable)`,
-          );
-          return canonical;
-        }
-        return target;
-      });
-    }
   }
-  return {
-    ...compareJsonFields(actual, reference, () => false),
-    known,
-    locators,
-  };
+  return { ...compareJsonFields(actual, reference, () => false), known };
 }
 
 export function compareResolveTargetText(
   actual: string,
   expected: string,
-  locators: ReadonlyMap<string, string>,
 ): PackageComparison {
-  const known: string[] = [];
-  const reference = expected.replace(
-    /^( {2}\d+\. | {7})(\S+)(?= (?:\[|·))/gm,
-    (line: string, indent: string, locator: string): string => {
-      const canonical = locators.get(locator);
-      if (!canonical) return line;
-      known.push(
-        `target ${locator} (distinct public replay locator unavailable)`,
-      );
-      return `${indent}${canonical}`;
-    },
-  );
   return {
-    known,
-    unexpected: actual === reference ? [] : ["terminal text"],
+    known: [],
+    unexpected: actual === expected ? [] : ["terminal text"],
   };
 }
 
@@ -3604,6 +3553,24 @@ async function runResolveTargetCliSubset(
       empty: true,
     },
     {
+      label: "Pub",
+      args: [
+        "http",
+        "--registry",
+        "pub",
+        "--prefer-kind",
+        "package",
+        "--limit",
+        "1",
+      ],
+      input: {
+        name: "http",
+        registries: ["pub"],
+        preferred_kind: "package",
+        limit: 1,
+      },
+    },
+    {
       label: "replay locator",
       args: ["golang.org/x/time", "--registry", "go", "--limit", "3"],
       input: { name: "golang.org/x/time", registries: ["go"], limit: 3 },
@@ -3616,7 +3583,6 @@ async function runResolveTargetCliSubset(
   ];
   for (const fixture of cases) {
     for (const surface of ["CLI", "MCP"] as const) {
-      let locators = new Map<string, string>();
       for (const format of ["json", "text"] as const) {
         const context = `resolve ${fixture.label} ${surface} ${format}`;
         const run = async (target: CliLaunchTarget): Promise<string> => {
@@ -3677,12 +3643,14 @@ async function runResolveTargetCliSubset(
               `${context}: expected identity evidence`,
             );
           }
+          if (fixture.label === "Pub") {
+            assert(value.best === "pub:http", `${context}: expected pub:http`);
+          }
           if (options.compare) {
             const comparison = compareResolveTargetJson(
               value,
               parseJson(await run(options.compare), context),
             );
-            locators = comparison.locators;
             reportToolComparison(context, comparison);
           }
         } else {
@@ -3701,11 +3669,7 @@ async function runResolveTargetCliSubset(
           if (options.compare) {
             reportToolComparison(
               context,
-              compareResolveTargetText(
-                actual,
-                await run(options.compare),
-                locators,
-              ),
+              compareResolveTargetText(actual, await run(options.compare)),
             );
           }
         }
@@ -3713,57 +3677,6 @@ async function runResolveTargetCliSubset(
     }
   }
 
-  if (options.target.kind === "native") {
-    const cli = [
-      "resolve",
-      "http",
-      "--registry",
-      "pub",
-      "--prefer-kind",
-      "package",
-      "--limit",
-      "1",
-      "--json",
-    ];
-    const mcp = {
-      name: "http",
-      registries: ["pub"],
-      preferred_kind: "package",
-      limit: 1,
-      format: "json",
-    };
-    const failure = await runCliWithEnv(cli, env, options.target);
-    assertJsonErrorCode(failure, "resolve Pub CLI", "INVALID_ARGUMENT");
-    for (const failureJson of [
-      failure.stderr,
-      await runMcpOutput(tool, mcp, env, options.target, 1),
-    ]) {
-      const issue = assertCleanErrorEnvelope(failureJson, "resolve Pub filter");
-      assert(
-        issue.code === "INVALID_ARGUMENT" &&
-          issue.details?.apiCode === "VALIDATION_ERROR",
-        "expected the typed public Pub filter rejection",
-      );
-    }
-    if (options.compare) {
-      const reference = assertJsonOutput(
-        await runCliWithEnv(cli, env, options.compare),
-        "TypeScript resolve Pub",
-      );
-      const referenceMcp = parseJson(
-        await runMcpOutput(tool, mcp, env, options.compare),
-        "TypeScript MCP resolve Pub",
-      );
-      assert(
-        asComparisonRecord(reference)?.best === "pub:http" &&
-          asComparisonRecord(referenceMcp)?.best === "pub:http",
-        "expected the reference hosts to accept the Pub filter",
-      );
-      console.log(
-        "Known public API differences for resolve registry admission: pub",
-      );
-    }
-  }
   console.log("CLI resolve live smoke passed");
 }
 

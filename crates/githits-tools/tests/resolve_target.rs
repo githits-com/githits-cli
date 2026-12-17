@@ -392,3 +392,21 @@ async fn candidate_registry_is_lowercase_and_fractional_ranking_is_preserved() {
         assert_eq!(report["candidates"][0]["nameSimilarity"], 1);
     }
 }
+
+#[tokio::test]
+async fn pub_and_repository_replay_addresses_survive_every_reference() {
+    for (address, kind) in [
+        ("pub:http", "package"),
+        ("https://go.googlesource.com/time", "repository"),
+    ] {
+        let mut fixture = outcome_fixture(address, "clear", "exact", false);
+        fixture.0["targets"][0]["kind"] = json!(kind);
+        let result = prepared().run(&fixture).await.unwrap();
+        assert_eq!(result.next_target().unwrap().target, address);
+        let data = result.json();
+        assert_eq!(data["best"], address);
+        assert_eq!(data["protectedMatches"], json!([address]));
+        assert_eq!(data["candidates"][0]["target"], address);
+        assert!(data["candidates"][0].get("canonicalKey").is_none());
+    }
+}

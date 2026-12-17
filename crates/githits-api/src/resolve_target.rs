@@ -46,7 +46,7 @@ pub struct ResolveTargetResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveTargetCandidate {
-    /// The public canonical identity. A producer replay locator may differ.
+    /// Address for subsequent requests, also used in best and protected matches.
     pub target: String,
     pub kind: String,
     pub registry: Option<String>,
