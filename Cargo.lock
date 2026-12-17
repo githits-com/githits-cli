@@ -678,6 +678,7 @@ name = "githits"
 version = "0.47.0"
 dependencies = [
  "apple-native-keyring-store",
+ "aws-lc-rs",
  "base64",
  "clap",
  "console",

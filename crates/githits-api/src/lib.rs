@@ -127,6 +127,9 @@ pub enum ApiError {
     },
     #[error("The public API request timed out.")]
     Timeout,
+    /// The configured request deadline elapsed locally, distinct from a gateway timeout.
+    #[error("The public API request timed out.")]
+    RequestDeadline(Duration),
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
     AuthenticationRefreshTimeout {
@@ -460,7 +463,15 @@ impl ApiClient {
         token: BearerToken,
     ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
-        let response = self.authorized_request(request, &token).send().await;
+        let request = self
+            .authorized_request(request, &token)
+            .build()
+            .map_err(|_| ApiError::Network)?;
+        let deadline = request
+            .timeout()
+            .copied()
+            .unwrap_or(DEFAULT_REQUEST_TIMEOUT);
+        let response = self.http.execute(request).await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -493,7 +504,22 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
+            // Retain only rejections we can classify from the status alone.
+            // A 401 can require provider reconnection or a new GitHits sign-in.
+            Err(_)
+                if let Some(rejection) =
+                    status.filter(|s| matches!(s.as_u16(), 400 | 422 | 429)) =>
+            {
+                Ok(ApiResponse {
+                    status: rejection,
+                    bytes: Vec::new(),
+                    retry_after_seconds,
+                })
+            }
             Err(error) if error.is_connect() => Err(ApiError::Connect),
+            Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
+                Err(ApiError::RequestDeadline(deadline))
+            }
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
@@ -677,6 +703,17 @@ mod tests {
     }
 
     pub(super) async fn stalled_client(connect: bool) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        stalled_response(
+            connect,
+            b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await
+    }
+
+    pub(super) async fn stalled_response(
+        connect: bool,
+        response: &'static [u8],
+    ) -> (ApiClient, tokio::task::JoinHandle<()>) {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -702,10 +739,7 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             if !connect {
                 socket.readable().await.unwrap();
-                socket
-                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
-                    .await
-                    .unwrap();
+                socket.write_all(response).await.unwrap();
             }
             socket.read_to_end(&mut vec![]).await.unwrap();
         });
@@ -724,6 +758,72 @@ mod tests {
             .unwrap_err();
         server.await.unwrap();
         error
+    }
+
+    #[tokio::test]
+    async fn stalled_example_does_not_infer_auth_or_not_found_from_status() {
+        for response in [
+            &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 40\r\n\r\n{"[..],
+            &b"HTTP/1.1 404 Not Found\r\nContent-Length: 40\r\n\r\n{"[..],
+        ] {
+            let (api, server) = stalled_response(false, response).await;
+            let error = api
+                .generate_example(&ExampleRequest {
+                    query: "fixture".into(),
+                    language: None,
+                    license_mode: None,
+                })
+                .await
+                .unwrap_err();
+            server.await.unwrap();
+            assert!(matches!(error, ExampleError::Api(ApiError::Timeout)));
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_advisory_rejection_keeps_the_http_status_and_delay() {
+        use crate::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest};
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let result = api.advisory(AdvisoryRequest::new("fixture").unwrap()).await;
+        server.await.unwrap();
+        assert!(matches!(
+            result,
+            Err(AdvisoryError::Http {
+                status: 429,
+                retry_after_seconds: Some(17)
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn throttled_example_keeps_retry_after_when_the_body_stalls() {
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let error = api
+            .generate_example(&ExampleRequest {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(
+            matches!(
+                error,
+                ExampleError::Api(ApiError::RateLimited {
+                    retry_after_seconds: Some(17)
+                })
+            ),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
@@ -783,7 +883,7 @@ mod tests {
         let request = client.http.get(url).timeout(Duration::from_secs(1));
         assert!(matches!(
             client.send(request, "GET", "/").await,
-            Err(ApiError::Timeout)
+            Err(ApiError::RequestDeadline(duration)) if duration == Duration::from_secs(1)
         ));
         assert_eq!(*events.lock().unwrap(), [(Some(200), 7)]);
         timeout(Duration::from_secs(5), server)
