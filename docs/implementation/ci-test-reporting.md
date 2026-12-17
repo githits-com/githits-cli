@@ -30,7 +30,10 @@ root, outside Cargo's build tree. Separate profiles prevent the comparison run
 from overwriting the unit report. Unit reports include ignored tests as skipped;
 the comparison report includes only the selected executed tests. Nextest omits
 captured stdout/stderr from reports, including on failure. Tests must keep
-credentials out of names, assertion messages and Bun's report output.
+credentials out of names, assertion messages and Bun's report output. Use
+printable labels for control-character fixtures: literal U+FEFF and U+007F in
+Bun test names cause Avrea to reject those occurrences as `parse_incomplete`.
+The raw fixture inputs and assertions remain unchanged.
 
 The existing artifact action retains these same XML files for seven days under
 `junit-rust`, `junit-ubuntu-latest` and `junit-windows-latest`, even when a test
