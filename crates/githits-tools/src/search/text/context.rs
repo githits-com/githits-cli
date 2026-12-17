@@ -334,9 +334,6 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
                 false,
             );
             target.progress = Some(details);
-            target
-                .resolutions
-                .extend(progress.target_resolution.as_ref());
             let labels = source::progress_labels(details);
             target.freshness(labels.fresh, labels.served, progress.freshness.as_deref());
         }
@@ -380,6 +377,15 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
                 )
                 .freshness(fresh, served, hit.freshness.as_deref());
             }
+        }
+    }
+    for group in &mut groups {
+        if group.resolutions.is_empty()
+            && let Some(details) = group.progress
+        {
+            group
+                .resolutions
+                .extend(details.progress.target_resolution.as_ref());
         }
     }
     let mut seen = HashSet::new();

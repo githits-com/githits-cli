@@ -497,11 +497,15 @@ async fn indexing_requested_ref_does_not_hide_stale_source_or_tab_matches() {
  "repository_evidence":{"matched_source":{"start_line":7,"end_line":7,"lines_omitted_before":false,"lines_omitted_after":false,"match_spans_truncated":false,
  "lines":[{"line_number":7,"text":"\tfn\trouter","highlights":[[4,10]],"prefix_truncated":false,"suffix_truncated":false}]}}});
     let result=status(json!({"completed":false,"status":"indexing","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+ "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":20,"query":"router","sources":["code"],"requested_sources":["code"],
+ "requested_targets":[],"filters":{},"targets":[{"requested":"npm:demo@2","freshness":"pending","available_versions":[],"available_refs":[],"suggested_refs":[],
+ "target_resolution":{"freshness":"indexing","freshness_reason":"no_current_fallback"}}]},
  "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":true,"source_status":[source]}})).await;
     let text = result.text(SearchTextOptions {
         color: true,
         ..SearchTextOptions::default()
     });
+    assert!(!text.contains("no current snapshot"), "{text}");
     assert!(
         text.contains("github:x/y@12345678")
             && text.contains("committed 2026-04-04")
