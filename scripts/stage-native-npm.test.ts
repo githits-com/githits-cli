@@ -5,13 +5,14 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { targets } from "../src/cli/native-targets.mjs";
+import { lastTypeScriptVersion, targets } from "../src/cli/native-targets.mjs";
 import {
   checkNotices,
   isNotice,
@@ -48,26 +49,52 @@ it("launches the matching optional package locally with unchanged streams, argv,
           npm_lifecycle_event: "npx",
         },
       });
-    const unsupported = launch(
-      "--import",
-      "data:text/javascript,Object.defineProperties(process,{platform:{value:'darwin'},arch:{value:'x64'}})",
-      entry,
-    );
-    expect(unsupported.status).toBe(1);
-    expect(unsupported.stderr).toContain("Unsupported platform darwin-x64");
-    expect(unsupported.stderr.replace(/\s+/g, " ")).toContain(
-      "last TypeScript CLI release",
-    );
-    expect(manifest.optionalDependencies).not.toHaveProperty(
-      "@githits/cli-darwin-x64",
-    );
-    expect(unsupported.stdout).toBe("");
+    const unsupported = (os: string, arch: string, ...args: string[]) =>
+      launch(
+        "--import",
+        `data:text/javascript,Object.defineProperties(process,{platform:{value:'${os}'},arch:{value:'${arch}'}})`,
+        entry,
+        ...args,
+      );
+    for (const [os, arch, name] of [
+      ["darwin", "x64", "Intel Macs"],
+      ["win32", "ia32", "32-bit Windows"],
+      ["freebsd", "x64", "FreeBSD"],
+    ] as const) {
+      const result = unsupported(os, arch, "mcp", "start");
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain(`${name} (${os}-${arch})`);
+      expect(result.stderr.split("\n")).toContain(
+        `  npx -y githits@${lastTypeScriptVersion}`,
+      );
+      expect(result.stderr).toContain(
+        `replace githits@latest with githits@${lastTypeScriptVersion}`,
+      );
+      expect(manifest.optionalDependencies).not.toHaveProperty(
+        `@githits/cli-${os}-${arch}`,
+      );
+    }
+    const jsonFailure = unsupported("darwin", "x64", "--json");
+    expect(jsonFailure.stdout).toBe("");
+    expect(JSON.parse(jsonFailure.stderr)).toEqual({
+      error: expect.stringContaining(
+        `  npx -y githits@${lastTypeScriptVersion}`,
+      ),
+      code: "UNKNOWN",
+      retryable: false,
+    });
+    for (const os of ["freebsd", "openbsd"]) {
+      const result = unsupported(os, "arm64");
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain(`${os}-arm64`);
+      expect(result.stderr).not.toContain("githits@");
+    }
     const missing = launch(entry);
     expect(missing.status).toBe(1);
     if (!target) {
-      expect(missing.stderr).toContain(
-        `Unsupported platform ${process.platform}-${process.arch}`,
-      );
+      expect(missing.stderr).toContain(`${process.platform}-${process.arch}`);
       return;
     }
     expect(missing.stderr).toContain(target.name);
@@ -342,3 +369,11 @@ it("exposes the staged version to an isolated NodeNext consumer", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 20000);
+
+it("keeps the native migration instructions on the same TypeScript release as the launcher", async () => {
+  for (const path of ["README.md", "docs/native-cli.md"]) {
+    const text = await readFile(join(import.meta.dir, "..", path), "utf8");
+    const pins = text.match(/\bgithits@\d+\.\d+\.\d+/g);
+    expect([...new Set(pins)]).toEqual([`githits@${lastTypeScriptVersion}`]);
+  }
+});

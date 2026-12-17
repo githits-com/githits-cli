@@ -1,5 +1,7 @@
 // @ts-check
 
+export const lastTypeScriptVersion = "0.46.0";
+
 /** @param {string} os @param {string} cpu @param {string} triple @param {string} runner */
 function target(os, cpu, triple, runner) {
   return {

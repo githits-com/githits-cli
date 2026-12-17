@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
-/** @param {string} message */
-function fail(message) {
+/**
+ * @param {string} message
+ * @param {string} [nextStep]
+ */
+function fail(message, nextStep = "") {
   const separator = process.argv.indexOf("--", 2);
   if (
     process.argv
@@ -9,7 +12,11 @@ function fail(message) {
       .includes("--json")
   ) {
     console.error(
-      JSON.stringify({ error: message, code: "UNKNOWN", retryable: false }),
+      JSON.stringify({
+        error: message + nextStep,
+        code: "UNKNOWN",
+        retryable: false,
+      }),
     );
   } else {
     const width = process.stderr.columns || 80;
@@ -22,7 +29,7 @@ function fail(message) {
         line += ` ${word}`;
       }
     }
-    console.error(line);
+    console.error(line + nextStep);
   }
   process.exitCode = 1;
 }
@@ -40,14 +47,29 @@ async function launch() {
     realpathSync(/** @type {string} */ (process.argv[1])),
   );
   /** @type {typeof import("./native-targets.mjs")} */
-  const { targets } = await import(new URL("./native-targets.mjs", entry).href);
+  const { targets, lastTypeScriptVersion } = await import(
+    new URL("./native-targets.mjs", entry).href
+  );
   const platform = `${process.platform}-${process.arch}`;
   const target = targets.find(
     (t) => t.os === process.platform && t.cpu === process.arch,
   );
   if (!target) {
+    const supportedByPreviousCli = new Map([
+      ["darwin-x64", "Intel Macs"],
+      ["win32-ia32", "32-bit Windows"],
+      ["freebsd-x64", "FreeBSD"],
+    ]);
+    const name = supportedByPreviousCli.get(platform);
+    if (!name) {
+      const label =
+        process.platform === "freebsd" ? `FreeBSD (${platform})` : platform;
+      return fail(`This version of GitHits does not run on ${label}.`);
+    }
+    const pin = `githits@${lastTypeScriptVersion}`;
     return fail(
-      `Unsupported platform ${platform}. Use a supported Node platform or install the last TypeScript CLI release.`,
+      `This version of GitHits does not run on ${name} (${platform}). Use the last version that does:`,
+      `\n\n  npx -y ${pin}\n\nIf an AI tool starts GitHits for you, replace githits@latest with ${pin} in its MCP settings.`,
     );
   }
 

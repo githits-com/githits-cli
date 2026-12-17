@@ -211,11 +211,11 @@ signing and timestamping on Windows. Use npm integrity and provenance on
 Linux. Obtain separate approvals for signing and publication.
 
 Once the gates pass, freeze TypeScript changes briefly, repeat the paired
-checks and switch the npm entry point in one release. Tell unsupported
-users, including Intel Mac users, the exact last TypeScript version to pin.
-Explain migration from `NODE_EXTRA_CA_CERTS` to [native TLS trust](../implementation/config.md#native-tls-trust)
-and the [proxy changes](../implementation/config.md#native-proxy-settings),
-including `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
+checks and switch the npm entry point in one release. At the switch, verify
+the final published TypeScript release and its platform support. Set
+`lastTypeScriptVersion` in `src/cli/native-targets.mjs` to that exact version
+and update the README and [migration note](../native-cli.md) together.
+Run `bun test scripts/stage-native-npm.test.ts` to check the pins and launcher.
 
 Before the switch, revert faulty changes on main through normal review.
 After the switch, rollback requires publishing the previous TypeScript

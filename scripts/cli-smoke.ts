@@ -10,6 +10,7 @@ import {
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
+import { checkNativeCommands } from "./cli-smoke-commands.ts";
 import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
 import {
@@ -5467,6 +5468,18 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
 
     const codeHelp = await runCliWithEnv(["code", "--help"], env);
     if (cliLaunchTarget.kind === "native") {
+      await checkNativeCommands(
+        helpResult.stdout,
+        parseRootHelpCommands,
+        async (args) => {
+          const result = await runCliWithEnv([...args, "--help"], env);
+          assert(
+            result.exitCode === 0 && result.stdout.includes("Usage:"),
+            `Invalid documented command: githits ${args.join(" ")}`,
+          );
+          return result.stdout;
+        },
+      );
       assert(
         !/^\s+(files|grep|read)\b/m.test(codeHelp.stdout),
         "native code help must omit retired commands",
