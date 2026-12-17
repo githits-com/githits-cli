@@ -32,7 +32,11 @@ export const GITHITS_SKILL_CATALOG = [
   },
 ] as const;
 
+/** Instruction block for setups that configure GitHits MCP. */
 export const GITHITS_GUIDANCE_BLOCK = guidance.block;
+
+/** Instruction block for CLI-only setups that install the CLI skills. */
+export const GITHITS_CLI_GUIDANCE_BLOCK = guidance.cliBlock;
 
 type GithitsSkillName = (typeof GITHITS_SKILL_CATALOG)[number]["name"];
 
@@ -87,6 +91,9 @@ export const GUIDANCE_INSTRUCTIONS: Record<
   { user?: string; project?: string }
 > = guidance.instructions;
 export const GITHITS_VSCODE_INSTRUCTIONS_HEADER = guidance.vscodeHeader;
+
+/** VS Code user instruction header for CLI-only setups. */
+export const GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER = guidance.cliVscodeHeader;
 
 /** Files owned by direct skill setup, relative to the skill directory. */
 export function getSkillFilePaths(skillName: string): readonly string[] {
