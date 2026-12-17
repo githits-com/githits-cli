@@ -796,17 +796,23 @@ describe("selected-release CLI/MCP parity", () => {
 });
 
 describe("combined overview compatibility parity", () => {
-  it.each([true, false])(
-    "scopes unpinned CLI and MCP affectedness when registry latest is skipped=%s",
-    async (skipped) => {
+  it.each(["skipped", "versions-only", "latest"] as const)(
+    "scopes unpinned CLI and MCP affectedness for %s release evidence",
+    async (evidence) => {
+      const skipped = evidence !== "latest";
       const summary = structuredClone(defaultPackageSummary);
       if (skipped) {
         Object.assign(summary.package, {
           name: "path-is-absolute",
           version: "1.0.1",
           latestVersion: "2.0.0",
-          registryLatestDifference: { version: "2.0.0", reason: "DEPRECATED" },
         });
+        if (evidence === "skipped") {
+          summary.package.registryLatestDifference = {
+            version: "2.0.0",
+            reason: "DEPRECATED",
+          };
+        }
       }
       const target = `npm:${summary.package.name}`;
       const packageSummary = mock(() => Promise.resolve(summary));

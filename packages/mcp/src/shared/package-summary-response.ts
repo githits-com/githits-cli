@@ -312,11 +312,16 @@ function buildGithub(
 }
 
 function assessesSelectedVersion(summary: PackageSummary): boolean {
+  const { version, latestVersion, registryLatestDifference, isLatest } =
+    summary.package;
   return (
     summary.requestedVersion !== undefined ||
-    summary.package.registryLatestDifference !== undefined ||
-    summary.package.isLatest === false ||
-    summary.package.version === undefined
+    registryLatestDifference !== undefined ||
+    version === undefined ||
+    isLatest === false ||
+    (isLatest === undefined &&
+      latestVersion !== undefined &&
+      version !== latestVersion)
   );
 }
 
