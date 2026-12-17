@@ -1,4 +1,5 @@
 //! Render the public projection. Never parse ranges or infer a safe release.
+mod claims;
 mod publications;
 use githits_tools::sanitize;
 use indexmap::{IndexMap, IndexSet};
@@ -308,7 +309,7 @@ impl Text {
             self.source(sources, 0, a, summary, &ids, false);
         }
         for p in rows(&r["packages"]) {
-            self.package(p, sources, numbered);
+            self.package(p, sources, numbered, r);
         }
         if numbered && !sources.is_empty() {
             self.add("");
@@ -508,7 +509,7 @@ impl Text {
             );
         }
     }
-    fn package(&mut self, p: &Value, sources: &[Value], numbered: bool) {
+    fn package(&mut self, p: &Value, sources: &[Value], numbered: bool, report: &Value) {
         self.add("");
         if let Some(target) = p["target"].as_str() {
             self.add(format!("  {target}"));
@@ -525,6 +526,7 @@ impl Text {
         if let Some(url) = p["url"].as_str() {
             self.add(format!("  {url}"));
         }
+        self.publisher_claims(p, report);
         for e in rows(&p["evidence"]) {
             let mut labels = Vec::new();
             for index in rows(&e["sourceIndexes"]) {
@@ -892,6 +894,20 @@ impl Text {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn identical_canonical_and_osv_prose_is_shown_once() {
+        let report = serde_json::json!({"inputId":"CVE-fixture","status":"success","advisory":{"id":"CVE-fixture","explanation":"Identical original prose."},"advisoryResult":{"status":"FOUND","advisory":{"id":"CVE-fixture","explanation":"Identical original prose.","publications":{"entries":[]}}}});
+        let text = super::render(std::slice::from_ref(&report), true, 40);
+        assert_eq!(
+            text.matches("Identical original prose.").count(),
+            1,
+            "{text}"
+        );
+        assert_eq!(
+            report["advisory"]["explanation"],
+            report["advisoryResult"]["advisory"]["explanation"]
+        );
+    }
     #[test]
     fn canonical_publication_identity_preserves_attribution_and_prints_osv_detail_once() {
         let publication = serde_json::json!({"sourcePublisher":"OSV", "originalId":"GHSA-fixture", "url":"https://github.com/example/security/advisories/GHSA-fixture", "state":"ACTIVE", "representative":true,

@@ -4,6 +4,7 @@ import {
   terminalWidth,
   wrapTerminalProse,
 } from "@githits/mcp/internal";
+import { renderPublisherClaims } from "./vulns-claims-format.js";
 import {
   renderPublicationDetails,
   renderPublicationLinks,
@@ -308,6 +309,7 @@ export function formatVulns(
         `  ${pkg.target ?? `${pkg.ecosystem ?? pkg.registry ?? "unknown ecosystem"}:${pkg.name}`} ${pkg.assessment === "unsupported_registry" && !pkg.target ? "(unmapped registry)" : ""}`.trimEnd(),
       );
       if (pkg.url) add(`  ${pkg.url}`);
+      renderPublisherClaims(pkg, report, options.verbose === true, add);
       for (const evidence of pkg.evidence) {
         const refs = evidence.sourceIndexes
           .map(

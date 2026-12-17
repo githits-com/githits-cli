@@ -333,6 +333,7 @@ pub struct Connection {
 
 #[derive(Debug, Deserialize)]
 pub struct PackageGroup {
+    pub publisher_claims: Option<PublisherClaims>,
     pub package: Identity,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub source_evidence: Option<SourceEvidence>,

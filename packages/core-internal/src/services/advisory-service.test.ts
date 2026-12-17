@@ -88,9 +88,9 @@ describe("canonical wire selection", () => {
           "severityTruncated referencesTruncated affectedTruncated",
         ),
       ).toBe(detailed);
-      expect(query.includes("versionRules")).toBe(detailed);
+      expect(query).toContain("versionRules");
       expect(query.includes("detailsTruncated")).toBe(detailed);
-      expect(query.includes("provider")).toBe(detailed);
+      expect(query).toContain("provider");
     },
   );
   it("rejects malformed or absent canonical data and omits it on continuation", async () => {
@@ -787,4 +787,70 @@ it("rejects a project record for a different GHSA", async () => {
   await expect(service.lookup([id], false)).rejects.toThrow(
     "Malformed advisory lookup response",
   );
+});
+
+describe("package claim wire selection", () => {
+  it.each([false, true])(
+    "selects raw claim rules in initial and continuation reads (verbose=%s)",
+    async (detailed) => {
+      const { PUBLISHER_CLAIMS_FIELDS } = await import(
+        "./advisory-publisher-claims.js"
+      );
+      const { service, requests } = setup([success(), success()]);
+      await service.lookup(["CVE-example"], detailed);
+      await service.lookup(["CVE-example"], detailed, "next");
+      for (const request of requests) {
+        expect(request.query).toContain(PUBLISHER_CLAIMS_FIELDS);
+        expect(request.variables.first).toBe(5);
+        expect(request.query.includes("contentSafety")).toBe(detailed);
+      }
+      expect(requests[1]!.query).not.toContain("advisoryResult");
+      expect(requests[1]!.variables.after).toBe("next");
+    },
+  );
+  it("retries only pre-execution unknown-claim validation without the shared selection", async () => {
+    const { PUBLISHER_CLAIMS_FIELDS } = await import(
+      "./advisory-publisher-claims.js"
+    );
+    const { service, requests } = setup([
+      {
+        body: {
+          errors: [
+            {
+              message:
+                'Cannot query field "publisherClaims" on type "VulnerabilityAffectedPackage".',
+            },
+          ],
+        },
+      },
+      success(),
+    ]);
+    await service.lookup(["CVE-example"], false);
+    expect(requests).toHaveLength(2);
+    expect(requests[0]!.query.replace(PUBLISHER_CLAIMS_FIELDS, "")).toBe(
+      requests[1]!.query,
+    );
+    expect(requests[0]!.variables).toEqual(requests[1]!.variables);
+  });
+  it("does not replay a failed claim resolver", async () => {
+    const response = success();
+    const { service, requests } = setup([
+      {
+        body: {
+          ...response.body,
+          errors: [
+            {
+              message:
+                'Cannot query field "publisherClaims" on type "VulnerabilityAffectedPackage".',
+              path: ["vulnerabilityLookup", 0, "affectedPackages"],
+            },
+          ],
+        },
+      },
+    ]);
+    await expect(service.lookup(["CVE-example"], false)).rejects.toMatchObject({
+      code: "UPSTREAM_ERROR",
+    });
+    expect(requests).toHaveLength(1);
+  });
 });

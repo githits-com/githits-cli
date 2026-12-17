@@ -6397,3 +6397,240 @@ fn pkg_info_rejects_misaligned_batch_results() {
         assert_eq!(error["code"], "PROTOCOL_ERROR");
     }
 }
+
+fn cli_claims(value: &Value) -> Value {
+    match value {
+        Value::Array(values) => Value::Array(values.iter().map(cli_claims).collect()),
+        Value::Object(object) => Value::Object(
+            object
+                .iter()
+                .map(|(key, value)| {
+                    let mut parts = key.split('_');
+                    let mut name = parts.next().unwrap().to_string();
+                    for part in parts {
+                        let mut chars = part.chars();
+                        if let Some(first) = chars.next() {
+                            name.extend(first.to_uppercase());
+                            name.extend(chars);
+                        }
+                    }
+                    let value = if key == "source_publisher" && value == "cve_list" {
+                        json!("CVE_LIST")
+                    } else {
+                        cli_claims(value)
+                    };
+                    (name, value)
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn advisory_package_claims_preserve_shared_raw_fixture_in_both_modes() {
+    let groups: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/publisher-claim-groups.json"
+    ))
+    .unwrap();
+    // Convert only names and the documented publisher vocabulary to CLI JSON.
+    for (name, group) in groups.as_object().unwrap() {
+        for verbose in [false, true] {
+            for mixed in [false, true] {
+                for json_output in [false, true] {
+                    let mut page: Value = serde_json::from_str(include_str!(
+                        "../../githits-api/tests/fixtures/unified-advisory.json"
+                    ))
+                    .unwrap();
+                    page["requested_id"] = json!("CVE-2026-146661");
+                    page["advisory"] =
+                        serde_json::from_str::<Value>(ADVISORY).unwrap()["advisory"].clone();
+                    let mut group = group.clone();
+                    if mixed {
+                        group["advisories"] = serde_json::from_str::<Value>(ADVISORY).unwrap()["affected_packages"]["entries"][0]["advisories"].clone();
+                    }
+                    page["affected_packages"]["entries"] = json!([group]);
+                    page["affected_packages"]["page_info"] =
+                        json!({"total_count":1,"has_next_page":false,"end_cursor":null});
+                    let (api, server) = api_fixture_server("200 OK", page.to_string());
+                    let mut command = without_npm_update_check();
+                    command
+                        .env("GITHITS_API_TOKEN", "fixture")
+                        .env("GITHITS_PUBLIC_API_URL", api)
+                        .env("COLUMNS", "40")
+                        .args(["vulns", "CVE-2026-146661"]);
+                    if verbose {
+                        command.arg("--verbose");
+                    }
+                    if json_output {
+                        command.arg("--json");
+                    }
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{name}: {}",
+                        String::from_utf8_lossy(&output.stdout)
+                    );
+                    assert!(output.stderr.is_empty());
+                    if json_output {
+                        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                        let package = &report["results"][0]["packages"][0];
+                        assert_eq!(
+                            package["publisherClaims"],
+                            cli_claims(&group["publisher_claims"]),
+                            "{name}"
+                        );
+                        assert_eq!(!package["evidence"].as_array().unwrap().is_empty(), mixed);
+                        if name == "preClaim" {
+                            assert!(package.get("publisherClaims").is_none());
+                        }
+                    } else {
+                        let text = String::from_utf8(output.stdout).unwrap();
+                        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        assert!(text.contains("pypi:chessimg2pos"));
+                        if matches!(name.as_str(), "claimOnly" | "complex") {
+                            for expected in [
+                                "Publisher claim: CVE List CVE-2026-146661",
+                                "from 0.2.0 (inclusive)",
+                                "before 0.2.1 (exclusive)",
+                                "https://www.cve.org/CVERecord?id=CVE-2026-146661",
+                            ] {
+                                assert!(flat.contains(expected), "{expected}: {text}");
+                            }
+                        } else {
+                            assert!(!text.contains("Publisher claim:"));
+                        }
+                        if name == "complex" {
+                            for expected in [
+                                "Original detail unavailable.",
+                                "More publisher claims omitted",
+                                "through release-z (inclusive)",
+                                "At release-d: affected",
+                            ] {
+                                assert!(flat.contains(expected), "{expected}: {text}");
+                            }
+                        }
+                    }
+                    server.join().unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn advisory_claim_continuations_keep_pathless_diagnostics_and_order() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let groups: Value = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/publisher-claim-groups.json"
+        ))
+        .unwrap();
+        for index in 0..2 {
+            let mut page: Value = serde_json::from_str(ADVISORY).unwrap();
+            page["affected_packages"]["entries"] =
+                json!([groups[if index == 0 { "claimOnly" } else { "complex" }]]);
+            page["affected_packages"]["entries"][0]["package"]["name"] =
+                json!(if index == 0 { "chessimg2pos" } else { "second" });
+            page["affected_packages"]["page_info"] =
+                json!({"total_count":2,"has_next_page":index == 0,"end_cursor":"next"});
+            if index == 1 {
+                page["diagnostics"] = json!([{"section":"affected_packages","code":"CLAIM_DETAIL_UNAVAILABLE","message":"Could not reopen original.","retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]);
+            }
+            let mut stream = accept_fixture_client(&listener);
+            let request = read_request(&mut stream);
+            assert!(request.starts_with(if index == 0 {
+                "GET /v1/vulnerabilities/CVE-valid "
+            } else {
+                "GET /v1/vulnerabilities/CVE-valid?after=next "
+            }));
+            respond(&mut stream, "200 OK", &page.to_string());
+        }
+    });
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", base)
+        .args(["vulns", "CVE-valid", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = &report["results"][0];
+    assert_eq!(report["status"], "partial");
+    assert_eq!(report["packages"][0]["target"], "pypi:chessimg2pos");
+    assert_eq!(report["packages"][1]["target"], "pypi:second");
+    assert!(
+        report["packages"][1]["publisherClaims"]["truncated"]
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(report["diagnostics"][0]["code"], "CLAIM_DETAIL_UNAVAILABLE");
+    assert_eq!(report["diagnostics"][0]["section"], "AFFECTED_PACKAGES");
+    server.join().unwrap();
+}
+
+#[test]
+fn advisory_dense_claims_match_the_live_fourteen_group_fixture() {
+    let groups: Vec<Value> = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/dense-publisher-claim-groups.json"
+    ))
+    .unwrap();
+    for verbose in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let pages = groups.clone();
+        let server = std::thread::spawn(move || {
+            for (index, entries) in pages.chunks(5).enumerate() {
+                let mut page: Value = serde_json::from_str(ADVISORY).unwrap();
+                page["requested_id"] = json!("CVE-2026-138026");
+                page["affected_packages"]["entries"] = json!(entries);
+                page["affected_packages"]["page_info"] = json!({"total_count":14,"has_next_page":index < 2,"end_cursor":format!("page-{}", index + 1)});
+                let mut stream = accept_fixture_client(&listener);
+                let request = read_request(&mut stream);
+                let query = if index == 0 {
+                    if verbose {
+                        "?fields=advisory.source_metadata".to_string()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    format!("?after=page-{index}")
+                };
+                assert!(
+                    request
+                        .starts_with(&format!("GET /v1/vulnerabilities/CVE-2026-138026{query} "))
+                );
+                respond(&mut stream, "200 OK", &page.to_string());
+            }
+        });
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_API_TOKEN", "fixture")
+            .env("GITHITS_PUBLIC_API_URL", base)
+            .args(["vulns", "CVE-2026-138026", "--json"]);
+        if verbose {
+            command.arg("--verbose");
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let packages = report["results"][0]["packages"].as_array().unwrap();
+        assert_eq!(packages.len(), 14);
+        for (package, group) in packages.iter().zip(&groups) {
+            assert_eq!(
+                package["target"],
+                format!("npm:{}", group["package"]["name"].as_str().unwrap())
+            );
+            assert_eq!(
+                package["publisherClaims"],
+                cli_claims(&group["publisher_claims"])
+            );
+        }
+        server.join().unwrap();
+    }
+}

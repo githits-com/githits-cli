@@ -23,7 +23,9 @@ Examples:
   githits vulns CVE-2026-26996 --verbose --json
 
 Compact reports show up to ten spans. Verbose JSON uses zero-based
-advisoryAffectedIndexes into advisory.originalAffected for shared evidence."
+advisoryAffectedIndexes into advisory.originalAffected for shared evidence.
+Package publisherClaims retain original statements, raw rules and bounds in both JSON modes.
+Text previews claims; --verbose shows every returned claim and rule."
 )]
 pub(crate) struct Args {
     /// Case-sensitive advisory IDs or recorded aliases.
@@ -311,7 +313,8 @@ async fn lookup(api: &ApiClient, request: AdvisoryRequest<'_>) -> Lookup {
             result.diagnostics.insert(0, failure);
             return result;
         };
-        page.diagnostics.retain(|d| d.path.is_some());
+        page.diagnostics
+            .retain(|d| d.path.is_some() || d.section == "affected_packages");
         result.append(page.diagnostics, offset);
         let connection = result.packages.as_mut().unwrap();
         connection.entries.extend(packages.entries);

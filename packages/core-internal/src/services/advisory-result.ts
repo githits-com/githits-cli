@@ -15,6 +15,17 @@ const range = z.object({
     }),
   ),
 });
+/** Original publisher rules, shared by publication and package-scoped claims. */
+export const advisoryVersionRulesSchema = z.array(
+  z.object({
+    version: nullable,
+    versionType: nullable,
+    status: nullable,
+    lessThan: nullable,
+    lessThanOrEqual: nullable,
+    changes: z.array(z.object({ at: nullable, status: nullable })),
+  }),
+);
 const affected = z.object({
   provider: nullable,
   package: z
@@ -30,16 +41,7 @@ const affected = z.object({
   patchedVersions: nullable,
   ranges: z.array(range),
   versions: strings,
-  versionRules: z.array(
-    z.object({
-      version: nullable,
-      versionType: nullable,
-      status: nullable,
-      lessThan: nullable,
-      lessThanOrEqual: nullable,
-      changes: z.array(z.object({ at: nullable, status: nullable })),
-    }),
-  ),
+  versionRules: advisoryVersionRulesSchema,
 });
 const publication = z.object({
   originalId: z.string(),
@@ -147,17 +149,18 @@ export interface AdvisoryReportedAffected {
   patchedVersions: string | null;
   ranges: AdvisoryRange[];
   versions: string[];
-  versionRules: Array<{
-    version: string | null;
-    versionType: string | null;
-    status: string | null;
-    lessThan: string | null;
-    lessThanOrEqual: string | null;
-    changes: Array<{ at: string | null; status: string | null }>;
-  }>;
+  versionRules: AdvisoryVersionRule[];
+}
+export interface AdvisoryVersionRule {
+  version: string | null;
+  versionType: string | null;
+  status: string | null;
+  lessThan: string | null;
+  lessThanOrEqual: string | null;
+  changes: Array<{ at: string | null; status: string | null }>;
 }
 
-/** Canonical metadata is useful in every mode; original claims are verbose-only. */
+/** Canonical metadata is useful in every mode; original publication detail is verbose-only. */
 export function advisoryResultFields(detailed: boolean): string {
   return `advisoryResult { status advisory {
     id aliases aliasesTruncated summary
