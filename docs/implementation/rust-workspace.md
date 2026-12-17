@@ -941,12 +941,18 @@ even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
-## Release profile
+## Release profiles
 
 The workspace release profile optimizes for size and strips symbols from
 native builds. Keep panic unwinding so terminal and lock cleanup still runs.
-Direct release builds, native previews and npm rehearsals use this profile.
+Use this profile for local release builds and ordinary CI.
 For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
+
+Native previews, npm rehearsals and release packages use `--profile packaged`
+for builds and tests. This profile inherits release settings and adds fat
+link-time optimization and one codegen unit to reduce download size. Collect
+the executable from `target/<triple>/packaged/` so smoke tests and packaging
+use the same bytes.
 
 ## Local checks
 
@@ -1035,7 +1041,7 @@ Avrea runners. TypeScript-only jobs stay on GitHub runners.
   saves it. A cache saved by a pull request is invisible to other pull
   requests and pushes useful entries out.
 - Build test binaries with the `test` profile and `--workspace`, so later steps
-  reuse what nextest built. The release profile is for the shipped executable.
+  reuse what nextest built. Use the packaged profile for distribution workflows.
 
 Anyone whose pull request runs can write to the sccache storage. Workflows that
 publish or attest native binaries must therefore compile without it.

@@ -28,7 +28,7 @@ changing a runner. Keep [version derivation](release-process.md#release-preparat
 independent of the MCP package.
 
 - Build each exported candidate with
-  `cargo build --locked --release -p githits --target <triple>`.
+  `cargo build --locked --profile packaged -p githits --target <triple>`.
   Preserve Unix execute bits in transit. Collect only this run's builds.
   Reject missing, duplicate or unexpected targets and any revision, version
   or digest mismatch before packing.
