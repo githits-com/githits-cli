@@ -5243,6 +5243,45 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn compact_batch_reports_missing_fixes_once_per_release() {
+        let mut row = result(0, "affected", Some("4.0.6"));
+        let assessment = &mut row["assessment"];
+        let mut second = assessment["findings"][0].clone();
+        second["osv_id"] = json!("GHSA-second");
+        let mut third = second.clone();
+        third["osv_id"] = json!("GHSA-third");
+        third["fixed_in_versions"] = json!(["4.0.7"]);
+        assessment["findings"]
+            .as_array_mut()
+            .unwrap()
+            .extend([second, third]);
+        assessment["affected_vulnerability_count"] = json!(3);
+        let body = json!({"results":[row,result(1,"non_affecting",Some("1.2"))]});
+        for verbose in [false, true] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(&SPECS[..2]);
+            if verbose {
+                cmd.arg("--verbose");
+            }
+            let output = cmd.output().unwrap();
+            server.join().unwrap();
+            assert!(output.status.success());
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                text.contains("No source-reported fix for 2 of 3 findings."),
+                !verbose
+            );
+            assert_eq!(
+                text.matches("Fix not reported").count(),
+                if verbose { 2 } else { 0 }
+            );
+            assert!(text.contains("GHSA-second") && text.contains("GHSA-third"));
+            assert!(text.contains("Source-reported fixes: 4.0.7"));
+        }
+    }
+
+    #[test]
     fn both_batch_hosts_rank_publications_and_preserve_verbose_evidence() {
         let mut affected = result(0, "affected", Some("4.0.6"));
         let finding = &mut affected["assessment"]["findings"][0];

@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Native vulnerability reports** - Batch findings show advisory titles and publisher fixes. Dependency findings distinguish checked higher versions from the fixes publishers report.
+- **Native vulnerability reports** - Batch checks show advisory titles and publisher fixes separately from verified upgrades. For affected dependencies, verbose reports show the nearest checked fix and other higher versions that passed the same checks.

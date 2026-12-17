@@ -1272,8 +1272,8 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(affected["severity"], json!(7.5));
         assert_eq!(dep["occurrences"][1]["severity"].as_u64(), Some(7));
         assert!(!text.contains("reported fixes"));
-        assert_eq!(text.matches("higher fixes").count(), usize::from(verbose));
-        assert_eq!(text.contains("higher fixes    1.20.3, 2.4.0"), verbose);
+        assert_eq!(text.matches("other fixes").count(), usize::from(verbose));
+        assert_eq!(text.contains("other fixes     2.4.0"), verbose);
         assert!(text.contains("dep@1.0.0"));
         if verbose {
             let narrow = outcome.text(VulnerabilityTextOptions {
@@ -1282,7 +1282,8 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 color: false,
                 width: 38,
             });
-            assert!(narrow.contains("higher fixes    1.20.3\n                            2.4.0"));
+            assert!(narrow.contains("other fixes     2.4.0"));
+            assert!(!narrow.contains("other fixes     1.20.3"));
         }
     }
 }

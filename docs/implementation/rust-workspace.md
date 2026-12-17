@@ -222,7 +222,9 @@ details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
 `fixedInVersions` list, including an empty list. Text hides placeholder titles
-and separates source-reported fixes from verified package upgrades.
+and separates source-reported fixes from verified package upgrades. Compact
+text counts multiple findings without reported fixes once per release.
+Verbose text states the absence on each finding.
 Each publication retains its `originalId`,
 `sourcePublisher` and `url`. Compact text shows one publisher URL per
 finding, preferring the representative ID and then a non-OSV publication.
@@ -338,14 +340,14 @@ keeps publisher fixes in `fixedIn` and maps `higher_fixed_versions` to
 `fixVersionsAboveResolved` in the checked order, including an empty list.
 Checked fixes require an affected row and a nearest fix in that list.
 Inconsistent evidence fails the request. Text shows the nearest confirmed
-higher fix when available. Verbose text
-lists higher fixes unless the list only repeats that nearest version.
+higher fix when available. Verbose text lists the remaining checked higher
+versions separately, preserving order.
 The API does not expose graph calculation time, per-package excluded counts,
 full historical advisory ranges or dates.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
-has zero or multiple candidates. The REST projection lacks the GraphQL
+has zero or multiple candidates. The native projection omits
 corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 

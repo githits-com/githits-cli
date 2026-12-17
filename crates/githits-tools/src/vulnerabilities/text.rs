@@ -774,12 +774,12 @@ impl VulnerabilityOutcome {
                         .as_deref()
                         .unwrap_or("no higher fixed version known"),
                 ));
-                let fixes = &row.higher_fixed_versions;
-                if options.verbose
-                    && !fixes.is_empty()
-                    && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
-                {
-                    lines.push(dependency_list("higher fixes", fixes, width));
+                if options.verbose && row.higher_fixed_versions.len() > 1 {
+                    let others = row
+                        .higher_fixed_versions
+                        .iter()
+                        .filter(|version| Some(*version) != row.nearest_fixed_version.as_ref());
+                    lines.push(dependency_list("other fixes", others, width));
                 }
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
                 lines.push(detail("reason", "This finding could not be evaluated."));
@@ -1319,11 +1319,15 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
 }
 
 /// Keep each version, range or alias intact when a dependency detail wraps.
-fn dependency_list(label: &str, values: &[String], width: usize) -> String {
+fn dependency_list<'a>(
+    label: &str,
+    values: impl IntoIterator<Item = &'a String>,
+    width: usize,
+) -> String {
     let mut line = format!("            {label:<15} ");
     let continuation = " ".repeat(line.len());
     let mut rows = Vec::new();
-    for (index, value) in values.iter().enumerate() {
+    for (index, value) in values.into_iter().enumerate() {
         let value = sanitize(value);
         if index > 0 {
             if line.width() + 2 + value.width() > width {
