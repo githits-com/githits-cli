@@ -293,7 +293,8 @@ impl Context<'_> {
             if let Some(resolution) = group.resolution {
                 for note in preparation_notes(resolution, historical) {
                     if notes.insert(note.clone()) {
-                        lines.extend(prose(&note, "  ", options.width));
+                        let prefix = if self.records.is_empty() { "  " } else { "" };
+                        lines.extend(prose(&note, prefix, options.width));
                     }
                 }
             }
@@ -834,9 +835,12 @@ fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<Str
         .resolved_requested
         .as_ref()
         .or(resolution.requested.as_ref())
-        && repository_identity(requested).is_some()
-        && repository_identity(requested)
-            != resolution.served.as_ref().and_then(repository_identity)
+        && !repository_identity(requested).is_some_and(|identity| {
+            resolution.served.as_ref().is_some_and(|served| {
+                repository_identity(served) == Some(identity)
+                    && (requested.committed_at.is_none() || served.committed_at.is_some())
+            })
+        })
         && let Some(label) = identity_label(requested)
     {
         let observed = resolution
@@ -845,10 +849,12 @@ fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<Str
             .and_then(|identity| identity.kind.as_deref())
             .is_some_and(|kind| matches!(kind, "repo_head" | "repo_default_branch"));
         let mut details = Vec::new();
-        if let Some(date) = requested.committed_at.as_deref().and_then(|v| v.get(..10)) {
+        if requested.commit_sha.is_some()
+            && let Some(date) = requested.committed_at.as_deref().and_then(|v| v.get(..10))
+        {
             details.push(format!("committed {date}"));
         }
-        if observed {
+        if observed && requested.commit_sha.is_some() {
             details.push("observed HEAD".into());
         }
         notes.push(if details.is_empty() {

@@ -311,6 +311,27 @@ async fn search_keeps_raw_evidence_when_no_ref_can_be_replayed() {
 }
 
 #[tokio::test]
+async fn unresolved_package_keeps_requested_repository_alongside_hosted_docs() {
+    let target = "npm:example@999.0.0";
+    let mut source = row("code", target, "unresolvable", 0);
+    source["target_resolution"] = json!({
+        "requested":{"registry":"npm","package_name":"example","version":"999.0.0"},
+        "resolved_requested":{"repo_url":"https://github.com/x/y","version":"999.0.0"},
+        "freshness":"unavailable"
+    });
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code","docs"],"page":{"offset":0,"limit":10,"returned":1,"has_more":false},
+        "partial_results":true,"source_status":[source,row("docs",target,"current",1)],"results":[{
+            "id":"hit","result_type":"documentation","target_label":target,"locator":{"source_url":"https://example.test/guide"}
+        }]}
+    }),target,"code").await;
+    let text = outcome.text(SearchTextOptions::default());
+    assert!(text.contains("\nRequested: github:x/y\n"), "{text}");
+    assert!(text.contains("unresolved: code"), "{text}");
+}
+
+#[tokio::test]
 async fn partial_hosted_coverage_stays_visible_beside_repository_provenance() {
     let repo = "https://github.com/example/project";
     let sha = "d591bfa00123456789abcdef0123456789abcdef0";

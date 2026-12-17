@@ -2122,7 +2122,22 @@ export function compareSearchText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  return { known: [], unexpected: actual === expected ? [] : ["search text"] };
+  // The reference can repeat a site URL as an empty group immediately
+  // before the first hit. Only accept its omission for a named source.
+  if (actual === expected) return { known: [], unexpected: [] };
+  const [header] = expected.split("\n\n[1] ", 1);
+  const duplicate = header?.match(/\n\n- https:\/\/([a-z0-9.-]+)$/);
+  if (
+    duplicate &&
+    header?.includes("\nSources:\n") &&
+    header
+      .split("\n")
+      .some((line) => line.startsWith(`  - site:${duplicate[1]} (`)) &&
+    actual === expected.replace(`${duplicate[0]}\n\n[1] `, "\n\n[1] ")
+  ) {
+    return { known: ["duplicate site URL without details"], unexpected: [] };
+  }
+  return { known: [], unexpected: ["search text"] };
 }
 
 function searchHelpChoices(help: string, option: string): string {
