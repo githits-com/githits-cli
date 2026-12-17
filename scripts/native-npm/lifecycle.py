@@ -155,7 +155,7 @@ def stop(method):
             proc.wait()
 
 
-def terminal(interrupt):
+def terminal(key):
     import errno
     import fcntl
     import pty
@@ -176,18 +176,25 @@ def terminal(interrupt):
             assert select.select([master], [], [], 10)[0], "No interactive prompt"
             data += os.read(master, 8192)
         entry = observed(args)
-        os.write(master, b"\x03" if interrupt else b"n\n")
+        os.write(master, key)
         while select.select([master], [], [], 10)[0]:
             try:
-                if not os.read(master, 8192):
+                chunk = os.read(master, 8192)
+                data += chunk
+                if not chunk:
                     break
             except OSError as exc:
                 if exc.errno != errno.EIO:
                     raise
                 break
         code = proc.wait(timeout=10)
-        if not interrupt:
-            assert code == 0
+        assert b"    at " not in data and b"panicked at" not in data, "Prompt emitted a stack trace"
+        if key == b"\x03":
+            # A wrapper may report the shell status instead of the signal.
+            assert code in (-signal.SIGINT, 130), code
+            code = 130
+        else:
+            assert code == 0, code
         check_shutdown(entry)
         return code
     finally:
@@ -214,9 +221,9 @@ statuses = {"eof": stop("eof")}
 if not windows:
     for method in ["SIGINT", "SIGTERM"]:
         statuses[method] = stop(method)
-    statuses["decline"] = terminal(False)
-    statuses["promptInterrupt"] = terminal(True)
-    assert statuses["promptInterrupt"] != 0
+    statuses["decline"] = terminal(b"n\n")
+    statuses["promptInterrupt"] = terminal(b"\x03")
+    statuses["promptEof"] = terminal(b"\x04")
 statuses["terminal"] = stop("terminal")
 assert statuses["terminal"] != 0
 if kind == "npx":

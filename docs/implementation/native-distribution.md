@@ -95,5 +95,7 @@ loopback. Disable audit and fail external registry attempts during launch.
    child termination. Observe the child PID when closing stdin and
    terminating the outer npm process.
    Require child shutdown and no surviving listener. Compare process
-   statuses with the equivalent TypeScript path and inspect prompt
-   interruption separately.
+   statuses with the equivalent TypeScript path. At the POSIX terms prompt
+   on both global and npx installs, require SIGINT (shell status 130) for
+   Ctrl-C and status zero for decline and Ctrl-D. Reject stack traces and
+   any API or accounts request during prompt and shutdown checks.
