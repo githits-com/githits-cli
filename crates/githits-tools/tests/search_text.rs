@@ -1,17 +1,27 @@
 use githits_tools::{
-    SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchOutcome,
+    Format, SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchOutcome,
     SearchRequest, SearchStatusInput, SearchSyntax, SearchTextOptions,
 };
 use serde_json::{Value, json};
 
-struct Api(Value);
+struct Api(Value, bool);
+
+impl Api {
+    fn check_groups(&self, groups: &[SearchGroup]) {
+        assert_eq!(groups.contains(&SearchGroup::ResultsWithHighlights), self.1);
+        assert!(groups.contains(&SearchGroup::DocumentationPreview));
+        assert!(groups.contains(&SearchGroup::Read));
+        assert!(groups.contains(&SearchGroup::LocatorDetails));
+    }
+}
 
 impl SearchApi for Api {
     async fn search(
         &self,
         _request: &SearchRequest,
-        _groups: &[SearchGroup],
+        groups: &[SearchGroup],
     ) -> Result<SearchObservation, SearchError> {
+        self.check_groups(groups);
         Ok(serde_json::from_value(self.0.clone()).unwrap())
     }
 
@@ -19,8 +29,9 @@ impl SearchApi for Api {
         &self,
         _search_ref: &str,
         _wait_timeout_ms: u32,
-        _groups: &[SearchGroup],
+        groups: &[SearchGroup],
     ) -> Result<SearchObservation, SearchError> {
+        self.check_groups(groups);
         Ok(serde_json::from_value(self.0.clone()).unwrap())
     }
 }
@@ -31,7 +42,11 @@ async fn start(observation: Value, target: &str, lane: &str) -> SearchOutcome {
     input
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&Api(observation), SearchSyntax::Mcp)
+        .run(
+            &Api(observation, false),
+            Format::Text,
+            SearchTextOptions::default(),
+        )
         .await
         .unwrap()
 }
@@ -44,7 +59,11 @@ async fn status(observation: Value) -> SearchOutcome {
     input
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&Api(observation), SearchSyntax::Mcp)
+        .run(
+            &Api(observation, false),
+            Format::Text,
+            SearchTextOptions::default(),
+        )
         .await
         .unwrap()
 }
@@ -718,4 +737,43 @@ async fn preparing_alias_replaces_sha_less_tag_for_a_source_lane() {
     let text = status(observation).await.text(SearchTextOptions::default());
     assert!(text.contains("Requested: npm:demo@1"), "{text}");
     assert_eq!(text.matches("Requested:").count(), 1, "{text}");
+}
+
+#[tokio::test]
+async fn start_and_status_request_title_highlights_only_for_color_or_json() {
+    for (format, syntax, color, highlights) in [
+        (Format::Text, SearchSyntax::Mcp, false, false),
+        (Format::Text, SearchSyntax::Cli, false, false),
+        (Format::Text, SearchSyntax::Cli, true, true),
+        (Format::Json, SearchSyntax::Mcp, false, true),
+        (Format::Json, SearchSyntax::Cli, false, true),
+    ] {
+        let options = SearchTextOptions {
+            syntax,
+            color,
+            ..Default::default()
+        };
+        let api = Api(
+            json!({"completed":false, "search_ref":"fixture", "status":"searching",
+            "query_warnings":[], "selected_fields":[]}),
+            highlights,
+        );
+        let input: SearchInput =
+            serde_json::from_value(json!({"query":"router","target":"npm:express"})).unwrap();
+        input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, format, options)
+            .await
+            .unwrap();
+        SearchStatusInput {
+            search_ref: "fixture".into(),
+            wait_timeout_ms: None,
+        }
+        .prepare(syntax)
+        .unwrap()
+        .run(&api, format, options)
+        .await
+        .unwrap();
+    }
 }
