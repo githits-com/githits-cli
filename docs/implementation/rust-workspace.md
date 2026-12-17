@@ -211,7 +211,13 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. Each publication retains its `originalId`,
-`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+`sourcePublisher` and `url`. Compact text shows one publisher URL per
+finding, preferring the representative ID and then a non-OSV publication.
+Verbose text includes the source URL, distinct publication URLs, aliases and
+coverage gap reasons. Missing scores are labeled unknown. Whole scores use
+integer JSON numbers. Coverage gaps keep their own advisory IDs.
+Version recovery targets only the missing pin and preserves output flags.
+JSON retains the API problem metadata alongside the recovery action.
 Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.
@@ -431,7 +437,23 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, advisory history and `selected_version.lifecycle`.
+metadata, advisory history and `selected_version.lifecycle`. All modes select
+`security.assessment` for counts, completion and reasons. Array lookups also
+select `security.coverage_gaps`, which only the batch route accepts. Both
+paths render supplied gaps with the same advisory guidance as the vulnerability
+report. When only reasons are available, an incomplete assessment explains
+them without inventing advisory IDs. The package summary JSON keeps each
+gap's check, reason, message, next step and optional retry time.
+
+`selected_version.registry_repository` identifies the package registry
+separately from the source repository. A supplied version can be a selector
+such as Go's `latest`, so both explicit and default lookups select
+`selected_version.registry_latest_difference` to explain a skipped release
+without choosing a different version in the client. A skipped latest release,
+an explicit selection or an assessment marked non-latest uses
+`vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
+`vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
+history unchanged.
 All modes request `selected_version.license_info` to distinguish a default
 display label from a release license. Compact text requests only the history
 total. JSON and verbose text also request `advisory_history.recent`. JSON

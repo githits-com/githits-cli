@@ -1824,6 +1824,28 @@ async fn guidance_json_retains_unfamiliar_status_spelling() {
 }
 
 #[tokio::test]
+async fn single_report_keeps_a_publication_url_without_an_original_id() {
+    let mut finding = row("GHSA-x");
+    finding["advisory_publications"] = json!([
+        {"advisory_id":"","source":"github_project","advisory_url":"https://example.test/project"}
+    ]);
+    let mut regular = page(&[finding], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let api = Fixture::new([Ok(regular)]);
+    let data = input("npm:fixture@2", Format::Json)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .json();
+    assert_eq!(
+        data["advisories"][0]["advisoryUrl"],
+        "https://example.test/project"
+    );
+}
+
+#[tokio::test]
 async fn package_and_related_links_prefer_originals_and_share_numbered_references() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut finding = row("GHSA-x");
