@@ -747,6 +747,16 @@ fn auth_storage_errors_identify_the_setting_without_quoting_input() {
     }
 }
 
+// Keep the isolated fixtures free of caller settings while retaining the
+// Windows system directory needed to load Winsock providers.
+fn isolated_network_cli() -> Command {
+    let mut command = Command::new(CLI);
+    command.env_clear().env("npm_lifecycle_event", "npx");
+    #[cfg(windows)]
+    command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
+    command
+}
+
 #[test]
 fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
     use serde_json::json;
@@ -803,17 +813,15 @@ fn cancelling_a_stdio_tool_releases_only_its_request_and_keeps_attribution() {
             }
         });
 
-        let mut command = without_npm_update_check();
+        let mut command = isolated_network_cli();
         command
             .args(["mcp", "start"])
-            .env_clear()
             .current_dir(home.path())
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
             .env("XDG_CONFIG_HOME", home.path())
             .env("APPDATA", home.path())
             .env("GITHITS_DISABLE_SKILL_UPDATE", opt_out)
-            .env("npm_lifecycle_event", "npx")
             .env("GITHITS_ENV", "prod")
             .env("GITHITS_PUBLIC_API_URL", url)
             .env("GITHITS_API_TOKEN", "local-mcp-wire-fixture")
@@ -1904,10 +1912,8 @@ fn pkg_info_batch_rejects_mixed_inputs_and_over_limit_batches_before_requests() 
 #[test]
 fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let (url, server) = api_fixture_server("200 OK", EXPRESS);
-    let output = without_npm_update_check()
+    let output = isolated_network_cli()
         .args(["pkg", "info", "npm:express@4.21.2", "--json"])
-        .env_clear()
-        .env("npm_lifecycle_event", "npx")
         .env("GITHITS_ENV", "dev")
         .env("GITHITS_PUBLIC_API_URL", url)
         .env("GITHITS_API_TOKEN", "local-cli-wire-fixture")

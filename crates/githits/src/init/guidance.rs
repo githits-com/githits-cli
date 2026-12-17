@@ -20,7 +20,10 @@ struct Guidance {
     marker: String,
     block: String,
     historical_block_hashes: Vec<String>,
+    cli_block: String,
+    historical_cli_block_hashes: Vec<String>,
     vscode_header: String,
+    cli_vscode_header: String,
     historical: BTreeMap<String, SkillRoots>,
     instructions: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -77,7 +80,11 @@ pub(super) const CATALOG: &[(&str, Files)] = &[
 #[derive(Clone, Copy)]
 enum Kind {
     Skill(&'static str, Files),
-    Block { vscode: bool },
+    /// `cli` selects the CLI-only block, which never replaces another block.
+    Block {
+        vscode: bool,
+        cli: bool,
+    },
 }
 
 struct Target {
@@ -104,8 +111,8 @@ impl Target {
                 };
                 skill_matches(name, &installed, content)
             }),
-            Kind::Block { .. } => {
-                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text))
+            Kind::Block { vscode, cli } => {
+                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text, vscode, cli))
             }
         }
     }
@@ -145,6 +152,14 @@ impl Plan {
         })
     }
 
+    /// Instruction files that receive the managed GitHits block.
+    pub(super) fn block_files(&self) -> impl Iterator<Item = &Path> + '_ {
+        self.active
+            .iter()
+            .filter(|target| matches!(target.kind, Kind::Block { .. }))
+            .map(|target| target.path.as_path())
+    }
+
     pub(super) fn has_targets(&self) -> bool {
         !self.active.is_empty()
     }
@@ -175,9 +190,6 @@ impl Plan {
                     }
                 }
             }
-            if direct {
-                continue;
-            }
             if let Some(relative) = GUIDANCE
                 .instructions
                 .get(id)
@@ -189,9 +201,13 @@ impl Plan {
                         path,
                         kind: Kind::Block {
                             vscode: id == "vscode" && scope == Scope::User,
+                            cli: direct,
                         },
                     });
                 }
+            }
+            if direct {
+                continue;
             }
             for root in roots(&GUIDANCE.historical, id, scope) {
                 let path = base

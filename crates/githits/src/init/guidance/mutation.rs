@@ -204,7 +204,7 @@ impl Target {
             Kind::Skill(_, files) => files
                 .iter()
                 .any(|(relative, _)| self.path.with_file_name(catalog_path(relative)).is_file()),
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, .. } => {
                 read(&self.path)?.is_some_and(|bytes| match std::str::from_utf8(&bytes) {
                     Ok(text) => block::remove(text, vscode).is_some(),
                     Err(_) => invalid_has_block(&bytes, vscode),
@@ -215,11 +215,11 @@ impl Target {
 
     fn install(&self, result: &mut Outcome, at: &mut PathBuf) -> Result<(), file::Error> {
         match self.kind {
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, cli } => {
                 let bytes = read(&self.path)?;
                 let text = std::str::from_utf8(bytes.as_deref().unwrap_or_default())
                     .map_err(|_| file::Error::InvalidUtf8)?;
-                let Some(content) = block::install(text, vscode) else {
+                let Some(content) = block::install(text, vscode, cli) else {
                     result.record(self, Effect::Unchanged);
                     return Ok(());
                 };
@@ -292,7 +292,7 @@ impl Target {
             Kind::Skill(_, files) => {
                 remove_skill(&self.path, files, removed, at).map_err(file::Error::Write)
             }
-            Kind::Block { vscode } => {
+            Kind::Block { vscode, .. } => {
                 let Some(bytes) = read(&self.path)? else {
                     return Ok(false);
                 };
