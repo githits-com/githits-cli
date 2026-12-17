@@ -169,8 +169,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         expected_changes: "important",
         expected_severity: Some(VulnerabilitySeverity::High),
     };
-    let outcome = input(json!({"packages":[pair,blank,go,pair],"format":"json",
-        "changes":" IMPORTANT ","min_severity":" HIGH ","include_dependency_issues":true}))
+    let outcome = input(
+        json!({"packages":[pair,blank,go,pair],"format":"json","verbose":true,
+        "changes":" IMPORTANT ","min_severity":" HIGH ","include_dependency_issues":true}),
+    )
     .prepare()
     .unwrap()
     .run(&api)
@@ -317,25 +319,13 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             color: false,
             verbose: false,
         });
-        assert!(
-            compact
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .contains("Use verbose for full per-package quotes and evidence.")
-        );
-        assert!(!compact.contains("Remove old"));
         let compact_words = compact.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(compact_words.contains("npm:@fixture/example@2.0.0"));
-        assert!(compact_words.contains("For the target release, please retry later with"));
-        assert!(compact.contains("\n    GitHits hasn't checked"));
-        assert!(
-            compact.find("Migration guide available").unwrap()
-                < compact.find("GitHits hasn't checked").unwrap()
-        );
-        assert!(!compact_words.contains("npm:@fixture/example@1.5"));
-        assert!(!compact_words.contains("matching statements"));
-        assert!(compact_words.contains("triage shows whole-range totals"));
+        assert!(compact_words.contains("Full evidence:"));
+        assert!(!compact.contains("Remove old"));
+        assert!(compact_words.contains(advisory_action));
+        assert!(compact_words.contains("GitHits hasn't checked"));
+        assert!(compact_words.contains("Migration guide available"));
+        assert!(compact_words.contains("1 of 8 match important"));
         assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(8)\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
@@ -362,6 +352,12 @@ fn risk(confident: u32, uncertain: u32) -> Value {
 #[tokio::test]
 async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    confirmed["security"]["transitive"] = json!({
+        "current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty
+    });
     confirmed["security"]["target"] = json!({
         "version": "2", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
@@ -374,6 +370,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     confirmed["security"]["unchanged"] =
         json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
+    partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
     partial["security"]["target"] = json!({
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
@@ -401,6 +398,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             {"version":"2","status":"classified","statements_total":9,"statements_assessed":9,
             "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
     }
+    partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -409,7 +407,6 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             StatementCoverage,
             RiskCoverage,
@@ -432,19 +429,42 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(
-        "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
+        "Open on target: MALICIOUS-ON-TARGET malicious HIGH-ON-TARGET high +1 more confirmed"
     ));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
     assert!(words.contains("Migration guide available at https://example.org/guide"));
-    assert!(words.contains("0 act (+5 uncertain)"));
-    assert!(words.contains("1 with classification coverage gaps"));
-    assert!(words.contains("1 without a verified fix"));
-    assert!(words.contains("target: assessment incomplete"));
+    assert!(words.contains("0 require action (+5 uncertain)"));
+    assert!(words.contains("1 without notes"));
+    assert!(words.contains("1 not confirmed fixed"));
+    assert!(text.contains("Target coverage incomplete"));
+    assert!(text.contains("Check CVE-2022-24999."));
+    assert!(!text.contains("vulnerability_checks_incomplete"));
+    assert!(words.contains("Target: assessment incomplete"));
     assert!(words.contains(
         "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert!(words.contains("Transitive: incomplete | 0 -> 0 confirmed affected packages"));
+    assert_eq!(
+        payload["reviews"][0]["security"]["transitive"]["coverageIncomplete"],
+        true
+    );
+    assert_eq!(
+        payload["reviews"][1]["security"]["target"]["coverageIncomplete"],
+        true
+    );
+    let analysis = &payload["reviews"][1]["changelog"]["analysis"];
+    assert_eq!(analysis.as_array().unwrap().len(), 1);
+    assert_eq!(analysis[0]["count"], 9);
+    assert_eq!(analysis[0]["lastVersion"], "1");
+    assert_eq!(
+        analysis[0]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert!(words.contains("9 releases"));
+    assert!(words.contains("Releases:"));
+
     assert!(text.contains("Current registry notice"));
     assert!(text.contains("Target registry notice"));
     assert!(!text.contains("Registry notice for both releases"));
@@ -509,7 +529,6 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
             DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             StatementCoverage,
             RiskCoverage,
@@ -537,16 +556,21 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         });
         let (body, footer) = text.split_once("Advisory sources\n").unwrap();
         let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
-        let preview = first.split_once("Open on target: ").unwrap().1;
+        let preview = first.split_once("Open on target:").unwrap().1;
         let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(
-            preview,
-            format!("{ID} high [1], SECOND-ON-TARGET medium(6.9) [1] (+1 more confirmed)")
-        );
+        assert!(preview.starts_with(&format!(
+            "{ID} high [1] SECOND-ON-TARGET medium(6.9) [1] +1 more confirmed"
+        )));
         assert!(!second.contains("Open on target:"));
         assert_eq!(text.matches(URL).count(), 1);
         assert_eq!(
-            footer.split_whitespace().collect::<Vec<_>>().join(" "),
+            footer
+                .split("Full evidence:")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
             format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
         );
     }
@@ -587,10 +611,9 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
         response: json!({"total":1,"reviews":[row]}),
         expected_pairs: vec![("crates", "sample", "1", "2")],
         expected_fields: &[
-            DirectSecurityAllPublications,
+            DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
             StatementClassification,
@@ -619,7 +642,7 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
     assert_eq!(text.matches("Yanked: Publisher warning").count(), 1);
     assert!(text.contains("Publisher text filtered."));
     assert!(!text.contains("Deprecation"));
-    assert!(text.contains("unknown affected"));
+    assert!(text.contains("Direct: unknown -> 0 affected"));
     assert!(text.contains("No release coverage available"));
     assert!(!text.contains("pkg_changelog"));
     let projected = projected.json();
@@ -649,10 +672,9 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         response: json!({"total":1,"reviews":[row]}),
         expected_pairs: vec![("npm", "sample", "1", "2")],
         expected_fields: &[
-            DirectSecurityAllPublications,
+            DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
             StatementClassification,
@@ -664,6 +686,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
     };
     for (position, tier) in ["must_act", "should_know"].iter().enumerate() {
         let item = json!({"version":"2","source":"changelog_file","url":"https://example.test/notes","position":position,"source_index":0,"source_position":position,
+            "heading":"Storage","context":{"heading":"Connections","text":"Upgrade first","text_truncated":false},
             "text":quote,"text_truncated":true,"classification":{"tier":tier,"ambiguous":true,
                 "model":"fixture","formulation":"v1"}});
         row["changelog_statements"]["items"]
@@ -684,21 +707,30 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         verbose: false,
     };
     let text = report.text(options);
+    assert!(
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Storage Connections Upgrade first")
+    );
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let nested = report.text(UpgradeReviewTextOptions {
             syntax,
             width: 40,
+            verbose: true,
             ..options
         });
         assert!(
-            nested.contains("\n    Changelog:\n    https://example.test/notes\n      * "),
+            nested.contains("\n    Changelog:\n    https://example.test/notes\n      Storage\n")
+                && nested.contains("\n      * "),
             "{nested}"
         );
     }
+
     assert_eq!(text.matches(&quote).count(), 1);
     assert!(text.contains(&format!("{}...", "界".repeat(240))));
     assert!(text.contains("Excerpt; use verbose"));
-    assert!(text.contains("use --json"));
+    assert!(text.contains("--verbose --json"));
     assert_eq!(
         report
             .text(UpgradeReviewTextOptions {
@@ -721,6 +753,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         .unwrap();
     let smallest = narrow.text(UpgradeReviewTextOptions {
         width: 20,
+        verbose: true,
         ..options
     });
     assert!(smallest.contains("    * Authentication\n"), "{smallest}");
@@ -751,10 +784,10 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         .await
         .unwrap();
     let preview = larger.text(options);
-    assert!(preview.contains("Showing 5 of 7 changes"));
+    assert!(preview.contains("+5 more matching changes"));
     assert!(preview.contains("Evidence 6"));
     assert!(!preview.contains("Evidence 5"));
-    assert_eq!(preview.matches("Evidence ").count(), 5);
+    assert_eq!(preview.matches("Evidence ").count(), 2);
     assert!(
         larger
             .text(UpgradeReviewTextOptions {
@@ -770,9 +803,10 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         .run(&fixture(&row))
         .await
         .unwrap();
-    assert!(unknown.text(options).contains("[unclassified]"));
+    assert!(unknown.text(options).contains("[unknown, uncertain]"));
     assert_eq!(
-        unknown.json()["reviews"][0]["changelog"]["statements"]["items"][1]["classification"]["tier"],
+        unknown.json()["reviews"][0]["changelog"]["statements"]["changeExamples"][1]["classification"]
+            ["tier"],
         "unknown"
     );
     for invalid in [
@@ -802,16 +836,15 @@ async fn rejects_an_inconsistent_batch_count() {
         response: json!({"total":2,"reviews":[review("npm","sample","1","2")]}),
         expected_pairs: vec![("npm", "sample", "1", "2")],
         expected_fields: &[
-            DirectSecurityAllPublications,
+            DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
             StatementClassification,
             RiskCoverage,
             MigrationGuides,
-            TransitiveSecurityPublications,
+            TransitiveSecurity,
         ],
         expected_changes: "focused",
         expected_severity: None,
@@ -916,16 +949,15 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
         expected_changes: "focused",
         expected_severity: None,
         expected_fields: &[
-            DirectSecurityAllPublications,
+            DirectSecurityPublications,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
             StatementClassification,
             RiskCoverage,
             MigrationGuides,
-            TransitiveSecurityPublications,
+            TransitiveSecurity,
         ],
     };
     let report=input(json!({"registry":"crates","package_name":"sample","current_version":"1","target_version":"2"}))

@@ -56,6 +56,7 @@ pub struct UpgradeReviewQuery {
 }
 
 pub struct UpgradeReviewOutcome {
+    checks: serde_json::Value,
     verbose: bool,
     batch: UpgradeReviewBatch,
     changes: Option<Changes>,
@@ -189,7 +190,8 @@ impl UpgradeReviewQuery {
             RiskCoverage, StatementClassification, StatementCoverage, StatementFullText,
             TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
         };
-        let compact = self.packages.len() > 1 && self.format == Format::Text && !self.verbose;
+        let compact = !self.verbose;
+        let coverage_only = compact && self.packages.len() > 1;
         let direct_security = if compact {
             DirectSecurityPublications
         } else {
@@ -199,12 +201,14 @@ impl UpgradeReviewQuery {
             direct_security,
             Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
         ];
-        if compact {
+        if !compact {
+            fields.insert(3, TransitiveDependencies);
+        }
+        if coverage_only {
             fields.push(StatementCoverage);
-        } else if self.format == Format::Json {
+        } else if !compact && self.format == Format::Json {
             fields.extend([ChangelogBody, StatementClassification, StatementFullText]);
         } else {
             fields.extend([Changelog, StatementClassification]);
@@ -241,14 +245,19 @@ impl UpgradeReviewQuery {
             .map_err(ToolError::from_batch_api)?;
         if batch.total != packages.len() as u64
             || batch.reviews.len() != packages.len()
-            || batch
-                .reviews
-                .iter()
-                .any(|review| !complete_evidence(review, compact, self.changes, self.format))
+            || batch.reviews.iter().any(|review| {
+                !complete_evidence(
+                    review,
+                    coverage_only,
+                    self.changes,
+                    if compact { Format::Text } else { self.format },
+                )
+            })
         {
             return Err(ToolError::from_batch_api(ApiError::MalformedResponse));
         }
         Ok(UpgradeReviewOutcome {
+            checks: serde_json::json!({"transitiveSecurity":self.include_transitive_security,"dependencyIssues":self.include_dependency_issues,"minSeverity":self.min_severity.unwrap_or(VulnerabilitySeverity::Low)}),
             verbose: self.verbose,
             batch,
             changes: self.changes,

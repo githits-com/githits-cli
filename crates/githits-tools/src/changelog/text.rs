@@ -21,7 +21,13 @@ pub struct ChangelogTextOptions {
 }
 
 impl ChangelogTextOptions {
-    fn full_statement_hint(self) -> &'static str {
+    fn full_statement_hint(self, upgrade: bool) -> &'static str {
+        if upgrade {
+            return match self.syntax {
+                ChangelogSyntax::Cli => "use --verbose --json for full text",
+                ChangelogSyntax::Mcp => "use verbose=true with format=\"json\" for full text",
+            };
+        }
         match self.syntax {
             ChangelogSyntax::Cli => "use --json for full text",
             ChangelogSyntax::Mcp => "pass format=\"json\" for full text",
@@ -240,7 +246,7 @@ pub(crate) fn render_statements<'a>(
     lines: &mut Vec<String>,
     items: impl Iterator<Item = &'a ChangelogStatement>,
     options: ChangelogTextOptions,
-    compact_non_action: bool,
+    upgrade: bool,
 ) {
     let mut source_index = None;
     let mut heading = None;
@@ -279,7 +285,10 @@ pub(crate) fn render_statements<'a>(
             if context.text_truncated {
                 prose(
                     lines,
-                    &format!("Context truncated; {}.", options.full_statement_hint()),
+                    &format!(
+                        "Context truncated; {}.",
+                        options.full_statement_hint(upgrade)
+                    ),
                     "      ",
                     options.width,
                 );
@@ -295,17 +304,7 @@ pub(crate) fn render_statements<'a>(
             prefix.push_str("(uncertain) ");
         }
         let start = lines.len();
-        let action = matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier == ChangelogTier::MustAct);
-        let excerpt = (compact_non_action && !action)
-            .then(|| item.text.char_indices().nth(240))
-            .flatten()
-            .map(|(end, _)| format!("{}...", &item.text[..end]));
-        render_quote(
-            lines,
-            excerpt.as_deref().unwrap_or(&item.text),
-            &prefix,
-            options.width,
-        );
+        render_quote(lines, &item.text, &prefix, options.width);
         if options.color
             && let Some(line) = lines.get_mut(start)
         {
@@ -320,18 +319,13 @@ pub(crate) fn render_statements<'a>(
                 *line = line.replacen("(uncertain)", &paint("(uncertain)", "2", true), 1);
             }
         }
-        if excerpt.is_some() {
-            prose(
-                lines,
-                "Excerpt; use verbose for the full bounded quote.",
-                "      ",
-                options.width,
-            );
-        }
         if item.text_truncated {
             prose(
                 lines,
-                &format!("Statement truncated; {}.", options.full_statement_hint()),
+                &format!(
+                    "Statement truncated; {}.",
+                    options.full_statement_hint(upgrade)
+                ),
                 "      ",
                 options.width,
             );

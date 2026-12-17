@@ -107,7 +107,7 @@ async fn projects_resolver_evidence_without_replacing_the_canonical_coordinate()
             "candidates":[{"target":target,"kind":"repository","direct":true,"confidence":"exact","name":"Example",
                 "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
                 "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
-                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1,"codeFileCount":0}]
         })
     );
 }
@@ -196,7 +196,7 @@ async fn projects_all_optional_evidence_and_the_ambiguity_reason() {
                 "repositoryOwner":"owner","repositoryName":"project","docsPageCount":12,"groupKey":"project:1",
                 "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
                 "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
-                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1,"codeFileCount":0}]
         })
     );
 }
@@ -374,5 +374,21 @@ async fn wraps_warnings_without_leaking_controls_or_adding_unsafe_guidance() {
             assert!(!output.contains('\x1b'));
             assert!(!output.contains("Next:"));
         }
+    }
+}
+
+#[tokio::test]
+async fn candidate_registry_is_lowercase_and_fractional_ranking_is_preserved() {
+    for (registry, lowercase) in [("PUB", "pub"), ("ÉCO", "éco")] {
+        let mut fixture = outcome_fixture("pub:example", "clear", "high", false);
+        let candidate = &mut fixture.0["targets"][0];
+        candidate["kind"] = json!("package");
+        candidate["registry"] = json!(registry);
+        candidate["match"]["score"] = json!(0.92);
+        candidate["match"]["name_similarity"] = json!(1.0);
+        let report = prepared().run(&fixture).await.unwrap().json();
+        assert_eq!(report["candidates"][0]["registry"], lowercase);
+        assert_eq!(report["candidates"][0]["score"], 0.92);
+        assert_eq!(report["candidates"][0]["nameSimilarity"], 1);
     }
 }

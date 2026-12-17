@@ -112,7 +112,8 @@ with `bun run plugins:check`.
 
 The API deprecated the keyword heuristic in favour of classified changelog
 statements. Once the removal ships, update `skills/githits-package/references/package.md`
-to remove the keyword-hint promise and refer to classified statements, then run
+to remove the keyword-hint promise, explain compact upgrade defaults and show
+verbose JSON for selected statements. Then run
 `bun run plugins:generate` and `bun run plugins:check`. Public skills describe
 released behavior, so this update waits for release. Acceptance: the package
 skill and generated copies match the released upgrade-review output contract in
@@ -144,20 +145,6 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
-### TypeScript upgrade review notices and source links
-
-The published CLI and MCP share `package-upgrade-review-response.ts`.
-`formatReviewLifecycle` compares rendered notices, so publisher advice that
-differs after the compact 157-character prefix can appear identical.
-`formatTransitivePackageLines` cites only IDs in `advisoryIds`, hiding a
-publication when its finding ID is absent from that list. These are text
-presentation gaps. Verbose reasons and JSON publication data remain available.
-
-Match the [native behavior](https://github.com/githits-com/githits-cli/pull/830)
-in both TypeScript hosts. Test that different long reasons produce separate
-release notices, identical ones still group, and an unlisted linked finding
-receives a numbered reference on its dependency row with each URL printed once.
-
 ## MCP output size for large upgrade reviews
 
 On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
@@ -166,7 +153,8 @@ on one stdio line. The MCP client SDK rejected it at its 10 MiB limit, although
 the raw response decoded and matched the CLI. The same request used 25,709
 bytes in compact text and 8,590,884 bytes in verbose text.
 
-The client line limit applies independently of GraphQL fetching. Establish how
+Default summaries omit full statement lists. Replay the full case with
+`verbose: true` when testing transport. The client line limit applies independently of GraphQL fetching. Establish how
 MCP clients can receive the complete selection and verify this batch through
 the SDK against CLI JSON without truncation or lost coverage. Verify hosted
 MCP result handling with the same 30-review request.

@@ -39,7 +39,7 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(tool.description.slice(0, 80)).toBe(`${firstSentence} `);
     expect(tool.description).toContain("current and target releases");
     expect(tool.description).toContain(
-      "verbose to compare security support schedules",
+      "direct exposure, action counts and evidence gaps without verbose",
     );
     expect(tool.description).toContain("Reports facts only");
     expect(tool.description).toContain("start assessments here");
@@ -117,7 +117,7 @@ describe("createPackageUpgradeReviewTool", () => {
         ],
         changes: "important",
       },
-      "triage",
+      "text",
       "important",
     ],
     [
@@ -163,7 +163,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "   ",
         format: "json",
       },
-      "json",
+      "text",
       "focused",
     ],
     [
@@ -176,7 +176,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "all",
         format: "json",
       },
-      "json",
+      "text",
       "all",
     ],
   ] as const)(
@@ -347,9 +347,9 @@ describe("createPackageUpgradeReviewTool", () => {
       {},
     );
     expect(text.isError).toBeUndefined();
-    expect(text.content[0]?.text).toStartWith("Upgrade review - 1 package");
-    expect(text.content[0]?.text).toContain("Security");
-    expect(text.content[0]?.text).toContain("Changelog statements");
+    expect(text.content[0]?.text).toStartWith("npm:express");
+    expect(text.content[0]?.text).toContain("Direct:");
+    expect(text.content[0]?.text).toContain("Releases:");
     expect(text.content[0]?.text).not.toContain("pkg_upgrade_review");
     expect(text.content[0]?.text).not.toContain("\x1b[");
     expect(() => JSON.parse(text.content[0]?.text ?? "")).toThrow();

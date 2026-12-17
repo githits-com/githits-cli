@@ -65,7 +65,7 @@ export function primaryPublication(
   );
 }
 
-function isPublicationUrl(value: string): boolean {
+export function isPublicationUrl(value: string): boolean {
   if (
     !/^https?:\/\//i.test(value) ||
     /\s/.test(value) ||
