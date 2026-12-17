@@ -2649,12 +2649,8 @@ async function runUpgradeReviewCliSubset(
   }[] = [
     {
       label: "Pub upgrade",
-      cli: ["pub:http@1.2.0..1.2.1", "--no-transitive-security"],
-      mcp: {
-        ...pair("http", "1.2.0", "1.2.1"),
-        registry: "pub",
-        skip_transitive_security: true,
-      },
+      cli: ["pub:http@1.5.0..1.6.0"],
+      mcp: { ...pair("http", "1.5.0", "1.6.0"), registry: "pub" },
       identities: ["http"],
     },
     {

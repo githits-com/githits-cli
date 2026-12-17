@@ -418,8 +418,11 @@ every returned publication in verbose mode. See the [compact JSON contract](pkg-
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
-matches do not stand in for statements or the sampled release set. Pub uses
-the same upgrade review fields and version validation as other registries.
+matches do not stand in for statements or the sampled release set. All 13
+package registries support upgrade reviews, including Pub with the default
+transitive security selection. Shared report validation preserves numeric
+Git tags for Swift and Packagist and adds a lowercase `v` to bare numeric
+Go versions.
 
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
@@ -451,8 +454,9 @@ For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
 query with a `CodeDiffApi`. The tool library owns shared validation, repository
 normalization with search, and the JSON projection. Native code diff admits
 GitHub, GitLab, and Codeberg repository roots because these are the providers
-supported by the public code diff endpoint. Launchpad, kernel.org, public Googlesource,
-and the pub registry remain available through the wider TypeScript contract.
+supported by the public code diff endpoint. Package comparisons use the full
+package registry list, including Pub. Launchpad, kernel.org and public
+Googlesource remain available through the wider TypeScript contract.
 `CodeDiffOutcome::json()`
 retains the selected view and coverage, and binds raw patch placeholders to the
 returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
