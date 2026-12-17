@@ -156,6 +156,9 @@ fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> Re
                     details: duration.map(|d| json!({"timeoutMs":d.as_millis()})),
                     ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
                 },
+                IncompleteReason::RateLimited(delay) => {
+                    return header_failure(Some(429), delay, tool_call_id, thread_id, request);
+                }
                 IncompleteReason::Interrupted => {
                     ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
                 }
@@ -281,6 +284,23 @@ pub fn interrupted_research(
             thread_id,
         } => (Some(status), retry_after_seconds, tool_call_id, thread_id),
     };
+    ResearchInterruption::Pending(header_failure(
+        status,
+        delay,
+        tool_call_id,
+        thread_id,
+        request,
+    ))
+}
+
+// Only a complete problem can distinguish a daily quota from a short throttle.
+fn header_failure(
+    status: Option<u16>,
+    delay: Option<u64>,
+    tool_call_id: Option<String>,
+    thread_id: Option<String>,
+    request: &ResearchRequest,
+) -> ResearchFailure {
     let known = tool_call_id.is_some() || thread_id.is_some();
     let thread_id = thread_id.or_else(|| request.thread_id.clone());
     let error = match status {
@@ -342,12 +362,12 @@ pub fn interrupted_research(
             )
         }
     };
-    ResearchInterruption::Pending(ResearchFailure {
+    ResearchFailure {
         support: error.code == "CANCELLED" || (status == Some(429) && known),
         error: Box::new(error),
         tool_call_id,
         thread_id,
-    })
+    }
 }
 
 impl ResearchFailure {

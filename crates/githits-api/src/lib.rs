@@ -504,8 +504,12 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
-            // A partial body cannot authorize refresh. Keep confirmed rejections by status.
-            Err(_) if let Some(rejection) = status.filter(|s| s.is_client_error()) => {
+            // Retain only rejections we can classify from the status alone.
+            // A 401 can require provider reconnection or a new GitHits sign-in.
+            Err(_)
+                if let Some(rejection) =
+                    status.filter(|s| matches!(s.as_u16(), 400 | 422 | 429)) =>
+            {
                 Ok(ApiResponse {
                     status: rejection,
                     bytes: Vec::new(),
@@ -754,6 +758,26 @@ mod tests {
             .unwrap_err();
         server.await.unwrap();
         error
+    }
+
+    #[tokio::test]
+    async fn stalled_example_does_not_infer_auth_or_not_found_from_status() {
+        for response in [
+            &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 40\r\n\r\n{"[..],
+            &b"HTTP/1.1 404 Not Found\r\nContent-Length: 40\r\n\r\n{"[..],
+        ] {
+            let (api, server) = stalled_response(false, response).await;
+            let error = api
+                .generate_example(&ExampleRequest {
+                    query: "fixture".into(),
+                    language: None,
+                    license_mode: None,
+                })
+                .await
+                .unwrap_err();
+            server.await.unwrap();
+            assert!(matches!(error, ExampleError::Api(ApiError::Timeout)));
+        }
     }
 
     #[tokio::test]

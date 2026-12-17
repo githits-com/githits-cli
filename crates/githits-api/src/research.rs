@@ -83,6 +83,7 @@ pub enum ResearchError {
 pub enum IncompleteReason {
     Interrupted,
     Timeout(Option<Duration>),
+    RateLimited(Option<u64>),
     Malformed,
     Gateway {
         status: u16,
@@ -300,11 +301,13 @@ async fn read_problem(
     let bytes = match body {
         Ok(bytes) => bytes,
         Err(ApiError::MalformedResponse | ApiError::Network) => Vec::new(),
-        Err(ApiError::Timeout) if status.is_client_error() => Vec::new(),
+        Err(ApiError::Timeout) if matches!(status.as_u16(), 400 | 422 | 429) => Vec::new(),
         Err(error) => return body_failure(error.into(), headers, diagnostics.start),
     };
     let Ok(mut problem) = serde_json::from_slice::<ResearchProblem>(&bytes) else {
-        return if status.is_server_error() {
+        return if status.as_u16() == 429 {
+            incomplete(IncompleteReason::RateLimited(retry), Some(headers))
+        } else if status.is_server_error() {
             incomplete(
                 IncompleteReason::Gateway {
                     status: status.as_u16(),
@@ -660,14 +663,15 @@ mod timeout_tests {
     async fn stalled_throttle_preserves_rejection_and_delay() {
         let (api, server) = crate::tests::stalled_response(
             false,
-            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nX-Githits-Tool-Call-Id: 01900000-0000-7000-8000-000000000002\r\nContent-Length: 40\r\n\r\n{",
         )
         .await;
         assert!(matches!(
             run_stalled(api, server).await,
-            ResearchError::Api(ApiError::RateLimited {
-                retry_after_seconds: Some(17)
-            })
+            ResearchError::Incomplete {
+                reason: IncompleteReason::RateLimited(Some(17)),
+                tool_call_id: Some(id), ..
+            } if id == "01900000-0000-7000-8000-000000000002"
         ));
     }
     #[tokio::test]
