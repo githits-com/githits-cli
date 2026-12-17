@@ -9,7 +9,20 @@ use std::io::{Write, stdout};
 use std::process::ExitCode;
 
 #[derive(Args)]
-#[command(args_override_self = true)]
+#[command(
+    args_override_self = true,
+    after_help = r"Search indexed code and docs. Defaults are case-sensitive RE2 regex, zero
+context and all repository files. Package hosted docs are independent of
+repository filters. Use -- before a pattern starting with a dash.
+
+foo|bar alternates; foo\|bar matches a literal pipe. Lookaround and
+backreferences are unsupported. Content-index regex needs literal text, while
+a single exact-file route accepts anchorless regex. A path selector alone
+does not guarantee that route.
+
+Context is capped at 10 lines per side. --limit sets a global page cap.
+For one file use --path lib/express.js. For a directory use --path-prefix lib/."
+)]
 pub(crate) struct GrepArgs {
     /// RE2 regex, or literal with -F.
     pattern: String,

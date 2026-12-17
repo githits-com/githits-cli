@@ -414,6 +414,13 @@ impl<'a> Terminal<'a> {
                 &format!("Sign-in completed, but GitHits could not save it. {reason}"),
                 "",
             ),
+            Outcome::Failed(error) if error.code == "RATE_LIMITED" => {
+                self.task(
+                    "⚠",
+                    &crate::error_text(error, crate::terminal::stdout_width(80)),
+                    "",
+                );
+            }
             Outcome::Failed(error) => {
                 let message = &error.message;
                 let warning = if message.starts_with("Could not start sign-in: ")

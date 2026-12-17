@@ -161,22 +161,11 @@ root help inventory.
 
 ### Error classification and paid request recovery
 
-Preserve HTTP 429 advice and `Retry-After` during native OAuth client
-registration and code exchange to match TypeScript.
-
 Verify rollout separately from client implementation. Hosted MCP needs a
 released `@githits/mcp` and a host dependency update. Compare deployed
 behavior with [Research recovery](../implementation/research.md#timeouts-and-cancellation),
 [example recovery](../implementation/rust-workspace.md#generated-examples),
 [OAuth](../implementation/auth.md#token-lifecycle) and [Settings](../implementation/cli-commands.md#githits-settings).
-Compare refused connections before example submission. Native distinguishes
-a proven connect failure from a lost response. TypeScript treats request
-transport errors as potentially saved. Reconcile retry guidance across CLI
-and MCP without automatically resubmitting a potentially completed run.
-Use synthetic failures to distinguish refusal, proxy reset, body stall and
-malformed JSON from OAuth timeout or throttling before submission. Check
-initial and forced refresh, retry delays, one-shot terms recovery and
-sanitized text and JSON errors.
 
 ## Distribution (Phase 6)
 
@@ -190,10 +179,10 @@ to qualify the candidate.
 
 ### Candidate acceptance
 
-- Match the root help example `githits research npm:express "How?"` and pass
+- Decide whether to retain the legacy code commands. The unauthenticated
+  CLI suite still requires `code read` and `code grep`. Pass
   `bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits`
-  without relaxing inventory or subsequent help checks. Compare legacy and
-  native help and verify `docs` migration errors in text and JSON.
+  with the agreed command inventory.
 - Run the [unsigned rehearsal](../implementation/native-distribution.md)
   at the candidate SHA. Require evidence for all five targets. Compare
   compressed sizes and cold and warm npx time to MCP initialization against

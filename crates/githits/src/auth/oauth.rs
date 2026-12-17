@@ -118,17 +118,28 @@ impl DiscoveryError {
     }
 }
 
+// A throttled response can have a stalled or incomplete body.
+fn check_throttle(response: &reqwest::Response) -> Result<(), Failure> {
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        let mut failure = crate::rate_limited("Too many GitHits sign-in requests.", response);
+        if failure
+            .details
+            .as_ref()
+            .is_some_and(|d| d["retryAfterSeconds"].is_null())
+        {
+            failure.message.push_str(" Wait a while, then try again.");
+        }
+        return Err(failure);
+    }
+    Ok(())
+}
+
 pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, DiscoveryError> {
     let discovery = discovery_url(mcp_url).map_err(DiscoveryError::Failed)?;
     let started = Instant::now();
     let request_error = |error| DiscoveryError::Failed(network_error(error, started));
     let response = http.get(discovery).send().await.map_err(request_error)?;
-    if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        return Err(DiscoveryError::Failed(crate::rate_limited(
-            "Too many GitHits sign-in requests.",
-            &response,
-        )));
-    }
+    check_throttle(&response).map_err(DiscoveryError::Failed)?;
     if !response.status().is_success() {
         return Err(DiscoveryError::Status(response.status()));
     }
@@ -176,9 +187,7 @@ pub(super) async fn refresh(
         .await
         .map_err(|error| network_error(error, started))?;
     let status = response.status();
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(crate::rate_limited("Too many GitHits sign-in requests.", &response).into());
-    }
+    check_throttle(&response)?;
     if status == StatusCode::GATEWAY_TIMEOUT {
         return Err(timeout_error().into());
     }
@@ -239,6 +248,7 @@ impl Endpoints {
             .send()
             .await
             .map_err(|error| network_error(error, started))?;
+        check_throttle(&response)?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -289,6 +299,7 @@ impl Endpoints {
             .send()
             .await
             .map_err(|error| network_error(error, started))?;
+        check_throttle(&response)?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();

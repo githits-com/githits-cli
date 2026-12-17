@@ -24,6 +24,22 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         && error
             .get(ContextKind::InvalidArg)
             .is_some_and(|arg| arg.to_string() == "--port <port>");
+    if !json
+        && error.kind() == ErrorKind::InvalidSubcommand
+        && argv
+            .get(1)
+            .and_then(|arg| arg.to_str())
+            .is_some_and(|name| {
+                root.find_subcommand(name).is_none() && name != "help" && !name.starts_with('-')
+            })
+    {
+        let diagnostic = message(root, &argv[1..], error);
+        let _ = writeln!(
+            io::stderr().lock(),
+            "{diagnostic}\n\nUsage: githits <COMMAND>\n\nFor help, run\n  githits --help"
+        );
+        return;
+    }
     if !json && !init && !settings && !port_error {
         let _ = error.print();
         return;

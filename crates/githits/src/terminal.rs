@@ -7,7 +7,9 @@ pub(crate) fn stdout_width(fallback_width: usize) -> usize {
 }
 
 pub(crate) fn stdout_color() -> bool {
-    let color = stdout().is_terminal() && env::var_os("NO_COLOR").is_none();
+    let color = stdout().is_terminal()
+        && env::var_os("NO_COLOR").is_none()
+        && !env::args_os().nth(1).is_some_and(|arg| arg == "--no-color");
     // A Windows console can be a TTY with ANSI processing disabled.
     // Console enables it when supported, otherwise use plain text.
     #[cfg(windows)]

@@ -510,6 +510,11 @@ comes from session status.
 
 ## CLI and authentication
 
+The native host accepts a leading `--no-color` for terminal output. OAuth
+discovery, registration, code exchange and refresh handle HTTP 429 before
+reading the body. Sign-in keeps the retry delay and skips generic credential
+recovery. Guided setup defaults to continuing without sign-in while throttled.
+
 The release build produces `target/release/githits`. Use `pkg info` for text,
 `pkg info --json` for structured package output, `pkg deps` for a release's
 dependency inventory, [`vulns`](advisory-lookup.md#native-command) for advisory IDs,

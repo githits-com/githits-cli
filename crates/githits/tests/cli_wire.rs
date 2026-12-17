@@ -423,6 +423,50 @@ fn old_repository_page_ids_get_a_search_route() {
 }
 
 #[test]
+fn native_help_preserves_copyable_examples_and_search_constraints() {
+    for (command, phrases) in [
+        (
+            "--help",
+            &["--no-color", "githits research npm:express \"How?\""][..],
+        ),
+        (
+            "--no-color research --help",
+            &[
+                "omit it for identification",
+                "--source-format <format>",
+                "choices: \"cli\", \"url\"",
+            ],
+        ),
+        (
+            "grep --help",
+            &[
+                r"foo|bar alternates; foo\|bar matches a literal pipe.",
+                "Content-index regex needs literal text",
+                "a single exact-file route accepts anchorless regex",
+                "global page cap",
+                "capped at 10",
+                "--path lib/express.js",
+                "--path-prefix lib/",
+            ],
+        ),
+        (
+            "pkg info --help",
+            &["pub", "--package npm:express --package pypi:requests"],
+        ),
+    ] {
+        let output = without_npm_update_check()
+            .args(command.split_whitespace())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for phrase in phrases {
+            assert!(help.contains(phrase), "{command}: {phrase}");
+        }
+    }
+}
+
+#[test]
 fn unknown_commands_without_json_keep_native_usage() {
     let output = without_npm_update_check()
         .arg("unknown-command")
@@ -431,7 +475,7 @@ fn unknown_commands_without_json_keep_native_usage() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("unrecognized subcommand 'unknown-command'"));
+    assert!(stderr.contains("unknown command 'unknown-command'"));
     assert!(stderr.contains("Usage: githits"));
 }
 
@@ -2809,6 +2853,32 @@ fn login_explains_invalid_service_urls_without_echoing_them() {
 }
 
 #[test]
+fn login_preserves_registration_throttle_before_opening_a_browser() {
+    let home = tempfile::tempdir().unwrap();
+    let (scope, server) = oauth_test_server(|url| {
+        vec![
+            oauth_metadata(url),
+            ("429 Too Many Requests\r\nRetry-After: 17", "ignored".into()),
+        ]
+    });
+    let result = file_auth_cli(home.path(), &scope)
+        .args(["login", "--no-browser"])
+        .output()
+        .unwrap();
+    assert_eq!(server.join().unwrap().len(), 2);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        "Could not start sign-in: Too many GitHits sign-in requests. Try again in 17 seconds."
+    );
+}
+
+#[test]
 fn login_rejects_incomplete_registration_without_opening_a_browser() {
     let home = tempfile::tempdir().unwrap();
     let (scope, server) = oauth_test_server(|url| {
@@ -2832,29 +2902,16 @@ fn login_rejects_incomplete_registration_without_opening_a_browser() {
     assert!(requests[1].starts_with("POST /register "));
 }
 
-#[test]
-fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
-    let home = tempfile::tempdir().unwrap();
-    let scope = String::from("http://127.0.0.1:1");
-    let (proxy, server) = oauth_test_server(|_| {
-        vec![
-            oauth_metadata(&scope),
-            (
-                "200 OK",
-                r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
-            ),
-            (
-                "200 OK",
-                r#"{"access_token":"fake-new-access","refresh_token":"fake-new-refresh","expires_in":3600}"#.into(),
-            ),
-        ]
-    });
-    let dir = home.path().join("githits/auth");
-    save_auth_fixture(&dir, &scope, None);
+fn complete_login(
+    home: &std::path::Path,
+    scope: &str,
+    proxy: &str,
+    before_callback: impl FnOnce(),
+) -> String {
     let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = reservation.local_addr().unwrap();
     drop(reservation);
-    let mut child = proxy_cli(home.path(), &proxy)
+    let mut child = proxy_cli(home, proxy)
         .args(["login", "--force", "--no-browser", "--port"])
         .arg(address.port().to_string())
         .stdout(Stdio::piped())
@@ -2875,12 +2932,7 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
         .find_map(|(name, value)| (name == "state").then_some(value))
         .unwrap();
 
-    // Block the token file after preflight while allowing the client write.
-    let auth_path = dir.join("auth.json");
-    let prior_auth = dir.join("auth.fixture-backup.json");
-    std::fs::rename(&auth_path, &prior_auth).unwrap();
-    std::fs::create_dir(&auth_path).unwrap();
-
+    before_callback();
     let mut callback = TcpStream::connect_timeout(&address, Duration::from_secs(5)).unwrap();
     write!(
         callback,
@@ -2900,7 +2952,61 @@ fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
     assert_eq!(output.status.code(), Some(1));
     assert!(terminal.contains("Sign-in callback received."));
     assert!(!terminal.contains("Recovery steps:"));
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    String::from_utf8(output.stderr).unwrap()
+}
+
+#[test]
+fn login_preserves_exchange_throttle_without_treating_it_as_client_rejection() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = "http://127.0.0.1:1";
+    let (proxy, server) = oauth_test_server(|_| {
+        vec![
+            oauth_metadata(scope),
+            (
+                "200 OK",
+                r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
+            ),
+            (
+                "429 Too Many Requests\r\nRetry-After: 1",
+                r#"{"error":"invalid_client"}"#.into(),
+            ),
+        ]
+    });
+    let stderr = complete_login(home.path(), scope, &proxy, || {});
+    let requests = server.join().unwrap();
+    assert!(requests[2].contains("grant_type=authorization_code"));
+    assert_eq!(
+        stderr.split_whitespace().collect::<Vec<_>>().join(" "),
+        "Could not finish sign-in: Too many GitHits sign-in requests. Try again in 1 second."
+    );
+}
+
+#[test]
+fn login_reports_recovery_when_the_exchanged_tokens_cannot_be_saved() {
+    let home = tempfile::tempdir().unwrap();
+    let scope = String::from("http://127.0.0.1:1");
+    let (proxy, server) = oauth_test_server(|_| {
+        vec![
+            oauth_metadata(&scope),
+            (
+                "200 OK",
+                r#"{"client_id":"fake-new-client","client_secret":"fake-new-secret"}"#.into(),
+            ),
+            (
+                "200 OK",
+                r#"{"access_token":"fake-new-access","refresh_token":"fake-new-refresh","expires_in":3600}"#.into(),
+            ),
+        ]
+    });
+    let dir = home.path().join("githits/auth");
+    save_auth_fixture(&dir, &scope, None);
+    // Block the token file after preflight while allowing the client write.
+    let auth_path = dir.join("auth.json");
+    let prior_auth = dir.join("auth.fixture-backup.json");
+    let stderr = complete_login(home.path(), &scope, &proxy, || {
+        std::fs::rename(&auth_path, &prior_auth).unwrap();
+        std::fs::create_dir(&auth_path).unwrap();
+    });
     let mut lines = stderr.lines();
     assert_eq!(
         lines.next(),

@@ -9,7 +9,15 @@ use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
-    after_help = "Repeat --in to search multiple targets. Use @ref for repository revisions and site:<host[/path]> for hosted docs. Check retained searches with search-status."
+    after_help = "Repeat --in to search multiple targets. Use @ref for repository revisions and site:<host[/path]> for hosted docs. Use a returned search-status action only while indexing is active.
+Use visible hits immediately. Keep returned paths, selectors and line bounds.
+
+Query terms use implicit AND. Use uppercase OR, parentheses, quoted phrases
+or a leading minus to exclude terms. Flags further restrict the query.
+
+Examples:
+  githits search router --in npm:express
+  githits search middleware --source docs --in site:expressjs.com"
 )]
 pub(crate) struct SearchArgs {
     /// Focused query, with optional boolean operators and search qualifiers.
