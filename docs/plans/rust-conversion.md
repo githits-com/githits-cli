@@ -106,12 +106,12 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `grep` | Check logical target resolutions, path warnings, indexing estimates and typed missing-ref recovery. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
-| `search` and `search_status` | Check missing-version alternatives across discovery, including code resolution failure with usable hosted docs. Compare partial results against the same retained search reference. |
+| `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
 | `code diff` | Verify release correspondence per side, partial error identity and support for Pub, Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` | Compare registry coverage, assessment and publication provenance, per-artifact evidence, full source reports and dependency metadata against the [native finding fields](../implementation/rust-workspace.md#embedding). |
 | `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
-| `resolve_target` | Verify distinct producer replay locators and Pub filter support. |
-| `get_example` | Verify native read locators, explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
+| `resolve_target` | The resolve response lacks a distinct replay locator and rejects the Pub filter. Compare fractional ranking scores when both producers supply the same precision. |
+| `get_example` | Verify explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
 
 Keep the [discovery comparisons](../implementation/rust-workspace.md#read)
 strict for supported selectors, guidance, provenance, estimates, typed ref

@@ -373,8 +373,10 @@ unavailable for upgrade review.
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
 use its shared JSON projection. Text requests select details and availability;
-verbose text and JSON also select ranking. The result preserves public canonical
-identities and source-owned ambiguity, confidence, and malicious-content
+verbose text and JSON also select ranking. JSON uses lowercase registry names
+and writes whole ranking values as integers within the JavaScript safe integer
+range. Fractional scores retain the supplied value. The result preserves public
+canonical identities and source-owned ambiguity, confidence, and malicious-content
 decisions. Use `next_target()` for direct continuation, which requires a
 nonambiguous exact or high best match with an allowed malicious-content decision
 and a target accepted by native search. Distinct replay locators and Pub filter
@@ -1012,9 +1014,10 @@ original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
 users to Agent sessions for other failures where the example may have been
 saved. `--explain` exits before sending a request while the public API lacks that
-option. Public results carry source
-URLs rather than native read actions. Live stage updates and language
-suggestions are also unavailable from the public route. Provider reauthentication
+option. Generated Markdown can include source URLs and host-specific read
+actions. Preserve the supplied commands or tool calls along with their paths
+and line ranges. Live stage updates and language suggestions are unavailable
+from the public route. Provider reauthentication
 keeps the recovery status and uses GitHits app guidance because the public
 route omits the provider URL. Public success requires a canonical saved footer
 and a valid evidence status. The native tool uses the returned `solution_id`
