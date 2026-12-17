@@ -22,6 +22,22 @@ on macOS. Keep ordinary builds covered
 by the [stable update policy](update-check.md#native-cli). Only the separate
 publication job may write a prerelease for the dispatched main commit.
 
+Cargo builds the archive executable with the `packaged` profile and normal
+dependencies. The CLI and MCP wire tests run against the extracted
+executable using `GITHITS_PREVIEW_TEST_BIN`. Their Rust test harness uses
+the ordinary test profile without debug symbols. Cargo integration tests
+can otherwise replace the executable with a build that includes dev
+dependency features.
+
+Publishing previews build without a shared compiler or dependency cache.
+Unpublished previews restore Cargo dependencies by runner, target,
+toolchain and dependency graph. Only unpublished dispatches from main
+save them. The npm rehearsal caches dependencies separately and saves
+only when the selected revision is the dispatch's default-branch commit.
+Workspace executables are rebuilt on every run. The offline notice
+generator reads the locked crate sources and verifies the notices before
+either workflow uploads artifacts.
+
 ## Candidate artifacts
 
 Use [the target table](../../src/cli/native-targets.mjs) for runners, triples,
@@ -32,7 +48,10 @@ independent of the MCP package.
 
 - Build each exported candidate with
   `cargo build --locked --profile packaged -p githits --target <triple>`.
-  Preserve Unix execute bits in transit. Collect only this run's builds.
+  Copy the production executable before running the update policy unit
+  tests. These tests and the Linux Secret Service test fixture use the
+  ordinary test profile without debug symbols. Preserve Unix execute bits
+  in transit. Collect only this run's builds.
   Reject missing, duplicate or unexpected targets and any revision, version
   or digest mismatch before packing.
 - For each musl executable reject ELF `INTERP` and `NEEDED` entries. Run the

@@ -976,10 +976,11 @@ Use this profile for local release builds and ordinary CI.
 For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
 
 Native previews, npm rehearsals and release packages use `--profile packaged`
-for builds and tests. This profile inherits release settings and adds fat
-link-time optimization and one codegen unit to reduce download size. Collect
-the executable from `target/<triple>/packaged/` so smoke tests and packaging
-use the same bytes.
+for distributed executables. This profile inherits release settings and adds
+fat link-time optimization and one codegen unit to reduce download size.
+Collect the executable from `target/<triple>/packaged/`. The standalone
+preview and npm rehearsal run [distribution checks](native-distribution.md)
+on those bytes and use the test profile for their Rust test harnesses.
 
 ## Local checks
 

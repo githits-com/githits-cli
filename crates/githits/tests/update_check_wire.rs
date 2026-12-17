@@ -2,6 +2,8 @@ use serde_json::json;
 use std::fs;
 use std::process::Command;
 
+mod support;
+
 #[test]
 fn cached_required_update_runs_before_cli_parsing_and_mcp_startup() {
     let root = tempfile::tempdir().unwrap();
@@ -24,8 +26,9 @@ fn cached_required_update_runs_before_cli_parsing_and_mcp_startup() {
     )
     .unwrap();
 
+    let binary = support::preview_test_binary();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_githits"))
+        Command::new(&binary)
             .args(args)
             .env_clear()
             .env("XDG_CONFIG_HOME", root.path())

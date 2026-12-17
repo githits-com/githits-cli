@@ -62,6 +62,8 @@ jobs:
       TARGET: ${{ matrix.triple }}
       BINARY: ${{ matrix.executable }}
       GITHITS_NATIVE_PREVIEW_VERSION: ${{ needs.prepare.outputs.version }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Check out the selected commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,14 +74,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
-      - name: Build and test preview identity and npm isolation
+      - name: Install Rust toolchain for the target
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
+      - name: Cache Cargo dependencies for unpublished previews
+        if: github.event_name == 'pull_request' || !inputs.publish
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: native-preview
+          key: ${{ matrix.runner }}-${{ matrix.triple }}
+          cache-bin: false
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.publish }}
+      - name: Build optimized preview executable
+        run: |
           cargo build --locked --profile packaged -p githits --target "$TARGET"
-          cargo test --locked --profile packaged -p githits --target "$TARGET" \
-            --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
-            pkg_info_uses_the_public_api_override cached_required_update
       - name: Set up Python for POSIX terminal smoke tests
         if: runner.os != 'Windows'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -115,6 +124,7 @@ jobs:
             cmp "$dir/$file" "extracted/$file"
           done
           bin="extracted/$exe"
+          cmp "$dir/$exe" "$bin"
           if [[ "$RUNNER_OS" == Linux ]]; then
             readelf -ld "$bin" > "$RUNNER_TEMP/elf"
             if grep -E 'INTERP|NEEDED' "$RUNNER_TEMP/elf"; then
@@ -127,6 +137,13 @@ jobs:
             codesign -dv "$bin" 2>&1 | grep -Fx 'Signature=adhoc'
           fi
           python scripts/cli-smoke-setup.py "$bin" --preview
+      - name: Check preview attribution, cancellation and npm isolation on the extracted executable
+        run: |
+          GITHITS_PREVIEW_TEST_BIN="$(bun -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' "extracted/${BINARY##*/}")"
+          export GITHITS_PREVIEW_TEST_BIN
+          cargo test --locked -p githits --target "$TARGET" \
+            --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
+            pkg_info_uses_the_public_api_override cached_required_update
       - name: Upload verified archive and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
