@@ -569,8 +569,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "Full reports: add --details for selected package advisories.",
   ].join("\n");
   expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({
-    known: ["standalone advisory report action", "full source report guidance"],
-    unexpected: [],
+    known: ["full source report guidance"],
+    unexpected: ["terminal text"],
   });
   const withRelated = [
     nativeText,

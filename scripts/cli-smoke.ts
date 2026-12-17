@@ -3932,15 +3932,6 @@ export function compareVulnerabilityText(
       "",
     );
   }
-  const directSource =
-    /^Full advisory report: githits vulns --verbose --json -- [^\n]+$/m;
-  if (!directSource.test(actual) && directSource.test(expected)) {
-    known.push("standalone advisory report action");
-    expected = expected.replace(
-      /\nFull advisory report: githits vulns --verbose --json -- [^\n]+/,
-      "",
-    );
-  }
   const sourceGuidance = [
     "Full reports: add --details for selected package advisories.",
     "Full reports: add --details for selected package and Related advisories.",
