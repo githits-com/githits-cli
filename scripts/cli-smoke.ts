@@ -4556,6 +4556,12 @@ async function runVulnerabilityCliSubset(
           `${context}: missing unresolved check`,
         );
       for (const finding of assessment.findings) {
+        if (options.target.kind === "native") {
+          assert(
+            Array.isArray(finding.fixedInVersions),
+            `${context}: missing publisher fix array`,
+          );
+        }
         const urls = finding.advisoryPublications.map(
           (p: { url: string }) => p.url,
         );
@@ -4573,17 +4579,10 @@ async function runVulnerabilityCliSubset(
         if (!(key in expected.results[2].details))
           delete report.results[2].details[key];
       }
-      const diff = compareJsonFields(report, expected, (path) =>
-        /^results\.\d+\.assessment\.findings\.\d+\.(?:summary|fixedInVersions)$/.test(
-          path,
-        ),
+      reportToolComparison(
+        context,
+        compareJsonFields(report, expected, () => false),
       );
-      reportToolComparison(context, {
-        ...diff,
-        known: [
-          ...new Set(diff.known.map((path) => path.replace(/\.\d+/g, ".*"))),
-        ],
-      });
     }
   }
   console.log("CLI vulnerability live smoke passed");
