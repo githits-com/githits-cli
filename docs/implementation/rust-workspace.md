@@ -480,13 +480,13 @@ reports. Paths containing control characters appear as escaped evidence only
 because the read route rejects them. Set `TextOptions.read_syntax` for the calling host.
 
 Only explicit verbose requests select `selected_version.license_info.artifacts`.
-This can initiate acquisition of missing originals. Native output preserves the
-archive URL, raw member path, original availability and SHA-256. It omits the
-reader revision, an implementation detail absent from the public response.
-The public response carries one nullable SHA-256 per archive. The shared formatter
-copies it into each file's JSON retrieval coordinates and uses the inspection
-status for the recorded checkout state. An unknown digest stays null in JSON
-and appears as unavailable in text. Neither host requests file content.
+This can initiate acquisition of missing originals. Each archive has a URL and
+a nullable SHA-256. To match TypeScript, text and JSON show the digest with
+each file alongside its raw path and original availability. An archive without
+matching files keeps its URL and an empty JSON file list, with no digest shown.
+Native output omits the reader revision, which the public response excludes.
+The recorded checkout state comes from `inspection.status`. Neither host
+requests file content.
 
 Compact text requests only the advisory history total. JSON and verbose text
 also request `advisory_history.recent`. JSON retains the public explanation
