@@ -37,14 +37,13 @@ service manages sign-in and consent. The native CLI launches the browser and
 serves the local callback in `crates/githits/src/auth`.
 
 1. **Discover endpoints** — Fetch `.well-known/oauth-authorization-server` from the MCP URL. Production OAuth endpoints are served by the GitHits Supabase account host at `https://accounts.githits.com`.
-2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. The stored callback must match `http://127.0.0.1:{port}/callback` with a valid port. An invalid saved callback or a different `--port` starts a fresh registration without replacing the saved session until exchange succeeds. Requests include both the base callback URI and its stable CLI-attributed variant.
-3. **Generate PKCE params** — Create `code_verifier`, `code_challenge` (S256), and `state`
-4. **Build auth URL** — Construct the authorization URL with PKCE challenge. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
-5. **Start callback server** — Serve `127.0.0.1:{port}/callback` before opening the browser. Native reserves the socket before step 2 and releases it if registration fails.
-6. **Open browser or print URL** — Navigate user to auth URL, or print it if `--no-browser` is set
-7. **Verify state** — CSRF protection check on the callback
-8. **Exchange code for tokens** — POST to token endpoint with PKCE verifier
-9. **Save the session** — Store the client and tokens in the configured auth store under the shared lock. A new registration is kept in memory until exchange succeeds.
+2. **Reserve the callback port** — Bind to `127.0.0.1` before registering. Use the explicit port, the saved port or port zero for a system-assigned port. Only an address-in-use error on a saved port permits switching to a system-assigned port. Release the listener on any early failure.
+3. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. The stored callback must match `http://127.0.0.1:{port}/callback` with a valid port. An invalid saved callback or a different `--port` starts a fresh registration without replacing the saved session until exchange succeeds. Requests include both the base callback URI and its stable CLI-attributed variant.
+4. **Build auth URL** — Construct the authorization URL with a PKCE challenge (S256) and state. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
+5. **Open browser or print URL** — Navigate user to auth URL, or print it if `--no-browser` is set
+6. **Verify state** — CSRF protection check on the callback
+7. **Exchange code for tokens** — POST to token endpoint with PKCE verifier
+8. **Save the session** — Store the client and tokens in the configured auth store under the shared lock. A new registration is kept in memory until exchange succeeds.
 
 The flow has a 5-minute timeout. The callback server must start before the browser opens so it's ready to receive the redirect. After the callback response finishes or its connection closes, the CLI immediately stops the temporary listener and destroys its remaining connections. Token exchange, credential persistence, and callback error reporting continue without awaiting listener shutdown, so a proxy-held callback connection cannot block authentication completion.
 
@@ -257,7 +256,7 @@ based on known API-key prefixes.
 - **"Terms acceptance required"** — Run `githits settings terms accept` or open the environment-specific `acceptance_url` returned by the backend. OAuth sessions refresh after acceptance; static API tokens remain unchanged because their provider has no refresh flow and the backend re-evaluates them server-side.
 - **Different auth behavior across terminals or agents** — Run `githits doctor` or `githits doctor --json` to compare redacted runtime, environment, config, and auth-storage diagnostics without exposing token values.
 - **"Already logged in."** — Token is still valid. Use `githits login --force` to re-authenticate.
-- **Port conflicts on login** — Native asks the operating system for a free loopback port on first sign-in or if the saved port is in use. Other socket errors stop sign-in. TypeScript currently fails if its chosen port is busy. Both clients honor an explicit `--port <port>` for SSH forwarding. If it is busy, choose another port or omit the option.
+- **Port conflicts on login** — GitHits asks the operating system for a free loopback port on first sign-in or if the saved port is in use. Other socket errors stop sign-in. Both clients honor an explicit `--port <port>` for SSH forwarding. If it is busy, choose another port or omit the option.
 - **Token refresh fails during init** — The token manager first reloads storage in case another process refreshed credentials. Interactive init treats an unclassified/transient expired-token refresh failure as no usable token and starts the normal browser sign-in flow; choosing retry performs another complete sign-in attempt instead of repeating only the pre-login refresh. Transient failures retain unchanged refresh credentials, and only classified terminal failures clear stale state from the active backend.
 - **Logged out after running in a different storage mode** — Credentials saved under one `auth.storage` mode are invisible to the other (keychain and file modes do not cross-inspect). An inconsistent `GITHITS_AUTH_STORAGE` across contexts (e.g. set for the MCP server but not the interactive shell) looks like a logout. Automatic clears no longer compound this by wiping the other mode's credentials, but the fix for the phantom logout is to make the mode consistent everywhere (prefer `auth.storage` in `config.toml` over the env var) and `githits login --force` once.
 - **Clearing auth** — Run `githits logout` to remove stored tokens and client registration for the current environment.

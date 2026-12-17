@@ -122,9 +122,9 @@ githits login --no-browser --port 8765
 ```
 
 Keep the tunnel open until sign-in completes. Without an explicit port, the
-native CLI reuses the saved port if available or asks the operating system
-for a free port. Follow the printed forwarding instructions for that port. CLI port values are
-strict integers from 1 to 65535.
+CLI reuses the saved port if available or asks the operating system
+for a free port. Follow the printed forwarding instructions for that port. CLI port
+values are strict integers from 1 to 65535.
 
 This callback flow requires a person to complete sign-in. CI and other
 unattended workloads should use `GITHITS_API_TOKEN` from a secret manager.

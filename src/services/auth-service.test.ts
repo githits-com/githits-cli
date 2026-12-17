@@ -5,7 +5,6 @@ import { connect } from "node:net";
 import { OAuthTimeoutError } from "@githits/core-internal";
 import {
   AuthServiceImpl,
-  type CallbackServerHandle,
   classifyTerminalRefreshError,
   evaluateCallback,
   TokenExchangeError,
@@ -16,48 +15,6 @@ function asFetchFn<T extends (...args: never[]) => unknown>(
   fn: T,
 ): typeof fetch {
   return fn as unknown as typeof fetch;
-}
-
-async function getAvailablePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port =
-    typeof address === "object" && address !== null ? address.port : 0;
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => {
-      if (error) reject(error);
-      else resolve();
-    });
-  });
-  if (port === 0) throw new Error("Failed to allocate a callback test port");
-  return port;
-}
-
-interface CallbackTestServer {
-  handle: CallbackServerHandle;
-  port: number;
-}
-
-async function startCallbackTestServer(
-  service: AuthServiceImpl,
-  expectedState: string,
-): Promise<CallbackTestServer> {
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const port = await getAvailablePort();
-    try {
-      return {
-        handle: await service.startCallbackServer(port, expectedState),
-        port,
-      };
-    } catch (error) {
-      const portWasReallocated =
-        error instanceof Error && error.message.includes("EADDRINUSE");
-      if (!portWasReallocated || attempt === maxAttempts) throw error;
-    }
-  }
-  throw new Error("Failed to start callback test server");
 }
 
 describe("AuthServiceImpl", () => {
@@ -506,7 +463,7 @@ describe("AuthServiceImpl", () => {
       try {
         await expect(
           service.startCallbackServer(port, "state"),
-        ).rejects.toThrow("Failed to start callback server");
+        ).rejects.toThrow(`Port ${port} is already in use.`);
       } finally {
         await new Promise<void>((resolve, reject) => {
           occupiedServer.close((error) => {
@@ -518,10 +475,8 @@ describe("AuthServiceImpl", () => {
     });
 
     it("serves the callback before force closing its kept-alive connection", async () => {
-      const { handle, port } = await startCallbackTestServer(
-        service,
-        "expected-state",
-      );
+      const handle = await service.startCallbackServer(0, "expected-state");
+      const { port } = handle;
       const socket = connect(port, "127.0.0.1");
       socket.setEncoding("utf8");
       await once(socket, "connect");
@@ -564,10 +519,8 @@ describe("AuthServiceImpl", () => {
     });
 
     it("settles a valid callback when the response closes before finish", async () => {
-      const { handle, port } = await startCallbackTestServer(
-        service,
-        "expected-state",
-      );
+      const handle = await service.startCallbackServer(0, "expected-state");
+      const { port } = handle;
       const socket = connect(port, "127.0.0.1");
       await once(socket, "connect");
       const socketClosed = once(socket, "close");

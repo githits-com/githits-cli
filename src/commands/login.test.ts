@@ -509,8 +509,9 @@ describe("loginFlow", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const close = mock(() => Promise.resolve());
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.resolve({
             type: "success",
             code: "test-code",
@@ -615,8 +616,42 @@ describe("loginFlow", () => {
     });
   }
 
-  it("returns a failed result when new-client registration rejects", async () => {
+  it("reports other saved-port bind failures without registering a new client", async () => {
     const authService = createMockAuthService({
+      startCallbackServer: mock(async () => {
+        throw new Error("Permission denied");
+      }),
+    });
+    const result = await loginFlow(
+      { force: true },
+      {
+        authService,
+        authStorage: createMockAuthStorage({
+          loadTokens: mock(async () => createValidTokenData()),
+          loadClient: mock(async () => existingClient),
+        }),
+        browserService: createMockBrowserService(),
+        mcpUrl,
+      },
+      silentLoginOutput,
+    );
+    expect(result).toEqual({ status: "failed", message: "Permission denied" });
+    expect(authService.startCallbackServer).toHaveBeenCalledTimes(1);
+    expect(authService.startCallbackServer).toHaveBeenCalledWith(
+      8080,
+      "test-state",
+    );
+    expect(authService.registerClient).not.toHaveBeenCalled();
+  });
+
+  it("returns a failed result when new-client registration rejects", async () => {
+    const close = mock(async () => {});
+    const authService = createMockAuthService({
+      startCallbackServer: mock(async () => ({
+        port: 49152,
+        result: new Promise<never>(() => {}),
+        close,
+      })),
       registerClient: mock(() =>
         Promise.reject(new Error("registration unavailable")),
       ),
@@ -624,7 +659,7 @@ describe("loginFlow", () => {
     const browserService = createMockBrowserService();
 
     const result = await loginFlow(
-      { port: 8080 },
+      {},
       {
         authService,
         authStorage: createMockAuthStorage(),
@@ -638,6 +673,18 @@ describe("loginFlow", () => {
       status: "failed",
       message: "Could not start sign-in: registration unavailable",
     });
+    expect(authService.startCallbackServer).toHaveBeenCalledWith(
+      0,
+      "test-state",
+    );
+    expect(authService.registerClient).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectUris: expect.arrayContaining([
+          "http://127.0.0.1:49152/callback",
+        ]),
+      }),
+    );
+    expect(close).toHaveBeenCalledTimes(1);
     expect(browserService.open).not.toHaveBeenCalled();
   });
 
@@ -816,8 +863,9 @@ describe("loginFlow", () => {
       });
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.resolve({
             type: "success" as const,
             code: "test-code",
@@ -883,8 +931,9 @@ describe("loginFlow", () => {
     const close = mock(() => new Promise<void>(() => {}));
     const authStorage = createMockAuthStorage();
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),
@@ -912,8 +961,9 @@ describe("loginFlow", () => {
     const close = mock(() => new Promise<void>(() => {}));
     const authStorage = createMockAuthStorage();
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: new Promise<never>(() => {}),
           close,
         }),
@@ -973,8 +1023,9 @@ describe("loginFlow", () => {
       ),
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),
@@ -1013,8 +1064,9 @@ describe("loginFlow", () => {
       ),
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),

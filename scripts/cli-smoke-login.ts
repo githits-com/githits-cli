@@ -605,7 +605,11 @@ async function runLogin(
         "Login output must keep fixture secrets private",
       );
     }
-    if (outcome === "bind" && target.kind === "native") {
+    if (outcome === "bind") {
+      deepStrictEqual(stdout, "");
+      deepStrictEqual(requests, [
+        "GET /.well-known/oauth-authorization-server",
+      ]);
       deepStrictEqual(
         stderr.replaceAll("\r\n", "\n").trim(),
         `Port ${port} is already in use.\n\nChoose a different --port or omit it to let GitHits choose a free port.`,
@@ -680,6 +684,10 @@ async function runLogin(
           /http:\/\/127\.0\.0\.1:\d+\/authorize\?[^\r\n]+/g,
           "<sign-in URL>",
         )
+        .replaceAll(
+          `Port ${port} is already in use`,
+          "Port <callback port> is already in use",
+        )
         .replaceAll(`127.0.0.1:${port}`, "127.0.0.1:<callback port>")
         .replaceAll(`ssh -N -L ${port}:`, "ssh -N -L <callback port>:")
         .replaceAll("\r\n", "\n");
@@ -720,10 +728,6 @@ export async function runLoginSmoke(
       process.platform === "win32"
     )
       continue;
-    if ("busy" in scenario || "automatic" in scenario) {
-      await runLogin(native, typescript, scenario);
-      continue;
-    }
     const expected = await runLogin(typescript, native, scenario);
     const actual = await runLogin(native, typescript, scenario);
     if (scenario.outcome === "final-save") {
@@ -740,18 +744,6 @@ export async function runLoginSmoke(
         deepStrictEqual(end, ["", ""]);
         result.stderr = `${guidance}\n<platform error>\n\n`;
       }
-    }
-    if (scenario.outcome === "bind") {
-      deepStrictEqual(actual.requests, [
-        "GET /.well-known/oauth-authorization-server",
-      ]);
-      deepStrictEqual(actual.stdout, "");
-      ok(expected.stderr.startsWith("Failed to start callback server:"));
-      deepStrictEqual(expected.requests, [
-        ...actual.requests,
-        "POST /register",
-      ]);
-      continue;
     }
     if (scenario.outcome === "storage") {
       const detail = "Could not save your GitHits sign-in:";

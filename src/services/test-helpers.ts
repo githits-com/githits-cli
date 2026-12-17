@@ -116,8 +116,9 @@ export function createMockAuthService(
       url.searchParams.set("code_challenge_method", "S256");
       return url.toString();
     }),
-    startCallbackServer: mock(() =>
+    startCallbackServer: mock((port: number) =>
       Promise.resolve({
+        port: port || 49152,
         result: Promise.resolve(defaultCallbackResult),
         close: mock(() => Promise.resolve()),
       }),
