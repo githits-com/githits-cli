@@ -387,8 +387,7 @@ variants for the TypeScript and native init:
 - `cliBlock` (direct CLI setup) says to use the GitHits CLI first and to load
   `githits-code`, with `githits-package` for package questions.
 
-Both continue with the same two paragraphs, taken from the benchmark task
-prompt: treat GitHits as the dependency checkout and keep lookups within the
+Both continue with the same two paragraphs: treat GitHits as the dependency checkout and keep lookups within the
 normal workflow; when GitHits is unavailable or lacks the content, use another
 source and state the gap, and inspect project, private or modified code and
 local diagnostics locally. A tree has one GitHits block per file. MCP setup

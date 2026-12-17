@@ -8,8 +8,8 @@
  * - The whole text stays far below Claude Code's 4,096-character cut-off.
  * - Tool-specific mechanics stay in tool descriptions and the guide.
  *
- * The wording follows the benchmark task prompt, like the managed
- * `githits init` instruction blocks in `crates/githits/data/init-guidance.json`.
+ * The wording matches the managed `githits init` instruction blocks in
+ * `crates/githits/data/init-guidance.json`.
  */
 export const MCP_SERVER_INSTRUCTIONS = `Use GitHits first for public open-source dependency code, documentation and package evidence, including dependencies installed locally: versions, vulnerabilities, dependency graphs, changelogs and upgrades.
 
