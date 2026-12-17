@@ -1,7 +1,7 @@
 use crate::{DataGroup, PackageApi, PackageInfo, PackageRequest, ToolError};
 use serde::Deserialize;
 
-pub const MAX_PKG_INFO_TARGETS: usize = 30;
+pub use githits_api::MAX_PKG_INFO_TARGETS;
 
 pub(crate) const REGISTRIES: &[&str] = &[
     "npm",

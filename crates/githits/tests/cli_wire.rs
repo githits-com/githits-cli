@@ -5971,7 +5971,7 @@ fn pkg_info_keeps_a_throttled_overview_on_stdout_and_signals_partial_success() {
     let report = json!({
         "package":{"name":"express","registry":"npm"},
         "selected_version":{"resolved_version":"5.3.0","is_latest":true,"recent_changelogs":null},
-        "facet_errors":[{"facet":"selected_version.recent_changelogs","code":"RATE_LIMITED","detail":"Recent changelogs temporarily unavailable.","retryable":true}]
+        "facet_errors":[{"facet":"selected_version.recent_changelogs","code":"RATE_LIMITED","detail":"Recent changelogs temporarily unavailable.","retryable":true},{"facet":"security","code":"RATE_LIMITED","detail":"Assessment temporarily unavailable.","retryable":true}]
     });
     for option in ["--json", "--verbose"] {
         let (url, server) = api_fixture_server("200 OK", report.to_string());
@@ -5996,7 +5996,8 @@ fn pkg_info_keeps_a_throttled_overview_on_stdout_and_signals_partial_success() {
         } else {
             let text = String::from_utf8(output.stdout).unwrap();
             assert!(text.contains("express @ 5.3.0"));
-            assert!(text.contains("RATE_LIMITED"));
+            assert_eq!(text.matches("RATE_LIMITED").count(), 1);
+            assert!(text.contains("Recent changelogs, Selected-release vulnerability assessment"));
         }
     }
 }

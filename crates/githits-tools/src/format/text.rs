@@ -225,9 +225,33 @@ pub(super) fn format_package_text(
     if !has_support {
         sections.extend(notice);
     }
+    let mut throttled = Vec::new();
     for failure in &report.facet_errors {
+        let label = match failure.facet.as_str() {
+            "package.github_repository" => "GitHub metadata",
+            "selected_version.registry_repository" => "Registry provenance",
+            "security" => "Selected-release vulnerability assessment",
+            "advisory_history" => "Native advisory history",
+            "selected_version.changelog" => "Selected-release changelog",
+            "selected_version.recent_changelogs" => "Recent changelogs",
+            other => other,
+        };
+        if failure.code == "RATE_LIMITED" {
+            throttled.push(label);
+        } else {
+            sections.push(wrap(
+                &format!("{label} ({}): {}", failure.code, failure.detail),
+                width,
+                false,
+            ));
+        }
+    }
+    if !throttled.is_empty() {
         sections.push(wrap(
-            &format!("{} ({}): {}", failure.facet, failure.code, failure.detail),
+            &format!(
+                "{} temporarily unavailable (RATE_LIMITED).",
+                throttled.join(", ")
+            ),
             width,
             false,
         ));

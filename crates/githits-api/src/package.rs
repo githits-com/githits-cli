@@ -273,6 +273,8 @@ impl PackageRequest<'_> {
     }
 }
 
+pub const MAX_PKG_INFO_TARGETS: usize = 30;
+
 pub trait PackageBatchApi: Send + Sync {
     fn package_info_batch(
         &self,
@@ -310,6 +312,17 @@ impl PackageBatchApi for crate::ApiClient {
             status: u16,
             #[serde(flatten)]
             problem: crate::PackageProblem,
+        }
+        if !(1..=MAX_PKG_INFO_TARGETS).contains(&requests.len()) {
+            return Err(ApiError::InvalidRequest {
+                code: None,
+                detail: Some(format!(
+                    "Package info batches accept 1 to {MAX_PKG_INFO_TARGETS} targets."
+                )),
+            });
+        }
+        for request in requests {
+            crate::validate_package_identity(request.registry, request.name)?;
         }
         let targets = requests
             .iter()

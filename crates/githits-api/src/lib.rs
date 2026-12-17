@@ -168,6 +168,20 @@ struct PackageProblem {
     retryable: Option<bool>,
 }
 
+fn validate_package_identity(registry: &str, name: &str) -> Result<(), ApiError> {
+    // The URL library drops dot segments rather than encoding them.
+    if [registry, name]
+        .into_iter()
+        .any(|value| matches!(value, "" | "." | ".."))
+    {
+        return Err(ApiError::InvalidRequest {
+            code: None,
+            detail: None,
+        });
+    }
+    Ok(())
+}
+
 impl ApiError {
     fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
         if status == StatusCode::FORBIDDEN {
@@ -394,16 +408,7 @@ impl ApiClient {
         name: &str,
         operation: Option<&str>,
     ) -> Result<Url, ApiError> {
-        // The URL library drops dot segments rather than encoding them.
-        if [registry, name]
-            .into_iter()
-            .any(|value| matches!(value, "" | "." | ".."))
-        {
-            return Err(ApiError::InvalidRequest {
-                code: None,
-                detail: None,
-            });
-        }
+        validate_package_identity(registry, name)?;
         self.url(
             ["v1", "packages", registry, name]
                 .into_iter()
