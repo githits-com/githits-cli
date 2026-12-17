@@ -832,57 +832,34 @@ impl Text {
     fn bundled_components(&mut self, rows: &[githits_api::UpgradeBundledComponent]) {
         let versions = |list: &Option<Vec<String>>| match list.as_deref() {
             None => "unknown".to_owned(),
-            Some([]) => "not found".to_owned(),
+            Some([]) => "none found".to_owned(),
             Some(items) => items.join(", "),
         };
         for row in rows {
-            let left = match row.target_affected_count {
-                None => "target count unknown".to_owned(),
-                Some(0) if row.unchanged_count > 0 => "none known in target".to_owned(),
-                Some(0) => "none left".to_owned(),
-                Some(count) => format!("{count} left"),
+            let mut counts = match row.target_affected_count {
+                None => "affected count unknown".to_owned(),
+                Some(count) => format!("{count} affected"),
             };
-            let unverified = if !self.options.verbose
-                && row.unchanged_count
-                    > row
-                        .target_affected_count
-                        .unwrap_or(0)
-                        .saturating_sub(row.introduced_count)
-            {
-                format!(", {} not confirmed fixed", row.unchanged_count)
-            } else {
-                String::new()
-            };
-            let added = if row.introduced_count > 0 {
-                format!(", {} introduced", row.introduced_count)
-            } else {
-                String::new()
-            };
+            for (count, label) in [
+                (row.fixed_count, "fixed"),
+                (row.introduced_count, "added"),
+                (row.unchanged_count, "not confirmed fixed"),
+            ] {
+                if count > 0 {
+                    counts.push_str(&format!(" | {count} {label}"));
+                }
+            }
             self.wrapped(
                 "  Bundled: ",
                 &format!(
-                    "{} {} -> {}, {} fixed{added}{unverified}, {left}",
+                    "{} {} -> {}: {counts}",
                     row.component,
                     versions(&row.current_versions),
                     versions(&row.target_versions),
-                    row.fixed_count
                 ),
                 "           ",
                 "",
             );
-            if self.options.verbose {
-                let zero = if row.introduced_count == 0 {
-                    ", 0 introduced"
-                } else {
-                    ""
-                };
-                self.wrapped(
-                    "    ",
-                    &format!("{} without a verified fix{zero}", row.unchanged_count),
-                    "    ",
-                    "",
-                );
-            }
         }
     }
 

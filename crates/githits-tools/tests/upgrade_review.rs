@@ -1012,8 +1012,8 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
         {"component":"Removed","current_versions":["1"],"target_versions":[],"fixed_count":0,"unchanged_count":1,"introduced_count":0,"target_affected_count":0}
     ]);
     let mut other = review("npm", "other", "1", "2");
-    other["security"]["bundled_components"] = Value::Null;
     for verbose in [false, true] {
+        other["security"]["bundled_components"] = if verbose { json!([]) } else { Value::Null };
         let api = Fixture {
             calls: AtomicUsize::new(0),
             response: json!({"total":2,"reviews":[row,other]}),
@@ -1052,11 +1052,12 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
             json!({"component":"Other","currentVersions":["1"],"targetVersions":null,"fixedCount":0,"notAddressedCount":11,"introducedCount":0,"targetAffectedCount":null})
         );
         assert_eq!(rows[3]["targetAffectedCount"], 12);
-        assert!(
-            data["reviews"][1]["security"]
-                .get("bundledComponents")
-                .is_none()
-        );
+        let other_security = &data["reviews"][1]["security"];
+        if verbose {
+            assert_eq!(other_security["bundledComponents"], json!([]));
+        } else {
+            assert!(other_security.get("bundledComponents").is_none());
+        }
         for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
             let text = outcome.text(UpgradeReviewTextOptions {
                 syntax,
@@ -1065,19 +1066,16 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
                 verbose,
             });
             assert_eq!(text.matches("Bundled:").count(), 5);
-            assert!(text.contains("Bundled: OpenSSL 3.3.1 -> 3.5.10, 22 fixed, none left"));
-            assert!(text.contains("New not found -> 2, 3, 0 fixed, 1 introduced, 12 left"));
-            assert!(text.contains("none known in target"));
-            if verbose {
-                assert!(text.contains("11 without a verified fix, 0 introduced"));
-            } else {
-                assert!(text.contains(
-                    "Other 1 -> unknown, 0 fixed, 11 not confirmed fixed, target count unknown"
-                ));
-                assert!(text.contains(
-                    "Mixed 1 -> 2, 0 fixed, 1 introduced, 1 not confirmed fixed, 1 left"
-                ));
-            }
+            assert!(text.contains("Bundled: OpenSSL 3.3.1 -> 3.5.10: 0 affected | 22 fixed"));
+            assert!(text.contains("New none found -> 2, 3: 12 affected | 1 added"));
+            assert!(text.contains("Removed 1 -> none found: 0 affected | 1 not confirmed fixed"));
+            assert!(
+                text.contains(
+                    "Other 1 -> unknown: affected count unknown | 11 not confirmed fixed"
+                )
+            );
+            assert!(text.contains("Mixed 1 -> 2: 1 affected | 1 added | 1 not confirmed fixed"));
+            assert!(!text.contains("0 introduced"));
         }
     }
 }
