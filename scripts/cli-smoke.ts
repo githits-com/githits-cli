@@ -4538,6 +4538,12 @@ async function runVulnerabilityCliSubset(
           `${context}: missing unresolved check`,
         );
       for (const finding of assessment.findings) {
+        if (options.target.kind === "native") {
+          assert(
+            Array.isArray(finding.fixedInVersions),
+            `${context}: missing publisher fix array`,
+          );
+        }
         const urls = finding.advisoryPublications.map(
           (p: { url: string }) => p.url,
         );
