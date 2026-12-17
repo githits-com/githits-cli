@@ -941,6 +941,13 @@ even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
+## Release profile
+
+The workspace release profile optimizes for size and strips symbols from
+native builds. Keep panic unwinding so terminal and lock cleanup still runs.
+Direct release builds, native previews and npm rehearsals use this profile.
+For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
