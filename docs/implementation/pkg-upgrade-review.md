@@ -421,8 +421,8 @@ omitting redundant statuses. Generic unknown-detail messages appear below compac
 rows. Verbose batches reserve those messages for each package's detailed report,
 so they appear once. Each transitive package row gives the total affected count
 and labels the maximum severity separately, as in `2 affected, highest 8.7 high`.
-The maximum describes the most severe finding. For individual occurrences,
-use `pkg vulns --transitive --scope all`.
+The maximum describes the most severe affected advisory. For individual
+occurrences, use `pkg vulns --transitive --scope all`.
 
 The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;

@@ -9,6 +9,8 @@ use githits_api::{
     UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
 };
 
+use unicode_width::UnicodeWidthStr;
+
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
 use crate::changelog::{analysis_notices, render_notice, render_statements};
 
@@ -1093,7 +1095,7 @@ impl Text {
             };
             let facts = format!("{} affected{highest}", package.affected_count);
             let row = format!("{heading} | {facts}");
-            if row.encode_utf16().count() <= self.options.width {
+            if row.width() <= self.options.width {
                 self.line(&row, "");
             } else {
                 self.line(&heading, "");

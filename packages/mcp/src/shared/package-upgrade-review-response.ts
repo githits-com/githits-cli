@@ -48,6 +48,7 @@ import {
 } from "./package-vulnerabilities-request.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { terminalWidth } from "./terminal-width.js";
 import {
   formatAssessmentUncertainty,
   formatVulnerabilityAssessmentReason,
@@ -1637,8 +1638,9 @@ function formatTransitivePackageLines(
   const heading = `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")}`;
   const facts = `${pkg.affectedCount} affected${highest ? `, highest ${highest}` : ""}`;
   const row = `${heading} | ${facts}`;
-  const lines = [row.length <= width ? row : heading];
-  if (row.length > width) appendWrappedText(lines, "      ", facts, width);
+  const fits = terminalWidth(row) <= width;
+  const lines = [fits ? row : heading];
+  if (!fits) appendWrappedText(lines, "      ", facts, width);
   const ids = [
     ...new Set([
       ...pkg.advisoryIds,
