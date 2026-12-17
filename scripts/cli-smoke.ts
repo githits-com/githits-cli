@@ -3820,13 +3820,31 @@ export function compareVulnerabilityText(
   // without indentation. Keep the edit date and coverage caveat independent.
   const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
   if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
-    const stripped = expected.replace(
+    const sample = expected.match(
       /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
-      "",
-    );
-    if (stripped !== expected) {
+    )?.[0];
+    if (sample) {
       known.push("excluded advisory sample");
-      expected = stripped;
+      expected = expected.replace(sample, "");
+      // Only remove the bibliography if every entry belongs to the omitted sample.
+      const sources = expected.match(
+        /\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/,
+      )?.[0];
+      if (sources && !actual.includes("Advisory sources\n")) {
+        const references = new Set(
+          Array.from(sample.matchAll(/\[([\d,]+)\]/g), ([, ids]) =>
+            ids!.split(","),
+          ).flat(),
+        );
+        const entries = Array.from(
+          sources.matchAll(/^ {2}\[(\d+)\]/gm),
+          ([, id]) => id!,
+        );
+        if (entries.length && entries.every((id) => references.has(id))) {
+          known.push("advisory publications");
+          expected = expected.replace(sources, "");
+        }
+      }
     }
   }
   if (
@@ -3835,15 +3853,6 @@ export function compareVulnerabilityText(
   ) {
     known.push("latest advisory edit");
     expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
-  }
-  if (
-    known.includes("excluded advisory sample") &&
-    /^No known direct vulnerabilities found/m.test(expected) &&
-    !actual.includes("Advisory sources\n") &&
-    expected.includes("Advisory sources\n")
-  ) {
-    known.push("advisory publications");
-    expected = expected.replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "");
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");

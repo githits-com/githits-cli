@@ -2091,11 +2091,22 @@ it("isolates missing REST sample fields while preserving the negative decision",
   expect(compareVulnerabilityText(native, reference)).toEqual({
     known: [
       "excluded advisory sample",
-      "latest advisory edit",
       "advisory publications",
+      "latest advisory edit",
     ],
     unexpected: [],
   });
+  const incomplete = "No confirmed vulnerabilities affect this version.";
+  expect(
+    compareVulnerabilityText(
+      native.replace(base, incomplete),
+      reference.replace(base, incomplete),
+    ).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(native, reference + "\n  [2] unrelated source")
+      .unexpected,
+  ).toEqual(["terminal text"]);
   expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
     "terminal text",
   ]);
