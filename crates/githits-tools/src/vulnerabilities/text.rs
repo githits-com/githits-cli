@@ -754,7 +754,7 @@ impl VulnerabilityOutcome {
             } else {
                 lines.push(title);
             }
-            let detail = |lines: &mut Vec<String>, name: &str, value: &str| {
+            let mut detail = |name: &str, value: &str| {
                 let prefix = format!("{indent}{name:<15}");
                 lines.push(wrap_words(
                     value,
@@ -765,14 +765,9 @@ impl VulnerabilityOutcome {
             };
             if row.assessment_status == "affected" {
                 if !row.matched_affected_version_ranges.is_empty() {
-                    detail(
-                        &mut lines,
-                        "matched",
-                        &list(&row.matched_affected_version_ranges),
-                    );
+                    detail("matched", &list(&row.matched_affected_version_ranges));
                 }
                 detail(
-                    &mut lines,
                     "nearest fix",
                     row.nearest_fixed_version
                         .as_deref()
@@ -783,20 +778,20 @@ impl VulnerabilityOutcome {
                     && !fixes.is_empty()
                     && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
                 {
-                    detail(&mut lines, "reported fixes", &list(fixes));
+                    detail("reported fixes", &list(fixes));
                 }
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
-                detail(&mut lines, "reason", "This finding could not be evaluated.");
+                detail("reason", "This finding could not be evaluated.");
             } else {
                 for reason in &row.assessment_reasons {
-                    detail(&mut lines, "reason", &assessment_reason(reason));
+                    detail("reason", &assessment_reason(reason));
                 }
             }
             if options.verbose
                 && let Some(ids) = &row.aliases
                 && !ids.is_empty()
             {
-                detail(&mut lines, "aliases", &list(ids));
+                detail("aliases", &list(ids));
             }
         }
         if page.truncated && self.query.compact_mcp {
