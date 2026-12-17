@@ -267,6 +267,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -360,6 +361,7 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -537,6 +539,7 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -1210,6 +1213,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -2162,4 +2166,61 @@ async fn fatal_source_error_stops_before_the_next_group() {
     args.details = Some(true);
     let error = args.prepare().unwrap().run(&api).await.err().unwrap();
     assert_eq!(error.code, "AUTH_REQUIRED");
+}
+
+#[tokio::test]
+async fn source_checks_keep_empty_and_partial_independent_of_findings() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &[]);
+    let counts = &mut regular["vulnerabilities"]["summary"];
+    counts["assessment_status"] = json!("non_affecting");
+    counts["current_version_affected"] = json!(false);
+    counts["source_checks"] = json!([
+        {"source":"cve_list_packages","status":"empty","refresh":"partial","last_success_at":"2026-01-02T00:00:00Z"},
+        {"source":"osv_repository","status":"partial","refresh":null}
+    ]);
+    for verbose in [false, true] {
+        let api = Fixture::new([Ok(regular.clone())]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(verbose);
+        let report = args.prepare().unwrap().run(&api).await.unwrap();
+        assert!(api.calls.lock().unwrap()[0].fields.contains(&Coverage));
+        let data = report.json();
+        let summary = &data["summary"];
+        assert!(summary.get("sourceCoverage").is_none());
+        assert!(summary.get("feedFreshness").is_none());
+        let text = report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose,
+            width: 40,
+            color: false,
+        });
+        assert!(!text.contains("feed freshness unavailable"));
+        assert!(text.contains("Check current maintainer advisories"));
+        if verbose {
+            assert_eq!(
+                summary["corpusChecks"],
+                json!([
+                    {"corpus":"CVE_LIST_PACKAGES","state":"EMPTY","acquisitionStatus":"PARTIAL",
+                        "lastSuccessAt":"2026-01-02T00:00:00Z","lastFullSuccessAt":null},
+                    {"corpus":"OSV_REPOSITORY","state":"PARTIAL","acquisitionStatus":null,
+                        "lastSuccessAt":null,"lastFullSuccessAt":null}
+                ])
+            );
+            assert!(text.contains("CVE compatible import: no records,\n  refresh partial, success 2026-01-02\n  00:00Z\nOSV repository: partial"),"{text}");
+        } else {
+            assert_eq!(
+                summary["corpusChecks"],
+                json!({
+                    "CVE_LIST_PACKAGES":{"state":"EMPTY","refresh":"PARTIAL"},
+                    "OSV_REPOSITORY":{"state":"PARTIAL"}
+                })
+            );
+            assert!(
+                text.contains("Empty: CVE (refresh partial) | Partial:\n  OSV repo"),
+                "{text}"
+            );
+        }
+    }
 }

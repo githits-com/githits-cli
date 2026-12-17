@@ -30,6 +30,7 @@ pub enum VulnerabilityGroup {
     Lifecycle,
     Summary,
     Coverage,
+    SourceChecks,
     Advisories,
     Related,
     UpgradePaths,
@@ -45,6 +46,7 @@ impl VulnerabilityGroup {
         match self {
             Self::Lifecycle => "lifecycle",
             Self::Summary => "vulnerabilities.summary",
+            Self::SourceChecks => "vulnerabilities.source_checks",
             Self::Coverage => "vulnerabilities.coverage",
             Self::Advisories => "vulnerabilities.advisories",
             Self::Related => "vulnerabilities.related",
@@ -171,6 +173,8 @@ pub struct VulnerabilityPublication {
 
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilitySummary {
+    #[serde(default)]
+    pub source_checks: Vec<SourceCheck>,
     pub affected_vulnerability_count: u64,
     pub regular_affected_vulnerability_count: u64,
     pub bundled_group_count: u64,
@@ -184,6 +188,16 @@ pub struct VulnerabilitySummary {
     pub assessment_reasons: Vec<String>,
     #[serde(default)]
     pub coverage_gaps: Vec<VulnerabilityCoverageGap>,
+}
+
+/// A local advisory lookup and the independently reported collection history.
+#[derive(Debug, Deserialize)]
+pub struct SourceCheck {
+    pub source: String,
+    pub status: String,
+    pub refresh: Option<String>,
+    pub last_success_at: Option<String>,
+    pub last_full_success_at: Option<String>,
 }
 
 /// An unresolved advisory check and the available recovery step.

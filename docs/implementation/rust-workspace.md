@@ -273,6 +273,15 @@ direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+Package overviews select `security.source_checks`. Vulnerability reports select
+`vulnerabilities.source_checks` on the first page only. Both selectors include
+known collection times. The shared formatter maps status `found` to the existing
+`READ` state in JSON. Compact text groups sources by lookup status in first-seen order.
+Verbose text shows the lookup and collection history independently. Compact
+JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
+including nullable collection times. A lookup can find records even when a
+refresh failed or no advisory affects the release.
+
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
@@ -335,11 +344,12 @@ higher fix when available, and original links. Verbose text skips a repeated
 publisher fix when the nearest fix already gives the entire list.
 The API does not expose graph calculation time, per-package excluded counts,
 full historical advisory ranges, dates, or the full list of checked higher fixes.
-The native projection shares the direct scope, fix evidence, candidate status
-and unknown feed coverage semantics. The upgrade review action uses the sole
+The native projection shares the direct scope, fix evidence and candidate status.
+A report with no affected findings marks source coverage and feed freshness
+unknown only when no source checks are supplied. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
 has zero or multiple candidates. The REST projection lacks the GraphQL
-corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
+publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
@@ -461,11 +471,10 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, advisory history and `selected_version.lifecycle`. All modes select
-`security.assessment` for counts, completion and reasons. Array lookups also
-select `security.coverage_gaps`, which only the batch route accepts. Both
-paths render supplied gaps with the same advisory guidance as the vulnerability
-report. When only reasons are available, an incomplete assessment explains
+metadata, advisory history and `selected_version.lifecycle`. Both single and
+batch requests select `security.assessment` for counts, completion and reasons
+and `security.coverage_gaps` for unresolved advisory checks. Both paths
+render supplied gaps with the same guidance as the vulnerability report. When only reasons are available, an incomplete assessment explains
 them without inventing advisory IDs. The package summary JSON keeps each
 gap's check, reason, message, next step and optional retry time.
 
