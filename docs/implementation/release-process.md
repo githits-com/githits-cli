@@ -350,7 +350,7 @@ detect corruption, they do not establish publisher identity.
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64|Linux-aarch64) archive="githits-$(uname -m)-unknown-linux-musl.tar.gz"
          sha256sum -c "$archive.sha256" ;;
-  Darwin-arm64) archive=githits-aarch64-apple-darwin.tar.gz
+  Darwin-*) archive=githits-aarch64-apple-darwin.tar.gz
           shasum -a 256 -c "$archive.sha256" ;;
   *) false ;;
 esac &&
@@ -372,8 +372,8 @@ bin="$HOME/.local/githits-preview/githits"
 "$bin" pkg info npm:express
 ```
 
-On Windows, run PowerShell from the download directory. Choose the native
-architecture even when running an emulated shell.
+On Windows, run PowerShell 7 from the download directory. This selects the
+native architecture even in an emulated shell.
 
 ```powershell
 $cpu = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
@@ -393,9 +393,9 @@ $bin = Join-Path $dir "githits.exe"
 & $bin pkg info npm:express
 ```
 
-The preview shares existing credentials and settings. Run `"$bin" login`
-(`& $bin login` in PowerShell) if
-needed, including when a recovery message suggests npm login. Disable
+The preview shares existing credentials and settings. If you need to sign in,
+use the preview executable even when a recovery message suggests npm login.
+Run `"$bin" login` on POSIX or `& $bin login` in PowerShell. Disable
 other GitHits servers for the test session and restart the agent after
 setup. For Claude Code, run this from the test project to keep the absolute
 path in your local settings.
@@ -404,12 +404,19 @@ path in your local settings.
 claude mcp add --scope local githits-preview -- "$bin" mcp
 ```
 
-For Codex, add this to `~/.codex/config.toml`, replacing `/path/githits`
-with the absolute path printed by `"$bin" mcp` in a terminal.
+In PowerShell use the executable path stored in `$bin`.
+
+```powershell
+claude mcp add --scope local githits-preview -- $bin mcp
+```
+
+For Codex, add the following to `~/.codex/config.toml`. Replace `/path/githits`
+with the absolute path printed by `"$bin" mcp` on POSIX or `& $bin mcp` in
+PowerShell. Keep the single quotes so Windows backslashes stay literal.
 
 ```toml
 [mcp_servers.githits-preview]
-command = "/path/githits"
+command = '/path/githits'
 args = ["mcp"]
 ```
 
