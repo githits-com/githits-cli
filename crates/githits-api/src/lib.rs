@@ -506,7 +506,11 @@ impl ApiClient {
             }),
             // A partial body cannot authorize refresh. Keep confirmed rejections by status.
             Err(_) if let Some(rejection) = status.filter(|s| s.is_client_error()) => {
-                Err(ApiError::from_response(rejection, &[], retry_after_seconds))
+                Ok(ApiResponse {
+                    status: rejection,
+                    bytes: Vec::new(),
+                    retry_after_seconds,
+                })
             }
             Err(error) if error.is_connect() => Err(ApiError::Connect),
             Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
@@ -750,6 +754,25 @@ mod tests {
             .unwrap_err();
         server.await.unwrap();
         error
+    }
+
+    #[tokio::test]
+    async fn partial_advisory_rejection_keeps_the_http_status_and_delay() {
+        use crate::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest};
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let result = api.advisory(AdvisoryRequest::new("fixture").unwrap()).await;
+        server.await.unwrap();
+        assert!(matches!(
+            result,
+            Err(AdvisoryError::Http {
+                status: 429,
+                retry_after_seconds: Some(17)
+            })
+        ));
     }
 
     #[tokio::test]

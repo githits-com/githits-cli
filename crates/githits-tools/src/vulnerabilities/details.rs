@@ -23,6 +23,8 @@ struct SourceError {
     retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u128>,
 }
 
 type SourceResult = Result<Option<SourceAdvisory>, SourceError>;
@@ -36,6 +38,7 @@ fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) ->
         message: format!("Current OSV source unavailable ({code})."),
         retryable,
         retry_after_seconds,
+        timeout_ms: None,
     })
 }
 
@@ -59,6 +62,12 @@ fn source_result(
         }
         Err(AdvisoryError::Transport(ApiError::Connect | ApiError::Network)) => {
             unavailable("UPSTREAM_ERROR", true, None)
+        }
+        Err(AdvisoryError::Transport(ApiError::RequestDeadline(duration))) => {
+            unavailable("TIMEOUT", true, None).map_err(|error| SourceError {
+                timeout_ms: Some(duration.as_millis()),
+                ..error
+            })
         }
         Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
         Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
@@ -363,5 +372,30 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
             &format!("Content normalization: {status}{changes}"),
             "  ",
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_source_timeout_keeps_the_package_verdict() {
+        for (error, expected) in [
+            (
+                ApiError::RequestDeadline(std::time::Duration::from_secs(250)),
+                Some(250000),
+            ),
+            (ApiError::Timeout, None),
+        ] {
+            let result = source_result("fixture", Err(AdvisoryError::Transport(error))).unwrap();
+            let Err(error) = result else {
+                panic!("missing diagnostic");
+            };
+            let value = json!(error);
+            assert_eq!(value["code"], "TIMEOUT");
+            assert_eq!(value["retryable"], true);
+            assert_eq!(value.get("timeoutMs").and_then(Value::as_u64), expected);
+        }
     }
 }
