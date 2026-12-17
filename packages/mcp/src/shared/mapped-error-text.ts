@@ -92,7 +92,11 @@ export function formatMappedErrorText(
       const choices = available ?? suggestions;
       if (
         choices.length &&
-        !(choices.length === 1 && details.action) &&
+        !(
+          choices.length === 1 &&
+          choices[0] === suggestions[0] &&
+          details.action
+        ) &&
         !listsAlternatives(mapped.message, choices)
       ) {
         const label = available

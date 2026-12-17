@@ -240,6 +240,21 @@ describe("readable non-indexing recovery", () => {
     expect(partial).not.toContain(commit);
   });
 
+  it("keeps a ref-only choice when the retry uses a published version", () => {
+    const text = formatMappedErrorText({
+      code: "VERSION_NOT_FOUND",
+      message: "Missing.",
+      details: {
+        side: "to",
+        availableVersions: [{ ref: "main" }],
+        publishedVersions: ["2.0.0", "1.0.0"],
+        action: 'Retry code_diff with to="2.0.0".',
+      },
+    });
+    expect(text).toContain("Available versions/refs: main");
+    expect(text).toEndWith('Retry code_diff with to="2.0.0".');
+  });
+
   it("shows package versions without claiming they are indexed", () => {
     const text = formatMappedErrorText({
       code: "VERSION_NOT_FOUND",
