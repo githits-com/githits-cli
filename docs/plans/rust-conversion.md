@@ -197,8 +197,6 @@ to qualify the candidate.
   Require SIGINT (shell status 130), no stack or partial writes, and status
   zero for ordinary decline and Ctrl-D. The rehearsal compares other process
   statuses separately.
-- Include third-party notices in each platform package and verify them
-  after unpacking, including CDLA-Permissive-2.0 for bundled Linux roots.
 
 ### Signing and release
 

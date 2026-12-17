@@ -21,6 +21,8 @@ import { dirname, join, resolve } from "node:path";
 import root from "../package.json";
 import { targets } from "../src/cli/native-targets.mjs";
 
+import { checkNotices, noticesFile } from "./native-npm/notices.ts";
+
 const checkout = resolve(import.meta.dir, "..");
 const { dependencies, devDependencies, scripts, workspaces, ...metadata } =
   root;
@@ -94,7 +96,7 @@ type Target = (typeof targets)[number];
 async function stagePlatform(
   dir: string,
   target: Target,
-  binary: string,
+  input: string,
 ): Promise<void> {
   await mkdir(join(dir, "bin"), { recursive: true });
   await writeManifest(dir, {
@@ -103,10 +105,11 @@ async function stagePlatform(
     os: [target.os],
     cpu: [target.cpu],
     license: root.license,
-    files: [target.executable],
+    files: [target.executable, noticesFile],
   });
   await copyFile(join(checkout, "LICENSE"), join(dir, "LICENSE"));
-  await copyFile(binary, join(dir, target.executable));
+  await copyFile(join(input, noticesFile), join(dir, noticesFile));
+  await copyFile(join(input, target.executable), join(dir, target.executable));
   await chmod(join(dir, target.executable), 0o755);
 }
 
@@ -127,6 +130,7 @@ async function pack(
   dir: string,
   out: string,
   executable: string,
+  platform?: Target,
 ): Promise<void> {
   const files = await packageFiles(dir);
   const filename = execFileSync(
@@ -147,6 +151,8 @@ async function pack(
   execFileSync("tar", ["-xzf", join(out, filename), "-C", unpack]);
   const pkg = join(unpack, "package");
   assert.deepEqual(await packageFiles(pkg), files);
+  if (platform)
+    checkNotices(platform.os, await readFile(join(pkg, noticesFile), "utf8"));
   for (const file of files)
     assert.equal(
       await digest(join(pkg, file)),
@@ -176,8 +182,8 @@ export async function stageNativePackages(
     try {
       for (const t of targets) {
         const dir = join(temp, t.triple);
-        await stagePlatform(dir, t, join(input, t.triple, t.executable));
-        await pack(dir, archives, t.executable);
+        await stagePlatform(dir, t, join(input, t.triple));
+        await pack(dir, archives, t.executable, t);
       }
       const dir = join(temp, "launcher");
       await stageLauncher(dir);

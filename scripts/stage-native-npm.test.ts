@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
+import { checkNotices, noticesFile } from "./native-npm/notices.ts";
 import { withCleanup } from "./smoke-cleanup.ts";
 import { stageLauncher } from "./stage-native-npm.ts";
 
@@ -173,6 +174,14 @@ it("launches the matching optional package locally with unchanged streams, argv,
   });
 }, 20000);
 
+const roots =
+  "webpki-root-certs v1.0.12 (CDLA-Permissive-2.0) — LICENSE\n\n# Community Data License Agreement - Permissive - Version 2.0";
+it("requires the Linux root attribution and license text", () => {
+  expect(() => checkNotices("linux", roots.split("\n")[0]!)).toThrow();
+  expect(() => checkNotices("linux", roots.split("\n")[2]!)).toThrow();
+  expect(() => checkNotices("win32", "  ")).toThrow();
+});
+
 it.skipIf(process.platform === "win32")(
   "packs only the launcher and restricted platform payloads outside the workspace",
   async () => {
@@ -187,6 +196,10 @@ it.skipIf(process.platform === "win32")(
         const dir = join(input, target.triple);
         await mkdir(join(dir, "bin"), { recursive: true });
         await writeFile(join(dir, target.executable), target.triple);
+        await writeFile(
+          join(dir, noticesFile),
+          target.os === "linux" ? roots : `${target.triple} notices`,
+        );
       }
       const last = targets.at(-1)!;
       const path = join(input, last.triple, last.executable);
@@ -228,6 +241,7 @@ it.skipIf(process.platform === "win32")(
             .sort(),
         ).toEqual([
           "package/LICENSE",
+          `package/${noticesFile}`,
           `package/${target.executable}`,
           "package/package.json",
         ]);
@@ -238,6 +252,11 @@ it.skipIf(process.platform === "win32")(
             { encoding: "utf8" },
           ),
         ).toBe(target.triple);
+        expect(
+          execFileSync("tar", ["-xOf", archive, `package/${noticesFile}`], {
+            encoding: "utf8",
+          }),
+        ).toBe(target.os === "linux" ? roots : `${target.triple} notices`);
       }
     } finally {
       await rm(root, { recursive: true, force: true });

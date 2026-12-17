@@ -1,0 +1,94 @@
+import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
+
+export const noticesFile = "THIRD-PARTY-NOTICES.txt";
+
+interface Crate {
+  name: string;
+  version: string;
+  license: string;
+  manifest_path: string;
+  source: string | null;
+}
+
+function cargo(args: string[]): string {
+  return execFileSync("cargo", [...args, "--locked", "--offline"], {
+    cwd: join(import.meta.dir, "../.."),
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+}
+
+/** Use the target's normal dependency graph, excluding tests and build tools. */
+export async function platformNotices(triple: string): Promise<string> {
+  const { packages }: { packages: Crate[] } = JSON.parse(
+    cargo(["metadata", "--format-version", "1"]),
+  );
+  const byId = new Map(packages.map((p) => [`${p.name} v${p.version}`, p]));
+  const tree = cargo([
+    "tree",
+    "-p",
+    "githits",
+    "--target",
+    triple,
+    "--edges",
+    "normal",
+    "--prefix",
+    "none",
+  ]);
+  const ids = new Set(
+    tree
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.split(" ", 2).join(" ")),
+  );
+  // Share identical texts while keeping every crate and bundled attribution.
+  const texts = new Map<string, string[]>();
+  for (const id of [...ids].sort()) {
+    const pkg = byId.get(id);
+    assert(pkg, id);
+    if (!pkg.source) continue;
+    const root = dirname(pkg.manifest_path);
+    const files = (
+      await readdir(root, { recursive: true, withFileTypes: true })
+    )
+      .filter(
+        (f) =>
+          f.isFile() &&
+          /^(licen[cs]e|copying|notice|copyright|unlicense)([._-]|$)/i.test(
+            f.name,
+          ),
+      )
+      .map((f) =>
+        relative(root, join(f.parentPath, f.name)).split(sep).join("/"),
+      )
+      .sort();
+    assert(files.length, `Missing license for ${id}`);
+    for (const file of files) {
+      const text = (await readFile(join(root, file), "utf8")).trim();
+      assert(text, `Empty ${file} for ${id}`);
+      const owners = texts.get(text) ?? [];
+      owners.push(`${id} (${pkg.license}) — ${file}`);
+      texts.set(text, owners);
+    }
+  }
+  return [...texts]
+    .map(([text, owners]) => `${owners.join("\n")}\n\n${text}\n`)
+    .join("\n--------\n\n");
+}
+
+export function checkNotices(os: string, text: string): void {
+  assert(text.trim(), "Missing third-party notices");
+  if (os === "linux") {
+    assert.match(
+      text,
+      /^webpki-root-certs v\S+ \(CDLA-Permissive-2\.0\) — LICENSE$/m,
+    );
+    assert.match(
+      text,
+      /Community Data License Agreement - Permissive - Version 2\.0/,
+    );
+  }
+}
