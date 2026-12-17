@@ -112,11 +112,12 @@ impl ResearchArgs {
                 {
                     return exit;
                 }
-                // Keep the default SIGINT behavior through login and credential refresh.
+                // The host protects a sent refresh. Credit warnings start only after submission.
                 // Prefer a completed answer over an interrupt in the same poll.
                 match authenticated_client().await {
                     Err(error) => Err(error.into()),
                     Ok(client) => {
+                        crate::interrupt::command_handles_interrupts();
                         let mut state = ResearchState::Idle;
                         let display = tokio::select! {
                             biased;

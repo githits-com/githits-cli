@@ -8,6 +8,7 @@ mod doctor;
 mod example;
 mod grep;
 mod init;
+mod interrupt;
 mod list;
 mod mcp;
 mod mcp_skill;
@@ -182,7 +183,9 @@ async fn main() -> ExitCode {
         operands |= arg == "--";
         operands || arg != "--no-color"
     });
-    let status = update_check::run(&args[1..], run_cli(&args)).await;
+    // Keep the large CLI future off the Windows main thread's 1 MiB stack.
+    let command = Box::pin(update_check::run(&args[1..], run_cli(&args)));
+    let status = interrupt::run(command).await;
     // A previous host login may have installed Tokio's SIGINT handler.
     // Finish terminal and notice cleanup before reporting prompt interruption.
     #[cfg(unix)]

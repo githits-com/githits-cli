@@ -159,25 +159,29 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     })
 }
 
-pub(super) async fn refresh(
+pub(super) async fn prepare_refresh(
     mcp_url: &str,
     client: &ClientRegistration,
     refresh_token: &str,
-) -> Result<RefreshedToken, RefreshError> {
+) -> Result<reqwest::RequestBuilder, RefreshError> {
     let http = transport()?;
     let endpoint = discover(&http, mcp_url)
         .await
         .map_err(DiscoveryError::refresh_failure)?
         .token;
+    Ok(http.post(endpoint).form(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", client.client_id.as_str()),
+        ("client_secret", client.client_secret.as_str()),
+        ("refresh_token", refresh_token),
+    ]))
+}
+
+pub(super) async fn refresh(
+    request: reqwest::RequestBuilder,
+) -> Result<RefreshedToken, RefreshError> {
     let started = Instant::now();
-    let response = http
-        .post(endpoint)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", client.client_id.as_str()),
-            ("client_secret", client.client_secret.as_str()),
-            ("refresh_token", refresh_token),
-        ])
+    let response = request
         .send()
         .await
         .map_err(|error| network_error(error, started))?;
