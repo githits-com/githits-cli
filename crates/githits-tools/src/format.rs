@@ -1,3 +1,4 @@
+mod license;
 pub(crate) mod lifecycle;
 mod overview;
 pub(crate) mod source;
@@ -166,7 +167,7 @@ pub fn format_json(result: &PackageResult) -> Value {
         "versionCount": package.version_count,
         "description": package.description,
         "license": overview::license(release),
-        "licenseInfo": release.license_info.as_ref().map(overview::license_json),
+        "licenseInfo": release.license_info.as_ref().map(license::project),
         "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,

@@ -32,6 +32,8 @@ pub enum DataGroup {
     AdvisoryHistory,
     RecentAdvisories,
     LicenseInfo,
+    LicenseEvidence,
+    LicenseArtifacts,
     RecentChangelogBodies,
     ChangelogMetadata,
     ChangelogBody,
@@ -53,6 +55,8 @@ impl DataGroup {
             Self::RegistryRepository => "selected_version.registry_repository",
             Self::RegistryLatestDifference => "selected_version.registry_latest_difference",
             Self::LicenseInfo => "selected_version.license_info",
+            Self::LicenseEvidence => "selected_version.license_info.evidence",
+            Self::LicenseArtifacts => "selected_version.license_info.artifacts",
             Self::RecentAdvisories => "advisory_history.recent",
             Self::RecentChangelogBodies => "selected_version.recent_changelogs.body",
             Self::AdvisoryHistory => "advisory_history",
@@ -249,6 +253,10 @@ pub struct PackageAdvisory {
 
 #[derive(Debug, Deserialize)]
 pub struct LicenseInfo {
+    pub publisher: Option<Vec<LicenseObservation>>,
+    pub inspection: Option<LicenseInspection>,
+    pub repository: Option<LicenseRepository>,
+    pub artifacts: Option<Vec<LicenseArtifact>>,
     pub identified_expression: Option<String>,
     pub release_value: Option<String>,
     pub display_value: Option<String>,
@@ -258,6 +266,55 @@ pub struct LicenseInfo {
     pub limitations: Vec<LicenseLimitation>,
     pub explanation: String,
     pub policy_evidence: Option<LicensePolicyEvidence>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseObservation {
+    pub field: String,
+    pub scope: String,
+    pub statements: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseInspection {
+    pub state: String,
+    pub causes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseRepository {
+    pub repository_url: String,
+    pub commit_sha: String,
+    pub status: String,
+    pub blockers: Option<Vec<String>>,
+    pub files: Vec<LicenseRead>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct LicenseRead {
+    pub target: String,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct LicenseArtifact {
+    pub archive_url: String,
+    pub files: Vec<LicenseArtifactFile>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct LicenseArtifactFile {
+    pub original_available: bool,
+    pub retrieval: LicenseRetrieval,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct LicenseRetrieval {
+    pub path: Option<String>,
+    pub archive_sha256: String,
 }
 
 #[derive(Debug, Deserialize)]

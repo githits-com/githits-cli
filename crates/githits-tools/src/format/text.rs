@@ -14,6 +14,8 @@ pub struct TextOptions {
     pub width: usize,
     pub color: bool,
     pub now: SystemTime,
+    /// Syntax for license file actions and full publisher statement hints.
+    pub read_syntax: crate::ReadSyntax,
     /// Host-formatted command for a release with unresolved advisories.
     pub unresolved_advisory_action: Option<fn(&str) -> String>,
 }
@@ -24,6 +26,7 @@ impl Default for TextOptions {
             width: 80,
             color: false,
             now: SystemTime::now(),
+            read_syntax: crate::ReadSyntax::Cli,
             unresolved_advisory_action: None,
         }
     }
@@ -308,7 +311,7 @@ pub(super) fn format_package_text(
     }
     if result.verbose {
         if let Some(info) = &release.license_info {
-            sections.push(super::overview::license_text(info, width));
+            sections.push(super::license::text(info, width, options.read_syntax));
         }
         if let Some(github) = &package.github_repository {
             let mut fields = Vec::new();

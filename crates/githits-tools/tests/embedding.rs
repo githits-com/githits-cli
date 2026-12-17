@@ -30,7 +30,7 @@ impl TestHost {
 }
 
 struct TestApi<'a> {
-    groups: &'static [DataGroup],
+    groups: &'a [DataGroup],
     fixture: &'a str,
 }
 
@@ -75,7 +75,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
-    DataGroup::LicenseInfo,
+    DataGroup::LicenseEvidence,
     DataGroup::RecentAdvisories,
     DataGroup::ChangelogBody,
     DataGroup::VersionRecovery,
@@ -89,10 +89,16 @@ const LATEST: &[DataGroup] = &[
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
-    DataGroup::LicenseInfo,
+    DataGroup::LicenseEvidence,
     DataGroup::RecentAdvisories,
     DataGroup::RecentChangelogBodies,
 ];
+fn with_artifacts(fields: &[DataGroup]) -> Vec<DataGroup> {
+    let mut groups = fields.to_vec();
+    groups.push(DataGroup::LicenseArtifacts);
+    groups
+}
+
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 const CORE_JS: &str = include_str!("core-js-2.6.12.json");
 const MINIMAL: &str = r#"{
@@ -320,7 +326,7 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
     let verbose = target
         .run(
             &TestApi {
-                groups: DETAILED,
+                groups: &with_artifacts(DETAILED),
                 fixture: CORE_JS,
             },
             Format::Text,
@@ -570,7 +576,7 @@ async fn changelog_identity_is_the_resolved_release_even_when_the_source_tag_dif
         fixture["selected_version"]["changelog"]["entry"]["version"] = version;
         let fixture = fixture.to_string();
         let api = TestApi {
-            groups: DETAILED,
+            groups: &with_artifacts(DETAILED),
             fixture: &fixture,
         };
         let output = target.run(&api, Format::Json, true).await.unwrap();
@@ -641,7 +647,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     let result = target
         .run(
             &TestApi {
-                groups: LATEST,
+                groups: &with_artifacts(LATEST),
                 fixture: &fixture.to_string(),
             },
             Format::Text,
@@ -935,7 +941,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     let detailed = target
         .run(
             &TestApi {
-                groups: LATEST,
+                groups: &with_artifacts(LATEST),
                 fixture: &wire,
             },
             Format::Json,
@@ -1048,4 +1054,122 @@ async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplica
             assert!(!text.contains("Advisory corpus coverage"));
         }
     }
+}
+
+#[tokio::test]
+async fn license_observations_keep_repository_paths_and_archive_coordinates_exact() {
+    use githits_tools::ReadSyntax;
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let target = format!("github:example/project@{sha}");
+    let long = "🦀".repeat(205);
+    let url = format!("https://example.org/{}", "u".repeat(210));
+    fixture["selected_version"]["license_info"] = json!({
+        "identified_expression":null, "kind":"context", "status":"classified", "limitations":[], "explanation":"No expression",
+        "publisher":[
+            {"field":"license","scope":"FUTURE_SCOPE","statements":["License text","https://example.org/license"]},
+            {"field":"licenses","scope":"repository_manifest","statements":[]},
+            {"field":"license","scope":"release","statements":[long,url]}
+        ],
+        "inspection":{"state":"future_state","causes":["http_error","404"]},
+        "repository":{"repository_url":"https://github.com/example/project","commit_sha":sha,"status":"future_status",
+            "blockers":["LICENSES"],"files":[{"target":target,"path":"licenses/  NOTICE"},{"target":target,"path":"-file:12"},{"target":target,"path":null}]},
+        "artifacts":[{"archive_url":"https://example.org/pkg.zip","files":[
+            {"original_available":true,"retrieval":{"path":"./License  Terms.txt","archive_sha256":"a".repeat(64)}},
+            {"original_available":false,"retrieval":{"path":null,"archive_sha256":"a".repeat(64)}}
+        ]}]
+    });
+    let package = Target::parse("npm:tiny").unwrap();
+    let result = package
+        .run(
+            &TestApi {
+                groups: &with_artifacts(LATEST),
+                fixture: &fixture.to_string(),
+            },
+            Format::Json,
+            true,
+        )
+        .await
+        .unwrap();
+    let data = format_json(&result);
+    let info = &data["licenseInfo"];
+    let rows = &info["publisherEvidence"]["observations"];
+    assert_eq!(
+        rows[1]["observation"],
+        json!({"field":"licenses","scope":"REPOSITORY_MANIFEST","statements":[]})
+    );
+    assert_eq!(rows[2]["observation"]["statements"][0], long);
+    assert_eq!(
+        info["repositoryInspectionAttempt"],
+        json!({"state":"future_state","cause":["http_error","404"]})
+    );
+    let repo = &info["repositoryEvidence"];
+    assert_eq!(repo["fileSelection"]["blockers"][0]["path"], "LICENSES");
+    assert_eq!(
+        repo["files"][0]["readTarget"],
+        json!({"target":target,"path":"licenses/  NOTICE"})
+    );
+    assert_eq!(
+        repo["files"][2]["readTarget"].get("path"),
+        Some(&Value::Null)
+    );
+    let file = &info["publishedArtifacts"][0]["files"][0];
+    assert_eq!(
+        file,
+        &json!({"originalAvailable":true,"retrieval":{"path":"./License  Terms.txt","archiveSha256":"a".repeat(64)}})
+    );
+    for (syntax, hint, action) in [
+        (
+            ReadSyntax::Cli,
+            "--json",
+            format!("githits read '{target}' 'licenses/  NOTICE'"),
+        ),
+        (
+            ReadSyntax::Mcp,
+            r#"format="json""#,
+            format!(r#"read target="{target}" path="licenses/  NOTICE""#),
+        ),
+    ] {
+        let text = format_text(
+            &result,
+            TextOptions {
+                read_syntax: syntax,
+                ..Default::default()
+            },
+        );
+        assert!(text.contains("Publisher license (FUTURE_SCOPE): License text"));
+        assert!(text.contains(&url));
+        assert!(text.contains(&"🦀".repeat(160)));
+        assert!(!text.contains(&long));
+        assert!(text.contains(hint));
+        assert!(text.contains(&action));
+        if syntax == ReadSyntax::Cli {
+            assert!(text.contains("--literal-path -- '-file:12'"));
+        }
+        assert!(text.contains(r#"Member: "./License  Terms.txt" (original available)"#));
+        assert!(text.contains("Member: path unavailable (original unavailable)"));
+        assert!(text.contains("Recorded checkout: future_state / http_error / 404"));
+        assert!(!text.contains("reader revision"));
+    }
+    let license = &mut fixture["selected_version"]["license_info"];
+    license["publisher"] = json!([]);
+    license["inspection"] = Value::Null;
+    license["repository"] = Value::Null;
+    license.as_object_mut().unwrap().remove("artifacts");
+    let result = package
+        .run(
+            &TestApi {
+                groups: LATEST,
+                fixture: &fixture.to_string(),
+            },
+            Format::Json,
+            false,
+        )
+        .await
+        .unwrap();
+    let info = &format_json(&result)["licenseInfo"];
+    assert_eq!(info["publisherEvidence"], json!({"observations":[]}));
+    assert_eq!(info.get("repositoryInspectionAttempt"), Some(&Value::Null));
+    assert_eq!(info.get("repositoryEvidence"), Some(&Value::Null));
+    assert!(info.get("publishedArtifacts").is_none());
 }

@@ -471,12 +471,22 @@ an explicit selection or an assessment marked non-latest uses
 `vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
 `vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
 history unchanged.
-All modes request `selected_version.license_info` to distinguish a default
-display label from a release license. Compact text requests only the history
-total. JSON and verbose text also request `advisory_history.recent`. JSON
-retains the public explanation
-and qualified policy terms when available. Publisher observations, repository
-inspection and archive members are unavailable from this selector.
+
+Compact text selects `selected_version.license_info` for the display label or
+release license. JSON and verbose text select its `.evidence` group, which
+includes the base facts, publisher statements, recorded checkout and repository
+evidence. The read formatter renders exact file locators for search and license
+reports. Set `TextOptions.read_syntax` for the calling host.
+
+Only explicit verbose requests select `selected_version.license_info.artifacts`.
+This can initiate acquisition of missing originals. Native output preserves the
+archive URL, raw member path, original availability and SHA-256. It omits the
+reader revision, an implementation detail absent from the public response.
+Neither host requests file content.
+
+Compact text requests only the advisory history total. JSON and verbose text
+also request `advisory_history.recent`. JSON retains the public explanation
+and qualified policy terms when available.
 Default lookups in these detailed modes request `selected_version.recent_changelogs.body`
 for up to three summaries. Explicit versions request only the selected-release
 changelog body and include `version_recovery` in all modes for registry latest
