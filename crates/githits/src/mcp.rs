@@ -875,12 +875,12 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     };
     let result = if name == "search_status" {
         match SearchStatusInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute_status(input).await,
+            Ok(input) => crate::search::execute_status(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     } else {
         match SearchInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute(input).await,
+            Ok(input) => crate::search::execute(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     };

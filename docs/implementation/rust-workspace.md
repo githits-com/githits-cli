@@ -547,11 +547,13 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. Start and status select the same hit highlights, repository
-evidence, documentation previews, read actions, locator details, source
-indexing status, resolution details and aggregate progress estimates. The
-child groups select their parents. The highlights group is atomic even when
-only title spans are consumed. Summary text cannot substitute for a preview.
+status action. Pass the output format and text options to `run()`. Start and
+status select the same repository evidence, documentation previews, read
+actions, locator details, source indexing status, resolution details and
+aggregate progress estimates. The child groups select their parents.
+Only JSON and colored text select the hit highlights group for title spans.
+Matched source lines and documentation previews retain their own highlights
+in every mode. Summary text cannot substitute for a preview.
 
 `SearchOutcome::text()` uses the typed observation to render provenance,
 coverage, preparation, semantic scopes, numbered source and preview text.
