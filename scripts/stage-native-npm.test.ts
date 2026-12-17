@@ -175,10 +175,16 @@ it("launches the matching optional package locally with unchanged streams, argv,
 }, 20000);
 
 const roots =
-  "webpki-root-certs v1.0.12 (CDLA-Permissive-2.0) — LICENSE\n\n# Community Data License Agreement - Permissive - Version 2.0";
+  "webpki-root-certs v1.0.12 (CDLA-Permissive-2.0) — LICENSE\n\n" +
+  (await Bun.file(
+    join(import.meta.dir, "native-npm/CDLA-Permissive-2.0.txt"),
+  ).text());
 it("requires the Linux root attribution and license text", () => {
   expect(() => checkNotices("linux", roots.split("\n")[0]!)).toThrow();
   expect(() => checkNotices("linux", roots.split("\n")[2]!)).toThrow();
+  expect(() =>
+    checkNotices("linux", roots.split("\n").slice(0, 3).join("\n")),
+  ).toThrow();
   expect(() => checkNotices("win32", "  ")).toThrow();
 });
 
@@ -201,6 +207,14 @@ it.skipIf(process.platform === "win32")(
           target.os === "linux" ? roots : `${target.triple} notices`,
         );
       }
+      const linux = targets.find((t) => t.os === "linux")!;
+      const notice = join(input, linux.triple, noticesFile);
+      await writeFile(notice, roots.split("\n").slice(0, 3).join("\n"));
+      await expect(stageNativePackages(input, out)).rejects.toThrow(
+        "Missing full CDLA",
+      );
+      expect(await readdir(root)).toEqual(["input"]);
+      await writeFile(notice, roots);
       const last = targets.at(-1)!;
       const path = join(input, last.triple, last.executable);
       await rm(path);

@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
@@ -24,7 +25,7 @@ function cargo(args: string[]): string {
 /** Use the target's normal dependency graph, excluding tests and build tools. */
 export async function platformNotices(triple: string): Promise<string> {
   const { packages }: { packages: Crate[] } = JSON.parse(
-    cargo(["metadata", "--format-version", "1"]),
+    cargo(["metadata", "--filter-platform", triple, "--format-version", "1"]),
   );
   const byId = new Map(packages.map((p) => [`${p.name} v${p.version}`, p]));
   const tree = cargo([
@@ -57,7 +58,7 @@ export async function platformNotices(triple: string): Promise<string> {
       .filter(
         (f) =>
           f.isFile() &&
-          /^(licen[cs]e|copying|notice|copyright|unlicense)([._-]|$)/i.test(
+          /^(licen[cs]e|copying|(?:third[._-]?party[._-]?)?notices?|copyright|unlicense)([._-]|$)/i.test(
             f.name,
           ),
       )
@@ -86,9 +87,15 @@ export function checkNotices(os: string, text: string): void {
       text,
       /^webpki-root-certs v\S+ \(CDLA-Permissive-2\.0\) — LICENSE$/m,
     );
-    assert.match(
-      text,
-      /Community Data License Agreement - Permissive - Version 2\.0/,
+    const cdla = readFileSync(
+      join(import.meta.dir, "CDLA-Permissive-2.0.txt"),
+      "utf8",
+    );
+    assert(
+      text
+        .replaceAll("\r\n", "\n")
+        .includes(cdla.replaceAll("\r\n", "\n").trim()),
+      "Missing full CDLA-Permissive-2.0 terms",
     );
   }
 }

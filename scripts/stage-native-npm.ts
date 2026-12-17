@@ -171,6 +171,12 @@ export async function stageNativePackages(
     (await readdir(input)).sort(),
     targets.map((t) => t.triple).sort(),
   );
+  for (const t of targets) {
+    checkNotices(
+      t.os,
+      await readFile(join(input, t.triple, noticesFile), "utf8"),
+    );
+  }
   const temp = await mkdtemp(join(tmpdir(), "githits-npm-"));
   try {
     await mkdir(out, { recursive: true });
