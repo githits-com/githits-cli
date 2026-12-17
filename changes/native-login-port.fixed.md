@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Native browser sign-in** - GitHits now reserves a free port before registration if the saved port is busy. If you specify a busy port with `--port`, GitHits stops and explains how to choose another.
+- **Native browser sign-in** - GitHits now finds a free port on first sign-in and when the saved port is busy. If a port you set with `--port` is busy, GitHits stops and explains how to choose another.
