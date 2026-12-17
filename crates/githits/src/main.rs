@@ -176,13 +176,9 @@ enum McpCommand {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().collect();
-    // Init also accepts the TypeScript root spelling before the subcommand.
-    if args.get(1).is_some_and(|arg| arg == "--no-color")
-        && args
-            .get(2)
-            .is_some_and(|arg| arg == "init" || arg == "uninstall")
-    {
-        args.swap(1, 2);
+    // Keep the command at argv[1] for update policy, diagnostics and SIGINT.
+    if terminal::plain_output_requested() {
+        args.remove(1);
     }
     let status = update_check::run(&args[1..], run_cli(&args)).await;
     // A previous host login may have installed Tokio's SIGINT handler.
@@ -380,7 +376,7 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
 
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let mut command = Cli::command();
-    if argv.get(1).is_some_and(|arg| arg == "--no-color") {
+    if terminal::plain_output_requested() {
         command = command.color(clap::ColorChoice::Never);
     }
     let error = match command.try_get_matches_from_mut(argv) {

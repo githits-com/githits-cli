@@ -18,7 +18,9 @@ repository filters. Use -- before a pattern starting with a dash.
 foo|bar alternates; foo\|bar matches a literal pipe. Lookaround and
 backreferences are unsupported. Content-index regex needs literal text, while
 a single exact-file route accepts anchorless regex. A path selector alone
-does not guarantee that route.
+does not guarantee that route. Quote shell patterns:
+  githits grep 'foo|bar' npm:express
+  githits grep 'foo\|bar' npm:express
 
 Context is capped at 10 lines per side. --limit sets a global page cap.
 For one file use --path lib/express.js. For a directory use --path-prefix lib/."

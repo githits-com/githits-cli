@@ -33,10 +33,11 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
                 root.find_subcommand(name).is_none() && name != "help" && !name.starts_with('-')
             })
     {
-        let diagnostic = message(root, &argv[1..], error);
+        let name = argv[1].to_string_lossy();
+        let hint = suggestion(&name, root.get_subcommands().map(Command::get_name), "");
         let _ = writeln!(
             io::stderr().lock(),
-            "{diagnostic}\n\nUsage: githits <COMMAND>\n\nFor help, run\n  githits --help"
+            "error: unknown command '{name}'{hint}\n\nUsage: githits [OPTIONS] <COMMAND>\n\nFor help, run\n  githits --help"
         );
         return;
     }

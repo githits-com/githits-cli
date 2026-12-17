@@ -438,8 +438,16 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
             ],
         ),
         (
+            "search --help",
+            &[
+                "PENDING, INDEXING or SEARCHING",
+                "githits search --in npm:express -- '-deprecated router'",
+            ],
+        ),
+        (
             "grep --help",
             &[
+                r"githits grep 'foo\|bar' npm:express",
                 r"foo|bar alternates; foo\|bar matches a literal pipe.",
                 "Content-index regex needs literal text",
                 "a single exact-file route accepts anchorless regex",
@@ -467,6 +475,27 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
 }
 
 #[test]
+fn leading_no_color_preserves_parser_guidance() {
+    for args in [
+        &["login", "--port", "0"][..],
+        &["example", "query", "extra", "--json"],
+        &["feedback", "--accept"],
+        &["settings", "get", "--json"],
+        &["pkg", "info", "--bad", "--json"],
+    ] {
+        let normal = without_npm_update_check().args(args).output().unwrap();
+        let plain = without_npm_update_check()
+            .arg("--no-color")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(normal.status.code(), Some(1));
+        assert_eq!(plain.status, normal.status);
+        assert_eq!(plain.stderr, normal.stderr, "{args:?}");
+    }
+}
+
+#[test]
 fn unknown_commands_without_json_keep_native_usage() {
     let output = without_npm_update_check()
         .arg("unknown-command")
@@ -477,6 +506,12 @@ fn unknown_commands_without_json_keep_native_usage() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("unknown command 'unknown-command'"));
     assert!(stderr.contains("Usage: githits"));
+    let typo = without_npm_update_check().arg("serch").output().unwrap();
+    assert!(
+        String::from_utf8(typo.stderr)
+            .unwrap()
+            .contains("Did you mean search?")
+    );
 }
 
 #[test]

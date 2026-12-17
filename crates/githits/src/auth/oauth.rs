@@ -121,15 +121,10 @@ impl DiscoveryError {
 // A throttled response can have a stalled or incomplete body.
 fn check_throttle(response: &reqwest::Response) -> Result<(), Failure> {
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        let mut failure = crate::rate_limited("Too many GitHits sign-in requests.", response);
-        if failure
-            .details
-            .as_ref()
-            .is_some_and(|d| d["retryAfterSeconds"].is_null())
-        {
-            failure.message.push_str(" Wait a while, then try again.");
-        }
-        return Err(failure);
+        return Err(crate::rate_limited(
+            "Too many GitHits sign-in requests.",
+            response,
+        ));
     }
     Ok(())
 }
