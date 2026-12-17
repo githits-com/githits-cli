@@ -418,7 +418,7 @@ pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
+pub fn shell_quote(value: &str) -> String {
     if !value.chars().any(shell_control) {
         return format!("'{}'", value.replace('\'', "'\"'\"'"));
     }

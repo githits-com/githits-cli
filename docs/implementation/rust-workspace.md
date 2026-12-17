@@ -242,11 +242,11 @@ group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
 whose applicability to the inspected release is unproved. A verified vcpkg
 source fix identifies the release whose source contains the upstream fix.
-Compact MCP text validates the entire first Related page before showing
+Compact MCP text without details validates the entire first Related page before showing
 up to five rows. It reports the full count when rows are omitted and never
 follows a Related cursor. In a combined request, `limit` controls only the package page.
 CLI text, verbose MCP and JSON paginate Related rows independently.
-JSON also requests summary coverage. Compact JSON carries the score buckets
+Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
@@ -261,7 +261,24 @@ actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-Full OSV source reports remain unavailable in the native adapters.
+Every selected advisory page includes `vulnerabilities.evidence`. The package
+and upgrade reports share publisher attribution, URL validation and reference
+numbering. Compact release checks prefer the representative publisher over
+an alias or mirror. Verbose reports include individual checks, assessment
+completeness and any truncation. The API supplies the relationship per check,
+not for the whole finding.
+
+CLI `--details` and MCP `details=true` additionally request
+`GET /v1/vulnerabilities/{id}` once per distinct selected direct, bundled
+or Related ID with `advisory.source_metadata` and the minimum package page.
+The client reads up to four IDs concurrently and checks each group for fatal
+errors before starting the next. Missing OSV records are null results.
+The current OSV record is independent of the assessed release. Missing
+records and source diagnostics remain visible alongside successful reports.
+A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
+the assessment as a successful tool result. Invalid source records and
+authorization failures stop the request.
+Dependency advisories require a separate lookup.
 
 CLI `--transitive` and MCP `include_transitive: true` add findings on
 resolved direct and indirect dependency versions, except for vcpkg. Scope
@@ -487,9 +504,11 @@ requested and served identities. Text uses aggregate timing when available
 and labels commit dates and release correspondence by snapshot. Retrying
 another repository ref drops the prior cursor and retains selection filters.
 
-Read, list and search preserve the repository, requested ref and ordered
-indexed and suggested alternatives supplied on lookup errors. Use suggested corrections before indexed refs. Status lookups have no
-target operand to replace. Preparation errors may include
+Read, list, grep and search preserve the repository, requested ref and ordered
+indexed and suggested alternatives supplied on lookup errors. Prefer suggested
+corrections to indexed refs. The host replays the original CLI arguments or
+identifies the matching MCP target fields. Changing refs drops the list or grep
+cursor. Status lookups have no target operand to replace. Preparation errors may include
 less evidence than successful inventory pages.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 

@@ -4,9 +4,9 @@ use crate::format::{
     sanitize,
 };
 use githits_api::{
-    UpgradeAdvisory, UpgradeAdvisoryPublication, UpgradeChange, UpgradeChangeGroup,
-    UpgradeCompatibility, UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview,
-    UpgradeSecurity, UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity, Url,
+    UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
+    UpgradeDependencyChanges, UpgradeDependencyIssues, UpgradeReview, UpgradeSecurity,
+    UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
 };
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
@@ -25,7 +25,7 @@ impl UpgradeReviewOutcome {
         options.width = options.width.max(20);
         let mut report = Text {
             lines: Vec::new(),
-            advisory_links: Vec::new(),
+            advisory_links: Default::default(),
             options,
         };
         let mut reviews: Vec<_> = self.batch.reviews.iter().collect();
@@ -61,13 +61,8 @@ impl UpgradeReviewOutcome {
 
 struct Text {
     lines: Vec<String>,
-    advisory_links: Vec<AdvisoryLink>,
+    advisory_links: crate::publications::Links,
     options: UpgradeReviewTextOptions,
-}
-
-struct AdvisoryLink {
-    url: String,
-    originals: Vec<String>,
 }
 
 impl Text {
@@ -716,7 +711,8 @@ impl Text {
                 format!(
                     "{}{}",
                     advisory_label(advisory),
-                    self.references(advisory.advisory_publications.iter(), 1)
+                    self.advisory_links
+                        .references(advisory.advisory_publications.iter(), 1)
                 )
             })
             .collect::<Vec<_>>()
@@ -727,51 +723,8 @@ impl Text {
         self.wrapped("    Open on target: ", &preview, "      ", "");
     }
 
-    fn references<'a>(
-        &mut self,
-        publications: impl Iterator<Item = &'a UpgradeAdvisoryPublication>,
-        limit: usize,
-    ) -> String {
-        let mut refs = Vec::new();
-        for p in publications.filter(|p| is_publication_url(&p.advisory_url)) {
-            let number = self.advisory_reference(p).to_string();
-            if !refs.contains(&number) {
-                refs.push(number);
-                if refs.len() == limit {
-                    break;
-                }
-            }
-        }
-        if refs.is_empty() {
-            String::new()
-        } else {
-            format!(" [{}]", refs.join(","))
-        }
-    }
-
-    fn advisory_reference(&mut self, publication: &UpgradeAdvisoryPublication) -> usize {
-        let index = self
-            .advisory_links
-            .iter()
-            .position(|link| link.url == publication.advisory_url)
-            .unwrap_or_else(|| {
-                self.advisory_links.push(AdvisoryLink {
-                    url: publication.advisory_url.clone(),
-                    originals: Vec::new(),
-                });
-                self.advisory_links.len() - 1
-            });
-        let source = super::project::publisher(&publication.source);
-        let original = sanitize(&format!("{} ({source})", publication.advisory_id));
-        let originals = &mut self.advisory_links[index].originals;
-        if !originals.contains(&original) {
-            originals.push(original);
-        }
-        index + 1
-    }
-
     fn advisory_sources(&mut self) {
-        let links = std::mem::take(&mut self.advisory_links);
+        let links = std::mem::take(&mut self.advisory_links.0);
         if links.is_empty() {
             return;
         }
@@ -796,7 +749,8 @@ impl Text {
             let prefix = format!(
                 "    - {}{}",
                 advisory_label(advisory),
-                self.references(advisory.advisory_publications.iter(), usize::MAX)
+                self.advisory_links
+                    .references(advisory.advisory_publications.iter(), usize::MAX)
             );
             let prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
@@ -843,7 +797,7 @@ impl Text {
             let mut ids: Vec<_> = package.advisory_ids.iter().map(String::as_str).collect();
             for link in &package.advisory_publications {
                 if !ids.contains(&link.finding_id.as_str())
-                    && is_publication_url(&link.publication.advisory_url)
+                    && crate::publications::is_publication_url(&link.publication.advisory_url)
                 {
                     ids.push(&link.finding_id);
                 }
@@ -852,7 +806,7 @@ impl Text {
                 let ids = ids
                     .into_iter()
                     .map(|id| {
-                        let refs = self.references(
+                        let refs = self.advisory_links.references(
                             package
                                 .advisory_publications
                                 .iter()
@@ -1165,14 +1119,6 @@ fn advisory_label(advisory: &UpgradeAdvisory) -> String {
         ""
     };
     format!("{id}{severity}{malicious}")
-}
-
-fn is_publication_url(value: &str) -> bool {
-    value.split_once("://").is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
-    }) && !value.chars().any(char::is_whitespace)
-        && sanitize(value) == value
-        && Url::parse(value).is_ok_and(|url| url.username().is_empty() && url.password().is_none())
 }
 
 fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {

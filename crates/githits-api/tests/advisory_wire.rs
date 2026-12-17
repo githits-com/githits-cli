@@ -430,3 +430,21 @@ async fn rejects_project_evidence_for_a_different_id_even_when_the_request_id_ma
         Err(AdvisoryError::Transport(ApiError::MalformedResponse))
     ));
 }
+
+#[tokio::test]
+async fn package_sources_request_only_osv_metadata_and_the_minimum_page() {
+    let (url, wire) = server(
+        200,
+        r#"{"requested_id":"GHSA-1","advisory":null,"affected_packages":null,"diagnostics":[]}"#,
+    )
+    .await;
+    let report = client(url)
+        .advisory(AdvisoryRequest::source("GHSA-1").unwrap())
+        .await
+        .unwrap();
+    assert!(report.advisory.is_none());
+    assert_eq!(
+        wire.await.unwrap().lines().next().unwrap(),
+        "GET /v1/vulnerabilities/GHSA-1?fields=advisory.source_metadata&limit=1 HTTP/1.1"
+    );
+}

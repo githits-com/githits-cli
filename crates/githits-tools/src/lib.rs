@@ -11,6 +11,7 @@ mod grep;
 mod indexing;
 mod list;
 mod pkg_info;
+mod publications;
 mod read;
 mod repository_target;
 mod research;
@@ -19,7 +20,7 @@ mod search;
 mod upgrade_review;
 mod vulnerabilities;
 
-pub use format::sanitize;
+pub use format::{sanitize, shell_quote};
 pub use githits_api::advisory;
 pub use pkg_info::parse_registry;
 pub use vulnerabilities::{

@@ -2178,3 +2178,29 @@ it("checks related REST locators independently of GraphQL publisher links", () =
       .unexpected,
   ).toEqual(["related.advisories.0.advisoryUrl"]);
 });
+
+it("accepts only removal of the repeated empty site heading before search hits", () => {
+  const sources =
+    "Found 1 result.\n\nSources:\n  - site:docs.example.com (144 pages, partial)";
+  const hit = "\n\n[1] https://docs.example.com/guide";
+  const label = "\n\n- https://docs.example.com";
+  const bare = sources.replace(" (144 pages, partial)", "");
+  expect(compareSearchText(bare + hit, bare + label + hit).unexpected).toEqual(
+    [],
+  );
+  const native = sources + hit;
+  const baseline = sources + label + hit;
+  expect(compareSearchText(native, baseline)).toEqual({
+    known: ["duplicate site URL without details"],
+    unexpected: [],
+  });
+  for (const other of [
+    sources + label + "\n  indexing" + hit,
+    sources + label + ".org" + hit,
+    baseline + " changed",
+  ]) {
+    expect(compareSearchText(native, other).unexpected).toEqual([
+      "search text",
+    ]);
+  }
+});

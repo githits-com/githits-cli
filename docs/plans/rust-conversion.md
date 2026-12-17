@@ -108,7 +108,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
 | `code diff` | Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
-| `pkg vulns` | Compare registry coverage, assessment and publication provenance, per-artifact evidence, full source reports and dependency metadata against the [native finding fields](../implementation/rust-workspace.md#embedding). |
+| `pkg vulns` | Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges, higher fixes and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
 | `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
 | `resolve_target` | The resolve response lacks a distinct replay locator and rejects the Pub filter. Compare fractional ranking scores when both producers supply the same precision. |
 | `get_example` | Verify explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
