@@ -340,7 +340,7 @@ the sampled entries omit a version. The standalone changelog and upgrade
 review share quote rendering, classification notices and item projection.
 Upgrade reviews reserve two columns for nesting that output under each release
 when at least 20 columns remain for the shared renderer.
-Confidence values of zero and one use integer notation on both JSON surfaces.
+Changelog and upgrade-review JSON write whole confidence and severity scores as integers.
 Upgrade reviews need no changelog pagination. The JSON projection maps
 `items_no_impact` to `changelog.riskCoverage.unitsNoImpact` and preserves API
 order. Text ranks by descending confident action count across the unfiltered
