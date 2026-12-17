@@ -355,18 +355,18 @@ and page progress. After a full first page it reads up to three subsequent
 pages concurrently and validates them in offset order. A short nonfinal page
 discards later reads and resumes serially from the returned offset. With no
 tier filter, counts reflect the collected labels,
-which may arrive between pages. Exact selections keep package-inspection
-metadata. A capped timeline supplies statements only when the release,
-normalized version, link and source match. The recent-release window
-corroborates the link. GitHub Releases also require equal original note bodies.
-One package inspection selects the original body for eligible exact statement
-requests because the note source is learned from that response. The capped
-timeline selects the body only for GitHub Releases. This keeps both source
-types at two initial reads and the returned statement view omits both bodies.
-An exact selection uses the unavailable-statements notice when the match
-cannot be established and the release has not explicitly reported an absence
-of notes. Request failures and inconsistent pages remain errors. The tool
-never infers commit references or generation coverage.
+which may arrive between pages. Exact selections keep package inspection as the authority for
+release metadata, `hasChangelog` and version recovery. The statement view pins
+`/v1/changelog?version=...` to the resolved release on every page, even without
+notes. It needs neither recent releases nor bodies. Pub still lacks standalone
+timeline support, so exact Pub reads retain inspection metadata alone.
+
+Changelog and upgrade statements share commit citations (`commits` and
+`commitsOmitted`), release generation status and reason, and analysis notices.
+Pending analysis offers a host-specific retry. Unavailable analysis explains
+the reason when supplied. A generated release with zero statements does not
+establish that nothing changed. Changes to generation evidence across pages
+invalidate the selection.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then

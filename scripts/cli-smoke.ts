@@ -2494,32 +2494,15 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:latestVersion|changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) => {
-    if (UPGRADE_REVIEW_JSON_GAPS.test(path)) return true;
-    const analysis = /^reviews\.(\d+)\.changelog\.analysis$/.exec(path);
-    const reviews = asComparisonRecord(expected)?.reviews;
-    if (!analysis || !Array.isArray(reviews)) return false;
-    const changelog = asComparisonRecord(
-      reviews[Number(analysis[1])],
-    )?.changelog;
-    const notices = asComparisonRecord(changelog)?.analysis;
-    return (
-      Array.isArray(notices) &&
-      notices.every((notice) => {
-        const kind = asComparisonRecord(notice)?.kind;
-        return (
-          kind === "commit_analysis_incomplete" ||
-          kind === "commit_analysis_unavailable"
-        );
-      })
-    );
-  });
+  return compareJsonFields(actual, expected, (path) =>
+    UPGRADE_REVIEW_JSON_GAPS.test(path),
+  );
 }
 
 export function compareUpgradeReviewText(
@@ -2530,15 +2513,6 @@ export function compareUpgradeReviewText(
     return { known: [], unexpected: [] };
   actual = `${actual.trimEnd()}\n`;
   expected = `${expected.trimEnd()}\n`;
-  const known = new Set<string>();
-  // The aggregate omits commit-generation evidence.
-  expected = expected.replace(
-    /^(?: {4}|[^\s]+ |\d+ releases \(\S+ \.\.\. \S+\): )Commit-based changelog analysis\s+was\s+unavailable\s+\([a-z_]+\)\.\n/gm,
-    () => {
-      known.add("commit-based changelog generation");
-      return "";
-    },
-  );
   const comparable = (value: string): string => {
     // Fold only the sections where native text wraps rows or quotes differently.
     // Keep order, wording, counts, guides, quoted content and other sections intact.
@@ -2578,7 +2552,7 @@ export function compareUpgradeReviewText(
     return normalized.trimEnd();
   };
   return {
-    known: [...known],
+    known: [],
     unexpected:
       comparable(actual) === comparable(expected) ? [] : ["terminal text"],
   };
@@ -3898,73 +3872,15 @@ export function compareChangelogJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const report = asComparisonRecord(expected);
-  const entries = asComparisonRecord(report?.entries)?.items;
-  const entry =
-    Array.isArray(entries) && entries.length === 1
-      ? asComparisonRecord(entries[0])
-      : undefined;
-  const statements = asComparisonRecord(report?.statements);
-  const coverage = statements?.coverage;
-  const release =
-    Array.isArray(coverage) && coverage.length === 1
-      ? asComparisonRecord(coverage[0])
-      : undefined;
-  const emptyGeneration =
-    report?.mode === "exact" &&
-    entry?.hasChangelog === false &&
-    release?.version === entry.version &&
-    release?.status === "without_notes" &&
-    statements?.count === 0 &&
-    statements.totalCount === 0 &&
-    statements.matchingCount === 0 &&
-    Array.isArray(statements.items) &&
-    statements.items.length === 0;
-  const analysis = report?.analysis;
-  const onlyCommitAnalysis =
-    Array.isArray(analysis) &&
-    analysis.every((item) => {
-      const notice = asComparisonRecord(item);
-      return (
-        notice?.version === entry?.version &&
-        (notice?.kind === "commit_analysis_incomplete" ||
-          notice?.kind === "commit_analysis_unavailable")
-      );
-    });
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) =>
-      /^(?:statements\.items\.\d+\.(?:commits|commitsOmitted)|statements\.coverage\.\d+\.generation)$/.test(
-        path,
-      ) ||
-      (emptyGeneration &&
-        (path === "statements" || (path === "analysis" && onlyCommitAnalysis))),
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 export function compareChangelogText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  const known: string[] = [];
-  const noNotes = "Upstream release notes aren't available to this request.";
-  if (actual.includes(noNotes) && expected.includes(noNotes)) {
-    const summary =
-      /\n\nChangelog statements\n {2}0 statements of 0 parsed \| versions: 0 classified \| 0 not assessed \| 1 without\n {2}notes in this response \| 0 without parsed statements\n {2}Missing or unparseable notes are not evidence of no risk\./;
-    if (!actual.includes("Changelog statements\n") && summary.test(expected)) {
-      expected = expected.replace(summary, "");
-      known.push("empty statement coverage");
-    }
-    const notice =
-      /\n {2}Commit-based changelog analysis was unavailable \([a-z_]+\)\./;
-    if (!notice.test(actual) && notice.test(expected)) {
-      expected = expected.replace(notice, "");
-      known.push("commit-based changelog generation");
-    }
-  }
   return {
-    known,
+    known: [],
     unexpected:
       actual.trimEnd() === expected.trimEnd() ? [] : ["terminal text"],
   };
@@ -4156,6 +4072,14 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
           `${context}: invalid body selection`,
         );
         if (view === "no notes") {
+          assertRecord(actual.statements, context);
+          const coverage = actual.statements.coverage;
+          assert(
+            Array.isArray(coverage) &&
+              coverage.length === 1 &&
+              coverage[0].version === items[0].version,
+            `${context}: missing exact release coverage`,
+          );
           assert(
             items[0].hasChangelog === false,
             `${context}: missing upstream note status`,

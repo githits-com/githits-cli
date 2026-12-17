@@ -83,7 +83,7 @@ impl ChangelogOutcome {
                     .as_deref()
                     .expect("exact resolved version"),
                 kind: "exact_statements_unavailable",
-                message: EXACT_STATEMENTS_UNAVAILABLE,
+                message: EXACT_STATEMENTS_UNAVAILABLE.into(),
                 retry: None,
             }]
         } else {
@@ -95,8 +95,8 @@ impl ChangelogOutcome {
 #[derive(Serialize)]
 pub(crate) struct Notice<'a> {
     pub(crate) version: &'a str,
-    kind: &'static str,
-    pub(crate) message: &'static str,
+    pub(crate) kind: &'static str,
+    pub(crate) message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry: Option<Retry>,
 }
@@ -147,16 +147,57 @@ pub(crate) fn analysis_notices<'a>(
     registry: &str,
     name: &str,
 ) -> Vec<Notice<'a>> {
-    coverage
-        .iter()
-        .filter(|coverage| {
-            coverage.status == "not_assessed" || coverage.statements_not_assessed > 0
-        })
-        .map(|release| incomplete_notice(registry, name, &release.version))
-        .collect()
+    let mut notices = Vec::new();
+    for release in coverage {
+        let version = &release.version;
+        if release.status == "not_assessed" || release.statements_not_assessed > 0 {
+            notices.push(incomplete_notice(registry, name, version));
+        }
+        let Some(generation) = &release.generation else {
+            continue;
+        };
+        match generation.status.as_str() {
+            "pending" => notices.push(Notice {
+                version,
+                kind: "commit_analysis_incomplete",
+                message: if generation.reason.as_deref() == Some("generating") {
+                    "GitHits commit analysis is running."
+                } else {
+                    "GitHits didn't finish checking the commits."
+                }
+                .into(),
+                retry: Some(retry(registry, name, version)),
+            }),
+            "not_generated" => {
+                let reason = generation
+                    .reason
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
+                notices.push(Notice {
+                    version,
+                    kind: "commit_analysis_unavailable",
+                    message: format!("Commit-based changelog analysis was unavailable{reason}."),
+                    retry: None,
+                });
+            }
+            _ => {}
+        }
+    }
+    notices
 }
 
 pub(crate) fn incomplete_notice<'a>(registry: &str, name: &str, version: &'a str) -> Notice<'a> {
+    Notice {
+        version,
+        kind: "classification_incomplete",
+        message: INCOMPLETE_CHANGELOG_ANALYSIS.into(),
+        retry: Some(retry(registry, name, version)),
+    }
+}
+
+fn retry(registry: &str, name: &str, version: &str) -> Retry {
     let target = format!("{registry}:{name}@{version}");
     let operand = if target
         .bytes()
@@ -166,17 +207,12 @@ pub(crate) fn incomplete_notice<'a>(registry: &str, name: &str, version: &'a str
     } else {
         crate::format::shell_quote(&target)
     };
-    Notice {
-        version,
-        kind: "classification_incomplete",
-        message: INCOMPLETE_CHANGELOG_ANALYSIS,
-        retry: Some(Retry {
-            cli: format!("githits pkg changelog {operand}"),
-            mcp: McpRetry {
-                tool: "pkg_changelog",
-                arguments: json!({"target": target}),
-            },
-        }),
+    Retry {
+        cli: format!("githits pkg changelog {operand}"),
+        mcp: McpRetry {
+            tool: "pkg_changelog",
+            arguments: json!({"target": target}),
+        },
     }
 }
 
@@ -190,6 +226,8 @@ pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
         "textTruncated": item.text_truncated,
         "classification": null,
     });
+    optional(&mut result, "commits", item.commits.as_ref());
+    optional(&mut result, "commitsOmitted", item.commits_omitted);
     optional(&mut result, "heading", item.heading.as_deref());
     optional(
         &mut result,

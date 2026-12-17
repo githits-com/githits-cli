@@ -132,10 +132,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     npm["migration_guides"] = json!([{"label":"Moving to v2","url":"https://example.org/v2"}]);
     npm["changelog_statements"] = json!({
         "matching_count":1,"total_count":8,
-        "coverage":[{"version":"1.5","status":"not_assessed","statements_total":8,
+        "coverage":[{"version":"1.5","status":"not_assessed","generation":{"status":"generated"},"statements_total":8,
             "statements_assessed":7,"statements_not_assessed":1,"statements_no_impact":4,
             "statements_unclassified":0}],
-        "items":[{"version":"1.5","position":2,"source_index":0,"source_position":2,
+        "items":[{"version":"1.5","commits":["abc"],"commits_omitted":1,"position":2,"source_index":0,"source_position":2,
             "source":"github_release","url":"https://example.org/1.5","heading":"Breaking",
             "text":"Remove old","text_truncated":true,"full_text":"Remove old interface.",
             "context":{"text":"Before","text_truncated":true,"full_text":"Before upgrading"},
@@ -266,6 +266,12 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     assert_eq!(item["fullText"], "Remove old interface.");
     assert_eq!(item["classification"]["tierConfidence"], 0.95);
     assert_eq!(item["context"]["fullText"], "Before upgrading");
+    assert_eq!(
+        log["statements"]["coverage"][0]["generation"]["status"],
+        "generated"
+    );
+    assert_eq!(log["statements"]["items"][0]["commits"], json!(["abc"]));
+    assert_eq!(log["statements"]["items"][0]["commitsOmitted"], 1);
     assert_eq!(log["analysis"][0]["version"], "1.5");
     assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
     assert!(supported.get("latestVersion").is_none());
@@ -399,6 +405,12 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
     }
     partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
+    for index in [0, 6] {
+        partial["changelog_statements"]["coverage"][index]["generation"] =
+            json!({"status":"pending","reason":"budget"});
+    }
+    partial["changelog_statements"]["coverage"][8]["generation"] =
+        json!({"status":"not_generated","reason":"unavailable"});
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -460,7 +472,14 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         true
     );
     let analysis = &payload["reviews"][1]["changelog"]["analysis"];
-    assert_eq!(analysis.as_array().unwrap().len(), 1);
+    assert_eq!(analysis.as_array().unwrap().len(), 3);
+    assert_eq!(analysis[1]["count"], 2);
+    assert_eq!(
+        analysis[1]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert!(analysis[2].get("retry").is_none());
+    assert!(words.contains("Commit-based changelog analysis was unavailable (unavailable)."));
     assert_eq!(analysis[0]["count"], 9);
     assert_eq!(analysis[0]["lastVersion"], "1");
     assert_eq!(
