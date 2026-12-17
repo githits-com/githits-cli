@@ -2674,6 +2674,16 @@ async function runUpgradeReviewCliSubset(
     identities: string[];
   }[] = [
     {
+      label: "Pub upgrade",
+      cli: ["pub:http@1.2.0..1.2.1", "--no-transitive-security"],
+      mcp: {
+        ...pair("http", "1.2.0", "1.2.1"),
+        registry: "pub",
+        skip_transitive_security: true,
+      },
+      identities: ["http"],
+    },
+    {
       label: "separate target",
       cli: minor,
       mcp: { ...express, skip_transitive_security: true },
@@ -2902,23 +2912,6 @@ async function runUpgradeReviewCliSubset(
     }
   }
 
-  if (options.target.kind === "native") {
-    const pub = ["pub:http@1.1.0..1.2.0", "--no-transitive-security", "--json"];
-    assertJsonErrorCode(
-      await runCliWithEnv([...cliPrefix, ...pub], env, options.target),
-      "upgrade review Pub admission",
-      "INVALID_ARGUMENT",
-    );
-    if (options.compare) {
-      assertJsonOutput(
-        await runCliWithEnv([...cliPrefix, ...pub], env, options.compare),
-        "TypeScript upgrade review Pub admission",
-      );
-      console.log(
-        "Known public API differences for upgrade review registry admission: pub",
-      );
-    }
-  }
   console.log("CLI upgrade review live smoke passed");
 }
 
@@ -3771,13 +3764,7 @@ export function compareDependencyJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const record = asComparisonRecord(actual);
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) =>
-      path === "registryRepository" && record?.registryRepository === undefined,
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 export function compareCodeDiffJson(
@@ -4896,6 +4883,12 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
 
   const cases = [
     { label: "runtime", spec: SMOKE_PACKAGE_SPEC, cli: [], mcp: {} },
+    {
+      label: "Maven repository",
+      spec: "maven:junit:junit@4.13.2",
+      cli: [],
+      mcp: {},
+    },
     { label: "hidden groups", spec: "npm:react-dom@19.2.0", cli: [], mcp: {} },
     {
       label: "concrete lifecycle filter",

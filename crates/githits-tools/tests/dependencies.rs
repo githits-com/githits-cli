@@ -60,6 +60,43 @@ async fn render(api: &Source, args: Value, options: DependencyTextOptions) -> St
 }
 
 #[tokio::test]
+async fn maven_selects_registry_repository_only_for_json() {
+    let repository =
+        json!({"id":"maven:central","name":"Maven Central","url":"https://repo1.maven.org/maven2"});
+    let mut result = minimal();
+    result["package"] = json!({"registry":"maven","name":"junit:junit","version":"1.2","registry_repository":repository});
+    for syntax in [DependencySyntax::Cli, DependencySyntax::Mcp] {
+        let mut api = Source {
+            groups: vec![DependencyGroup::Direct, DependencyGroup::RegistryRepository],
+            lifecycles: vec![],
+            depth: None,
+            result: result.clone(),
+        };
+        let args = json!({"target":"maven:junit:junit@1.2"});
+        let report = input(args.clone())
+            .prepare(syntax)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        assert_eq!(report.json()["registryRepository"], repository);
+        api.groups = vec![DependencyGroup::Direct, DependencyGroup::Groups];
+        api.lifecycles = vec![DependencyLifecycle::All];
+        api.result["package"]
+            .as_object_mut()
+            .unwrap()
+            .remove("registry_repository");
+        let report = input(json!({"target":"maven:junit:junit@1.2","format":"text"}))
+            .prepare(syntax)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        assert!(report.json().get("registryRepository").is_none());
+    }
+}
+
+#[tokio::test]
 async fn requests_direct_only_for_compact_json() {
     for (args, expected_filter) in [
         (json!({}), None),
