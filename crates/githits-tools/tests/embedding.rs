@@ -48,6 +48,7 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::Security,
     DataGroup::Lifecycle,
+    DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
 ];
 const SELECTED: &[DataGroup] = &[
@@ -59,6 +60,7 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
+    DataGroup::VersionRecovery,
 ];
 const DETAILED: &[DataGroup] = &[
     DataGroup::Package,
@@ -70,6 +72,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::LicenseInfo,
     DataGroup::RecentAdvisories,
     DataGroup::ChangelogBody,
+    DataGroup::VersionRecovery,
 ];
 const LATEST: &[DataGroup] = &[
     DataGroup::Package,
@@ -624,8 +627,8 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
         {"severity_score":0,"summary":"no score"},{}
     ]});
     let release = &mut fixture["selected_version"];
-    release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
-    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null}]);
+    release["license_info"] = json!({"identified_expression":null,"display_value":"MIT","release_value":null,"kind":"context","scope":"repository","status":"classified","explanation":"Repository only","limitations":[{"code":"relationship_unresolved","source":"repository","message":"No release match was established for the package with the supplied repository data and license expression."}],"policy_evidence":{"basis":"provider_detection","terms":["MIT"],"references":[{"label":"source"}]}});
+    release["recent_changelogs"] = json!([{"version":"1.0.0","body":"\n## Changes\nmore","published_at":"2026-01-03T00:00:00Z"},{"version":null,"normalized_version":"0.9.0"},{"version":null}]);
     let target = Target::parse("npm:tiny").unwrap();
     let result = target
         .run(
@@ -639,7 +642,12 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
         .await
         .unwrap();
     let data = format_json(&result);
-    assert_eq!(data["licenseInfo"]["identifiedExpression"], Value::Null);
+    assert_eq!(
+        data["licenseInfo"].get("identifiedExpression"),
+        Some(&Value::Null)
+    );
+    assert!(data["licenseInfo"].get("releaseValue").is_none());
+    assert_eq!(data["license"], "MIT");
     assert_eq!(
         data["licenseInfo"]["limitations"][0]["code"],
         "RELATIONSHIP_UNRESOLVED"
@@ -658,7 +666,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     );
     assert_eq!(
         data["advisoryHistory"]["recent"][1],
-        json!({"summary":"no score"})
+        json!({"summary":"no score","severity":0.0})
     );
     assert_eq!(
         data["advisoryHistory"]["recent"].as_array().unwrap().len(),
@@ -666,7 +674,7 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     );
     assert_eq!(
         data["recentChanges"],
-        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"}])
+        json!([{"version":"1.0.0","summary":"Changes","date":"2026-01-03"},{"version":"0.9.0"}])
     );
     let text = format_text(
         &result,
@@ -676,6 +684,16 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
         },
     );
     assert!(text.contains("Identified expression: unresolved"));
+    assert!(
+        text.split_once("License evidence")
+            .unwrap()
+            .1
+            .split_once("Native advisory history")
+            .unwrap()
+            .0
+            .lines()
+            .all(|line| line.len() <= 40)
+    );
     assert!(text.contains("critical  GHSA-one  2026-01-03"));
     assert!(text.contains("Recent changes\n  1.0.0  2026-01-03  Changes"));
     assert!(!text.contains('\u{1b}'));

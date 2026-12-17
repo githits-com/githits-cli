@@ -155,7 +155,7 @@ pub fn format_json(result: &PackageResult) -> Value {
         });
     let lifecycle = lifecycle_json(release.lifecycle.as_ref(), result.verbose);
 
-    without_nulls(json!({
+    let mut data = without_nulls(json!({
         "registry": package.registry,
         "name": package.name,
         "requestedVersion": release.requested_version,
@@ -176,7 +176,26 @@ pub fn format_json(result: &PackageResult) -> Value {
         "vulnerabilities": vulnerabilities,
         "lifecycle": lifecycle,
         "selectedChangelog": changelog,
-    }))
+    }));
+    for failure in &report.facet_errors {
+        let field = match failure.facet.as_str() {
+            "package.github_repository" => "githubError",
+            "selected_version.registry_repository" => "provenanceError",
+            "security" => "securityError",
+            "advisory_history" => "advisoryHistoryError",
+            "selected_version.changelog" | "selected_version.recent_changelogs" => "changelogError",
+            other => other,
+        };
+        let error = without_nulls(
+            json!({"code":failure.code,"message":failure.detail,"retryable":failure.retryable}),
+        );
+        if field == failure.facet {
+            data["facetErrors"][field] = error;
+        } else {
+            data[field] = error;
+        }
+    }
+    data
 }
 
 pub(crate) fn lifecycle_json(raw: Option<&githits_api::Lifecycle>, verbose: bool) -> Option<Value> {

@@ -99,7 +99,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 
 | Surface | Evidence still needed |
 | --- | --- |
-| `pkg info` | Move ordered multi-target requests to `POST /v1/packages/batch` with partial results per facet. Check detailed license observations, skipped releases, registry repository and security coverage gaps. Select `version_recovery` for registry latest and compare a mixed batch containing an unavailable version. |
+| `pkg info` | Check detailed license observations, skipped releases, registry repository and security coverage gaps. |
 | `grep` | Check logical target resolutions, path warnings, indexing estimates and typed missing-ref recovery. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
@@ -114,7 +114,7 @@ Keep the [discovery comparisons](../implementation/rust-workspace.md#read)
 strict for supported selectors, guidance, provenance, estimates, typed ref
 alternatives, hit evidence, progress and replayable follow-up actions.
 
-**Package overview.** Complete the overview with the remaining selectors and batch migration.
+**Package overview.** Complete the overview with the remaining selectors.
 Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
 
 - Compare publisher statements, repository inspection and published archive

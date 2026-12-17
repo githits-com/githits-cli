@@ -225,6 +225,13 @@ pub(super) fn format_package_text(
     if !has_support {
         sections.extend(notice);
     }
+    for failure in &report.facet_errors {
+        sections.push(wrap(
+            &format!("{} ({}): {}", failure.facet, failure.code, failure.detail),
+            width,
+            false,
+        ));
+    }
     if result.verbose {
         if let Some(info) = &release.license_info {
             sections.push(super::overview::license_text(info, width));

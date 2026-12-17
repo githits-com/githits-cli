@@ -59,6 +59,8 @@ impl DataGroup {
 
 #[derive(Debug, Deserialize)]
 pub struct PackageInfo {
+    #[serde(default)]
+    pub facet_errors: Vec<PackageFacetError>,
     pub package: Package,
     pub selected_version: SelectedVersion,
     pub security: Option<Security>,
@@ -251,4 +253,112 @@ pub struct LicenseReference {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PackageFacetError {
+    pub facet: String,
+    pub code: String,
+    pub detail: String,
+    pub retryable: Option<bool>,
+}
+
+impl PackageRequest<'_> {
+    pub(crate) fn fields(&self) -> String {
+        self.groups
+            .iter()
+            .map(|group| group.selector())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+pub trait PackageBatchApi: Send + Sync {
+    fn package_info_batch(
+        &self,
+        requests: &[PackageRequest<'_>],
+    ) -> impl Future<Output = Result<Vec<Result<PackageInfo, ApiError>>, ApiError>> + Send;
+}
+
+impl PackageBatchApi for crate::ApiClient {
+    async fn package_info_batch(
+        &self,
+        requests: &[PackageRequest<'_>],
+    ) -> Result<Vec<Result<PackageInfo, ApiError>>, ApiError> {
+        #[derive(serde::Serialize)]
+        struct Target<'a> {
+            registry: &'a str,
+            name: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            version: Option<&'a str>,
+            fields: String,
+        }
+        #[derive(Deserialize)]
+        struct Batch {
+            results: Vec<Item>,
+        }
+        #[derive(Deserialize)]
+        struct Item {
+            index: usize,
+            info: Option<PackageInfo>,
+            error: Option<Problem>,
+            #[serde(default)]
+            facet_errors: Vec<PackageFacetError>,
+        }
+        #[derive(Deserialize)]
+        struct Problem {
+            status: u16,
+            #[serde(flatten)]
+            problem: crate::PackageProblem,
+        }
+        let targets = requests
+            .iter()
+            .map(|r| Target {
+                registry: r.registry,
+                name: r.name,
+                version: r.version,
+                fields: r.fields(),
+            })
+            .collect::<Vec<_>>();
+        let url = self.url(["v1", "packages", "batch"])?;
+        let request = self
+            .http
+            .post(url.clone())
+            .json(&serde_json::json!({"targets":targets}));
+        let response = self.send(request, "POST", url.path()).await?;
+        if !response.status.is_success() {
+            return Err(response.into_api_error());
+        }
+        let batch: Batch =
+            serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
+        if batch.results.len() != requests.len() {
+            return Err(ApiError::MalformedResponse);
+        }
+        batch
+            .results
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                if index != item.index {
+                    return Err(ApiError::MalformedResponse);
+                }
+                match (item.info, item.error) {
+                    (Some(mut info), None) => {
+                        info.facet_errors = item.facet_errors;
+                        Ok(Ok(info))
+                    }
+                    (None, Some(error)) => {
+                        let status = reqwest::StatusCode::from_u16(error.status)
+                            .map_err(|_| ApiError::MalformedResponse)?;
+                        Ok(Err(ApiError::from_package_problem(
+                            status,
+                            Some(error.problem),
+                            None,
+                        )))
+                    }
+                    _ => Err(ApiError::MalformedResponse),
+                }
+            })
+            .collect()
+    }
 }
