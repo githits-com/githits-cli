@@ -1406,6 +1406,7 @@ async function isManagedBlockAlreadyConfigured(
         setup.marker,
         setup.blockContent,
         setup.fileHeader,
+        { keepNonCliBlock: setup.keepNonCliBlock },
       ).status === "already_configured"
     );
   } catch {
@@ -2458,6 +2459,7 @@ export async function executeManagedBlockSetup(
       setup.marker,
       setup.blockContent,
       setup.fileHeader,
+      { keepNonCliBlock: setup.keepNonCliBlock },
     );
     if (result.status === "already_configured") {
       return {

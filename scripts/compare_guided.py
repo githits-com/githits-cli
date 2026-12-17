@@ -258,7 +258,7 @@ def compare_guided(commands):
             [["references/code-and-docs.md", "references/package.md", "CLI skills installed"],
              ["CLI skills installed"]])
     _, _, changed, _ = compare("verify-skills", [], [[*skills, ("Continue with browser", DOWN + ENTER)]],
-                               [["CLI skill verification failed."]], 1)
+                               [["CLI skill or instruction verification failed."]], 1)
     assert changed[Path("home/.agents/skills/githits-package/references/package.md")] == b"edited"
     compare("skills", ["--no-guidance", *skip], [skills[:1]],
             [["CLI setup requires supporting skills"]], 1, unchanged=True)

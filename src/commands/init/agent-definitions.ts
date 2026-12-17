@@ -120,6 +120,8 @@ export interface ManagedBlockSetup {
   marker: string;
   /** Body text written between marker lines. */
   blockContent: string;
+  /** Keep an existing block unless it is a CLI-only GitHits block. */
+  keepNonCliBlock?: boolean;
 }
 
 /** A setup made from multiple existing setup primitives. */
