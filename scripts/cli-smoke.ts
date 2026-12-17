@@ -5393,6 +5393,12 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     );
 
     const codeHelp = await runCliWithEnv(["code", "--help"], env);
+    if (cliLaunchTarget.kind === "native") {
+      assert(
+        !/^\s+(files|grep|read)\b/m.test(codeHelp.stdout),
+        "native code help must omit retired commands",
+      );
+    }
     assert(
       codeHelp.exitCode === 0 && codeHelp.stdout.includes("diff"),
       "stable code help should expose diff",
@@ -5659,11 +5665,19 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       ],
       ["read", SMOKE_PACKAGE_SPEC, "--selector", "main"],
       ["read", "https://docs.example.test/guide#section"],
-      ["code", "read", SMOKE_PACKAGE_SPEC, "package.json"],
-      ["code", "read", SMOKE_PACKAGE_SPEC, "src/example:12", "--literal-path"],
       ...(cliLaunchTarget.kind === "native"
         ? []
-        : [["docs", "read", "docs-id"]]),
+        : [
+            ["code", "read", SMOKE_PACKAGE_SPEC, "package.json"],
+            [
+              "code",
+              "read",
+              SMOKE_PACKAGE_SPEC,
+              "src/example:12",
+              "--literal-path",
+            ],
+            ["docs", "read", "docs-id"],
+          ]),
     ]) {
       const read = await runCliWithEnv([...args, "--json"], env);
       assert(
@@ -5704,11 +5718,14 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         grepHelp.stdout.includes("--path-prefix lib/"),
       "grep help must expose defaults, context caps and file/directory selectors",
     );
-    const legacyGrepHelp = await runCliWithEnv(["code", "grep", "--help"], env);
-    for (const [name, result] of [
-      ["grep", grepHelp],
-      ["code grep", legacyGrepHelp],
-    ] as const) {
+    const grepHelpCases: [string, CommandResult][] = [["grep", grepHelp]];
+    if (cliLaunchTarget.kind !== "native") {
+      grepHelpCases.push([
+        "code grep",
+        await runCliWithEnv(["code", "grep", "--help"], env),
+      ]);
+    }
+    for (const [name, result] of grepHelpCases) {
       const prose = result.stdout.replace(/\s+/g, " ");
       assert(
         result.exitCode === 0 &&
@@ -5743,7 +5760,7 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       }
     }
     for (const group of cliLaunchTarget.kind === "native"
-      ? ["code"]
+      ? []
       : ["code", "docs"]) {
       const help = await runCliWithEnv([group, "read", "--help"], env);
       assert(
@@ -6181,6 +6198,175 @@ async function assertPkgInfoCli(
   assert(
     !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
     "pkg info json should not include quickstart fields",
+  );
+}
+
+async function assertLegacyCode(
+  runCli: (args: string[]) => Promise<CommandResult>,
+  unifiedCodeReadJson: Record<string, unknown>,
+): Promise<void> {
+  const codeFilesText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "files",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--limit",
+      "1",
+    ]),
+    "code files terminal",
+  );
+  assert(
+    codeFilesText.includes("package.json"),
+    "code files terminal missing package.json",
+  );
+
+  const codeFilesJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "files",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--limit",
+      "1",
+      "--json",
+    ]),
+    "code files json",
+  );
+  assertRecord(codeFilesJson, "code files json");
+  assert(
+    Array.isArray(codeFilesJson.files),
+    "code files json missing files array",
+  );
+
+  const codeReadText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "read",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--lines",
+      "1-5",
+    ]),
+    "code read terminal",
+  );
+  assert(
+    codeReadText.includes('"name"'),
+    "code read terminal missing file content",
+  );
+
+  const codeReadJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "read",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--lines",
+      "1-5",
+      "--json",
+    ]),
+    "code read json",
+  );
+  assertRecord(codeReadJson, "code read json");
+  assert(codeReadJson.path === "package.json", "code read json path mismatch");
+  assert(
+    typeof codeReadJson.content === "string",
+    "code read json missing content",
+  );
+
+  assert(
+    unifiedCodeReadJson.path === codeReadJson.path &&
+      unifiedCodeReadJson.content === codeReadJson.content &&
+      unifiedCodeReadJson.registry === codeReadJson.registry &&
+      unifiedCodeReadJson.name === codeReadJson.name,
+    "unified read exact file changed legacy content or target identity",
+  );
+
+  const codeReadInvalid = await runCli([
+    "code",
+    "read",
+    SMOKE_PACKAGE_SPEC,
+    "lib/",
+    "--json",
+  ]);
+  const codeReadInvalidEnvelope = assertCleanErrorEnvelope(
+    codeReadInvalid.stderr,
+    "code read invalid json",
+  );
+  assert(
+    codeReadInvalid.exitCode !== 0 &&
+      codeReadInvalidEnvelope.code === "INVALID_ARGUMENT" &&
+      codeReadInvalidEnvelope.error.includes("githits list") &&
+      codeReadInvalidEnvelope.error.includes("githits read") &&
+      !codeReadInvalidEnvelope.error.includes("code_files"),
+    "code read invalid json missing CLI-native recovery",
+  );
+
+  const codeGrepText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "grep",
+      SMOKE_PACKAGE_SPEC,
+      "express",
+      "package.json",
+      "--limit",
+      "1",
+    ]),
+    "code grep terminal",
+  );
+  assert(
+    codeGrepText.includes("package.json"),
+    "code grep terminal missing package.json",
+  );
+
+  const codeGrepJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "grep",
+      SMOKE_PACKAGE_SPEC,
+      "express",
+      "package.json",
+      "--limit",
+      "1",
+      "--after-context",
+      "12",
+      "--json",
+    ]),
+    "code grep json",
+  );
+  assertRecord(codeGrepJson, "code grep json");
+  assert(
+    "matches" in codeGrepJson || "totalMatches" in codeGrepJson,
+    "code grep json missing matches",
+  );
+  assertRecord(
+    codeGrepJson.contextClamping,
+    "legacy code grep context clamping",
+  );
+  assert(
+    codeGrepJson.contextClamping.requestedAfter === 12 &&
+      codeGrepJson.contextClamping.effectiveAfter === 10,
+    "legacy code grep context clamping changed",
+  );
+
+  const codeGrepInvalid = await runCli([
+    "code",
+    "grep",
+    SMOKE_PACKAGE_SPEC,
+    " ",
+    "--json",
+  ]);
+  const codeGrepInvalidEnvelope = assertCleanErrorEnvelope(
+    codeGrepInvalid.stderr,
+    "code grep invalid json",
+  );
+  assert(
+    codeGrepInvalid.exitCode !== 0 &&
+      codeGrepInvalidEnvelope.code === "INVALID_ARGUMENT" &&
+      codeGrepInvalidEnvelope.error.includes("<pattern>") &&
+      codeGrepInvalidEnvelope.error.includes("githits list") &&
+      !codeGrepInvalidEnvelope.error.includes("code_files"),
+    "code grep invalid json missing CLI-native recovery",
   );
 }
 
@@ -7369,79 +7555,6 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
-  if (cliLaunchTarget.kind !== "native") {
-    await assertLegacyDocs(runCli);
-  }
-
-  const codeFilesText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "files",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--limit",
-      "1",
-    ]),
-    "code files terminal",
-  );
-  assert(
-    codeFilesText.includes("package.json"),
-    "code files terminal missing package.json",
-  );
-
-  const codeFilesJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "files",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--limit",
-      "1",
-      "--json",
-    ]),
-    "code files json",
-  );
-  assertRecord(codeFilesJson, "code files json");
-  assert(
-    Array.isArray(codeFilesJson.files),
-    "code files json missing files array",
-  );
-
-  const codeReadText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "read",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--lines",
-      "1-5",
-    ]),
-    "code read terminal",
-  );
-  assert(
-    codeReadText.includes('"name"'),
-    "code read terminal missing file content",
-  );
-
-  const codeReadJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "read",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--lines",
-      "1-5",
-      "--json",
-    ]),
-    "code read json",
-  );
-  assertRecord(codeReadJson, "code read json");
-  assert(codeReadJson.path === "package.json", "code read json path mismatch");
-  assert(
-    typeof codeReadJson.content === "string",
-    "code read json missing content",
-  );
-
   const unifiedCodeReadJson = assertJsonOutput(
     await runCli([
       "read",
@@ -7455,99 +7568,18 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assertRecord(unifiedCodeReadJson, "unified read exact file json");
   assert(
-    unifiedCodeReadJson.path === codeReadJson.path &&
-      unifiedCodeReadJson.content === codeReadJson.content &&
-      unifiedCodeReadJson.registry === codeReadJson.registry &&
-      unifiedCodeReadJson.name === codeReadJson.name,
-    "unified read exact file changed legacy content or target identity",
+    unifiedCodeReadJson.path === "package.json" &&
+      typeof unifiedCodeReadJson.content === "string" &&
+      unifiedCodeReadJson.content.includes('"name"') &&
+      unifiedCodeReadJson.registry === "npm" &&
+      unifiedCodeReadJson.name === "express",
+    "unified read exact file lost content or target identity",
   );
 
-  const codeReadInvalid = await runCli([
-    "code",
-    "read",
-    SMOKE_PACKAGE_SPEC,
-    "lib/",
-    "--json",
-  ]);
-  const codeReadInvalidEnvelope = assertCleanErrorEnvelope(
-    codeReadInvalid.stderr,
-    "code read invalid json",
-  );
-  assert(
-    codeReadInvalid.exitCode !== 0 &&
-      codeReadInvalidEnvelope.code === "INVALID_ARGUMENT" &&
-      codeReadInvalidEnvelope.error.includes("githits list") &&
-      codeReadInvalidEnvelope.error.includes("githits read") &&
-      !codeReadInvalidEnvelope.error.includes("code_files"),
-    "code read invalid json missing CLI-native recovery",
-  );
-
-  const codeGrepText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "grep",
-      SMOKE_PACKAGE_SPEC,
-      "express",
-      "package.json",
-      "--limit",
-      "1",
-    ]),
-    "code grep terminal",
-  );
-  assert(
-    codeGrepText.includes("package.json"),
-    "code grep terminal missing package.json",
-  );
-
-  const codeGrepJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "grep",
-      SMOKE_PACKAGE_SPEC,
-      "express",
-      "package.json",
-      "--limit",
-      "1",
-      "--after-context",
-      "12",
-      "--json",
-    ]),
-    "code grep json",
-  );
-  assertRecord(codeGrepJson, "code grep json");
-  assert(
-    "matches" in codeGrepJson || "totalMatches" in codeGrepJson,
-    "code grep json missing matches",
-  );
-  assertRecord(
-    codeGrepJson.contextClamping,
-    "legacy code grep context clamping",
-  );
-  assert(
-    codeGrepJson.contextClamping.requestedAfter === 12 &&
-      codeGrepJson.contextClamping.effectiveAfter === 10,
-    "legacy code grep context clamping changed",
-  );
-
-  const codeGrepInvalid = await runCli([
-    "code",
-    "grep",
-    SMOKE_PACKAGE_SPEC,
-    " ",
-    "--json",
-  ]);
-  const codeGrepInvalidEnvelope = assertCleanErrorEnvelope(
-    codeGrepInvalid.stderr,
-    "code grep invalid json",
-  );
-  assert(
-    codeGrepInvalid.exitCode !== 0 &&
-      codeGrepInvalidEnvelope.code === "INVALID_ARGUMENT" &&
-      codeGrepInvalidEnvelope.error.includes("<pattern>") &&
-      codeGrepInvalidEnvelope.error.includes("githits list") &&
-      !codeGrepInvalidEnvelope.error.includes("code_files"),
-    "code grep invalid json missing CLI-native recovery",
-  );
+  if (cliLaunchTarget.kind !== "native") {
+    await assertLegacyDocs(runCli);
+    await assertLegacyCode(runCli, unifiedCodeReadJson);
+  }
 
   const searchInvalidPrefix = await runCli([
     "search",
