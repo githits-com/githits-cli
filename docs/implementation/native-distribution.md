@@ -11,11 +11,14 @@ publication or deployment.
 
 Follow [Creating a preview](release-process.md#creating-a-preview) for
 per-publication approval. The [preview workflow](../../.github/workflows/native-preview.yml)
-builds locked Linux x64 and Apple Silicon releases with preview identity
+builds all five targets in the [target table](../../src/cli/native-targets.mjs) with preview identity
 set only at compile time for those builds. Check the SHA-256 files, extract
-both archives on their target runners and verify version and setup smoke
-against the extracted executables. Check static linkage on Linux and arm64
-architecture and an ad-hoc signature on macOS. Keep ordinary builds covered
+all five archives on their target runners and compare the extracted
+`THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` byte for byte with
+the same build-host notices used for npm packages. Verify CLI and MCP versions on
+every target and terminal setup on POSIX. Check static linkage on Linux,
+PE architecture on Windows, and arm64 architecture and an ad-hoc signature
+on macOS. Keep ordinary builds covered
 by the [stable update policy](update-check.md#native-cli). Only the separate
 publication job may write a prerelease for the dispatched main commit.
 
@@ -28,7 +31,7 @@ changing a runner. Keep [version derivation](release-process.md#release-preparat
 independent of the MCP package.
 
 - Build each exported candidate with
-  `cargo build --locked --release -p githits --target <triple>`.
+  `cargo build --locked --profile packaged -p githits --target <triple>`.
   Preserve Unix execute bits in transit. Collect only this run's builds.
   Reject missing, duplicate or unexpected targets and any revision, version
   or digest mismatch before packing.

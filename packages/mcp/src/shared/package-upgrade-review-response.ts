@@ -3,6 +3,7 @@ import type {
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
   ChangelogStatement,
   PackageIntelligenceService,
+  PackageUpgradeBundledComponent,
   PackageUpgradeChangelogRiskCoverage,
   PackageUpgradeReviewParams,
   PackageUpgradeSummaryResponse,
@@ -49,6 +50,7 @@ import {
 import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { terminalWidth } from "./terminal-width.js";
 import {
   formatAssessmentUncertainty,
   formatVulnerabilityAssessmentReason,
@@ -91,6 +93,7 @@ export interface VersionVulnerabilitySummary {
 }
 
 export interface UpgradeSecurity {
+  bundledComponents?: PackageUpgradeBundledComponent[];
   current?: VersionVulnerabilitySummary;
   target?: VersionVulnerabilitySummary;
   added: UpgradeAdvisorySummary[];
@@ -469,6 +472,7 @@ function summarizeReview(
       target: assessment("target"),
       addedCount: s.added.length,
       fixedCount: s.removed.length,
+      bundledComponents: s.bundledComponents,
       notAddressedCount: s.notAddressed.length,
       targetExamples: examples?.length ? examples : undefined,
       targetExamplesOmitted: targets
@@ -589,16 +593,15 @@ function compactText(
     appendWrappedText(
       lines,
       "  Direct: ",
-      [
+      advisoryCounts(
         `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected`,
-        s.fixedCount && `${s.fixedCount} fixed`,
-        s.addedCount && `${s.addedCount} added`,
-        s.notAddressedCount && `${s.notAddressedCount} not confirmed fixed`,
-      ]
-        .filter(Boolean)
-        .join(" | "),
+        s.fixedCount,
+        s.addedCount,
+        s.notAddressedCount,
+      ),
       width,
     );
+    appendBundledComponents(lines, s.bundledComponents, width);
     for (const side of ["current", "target"] as const) {
       const v = s[side];
       if (!v) continue;
@@ -861,6 +864,7 @@ function normaliseBackendSecurity(
     target: security.target
       ? normaliseBackendVersionVulnerabilitySummary(security.target)
       : undefined,
+    bundledComponents: security.bundledComponents,
     added: security.added.map(normaliseBackendAdvisory),
     removed: security.removed.map(normaliseBackendAdvisory),
     notAddressed: security.notAddressed.map(normaliseBackendAdvisory),
@@ -1374,6 +1378,51 @@ function formatDeprecationLine(
   return lines.length > 1 ? lines : undefined;
 }
 
+function advisoryCounts(
+  affected: string,
+  fixed: number,
+  added: number,
+  notAddressed: number,
+): string {
+  return [
+    affected,
+    fixed && `${fixed} fixed`,
+    added && `${added} added`,
+    notAddressed && `${notAddressed} not confirmed fixed`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+}
+
+function appendBundledComponents(
+  lines: string[],
+  rows: PackageUpgradeBundledComponent[] | undefined,
+  width: number,
+): void {
+  const versions = (values: string[] | null): string =>
+    values === null
+      ? "unknown"
+      : values.length
+        ? values.map((v) => safeRiskText(v)).join(", ")
+        : "none found";
+  for (const row of rows ?? []) {
+    const counts = advisoryCounts(
+      row.targetAffectedCount === null
+        ? "affected count unknown"
+        : `${row.targetAffectedCount} affected`,
+      row.fixedCount,
+      row.introducedCount,
+      row.notAddressedCount,
+    );
+    appendWrappedText(
+      lines,
+      "  Bundled: ",
+      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}: ${counts}`,
+      width,
+    );
+  }
+}
+
 function formatVulnerabilitySection(
   review: UpgradeReview,
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -1395,6 +1444,7 @@ function formatVulnerabilitySection(
       ? (line) => attentionLine(line, useColors)
       : undefined,
   );
+  appendBundledComponents(lines, security.bundledComponents, width);
   for (const [label, summary] of [
     ["Current", security.current],
     ["Target", security.target],
@@ -1645,12 +1695,15 @@ function formatTransitivePackageLines(
   width: number,
   publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
-  const severity = pkg.maxSeverityLabel
-    ? ` ${pkg.maxSeverityLabel}${typeof pkg.maxSeverityScore === "number" ? `(${pkg.maxSeverityScore})` : ""}`
-    : "";
-  const lines = [
-    `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")} affected=${pkg.affectedCount}${severity}`,
-  ];
+  const highest = [pkg.maxSeverityScore, pkg.maxSeverityLabel]
+    .filter((value) => value != null && value !== "")
+    .join(" ");
+  const heading = `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")}`;
+  const facts = `${pkg.affectedCount} affected${highest ? `, highest ${highest}` : ""}`;
+  const row = `${heading} | ${facts}`;
+  const fits = terminalWidth(row) <= width;
+  const lines = [fits ? row : heading];
+  if (!fits) appendWrappedText(lines, "      ", facts, width);
   const ids = [
     ...new Set([
       ...pkg.advisoryIds,

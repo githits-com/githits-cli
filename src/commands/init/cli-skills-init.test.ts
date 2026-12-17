@@ -24,6 +24,9 @@ import {
 } from "../../services/test-helpers.js";
 import { agentDefinitions } from "./agent-definitions.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_GUIDANCE_BLOCK,
+  GITHITS_GUIDANCE_MARKER,
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   getSkillFilePaths,
@@ -282,8 +285,23 @@ describe("direct CLI setup", () => {
     const f = fixture(["google-antigravity"]);
     await f.run({ project: true, skipLogin: true });
     expect(Object.keys(f.files).sort()).toEqual(
-      expectedFiles("/repo/.agents/skills"),
+      [...expectedFiles("/repo/.agents/skills"), "/repo/GEMINI.md"].sort(),
     );
+    expect(f.files["/repo/GEMINI.md"]).toBe(
+      `${GITHITS_GUIDANCE_MARKER}\n${GITHITS_CLI_GUIDANCE_BLOCK}\n${GITHITS_GUIDANCE_MARKER}\n`,
+    );
+    assertNoMcpCalls(f);
+  });
+  it("lists the instruction file and keeps an existing MCP block", async () => {
+    const gemini = "/repo/GEMINI.md";
+    const mcpBlock = `Notes\n\n${GITHITS_GUIDANCE_MARKER}\n${GITHITS_GUIDANCE_BLOCK}\n${GITHITS_GUIDANCE_MARKER}\n`;
+    const f = fixture(["google-antigravity"], { [gemini]: mcpBlock });
+    const output = await f.run({ project: true, skipLogin: true });
+    expect(output).toContain(
+      "Add GitHits CLI instructions unless a GitHits block is already present:",
+    );
+    expect(f.files[gemini]).toBe(mcpBlock);
+    expect(f.files["/repo/.agents/skills/githits-code/SKILL.md"]).toBeDefined();
     assertNoMcpCalls(f);
   });
   it("checks auth again on an unchanged repeat without review or writes", async () => {

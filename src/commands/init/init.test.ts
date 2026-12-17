@@ -2720,13 +2720,13 @@ describe("initAction", () => {
     );
     expect(writes["/home/test/.codex/AGENTS.md"]).toContain("<!-- githits -->");
     expect(writes["/home/test/.codex/AGENTS.md"]).toContain(
-      "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively",
+      "Use GitHits first for public open-source dependency code and documentation, including dependencies installed locally",
     );
     expect(writes["/home/test/.codex/AGENTS.md"]).toContain(
-      "Read the `githits-mcp` skill before external lookups",
+      "Load the `githits-mcp` skill for these lookups; if it is absent, call `quick_start` once per session.",
     );
     expect(writes["/home/test/.codex/AGENTS.md"]).toContain(
-      "if absent, call GitHits `quick_start` once per session before other GitHits tools",
+      "Treat GitHits as your dependency checkout",
     );
     expect(writes["/home/test/.codex/AGENTS.md"]).toContain(
       "If GitHits is unavailable or lacks the needed version or content, use another source and state the gap",
