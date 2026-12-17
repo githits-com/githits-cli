@@ -251,6 +251,11 @@ jobs:
             --out "$SCENARIO_OUT" \
             "${codex_args[@]}"
 
+      - name: Check ${{ matrix.label }} workloads
+        env:
+          SUITE: ${{ runner.temp }}/agent-eval-${{ matrix.id }}/suite.json
+        run: bun run agent:e2e:ci-report --suite "${{ matrix.id }}=$SUITE" --out "$GITHUB_STEP_SUMMARY" > /dev/null
+
       - name: Upload ${{ matrix.label }} artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

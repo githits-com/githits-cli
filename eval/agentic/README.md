@@ -144,7 +144,10 @@ agent. The workload preflight does not read auth material or guidance contents.
 On Windows, Codex still discovers the real profile's `~/.agents/skills`
 despite the isolated `HOME` and `USERPROFILE`. Descriptor-profile Codex runs
 therefore pass `-c skills.config=[...]` to disable the canonical GitHits
-skills by name; full-guidance and skills-surface runs keep their workspace
+skills by name. Discovery and Intent also disable Codex's shell tool because
+the server instructions can lead the agent to probe the filesystem for absent
+skills. This changes the available tools relative to older descriptor runs.
+Full guidance and CLI skills runs retain shell access to their workspace
 installs. Other host-installed skills stay visible.
 Codex-managed
 `config.toml`, bundled system skills, plugin caches, logs, and other nested
@@ -859,6 +862,18 @@ bun run agent:e2e:ci-report \
   --suite full=.agent-eval/ci-validation/full/suite.json \
   --out .agent-eval/ci-validation/summary.md
 ```
+
+Each scenario runs the same reporter against its own suite before artifact
+upload. A failed report fails that job. Upload and aggregate reporting still
+run. Failed Codex workloads with zero tool events record a bounded, redacted
+`startupError` in run and report workloads and suite cells. The summaries show
+the provider error from Codex JSONL, the last stderr diagnostic, or the exit
+reason. Successful zero-call answers remain valid.
+
+Linux PR CI runs `bun scripts/agent-eval-canary.ts` with the same Codex CLI
+channel as the main matrix. It uses a fresh home and a loopback Responses API
+to verify GitHits discovery, descriptor shell isolation, and failed-shard
+reporting without provider credentials or a paid model turn.
 
 The report is absolute: it links to the workflow run, shows schema/harness and
 Codex identity, successful/expected cells, wall and cumulative time, logical

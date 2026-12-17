@@ -258,6 +258,12 @@ jobs:
           no_proxy: ""
         run: bun test
 
+      - name: Check Codex eval MCP startup
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" @openai/codex@latest
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" bun scripts/agent-eval-canary.ts
+
       - name: Set up Rust on Windows
         if: runner.os == 'Windows'
         run: |
