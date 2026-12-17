@@ -1067,6 +1067,9 @@ async fn overview_disagreement_does_not_change_completeness() {
         )
         .await
         .unwrap();
+    let embedded = format_text(&report, TextOptions::default());
+    assert!(!embedded.contains("githits pkg vulns") && !embedded.contains("pkg_vulns"));
+    assert_eq!(embedded.matches("GitHub's reviewed advisory").count(), 1);
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for syntax in [Cli, Mcp] {
         for width in [40, 80] {
@@ -1074,7 +1077,7 @@ async fn overview_disagreement_does_not_change_completeness() {
                 &report,
                 TextOptions {
                     width,
-                    syntax,
+                    vulnerability_syntax: Some(syntax),
                     ..Default::default()
                 },
             );

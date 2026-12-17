@@ -13,7 +13,8 @@ use unicode_width::UnicodeWidthStr;
 pub struct TextOptions {
     pub width: usize,
     pub color: bool,
-    pub syntax: crate::VulnerabilitySyntax,
+    /// Set only when the host can open a single-release advisory report.
+    pub vulnerability_syntax: Option<crate::VulnerabilitySyntax>,
     pub now: SystemTime,
     /// Host-formatted command for a release with unresolved advisories.
     pub unresolved_advisory_action: Option<fn(&str) -> String>,
@@ -24,7 +25,7 @@ impl Default for TextOptions {
         Self {
             width: 80,
             color: false,
-            syntax: crate::VulnerabilitySyntax::Cli,
+            vulnerability_syntax: None,
             now: SystemTime::now(),
             unresolved_advisory_action: None,
         }
@@ -246,7 +247,8 @@ pub(super) fn format_package_text(
         .collect::<Vec<_>>();
     sections.push(lines.join("\n"));
 
-    let mut coverage = advisory_coverage(report, result.verbose, width, options.syntax);
+    let mut coverage =
+        advisory_coverage(report, result.verbose, width, options.vulnerability_syntax);
     if let Some(action) = options.unresolved_advisory_action
         && crate::vulnerabilities::supports_registry(&package.registry)
         && report
@@ -368,24 +370,28 @@ fn advisory_coverage(
     report: &PackageInfo,
     verbose: bool,
     width: usize,
-    syntax: crate::VulnerabilitySyntax,
+    syntax: Option<crate::VulnerabilitySyntax>,
 ) -> Vec<String> {
     let Some(security) = &report.security else {
         return Vec::new();
     };
     let mut lines = Vec::new();
-    if crate::vulnerabilities::reviewed_fix_notice(
+    if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
         security.assessment_reasons.as_deref().unwrap_or_default(),
-    )
-    .is_some()
-    {
-        let target = format!(
-            "{}:{}@{}",
-            report.package.registry, report.package.name, report.selected_version.resolved_version
-        );
-        lines.push(crate::vulnerabilities::reviewed_fix_pointer(
-            &target, syntax, width,
-        ));
+    ) {
+        if let Some(syntax) = syntax {
+            let target = format!(
+                "{}:{}@{}",
+                report.package.registry,
+                report.package.name,
+                report.selected_version.resolved_version
+            );
+            lines.push(crate::vulnerabilities::reviewed_fix_pointer(
+                &target, syntax, width,
+            ));
+        } else {
+            lines.push(wrap_terminal_prose(notice, width));
+        }
     }
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
     if !verbose

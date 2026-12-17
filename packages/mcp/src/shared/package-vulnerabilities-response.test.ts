@@ -3785,6 +3785,11 @@ it("only names filters that hide affected advisories", () => {
               : []),
           ];
           expect(text).toContain("This version is affected.");
+          expect(
+            text.split(
+              "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+            ),
+          ).toHaveLength(2);
           if (flags.length)
             expect(text).toContain(
               "Omit " + flags.join(" and ") + " to see it.",

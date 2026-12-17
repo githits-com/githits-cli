@@ -2331,6 +2331,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
                     });
                     let words = output.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(words.contains("This version is affected."), "{words}");
+                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{words}");
                     if flags.is_empty() {
                         assert!(!words.contains("See which:"), "{words}");
                     } else {

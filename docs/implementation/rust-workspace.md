@@ -97,8 +97,7 @@ action through `TextOptions`.
 Use `Target::run_info_batch()` with `PackageBatchApi` and
 `format_pkg_info_batch()` for an ordered set of results and errors. The host
 supplies any retry or unresolved-advisory action.
-Leave `TextOptions.unresolved_advisory_action` unset for a host without an advisory
-tool.
+Set `TextOptions.vulnerability_syntax` to offer a CLI or MCP follow-up when sources disagree about a fix. Leave it and `TextOptions.unresolved_advisory_action` unset for a host without an advisory tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
