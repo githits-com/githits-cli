@@ -1797,6 +1797,7 @@ fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
         let fields = target["fields"].as_str().unwrap();
         assert!(fields.contains("security.assessment"));
         assert!(fields.contains("security.coverage_gaps"));
+        assert!(fields.contains("security.source_checks"));
         assert!(fields.contains("selected_version.registry_repository"));
     }
     let selected = posted[2]["fields"].as_str().unwrap();
@@ -1938,6 +1939,7 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     assert!(request.contains("version=4.21.2"));
     assert!(request.contains("security.assessment"));
     assert!(request.contains("security.coverage_gaps"));
+    assert!(request.contains("security.source_checks"));
     assert!(request.contains("selected_version.registry_repository"));
     assert!(request.contains("selected_version.registry_latest_difference"));
     assert!(request.contains("selected_version.changelog.body"));
@@ -6291,6 +6293,7 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
             let mut first = accept_fixture_client(&listener);
             let request = read_request(&mut first);
             assert!(request.contains("vulnerabilities.coverage"));
+            assert!(request.contains("vulnerabilities.source_checks"));
             assert!(request.contains("vulnerabilities.evidence"));
             let report = json!({
                 "package":{"registry":"npm","name":"fixture","version":"1"},

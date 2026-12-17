@@ -26,6 +26,7 @@ const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,

@@ -267,6 +267,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -360,6 +361,7 @@ async fn json_keeps_coverage_and_paginates_related_independently() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -537,6 +539,7 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -1210,6 +1213,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             calls[0].fields,
             [
                 Coverage,
+                VulnerabilityGroup::SourceChecks,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -2173,8 +2177,8 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
     counts["assessment_status"] = json!("non_affecting");
     counts["current_version_affected"] = json!(false);
     counts["source_checks"] = json!([
-        {"source":"cve_list_packages","state":"empty","refresh":"partial","last_success_at":"2026-01-02T00:00:00Z"},
-        {"source":"osv_repository","state":"partial","refresh":null}
+        {"source":"cve_list_packages","status":"empty","refresh":"partial","last_success_at":"2026-01-02T00:00:00Z"},
+        {"source":"osv_repository","status":"partial","refresh":null}
     ]);
     for verbose in [false, true] {
         let api = Fixture::new([Ok(regular.clone())]);

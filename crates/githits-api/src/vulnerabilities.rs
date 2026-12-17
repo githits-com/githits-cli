@@ -30,6 +30,7 @@ pub enum VulnerabilityGroup {
     Lifecycle,
     Summary,
     Coverage,
+    SourceChecks,
     Advisories,
     Related,
     UpgradePaths,
@@ -45,6 +46,7 @@ impl VulnerabilityGroup {
         match self {
             Self::Lifecycle => "lifecycle",
             Self::Summary => "vulnerabilities.summary",
+            Self::SourceChecks => "vulnerabilities.source_checks",
             Self::Coverage => "vulnerabilities.coverage",
             Self::Advisories => "vulnerabilities.advisories",
             Self::Related => "vulnerabilities.related",
@@ -192,7 +194,7 @@ pub struct VulnerabilitySummary {
 #[derive(Debug, Deserialize)]
 pub struct SourceCheck {
     pub source: String,
-    pub state: String,
+    pub status: String,
     pub refresh: Option<String>,
     pub last_success_at: Option<String>,
     pub last_full_success_at: Option<String>,

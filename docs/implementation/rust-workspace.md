@@ -273,8 +273,10 @@ direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
-Package security and vulnerability summaries share the `source_checks`
-projection. Compact text groups sources by lookup state in first-seen order.
+Package overviews select `security.source_checks`. Vulnerability reports select
+`vulnerabilities.source_checks` on the first page only. Both selectors include
+known collection times. The shared formatter maps status `found` to the existing
+`READ` state in JSON. Compact text groups sources by lookup status in first-seen order.
 Verbose text shows the lookup and collection history independently. Compact
 JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
 including nullable collection times. A lookup can find records even when a

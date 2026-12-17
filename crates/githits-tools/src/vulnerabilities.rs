@@ -138,6 +138,7 @@ impl VulnerabilityQuery {
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
             Coverage,
+            VulnerabilityGroup::SourceChecks,
             Advisories,
             UpgradePaths,
             Bundled,

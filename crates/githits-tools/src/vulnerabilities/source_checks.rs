@@ -32,10 +32,10 @@ pub(crate) fn evidence(checks: &[SourceCheck], compact: bool) -> Option<Value> {
                 "vcpkg",
             ],
         );
-        let state = spelling(
-            &check.state,
-            &["read", "empty", "partial", "unavailable", "not_checked"],
-        );
+        let state = match check.status.as_str() {
+            "found" => "READ".to_owned(),
+            status => spelling(status, &["empty", "partial", "unavailable", "not_checked"]),
+        };
         let refresh = check.refresh.as_deref().map(|value| {
             spelling(
                 value,
@@ -86,8 +86,8 @@ fn scope(source: &str, verbose: bool) -> &str {
 
 fn state(value: &str, verbose: bool) -> &str {
     match (value, verbose) {
-        ("read", true) => "records read",
-        ("read", false) => "Records",
+        ("found", true) => "records read",
+        ("found", false) => "Records",
         ("empty", true) => "no records",
         ("empty", false) => "Empty",
         ("partial", true) => "partial",
@@ -120,7 +120,7 @@ fn clock(value: &str) -> String {
 }
 
 fn detailed(check: &SourceCheck) -> String {
-    let mut parts = vec![state(&check.state, true).to_owned()];
+    let mut parts = vec![state(&check.status, true).to_owned()];
     if let Some(status) = check.refresh.as_deref()
         && (status != "succeeded" || check.last_success_at.is_none())
     {
@@ -147,10 +147,10 @@ fn compact(checks: &[SourceCheck]) -> String {
         if let Some(status) = check.refresh.as_deref().filter(|s| *s != "succeeded") {
             name.push_str(&format!(" ({})", refresh(status)));
         }
-        if let Some((_, names)) = groups.iter_mut().find(|(key, _)| *key == check.state) {
+        if let Some((_, names)) = groups.iter_mut().find(|(key, _)| *key == check.status) {
             names.push(name);
         } else {
-            groups.push((&check.state, vec![name]));
+            groups.push((&check.status, vec![name]));
         }
     }
     groups
@@ -180,7 +180,7 @@ pub(crate) fn lines(
                 check.refresh.as_deref(),
                 Some("failed" | "partial" | "unavailable")
             ) || matches!(
-                check.state.as_str(),
+                check.status.as_str(),
                 "partial" | "not_checked" | "unavailable"
             )
         })
@@ -199,8 +199,8 @@ mod tests {
     #[test]
     fn new_observation_values_retain_their_spelling() {
         let checks = serde_json::from_value::<Vec<SourceCheck>>(json!([
-            {"source":"partnerFeed","state":"futureState","refresh":"mixedCase"},
-            {"source":"partnerfeed","state":"not_checked","refresh":"not_tracked"}
+            {"source":"partnerFeed","status":"futureState","refresh":"mixedCase"},
+            {"source":"partnerfeed","status":"not_checked","refresh":"not_tracked"}
         ]))
         .unwrap();
         assert_eq!(

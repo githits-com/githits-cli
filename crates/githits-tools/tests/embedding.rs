@@ -48,6 +48,7 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -61,6 +62,7 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -75,6 +77,7 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -90,6 +93,7 @@ const LATEST: &[DataGroup] = &[
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
     DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -922,7 +926,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         "selected_version_affected":true,"affected_vulnerability_count":39,
         "assessment_status":"affected","unknown_vulnerability_count":0,
         "assessment_complete":false,"assessment_reasons":["invalid_range"],"coverage_gaps":gaps,
-        "source_checks":[{"source":"osv_packages","state":"read","refresh":"partial",
+        "source_checks":[{"source":"osv_packages","status":"found","refresh":"partial",
             "last_success_at":"2026-01-02T00:00:00Z","last_full_success_at":"2026-01-01T00:00:00Z"}]
     });
     let wire = fixture.to_string();
