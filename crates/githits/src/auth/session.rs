@@ -7,7 +7,9 @@ use super::{
 use crate::Failure;
 use githits_tools::BearerToken;
 use std::sync::Arc;
+use std::time::Instant;
 use time::OffsetDateTime;
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 /// Terminal setup reports a failed save together with its other setup steps.
 /// Ordinary requests must warn even if the caller stops awaiting the exchange.
@@ -18,17 +20,17 @@ pub(super) enum SaveWarning {
 }
 
 pub(super) enum RefreshWhen {
-    Proactive,
+    Proactive(Instant),
     Unusable,
-    Rejected(BearerToken),
+    Rejected(BearerToken, Instant),
 }
 
 impl RefreshWhen {
     fn needed(&self, tokens: &StoredToken, now: OffsetDateTime) -> bool {
         match self {
-            Self::Proactive => proactive_due(tokens, now),
+            Self::Proactive(_) => proactive_due(tokens, now),
             Self::Unusable => !matches!(usable_bearer_at(tokens, now), Ok(Some(_))),
-            Self::Rejected(rejected) => {
+            Self::Rejected(rejected, _) => {
                 tokens.is_expired(now)
                     || BearerToken::new(&tokens.access_token).is_ok_and(|token| token == *rejected)
             }
@@ -48,6 +50,7 @@ pub(super) fn proactive_due(tokens: &StoredToken, now: OffsetDateTime) -> bool {
 }
 
 /// The session after a refresh attempt.
+#[derive(Clone)]
 pub(super) struct Refreshed {
     pub(super) tokens: StoredToken,
     /// An error identifies the store that failed to save the new tokens.
@@ -71,14 +74,95 @@ impl Refreshed {
     }
 }
 
+// A command and all calls in one stdio host use the same sign-in namespace.
+// The file lock protects other processes. This guard stays with the exchange
+// through settlement, even when the caller drops its future.
+static ROTATION: Mutex<Option<Completed>> = Mutex::const_new(None);
+
+// Only the keychain watcher can tell whether a save needs user input.
+// Forward that notice to other tools waiting for this same rotation, even
+// when the initiating request has already closed its notification channel.
+static WAITING: std::sync::LazyLock<watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| watch::channel(false).0);
+
+async fn join_rotation() -> MutexGuard<'static, Option<Completed>> {
+    let Some(notice) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten() else {
+        return ROTATION.lock().await;
+    };
+    let mut waiting = WAITING.subscribe();
+    let lock = ROTATION.lock();
+    tokio::pin!(lock);
+    tokio::select! {
+        biased;
+        guard = &mut lock => return guard,
+        _ = waiting.wait_for(|active| *active) => notice.waiting(),
+    }
+    lock.await
+}
+
+type Outcome = Result<Option<Refreshed>, Failure>;
+
+struct Completed {
+    scope: String,
+    mode: StorageMode,
+    previous: StoredToken,
+    rejected: bool,
+    finished: Instant,
+    outcome: Outcome,
+}
+
+impl Completed {
+    fn matches(&self, store: &LocalAuth, loaded: &StoredToken) -> bool {
+        self.scope == store.scope
+            && self.mode == store.mode
+            && self.previous.refresh_token == loaded.refresh_token
+            && self.previous.access_token == loaded.access_token
+    }
+
+    fn unsaved(&self) -> Option<&Refreshed> {
+        self.outcome
+            .as_ref()
+            .ok()?
+            .as_ref()
+            .filter(|fresh| fresh.save.is_err())
+    }
+}
+
+pub(crate) async fn finish_rotation() {
+    let rotation = ROTATION.lock().await;
+    // Interrupted setup cannot display its usual summary.
+    if crate::interrupt::interrupted()
+        && let Some(last) = rotation.as_ref()
+        && last.unsaved().is_some()
+    {
+        report_unsaved(last.mode);
+    }
+}
+
 pub(super) async fn refresh(
     store: Arc<LocalAuth>,
     when: RefreshWhen,
     warning: SaveWarning,
 ) -> Result<Option<Refreshed>, Failure> {
+    let outcome = rotate(store, when, warning).await?;
+    if let Some(Refreshed {
+        save: Err(mode), ..
+    }) = &outcome
+    {
+        emit_unsaved_warning(*mode);
+    }
+    Ok(outcome)
+}
+
+async fn rotate(store: Arc<LocalAuth>, when: RefreshWhen, warning: SaveWarning) -> Outcome {
+    // Queue local waiters here rather than blocking a thread per waiter
+    // on the cross-process lock while the first exchange is in progress.
+    let mut rotation = join_rotation().await;
     let scope = store.scope.clone();
+    let mode = store.mode;
+    let writer = store.clone();
     let (transaction, before) = blocking(move || {
-        let transaction = store.acquire()?;
+        let transaction = writer.acquire()?;
         let tokens = transaction.tokens()?;
         Ok((transaction, tokens))
     })
@@ -86,6 +170,27 @@ pub(super) async fn refresh(
     let Some(before) = before else {
         return Ok(None);
     };
+    if let Some(last) = rotation
+        .as_ref()
+        .filter(|last| last.matches(&store, &before))
+    {
+        // Never present a spent credential again, even for later stdio calls.
+        if let Some(fresh) = last.unsaved() {
+            if let RefreshWhen::Rejected(rejected, _) = &when
+                && usable_bearer(&fresh.tokens)?.as_ref() == Some(rejected)
+            {
+                return Ok(None);
+            }
+            return last.outcome.clone();
+        }
+        // Compare with credential acquisition, not the arrival of the 401.
+        // Another parallel request can have finished refreshing in between.
+        if let RefreshWhen::Proactive(start) | RefreshWhen::Rejected(_, start) = &when
+            && *start <= last.finished
+        {
+            return last.outcome.clone();
+        }
+    }
     if !when.needed(&before, OffsetDateTime::now_utc()) {
         return Ok(Refreshed::stored(before));
     }
@@ -111,12 +216,45 @@ pub(super) async fn refresh(
     })?;
     super::is_development()?;
 
+    // Discovery is an ordinary cancellable GET. Only the POST can consume
+    // the credential, so a dropped caller must not start it after discovery.
+    let request = oauth::prepare_refresh(&scope, &client, &refresh_token).await;
     // Once the exchange begins it may consume the refresh token. Complete
     // reconciliation even if an individual MCP request stops waiting.
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    let notice = notice.map(|owner| {
+        super::WaitNotice::new(move |event| {
+            if matches!(event, super::CredentialNotice::Waiting) {
+                WAITING.send_replace(true);
+                owner.waiting();
+            }
+        })
+    });
+    let sending = request.is_ok();
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
-        let response = oauth::refresh(&scope, &client, &refresh_token).await;
-        blocking(move || settle(transaction, before, response, warning)).await
+        let exchange = async move {
+            let response = match request {
+                Ok(request) => oauth::refresh(request).await,
+                Err(error) => Err(error),
+            };
+            let previous = before.clone();
+            let outcome = blocking(move || settle(transaction, before, response, warning)).await;
+            WAITING.send_replace(false);
+            *rotation = Some(Completed {
+                scope,
+                mode,
+                previous,
+                rejected: matches!(when, RefreshWhen::Rejected(..)),
+                finished: Instant::now(),
+                outcome: outcome.clone(),
+            });
+            outcome
+        };
+        if sending {
+            crate::interrupt::protect(exchange).await
+        } else {
+            exchange.await
+        }
     }))
     .await
     .map_err(|_| {
@@ -185,12 +323,14 @@ fn settle(
 fn report_unsaved(mode: StorageMode) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        emit_unsaved_warning(mode);
+        super::keychain::read::report_unsaved_sign_in(mode.save_failure(), true);
     }
 }
 
+// Deliver MCP logging through a still-live waiter. The initiating call may
+// have closed its notification channel before the exchange settled.
 pub(super) fn emit_unsaved_warning(mode: StorageMode) {
-    super::keychain::read::report_unsaved_sign_in(mode.save_failure());
+    super::keychain::read::report_unsaved_sign_in(mode.save_failure(), false);
 }
 
 // A keychain save may wait for user input past the new token's expiry.
@@ -211,11 +351,21 @@ fn usable_bearer_at(
 }
 
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
-    let Some((tokens, refresh)) = resolve_session(store, SaveWarning::Immediate).await? else {
+    let Some((tokens, refresh)) = resolve_session(store.clone(), SaveWarning::Immediate).await?
+    else {
         return Ok(None);
     };
     Ok(Some(super::Credential {
-        bearer: usable_bearer(&tokens)?.ok_or_else(expired_credential)?,
+        bearer: usable_bearer(&tokens)?.ok_or_else(|| {
+            if matches!(refresh, super::RefreshSource::Unsaved(_)) {
+                Failure {
+                    details: Some(serde_json::json!({"authSource": "local", "action": format!("{}Once credential storage is writable, sign in again:\n  githits login --force",crate::auth_environment_reminder(&store.scope))})),
+                    ..Failure::new("REAUTH_REQUIRED", "GitHits could not save your refreshed sign-in and it has expired.", false)
+                }
+            } else {
+                expired_credential()
+            }
+        })?,
         refresh,
     }))
 }
@@ -227,17 +377,42 @@ pub(super) async fn resolve_session(
     warning: SaveWarning,
 ) -> Result<Option<(StoredToken, super::RefreshSource)>, Failure> {
     use super::RefreshSource;
+    let started = Instant::now();
+    // A keychain save can outlast the file lock timeout. Join the local
+    // exchange first, then check for an intervening sign-in or logout.
+    drop(join_rotation().await);
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
+    if let Some(last) = join_rotation()
+        .await
+        .as_ref()
+        .filter(|last| last.matches(&store, &loaded))
+    {
+        if let Some(fresh) = last.unsaved() {
+            emit_unsaved_warning(store.mode);
+            return Ok(Some((
+                fresh.tokens.clone(),
+                RefreshSource::Unsaved(store.mode),
+            )));
+        }
+        // A forced exchange can finish between the storage read and this
+        // check. Use its result even when the old bearer looks unexpired.
+        if last.rejected && started <= last.finished {
+            return Ok(last
+                .outcome
+                .clone()?
+                .map(|fresh| (fresh.tokens, RefreshSource::Local(store, Instant::now()))));
+        }
+    }
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        match refresh(store.clone(), RefreshWhen::Proactive, warning).await {
+        match refresh(store.clone(), RefreshWhen::Proactive(started), warning).await {
             Ok(Some(Refreshed {
                 tokens,
                 save: Err(mode),
             })) => (tokens, RefreshSource::Unsaved(mode)),
-            Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store)),
+            Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store, Instant::now())),
             Ok(None) => return Ok(None),
             Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
             // Try the valid bearer, but don't repeat a throttled exchange if
@@ -249,12 +424,12 @@ pub(super) async fn resolve_session(
                     "NETWORK" | "TIMEOUT" | "PROTOCOL_ERROR" | "BACKEND_ERROR"
                 ) =>
             {
-                (loaded, RefreshSource::Local(store))
+                (loaded, RefreshSource::Local(store, Instant::now()))
             }
             Err(error) => return Err(error),
         }
     } else {
-        (loaded, RefreshSource::Local(store))
+        (loaded, RefreshSource::Local(store, started))
     };
     Ok(Some((tokens, source)))
 }
@@ -327,6 +502,26 @@ mod tests {
         assert!(store.load_tokens().unwrap() == Some(saved));
     }
 
+    #[tokio::test]
+    async fn another_tool_sees_a_pending_keychain_prompt() {
+        let owner = ROTATION.lock().await;
+        WAITING.send_replace(true);
+        let (send, received) = tokio::sync::oneshot::channel();
+        let send = std::sync::Mutex::new(Some(send));
+        let notice = super::super::WaitNotice::new(move |_| {
+            send.lock().unwrap().take().unwrap().send(()).unwrap();
+        });
+        let waiter = KEYCHAIN_WAIT_NOTICE.scope(Some(notice), join_rotation());
+        tokio::pin!(waiter);
+        tokio::select! {
+            _ = &mut waiter => panic!("rotation has not finished"),
+            result = received => result.unwrap(),
+        }
+        WAITING.send_replace(false);
+        drop(owner);
+        drop(waiter.await);
+    }
+
     #[test]
     fn successful_exchange_returns_the_new_tokens_and_reports_a_failed_save() {
         let (_home, store, faults) = session_fixture_with_keychain_faults();
@@ -349,7 +544,7 @@ mod tests {
                     renewed(),
                     SaveWarning::Immediate,
                 );
-                report_unsaved(StorageMode::Keychain);
+                emit_unsaved_warning(StorageMode::Keychain);
                 result
             })
             .unwrap()

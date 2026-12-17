@@ -1,11 +1,17 @@
 import type {
   AdvisoryPublication,
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
+  ChangelogStatement,
   PackageIntelligenceService,
   PackageUpgradeChangelogRiskCoverage,
+  PackageUpgradeReviewParams,
+  PackageUpgradeSummaryResponse,
   PackageUpgradeUnknownEvidence,
 } from "@githits/core-internal";
-import { AdvisoryPublicationLinks } from "./advisory-publication-links.js";
+import {
+  AdvisoryPublicationLinks,
+  isPublicationUrl,
+} from "./advisory-publication-links.js";
 import {
   buildChangelogAnalysisNotices,
   buildChangelogRetry,
@@ -32,6 +38,7 @@ import {
 } from "./package-lifecycle-response.js";
 import type {
   PackageUpgradeReviewOptions,
+  PackageUpgradeReviewRequestBuildResult,
   UpgradeChangelogSelection,
   UpgradeReviewPackageRequest,
 } from "./package-upgrade-review-request.js";
@@ -39,6 +46,7 @@ import {
   SEVERITY_LABEL_TO_CVSS,
   type SeverityLabel,
 } from "./package-vulnerabilities-request.js";
+import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import {
@@ -220,6 +228,567 @@ export interface FormatPackageUpgradeReviewTerminalOptions {
   terminalWidth?: number;
 }
 
+/** Both hosts choose evidence depth before choosing serialization. */
+export async function renderUpgradeReview(
+  service: PackageIntelligenceService,
+  request: PackageUpgradeReviewRequestBuildResult,
+  output: FormatPackageUpgradeReviewTerminalOptions & { json: boolean },
+  signal?: AbortSignal,
+): Promise<string> {
+  const { packages, options } = request;
+  if (options.verbose) {
+    const result = await buildPackageUpgradeReview(
+      service,
+      packages,
+      options,
+      signal,
+    );
+    return output.json
+      ? JSON.stringify(result)
+      : formatPackageUpgradeReviewTerminal(result, {
+          ...output,
+          verbose: true,
+        }).trimEnd();
+  }
+  const params = upgradeParams(packages, options);
+  const args = serviceRequestArgs(signal);
+  const response: PackageUpgradeSummaryResponse = service.packageUpgradeSummary
+    ? await service.packageUpgradeSummary(params, ...args)
+    : await service.packageUpgradeReview(
+        { ...params, changelogView: "text" },
+        ...args,
+      );
+  const reviews = response.reviews.map((row) =>
+    summarizeReview(row, options.changesSelection, packages.length === 1),
+  );
+  if (output.json)
+    return JSON.stringify({
+      view: "summary",
+      summary: response.summary,
+      filter: options.explicitChanges
+        ? { changes: options.explicitChanges }
+        : undefined,
+      checks: {
+        transitiveSecurity: options.includeTransitiveSecurity,
+        dependencyIssues: options.includeDependencyIssues,
+        minSeverity: options.minSeverityLabel ?? "low",
+      },
+      reviews,
+    });
+  return compactText(reviews, output);
+}
+
+type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
+
+/** Group by the producer's explanation. Keep a single actionable retry per group. */
+function summaryNotices(
+  notices: ChangelogAnalysisNotice[] | undefined,
+  target: string,
+) {
+  if (!notices?.length) return undefined;
+  const groups = new Map<
+    string,
+    ChangelogAnalysisNotice & { count: number; lastVersion: string }
+  >();
+  for (const notice of notices) {
+    const key = `${notice.kind}:${notice.message}`;
+    const group = groups.get(key);
+    if (!group)
+      groups.set(key, { ...notice, count: 1, lastVersion: notice.version });
+    else {
+      group.count++;
+      group.lastVersion = notice.version;
+      if (notice.version === target && notice.retry) group.retry = notice.retry;
+    }
+  }
+  return [...groups.values()];
+}
+
+/** Bound only the two compact examples. Verbose retains the full advisory. */
+function compactAdvisorySummary(summary?: string): string | undefined {
+  const title = safeRiskText(summary ?? "");
+  if (!title || isPlaceholderSummary(title)) return undefined;
+  const chars = Array.from(title);
+  return chars.length > 140
+    ? chars.slice(0, 137).join("").trimEnd() + "..."
+    : title;
+}
+
+function summarizeReview(
+  row: WireReview & { unknowns?: string[] },
+  selection: UpgradeChangelogSelection,
+  single: boolean,
+) {
+  const {
+    security: s,
+    changelog: c,
+    compatibility: compat,
+    registry,
+    name,
+    currentVersion,
+    targetVersion,
+    latestVersion,
+    versionDelta,
+    migrationGuides,
+    unknownDetails,
+  } = row;
+  const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
+  const incomplete = (section: string): true | undefined =>
+    unknownDetails?.some(
+      (u) =>
+        u.section === section &&
+        (section === "TRANSITIVE_SECURITY"
+          ? u.code === "transitive_vulnerability_checks_incomplete" ||
+            u.code === "transitive_dependencies_unresolved"
+          : u.code === "vulnerability_checks_incomplete"),
+    ) || undefined;
+  const assessment = (side: "current" | "target") => {
+    const v = s[side];
+    if (!v) return undefined;
+    const {
+      affectedCount,
+      unknownVulnerabilityCount,
+      assessmentStatus,
+      allCount,
+    } = v;
+    const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
+    return {
+      affectedCount,
+      coverageIncomplete: incomplete(
+        side === "current"
+          ? "CURRENT_VULNERABILITIES"
+          : "TARGET_VULNERABILITIES",
+      ),
+      unknownVulnerabilityCount,
+      assessmentStatus,
+      allCount,
+      ...(legacy
+        ? { deprecated: true, deprecationReason: v.deprecationReason }
+        : {}),
+    };
+  };
+  const targets = s.target?.advisories;
+  const examples = targets
+    ?.slice()
+    .sort(compareAdvisories)
+    .slice(0, 2)
+    .map(
+      ({
+        id,
+        summary,
+        severity,
+        severityLabel,
+        isMalicious,
+        fixedIn,
+        advisoryPublications,
+      }) => {
+        const original = advisoryPublications?.find(
+          (p) => p.advisoryId === id && isPublicationUrl(p.url),
+        );
+        return {
+          id,
+          summary: compactAdvisorySummary(summary),
+          severity,
+          severityLabel: lowerEnum(severityLabel),
+          isMalicious,
+          fixedIn: fixedIn?.length ? fixedIn : undefined,
+          url: original?.url,
+          originalId: original?.originalId,
+          sourcePublisher: original?.sourcePublisher,
+        };
+      },
+    );
+  const t = s.transitive;
+  const d = row.dependencyChanges?.direct;
+  const e = c.statements;
+  const matches = e?.items?.filter(
+    (i) => selection !== "focused" || i.classification?.tier !== "NO_IMPACT",
+  );
+  const matchingCount = matches?.length ?? e?.matchingCount;
+  const priority = (i: ChangelogStatement): number =>
+    i.classification?.tier === "MUST_ACT"
+      ? Number(i.classification.ambiguous)
+      : 2;
+  const preview = single
+    ? matches
+        ?.slice()
+        .sort((a, b) => priority(a) - priority(b))
+        .slice(0, 2)
+    : undefined;
+  const changeExamples =
+    preview &&
+    matches
+      ?.filter((i) => preview.includes(i))
+      .map(
+        ({
+          version,
+          heading,
+          source,
+          url,
+          text,
+          textTruncated,
+          context,
+          classification,
+        }) => {
+          const entry = c.entries?.find((entry) => entry.version === version);
+          return {
+            version,
+            publishedAt: entry?.publishedAt,
+            heading,
+            source: lowerEnum(source),
+            url: url ?? entry?.htmlUrl,
+            text,
+            textTruncated,
+            context: context && {
+              heading: context.heading,
+              text: context.text,
+              textTruncated: context.textTruncated,
+            },
+            classification: classification && {
+              tier: lowerEnum(classification.tier),
+              ambiguous: classification.ambiguous,
+              kind: lowerEnum(classification.kind ?? undefined),
+            },
+          };
+        },
+      );
+  const peers = compat?.peerDependencyChanges;
+  const issues = row.dependencyIssues;
+  const registryName = registry.toLowerCase();
+  return {
+    registry: registryName,
+    name,
+    currentVersion,
+    targetVersion,
+    latestVersion,
+    versionDelta: versionDelta.toLowerCase(),
+    lifecycle,
+    migrationGuides: migrationGuides?.length ? migrationGuides : undefined,
+    security: {
+      current: assessment("current"),
+      target: assessment("target"),
+      addedCount: s.added.length,
+      fixedCount: s.removed.length,
+      notAddressedCount: s.notAddressed.length,
+      targetExamples: examples?.length ? examples : undefined,
+      targetExamplesOmitted: targets
+        ? Math.max(0, targets.length - 2)
+        : undefined,
+      transitive: t && {
+        coverageIncomplete: incomplete("TRANSITIVE_SECURITY"),
+        currentAffected: t.currentAffected,
+        targetAffected: t.targetAffected,
+        introducedCount: t.introducedPackageDetails.totalCount,
+        fixedCount: t.fixedPackageDetails.totalCount,
+        stillAffectedCount: t.stillAffectedPackageDetails.totalCount,
+        introducedTruncated: t.introducedPackageDetails.truncated,
+        fixedTruncated: t.fixedPackageDetails.truncated,
+        stillAffectedTruncated: t.stillAffectedPackageDetails.truncated,
+      },
+    },
+    changelog: {
+      riskCoverage: c.riskCoverage,
+      fallback: lowerEnum(c.fallback),
+      analysis:
+        e &&
+        summaryNotices(
+          buildChangelogAnalysisNotices(e.coverage, `${registryName}:${name}`),
+          targetVersion,
+        ),
+      statements: e && {
+        selection,
+        totalCount: e.totalCount,
+        matchingCount,
+        changeExamples,
+        omittedCount:
+          changeExamples && matchingCount !== undefined
+            ? matchingCount - changeExamples.length
+            : undefined,
+      },
+    },
+    compatibility: compat && {
+      peerChangeCount: peers?.length,
+      peerDependencyChanges: peers?.slice(0, 10),
+      omittedCount: Math.max(0, compat.peerDependencyChanges.length - 10),
+      noteCount: compat.notes.length,
+    },
+    dependencyChanges: d && {
+      direct: {
+        addedCount: d.added.length,
+        removedCount: d.removed.length,
+        changedCount: d.changed.length,
+      },
+    },
+    dependencyIssues: issues && {
+      currentTotal: issues.currentTotal,
+      targetTotal: issues.targetTotal,
+      introducedDeprecated: issues.introducedDeprecated.length,
+      introducedDuplicates: issues.introducedDuplicates.length,
+      introducedConflicts: issues.introducedConflicts.length,
+      introducedOutdated: issues.introducedOutdated.length,
+    },
+    unknownDetails: unknownDetails?.length ? unknownDetails : undefined,
+    unknowns:
+      !unknownDetails?.length && row.unknowns?.length
+        ? row.unknowns
+        : undefined,
+    [sameNotices]: sameRegistryFacts(row.lifecycle),
+  };
+}
+
+const sameNotices = Symbol("identical registry notices");
+function sameRegistryFacts(pair: WireReview["lifecycle"]): boolean {
+  const facts = (
+    side: NonNullable<WireReview["lifecycle"]>["current"],
+  ): string =>
+    JSON.stringify([
+      side?.findings,
+      side?.retainedWarnings,
+      side?.contentSafety,
+    ]);
+  return facts(pair?.current) === facts(pair?.target);
+}
+function compareAdvisories(
+  a: UpgradeAdvisorySummary,
+  b: UpgradeAdvisorySummary,
+): number {
+  return (
+    Number(b.isMalicious === true) - Number(a.isMalicious === true) ||
+    advisorySortScore(b) - advisorySortScore(a)
+  );
+}
+
+function compactText(
+  reviews: ReturnType<typeof summarizeReview>[],
+  options: FormatPackageUpgradeReviewTerminalOptions,
+): string {
+  const width = normaliseTerminalWidth(options.terminalWidth);
+  const lines: string[] = [];
+  const links = new AdvisoryPublicationLinks();
+  const line = (value: string, indent: string = ""): void =>
+    appendWrappedText(lines, indent, safeRiskText(value), width, indent + "  ");
+  const ordered = reviews
+    .map((r, i) => ({ r, i }))
+    .sort(
+      (a, b) =>
+        b.r.changelog.riskCoverage.itemsMustActConfident -
+        a.r.changelog.riskCoverage.itemsMustActConfident,
+    );
+  for (const { r, i } of ordered) {
+    if (lines.length) lines.push("");
+    const {
+      security: s,
+      changelog: c,
+      dependencyIssues: issues,
+      compatibility: compat,
+    } = r;
+    const id = `${r.registry}:${r.name}`;
+    line(
+      `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
+    );
+    appendWrappedText(
+      lines,
+      "  Direct: ",
+      [
+        `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected`,
+        s.fixedCount && `${s.fixedCount} fixed`,
+        s.addedCount && `${s.addedCount} added`,
+        s.notAddressedCount && `${s.notAddressedCount} not confirmed fixed`,
+      ]
+        .filter(Boolean)
+        .join(" | "),
+      width,
+    );
+    for (const side of ["current", "target"] as const) {
+      const v = s[side];
+      if (!v) continue;
+      const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
+      if (v.coverageIncomplete)
+        line(
+          side === "current"
+            ? "Current coverage incomplete"
+            : "Target coverage incomplete",
+          "  ",
+        );
+      if (v.deprecated)
+        line(
+          `${side} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
+        );
+      const uncertain = formatAssessmentUncertainty(
+        v.assessmentStatus,
+        v.affectedCount > 0,
+      );
+      if (v.unknownVulnerabilityCount)
+        line(
+          `${side}: ${v.unknownVulnerabilityCount} of ${v.allCount} advisories not evaluable. ${options.surface === "mcp" ? `pkg_vulns target="${target}" advisory_scope="unknown"` : `pkg vulns ${target} --scope unknown`}`,
+        );
+      else if (uncertain) line(`${side}: ${uncertain}`);
+    }
+    if (s.targetExamples?.length) {
+      lines.push("  Open on target:");
+      for (const a of s.targetExamples) {
+        const publication =
+          a.id && a.url && a.sourcePublisher && a.originalId
+            ? [
+                {
+                  advisoryId: a.id,
+                  originalId: a.originalId,
+                  sourcePublisher: a.sourcePublisher,
+                  url: a.url,
+                },
+              ]
+            : undefined;
+        line(
+          formatAdvisoryPrefix(a) +
+            links.references(a.id, publication) +
+            (a.fixedIn ? ` fixed in ${a.fixedIn.join(", ")}` : ""),
+          "    ",
+        );
+        if (a.summary) line(a.summary, "      ");
+      }
+      if (s.targetExamplesOmitted)
+        line(`+${s.targetExamplesOmitted} more confirmed`, "    ");
+    }
+    const t = s.transitive;
+    if (t)
+      appendWrappedText(
+        lines,
+        "  Transitive: ",
+        [
+          t.coverageIncomplete && "incomplete",
+          `${t.currentAffected} -> ${t.targetAffected} confirmed affected packages`,
+          t.fixedCount && `${t.fixedCount} fixed`,
+          t.introducedCount && `${t.introducedCount} added`,
+          t.stillAffectedCount && `${t.stillAffectedCount} still affected`,
+        ]
+          .filter(Boolean)
+          .join(" | "),
+        width,
+        "             ",
+      );
+    else lines.push("  Transitive: not checked");
+    appendSection(
+      lines,
+      formatReviewLifecycle(r, width, options, false, r[sameNotices]),
+    );
+    if (r.unknownDetails?.length || r.unknowns?.length)
+      lines.push("", "Coverage gaps");
+    for (const u of r.unknownDetails ?? [])
+      line(
+        `${u.section.toLowerCase().replaceAll("_", " ")}: ${u.message}`,
+        "  ",
+      );
+    for (const message of r.unknowns ?? []) line(message, "  ");
+    lines.push(...formatMigrationGuides(r, options, ""));
+    for (const peer of compat?.peerDependencyChanges ?? [])
+      line(`Peer: ${peer}`);
+    if (compat?.omittedCount) line(`+${compat.omittedCount} peer changes`);
+    const d = r.dependencyChanges?.direct;
+    if (d && (d.addedCount || d.removedCount || d.changedCount))
+      line(
+        `Direct dependencies: ${d.addedCount} added, ${d.removedCount} removed, ${d.changedCount} changed`,
+      );
+    if (issues)
+      line(
+        `Dependency issues: ${issues.currentTotal} -> ${issues.targetTotal} | introduced: ${issues.introducedDeprecated} deprecated, ${issues.introducedDuplicates} duplicates, ${issues.introducedConflicts} conflicts, ${issues.introducedOutdated} outdated`,
+      );
+    const e = c.statements;
+    if (
+      e &&
+      c.riskCoverage.versionsClassified +
+        c.riskCoverage.versionsNotAssessed +
+        c.riskCoverage.versionsWithoutNotes +
+        c.riskCoverage.versionsUnparseable ===
+        0
+    )
+      line("No release coverage available.");
+    if (e)
+      line(
+        `Changes: ${e.matchingCount} of ${e.totalCount} match ${e.selection}`,
+      );
+    appendWrappedText(
+      lines,
+      "  ",
+      `${formatRiskTierCount(c, "must_act", "require action")} | ${formatRiskTierCount(c, "should_know", "should know")}${c.riskCoverage.itemsUnclassified ? ` | ${c.riskCoverage.itemsUnclassified} too long to classify` : ""}`,
+      width,
+    );
+    appendWrappedText(
+      lines,
+      "  ",
+      `Releases: ${riskCoverageText(c, true)} | ${c.riskCoverage.unitsNoImpact} ${c.riskCoverage.unitsNoImpact === 1 ? "statement" : "statements"} labeled no impact`,
+      width,
+      "    ",
+    );
+    if (c.fallback === "package_versions")
+      line("Using package-version metadata for the release list.");
+    for (const notice of c.analysis ?? []) {
+      const messages = formatChangelogAnalysisNotice(notice, options.surface);
+      const label =
+        notice.count > 1
+          ? `${notice.count} releases (${notice.version} ... ${notice.lastVersion}):`
+          : notice.version;
+      line(`${label} ${messages.join(" ")}`);
+    }
+    let lastUrl: string | undefined;
+    for (const item of e?.changeExamples ?? []) {
+      const label = item.classification;
+      const shortened =
+        label?.tier !== "must_act" && Array.from(item.text).length > 240;
+      const quote = shortened
+        ? Array.from(item.text).slice(0, 240).join("")
+        : item.text;
+      line(
+        `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text, quote].filter(Boolean).join(" ")}${item.textTruncated || shortened ? "..." : ""}`,
+      );
+      if (shortened) line("Excerpt. Use verbose for the full bounded quote.");
+      if (item.textTruncated || item.context?.textTruncated)
+        line(
+          options.surface === "mcp"
+            ? 'Truncated. Use verbose=true with format="json" for full text.'
+            : "Truncated. Use --verbose --json for full text.",
+        );
+      if (item.url && item.url !== lastUrl) {
+        lines.push(safeRiskText(item.url));
+        lastUrl = item.url;
+      }
+    }
+    if (e?.omittedCount) line(`+${e.omittedCount} more matching changes`);
+  }
+  appendSection(lines, links.format(width));
+  const single = reviews.length === 1 ? reviews[0] : undefined;
+  if (single?.security.target?.affectedCount) {
+    const target = `${single.registry}:${single.name}@${single.targetVersion}`;
+    line(
+      `Target advisories: ${options.surface === "mcp" ? `pkg_vulns target=${JSON.stringify(target)}` : `githits pkg vulns ${target}`}`,
+    );
+  }
+  line(
+    `Full evidence: ${options.surface === "mcp" ? "verbose=true" : "--verbose"} (use ${options.surface === "mcp" ? 'changes="actionable"' : "--changes actionable"} for required actions).`,
+  );
+  return lines.join("\n");
+}
+
+function upgradeParams(
+  packages: readonly UpgradeReviewPackageRequest[],
+  options: PackageUpgradeReviewOptions,
+): PackageUpgradeReviewParams {
+  return {
+    packages: packages.map((pkg) => ({
+      registry: pkg.registry,
+      name: pkg.packageName,
+      currentVersion: pkg.currentVersion,
+      targetVersion: pkg.targetVersion,
+    })),
+    ...(options.verbose ? { verbose: true } : {}),
+    changelogView: options.changelogView,
+    changesSelection: options.changesSelection,
+    statementTiers: options.statementTiers,
+    includeTransitiveSecurity: options.includeTransitiveSecurity,
+    includeDependencyIssues: options.includeDependencyIssues,
+    changelogLimit: options.changelogLimit,
+    minSeverity: options.minSeverity,
+  };
+}
 export async function buildPackageUpgradeReview(
   service: PackageIntelligenceService,
   packages: readonly UpgradeReviewPackageRequest[],
@@ -227,22 +796,7 @@ export async function buildPackageUpgradeReview(
   signal?: AbortSignal,
 ): Promise<UpgradeReviewResponse> {
   const response = await service.packageUpgradeReview(
-    {
-      packages: packages.map((pkg) => ({
-        registry: pkg.registry,
-        name: pkg.packageName,
-        currentVersion: pkg.currentVersion,
-        targetVersion: pkg.targetVersion,
-      })),
-      ...(options.verbose ? { verbose: true } : {}),
-      changelogView: options.changelogView,
-      changesSelection: options.changesSelection,
-      statementTiers: options.statementTiers,
-      includeTransitiveSecurity: options.includeTransitiveSecurity,
-      includeDependencyIssues: options.includeDependencyIssues,
-      changelogLimit: options.changelogLimit,
-      minSeverity: options.minSeverity,
-    },
+    upgradeParams(packages, options),
     ...serviceRequestArgs(signal),
   );
   const result = normaliseBackendUpgradeReviewResponse(
@@ -723,13 +1277,14 @@ function aggregateSummary(response: UpgradeReviewResponse): string {
 }
 
 function formatReviewLifecycle(
-  review: UpgradeReview,
+  review: Pick<UpgradeReview, "lifecycle" | "currentVersion" | "targetVersion">,
   width: number,
   {
     verbose = false,
     useColors = false,
   }: FormatPackageUpgradeReviewTerminalOptions,
   compactBatch = false,
+  same = true,
 ): string[] {
   const pair = review.lifecycle;
   if (!pair) return [];
@@ -768,7 +1323,7 @@ function formatReviewLifecycle(
   };
   const current = registryNotice("current");
   const target = registryNotice("target");
-  if (current && current === target)
+  if (same && current && current === target)
     section("Registry notice for both releases", current.split("\n"), true);
   else {
     if (current) section("Current registry notice", current.split("\n"), true);
@@ -778,7 +1333,7 @@ function formatReviewLifecycle(
 }
 
 function hasRegistryNotice(
-  review: UpgradeReview,
+  review: Pick<UpgradeReview, "lifecycle">,
   side: "current" | "target",
 ): boolean {
   // Legacy deprecated also covers yanks, unlisting and unclassified warnings.
@@ -1096,12 +1651,18 @@ function formatTransitivePackageLines(
   const lines = [
     `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")} affected=${pkg.affectedCount}${severity}`,
   ];
-  if (pkg.advisoryIds.length > 0) {
+  const ids = [
+    ...new Set([
+      ...pkg.advisoryIds,
+      ...(pkg.advisoryPublications ?? []).map((p) => p.advisoryId),
+    ]),
+  ];
+  if (ids.length > 0) {
     const prefix = "      Advisories: ";
     appendWrappedText(
       lines,
       prefix,
-      pkg.advisoryIds
+      ids
         .map(
           (id) =>
             `${id}${publicationLinks.references(id, pkg.advisoryPublications)}`,
@@ -1256,6 +1817,10 @@ function formatChangesSection(
         useColors: options.useColors === true,
         terminalWidth: width - 2,
         compactNonAction: !options.verbose,
+        fullStatementHint:
+          options.surface === "mcp"
+            ? 'use verbose=true with format="json" for full text'
+            : "use --verbose --json for full text",
       }).map((line) => `  ${line}`),
     );
     if (hiddenByPreview) continue;
@@ -1289,7 +1854,7 @@ function formatChangesSection(
 }
 
 function formatRiskTierCount(
-  changelog: UpgradeChangelog,
+  changelog: Pick<UpgradeChangelog, "riskCoverage">,
   tier: "must_act" | "should_know",
   label: string,
 ): string {
@@ -1305,14 +1870,26 @@ function formatRiskTierCount(
   return `${confident} ${label}${uncertain ? ` (+${uncertain} uncertain)` : ""}`;
 }
 
-function riskCoverageText(changelog: UpgradeChangelog): string {
+function riskCoverageText(
+  changelog: Pick<UpgradeChangelog, "riskCoverage">,
+  compact: boolean = false,
+): string {
   const c = changelog.riskCoverage;
-  return `${c.versionsClassified} classified | ${c.versionsNotAssessed} not assessed | ${c.versionsWithoutNotes} without notes in this review${c.versionsUnparseable > 0 ? ` | ${c.versionsUnparseable} unparseable` : ""}`;
+  return [
+    `${c.versionsClassified} classified`,
+    (!compact || c.versionsNotAssessed) &&
+      `${c.versionsNotAssessed} not assessed`,
+    (!compact || c.versionsWithoutNotes) &&
+      `${c.versionsWithoutNotes} without notes in this review`,
+    c.versionsUnparseable && `${c.versionsUnparseable} unparseable`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
 }
 
 /** Share compact guide links across detailed reports and batch triage rows. */
 function formatMigrationGuides(
-  review: UpgradeReview,
+  review: Pick<UpgradeReview, "migrationGuides">,
   options: FormatPackageUpgradeReviewTerminalOptions,
   prefix: string = "  ",
 ): string[] {
@@ -1329,7 +1906,7 @@ function formatMigrationGuides(
       prefix,
       `Migration guide available at ${url}${informativeLabel ? ` (${label})` : ""}`,
       normaliseTerminalWidth(options.terminalWidth),
-      `${prefix}  `,
+      prefix ? `${prefix}  ` : "    ",
     );
   }
   return lines;
@@ -1468,11 +2045,7 @@ function appendCompactTargetAdvisories(
 ): void {
   if (advisories.length === 0) return;
   const preview = [...advisories]
-    .sort(
-      (a, b) =>
-        Number(b.isMalicious === true) - Number(a.isMalicious === true) ||
-        advisorySortScore(b) - advisorySortScore(a),
-    )
+    .sort(compareAdvisories)
     .slice(0, 2)
     .map((advisory) => {
       const source = publicationLinks.references(

@@ -211,7 +211,13 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. Each publication retains its `originalId`,
-`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+`sourcePublisher` and `url`. Compact text shows one publisher URL per
+finding, preferring the representative ID and then a non-OSV publication.
+Verbose text includes the source URL, distinct publication URLs, aliases and
+coverage gap reasons. Missing scores are labeled unknown. Whole scores use
+integer JSON numbers. Coverage gaps keep their own advisory IDs.
+Version recovery targets only the missing pin and preserves output flags.
+JSON retains the API problem metadata alongside the recovery action.
 Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.
@@ -242,11 +248,11 @@ group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
 whose applicability to the inspected release is unproved. A verified vcpkg
 source fix identifies the release whose source contains the upstream fix.
-Compact MCP text validates the entire first Related page before showing
+Compact MCP text without details validates the entire first Related page before showing
 up to five rows. It reports the full count when rows are omitted and never
 follows a Related cursor. In a combined request, `limit` controls only the package page.
 CLI text, verbose MCP and JSON paginate Related rows independently.
-JSON also requests summary coverage. Compact JSON carries the score buckets
+Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
@@ -261,7 +267,29 @@ actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-Full OSV source reports remain unavailable in the native adapters.
+Advisory pages include `vulnerabilities.evidence` except when the combined
+page supplies only the bundled source order for non-verbose text. The package
+and upgrade reports share publisher attribution, URL validation and reference
+numbering. Compact release checks prefer the representative publisher over
+an alias or mirror. Verbose reports include individual checks, assessment
+completeness and any truncation. The API supplies the relationship per check,
+not for the whole finding.
+
+CLI `--details` and MCP `details=true` additionally request
+`GET /v1/vulnerabilities/{id}` once per distinct selected direct, bundled
+or Related ID with `advisory.source_metadata` and the minimum package page.
+The client reads up to four IDs concurrently and checks each group for fatal
+errors before starting the next. Missing OSV records are null results.
+Source arrays preserve advisory page order in JSON. Direct text reports follow
+the ranked findings. Bundled reports use the combined affected page filtered
+to group IDs in both formats. Non-verbose details text requests only the
+advisory list for that ordering. Whole severity scores use integer JSON numbers.
+The current OSV record is independent of the assessed release. Missing
+records and source diagnostics remain visible alongside successful reports.
+A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
+the assessment as a successful tool result. Invalid source records and
+authorization failures stop the request.
+Dependency advisories require a separate lookup.
 
 CLI `--transitive` and MCP `include_transitive: true` add findings on
 resolved direct and indirect dependency versions, except for vcpkg. Scope
@@ -289,9 +317,10 @@ points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed
-higher fix when available, and original links. It does not expose graph
-calculation time, per-package excluded counts, full historical advisory
-ranges, dates, or the full list of checked higher fixes.
+higher fix when available, and original links. Verbose text skips a repeated
+publisher fix when the nearest fix already gives the entire list.
+The API does not expose graph calculation time, per-package excluded counts,
+full historical advisory ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
@@ -308,7 +337,10 @@ carry the caller's width, color setting, and retry syntax.
 The `ChangelogApi` boundary reads publisher notes and parsed statements through
 `GET /v1/changelog`. The shared tool requests only the active view and collects
 all matching statement pages, checking ordered positions, release identity
-and page progress. With no tier filter, counts reflect the collected labels,
+and page progress. After a full first page it reads up to three subsequent
+pages concurrently and validates them in offset order. A short nonfinal page
+discards later reads and resumes serially from the returned offset. With no
+tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package-inspection
 metadata. A capped timeline supplies statements only when the release,
 normalized version, link and source match. The recent-release window
@@ -334,8 +366,8 @@ one formatter, with caller width, color, verbosity and follow-up syntax.
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or
-release entries. Detailed text selects release metadata and
-`changelog.statements.classification`. JSON adds full statement and context
+release entries. Single previews and verbose text select release metadata and
+`changelog.statements.classification`. Verbose JSON adds full statement and context
 text and release bodies. Statement coverage drives the release list even when
 the sampled entries omit a version. The standalone changelog and upgrade
 review share quote rendering, classification notices and item projection.
@@ -347,7 +379,7 @@ Upgrade reviews need no changelog pagination. The JSON projection maps
 order. Text ranks by descending confident action count across the unfiltered
 range, retaining input order for ties. Empty coverage cannot establish safety.
 
-Compact batches select `security.direct.publications` and show up to two confirmed
+Compact reports select `security.direct.publications` and show up to two confirmed
 direct target advisories per review, with severity and original links when
 available. The [shared formatter](pkg-upgrade-review.md#other-evidence-and-fact-reporting-rules)
 prints a shared URL once across the batch.
@@ -355,14 +387,14 @@ prints a shared URL once across the batch.
 Every review selects `lifecycle` for current and target releases independently
 of security assessment availability. The shared formatter presents
 [release support and registry notices](pkg-upgrade-review.md#release-support).
-Single reviews, verbose batches and JSON select `security.direct.all_publications`
+Verbose text and JSON select `security.direct.all_publications`
 and, when transitive checks are enabled, `security.transitive.publications`.
 Direct findings own their original links. On transitive rows, match a
 publication's `finding_id` to the displayed advisory ID. Its `advisory_id`
 identifies the original publication. Include linked finding IDs omitted from the
 dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
-every returned publication, including those outside the text preview.
+every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
@@ -373,8 +405,10 @@ unavailable for upgrade review.
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
 use its shared JSON projection. Text requests select details and availability;
-verbose text and JSON also select ranking. The result preserves public canonical
-identities and source-owned ambiguity, confidence, and malicious-content
+verbose text and JSON also select ranking. JSON uses lowercase registry names
+and writes whole ranking values as integers within the JavaScript safe integer
+range. Fractional scores retain the supplied value. The result preserves public
+canonical identities and source-owned ambiguity, confidence, and malicious-content
 decisions. Use `next_target()` for direct continuation, which requires a
 nonambiguous exact or high best match with an allowed malicious-content decision
 and a target accepted by native search. Distinct replay locators and Pub filter
@@ -406,7 +440,23 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, advisory history and `selected_version.lifecycle`.
+metadata, advisory history and `selected_version.lifecycle`. All modes select
+`security.assessment` for counts, completion and reasons. Array lookups also
+select `security.coverage_gaps`, which only the batch route accepts. Both
+paths render supplied gaps with the same advisory guidance as the vulnerability
+report. When only reasons are available, an incomplete assessment explains
+them without inventing advisory IDs. The package summary JSON keeps each
+gap's check, reason, message, next step and optional retry time.
+
+`selected_version.registry_repository` identifies the package registry
+separately from the source repository. A supplied version can be a selector
+such as Go's `latest`, so both explicit and default lookups select
+`selected_version.registry_latest_difference` to explain a skipped release
+without choosing a different version in the client. A skipped latest release,
+an explicit selection or an assessment marked non-latest uses
+`vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
+`vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
+history unchanged.
 All modes request `selected_version.license_info` to distinguish a default
 display label from a release license. Compact text requests only the history
 total. JSON and verbose text also request `advisory_history.recent`. JSON
@@ -485,9 +535,11 @@ requested and served identities. Text uses aggregate timing when available
 and labels commit dates and release correspondence by snapshot. Retrying
 another repository ref drops the prior cursor and retains selection filters.
 
-Read, list and search preserve the repository, requested ref and ordered
-indexed and suggested alternatives supplied on lookup errors. Use suggested corrections before indexed refs. Status lookups have no
-target operand to replace. Preparation errors may include
+Read, list, grep and search preserve the repository, requested ref and ordered
+indexed and suggested alternatives supplied on lookup errors. Prefer suggested
+corrections to indexed refs. The host replays the original CLI arguments or
+identifies the matching MCP target fields. Changing refs drops the list or grep
+cursor. Status lookups have no target operand to replace. Preparation errors may include
 less evidence than successful inventory pages.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 
@@ -498,11 +550,13 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. Start and status select the same hit highlights, repository
-evidence, documentation previews, read actions, locator details, source
-indexing status, resolution details and aggregate progress estimates. The
-child groups select their parents. The highlights group is atomic even when
-only title spans are consumed. Summary text cannot substitute for a preview.
+status action. Pass the output format and text options to `run()`. Start and
+status select the same repository evidence, documentation previews, read
+actions, locator details, source indexing status, resolution details and
+aggregate progress estimates. The child groups select their parents.
+Only JSON and colored text select the hit highlights group for title spans.
+Matched source lines and documentation previews retain their own highlights
+in every mode. Summary text cannot substitute for a preview.
 
 `SearchOutcome::text()` uses the typed observation to render provenance,
 coverage, preparation, semantic scopes, numbered source and preview text.
@@ -584,8 +638,14 @@ intact. Token rotation still saves the new credential on a sentinel timeout
 because the previous refresh token has already been spent.
 Linux file-mode logout leaves duplicate Secret Service entries untouched
 and names the affected records and server for manual removal.
-For the shared auth lock,
-the native host checks the Windows process handle's termination signal
+For the shared auth lock, macOS reads its own start time through `sysinfo`
+at the same whole-second precision as TypeScript's `ps` lookup. It uses
+`ps` if that lookup fails and for other processes, including setuid
+programs whose start time may be hidden from the native lookup.
+An unavailable start time or a repeated local time during a daylight saving
+transition cannot prove PID reuse. Other Unix systems still use `ps`.
+
+The native host checks the Windows process handle's termination signal
 without blocking. An exited
 owner can still appear in a process snapshot. For a live process, the same
 handle provides the creation timestamp at the same precision and in the same
@@ -886,6 +946,13 @@ even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
+## Release profile
+
+The workspace release profile optimizes for size and strips symbols from
+native builds. Keep panic unwinding so terminal and lock cleanup still runs.
+Direct release builds, native previews and npm rehearsals use this profile.
+For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
+
 ## Local checks
 
 With Bun and workspace dependencies installed, run
@@ -1012,9 +1079,10 @@ original authentication or terms rejection. A
 failed refresh never triggers a second example POST. The Rust hosts also direct
 users to Agent sessions for other failures where the example may have been
 saved. `--explain` exits before sending a request while the public API lacks that
-option. Public results carry source
-URLs rather than native read actions. Live stage updates and language
-suggestions are also unavailable from the public route. Provider reauthentication
+option. Generated Markdown can include source URLs and host-specific read
+actions. Preserve the supplied commands or tool calls along with their paths
+and line ranges. Live stage updates and language suggestions are unavailable
+from the public route. Provider reauthentication
 keeps the recovery status and uses GitHits app guidance because the public
 route omits the provider URL. Public success requires a canonical saved footer
 and a valid evidence status. The native tool uses the returned `solution_id`

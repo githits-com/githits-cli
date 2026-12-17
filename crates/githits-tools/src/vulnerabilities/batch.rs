@@ -122,6 +122,12 @@ impl VulnerabilityBatchOutcome<'_> {
             .map(|(target, result)| match result {
                 Ok(assessment) => {
                     let mut row = json!({"target": target, "assessment": assessment});
+                    for (index, finding) in assessment.findings.iter().enumerate() {
+                        if let Some(score) = finding.severity_score {
+                            row["assessment"]["findings"][index]["severityScore"] =
+                                crate::format::json_score(score);
+                        }
+                    }
                     if let Some(data) =
                         crate::format::lifecycle_json(assessment.lifecycle.as_ref(), verbose)
                     {
@@ -130,7 +136,7 @@ impl VulnerabilityBatchOutcome<'_> {
                     row
                 }
                 Err(error) => {
-                    let details = version_error(error, &retry)
+                    let details = version_error(target, error, &retry)
                         .and_then(|error| error.details)
                         .unwrap_or_else(|| Value::Object(error.details.clone()));
                     json!({
@@ -158,31 +164,34 @@ impl VulnerabilityBatchOutcome<'_> {
             .filter(|(_, r)| r.as_ref().is_ok_and(is_complete))
             .count();
         let failed = self.failed();
-        let mut lines = vec![if failed == total {
+        let summary = if failed == total {
             format!("Direct vulnerability checks incomplete: all {total} lookups failed.")
         } else {
             format!(
                 "Direct vulnerability checks: {complete}/{total} complete, {} incomplete, {failed} failed",
                 total - complete - failed
             )
-        }];
+        };
+        let wrap = |line: &str| wrap_terminal_prose(line, options.width);
+        let mut output = vec![wrap(&summary)];
         for (index, (target, result)) in self.items.iter().enumerate() {
-            lines.push(String::new());
-            lines.push(format!("[{}] {target}", index + 1));
+            output.push(String::new());
+            output.push(wrap(&format!("[{}] {target}", index + 1)));
             let assessment = match result {
                 Err(error) => {
-                    if let Some(recovery) = version_error(error, &retry) {
-                        lines.push(recovery.text(options.width, None));
+                    if let Some(recovery) = version_error(target, error, &retry) {
+                        output.push(recovery.text(options.width, None));
                         continue;
                     }
-                    lines.push(format!("Error ({}): {}", error.code, error.detail));
+                    output.push(wrap(&format!("Error ({}): {}", error.code, error.detail)));
                     if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
-                        lines.push("Try again.".into());
+                        output.push("Try again.".into());
                     }
                     continue;
                 }
                 Ok(assessment) => assessment,
             };
+            let mut lines = Vec::new();
             let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
             match assessment.version.as_deref() {
                 Some(version) if Some(version) != requested => {
@@ -205,12 +214,12 @@ impl VulnerabilityBatchOutcome<'_> {
                     assessment
                         .assessment_reasons
                         .iter()
-                        .map(|reason| super::text::assessment_reason(reason)),
+                        .map(|reason| super::text::assessment_reason(&reason.to_ascii_uppercase())),
                 );
             }
             if options.verbose {
                 for gap in &assessment.coverage_gaps {
-                    lines.push(format!("{} {}", gap.message, gap.next_step));
+                    lines.push(format!("{}: {} {}", gap.reason, gap.message, gap.next_step));
                     if let Some(retry) = &gap.retry_at {
                         lines.push(format!("Scheduled retry: {retry}"));
                     }
@@ -224,7 +233,7 @@ impl VulnerabilityBatchOutcome<'_> {
                 let score = f
                     .severity_score
                     .map(|s| format!(" | {} {s}", f.severity_type.as_deref().unwrap_or("score")))
-                    .unwrap_or_default();
+                    .unwrap_or_else(|| " | severity unknown".into());
                 lines.push(format!(
                     "{} | {}{}{}",
                     f.osv_id,
@@ -232,7 +241,18 @@ impl VulnerabilityBatchOutcome<'_> {
                     score,
                     if f.is_malicious { " | malicious" } else { "" }
                 ));
-                if options.verbose && !f.aliases.is_empty() {
+                if !options.verbose {
+                    let primary = crate::publications::primary_by(
+                        &f.osv_id,
+                        f.advisory_publications
+                            .iter()
+                            .filter(|p| !p.original_id.is_empty()),
+                        |p| (&p.original_id, &p.source_publisher, &p.url),
+                    );
+                    lines.push(primary.map_or(&f.source_url, |p| &p.url).clone());
+                    continue;
+                }
+                if !f.aliases.is_empty() {
                     lines.push(format!("Aliases: {}", f.aliases.join(", ")));
                 }
                 lines.push(f.source_url.clone());
@@ -259,16 +279,15 @@ impl VulnerabilityBatchOutcome<'_> {
                     format!("\n{}{separator}", notices.join("\n\n")),
                 );
             }
+            output.extend(lines.iter().map(|line| wrap(line)));
         }
-        lines
-            .iter()
-            .map(|line| format!("{}\n", wrap_terminal_prose(line, options.width)))
-            .collect()
+        output.join("\n")
     }
 }
 
 /// Keep the indexed problem's metadata while using the single-report recovery contract.
 fn version_error(
+    target: &str,
     problem: &VulnerabilityProblem,
     retry: impl Fn(&str) -> String,
 ) -> Option<ToolError> {
@@ -280,13 +299,33 @@ fn version_error(
         details.insert("requestedVersion".into(), requested);
     }
     if let Some(versions) = details.remove("available_package_versions")
-        && versions.as_array().is_some_and(|items| !items.is_empty())
+        && versions.is_array()
     {
         details.insert("availablePackageVersions".into(), versions);
     }
     if let Some(latest) = details.remove("latest_version") {
         details.insert("latestVersion".into(), latest);
     }
+    let pin = Target::parse(target).ok()?;
+    let package = format!("{}:{}", pin.registry, pin.name);
+    let version = pin.version.as_deref()?;
+    let matching_pin = details
+        .get("package")
+        .and_then(Value::as_str)
+        .is_some_and(|name| package.eq_ignore_ascii_case(name.trim()))
+        && details
+            .get("requestedVersion")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|requested| {
+                // Go adds a tag prefix and Swift removes it in version-miss responses.
+                version == requested
+                    || match pin.registry {
+                        "go" => requested.strip_prefix('v') == Some(version),
+                        "swift" => version.strip_prefix('v') == Some(requested),
+                        _ => false,
+                    }
+            });
     let error = ToolError {
         details: Some(Value::Object(details)),
         ..ToolError::new(
@@ -295,7 +334,11 @@ fn version_error(
             problem.retryable.unwrap_or(false),
         )
     };
-    Some(error.with_version_retry(retry))
+    Some(if matching_pin {
+        error.with_version_retry(retry)
+    } else {
+        error
+    })
 }
 
 fn is_complete(assessment: &VulnerabilityAssessment) -> bool {

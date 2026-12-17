@@ -399,8 +399,29 @@ refresh. Refresh throttling returns retryable `RATE_LIMITED` with the supplied
 delay, including after a bearer rejection. Connection failures during refresh
 report `NETWORK`. A local sign-in deadline reports `TIMEOUT` with
 `details.timeoutMs`. An HTTP 504 reports `TIMEOUT` without a local duration.
-A cancelled call stops waiting. An in-flight exchange can finish saving a
-rotated credential under the lock, so another request can use it.
+The native auth session coordinates refresh across parallel requests, including
+independent stdio tool calls. The process compares the sign-in read under the
+cross-process lock with the previous exchange. Calls that started acquiring
+the same credential before that exchange finished share its result, including
+a throttle, even if a rejection arrives later. A later call can try again.
+If saving failed, the process keeps using the replacement while the same
+spent credential remains in storage. A different sign-in supersedes it.
+
+Cancellation stops the caller from waiting. The exchange retains both locks
+through the save. Before the runtime stops, the host waits for that work to
+finish, including after a sibling error or stdio EOF. It does not wait for
+discarded public API responses.
+
+Once GitHits starts the token POST (including connection setup), Ctrl-C stops
+the command and explains that GitHits is finishing the refresh and save. The
+exchange has a 120-second deadline. A system keychain write can wait for
+approval indefinitely, so there is no fixed upper bound on the total wait.
+On a terminal a second Ctrl-C exits immediately and can leave the sign-in
+unusable. With piped input the npm launcher can duplicate a group signal,
+so repeated SIGINT waits for the save. SIGTERM and SIGKILL still stop the
+process on Unix. The normal interrupt exit is SIGINT on Unix and
+STATUS_CONTROL_C_EXIT on Windows. This applies to every command and stdio. Outside the exchange,
+Research and setup keep their own interruption handling.
 
 ### Interactive automatic sign-in
 

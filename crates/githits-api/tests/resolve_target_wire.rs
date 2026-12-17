@@ -79,3 +79,27 @@ async fn preserves_rejected_registry_problem_without_retrying() {
         json!(["pub"])
     );
 }
+
+#[tokio::test]
+async fn ranking_just_below_one_stays_fractional() {
+    let (base, capture) = server(
+        200,
+        r#"{
+        "protected_matches":[],"ambiguous":false,"ambiguous_reason":"not_ambiguous",
+        "related_targets_truncated":false,"targets":[{
+            "target":"npm:express","kind":"package","latest_version_malicious_status":"clear",
+            "match":{"confidence":"high","protected":false,"score":0.9999999999999999}
+        }]
+    }"#,
+    )
+    .await;
+    let client = ApiClient::new(base, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let mut input = request();
+    input.include_ranking = true;
+    let response = client.resolve_target(&input).await.unwrap();
+    capture.await.unwrap();
+    assert_eq!(
+        response.targets[0].r#match.as_ref().unwrap().score,
+        Some(0.9999999999999999)
+    );
+}

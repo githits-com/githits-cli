@@ -130,7 +130,10 @@ mod tests {
                 (error.code, error.message.as_str(), error.retryable),
                 (expected_code, expected_message, false)
             );
-            assert!(error.details.is_none());
+            assert_eq!(
+                error.details,
+                (source_code == "AMBIGUOUS_REF").then(|| json!({"apiCode":"AMBIGUOUS_REF"}))
+            );
         }
     }
 

@@ -46,7 +46,9 @@ const COMPACT: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
-    DataGroup::Security,
+    DataGroup::SecurityAssessment,
+    DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
@@ -56,7 +58,9 @@ const SELECTED: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
-    DataGroup::Security,
+    DataGroup::SecurityAssessment,
+    DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::AdvisoryHistory,
@@ -67,7 +71,9 @@ const DETAILED: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
-    DataGroup::Security,
+    DataGroup::SecurityAssessment,
+    DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::RecentAdvisories,
@@ -79,7 +85,9 @@ const LATEST: &[DataGroup] = &[
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
-    DataGroup::Security,
+    DataGroup::SecurityAssessment,
+    DataGroup::RegistryRepository,
+    DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
     DataGroup::LicenseInfo,
     DataGroup::RecentAdvisories,
@@ -760,5 +768,284 @@ async fn facet_retry_guidance_follows_the_reported_flag_and_existing_message() {
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains(detail));
         assert_eq!(words.matches("Try again.").count(), expected, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn overview_distinguishes_registry_provenance_and_an_incomplete_assessment() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    fixture["selected_version"]["registry_repository"] = json!({
+        "id":"maven:central","name":"Maven Central","url":"https://repo1.maven.org/maven2"
+    });
+    fixture["package"]["registry"] = json!("maven");
+    fixture["security"] = json!({
+        "selected_version_affected":false,"affected_vulnerability_count":0,
+        "assessment_status":"non_affecting","unknown_vulnerability_count":0,
+        "assessment_complete":false,"assessment_reasons":["invalid_range"]
+    });
+    let target = Target::parse("maven:tiny").unwrap();
+    let wire = fixture.to_string();
+    let report = target
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &wire,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(&report, TextOptions::default());
+    assert!(text.contains("Package registry  Maven Central (https://repo1.maven.org/maven2)"));
+    assert!(text.contains("Vulnerabilities   Latest: 0 known to affect this release"));
+    assert!(text.contains("Advisory range could not be evaluated."));
+    let report = target
+        .run(
+            &TestApi {
+                groups: LATEST,
+                fixture: &wire,
+            },
+            Format::Json,
+            false,
+        )
+        .await
+        .unwrap();
+    let info = format_json(&report);
+    assert_eq!(
+        info["registryRepository"],
+        fixture["selected_version"]["registry_repository"]
+    );
+    assert_eq!(info["vulnerabilities"]["assessmentComplete"], false);
+    assert_eq!(
+        info["vulnerabilities"]["assessmentReasons"],
+        json!(["INVALID_RANGE"])
+    );
+    assert!(info["vulnerabilities"].get("coverageGaps").is_none());
+    fixture["security"]["assessment_complete"] = json!(true);
+    fixture["security"]["assessment_reasons"] = json!([]);
+    let wire = fixture.to_string();
+    let report = target
+        .run(
+            &TestApi {
+                groups: LATEST,
+                fixture: &wire,
+            },
+            Format::Json,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        format_json(&report)["vulnerabilities"]["assessmentReasons"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn default_selection_explains_registry_latest_without_reselecting_a_version() {
+    let target = Target::parse("npm:tiny").unwrap();
+    for (reason, latest, explanation) in [
+        (
+            "deprecated",
+            "2.0.0",
+            "latest 2.0.0 is deprecated; showing 1.0.0 (what npm installs)",
+        ),
+        (
+            "prerelease_excluded",
+            "1.0.0",
+            "latest 1.0.0 is a prerelease; no default release; installing it requires an explicit version",
+        ),
+        (
+            "yanked",
+            "1.0.0",
+            "latest 1.0.0 is yanked; no default release",
+        ),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["security"] = json!({
+            "selected_version_affected":false,"affected_vulnerability_count":0,
+            "assessment_status":"non_affecting","unknown_vulnerability_count":0
+        });
+        fixture["selected_version"]["registry_latest_difference"] =
+            json!({"version":latest,"reason":reason});
+        let wire = fixture.to_string();
+        let report = target
+            .run(
+                &TestApi {
+                    groups: COMPACT,
+                    fixture: &wire,
+                },
+                Format::Text,
+                false,
+            )
+            .await
+            .unwrap();
+        let text = format_text(
+            &report,
+            TextOptions {
+                width: 40,
+                ..Default::default()
+            },
+        );
+        assert!(
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(explanation),
+            "{text}"
+        );
+        assert!(text.contains("Selected: none affected"));
+        let info = format_json(&report);
+        assert!(info["vulnerabilities"].get("affectsLatest").is_none());
+        assert_eq!(info["vulnerabilities"]["affectsSelectedVersion"], false);
+        assert_eq!(
+            info["registryLatestDifference"],
+            json!({"version":latest,"reason":reason.to_ascii_uppercase()})
+        );
+        assert_eq!(info["version"], "1.0.0");
+    }
+}
+
+#[tokio::test]
+async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed_output() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    let gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
+        "check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
+        "message":format!("{id} — Invalid range."),"next_step":"Check the release.","retry_at":null
+    })).collect();
+    fixture["security"] = json!({
+        "selected_version_affected":true,"affected_vulnerability_count":39,
+        "assessment_status":"affected","unknown_vulnerability_count":0,
+        "assessment_complete":false,"assessment_reasons":["invalid_range"],"coverage_gaps":gaps
+    });
+    let wire = fixture.to_string();
+    let target = Target::parse("npm:tiny").unwrap();
+    let compact = target
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &wire,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let detailed = target
+        .run(
+            &TestApi {
+                groups: LATEST,
+                fixture: &wire,
+            },
+            Format::Json,
+            true,
+        )
+        .await
+        .unwrap();
+    let text = format_pkg_info_batch(
+        &[("npm:tiny", Ok(compact))],
+        Format::Text,
+        TextOptions::default(),
+    );
+    assert!(
+        text.contains(
+            "4 unresolved advisory checks\n4 (A, B, C +1 more): Affected versions unclear."
+        )
+    );
+    let verbose = format_text(&detailed, TextOptions::default());
+    assert!(verbose.contains("D — Invalid range. Check the release."));
+    let data = format_json(&detailed);
+    let gaps = data["vulnerabilities"]["coverageGaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 4);
+    assert_eq!(
+        gaps[3],
+        json!({"check":"package_version_ranges","reason":"invalid_range","message":"D — Invalid range.","nextStep":"Check the release."})
+    );
+}
+
+#[tokio::test]
+async fn explicit_latest_keeps_registry_ordering_evidence() {
+    let wire = json!({
+        "package":{"registry":"go","name":"github.com/coreos/etcd"},
+        "selected_version":{"requested_version":"latest","resolved_version":"v3.3.27+incompatible",
+          "is_latest":false,"registry_latest_difference":{"version":"v2.3.8+incompatible","reason":"native_ordering"}}
+    }).to_string();
+    let report = Target::parse("go:github.com/coreos/etcd@latest")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: SELECTED,
+                fixture: &wire,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(&report, TextOptions::default());
+    assert!(
+        text.contains("latest v2.3.8+incompatible is lower in the registry's release ordering")
+    );
+    assert_eq!(
+        format_json(&report)["registryLatestDifference"]["reason"],
+        "NATIVE_ORDERING"
+    );
+}
+
+#[tokio::test]
+async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplicates() {
+    let retry = json!({"check":"release_metadata","reason":"pending","message":"Waiting.",
+        "next_step":"Check later.","retry_at":"2026-12-17T14:30:00Z","advisory_id":null});
+    let target = Target::parse("npm:tiny").unwrap();
+    for (status, reasons, gaps, unknown, expected) in [
+        (
+            "non_affecting",
+            json!([]),
+            json!([retry, retry]),
+            0,
+            Some("Waiting. Check later. Scheduled retry: 2026-12-17T14:30:00Z."),
+        ),
+        (
+            "unknown",
+            json!([]),
+            json!([]),
+            0,
+            Some("Some advisory results could not be determined."),
+        ),
+        (
+            "unsupported",
+            json!(["unsupported_native_corpus"]),
+            json!([]),
+            0,
+            None,
+        ),
+        ("unknown", json!([]), json!([]), 1, None),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["security"] = json!({
+            "selected_version_affected":false,"affected_vulnerability_count":0,
+            "assessment_status":status,"unknown_vulnerability_count":unknown,
+            "assessment_complete":false,"assessment_reasons":reasons,"coverage_gaps":gaps
+        });
+        let wire = fixture.to_string();
+        let report = target
+            .run(
+                &TestApi {
+                    groups: COMPACT,
+                    fixture: &wire,
+                },
+                Format::Text,
+                false,
+            )
+            .await
+            .unwrap();
+        let text = format_text(&report, TextOptions::default());
+        if let Some(expected) = expected {
+            assert_eq!(text.matches(expected).count(), 1, "{text}");
+        } else {
+            assert!(!text.contains("Some advisory results"));
+            assert!(!text.contains("Advisory corpus coverage"));
+        }
     }
 }

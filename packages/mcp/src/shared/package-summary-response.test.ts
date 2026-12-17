@@ -905,6 +905,11 @@ describe("selected release and registry pointer", () => {
       expect(payload.version).toBe(version);
       expect(payload.latestVersion).toBe(latestVersion);
       expect(payload.latestVersionPublishedAt).toBe("2025-03-04");
+      expect(payload.vulnerabilities?.affectsSelectedVersion).toBe(true);
+      expect(payload.vulnerabilities).not.toHaveProperty("affectsLatest");
+      expect(payload.vulnerabilities?.recent).toEqual(
+        payload.advisoryHistory?.recent,
+      );
       expect(payload.registryLatestDifference).toEqual({
         version: latestVersion,
         reason,
@@ -961,6 +966,20 @@ describe("selected release and registry pointer", () => {
     expect(output).toContain("latest 2.0.0 is deprecated; no default release");
     expect(output).not.toContain("showing");
     expect(output).not.toContain("what npm installs");
+  });
+
+  it("keeps a negative assessment on a release marked non-latest", () => {
+    const fixture = happyFixture();
+    fixture.package.isLatest = false;
+    fixture.security = {
+      vulnerabilityCount: 0,
+      hasCurrentVulnerabilities: false,
+    };
+    const payload = buildPackageSummarySuccessPayload(fixture);
+    expect(payload.vulnerabilities).toEqual({
+      total: 0,
+      affectsSelectedVersion: false,
+    });
   });
 
   it("keeps ordinary human output free of pointer explanations", () => {

@@ -359,6 +359,7 @@ describe("package upgrade review response", () => {
         ...fixed.advisoryPublications[0]!,
         advisoryId: packageRow.advisoryIds[0]!,
       },
+      { ...fixed.advisoryPublications[0]!, advisoryId: "UNLISTED" },
     ];
     security.transitive!.stillAffectedPackageDetails = {
       entries: [packageRow],
@@ -387,7 +388,9 @@ describe("package upgrade review response", () => {
     expect(output).toContain("GHSA-new high(7.5) [1,2]");
     expect(output).toContain("fixed in 4.4.3");
     expect(output).toContain("npm:left-pad@1.0.0 affected=1");
-    expect(output.split("Advisories: GHSA-transitive [1]")).toHaveLength(3);
+    expect(
+      output.split("Advisories: GHSA-transitive [1], UNLISTED [1]"),
+    ).toHaveLength(3);
     expect(output).toContain(`[2] RUSTSEC-other (OSV) - ${urls.maintainer}`);
     expect(output.split(urls.shared)).toHaveLength(2);
   });
@@ -1057,7 +1060,9 @@ describe("complete upgrade statement presentation", () => {
     );
     expect(text).toContain("Parent context");
     expect(text).toContain("Nested detail");
-    expect(text).toContain("Statement truncated; use --json for full text");
+    expect(text).toContain(
+      "Statement truncated; use --verbose --json for full text",
+    );
     expect(text).toContain("Context truncated");
     expect(text).not.toContain("UNSELECTED FULL CONTEXT");
   });
