@@ -37,7 +37,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Applies severity and scope, always excludes withdrawn advisories. Unavailable for vcpkg.
     #[arg(long)]
     transitive: bool,
-    /// Request full source reports (unavailable in this native build).
+    /// Request current OSV reports for package, bundled and Related advisories.
     #[arg(long)]
     details: bool,
     /// Expand bundled evidence and coverage gaps, or batch aliases.

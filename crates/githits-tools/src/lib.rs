@@ -11,6 +11,7 @@ mod grep;
 mod indexing;
 mod list;
 mod pkg_info;
+mod publications;
 mod read;
 mod repository_target;
 mod research;
