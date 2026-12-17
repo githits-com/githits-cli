@@ -887,6 +887,18 @@ describe("summary wire projection", () => {
       expect(request.query).toContain("coverage { version status");
       expect(request.query).toContain("target { version");
       expect(request.query).toContain("advisoryPublications");
+      const securitySelection = request.query.match(
+        /security\s*\{([\s\S]*?)\n\s*changelog\s*\{/,
+      )?.[1];
+      expect(securitySelection).toBeDefined();
+      expect(securitySelection).toMatch(
+        /target\s*\{[^}]*advisories\s*\{\s*id\s+summary\s+severity/,
+      );
+      expect(securitySelection).toMatch(/current\s*\{[^}]*\}/);
+      expect(securitySelection).not.toMatch(/current\s*\{[^}]*\bsummary\b/);
+      expect(securitySelection).not.toMatch(
+        /(?:added|removed|notAddressed)\s*\{[^}]*\bsummary\b/,
+      );
       expect(request.query).not.toMatch(
         /\b(?:fullText|commits|body|model|sampledEntries|aliases|unchanged|introducedPackages)\b/,
       );
