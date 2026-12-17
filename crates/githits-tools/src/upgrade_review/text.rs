@@ -9,6 +9,8 @@ use githits_api::{
     UpgradeTransitivePage, UpgradeUnknownEvidence, UpgradeVersionSecurity,
 };
 
+use unicode_width::UnicodeWidthStr;
+
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
 use crate::changelog::{analysis_notices, render_notice, render_statements};
 
@@ -1078,20 +1080,30 @@ impl Text {
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
         for package in page.entries.iter().take(limit) {
-            let severity = severity(
-                package.max_severity_label.as_deref(),
-                package.max_severity_score,
+            let heading = format!(
+                "    - {}:{}@{}",
+                package.registry,
+                package.name,
+                package.versions.join("|")
             );
-            self.line(
-                &format!(
-                    "    - {}:{}@{} affected={}{severity}",
-                    package.registry,
-                    package.name,
-                    package.versions.join("|"),
-                    package.affected_count
-                ),
-                "",
-            );
+            let label = package
+                .max_severity_label
+                .as_deref()
+                .filter(|s| !s.is_empty());
+            let highest = match (package.max_severity_score, label) {
+                (Some(score), Some(label)) => format!(", highest {score} {label}"),
+                (Some(score), None) => format!(", highest {score}"),
+                (None, Some(label)) => format!(", highest {label}"),
+                (None, None) => String::new(),
+            };
+            let facts = format!("{} affected{highest}", package.affected_count);
+            let row = format!("{heading} | {facts}");
+            if row.width() <= self.options.width {
+                self.line(&row, "");
+            } else {
+                self.line(&heading, "");
+                self.wrapped("      ", &facts, "      ", "");
+            }
             // The producer can omit a linked finding from the display ID list.
             let mut ids: Vec<_> = package.advisory_ids.iter().map(String::as_str).collect();
             for link in &package.advisory_publications {

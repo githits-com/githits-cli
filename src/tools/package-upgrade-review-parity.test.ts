@@ -962,6 +962,45 @@ describe("complete statement CLI/MCP parity", () => {
       expect(text).not.toContain("vulnerability_checks_incomplete");
     },
   );
+  it("labels the maximum severity separately from the affected count on both hosts", async () => {
+    const { service, response } = evidenceService();
+    const empty = { entries: [], totalCount: 0, truncated: false };
+    response.reviews[0]!.security.transitive = {
+      currentAffected: 1,
+      targetAffected: 1,
+      introducedPackages: [],
+      fixedPackages: [],
+      introducedPackageDetails: empty,
+      fixedPackageDetails: empty,
+      stillAffectedPackageDetails: {
+        entries: [
+          {
+            id: "npm:picomatch",
+            registry: "NPM",
+            name: "picomatch",
+            versions: ["4.0.7"],
+            affectedCount: 2,
+            maxSeverityScore: 8.7,
+            maxSeverityLabel: "HIGH",
+            advisoryIds: ["GHSA-one", "GHSA-two"],
+          },
+        ],
+        totalCount: 1,
+        truncated: false,
+      },
+    };
+    const cli = await cliText(
+      "npm:express@4.18.0..5.0.0",
+      { verbose: true },
+      cliDeps({ packageIntelligenceService: service }),
+    );
+    const mcp = await mcpText({ ...args, verbose: true }, service);
+    for (const text of [cli, mcp]) {
+      expect(text).toContain(
+        "npm:picomatch@4.0.7 | 2 affected, highest 8.7 high",
+      );
+    }
+  });
   it("routes confirmed target findings to the exact release on each host", async () => {
     const { service, response } = evidenceService();
     const target = response.reviews[0]!.security.target!;

@@ -354,6 +354,7 @@ describe("package upgrade review response", () => {
     security.removed.push(fixed);
     const packageRow =
       security.transitive!.introducedPackageDetails.entries[0]!;
+    packageRow.name = "工具箱";
     packageRow.advisoryPublications = [
       {
         ...fixed.advisoryPublications[0]!,
@@ -387,7 +388,10 @@ describe("package upgrade review response", () => {
     expect(output).toContain("Fixed direct advisories");
     expect(output).toContain("GHSA-new high(7.5) [1,2]");
     expect(output).toContain("fixed in 4.4.3");
-    expect(output).toContain("npm:left-pad@1.0.0 affected=1");
+    expect(output).toContain("npm:工具箱@1.0.0 | 1 affected, highest 4 medium");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { terminalWidth: 50 }),
+    ).toContain("    - npm:工具箱@1.0.0\n      1 affected, highest 4 medium");
     expect(
       output.split("Advisories: GHSA-transitive [1], UNLISTED [1]"),
     ).toHaveLength(3);
