@@ -17,9 +17,10 @@ pub(super) fn map(error: GrepError, syntax: GrepSyntax) -> ToolError {
 
 fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     let GrepProblem {
-        common: problem,
+        repository,
         target_issues,
     } = problem;
+    let problem = &repository.common;
     if problem.status == 401 {
         return source_auth(
             "GitHits could not accept the authentication token.",
@@ -28,10 +29,11 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     }
     let public_code = problem.code.as_str();
     if public_code == "TERMS_ACCEPTANCE_REQUIRED" {
-        return source_terms(&problem, syntax == GrepSyntax::Cli);
+        return source_terms(problem, syntax == GrepSyntax::Cli);
     }
 
     let code = match (public_code, problem.status) {
+        ("REF_NOT_FOUND" | "AMBIGUOUS_REF", _) => "REF_NOT_FOUND",
         ("GREP_TARGET_PREPARATION_REQUIRED", _) => target_issues
             .iter()
             .map(issue_code)
@@ -68,7 +70,11 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     } else {
         "apiCode"
     };
-    let mut details = json!({(key):public_code});
+    let mut details = if matches!(public_code, "REF_NOT_FOUND" | "AMBIGUOUS_REF") {
+        crate::error::repository_details(&repository, |_| None)
+    } else {
+        json!({(key):public_code})
+    };
     if let Some(seconds) = problem.retry_after_seconds {
         details["retryAfterSeconds"] = json!(seconds);
     }
@@ -136,7 +142,7 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     }
     ToolError {
         details: Some(details),
-        ..ToolError::new(code, problem.detail, retryable)
+        ..ToolError::new(code, repository.common.detail, retryable)
     }
 }
 

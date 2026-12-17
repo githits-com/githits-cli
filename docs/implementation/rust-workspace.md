@@ -502,9 +502,11 @@ requested and served identities. Text uses aggregate timing when available
 and labels commit dates and release correspondence by snapshot. Retrying
 another repository ref drops the prior cursor and retains selection filters.
 
-Read, list and search preserve the repository, requested ref and ordered
-indexed and suggested alternatives supplied on lookup errors. Use suggested corrections before indexed refs. Status lookups have no
-target operand to replace. Preparation errors may include
+Read, list, grep and search preserve the repository, requested ref and ordered
+indexed and suggested alternatives supplied on lookup errors. Prefer suggested
+corrections to indexed refs. The host replays the original CLI arguments or
+identifies the matching MCP target fields. Changing refs drops the list or grep
+cursor. Status lookups have no target operand to replace. Preparation errors may include
 less evidence than successful inventory pages.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 

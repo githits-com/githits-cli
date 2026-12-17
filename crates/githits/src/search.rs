@@ -201,6 +201,7 @@ fn print_result(
         }
         Err(mut error) => {
             crate::auth::add_terms_action(&mut error);
+            crate::ref_retry::cli(&mut error);
             if format == Format::Json {
                 eprintln!("{}", error.json());
             } else {

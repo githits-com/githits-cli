@@ -16,6 +16,7 @@ mod parser_error;
 mod prompt;
 mod proxy;
 mod read;
+mod ref_retry;
 mod research;
 mod resolve;
 mod search;
@@ -572,7 +573,7 @@ fn quote_cli_arg(argument: &str) -> String {
     {
         argument.to_owned()
     } else {
-        format!("'{}'", argument.replace('\'', "'\"'\"'"))
+        githits_tools::shell_quote(argument)
     }
 }
 
