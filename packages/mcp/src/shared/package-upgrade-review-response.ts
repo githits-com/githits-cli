@@ -472,7 +472,7 @@ function summarizeReview(
       target: assessment("target"),
       addedCount: s.added.length,
       fixedCount: s.removed.length,
-      bundledComponents: affectedComponents(s.bundledComponents),
+      bundledComponents: s.bundledComponents,
       notAddressedCount: s.notAddressed.length,
       targetExamples: examples?.length ? examples : undefined,
       targetExamplesOmitted: targets
@@ -866,7 +866,7 @@ function normaliseBackendSecurity(
     target: security.target
       ? normaliseBackendVersionVulnerabilitySummary(security.target)
       : undefined,
-    bundledComponents: affectedComponents(security.bundledComponents),
+    bundledComponents: security.bundledComponents,
     added: security.added.map(normaliseBackendAdvisory),
     removed: security.removed.map(normaliseBackendAdvisory),
     notAddressed: security.notAddressed.map(normaliseBackendAdvisory),
@@ -1380,16 +1380,6 @@ function formatDeprecationLine(
   return lines.length > 1 ? lines : undefined;
 }
 
-function affectedComponents(rows?: PackageUpgradeBundledComponent[]) {
-  return rows?.filter(
-    (row) =>
-      row.fixedCount > 0 ||
-      row.notAddressedCount > 0 ||
-      row.introducedCount > 0 ||
-      (row.targetAffectedCount ?? 0) > 0,
-  );
-}
-
 function appendBundledComponents(
   lines: string[],
   rows: PackageUpgradeBundledComponent[] | undefined,
@@ -1407,15 +1397,21 @@ function appendBundledComponents(
       row.targetAffectedCount === null
         ? "target count unknown"
         : row.targetAffectedCount === 0
-          ? "none left"
+          ? row.notAddressedCount > 0
+            ? "none known in target"
+            : "none left"
           : `${row.targetAffectedCount} left`;
+    const unverified =
+      !verbose && row.notAddressedCount > (row.targetAffectedCount ?? 0)
+        ? `, ${row.notAddressedCount} not confirmed fixed`
+        : "";
     const added = row.introducedCount
       ? `, ${row.introducedCount} introduced`
       : "";
     appendWrappedText(
       lines,
       "  Bundled: ",
-      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}, ${row.fixedCount} fixed${added}, ${left}`,
+      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}, ${row.fixedCount} fixed${added}${unverified}, ${left}`,
       width,
     );
     if (verbose)

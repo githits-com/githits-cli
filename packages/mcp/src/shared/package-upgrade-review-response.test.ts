@@ -1780,23 +1780,21 @@ it("distinguishes known target findings from fixes that could not be checked", a
     {
       ...component,
       component: "TLS",
-      currentVersions: [],
       targetVersions: null,
       targetAffectedCount: null,
+      notAddressedCount: 11,
       introducedCount: 0,
     },
-  ];
-  backend.reviews[0]!.security.bundledComponents = [
-    ...rows,
     {
       ...component,
-      component: "silent",
+      component: "Other",
+      targetVersions: [],
       fixedCount: 0,
-      notAddressedCount: 0,
       introducedCount: 0,
       targetAffectedCount: 0,
     },
   ];
+  backend.reviews[0]!.security.bundledComponents = rows;
   const service = createMockPackageIntelligenceService({
     packageUpgradeReview: async () => backend,
   });
@@ -1816,12 +1814,18 @@ it("distinguishes known target findings from fixes that could not be checked", a
       "Bundled: libxml2 2.12.9 -> 2.14.6, 2 fixed, 1 introduced, 12 left",
     );
     expect(text).toContain(
-      "Bundled: TLS not found -> unknown, 2 fixed, target count unknown",
+      verbose
+        ? "Bundled: TLS 2.12.9 -> unknown, 2 fixed, target count unknown"
+        : "Bundled: TLS 2.12.9 -> unknown, 2 fixed, 11 not confirmed fixed, target count unknown",
     );
     expect(text.includes("1 without a verified fix, 0 introduced")).toBe(
       verbose,
     );
-    expect(text).not.toContain("silent");
+    expect(text).toContain(
+      verbose
+        ? "Other 2.12.9 -> not found, 0 fixed, none known in target"
+        : "Other 2.12.9 -> not found, 0 fixed, 1 not confirmed fixed, none known in target",
+    );
     const result = JSON.parse(
       await renderUpgradeReview(service, request, { json: true }),
     );
