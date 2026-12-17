@@ -120,8 +120,9 @@ Agents should use structured choice UI for both setup scope and tool selection w
 
 With guidance selected, local MCP setup writes all four skills and their
 reference files; remote MCP setup writes only `githits-mcp` plus verified
-instruction blocks. Interactive direct CLI setup writes only `githits-code`
-and `githits-package`, including references, and retains existing MCP settings.
+instruction blocks. Interactive direct CLI setup writes `githits-code` and
+`githits-package`, including references, plus the CLI instruction block where
+no GitHits block exists, and retains existing MCP settings.
 The MCP routes ask for guidance through a descriptive selector; direct CLI skills
 are integral to that route. Public onboarding skill updates follow the release
 branch lifecycle recorded in the backlog. The
