@@ -607,8 +607,8 @@ async function runLogin(
     }
     if (outcome === "bind" && target.kind === "native") {
       deepStrictEqual(
-        stderr.trim(),
-        `Port ${port} is already in use. Choose a different --port or omit it to let GitHits choose a free port.`,
+        stderr.replaceAll("\r\n", "\n").trim(),
+        `Port ${port} is already in use.\n\nChoose a different --port or omit it to let GitHits choose a free port.`,
       );
     }
     const registration = registrations[0];
@@ -720,7 +720,7 @@ export async function runLoginSmoke(
       process.platform === "win32"
     )
       continue;
-    if ("busy" in scenario) {
+    if ("busy" in scenario || "automatic" in scenario) {
       await runLogin(native, typescript, scenario);
       continue;
     }
@@ -745,7 +745,7 @@ export async function runLoginSmoke(
       deepStrictEqual(actual.requests, [
         "GET /.well-known/oauth-authorization-server",
       ]);
-      deepStrictEqual(actual.stdout, expected.stdout);
+      deepStrictEqual(actual.stdout, "");
       ok(expected.stderr.startsWith("Failed to start callback server:"));
       deepStrictEqual(expected.requests, [
         ...actual.requests,

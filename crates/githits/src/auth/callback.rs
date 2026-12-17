@@ -35,9 +35,12 @@ impl Callback {
             Ok(listener) => listener,
             Err(error) if port != 0 && error.kind() == ErrorKind::AddrInUse => {
                 if requested.is_some() {
-                    return Err(protocol_error(format!(
-                        "Port {port} is already in use. Choose a different --port or omit it to let GitHits choose a free port."
-                    )));
+                    return Err(Failure {
+                        details: Some(serde_json::json!({
+                            "action": "Choose a different --port or omit it to let GitHits choose a free port."
+                        })),
+                        ..protocol_error(format!("Port {port} is already in use."))
+                    });
                 }
                 bind(0).await.map_err(failure)?
             }
