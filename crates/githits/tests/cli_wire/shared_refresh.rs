@@ -141,7 +141,7 @@ fn held_rotation(interrupt: bool) {
         #[cfg(unix)]
         {
             use std::os::unix::process::ExitStatusExt;
-            assert!(status.signal() == Some(2) || status.code() == Some(130));
+            assert_eq!(status.signal(), Some(2));
         }
     } else {
         assert_eq!(status.code(), Some(1));
@@ -447,4 +447,84 @@ fn stdio_survivor_reports_save_failure_when_owner_cancels() {
     );
     drop(input);
     assert!(child.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+fn interrupt(child: &std::process::Child) {
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(child.id() as i32),
+        nix::sys::signal::Signal::SIGINT,
+    )
+    .unwrap();
+}
+
+#[cfg(unix)]
+fn expect_sigint(mut child: std::process::Child) {
+    use std::os::unix::process::ExitStatusExt;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.signal(), Some(2));
+            return;
+        }
+        if start.elapsed() > Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("Ctrl-C did not stop the command");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_interrupt_before_exchange_does_not_wait_for_the_storage_lock() {
+    let fixture = Fixture::new();
+    let lock = fixture.home.path().join(".githits/auth.lock");
+    std::fs::create_dir_all(&lock).unwrap();
+    let owner = json!({"pid":std::process::id(), "id": uuid::Uuid::new_v4().to_string(), "createdAt":"2026-01-01T00:00:00Z", "processStartedAt": null});
+    std::fs::write(lock.join("owner.json"), owner.to_string()).unwrap();
+    let mut child = fixture
+        .command()
+        .args(["pkg", "info", "npm:express"])
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none());
+    interrupt(&child);
+    expect_sigint(child);
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_interrupt_protects_serial_commands_and_a_second_interrupt_forces_exit() {
+    for args in [
+        &["list", "npm:express"][..],
+        &["research", "npm:express", "How?"],
+        &["auth", "token"],
+    ] {
+        let fixture = Fixture::new();
+        save_auth_fixture(
+            &fixture.home.path().join("githits/auth"),
+            &fixture.url,
+            Some("2025-01-02T00:00:00Z"),
+        );
+        let mut child = fixture.command().args(args).spawn().unwrap();
+        let mut exchange = fixture.exchange();
+        interrupt(&child);
+        let mut line = String::new();
+        BufReader::new(child.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert!(line.contains("Press Ctrl-C again"));
+        assert!(child.try_wait().unwrap().is_none());
+        if args[0] == "auth" {
+            interrupt(&child);
+            expect_sigint(child);
+        } else {
+            respond(&mut exchange, "200 OK", ROTATED);
+            expect_sigint(child);
+            fixture.check_saved();
+        }
+    }
 }

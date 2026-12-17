@@ -409,8 +409,16 @@ spent credential remains in storage. A different sign-in supersedes it.
 
 Cancellation stops the caller from waiting. The exchange retains both locks
 through the save. Before the runtime stops, the host waits for that work to
-finish, including after a sibling error, package command Ctrl-C or stdio EOF.
-It does not wait for discarded public API responses.
+finish, including after a sibling error or stdio EOF. It does not wait for
+discarded public API responses.
+
+During a sent refresh, the first Ctrl-C stops the command and explains that
+GitHits is finishing the refresh. The token exchange has a 120-second deadline.
+A system keychain write has no deadline and can wait for approval. A second
+Ctrl-C exits immediately and can leave the sign-in unusable. The host then
+uses the normal interrupt exit (SIGINT on Unix, STATUS_CONTROL_C_EXIT on
+Windows). This applies to every command and stdio. Outside the exchange,
+Research and setup keep their own interruption handling.
 
 ### Interactive automatic sign-in
 

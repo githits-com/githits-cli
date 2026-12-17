@@ -194,7 +194,9 @@ async fn rotate(store: Arc<LocalAuth>, when: RefreshWhen, warning: SaveWarning) 
     // Once the exchange begins it may consume the refresh token. Complete
     // reconciliation even if an individual MCP request stops waiting.
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
+    let exchange = request.is_ok().then(crate::interrupt::Exchange::begin);
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
+        let _exchange = exchange;
         let response = match request {
             Ok(request) => oauth::refresh(request).await,
             Err(error) => Err(error),

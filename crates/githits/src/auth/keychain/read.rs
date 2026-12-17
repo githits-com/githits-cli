@@ -28,6 +28,8 @@ pub(in crate::auth) fn report_unsaved_sign_in(reason: &str, stderr: bool) {
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
     let continuation = if notice.is_some() {
         " This session continues."
+    } else if !crate::interrupt::interrupted() {
+        " This command continues."
     } else {
         ""
     };
