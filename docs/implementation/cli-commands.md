@@ -799,6 +799,20 @@ ranges/fixes mean unknown, while empty arrays mean none reported. Unevaluable
 source expressions are explicitly labelled, not treated as affected/safe
 versions.
 
+Package blocks also show affected versions as reported by each publisher, with
+attribution and links to the original advisories. These are publisher statements;
+use `githits pkg vulns '<target>@<installed-version>'` to assess an installed
+release. Both JSON modes preserve them under optional
+`packages[].publisherClaims: { entries, truncated }`, alongside existing package
+evidence. Each entry retains `originalId`, `sourcePublisher`, `url` and nullable
+`affected` detail, including raw version rules, bounds and ordered status changes.
+Null detail means the original detail is unavailable; an empty entries list means
+no claims were returned, subject to diagnostics. An absent field means the server
+did not supply it. Truncation can mean omitted originals or unavailable detail.
+Compact text previews claims and rules and omits long change sequences whole;
+`--verbose` shows all returned claims, rules and changes. JSON retains the complete
+returned claim detail in either mode.
+
 `affectedRanges` and `sourceFixVersions` are independent source lists, not index-aligned; a range
 boundary is not necessarily a fix. `--json` emits actionable packages, shared `sources`, zero-based `sourceIndexes`,
 coverage and ordered diagnostics/recovery actions. It omits source prose, transport

@@ -16,16 +16,17 @@ const range = z.object({
   ),
 });
 /** Original publisher rules, shared by publication and package-scoped claims. */
-export const advisoryVersionRulesSchema = z.array(
-  z.object({
-    version: nullable,
-    versionType: nullable,
-    status: nullable,
-    lessThan: nullable,
-    lessThanOrEqual: nullable,
-    changes: z.array(z.object({ at: nullable, status: nullable })),
-  }),
-);
+export const advisoryVersionRulesSchema: z.ZodType<AdvisoryVersionRule[]> =
+  z.array(
+    z.object({
+      version: nullable,
+      versionType: nullable,
+      status: nullable,
+      lessThan: nullable,
+      lessThanOrEqual: nullable,
+      changes: z.array(z.object({ at: nullable, status: nullable })),
+    }),
+  );
 const affected = z.object({
   provider: nullable,
   package: z

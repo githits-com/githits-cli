@@ -298,7 +298,7 @@ describe("package publisher claims", () => {
     ];
     expect(formatVulns(results)).not.toContain("tail-4");
     expect(formatVulns(results)).toContain(
-      "11 changes omitted as one sequence",
+      "11 changes omitted as one sequence; use --verbose.",
     );
     expect(formatVulns(results)).not.toContain("At change-0");
     expect(formatVulns(results, { verbose: true })).toContain(

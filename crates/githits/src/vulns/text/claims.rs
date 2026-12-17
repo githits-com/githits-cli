@@ -81,7 +81,7 @@ impl Text {
                 let changes = rows(&rule["changes"]);
                 if !self.verbose && changes.len() > 10 {
                     self.add(format!(
-                        "        {} changes omitted as one sequence; use --verbose --json.",
+                        "        {} changes omitted as one sequence; use --verbose.",
                         changes.len()
                     ));
                 } else {
@@ -130,7 +130,7 @@ mod tests {
         let compact = super::super::render(std::slice::from_ref(&report), false, 80);
         assert!(!compact.contains("claim-4"));
         assert!(!compact.contains("tail-4"));
-        assert!(compact.contains("11 changes omitted as one sequence"));
+        assert!(compact.contains("11 changes omitted as one sequence; use --verbose."));
         assert!(!compact.contains("At change-0"));
         let verbose = super::super::render(std::slice::from_ref(&report), true, 80);
         assert!(verbose.contains("claim-4"));

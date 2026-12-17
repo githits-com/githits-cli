@@ -58,7 +58,7 @@ export function renderPublisherClaims(
       );
       if (!verbose && rule.changes.length > 10)
         add(
-          `        ${rule.changes.length} changes omitted as one sequence; use --verbose --json.`,
+          `        ${rule.changes.length} changes omitted as one sequence; use --verbose.`,
         );
       else
         for (const change of rule.changes)
