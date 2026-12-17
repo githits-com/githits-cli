@@ -1402,7 +1402,10 @@ function appendBundledComponents(
             : "none left"
           : `${row.targetAffectedCount} left`;
     const unverified =
-      !verbose && row.notAddressedCount > (row.targetAffectedCount ?? 0)
+      !verbose &&
+      row.notAddressedCount > 0 &&
+      row.notAddressedCount + row.introducedCount >
+        (row.targetAffectedCount ?? 0)
         ? `, ${row.notAddressedCount} not confirmed fixed`
         : "";
     const added = row.introducedCount

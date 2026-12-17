@@ -1777,6 +1777,7 @@ it("distinguishes known target findings from fixes that could not be checked", a
   };
   const rows = [
     component,
+    { ...component, component: "Mixed", targetAffectedCount: 1 },
     {
       ...component,
       component: "TLS",
@@ -1818,6 +1819,10 @@ it("distinguishes known target findings from fixes that could not be checked", a
         ? "Bundled: TLS 2.12.9 -> unknown, 2 fixed, target count unknown"
         : "Bundled: TLS 2.12.9 -> unknown, 2 fixed, 11 not confirmed fixed, target count unknown",
     );
+    if (!verbose)
+      expect(text).toContain(
+        "Mixed 2.12.9 -> 2.14.6, 2 fixed, 1 introduced, 1 not confirmed fixed, 1 left",
+      );
     expect(text.includes("1 without a verified fix, 0 introduced")).toBe(
       verbose,
     );
