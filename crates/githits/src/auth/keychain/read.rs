@@ -23,20 +23,23 @@ impl WaitNotice {
 
 /// Tells the user something they must know about their stored sign-in: on
 /// stderr, and to the MCP client when a request is running.
-pub(in crate::auth) fn report_unsaved_sign_in(reason: &str) {
+pub(in crate::auth) fn report_unsaved_sign_in(reason: &str, stderr: bool) {
     use std::io::Write;
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
-    let scope = if notice.is_some() {
-        "session"
+    let continuation = if notice.is_some() {
+        " This session continues."
     } else {
-        "command"
+        ""
     };
     let intro = format!(
-        "Could not save your refreshed GitHits sign-in: {reason}. This {scope} continues. Once credential storage is writable, sign in again:"
+        "Could not save your refreshed GitHits sign-in: {reason}.{continuation} Once credential storage is writable, sign in again:"
     );
     let command = "  githits login --force";
-    if let Some(notice) = notice {
-        (notice.0)(CredentialNotice::Warning(&format!("{intro}\n{command}")));
+    if !stderr {
+        if let Some(notice) = notice {
+            (notice.0)(CredentialNotice::Warning(&format!("{intro}\n{command}")));
+        }
+        return;
     }
     let prose = if io::stderr().is_terminal() {
         githits_tools::wrap_terminal_prose(&intro, crate::terminal::stderr_width(80))

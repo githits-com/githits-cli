@@ -348,3 +348,103 @@ fn stdio_shares_a_failed_save_and_forgets_it_when_sign_in_changes() {
     drop(input);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn stdio_call_joining_a_rejected_refresh_skips_the_rejected_bearer() {
+    let fixture = Fixture::new();
+    let (mut child, mut input, mut output) = stdio(&fixture, [2]);
+    respond(
+        &mut fixture.request("GET /v1/", false),
+        "401 Unauthorized",
+        REJECTION,
+    );
+    let mut exchange = fixture.exchange();
+    writeln!(input,"{}",json!({"id":3,"jsonrpc":"2.0","method":"tools/call","params":{"name":"pkg_info","arguments":{"target":"npm:express","format":"json"}}})).unwrap();
+    // A local tool can complete while the other calls wait for OAuth.
+    writeln!(input,"{}",json!({"id":4,"jsonrpc":"2.0","method":"tools/call","params":{"name":"quick_start","arguments":{}}})).unwrap();
+    let barrier: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+    assert_eq!(barrier["id"], 4);
+    drop(fixture.listener);
+    respond(
+        &mut exchange,
+        "429 Too Many Requests\r\nRetry-After: 12",
+        "{}",
+    );
+    for _ in 0..2 {
+        let reply: Value = serde_json::from_str(&output.next().unwrap().unwrap()).unwrap();
+        assert_eq!(reply["result"]["isError"], true);
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("12")
+        );
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn stdio_survivor_reports_save_failure_when_owner_cancels() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let dir = fixture.home.path().join("githits/auth");
+    let perms = dir.metadata().unwrap().permissions();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if tempfile::tempfile_in(&dir).is_ok() {
+        std::fs::set_permissions(dir, perms).unwrap();
+        return;
+    }
+    let (mut child, mut input, mut output) = stdio(&fixture, [2]);
+    respond(
+        &mut fixture.request("GET /v1/", false),
+        "401 Unauthorized",
+        REJECTION,
+    );
+    let mut exchange = fixture.exchange();
+    writeln!(input,"{}",json!({"id":3,"jsonrpc":"2.0","method":"tools/call","params":{"name":"pkg_info","arguments":{"target":"npm:express","format":"json"}}})).unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}})
+    )
+    .unwrap();
+    writeln!(input,"{}",json!({"id":4,"jsonrpc":"2.0","method":"tools/call","params":{"name":"quick_start","arguments":{}}})).unwrap();
+    let mut read = || -> Value { serde_json::from_str(&output.next().unwrap().unwrap()).unwrap() };
+    loop {
+        let reply = read();
+        if reply["id"] == 4 {
+            break;
+        }
+        assert_eq!(reply["id"], 2);
+    }
+    respond(&mut exchange, "200 OK", &ROTATED.replace("3600", "2"));
+    respond(&mut fixture.request("GET /v1/", true), "200 OK", EXPRESS);
+    std::fs::set_permissions(&dir, perms).unwrap();
+    let mut warnings = 0;
+    loop {
+        let reply = read();
+        if reply["id"] == 3 {
+            assert_ne!(reply["result"]["isError"], true);
+            break;
+        }
+        if reply["params"]["logger"] == "githits.auth" {
+            warnings += 1;
+        }
+    }
+    assert_eq!(warnings, 1);
+    drop(fixture.listener);
+    std::thread::sleep(Duration::from_secs(2));
+    writeln!(input,"{}",json!({"id":5,"jsonrpc":"2.0","method":"tools/call","params":{"name":"pkg_info","arguments":{"target":"npm:express","format":"json"}}})).unwrap();
+    let expired = read();
+    assert_eq!(expired["id"], 5);
+    assert!(
+        expired["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("githits login --force")
+    );
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}

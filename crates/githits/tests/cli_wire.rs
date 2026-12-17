@@ -3426,7 +3426,7 @@ fn a_failed_save_after_a_successful_refresh_completes_the_command_and_is_reporte
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert_eq!(
             stderr
-                .matches("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. This command continues. Once credential storage is writable, sign in again:\n  githits login --force")
+                .matches("Could not save your refreshed GitHits sign-in: the sign-in file could not be written. Once credential storage is writable, sign in again:\n  githits login --force")
                 .count(),
             1,
             "{stderr}"

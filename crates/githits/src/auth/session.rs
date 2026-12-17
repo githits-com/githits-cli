@@ -85,6 +85,7 @@ struct Completed {
     scope: String,
     mode: StorageMode,
     previous: StoredToken,
+    rejected: bool,
     finished: Instant,
     outcome: Outcome,
 }
@@ -115,6 +116,17 @@ pub(super) async fn refresh(
     when: RefreshWhen,
     warning: SaveWarning,
 ) -> Result<Option<Refreshed>, Failure> {
+    let outcome = rotate(store, when, warning).await?;
+    if let Some(Refreshed {
+        save: Err(mode), ..
+    }) = &outcome
+    {
+        notify_waiter(*mode);
+    }
+    Ok(outcome)
+}
+
+async fn rotate(store: Arc<LocalAuth>, when: RefreshWhen, warning: SaveWarning) -> Outcome {
     // Queue local waiters here rather than blocking a thread per waiter
     // on the cross-process lock while the first exchange is in progress.
     let mut rotation = ROTATION.lock().await;
@@ -176,17 +188,24 @@ pub(super) async fn refresh(
     })?;
     super::is_development()?;
 
+    // Discovery is an ordinary cancellable GET. Only the POST can consume
+    // the credential, so a dropped caller must not start it after discovery.
+    let request = oauth::prepare_refresh(&scope, &client, &refresh_token).await;
     // Once the exchange begins it may consume the refresh token. Complete
     // reconciliation even if an individual MCP request stops waiting.
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
-        let response = oauth::refresh(&scope, &client, &refresh_token).await;
+        let response = match request {
+            Ok(request) => oauth::refresh(request).await,
+            Err(error) => Err(error),
+        };
         let previous = before.clone();
         let outcome = blocking(move || settle(transaction, before, response, warning)).await;
         *rotation = Some(Completed {
             scope,
             mode,
             previous,
+            rejected: matches!(when, RefreshWhen::Rejected(..)),
             finished: Instant::now(),
             outcome: outcome.clone(),
         });
@@ -259,12 +278,21 @@ fn settle(
 fn report_unsaved(mode: StorageMode) {
     static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::keychain::read::report_unsaved_sign_in(mode.save_failure(), true);
+    }
+}
+
+// Deliver MCP logging through a still-live waiter. The initiating call may
+// have closed its notification channel before the exchange settled.
+fn notify_waiter(mode: StorageMode) {
+    static NOTIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !NOTIFIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         emit_unsaved_warning(mode);
     }
 }
 
 pub(super) fn emit_unsaved_warning(mode: StorageMode) {
-    super::keychain::read::report_unsaved_sign_in(mode.save_failure());
+    super::keychain::read::report_unsaved_sign_in(mode.save_failure(), false);
 }
 
 // A keychain save may wait for user input past the new token's expiry.
@@ -289,7 +317,16 @@ pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Crede
         return Ok(None);
     };
     Ok(Some(super::Credential {
-        bearer: usable_bearer(&tokens)?.ok_or_else(expired_credential)?,
+        bearer: usable_bearer(&tokens)?.ok_or_else(|| {
+            if matches!(refresh, super::RefreshSource::Unsaved(_)) {
+                Failure {
+                    details: Some(serde_json::json!({"authSource": "local", "action": "Once credential storage is writable, sign in again:\n  githits login --force"})),
+                    ..Failure::new("REAUTH_REQUIRED", "GitHits could not save your refreshed sign-in and it has expired.", false)
+                }
+            } else {
+                expired_credential()
+            }
+        })?,
         refresh,
     }))
 }
@@ -302,21 +339,32 @@ pub(super) async fn resolve_session(
 ) -> Result<Option<(StoredToken, super::RefreshSource)>, Failure> {
     use super::RefreshSource;
     let started = Instant::now();
+    // A keychain save can outlast the file lock timeout. Join the local
+    // exchange first, then check for an intervening sign-in or logout.
+    drop(ROTATION.lock().await);
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
-    if let Some(fresh) = ROTATION
+    if let Some(last) = ROTATION
         .lock()
         .await
         .as_ref()
         .filter(|last| last.matches(&store, &loaded))
-        .and_then(Completed::unsaved)
     {
-        return Ok(Some((
-            fresh.tokens.clone(),
-            RefreshSource::Unsaved(store.mode),
-        )));
+        if let Some(fresh) = last.unsaved() {
+            notify_waiter(store.mode);
+            return Ok(Some((
+                fresh.tokens.clone(),
+                RefreshSource::Unsaved(store.mode),
+            )));
+        }
+        if last.rejected
+            && started <= last.finished
+            && let Err(error) = &last.outcome
+        {
+            return Err(error.clone());
+        }
     }
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
         match refresh(store.clone(), RefreshWhen::Proactive(started), warning).await {
@@ -436,7 +484,8 @@ mod tests {
                     renewed(),
                     SaveWarning::Immediate,
                 );
-                report_unsaved(StorageMode::Keychain);
+                notify_waiter(StorageMode::Keychain);
+                notify_waiter(StorageMode::Keychain);
                 result
             })
             .unwrap()
