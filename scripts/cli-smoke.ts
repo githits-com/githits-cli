@@ -3666,6 +3666,12 @@ async function runResolveTargetCliSubset(
               `${context}: expected candidate groups`,
             );
           }
+          if (fixture.label === "Pub") {
+            assert(
+              actual.split("Next:").at(1)?.includes("pub:http"),
+              `${context}: missing Pub next step`,
+            );
+          }
           if (options.compare) {
             reportToolComparison(
               context,
