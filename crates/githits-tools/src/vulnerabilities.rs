@@ -302,6 +302,24 @@ impl VulnerabilityQuery {
         if report.filters != expected {
             return Err(malformed());
         }
+        if let Some(page) = report
+            .transitive
+            .as_ref()
+            .and_then(|graph| graph.advisories.as_ref())
+        {
+            for row in &page.entries {
+                let consistent = match &row.nearest_fixed_version {
+                    Some(nearest) => {
+                        row.assessment_status == "affected"
+                            && row.higher_fixed_versions.contains(nearest)
+                    }
+                    None => row.higher_fixed_versions.is_empty(),
+                };
+                if !consistent {
+                    return Err(malformed());
+                }
+            }
+        }
         Ok(report)
     }
 

@@ -726,7 +726,10 @@ impl VulnerabilityOutcome {
                 links.references(row.advisory_publications.iter().flatten(), usize::MAX)
             ));
             let indent = "            ";
-            if let Some(summary) = row.summary.as_deref().map(prose).filter(|s| !s.is_empty()) {
+            if let Some(summary) = super::visible_summary(row.summary.as_deref())
+                .map(prose)
+                .filter(|s| !s.is_empty())
+            {
                 if title.width() + 2 + summary.split_whitespace().next().unwrap_or("").width()
                     <= width
                 {
@@ -1292,7 +1295,7 @@ fn dependency_list(label: &str, values: &[String], width: usize) -> String {
     rows.join("\n")
 }
 
-fn list(items: &[String]) -> String {
+pub(super) fn list(items: &[String]) -> String {
     items
         .iter()
         .map(|value| sanitize(value))

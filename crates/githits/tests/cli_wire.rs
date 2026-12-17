@@ -5645,6 +5645,7 @@ mod vulnerability_batch {
         rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
         rows[0]["assessment"]["findings"][0]["summary"] = json!("  No  summary available  ");
         rows[1]["assessment"]["findings"][0]["summary"] = json!("  Two\nlines  ");
+        rows[2]["assessment"]["findings"][0]["fixed_in_versions"] = json!(["1.2.\n4"]);
         rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
             json!("https://example.org/source");
         let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
@@ -5664,6 +5665,7 @@ mod vulnerability_batch {
         assert_eq!(body["targets"][0]["name"], "@scope/demo");
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.contains("Two lines\nFix not reported"));
+        assert!(text.contains("Source-reported fixes: 1.2.4"));
         assert!(!text.contains("summary available"));
         assert_eq!(text.matches("https://example.org/source").count(), 30);
         assert_eq!(text.matches("https://example.org/advisory").count(), 28);

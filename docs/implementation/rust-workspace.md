@@ -322,7 +322,9 @@ shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes and original links. JSON
 keeps publisher fixes in `fixedIn` and maps `higher_fixed_versions` to
 `fixVersionsAboveResolved` in the checked order, including an empty list.
-Text shows the nearest confirmed higher fix when available. Verbose text
+Checked fixes require an affected row and a nearest fix in that list.
+Inconsistent evidence fails the request. Text shows the nearest confirmed
+higher fix when available. Verbose text
 lists higher fixes unless the list only repeats that nearest version.
 The API does not expose graph calculation time, per-package excluded counts,
 full historical advisory ranges or dates.

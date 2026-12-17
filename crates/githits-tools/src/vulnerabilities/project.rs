@@ -276,7 +276,7 @@ impl VulnerabilityOutcome {
             let mut packages = BTreeMap::new();
             for row in &page.entries {
                 let occurrence = omit_nulls(json!({
-                    "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
+                    "id":row.osv_id, "aliases":row.aliases, "summary":visible_summary(row.summary.as_deref()),
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
                     "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),

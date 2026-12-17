@@ -1372,6 +1372,37 @@ async fn compact_mcp_shows_the_related_total_without_following_a_cursor() {
 }
 
 #[tokio::test]
+async fn rejects_inconsistent_checked_dependency_fixes() {
+    for (status, nearest, higher) in [
+        ("affected", None, vec!["1.20.3"]),
+        ("affected", Some("1.20.3"), vec![]),
+        ("affected", Some("1.20.3"), vec!["2.4.0"]),
+        ("non_affecting", Some("1.20.3"), vec!["1.20.3"]),
+    ] {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["filters"]["advisory_scope"] = json!("all");
+        let affected = status == "affected";
+        first["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":1,"affected_package_count":u64::from(affected),
+            "affected_finding_count":u64::from(affected),"non_affecting_finding_count":u64::from(!affected),
+            "unknown_finding_count":0,"advisories":{"total_count":1,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
+            "entries":[{"registry":"npm","name":"body-parser","version":"1.19.0","osv_id":"GHSA-qwcr-r2fm-qrc7",
+                "severity_score":7.5,"assessment_status":status,"assessment_reasons":[],
+                "matched_affected_version_ranges":if affected {vec!["<1.20.3"]} else {vec![]},
+                "fixed_in_versions":["1.20.3"],"higher_fixed_versions":higher,"nearest_fixed_version":nearest}]}
+        });
+        let api = Fixture::new([Ok(first)]);
+        let mut args = input("npm:fixture", Format::Json);
+        args.advisory_scope = Some("all".into());
+        args.include_transitive = Some(true);
+        let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+        assert_eq!(error.code, "PROTOCOL_ERROR");
+    }
+}
+
+#[tokio::test]
 async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() {
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
@@ -1396,7 +1427,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             "severity_score":match scope {"unknown"=>Value::Null,"all"=>json!(0.0),_=>json!(7.5)},
             "severity_type":"CVSS_V3","is_malicious":scope=="affected","assessment_status":status,
             "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
-            "higher_fixed_versions":[],"fixed_in_versions":[],
+            "higher_fixed_versions":[],"fixed_in_versions":[],"summary":"No summary available",
             "matched_affected_version_ranges":if scope=="affected" {vec!["<2"]}else{vec![]}}]}
         });
         let api = Fixture::new([Ok(first)]);
@@ -1408,6 +1439,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
         assert!(occurrence.get("severityType").is_none());
         assert_eq!(occurrence["fixVersionsAboveResolved"], json!([]));
         assert!(occurrence.get("fixedIn").is_none());
+        assert!(occurrence.get("summary").is_none());
         assert_eq!(
             occurrence.get("isMalicious"),
             (scope == "affected").then_some(&json!(true))
@@ -1437,6 +1469,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
                 color: false,
                 width: 80,
             });
+            assert!(!text.contains("No summary available"));
             assert_eq!(text.contains("--scope unknown"), !unknown && syntax == Cli);
             assert_eq!(
                 text.contains("advisory_scope=\"unknown\""),

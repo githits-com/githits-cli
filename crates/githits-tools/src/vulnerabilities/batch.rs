@@ -249,7 +249,10 @@ impl VulnerabilityBatchOutcome<'_> {
                 lines.push(if f.fixed_in_versions.is_empty() {
                     "Fix not reported".into()
                 } else {
-                    format!("Source-reported fixes: {}", f.fixed_in_versions.join(", "))
+                    format!(
+                        "Source-reported fixes: {}",
+                        super::text::list(&f.fixed_in_versions)
+                    )
                 });
                 if !options.verbose {
                     let primary = crate::publications::primary_by(
