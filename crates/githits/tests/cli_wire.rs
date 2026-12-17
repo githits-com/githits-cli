@@ -1792,10 +1792,18 @@ fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
     let latest = posted[0]["fields"].as_str().unwrap();
     assert!(latest.contains("selected_version.recent_changelogs.body"));
     assert!(!latest.contains("version_recovery"));
+    assert!(latest.contains("selected_version.registry_latest_difference"));
+    for target in posted {
+        let fields = target["fields"].as_str().unwrap();
+        assert!(fields.contains("security.assessment"));
+        assert!(fields.contains("security.coverage_gaps"));
+        assert!(fields.contains("selected_version.registry_repository"));
+    }
     let selected = posted[2]["fields"].as_str().unwrap();
     assert!(selected.contains("selected_version.changelog.body"));
     assert!(selected.contains("version_recovery"));
     assert!(!selected.contains("recent_changelogs"));
+    assert!(!selected.contains("selected_version.registry_latest_difference"));
     let payload: Value = serde_json::from_slice(&output.stdout).unwrap();
     let items = payload["results"].as_array().unwrap();
     assert_eq!(
@@ -1928,6 +1936,10 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
+    assert!(request.contains("security.assessment"));
+    assert!(!request.contains("security.coverage_gaps"));
+    assert!(request.contains("selected_version.registry_repository"));
+    assert!(!request.contains("selected_version.registry_latest_difference"));
     assert!(request.contains("selected_version.changelog.body"));
     assert_eq!(
         request_header(&request, "x-githits-client-name"),

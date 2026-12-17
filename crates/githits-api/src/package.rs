@@ -25,6 +25,10 @@ pub enum DataGroup {
     Downloads,
     GithubRepository,
     Security,
+    SecurityAssessment,
+    SecurityCoverageGaps,
+    RegistryRepository,
+    RegistryLatestDifference,
     AdvisoryHistory,
     RecentAdvisories,
     LicenseInfo,
@@ -44,6 +48,10 @@ impl DataGroup {
             Self::Downloads => "package.downloads",
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
+            Self::SecurityAssessment => "security.assessment",
+            Self::SecurityCoverageGaps => "security.coverage_gaps",
+            Self::RegistryRepository => "selected_version.registry_repository",
+            Self::RegistryLatestDifference => "selected_version.registry_latest_difference",
             Self::LicenseInfo => "selected_version.license_info",
             Self::RecentAdvisories => "advisory_history.recent",
             Self::RecentChangelogBodies => "selected_version.recent_changelogs.body",
@@ -114,9 +122,24 @@ pub struct SelectedVersion {
     pub published_at: Option<String>,
     pub license: Option<String>,
     pub license_info: Option<LicenseInfo>,
+    pub registry_repository: Option<RegistryRepository>,
+    pub registry_latest_difference: Option<RegistryLatestDifference>,
     pub changelog: Option<Changelog>,
     pub recent_changelogs: Option<Vec<ChangelogEntry>>,
     pub lifecycle: Option<Lifecycle>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegistryLatestDifference {
+    pub version: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct RegistryRepository {
+    pub id: String,
+    pub name: String,
+    pub url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -209,6 +232,9 @@ pub struct Security {
     pub affected_vulnerability_count: u64,
     pub selected_version_affected: bool,
     pub assessment_status: String,
+    pub assessment_complete: Option<bool>,
+    pub assessment_reasons: Option<Vec<String>>,
+    pub coverage_gaps: Option<Vec<crate::VulnerabilityCoverageGap>>,
     pub unknown_vulnerability_count: u64,
     pub package_vulnerability_count: Option<u64>,
 }

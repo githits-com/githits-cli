@@ -7,6 +7,7 @@ pub use project::{encode_uri_component, visible_summary};
 mod text;
 
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
+pub(crate) use text::{assessment_reason, compact_coverage_gaps};
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{

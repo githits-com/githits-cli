@@ -69,6 +69,33 @@ pub(super) fn format_package_text(
         header.push_str(&format!(" | {}", sanitize(license)));
     }
     let mut sections = vec![header];
+    if let Some(difference) = &release.registry_latest_difference {
+        let reason = match difference.reason.as_str() {
+            "deprecated" => "is deprecated",
+            "retracted" => "is retracted",
+            "yanked" => "is yanked",
+            "no_files" => "has no files",
+            "unlisted" => "is unlisted",
+            "prerelease_excluded" => "is a prerelease",
+            "not_in_catalog" => "is missing from the release catalog",
+            "native_ordering" => "is lower in the registry's release ordering",
+            other => other,
+        };
+        let latest = &difference.version;
+        let mut line = format!("latest {latest} {reason}");
+        if latest == &release.resolved_version {
+            line.push_str("; no default release");
+            if difference.reason == "prerelease_excluded" {
+                line.push_str("; installing it requires an explicit version");
+            }
+        } else {
+            line.push_str(&format!("; showing {version}"));
+            if package.registry == "npm" && difference.reason == "deprecated" {
+                line.push_str(" (what npm installs)");
+            }
+        }
+        sections.push(wrap(&line, width, true));
+    }
     let has_support = release
         .lifecycle
         .as_ref()
@@ -146,6 +173,16 @@ pub(super) fn format_package_text(
     } else if !popularity.is_empty() {
         fields.push(("GitHub", popularity));
     }
+    if let Some(registry) = &release.registry_repository {
+        fields.push((
+            "Package registry",
+            format!(
+                "{} ({})",
+                sanitize(&registry.name),
+                color(&registry.url, "36")
+            ),
+        ));
+    }
     if let Some(homepage) = package
         .homepage
         .as_deref()
@@ -176,17 +213,22 @@ pub(super) fn format_package_text(
             fields.push(("Downloads", value));
         }
     }
-    let label = if release.requested_version.is_some() || !release.is_latest {
+    let label = if release.requested_version.is_some()
+        || release.registry_latest_difference.is_some()
+        || !release.is_latest
+    {
         "Selected"
     } else {
         "Latest"
     };
     fields.push(("Vulnerabilities", vulnerability_status(report, label)));
 
-    // The vulnerability label is always present and fixes the column width
-    // for the fields supplied by the public API.
-    const LABEL_WIDTH: usize = "Vulnerabilities".len();
-    let indent = " ".repeat(LABEL_WIDTH + 2);
+    let label_width = fields
+        .iter()
+        .map(|(label, _)| label.len())
+        .max()
+        .unwrap_or(10);
+    let indent = " ".repeat(label_width + 2);
     let value_width = width.saturating_sub(indent.len()).max(1);
     let lines = fields
         .into_iter()
@@ -200,11 +242,12 @@ pub(super) fn format_package_text(
                     .replace('\n', &format!("\n{indent}")),
                 _ => value,
             };
-            format!("{label:LABEL_WIDTH$}  {value}")
+            format!("{label:label_width$}  {value}")
         })
         .collect::<Vec<_>>();
     sections.push(lines.join("\n"));
 
+    let mut coverage = advisory_coverage(report, result.verbose, width);
     if let Some(action) = options.unresolved_advisory_action
         && crate::vulnerabilities::supports_registry(&package.registry)
         && report
@@ -216,12 +259,15 @@ pub(super) fn format_package_text(
             "{}:{}@{}",
             package.registry, package.name, release.resolved_version
         ));
-        sections.push(format!(
+        coverage.push(format!(
             "Inspect unresolved advisories: {}",
             sanitize(&action(&target))
         ));
     }
 
+    if !coverage.is_empty() {
+        sections.push(coverage.join("\n"));
+    }
     if !has_support {
         sections.extend(notice);
     }
@@ -319,6 +365,56 @@ pub(super) fn format_package_text(
     format!("{}\n", sections.join("\n\n"))
 }
 
+fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<String> {
+    let Some(security) = &report.security else {
+        return Vec::new();
+    };
+    let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
+    if !verbose
+        && gaps
+            .iter()
+            .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
+    {
+        return crate::vulnerabilities::compact_coverage_gaps(gaps)
+            .iter()
+            .map(|line| wrap(line, width, true))
+            .collect();
+    }
+    let mut lines = Vec::new();
+    for gap in gaps {
+        let mut explanation = format!("{} {}", gap.message, gap.next_step);
+        if let Some(retry) = &gap.retry_at {
+            explanation.push_str(&format!(" Scheduled retry: {retry}."));
+        }
+        let line = wrap(&explanation, width, true);
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    if gaps.is_empty() && security.assessment_complete == Some(false) {
+        let unsupported = security.assessment_status == "unsupported";
+        let reasons = security
+            .assessment_reasons
+            .iter()
+            .flatten()
+            .filter(|reason| {
+                !unsupported || !reason.eq_ignore_ascii_case("unsupported_native_corpus")
+            })
+            .map(|reason| crate::vulnerabilities::assessment_reason(reason))
+            .collect::<Vec<_>>();
+        if !reasons.is_empty() {
+            lines.push(wrap(&format!("{}.", reasons.join("; ")), width, true));
+        } else if !unsupported && security.unknown_vulnerability_count == 0 {
+            lines.push(wrap(
+                "Some advisory results could not be determined.",
+                width,
+                true,
+            ));
+        }
+    }
+    lines
+}
+
 fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
     let security = report.security.as_ref();
     let mut lines = Vec::new();
@@ -332,7 +428,9 @@ fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
                 "unsupported" => "vulnerability data unavailable for this registry".into(),
                 "not_assessed" => "no release assessed".into(),
                 "unknown" => "0 known to affect this release".into(),
-                "affected" | "non_affecting" if unknown > 0 => {
+                "affected" | "non_affecting"
+                    if unknown > 0 || security.assessment_complete == Some(false) =>
+                {
                     "0 known to affect this release".into()
                 }
                 "affected" | "non_affecting" => "none affected".into(),

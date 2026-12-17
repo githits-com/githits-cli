@@ -423,7 +423,18 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, advisory history and `selected_version.lifecycle`.
+metadata, advisory history and `selected_version.lifecycle`. All modes select
+`security.assessment` for counts, completion and reasons. Array lookups also
+select `security.coverage_gaps`, which only the batch route accepts. Both
+paths render supplied gaps with the same advisory guidance as the vulnerability
+report. When only reasons are available, an incomplete assessment explains
+them without inventing advisory IDs. The package summary JSON keeps each
+gap's check, reason, message, next step and optional retry time.
+
+`selected_version.registry_repository` identifies the package registry
+separately from the source repository. Default lookups select
+`selected_version.registry_latest_difference` to explain a skipped release
+without choosing a different version in the client.
 All modes request `selected_version.license_info` to distinguish a default
 display label from a release license. Compact text requests only the history
 total. JSON and verbose text also request `advisory_history.recent`. JSON

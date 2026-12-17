@@ -110,19 +110,10 @@ pub fn format_json(result: &PackageResult) -> Value {
     let release = &report.selected_version;
     let explicit = release.requested_version.is_some();
     let recent = overview::advisories(report);
-    let mut vulnerabilities = report.security.as_ref().map(|security| {
-        let affects_key = if explicit {
-            "affectsSelectedVersion"
-        } else {
-            "affectsLatest"
-        };
-        json!({
-            "total": security.affected_vulnerability_count,
-            (affects_key): security.selected_version_affected,
-            "assessmentStatus": security.assessment_status.to_ascii_uppercase(),
-            "unknownVulnerabilityCount": security.unknown_vulnerability_count,
-        })
-    });
+    let mut vulnerabilities = report
+        .security
+        .as_ref()
+        .map(|security| overview::assessment_json(security, explicit));
     if !explicit
         && !recent.is_empty()
         && let Some(data) = &mut vulnerabilities
@@ -178,6 +169,10 @@ pub fn format_json(result: &PackageResult) -> Value {
         "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
+        "registryRepository": release.registry_repository,
+        "registryLatestDifference": release.registry_latest_difference.as_ref().map(|diff| json!({
+            "version": diff.version, "reason": diff.reason.to_ascii_uppercase(),
+        })),
         "publishedAt": date(release.published_at.as_deref()),
         "downloads": downloads,
         "github": github,
