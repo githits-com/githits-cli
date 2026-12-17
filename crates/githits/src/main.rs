@@ -515,7 +515,25 @@ fn debug_http() -> bool {
     })
 }
 
+// Endpoints are already normalized. Only one-shot CLI commands benefit from
+// preparing the process-wide generator on each client construction.
+fn should_prepare_tls(endpoint: &str) -> bool {
+    endpoint.starts_with("https://") && attribution::MCP_AGENT.try_with(|_| ()).is_err()
+}
+
+fn prepare_cli_tls(endpoint: &str) {
+    if should_prepare_tls(endpoint) {
+        // Overlap AWS-LC initialization with DNS and TCP. Runtime shutdown joins
+        // blocking work before AWS-LC releases shared state. TLS still generates
+        // and checks its own randomness independently of this hint.
+        tokio::task::spawn_blocking(|| {
+            let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
+        });
+    }
+}
+
 fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
+    prepare_cli_tls(environment.api_url.as_str());
     let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
@@ -692,6 +710,18 @@ fn error_text(error: &Failure, width: usize) -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn tls_preparation_is_for_https_cli_requests_only() {
+        let endpoint = "https://example.org";
+        assert!(super::should_prepare_tls(endpoint));
+        assert!(!super::should_prepare_tls("http://127.0.0.1:8080"));
+        crate::attribution::MCP_AGENT
+            .scope(None, async {
+                assert!(!super::should_prepare_tls(endpoint));
+            })
+            .await;
+    }
 
     #[test]
     fn every_cli_command_has_an_auto_login_classification() {
