@@ -172,7 +172,10 @@ immediately. A handled interrupt followed by an ordinary failure still
 gets a status check and leaves the next command available for consent.
 
 TypeScript passes an AbortSignal through the initial checks and a fresh
-one to each recheck. Each scope removes its SIGINT listener in a finally
+one to each recheck. Node can report child closure before dispatching a
+queued SIGINT. After each captured help or status command, the host adapter
+yields to the event loop with its listener still active before deciding
+whether to proceed. Each scope removes its SIGINT listener in a finally
 block before returning control to a prompt or foreground login. On abort
 it kills the captured process and waits for close within the existing
 deadline. The process service closes the capture pipes on abort even if

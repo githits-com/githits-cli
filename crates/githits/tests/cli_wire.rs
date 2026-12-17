@@ -4576,6 +4576,27 @@ mod research {
     }
 
     #[test]
+    fn research_truncated_throttle_keeps_ids_without_promising_a_retry() {
+        let (url, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            read_request(&mut client);
+            write!(client,"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 17\r\nX-Githits-Tool-Call-Id: {RUN}\r\nX-Githits-Thread-Id: {THREAD}\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{{").unwrap();
+        });
+        let output = command(&url)
+            .args(["research", "Why?", "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "RATE_LIMITED");
+        assert_eq!(error["retryable"], false);
+        assert_eq!(error["details"]["retryAfterSeconds"], 17);
+        assert_eq!(error["tool_call_id"], RUN);
+        assert_eq!(error["thread_id"], THREAD);
+    }
+
+    #[test]
     fn research_503_retry_after_does_not_authorize_another_submission() {
         let (url, listener) = listen();
         let server = std::thread::spawn(move || {

@@ -303,6 +303,37 @@ describe("guided native host authentication", () => {
   );
 
   it.each(["--help", "list"])(
+    "honors a queued interrupt when the %s check exits first",
+    async (step) => {
+      const f = fixture(["opencode", "kilo-code"]);
+      const listeners = process.listeners("SIGINT");
+      const exec = f.exec.exec;
+      f.exec.exec = mock(async (command, args, options) => {
+        if (command === "opencode" && args.includes(step)) {
+          // Deliver the signal on the next turn, after the current turn's
+          // immediate callbacks. The child has already returned by then.
+          const handler = process
+            .listeners("SIGINT")
+            .find((fn) => !listeners.includes(fn));
+          setImmediate(() => {
+            setImmediate(() => {
+              if (handler && process.listeners("SIGINT").includes(handler))
+                handler("SIGINT");
+            });
+          });
+          return { exitCode: 1, stdout: "", stderr: "" };
+        }
+        return exec(command, args, options);
+      });
+      const result = await f.run();
+      expect(result.cancelled).toBe(true);
+      expect(f.exec.exec).toHaveBeenCalledTimes(step === "--help" ? 1 : 2);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(process.listeners("SIGINT")).toEqual(listeners);
+    },
+  );
+
+  it.each(["--help", "list"])(
     "stops at the second host's %s check and keeps the first signed in",
     async (step) => {
       const f = fixture(["claude-code", "codex-cli", "opencode"]);

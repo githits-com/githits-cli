@@ -86,8 +86,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             {"advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"}]
     });
     let package = json!({
-        "id":"npm:indirect","registry":"npm","name":"indirect","versions":["3.0.0"],
-        "affected_count":1,"max_severity_score":8.0,"max_severity_label":"high",
+        "id":"npm:工具箱","registry":"npm","name":"工具箱","versions":["3.0.0"],
+        "affected_count":2,"max_severity_score":8.0,"max_severity_label":"high",
         "advisory_ids":["FIXTURE-1","OTHER"],
         "advisory_publications":[
             {"finding_id":"OTHER","advisory_id":"THIRD","source":"custom","advisory_url":"https://example.org/advisory/1"},
@@ -101,7 +101,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "non_affecting_count":0,"all_count":1,"advisories":[]
     });
     npm["security"]["transitive"] = json!({
-        "current_affected":0,"target_affected":3,"introduced_packages":["npm:indirect"],
+        "current_affected":0,"target_affected":3,"introduced_packages":["npm:工具箱"],
         "fixed_packages":[],
         "introduced_package_details":{"entries":[package],"total_count":3,"truncated":true},
         "fixed_package_details":{"entries":[],"total_count":0,"truncated":false},
@@ -241,7 +241,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     );
     assert_eq!(
         supported["security"]["transitive"]["introducedPackageDetails"][0]["id"],
-        "npm:indirect"
+        "npm:工具箱"
     );
     assert_eq!(
         supported["dependencyIssues"]["introducedDuplicates"],
@@ -328,7 +328,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(compact_words.contains("GitHits hasn't checked"));
         assert!(compact_words.contains("Migration guide available"));
         assert!(compact_words.contains("1 of 8 match important"));
-        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(8)\n"));
+        assert!(text.contains("    - npm:工具箱@3.0.0 | 2 affected, highest 8 high\n"));
+        let narrow = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 48,
+            color: false,
+            verbose: true,
+        });
+        assert!(narrow.contains("    - npm:工具箱@3.0.0\n      2 affected, highest 8 high\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
             text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")

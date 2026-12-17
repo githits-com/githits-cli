@@ -41,7 +41,7 @@ impl ToolError {
         }
     }
 
-    fn refresh_timeout(message: String, timeout_ms: Option<u64>) -> Self {
+    fn retryable_timeout(message: String, timeout_ms: Option<u64>) -> Self {
         Self {
             details: timeout_ms.map(|ms| json!({"timeoutMs": ms})),
             ..Self::new("TIMEOUT", message, true)
@@ -338,6 +338,9 @@ impl ToolError {
                 ..Self::new("RATE_LIMITED", message, true)
             },
             ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::RequestDeadline(duration) => {
+                Self::retryable_timeout(message, Some(duration.as_millis() as u64))
+            }
             ApiError::MissingSignInDetails { action, .. } => {
                 ToolError::missing_sign_in(message, action)
             }
@@ -345,7 +348,7 @@ impl ToolError {
                 ToolError::refresh_protocol(message, action)
             }
             ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
-                Self::refresh_timeout(message, timeout_ms)
+                Self::retryable_timeout(message, timeout_ms)
             }
             ApiError::KeychainReadTimeout { .. } => Self::new("KEYCHAIN_TIMEOUT", message, true),
             ApiError::CredentialStorage { .. } => Self::new("UNKNOWN", message, false),
@@ -438,6 +441,9 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
         ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::RequestDeadline(duration) => {
+            ToolError::retryable_timeout(message, Some(duration.as_millis() as u64))
+        }
         ApiError::MissingSignInDetails { action, .. } => {
             ToolError::missing_sign_in(message, action)
         }
@@ -445,7 +451,7 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             ToolError::refresh_protocol(message, action)
         }
         ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
-            ToolError::refresh_timeout(message, timeout_ms)
+            ToolError::retryable_timeout(message, timeout_ms)
         }
         ApiError::KeychainReadTimeout { .. } => ToolError::new("KEYCHAIN_TIMEOUT", message, true),
         ApiError::CredentialStorage { .. } => ToolError::new("UNKNOWN", message, false),
@@ -542,6 +548,33 @@ pub(crate) fn repository_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_deadlines_survive_batch_and_source_errors_but_gateways_have_no_duration() {
+        for failure in [
+            ToolError::from_batch_api(ApiError::RequestDeadline(std::time::Duration::from_millis(
+                154321,
+            ))),
+            source_transport(
+                ApiError::RequestDeadline(std::time::Duration::from_millis(154321)),
+                "invalid response",
+            ),
+        ] {
+            assert_eq!(failure.code, "TIMEOUT");
+            assert!(failure.retryable);
+            assert_eq!(failure.details, Some(json!({"timeoutMs":154321})));
+        }
+        assert!(
+            ToolError::from_batch_api(ApiError::Timeout)
+                .details
+                .is_none()
+        );
+        assert!(
+            source_transport(ApiError::Timeout, "invalid response")
+                .details
+                .is_none()
+        );
+    }
 
     #[test]
     fn only_local_refresh_deadlines_include_a_duration_in_both_tool_mappings() {

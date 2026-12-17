@@ -425,8 +425,10 @@ in human words; future backend status values remain verbatim.
 Compact batch triage shows unknown advisory counts and non-implied uncertainty,
 omitting redundant statuses. Generic unknown-detail messages appear below compact
 rows. Verbose batches reserve those messages for each package's detailed report,
-so they appear once. Upgrade transitive security shows affected package summaries,
-not the occurrence rows used by `pkg vulns --transitive --scope all`.
+so they appear once. Each transitive package row gives the total affected count
+and labels the maximum severity separately, as in `2 affected, highest 8.7 high`.
+The maximum describes the most severe affected advisory. For individual
+occurrences, use `pkg vulns --transitive --scope all`.
 
 The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
