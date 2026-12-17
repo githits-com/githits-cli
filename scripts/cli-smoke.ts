@@ -2508,7 +2508,7 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,

@@ -91,6 +91,7 @@ pub struct UpgradeReview {
     pub name: String,
     pub current_version: String,
     pub target_version: String,
+    pub latest_version: Option<String>,
     pub version_delta: String,
     pub unknown_details: Vec<UpgradeUnknownEvidence>,
     pub security: Option<UpgradeSecurity>,

@@ -377,6 +377,10 @@ Transitive security is selected by default and dependency issues are opt-in.
 The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
 one formatter, with caller width, color, verbosity and follow-up syntax.
 
+Both JSON views expose the registry's `latest_version` as `latestVersion`
+when supplied on the aggregate row. The requested target remains independent.
+An unknown latest version is omitted. No separate package lookup is needed.
+
 Both direct security publication selections include `security.bundled_components`.
 The service returns one row per component with known advisories in either
 release. Both JSON views map `unchanged_count` to `notAddressedCount`, which
@@ -417,8 +421,7 @@ dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
 every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
-The native review lacks latest-version metadata and per-advisory assessment
-status and reasons.
+The native review lacks per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
 unavailable for upgrade review.
