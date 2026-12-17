@@ -248,6 +248,10 @@ group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
 whose applicability to the inspected release is unproved. A verified vcpkg
 source fix identifies the release whose source contains the upstream fix.
+Verbose text and JSON also show the candidate source and upstream fix commits
+when provided. When offering full reports, the CLI links to the first direct
+advisory if it has no publications, or the first Related advisory if no direct
+ID is present.
 Compact MCP text without details validates the entire first Related page before showing
 up to five rows. It reports the full count when rows are omitted and never
 follows a Related cursor. In a combined request, `limit` controls only the package page.
