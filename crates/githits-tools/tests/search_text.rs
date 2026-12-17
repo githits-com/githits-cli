@@ -610,7 +610,20 @@ async fn coalesced_estimate_cannot_hide_a_distinct_requested_commit_or_retry() {
     "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"0123456780","committed_at":"2026-03-01T10:00:00Z"}}
     },{"requested":"npm:demo@2","freshness":"pending","available_versions":[{"version":"1","ref":"v1"}],"available_refs":[],"suggested_refs":[]}]}
     });
-    let text = status(observation).await.text(SearchTextOptions {
+    let outcome = status(observation).await;
+    let narrow = outcome.text(SearchTextOptions {
+        width: 22,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        narrow
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Requested: github:x/y@01234567 (committed 2026-03-01, observed HEAD)"),
+        "{narrow}"
+    );
+    let text = outcome.text(SearchTextOptions {
         width: 128,
         ..SearchTextOptions::default()
     });

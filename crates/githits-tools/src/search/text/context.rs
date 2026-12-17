@@ -298,7 +298,7 @@ impl Context<'_> {
                         if let Some((first, rest)) = wrapped.split_once('\n') {
                             lines.push(first.into());
                             lines.extend(
-                                wrap_words(rest, options.width - 2, false)
+                                wrap_words(&rest.replace('\n', " "), options.width - 2, false)
                                     .lines()
                                     .map(|line| format!("  {line}")),
                             );
