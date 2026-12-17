@@ -962,6 +962,78 @@ describe("complete statement CLI/MCP parity", () => {
       expect(text).not.toContain("vulnerability_checks_incomplete");
     },
   );
+  it("keeps bounded titles attached to ranked target examples on both hosts", async () => {
+    const { service, response } = evidenceService();
+    const target = response.reviews[0]!.security.target!;
+    target.affectedCount = target.allCount = 3;
+    const long = "🐛".repeat(141);
+    target.advisories = [
+      {
+        id: "LOW",
+        severity: 2,
+        aliases: [],
+        fixedIn: [],
+        summary: "Hidden title",
+      },
+      {
+        id: "HIGH",
+        severity: 8,
+        aliases: [],
+        summary: "  Multipart\nparser \x1b[31mDoS\x1b[0m ",
+        fixedIn: ["5.1.0"],
+      },
+      { id: "MED", severity: 5, aliases: [], fixedIn: [], summary: long },
+    ];
+    const { json } = await mcpJson(args, service);
+    const short = "🐛".repeat(137) + "...";
+    expect(json).toHaveProperty("reviews.0.security.targetExamples", [
+      expect.objectContaining({
+        id: "HIGH",
+        summary: "Multipart parser DoS",
+        fixedIn: ["5.1.0"],
+      }),
+      expect.objectContaining({ id: "MED", summary: short }),
+    ]);
+    expect(json).toHaveProperty("reviews.0.security.targetExamplesOmitted", 1);
+    const cli = await cliText(
+      "npm:express@4.18.0..5.0.0",
+      {},
+      cliDeps({ packageIntelligenceService: service }),
+    );
+    for (const text of [cli, await mcpText(args, service)]) {
+      expect(text).toContain("Multipart parser DoS");
+      expect(text).toContain(short);
+      expect(text).not.toContain("Hidden title");
+      expect(text).not.toContain("\x1b");
+    }
+    const full = await mcpJson({ ...args, verbose: true }, service);
+    expect(full.json).toHaveProperty(
+      "reviews.0.security.target.advisories.2.summary",
+      long,
+    );
+  });
+  it("omits blank and placeholder titles without hiding the findings", async () => {
+    const { service, response } = evidenceService();
+    const target = response.reviews[0]!.security.target!;
+    target.affectedCount = target.allCount = 2;
+    target.advisories = ["  ", " No Summary Available "].map((summary, i) => ({
+      id: String(i),
+      aliases: [],
+      fixedIn: [],
+      summary,
+    }));
+    const { json } = await mcpJson(args, service);
+    for (const i of [0, 1]) {
+      expect(json).toHaveProperty(
+        `reviews.0.security.targetExamples.${i}.id`,
+        String(i),
+      );
+      expect(json).not.toHaveProperty(
+        `reviews.0.security.targetExamples.${i}.summary`,
+      );
+    }
+    expect(await mcpText(args, service)).not.toContain("No Summary Available");
+  });
   it("routes confirmed target findings to the exact release on each host", async () => {
     const { service, response } = evidenceService();
     const target = response.reviews[0]!.security.target!;

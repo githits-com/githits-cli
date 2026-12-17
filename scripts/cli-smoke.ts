@@ -2793,6 +2793,22 @@ async function runUpgradeReviewCliSubset(
           assert(actual.view === "summary", context);
           for (const row of actual.reviews) {
             assertRecord(row, context);
+            assertRecord(row.security, context);
+            const examples = row.security.targetExamples;
+            if (examples !== undefined) {
+              assert(Array.isArray(examples) && examples.length <= 2, context);
+              for (const example of examples) {
+                assertRecord(example, context);
+                if (example.summary !== undefined) {
+                  assert(
+                    typeof example.summary === "string" &&
+                      example.summary.trim() !== "" &&
+                      Array.from(example.summary).length <= 140,
+                    `${context}: invalid compact advisory title`,
+                  );
+                }
+              }
+            }
             assertRecord(row.changelog, context);
             const e = row.changelog.statements;
             assertRecord(e, context);
