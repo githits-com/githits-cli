@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Faster native distribution checks** - Native previews and npm rehearsals reuse Cargo dependencies across eligible runs and compile their test harnesses separately from the optimized executables they package.
+- **Faster native distribution checks** - Preview and npm rehearsal checks finish sooner. Preview downloads contain the exact optimized executable built for distribution.
