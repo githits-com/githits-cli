@@ -33,7 +33,7 @@ struct Group<'a> {
     served: Option<String>,
     fallback: bool,
     lanes: Vec<Lane>,
-    resolution: Option<&'a SearchResolution>,
+    resolutions: Vec<&'a SearchResolution>,
     progress: Option<&'a SearchTargetDetails>,
     constraints: Vec<String>,
     site_suggestions: Vec<&'a str>,
@@ -76,7 +76,7 @@ impl<'a> Group<'a> {
             served: None,
             fallback: false,
             lanes: Vec::new(),
-            resolution: None,
+            resolutions: Vec::new(),
             progress: None,
             constraints: Vec::new(),
             site_suggestions: Vec::new(),
@@ -240,7 +240,7 @@ impl Context<'_> {
                     historical,
                     self.groups
                         .iter()
-                        .filter_map(|g| g.resolution)
+                        .flat_map(|g| &g.resolutions)
                         .map(|r| (r.requested.as_ref(), r.resolved_requested.as_ref())),
                 );
                 for group in &self.groups {
@@ -277,8 +277,9 @@ impl Context<'_> {
                     ) && p.suggested_refs.is_empty()
                         && estimates.iter().any(|e| {
                             e.targets.contains(&p.progress.requested)
-                                && group
-                                    .resolution
+                                && p.progress
+                                    .target_resolution
+                                    .as_ref()
                                     .and_then(|scope| scope.resolved_requested.as_ref())
                                     .and_then(repository_identity)
                                     .is_none_or(|(repo, sha)| {
@@ -290,11 +291,20 @@ impl Context<'_> {
         };
         let mut notes = HashSet::new();
         for group in self.groups.iter().filter(|group| !covered(group)) {
-            if let Some(resolution) = group.resolution {
-                for note in preparation_notes(resolution, historical) {
+            for resolution in &group.resolutions {
+                for note in preparation_notes(resolution, historical, estimates) {
                     if notes.insert(note.clone()) {
-                        let prefix = if self.records.is_empty() { "  " } else { "" };
-                        lines.extend(prose(&note, prefix, options.width));
+                        let wrapped = wrap_words(&note, options.width, false);
+                        if let Some((first, rest)) = wrapped.split_once('\n') {
+                            lines.push(first.into());
+                            lines.extend(
+                                wrap_words(rest, options.width - 2, false)
+                                    .lines()
+                                    .map(|line| format!("  {line}")),
+                            );
+                        } else {
+                            lines.push(wrapped);
+                        }
                     }
                 }
             }
@@ -324,7 +334,9 @@ pub(super) fn project<'a>(obs: &'a SearchObservation, lifecycle: Lifecycle<'a>) 
                 false,
             );
             target.progress = Some(details);
-            target.resolution = progress.target_resolution.as_ref();
+            target
+                .resolutions
+                .extend(progress.target_resolution.as_ref());
             let labels = source::progress_labels(details);
             target.freshness(labels.fresh, labels.served, progress.freshness.as_deref());
         }
@@ -423,7 +435,7 @@ fn add_row<'a, 'b>(
     let resolution = row.target_resolution.as_ref();
     let target = target_label(requested, resolution);
     let group = group_for(groups, target, row.requested_target_label.is_none());
-    group.resolution = resolution.or(group.resolution);
+    group.resolutions.extend(resolution);
     let requested_repo = resolution
         .and_then(|scope| scope.requested.as_ref())
         .and_then(|identity| identity.repo_url.as_deref());
@@ -826,15 +838,35 @@ fn identity_label(identity: &SearchIdentity) -> Option<String> {
     ))
 }
 
-fn preparation_notes(resolution: &SearchResolution, historical: bool) -> Vec<String> {
+fn preparation_notes(
+    resolution: &SearchResolution,
+    historical: bool,
+    estimates: &[githits_api::IndexingWorkEstimate],
+) -> Vec<String> {
     if resolution.freshness.as_deref() == Some("current") {
         return Vec::new();
     }
-    let mut notes = Vec::new();
-    if let Some(requested) = resolution
+    let requested = resolution
         .resolved_requested
         .as_ref()
-        .or(resolution.requested.as_ref())
+        .or(resolution.requested.as_ref());
+    let alias = resolution.requested.as_ref().and_then(identity_label);
+    if estimates.iter().any(|entry| {
+        if let Some((repo, sha)) = requested.and_then(repository_identity) {
+            entry.kind == "repository"
+                && entry.repo_url.as_deref() == Some(repo)
+                && entry.commit_sha.as_deref() == Some(sha)
+        } else {
+            requested.is_none_or(|id| id.commit_sha.is_none())
+                && alias
+                    .as_ref()
+                    .is_some_and(|label| entry.targets.contains(label))
+        }
+    }) {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    if let Some(requested) = requested
         && !repository_identity(requested).is_some_and(|identity| {
             resolution.served.as_ref().is_some_and(|served| {
                 repository_identity(served) == Some(identity)

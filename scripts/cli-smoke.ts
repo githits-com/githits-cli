@@ -2132,7 +2132,11 @@ export function compareSearchText(
     header?.includes("\nSources:\n") &&
     header
       .split("\n")
-      .some((line) => line.startsWith(`  - site:${duplicate[1]} (`)) &&
+      .some(
+        (line) =>
+          line === `  - site:${duplicate[1]}` ||
+          line.startsWith(`  - site:${duplicate[1]} (`),
+      ) &&
     actual === expected.replace(`${duplicate[0]}\n\n[1] `, "\n\n[1] ")
   ) {
     return { known: ["duplicate site URL without details"], unexpected: [] };
