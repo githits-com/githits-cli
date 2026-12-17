@@ -188,12 +188,6 @@ export interface AuthService {
   refreshAccessToken(params: RefreshParams): Promise<RefreshTokenResponse>;
 }
 
-export class CallbackPortInUseError extends Error {
-  constructor(port: number) {
-    super(`Port ${port} is already in use.`);
-  }
-}
-
 export interface CallbackServerHandle {
   port: number;
   result: Promise<CallbackResult>;
@@ -360,16 +354,9 @@ export class AuthServiceImpl implements AuthService {
     });
 
     return new Promise<CallbackServerHandle>((resolve, reject) => {
-      const onError = (err: NodeJS.ErrnoException) => {
-        reject(
-          err.code === "EADDRINUSE" && port !== 0
-            ? new CallbackPortInUseError(port)
-            : new Error(`Failed to start callback server: ${err.message}`),
-        );
-      };
-      server.once("error", onError);
+      server.once("error", reject);
       server.listen(port, "127.0.0.1", () => {
-        server.off("error", onError);
+        server.off("error", reject);
         server.on("error", () => {});
         resolve({
           port: (server.address() as AddressInfo).port,

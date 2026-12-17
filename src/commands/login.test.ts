@@ -616,33 +616,62 @@ describe("loginFlow", () => {
     });
   }
 
-  it("reports other saved-port bind failures without registering a new client", async () => {
-    const authService = createMockAuthService({
-      startCallbackServer: mock(async () => {
-        throw new Error("Permission denied");
-      }),
-    });
-    const result = await loginFlow(
-      { force: true },
-      {
-        authService,
-        authStorage: createMockAuthStorage({
-          loadTokens: mock(async () => createValidTokenData()),
-          loadClient: mock(async () => existingClient),
+  it.each([false, true])(
+    "replaces a denied saved port (replacement fails: %s)",
+    async (failReplacement) => {
+      const start = createMockAuthService().startCallbackServer;
+      const authService = createMockAuthService({
+        startCallbackServer: mock(async (port: number, state: string) => {
+          if (port !== 0)
+            throw Object.assign(new Error("Permission denied"), {
+              code: "EACCES",
+            });
+          if (failReplacement) throw new Error("System port unavailable");
+          return start(port, state);
         }),
-        browserService: createMockBrowserService(),
-        mcpUrl,
-      },
-      silentLoginOutput,
-    );
-    expect(result).toEqual({ status: "failed", message: "Permission denied" });
-    expect(authService.startCallbackServer).toHaveBeenCalledTimes(1);
-    expect(authService.startCallbackServer).toHaveBeenCalledWith(
-      8080,
-      "test-state",
-    );
-    expect(authService.registerClient).not.toHaveBeenCalled();
-  });
+      });
+      const result = await loginFlow(
+        { force: true },
+        {
+          authService,
+          authStorage: createMockAuthStorage({
+            loadTokens: mock(async () => createValidTokenData()),
+            loadClient: mock(async () => existingClient),
+          }),
+          browserService: createMockBrowserService(),
+          mcpUrl,
+        },
+        silentLoginOutput,
+      );
+      expect(authService.startCallbackServer).toHaveBeenCalledTimes(2);
+      expect(authService.startCallbackServer).toHaveBeenNthCalledWith(
+        1,
+        8080,
+        "test-state",
+      );
+      expect(authService.startCallbackServer).toHaveBeenNthCalledWith(
+        2,
+        0,
+        "test-state",
+      );
+      if (failReplacement) {
+        expect(result).toEqual({
+          status: "failed",
+          message: "Failed to start callback server: System port unavailable",
+        });
+        expect(authService.registerClient).not.toHaveBeenCalled();
+      } else {
+        expect(result.status).toBe("success");
+        expect(authService.registerClient).toHaveBeenCalledWith(
+          expect.objectContaining({
+            redirectUris: expect.arrayContaining([
+              "http://127.0.0.1:49152/callback",
+            ]),
+          }),
+        );
+      }
+    },
+  );
 
   it("returns a failed result when new-client registration rejects", async () => {
     const close = mock(async () => {});
@@ -1093,9 +1122,7 @@ describe("loginFlow", () => {
     const browserService = createMockBrowserService();
     const authService = createMockAuthService({
       startCallbackServer: mock(() =>
-        Promise.reject(
-          new Error("Failed to start callback server: EADDRINUSE"),
-        ),
+        Promise.reject(new Error("Permission denied")),
       ),
     });
 
@@ -1112,8 +1139,12 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
-      message: "Failed to start callback server: EADDRINUSE",
+      message: "Could not use port 8080 for sign-in: Permission denied",
+      action:
+        "Choose a different --port or omit it to let GitHits choose a free port.",
     });
+    expect(authService.startCallbackServer).toHaveBeenCalledTimes(1);
+    expect(authService.registerClient).not.toHaveBeenCalled();
     expect(browserService.open).not.toHaveBeenCalled();
   });
 

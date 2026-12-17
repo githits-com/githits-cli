@@ -12,7 +12,6 @@ import type { Command } from "commander";
 import { createAuthCommandDependencies } from "../container.js";
 import {
   type AuthService,
-  CallbackPortInUseError,
   OAuthResponseError,
   TokenExchangeError,
 } from "../services/auth-service.js";
@@ -202,29 +201,42 @@ export async function loginFlow(
     ReturnType<typeof authService.startCallbackServer>
   >;
   try {
-    callbackServer = await authService
-      .startCallbackServer(preferredPort, state)
-      .catch((error: unknown) => {
-        if (
-          options.port === undefined &&
-          preferredPort !== 0 &&
-          error instanceof CallbackPortInUseError
-        ) {
-          return authService.startCallbackServer(0, state);
-        }
-        throw error;
-      });
+    if (options.port === undefined && preferredPort !== 0) {
+      // Windows can reserve a saved port between sign-ins. Its error can
+      // differ from the one returned for an occupied socket.
+      try {
+        callbackServer = await authService.startCallbackServer(
+          preferredPort,
+          state,
+        );
+      } catch {
+        callbackServer = await authService.startCallbackServer(0, state);
+      }
+    } else {
+      callbackServer = await authService.startCallbackServer(
+        preferredPort,
+        state,
+      );
+    }
   } catch (error) {
-    if (error instanceof CallbackPortInUseError) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (options.port !== undefined) {
       return {
         status: "failed",
-        message: error.message,
+        message:
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "EADDRINUSE"
+            ? `Port ${options.port} is already in use.`
+            : `Could not use port ${options.port} for sign-in: ${reason}`,
         action:
           "Choose a different --port or omit it to let GitHits choose a free port.",
       };
     }
-    const msg = error instanceof Error ? error.message : String(error);
-    return { status: "failed", message: msg };
+    return {
+      status: "failed",
+      message: `Failed to start callback server: ${reason}`,
+    };
   }
 
   const { port } = callbackServer;

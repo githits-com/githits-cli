@@ -463,7 +463,7 @@ describe("AuthServiceImpl", () => {
       try {
         await expect(
           service.startCallbackServer(port, "state"),
-        ).rejects.toThrow(`Port ${port} is already in use.`);
+        ).rejects.toMatchObject({ code: "EADDRINUSE" });
       } finally {
         await new Promise<void>((resolve, reject) => {
           occupiedServer.close((error) => {
