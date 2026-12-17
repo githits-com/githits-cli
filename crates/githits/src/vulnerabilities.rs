@@ -118,7 +118,7 @@ impl VulnerabilityArgs {
                             } else {
                                 ""
                             };
-                            format!("githits pkg vulns {operand}{verbose}{json}")
+                            format!("Try: githits pkg vulns {operand}{verbose}{json}")
                         };
                         Ok(match format {
                             Format::Json => report.json(options.verbose, retry).to_string(),
