@@ -860,12 +860,23 @@ impl Text {
                     side.assessment_status.as_str(),
                     "unsupported" | "not_assessed"
                 ))
-            .then(|| no_severity_match(side.assessment_status.eq_ignore_ascii_case("affected")))
+            .then(|| {
+                no_severity_match(
+                    side.assessment_status.eq_ignore_ascii_case("affected"),
+                    side.all_count > 0,
+                )
+            })
         };
         let current = evidence.current.as_ref().and_then(empty);
         let target = evidence.target.as_ref().and_then(empty);
-        if current == Some(no_severity_match(false)) && current == target {
-            self.wrapped("  ", no_severity_match(false), "    ", "");
+        if let Some(message) = current
+            && current == target
+            && evidence
+                .current
+                .as_ref()
+                .is_some_and(|side| !side.assessment_status.eq_ignore_ascii_case("affected"))
+        {
+            self.wrapped("  ", message, "    ", "");
         } else {
             for (side, message) in [("Current", current), ("Target", target)] {
                 if let Some(message) = message {
@@ -1016,7 +1027,14 @@ impl Text {
             for (n, label) in [
                 (fixed, "fixed"),
                 (introduced, "added"),
-                (remaining, "still affected"),
+                (
+                    remaining,
+                    if self.min_severity.is_some() {
+                        "remaining matches"
+                    } else {
+                        "still affected"
+                    },
+                ),
             ] {
                 if self.options.verbose || n > 0 {
                     summary.push_str(&format!(" | {n} {label}"));

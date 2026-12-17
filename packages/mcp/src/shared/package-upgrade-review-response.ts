@@ -596,8 +596,16 @@ function incompleteCoverage(
 }
 
 interface FilteredSecurity {
-  current?: { affectedCount: number; assessmentStatus?: string };
-  target?: { affectedCount: number; assessmentStatus?: string };
+  current?: {
+    affectedCount: number;
+    allCount: number;
+    assessmentStatus?: string;
+  };
+  target?: {
+    affectedCount: number;
+    allCount: number;
+    assessmentStatus?: string;
+  };
   transitive?: { currentAffected: number; targetAffected: number };
 }
 
@@ -632,11 +640,11 @@ function appendSeverityFilter(
     side?.affectedCount === 0 &&
     side.assessmentStatus !== "NOT_ASSESSED" &&
     side.assessmentStatus !== "UNSUPPORTED"
-      ? noSeverityMatch(side.assessmentStatus === "AFFECTED")
+      ? noSeverityMatch(side.assessmentStatus === "AFFECTED", side.allCount > 0)
       : undefined;
   const before = empty(current);
   const after = empty(target);
-  if (before && before === after && before === noSeverityMatch(false))
+  if (before && before === after && current?.assessmentStatus !== "AFFECTED")
     write(before);
   else {
     if (before) write(`Current: ${before}`);
@@ -766,7 +774,8 @@ function compactText(
           `${t.currentAffected} -> ${t.targetAffected} ${options.minSeverity ? "packages with matches" : "confirmed affected packages"}`,
           t.fixedCount && `${t.fixedCount} fixed`,
           t.introducedCount && `${t.introducedCount} added`,
-          t.stillAffectedCount && `${t.stillAffectedCount} still affected`,
+          t.stillAffectedCount &&
+            `${t.stillAffectedCount} ${options.minSeverity ? "remaining matches" : "still affected"}`,
         ]
           .filter(Boolean)
           .join(" | "),
@@ -1734,7 +1743,7 @@ function formatTransitiveVulnerabilitySummary(
   appendWrappedText(
     lines,
     "  Transitive: ",
-    `${transitive.currentAffected} ${options.minSeverity ? "packages with matches" : "affected packages"} -> ${transitive.targetAffected} | ${transitive.fixedPackageDetailsTotalCount} fixed | ${transitive.introducedPackageDetailsTotalCount} added | ${transitive.stillAffectedPackageDetailsTotalCount} still affected`,
+    `${options.minSeverity ? `${transitive.currentAffected} -> ${transitive.targetAffected} packages with matches` : `${transitive.currentAffected} affected packages -> ${transitive.targetAffected}`} | ${transitive.fixedPackageDetailsTotalCount} fixed | ${transitive.introducedPackageDetailsTotalCount} added | ${transitive.stillAffectedPackageDetailsTotalCount} ${options.minSeverity ? "remaining matches" : "still affected"}`,
     width,
     "             ",
     transitive.introducedPackageDetailsTotalCount > 0 ||

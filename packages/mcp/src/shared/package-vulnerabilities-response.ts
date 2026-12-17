@@ -1434,15 +1434,17 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(...filterLines);
     if (filteredZero) {
       const affected = payload.summary.affected === true;
-      const otherMatches =
+      const upstreamMatches = !!payload.upstreamAdvisories?.entries.length;
+      const otherMatches = Boolean(
         payload.advisories?.length ||
-        payload.summary.nonAffectingVulnerabilityCount ||
-        payload.summary.unknownVulnerabilityCount;
-      const headline = otherMatches
-        ? affected
-          ? "This version is affected, but no affected finding matches the severity filter."
-          : "No affected finding matches the severity filter."
-        : noSeverityMatch(affected);
+          payload.summary.nonAffectingVulnerabilityCount ||
+          payload.summary.unknownVulnerabilityCount ||
+          hasRelatedRows ||
+          upstreamMatches,
+      );
+      const headline = noSeverityMatch(affected, otherMatches);
+      if (upstreamMatches && incompleteDirectCheck(payload.summary, affected))
+        lines.push(...wrapTerminalProse(portAssessmentWarning, width));
       lines.push(
         ...wrapTerminalProse(headline, width),
         ...wrapTerminalProse(widen, width),
@@ -2542,6 +2544,20 @@ function formatAssessmentHintLines(
   );
 }
 
+const portAssessmentWarning =
+  "Port assessment incomplete. Check upstream evidence against your build.";
+
+function incompleteDirectCheck(
+  summary: LeanVulnerabilitySummary,
+  affected: boolean,
+): boolean {
+  return (
+    summary.assessmentComplete === false ||
+    (summary.unknownVulnerabilityCount ?? 0) > 0 ||
+    !isAssessmentStatusImplied(summary.assessmentStatus, affected)
+  );
+}
+
 function formatNoAffectedVulnerabilitiesLine(
   payload: LeanVulnerabilityReport,
 ): string {
@@ -2552,13 +2568,9 @@ function formatNoAffectedVulnerabilitiesLine(
   if (payload.summary.affectedVulnerabilityCount === undefined)
     return "Direct vulnerability assessment unavailable.";
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
-  if (
-    payload.summary.assessmentComplete === false ||
-    (payload.summary.unknownVulnerabilityCount ?? 0) > 0 ||
-    !isAssessmentStatusImplied(payload.summary.assessmentStatus, false)
-  ) {
+  if (incompleteDirectCheck(payload.summary, false)) {
     if (payload.upstreamAdvisories?.entries.length)
-      return "Port assessment incomplete. Check upstream evidence against your build.";
+      return portAssessmentWarning;
     return "No confirmed vulnerabilities affect this version.";
   }
   if (payload.filter?.advisoryScope === "non_affecting") {

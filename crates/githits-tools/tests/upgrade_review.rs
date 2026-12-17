@@ -1057,6 +1057,8 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
           "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]});
     }
     let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    row["security"]["target"]["all_count"] = json!(1);
+    row["security"]["target"]["non_affecting_count"] = json!(1);
     row["security"]["transitive"] = json!({"current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
         "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty});
     for verbose in [false, true] {
@@ -1116,7 +1118,7 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 assert!(text.contains("Current: This version is affected, but no finding matches the severity filter."),"{text}");
                 assert!(
-                    text.contains("Target: No finding matches the severity filter."),
+                    text.contains("Target: No affected finding matches the severity filter."),
                     "{text}"
                 );
                 assert!(
@@ -1129,7 +1131,8 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                 assert!(
                     !text.contains("0 affected")
                         && !text.contains("0 confirmed affected")
-                        && !text.contains("Current: AFFECTED"),
+                        && !text.contains("Current: AFFECTED")
+                        && !text.contains("0 still affected"),
                     "{text}"
                 );
             }

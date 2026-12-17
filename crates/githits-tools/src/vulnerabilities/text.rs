@@ -40,11 +40,14 @@ pub(crate) fn severity_filter_hint(option: &str) -> String {
     format!("Lower {option} to see lower ratings, or omit it to include unrated findings.")
 }
 
-pub(crate) fn no_severity_match(affected: bool) -> &'static str {
-    if affected {
-        "This version is affected, but no finding matches the severity filter."
-    } else {
-        "No finding matches the severity filter."
+pub(crate) fn no_severity_match(affected: bool, other_matches: bool) -> &'static str {
+    match (affected, other_matches) {
+        (true, true) => {
+            "This version is affected, but no affected finding matches the severity filter."
+        }
+        (true, false) => "This version is affected, but no finding matches the severity filter.",
+        (false, true) => "No affected finding matches the severity filter.",
+        (false, false) => "No finding matches the severity filter.",
     }
 }
 
@@ -105,16 +108,14 @@ impl VulnerabilityOutcome {
             if self.filtered_zero() {
                 let affected = self.summary.assessment_status == "affected"
                     || self.summary.current_version_affected == Some(true);
-                let headline = if self.advisories.is_empty()
-                    && self.summary.non_affecting_vulnerability_count == 0
-                    && self.summary.unknown_vulnerability_count == 0
-                {
-                    no_severity_match(affected)
-                } else if affected {
-                    "This version is affected, but no affected finding matches the severity filter."
-                } else {
-                    "No affected finding matches the severity filter."
-                };
+                let other_matches = !self.advisories.is_empty()
+                    || self.summary.non_affecting_vulnerability_count > 0
+                    || self.summary.unknown_vulnerability_count > 0
+                    || self
+                        .related
+                        .as_ref()
+                        .is_some_and(|page| !page.entries.is_empty());
+                let headline = no_severity_match(affected, other_matches);
                 lines.push(wrap_indented(headline, options.width));
                 lines.push(wrap_indented(&filter_hint(options), options.width));
             } else {

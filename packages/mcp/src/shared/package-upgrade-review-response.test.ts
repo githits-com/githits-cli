@@ -1964,7 +1964,8 @@ it("distinguishes hidden upgrade findings from a clean version or dependency tre
   security.current!.assessmentStatus = "AFFECTED";
   Object.assign(security.target!, {
     affectedCount: 0,
-    allCount: 0,
+    allCount: 1,
+    nonAffectingCount: 1,
     assessmentStatus: "NON_AFFECTING",
   });
   Object.assign(security.transitive!, {
@@ -2005,7 +2006,7 @@ it("distinguishes hidden upgrade findings from a clean version or dependency tre
           "Current: This version is affected, but no finding matches the severity filter.",
         );
         expect(text).toContain(
-          "Target: No finding matches the severity filter.",
+          "Target: No affected finding matches the severity filter.",
         );
         expect(text).toContain(
           "Dependency check incomplete. No confirmed dependency finding matches the severity filter.",
@@ -2014,7 +2015,7 @@ it("distinguishes hidden upgrade findings from a clean version or dependency tre
           `Lower ${surface === "cli" ? "--min-severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
         );
         expect(text).not.toMatch(
-          /0 affected|0 confirmed affected|current: AFFECTED/i,
+          /0 affected|0 confirmed affected|current: AFFECTED|0 still affected/i,
         );
       }
   }

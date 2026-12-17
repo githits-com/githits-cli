@@ -1932,6 +1932,28 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
         json!({"version":"8.20.0#0","candidate_source_sha":source,"fix_sha":fix});
     regular["vulnerabilities"]["related"] =
         page(&[related], 1, None, false)["vulnerabilities"]["advisories"].take();
+    let mut scoped = regular.clone();
+    scoped["filters"]["min_severity"] = json!("high");
+    scoped["vulnerabilities"]["summary"]["assessment_status"] = json!("non_affecting");
+    scoped["vulnerabilities"]["summary"]["current_version_affected"] = json!(false);
+    let mut args = input("vcpkg:curl@8.19.0#0", Format::Text);
+    args.min_severity = Some("high".into());
+    let outcome = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(scoped)]))
+        .await
+        .unwrap();
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        width: 80,
+        color: false,
+        verbose: false,
+    });
+    assert!(
+        text.contains("No affected finding matches the severity filter."),
+        "{text}"
+    );
     for verbose in [false, true] {
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
             let api = Fixture::new([Ok(regular.clone())]);
