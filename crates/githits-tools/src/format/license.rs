@@ -1,4 +1,5 @@
-use crate::{ReadSyntax, sanitize};
+use super::quote_operand;
+use crate::ReadSyntax;
 use githits_api::LicenseInfo;
 use serde_json::{Value, json};
 
@@ -119,18 +120,15 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
             let member = file
                 .retrieval
                 .path
-                .as_ref()
-                .map(|p| json!(p).to_string())
+                .as_deref()
+                .map(quote_operand)
                 .unwrap_or_else(|| "path unavailable".into());
             let availability = if file.original_available {
                 "available"
             } else {
                 "unavailable"
             };
-            lines.push(format!(
-                "  Member: {} (original {availability})",
-                sanitize(&member)
-            ));
+            lines.push(format!("  Member: {} (original {availability})", member));
             add(
                 &mut lines,
                 format!("Archive SHA-256: {}", file.retrieval.archive_sha256),
@@ -146,16 +144,13 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
             ),
         );
         for path in repo.blockers.iter().flatten() {
-            lines.push(format!(
-                "  Blocking path: {}",
-                sanitize(&json!(path).to_string())
-            ));
+            lines.push(format!("  Blocking path: {}", quote_operand(path)));
         }
         for file in &repo.files {
             if let Some(path) = &file.path {
                 let action =
                     crate::read::action(syntax, &file.target, Some(path), None, None, None);
-                lines.push(format!("  {}", sanitize(&action)));
+                lines.push(format!("  {action}"));
             }
         }
     }

@@ -149,7 +149,7 @@ Examples:
         /// Repeat for a batch of up to 30 package specs.
         #[arg(long = "package", value_name = "SPEC")]
         packages: Vec<String>,
-        /// Show lifecycle sources, publisher details, GitHub metadata and changelog notes.
+        /// Show license evidence (may request missing NuGet originals), lifecycle sources, publisher details, GitHub metadata and changelog notes.
         #[arg(short, long)]
         verbose: bool,
         /// Emit JSON.

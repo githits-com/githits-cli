@@ -1073,10 +1073,11 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
         ],
         "inspection":{"state":"future_state","causes":["http_error","404"]},
         "repository":{"repository_url":"https://github.com/example/project","commit_sha":sha,"status":"future_status",
-            "blockers":["LICENSES"],"files":[{"target":target,"path":"licenses/  NOTICE"},{"target":target,"path":"-file:12"},{"target":target,"path":null}]},
+            "blockers":["LICENSES","block\u{7f}er"],"files":[{"target":target,"path":"licenses/  NOTICE"},{"target":target,"path":"-file:12"},{"target":target,"path":null},{"target":target,"path":"a\u{85}\"b"}]},
         "artifacts":[{"archive_url":"https://example.org/pkg.zip","files":[
             {"original_available":true,"retrieval":{"path":"./License  Terms.txt","archive_sha256":"a".repeat(64)}},
-            {"original_available":false,"retrieval":{"path":null,"archive_sha256":"a".repeat(64)}}
+            {"original_available":false,"retrieval":{"path":null,"archive_sha256":"a".repeat(64)}},
+            {"original_available":false,"retrieval":{"path":"x\u{85}y","archive_sha256":"a".repeat(64)}}
         ]}]
     });
     let package = Target::parse("npm:tiny").unwrap();
@@ -1145,7 +1146,11 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
         assert!(text.contains(&action));
         if syntax == ReadSyntax::Cli {
             assert!(text.contains("--literal-path -- '-file:12'"));
+        } else {
+            assert!(text.contains(r#"path="a\u0085\"b""#));
         }
+        assert!(text.contains(r#"Blocking path: "block\u007fer""#));
+        assert!(text.contains(r#"Member: "x\u0085y""#));
         assert!(text.contains(r#"Member: "./License  Terms.txt" (original available)"#));
         assert!(text.contains("Member: path unavailable (original unavailable)"));
         assert!(text.contains("Recorded checkout: future_state / http_error / 404"));

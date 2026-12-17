@@ -1,6 +1,5 @@
 use super::ReadSyntax;
-use crate::format::shell_quote;
-use serde_json::json;
+use crate::format::{quote_operand, shell_quote};
 
 /// Preserve literal paths, including leading hyphens and numeric line suffixes.
 pub(crate) fn action(
@@ -14,12 +13,12 @@ pub(crate) fn action(
     let mut parts = Vec::new();
     match syntax {
         ReadSyntax::Mcp => {
-            parts.push(format!("read target={}", json!(target)));
+            parts.push(format!("read target={}", quote_operand(target)));
             if let Some(path) = path {
-                parts.push(format!("path={}", json!(path)));
+                parts.push(format!("path={}", quote_operand(path)));
             }
             if let Some(selector) = selector {
-                parts.push(format!("selector={}", json!(selector)));
+                parts.push(format!("selector={}", quote_operand(selector)));
             }
             if let Some(start) = start {
                 parts.push(format!("start_line={start}"));

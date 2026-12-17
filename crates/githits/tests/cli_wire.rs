@@ -457,7 +457,11 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
         ),
         (
             "pkg info --help",
-            &["pub", "--package npm:express --package pypi:requests"],
+            &[
+                "pub",
+                "--package npm:express --package pypi:requests",
+                "NuGet originals",
+            ],
         ),
     ] {
         let output = without_npm_update_check()

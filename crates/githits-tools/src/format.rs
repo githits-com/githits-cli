@@ -410,6 +410,11 @@ pub(crate) fn escape_line_value(value: &str) -> String {
     out
 }
 
+/// JSON operands must retain DEL and C1 characters through terminal sanitization.
+pub(crate) fn quote_operand(value: &str) -> String {
+    format!("\"{}\"", escape_line_value(value).replace('"', "\\\""))
+}
+
 pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
