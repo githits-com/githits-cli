@@ -136,7 +136,7 @@ export function buildPackageUpgradeReviewRequest(
         ? ["MUST_ACT", "SHOULD_KNOW"]
         : undefined;
   const changelogView =
-    input.format === "json"
+    input.verbose === true && input.format === "json"
       ? "json"
       : packages.length > 1 && input.verbose !== true
         ? "triage"

@@ -724,6 +724,52 @@ export interface PackageUpgradeReview {
   unknownDetails?: PackageUpgradeUnknownEvidence[];
 }
 
+/** Reduced aggregate. Omitted collections were not fetched, never inferred empty. */
+export interface PackageUpgradeSummaryResponse {
+  summary: PackageUpgradeReviewResponse["summary"];
+  reviews: Array<
+    Omit<
+      PackageUpgradeReview,
+      "security" | "changelog" | "dependencyChanges" | "unknowns"
+    > & {
+      security: {
+        current?: Omit<
+          PackageUpgradeVersionVulnerabilitySummary,
+          "advisories" | "nonAffectingCount"
+        >;
+        target?: Omit<
+          PackageUpgradeVersionVulnerabilitySummary,
+          "advisories" | "nonAffectingCount"
+        > & { advisories: Omit<PackageUpgradeAdvisorySummary, "aliases">[] };
+        added: { id?: string }[];
+        removed: { id?: string }[];
+        notAddressed: { id?: string }[];
+        transitive?: Pick<
+          PackageUpgradeTransitiveSecurity,
+          "currentAffected" | "targetAffected"
+        > &
+          Record<
+            | "introducedPackageDetails"
+            | "fixedPackageDetails"
+            | "stillAffectedPackageDetails",
+            Omit<PackageUpgradeTransitivePackagePage, "entries">
+          >;
+      };
+      changelog: Pick<
+        PackageUpgradeChangelog,
+        "riskCoverage" | "fallback" | "entries"
+      > & {
+        statements?: Omit<ChangelogStatements, "items"> & {
+          items?: ChangelogStatements["items"];
+        };
+      };
+      dependencyChanges?: {
+        direct: Record<"added" | "removed" | "changed", { name: string }[]>;
+      };
+    }
+  >;
+}
+
 export interface PackageUpgradeReviewResponse {
   summary: {
     total: number;
@@ -1239,6 +1285,10 @@ export interface PackageIntelligenceService {
     params: PackageUpgradeDependencyProbeParams,
     options?: ServiceRequestOptions,
   ): Promise<DependencyReport>;
+  packageUpgradeSummary?(
+    params: PackageUpgradeReviewParams,
+    options?: ServiceRequestOptions,
+  ): Promise<PackageUpgradeSummaryResponse>;
   packageUpgradeReview(
     params: PackageUpgradeReviewParams,
     options?: ServiceRequestOptions,
@@ -2889,6 +2939,203 @@ const packageUpgradeReviewGraphQLResponseSchema = z.object({
 });
 
 /** Upgrade projections share statement fields with standalone changelog. */
+const summaryVersion = packageUpgradeVersionVulnerabilitySummarySchema
+  .unwrap()
+  .unwrap()
+  .omit({ advisories: true, nonAffectingCount: true });
+const summaryPage = packageUpgradeTransitivePackagePageSchema.omit({
+  entries: true,
+});
+const deltaRows = z.array(packageUpgradeAdvisorySchema.pick({ id: true }));
+const dependencyRows = z.array(z.object({ name: z.string() }));
+const summaryEvidence = changelogEvidenceSchema.partial({ items: true });
+const summaryReview = packageUpgradeReviewSchema.extend({
+  security: z.object({
+    current: summaryVersion.nullish(),
+    target: summaryVersion
+      .extend({
+        advisories: z.array(
+          packageUpgradeAdvisorySchema.omit({ aliases: true }),
+        ),
+      })
+      .nullish(),
+    added: deltaRows,
+    removed: deltaRows,
+    notAddressed: deltaRows,
+    transitive: z
+      .object({
+        currentAffected: z.number().int().nonnegative(),
+        targetAffected: z.number().int().nonnegative(),
+        introducedPackageDetails: summaryPage,
+        fixedPackageDetails: summaryPage,
+        stillAffectedPackageDetails: summaryPage,
+      })
+      .nullish(),
+  }),
+  changelog: z.object({
+    riskCoverage: packageUpgradeChangelogRiskCoverageSchema,
+    statements: summaryEvidence,
+    fallback: z.string().nullish(),
+    entries: z
+      .array(packageUpgradeChangelogEntrySchema.omit({ detailSource: true }))
+      .optional(),
+  }),
+  dependencyChanges: z
+    .object({
+      direct: z.object({
+        added: dependencyRows,
+        removed: dependencyRows,
+        changed: dependencyRows,
+      }),
+    })
+    .nullish(),
+});
+const summaryGraphQL = z.object({
+  errors: z.array(graphQLErrorSchema).optional(),
+  data: z
+    .object({
+      packageUpgradeReview: packageUpgradeReviewResponseSchema
+        .extend({ reviews: z.array(summaryReview) })
+        .nullish(),
+    })
+    .nullish(),
+});
+
+export function packageUpgradeSummaryQuery(single: boolean): string {
+  const lifecycle = lifecycleFields("json");
+  const version =
+    "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
+  return `query PackageUpgradeReview($packages:[PackageUpgradeReviewPackageInput!]!, $selection:UpgradeEvidenceSelection!,
+ $includeTransitiveSecurity:Boolean!, $includeDependencyIssues:Boolean!, $minSeverity:Float, $changelogLimit:Int!) {
+ packageUpgradeReview(packages:$packages,includeTransitiveSecurity:$includeTransitiveSecurity,minSeverity:$minSeverity,changelogLimit:$changelogLimit){
+ summary { total withUnknowns withAddedAdvisories withDirectDependencyChanges withTransitiveVulnerabilityAdditions }
+ reviews {
+ registry name currentVersion targetVersion latestVersion versionDelta
+ lifecycle { current { ${lifecycle} } target { ${lifecycle} } }
+ migrationGuides { url label }
+ security {
+ current { ${version} }
+ target { ${version} advisories { id severity severityLabel fixedIn isMalicious ${ADVISORY_PUBLICATIONS_FIELDS} } }
+ added { id } removed { id } notAddressed { id }
+ transitive @include(if:$includeTransitiveSecurity) {
+ currentAffected targetAffected
+ introducedPackageDetails(first:50) { totalCount truncated }
+ fixedPackageDetails(first:50) { totalCount truncated }
+ stillAffectedPackageDetails(first:50) { totalCount truncated }
+ }
+ }
+ changelog {
+ statements: evidence(selection:$selection) { totalCount matchingCount ${changelogEvidenceFields(false, true, single)} }
+ riskCoverage { versionsClassified versionsNotAssessed versionsWithoutNotes versionsUnparseable unitsNoImpact
+ itemsMustActConfident itemsMustActAmbiguous itemsShouldKnowConfident itemsShouldKnowAmbiguous itemsUnclassified }
+ ${single ? "fallback entries {version publishedAt htmlUrl}" : ""}
+ }
+ compatibility {peerDependencyChanges notes}
+ dependencyChanges {direct {added {name} removed {name} changed {name}}}
+ dependencyIssues @include(if:$includeDependencyIssues) {currentTotal targetTotal introducedDeprecated introducedDuplicates introducedConflicts introducedOutdated}
+ unknownDetails {section code message retryable}
+ }
+ }
+ }`;
+}
+
+function parseUpgradeSummary(
+  data: NonNullable<
+    NonNullable<z.infer<typeof summaryGraphQL>["data"]>["packageUpgradeReview"]
+  >,
+  params: PackageUpgradeReviewParams,
+): PackageUpgradeSummaryResponse {
+  const selection = params.changesSelection ?? "focused";
+  const invalid = (): never => {
+    throw new MalformedPackageIntelligenceResponseError(
+      "Inconsistent upgrade summary evidence.",
+    );
+  };
+  if (
+    data.reviews.length !== params.packages.length ||
+    data.summary.total !== params.packages.length
+  )
+    invalid();
+  return {
+    summary: data.summary,
+    reviews: data.reviews.map((row, index) => {
+      const input = params.packages[index] ?? invalid();
+      if (
+        row.registry.toLowerCase() !== input.registry.toLowerCase() ||
+        row.name.toLowerCase() !== input.name.toLowerCase() ||
+        row.currentVersion !== input.currentVersion ||
+        row.targetVersion !== input.targetVersion
+      )
+        invalid();
+      const { lifecycle, ...rest } = row;
+      const { statements: e, riskCoverage: r } = row.changelog;
+      const action = r.itemsMustActConfident + r.itemsMustActAmbiguous;
+      const important =
+        action + r.itemsShouldKnowConfident + r.itemsShouldKnowAmbiguous;
+      const expected = {
+        all: e.totalCount,
+        focused: e.totalCount - r.unitsNoImpact,
+        actionable: action,
+        important,
+      };
+      if (
+        e.matchingCount !== expected[selection] ||
+        e.matchingCount > e.totalCount ||
+        new Set(e.coverage.map((c) => c.version)).size !== e.coverage.length ||
+        e.coverage.reduce((n, c) => n + c.statementsTotal, 0) !==
+          e.totalCount ||
+        e.coverage.reduce((n, c) => n + (c.statementsNoImpact ?? 0), 0) !==
+          r.unitsNoImpact ||
+        e.coverage.reduce((n, c) => n + (c.statementsUnclassified ?? 0), 0) !==
+          r.itemsUnclassified ||
+        e.coverage.some(
+          (c) =>
+            c.statementsAssessed === undefined ||
+            c.statementsNotAssessed === undefined ||
+            c.statementsNoImpact === undefined ||
+            c.statementsUnclassified === undefined ||
+            c.statementsAssessed + c.statementsNotAssessed !==
+              c.statementsTotal ||
+            c.statementsNoImpact + c.statementsUnclassified >
+              c.statementsAssessed,
+        ) ||
+        important +
+          r.itemsUnclassified +
+          r.unitsNoImpact +
+          e.coverage.reduce((n, c) => n + (c.statementsNotAssessed ?? 0), 0) !==
+          e.totalCount ||
+        ["CLASSIFIED", "NOT_ASSESSED", "WITHOUT_NOTES", "UNPARSEABLE"].some(
+          (status, i) =>
+            e.coverage.filter((c) => c.status === status).length !==
+            [
+              r.versionsClassified,
+              r.versionsNotAssessed,
+              r.versionsWithoutNotes,
+              r.versionsUnparseable,
+            ][i],
+        )
+      )
+        invalid();
+      const review = {
+        ...(stripNullProperties(rest) as object),
+        ...(lifecycle ? { lifecycle } : {}),
+      } as PackageUpgradeSummaryResponse["reviews"][number];
+      if (params.packages.length === 1) {
+        const items = e.items ?? invalid();
+        const statements = collectChangelogStatements(
+          [{ ...e, items }],
+          selection === "actionable" || selection === "important"
+            ? "tiers"
+            : selection,
+        );
+        validateUpgradeStatementCounts(statements, r, selection);
+        review.changelog.statements = statements;
+      }
+      return review;
+    }),
+  };
+}
+
 export function packageUpgradeReviewQuery(
   params: PackageUpgradeReviewParams,
 ): string {
@@ -3159,10 +3406,16 @@ const exactChangelogGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-function changelogEvidenceFields(json: boolean, assessment: boolean): string {
-  return `
+function changelogEvidenceFields(
+  json: boolean,
+  assessment: boolean,
+  includeItems = true,
+): string {
+  const coverage = `
     coverage { version status statementsTotal generation { status reason } ${assessment ? "statementsAssessed statementsNotAssessed statementsNoImpact statementsUnclassified" : ""} }
-    items {
+    `;
+  if (!includeItems) return coverage;
+  return `${coverage} items {
       version position sourceIndex heading source url text textTruncated
       ${json ? "commits { sha url } sourcePosition fullText" : ""}
       context { heading text textTruncated ${json ? "fullText" : ""} }
@@ -4410,10 +4663,33 @@ export class PackageIntelligenceServiceImpl
     );
   }
 
-  async packageUpgradeReview(
+  async packageUpgradeSummary(
     params: PackageUpgradeReviewParams,
     options?: ServiceRequestOptions,
-  ): Promise<PackageUpgradeReviewResponse> {
+  ): Promise<PackageUpgradeSummaryResponse> {
+    const response = await this.fetchUpgradeReview(
+      {
+        ...params,
+        changelogView: "text",
+        changesSelection: params.changesSelection ?? "focused",
+      },
+      packageUpgradeSummaryQuery(params.packages.length === 1),
+      options,
+    );
+    const parsed = summaryGraphQL.safeParse(response.parsedBody);
+    if (parsed.success && parsed.data.errors?.length)
+      throw this.createGraphQLError(parsed.data.errors);
+    if (!parsed.success || !parsed.data.data?.packageUpgradeReview)
+      throw new MalformedPackageIntelligenceResponseError(
+        "Malformed upgrade summary response.",
+      );
+    return parseUpgradeSummary(parsed.data.data.packageUpgradeReview, params);
+  }
+  private async fetchUpgradeReview(
+    params: PackageUpgradeReviewParams,
+    query: string,
+    options?: ServiceRequestOptions,
+  ): Promise<PkgseerGraphqlResponse> {
     const signal = options?.signal;
     return withServiceDiagnostics(
       this.runtime.diagnostics,
@@ -4425,7 +4701,7 @@ export class PackageIntelligenceServiceImpl
           shouldRefresh: isTokenRefreshableError,
           signal,
           executeWithToken: (token) =>
-            this.executePackageUpgradeReview(token, params, signal),
+            this.executePackageUpgradeReview(token, params, query, signal),
         }),
     );
   }
@@ -4433,15 +4709,16 @@ export class PackageIntelligenceServiceImpl
   private async executePackageUpgradeReview(
     token: string,
     params: PackageUpgradeReviewParams,
+    query: string,
     signal: AbortSignal | undefined,
-  ): Promise<PackageUpgradeReviewResponse> {
+  ): Promise<PkgseerGraphqlResponse> {
     const selection = params.changesSelection ?? "all";
     let response: PkgseerGraphqlResponse;
     try {
       response = await postPkgseerGraphql({
         endpointUrl: this.endpointUrl,
         token,
-        query: packageUpgradeReviewQuery(params),
+        query,
         variables: {
           ...((params.changelogView ?? "text") === "triage"
             ? {}
@@ -4469,6 +4746,18 @@ export class PackageIntelligenceServiceImpl
       throw this.createHttpError(response);
     }
 
+    return response;
+  }
+  async packageUpgradeReview(
+    params: PackageUpgradeReviewParams,
+    options?: ServiceRequestOptions,
+  ): Promise<PackageUpgradeReviewResponse> {
+    const response = await this.fetchUpgradeReview(
+      params,
+      packageUpgradeReviewQuery(params),
+      options,
+    );
+    const selection = params.changesSelection ?? "all";
     const parsed = packageUpgradeReviewGraphQLResponseSchema.safeParse(
       response.parsedBody,
     );

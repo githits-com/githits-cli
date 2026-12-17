@@ -167,6 +167,7 @@ function setup(
   return {
     requests,
     fetchFn,
+    compact: () => service.packageUpgradeSummary(params),
     run: () =>
       service.packageUpgradeReview(
         params,
@@ -863,3 +864,62 @@ it.each(["json", "triage", "text"] as const)(
     expect(requests).toHaveLength(1);
   },
 );
+
+describe("summary wire projection", () => {
+  for (const size of [1, 30]) {
+    it(`requests only the needed evidence at ${size} positions`, async () => {
+      const row = review(evidence(2));
+      if (size > 1) Reflect.deleteProperty(row.changelog.statements, "items");
+      const { compact, requests } = setup([initial(Array(size).fill(row))], {
+        packages: Array(size).fill(identity),
+        changesSelection: "important",
+      });
+      const result = await compact();
+      expect(requests).toHaveLength(1);
+      const request = requests[0]!;
+      expect(request.variables).toMatchObject({
+        selection: "IMPORTANT",
+        includeTransitiveSecurity: true,
+        includeDependencyIssues: true,
+      });
+      expect(request.variables.packages).toHaveLength(size);
+      expect(request.query).toContain("totalCount matchingCount");
+      expect(request.query).toContain("coverage { version status");
+      expect(request.query).toContain("target { version");
+      expect(request.query).toContain("advisoryPublications");
+      expect(request.query).not.toMatch(
+        /\b(?:fullText|commits|body|model|sampledEntries|aliases|unchanged|introducedPackages)\b/,
+      );
+      expect(request.query.includes("items {")).toBe(size === 1);
+      expect(request.query.includes("entries {")).toBe(size === 1);
+      expect(result.reviews).toHaveLength(size);
+      expect(result.reviews[0]?.changelog.statements?.matchingCount).toBe(2);
+      expect(result.reviews[0]?.changelog.statements?.items?.length).toBe(
+        size === 1 ? 2 : undefined,
+      );
+    });
+  }
+  for (const issue of [
+    "coverage",
+    "filter",
+    "ordering",
+    "missing single items",
+  ]) {
+    it("rejects inconsistent " + issue + " without another call", async () => {
+      const row = review(evidence(1));
+      if (issue === "coverage")
+        row.changelog.statements.coverage[0]!.statementsTotal = 2;
+      if (issue === "filter") row.changelog.statements.matchingCount = 0;
+      if (issue === "ordering") Reflect.set(row, "targetVersion", "2.0.0");
+      Reflect.deleteProperty(row.changelog.statements, "items");
+      const size = issue === "missing single items" ? 1 : 2;
+      const { compact, requests } = setup([initial(Array(size).fill(row))], {
+        packages: Array(size).fill(identity),
+      });
+      await expect(compact()).rejects.toBeInstanceOf(
+        MalformedPackageIntelligenceResponseError,
+      );
+      expect(requests).toHaveLength(1);
+    });
+  }
+});

@@ -456,6 +456,7 @@ export function createDescriptorServices(): McpToolServices {
       packageVulnerabilities: fail,
       packageDependencies: fail,
       packageUpgradeDependencyProbe: fail,
+      packageUpgradeSummary: fail,
       packageUpgradeReview: fail,
       packageChangelog: fail,
       listPackageDocs: fail,

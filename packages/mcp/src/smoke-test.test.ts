@@ -967,7 +967,11 @@ describe("runMcpSmoke", () => {
     const createUpgradeCaller = (omitStatements: boolean): McpSmokeCaller =>
       createCaller(async (name, args) => {
         const response = smokeResponse(name, args);
-        if (name !== "pkg_upgrade_review" || args.format !== "json") {
+        if (
+          name !== "pkg_upgrade_review" ||
+          args.format !== "json" ||
+          !args.verbose
+        ) {
           return response;
         }
 
@@ -1007,11 +1011,15 @@ describe("runMcpSmoke", () => {
     [42, false],
     [null, false],
   ] as const)(
-    "validates optional fullText in compact upgrade JSON: %s",
+    "validates optional fullText in verbose upgrade JSON: %s",
     async (fullText, valid) => {
       const caller = createCaller(async (name, args) => {
         const response = smokeResponse(name, args);
-        if (name !== "pkg_upgrade_review" || args.format !== "json")
+        if (
+          name !== "pkg_upgrade_review" ||
+          args.format !== "json" ||
+          !args.verbose
+        )
           return response;
         const payload = JSON.parse(
           resultText(response, "compact statement fixture"),
@@ -1853,7 +1861,7 @@ function smokeResponse(
       );
     case "pkg_upgrade_review":
       return textResult(
-        "Upgrade review - 1 package\n\n" +
+        "" +
           "npm:express 5.0.0 -> 5.2.1 (patch)\n\n" +
           "Security\n" +
           "  Direct: 0 affected -> 0 affected | 0 fixed | 0 added | 0 without a verified fix\n" +
@@ -1862,7 +1870,7 @@ function smokeResponse(
           "  Repository releases | 1 entry | 1 with release notes\n" +
           "  Classification coverage: 1 classified | 0 not assessed | 0 without notes | 0 statements labeled no impact\n" +
           "  Statements: 0 returned | 1 labeled no impact\n" +
-          "  Selection: focused | 0 matching statements of 1 parsed.",
+          "Changes: 0 of 1 match focused\nFull evidence: verbose=true",
       );
     case "list":
       return textResult(smokeListText(args));
@@ -2098,6 +2106,17 @@ function smokeJsonResponse(
         statements: { items: [], coverage: [] },
       });
     case "pkg_upgrade_review":
+      if (!args.verbose)
+        return jsonResult({
+          view: "summary",
+          reviews: [
+            {
+              changelog: {
+                statements: { matchingCount: 1, changeExamples: [{}] },
+              },
+            },
+          ],
+        });
       return jsonResult({
         summary: {},
         reviews: [
