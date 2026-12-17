@@ -80,6 +80,8 @@ import {
   userConfigFile,
 } from "./agent-definitions.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
   GITHITS_GUIDANCE_BLOCK,
   GITHITS_GUIDANCE_MARKER,
   GITHITS_MCP_SKILL_NAME,
@@ -1218,6 +1220,7 @@ function getInstructionTargetSetup(
   agentId: string,
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup | null {
   const target = GUIDANCE_INSTRUCTIONS[agentId]?.[scope];
   if (!target) return null;
@@ -1225,24 +1228,38 @@ function getInstructionTargetSetup(
     scope === "project"
       ? fileSystemService.getCwd()
       : fileSystemService.getHomeDir();
+  const cli = variant === "cli";
   return getGuidanceManagedBlock(
     fileSystemService.joinPath(base, ...target.split("/")),
     scope === "user" && agentId === "vscode"
-      ? GITHITS_VSCODE_INSTRUCTIONS_HEADER
+      ? cli
+        ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
+        : GITHITS_VSCODE_INSTRUCTIONS_HEADER
       : undefined,
+    variant,
   );
 }
+
+/**
+ * Which managed instruction block a setup writes. MCP setups write the MCP
+ * block and replace a CLI block. CLI-only setups write the CLI block only
+ * where no other GitHits block exists, so a configured MCP block wins.
+ */
+type GuidanceBlockVariant = "mcp" | "cli";
 
 function getGuidanceManagedBlock(
   targetPath: string,
   fileHeader?: string,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup {
   return {
     method: "managed-block",
     targetPath,
     ...(fileHeader ? { fileHeader } : {}),
     marker: GITHITS_GUIDANCE_MARKER,
-    blockContent: GITHITS_GUIDANCE_BLOCK,
+    ...(variant === "cli"
+      ? { blockContent: GITHITS_CLI_GUIDANCE_BLOCK, keepNonCliBlock: true }
+      : { blockContent: GITHITS_GUIDANCE_BLOCK }),
   };
 }
 
@@ -1250,11 +1267,17 @@ function getGuidanceInstructionSetups(
   agents: AgentDefinition[],
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
+  variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup[] {
   const seen = new Set<string>();
   const setups: ManagedBlockSetup[] = [];
   for (const agent of agents) {
-    const setup = getInstructionTargetSetup(agent.id, fileSystemService, scope);
+    const setup = getInstructionTargetSetup(
+      agent.id,
+      fileSystemService,
+      scope,
+      variant,
+    );
     if (!setup || seen.has(setup.targetPath)) continue;
     seen.add(setup.targetPath);
     setups.push(setup);
@@ -5779,10 +5802,12 @@ async function runCliSkillsSetup(
     console.log("  Nothing selected, no changes made.");
     return;
   }
-  const steps = getGuidanceSkillSetups(selected, fs, scope, [
+  const skillSteps = getGuidanceSkillSetups(selected, fs, scope, [
     "githits-code",
     "githits-package",
   ]);
+  const blockSteps = getGuidanceInstructionSetups(selected, fs, scope, "cli");
+  const steps = [...skillSteps, ...blockSteps];
   const config: CompositeSetup = { method: "composite", steps };
   const alreadyInstalled = await isSetupAlreadyConfigured(config, fs, exec);
   if (!alreadyInstalled) {
@@ -5794,11 +5819,18 @@ async function runCliSkillsSetup(
     printInitProse(
       "    Install githits-code and githits-package, including their reference files:",
     );
-    for (const step of steps)
+    for (const step of skillSteps)
       for (const relativePath of getSkillFilePaths(step.skillName))
         console.log(
           `      ${formatConfigPath(fs.joinPath(fs.getDirname(step.targetPath), ...relativePath.split("/")), fs)}`,
         );
+    if (blockSteps.length) {
+      printInitProse(
+        "    Add GitHits CLI instructions unless a GitHits block is already present:",
+      );
+      for (const step of blockSteps)
+        console.log(`      ${formatConfigPath(step.targetPath, fs)}`);
+    }
     printInitProse(
       "    These skills use the GitHits CLI or npx; a global CLI install is not required.",
     );
@@ -5831,7 +5863,7 @@ async function runCliSkillsSetup(
         status: "already_configured",
         message: "CLI skills already installed",
         changes: steps.map((step) => ({
-          kind: "skill",
+          kind: step.method === "managed-block" ? "managed-block" : "skill",
           path: step.targetPath,
           change: "unchanged",
         })),

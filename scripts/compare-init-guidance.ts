@@ -5,6 +5,8 @@ import type {
   SkillSetup,
 } from "../src/commands/init/agent-definitions.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
   GITHITS_GUIDANCE_BLOCK,
   GITHITS_GUIDANCE_MARKER,
   GITHITS_SKILL_CATALOG,
@@ -66,15 +68,22 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
     }
   }
   const instruction = GUIDANCE_INSTRUCTIONS[id]?.[scope];
-  if (instruction && action !== "direct") {
+  if (instruction) {
     const targetPath = join(base, instruction);
+    const cli = action === "direct";
     blocks.set(targetPath, {
       method: "managed-block",
       targetPath,
       marker: GITHITS_GUIDANCE_MARKER,
-      blockContent: GITHITS_GUIDANCE_BLOCK,
+      ...(cli
+        ? { blockContent: GITHITS_CLI_GUIDANCE_BLOCK, keepNonCliBlock: true }
+        : { blockContent: GITHITS_GUIDANCE_BLOCK }),
       ...(scope === "user" && id === "vscode"
-        ? { fileHeader: GITHITS_VSCODE_INSTRUCTIONS_HEADER }
+        ? {
+            fileHeader: cli
+              ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
+              : GITHITS_VSCODE_INSTRUCTIONS_HEADER,
+          }
         : {}),
     });
   }
