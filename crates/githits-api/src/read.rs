@@ -94,6 +94,8 @@ pub struct ReadCodeContent {
 /// A symbol lookup that did not select one definition to read.
 #[derive(Debug, Deserialize)]
 pub struct ReadSymbolResolution {
+    /// Selected symbol provenance uses the same identities as file reads.
+    pub target_resolution: Option<Box<ReadCodeResolution>>,
     pub message: Option<String>,
     pub status: String,
     pub candidates: Vec<ReadSymbolCandidate>,

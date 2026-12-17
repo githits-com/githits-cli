@@ -164,6 +164,7 @@ async fn sends_symbol_fragment_as_target_and_decodes_the_resolution_outcome() {
         panic!("expected symbol resolution");
     };
     assert_eq!(query(&wire.await.unwrap())["target"], target);
+    assert!(result.target_resolution.is_none());
     assert_eq!(result.status, "AMBIGUOUS");
     assert!(result.has_more);
     assert_eq!(
@@ -171,6 +172,29 @@ async fn sends_symbol_fragment_as_target_and_decodes_the_resolution_outcome() {
         Some("runInContext.map")
     );
     assert_eq!(result.candidates[0].end_line, Some(9623));
+}
+
+#[test]
+fn symbol_lookup_decodes_the_same_package_identities_as_a_file() {
+    let file: serde_json::Value = serde_json::from_str(CODE).unwrap();
+    let result: ReadResponse = serde_json::from_value(serde_json::json!({
+        "kind":"symbol_resolution", "status":"NOT_FOUND", "has_more":false,
+        "repo_url":"https://github.com/example/example", "git_ref":"v1.2.3",
+        "code_index_state":"current", "candidates":[], "suggestions":[],
+        "target_resolution":file["target_resolution"]
+    }))
+    .unwrap();
+    let ReadResponse::SymbolResolution(result) = result else {
+        panic!("expected symbol resolution");
+    };
+    let resolution = result.target_resolution.unwrap();
+    for identity in [
+        resolution.requested,
+        resolution.resolved_requested,
+        resolution.served,
+    ] {
+        assert_eq!(identity.name.as_deref(), Some("@scope/example"));
+    }
 }
 
 #[tokio::test]

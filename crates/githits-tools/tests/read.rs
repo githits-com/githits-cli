@@ -736,6 +736,24 @@ async fn symbol_suggestions_replace_the_generic_search_action() {
     api.result = json!({"kind":"symbol_resolution","status":"NOT_FOUND","message":"Choose a nearby definition.",
         "repo_url":"https://github.com/example/demo","git_ref":"main","code_index_state":"current","has_more":false,
         "candidates":[],"suggestions":[{"name":"run","qualified_path":"Demo.run","arity":2,"file_path":"src/demo.ts","reason":"similar name"}]});
+    let baseline = Source {
+        result: api.result.clone(),
+        ..api
+    };
+    api.result["target_resolution"] = json!({
+        "requested":{"kind":"package","registry":"npm","name":"demo"},
+        "resolved_requested":{"registry":"npm","name":"demo","repo_url":"https://github.com/example/demo","git_ref":"main"},
+        "served":{"registry":"npm","name":"demo","repo_url":"https://github.com/example/demo","git_ref":"main"},
+        "freshness":"current","freshness_reason":"exact_current"
+    });
+    for syntax in [ReadSyntax::Cli, ReadSyntax::Mcp] {
+        for format in ["text", "json"] {
+            assert_eq!(
+                read_fixture(&api, syntax, format).await,
+                read_fixture(&baseline, syntax, format).await
+            );
+        }
+    }
     let data: Value =
         serde_json::from_str(&read_fixture(&api, ReadSyntax::Mcp, "json").await).unwrap();
     assert_eq!(data["suggestions"][0]["arity"], 2);
