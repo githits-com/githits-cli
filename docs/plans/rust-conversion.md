@@ -8,6 +8,9 @@ published CLI and its local stdio server with a Rust host for the same
 embeddable tools. Keep `npx githits@latest`, existing logins, configuration,
 commands, flags, environment variables, text and JSON compatible. Retire the
 legacy `docs` commands at cutover with [migration guidance](../implementation/unified-read.md).
+Native also drops `code files`, `code read` and `code grep`. Use `list`, `read`
+and `grep` respectively. Keep `code diff`. Exclude the three dropped commands
+from native parity checks. They use ordinary unknown-command handling.
 
 The published TypeScript CLI and `@githits/mcp` use service-specific GraphQL
 and REST calls. Native tools exercise the [public API](https://api.githits.dev)
@@ -179,10 +182,6 @@ to qualify the candidate.
 
 ### Candidate acceptance
 
-- Decide whether to retain the legacy code commands. The unauthenticated
-  CLI suite still requires `code read` and `code grep`. Pass
-  `bun run smoke:cli --mode unauthenticated --cli-bin target/release/githits`
-  with the agreed command inventory.
 - Run the [unsigned rehearsal](../implementation/native-distribution.md)
   at the candidate SHA. Require evidence for all five targets. Compare
   compressed sizes and cold and warm npx time to MCP initialization against
