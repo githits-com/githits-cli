@@ -415,11 +415,7 @@ impl<'a> Terminal<'a> {
                 "",
             ),
             Outcome::Failed(error) if error.code == "RATE_LIMITED" => {
-                self.task(
-                    "⚠",
-                    &crate::error_text(error, crate::terminal::stdout_width(80)),
-                    "",
-                );
+                self.task("⚠", &throttle_label(error), "");
             }
             Outcome::Failed(error) => {
                 let message = &error.message;
@@ -769,9 +765,39 @@ impl<'a> Terminal<'a> {
     }
 }
 
+fn throttle_label(error: &crate::Failure) -> String {
+    // The setup task owns wrapping, including its warning glyph and indentation.
+    crate::error_text(error, 80)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn throttle_task_wraps_the_delay_once() {
+        let catalog = Catalog::load();
+        let mut ui = Terminal::new(
+            &catalog,
+            Options {
+                scope: Scope::User,
+                profile: None,
+                guidance: false,
+                no_color: true,
+            },
+        );
+        ui.p.width = 80;
+        let error = crate::Failure::rate_limited(
+            "Could not start sign-in: Too many GitHits sign-in requests.",
+            Some(17),
+        );
+        let lines = ui.task_lines(&throttle_label(&error));
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].ends_with("17 seconds."));
+    }
+
     #[test]
     fn keychain_warning_preserves_numbered_options_and_toml_lines() {
         let catalog = Catalog::load();

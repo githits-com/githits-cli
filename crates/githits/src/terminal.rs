@@ -7,7 +7,10 @@ pub(crate) fn stdout_width(fallback_width: usize) -> usize {
 }
 
 pub(crate) fn plain_output_requested() -> bool {
-    env::args_os().nth(1).is_some_and(|arg| arg == "--no-color")
+    env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--no-color")
 }
 
 pub(crate) fn stdout_color() -> bool {

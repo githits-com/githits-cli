@@ -475,7 +475,7 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
 }
 
 #[test]
-fn leading_no_color_preserves_parser_guidance() {
+fn no_color_preserves_parser_guidance() {
     for args in [
         &["login", "--port", "0"][..],
         &["example", "query", "extra", "--json"],
@@ -484,14 +484,29 @@ fn leading_no_color_preserves_parser_guidance() {
         &["pkg", "info", "--bad", "--json"],
     ] {
         let normal = without_npm_update_check().args(args).output().unwrap();
-        let plain = without_npm_update_check()
-            .arg("--no-color")
-            .args(args)
+        assert_eq!(normal.status.code(), Some(1));
+        for position in [0, 1, args.len()] {
+            let mut plain_args = args.to_vec();
+            plain_args.splice(position..position, ["--no-color", "--no-color"]);
+            let plain = without_npm_update_check()
+                .args(&plain_args)
+                .output()
+                .unwrap();
+            assert_eq!(plain.status, normal.status);
+            assert_eq!(plain.stderr, normal.stderr, "{plain_args:?}");
+        }
+    }
+    for value in ["--no-color", "fixture"] {
+        let result = without_npm_update_check()
+            .args(["example", "--json", "--", value, "extra"])
             .output()
             .unwrap();
-        assert_eq!(normal.status.code(), Some(1));
-        assert_eq!(plain.status, normal.status);
-        assert_eq!(plain.stderr, normal.stderr, "{args:?}");
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8(result.stderr)
+                .unwrap()
+                .contains("too many arguments")
+        );
     }
 }
 
