@@ -692,3 +692,73 @@ fn descriptor_first_sentence_fits_the_discovery_prefix() {
             .starts_with(expected)
     );
 }
+
+#[tokio::test]
+async fn dependency_targets_use_the_shared_package_registries() {
+    for (registry, name) in [
+        ("nuget", "newtonsoft.json"),
+        ("packagist", "monolog/monolog"),
+        ("pub", "http"),
+    ] {
+        let mut result = minimal();
+        result["package"] = json!({"registry":registry,"name":name,"version":"1.2"});
+        let api = Source {
+            groups: vec![DependencyGroup::Direct],
+            lifecycles: vec![],
+            depth: None,
+            result,
+        };
+        for syntax in [DependencySyntax::Cli, DependencySyntax::Mcp] {
+            let report = input(json!({"target":format!("{registry}:{name}@1.2")}))
+                .prepare(syntax)
+                .unwrap()
+                .run(&api)
+                .await
+                .unwrap()
+                .json();
+            assert_eq!(report["registry"], registry);
+            assert_eq!(report["name"], name);
+        }
+    }
+}
+
+#[tokio::test]
+async fn pub_graph_preserves_flutter_sdk_packages_and_importers() {
+    let mut result = minimal();
+    result["package"] = json!({"registry":"pub","name":"fixture","version":"1.2"});
+    result["dependencies"]["transitive"] = json!({
+        "total_edges":2,"unique_packages_count":2,"conflicts":[],"cycles":[],
+        "graph":{"format_version":4,"nodes":[result["package"],
+            {"registry":"flutter_sdk","name":"flutter","version":"0.0.0"},
+            {"registry":"pub","name":"collection","version":"1.0.0"}],
+            "edges":[{"from_index":0,"to_index":1},{"from_index":1,"to_index":2,"constraint":"^1"}]}
+    });
+    let api = Source {
+        groups: vec![DependencyGroup::Direct, DependencyGroup::Transitive],
+        lifecycles: vec![],
+        depth: Some(2),
+        result,
+    };
+    for syntax in [DependencySyntax::Cli, DependencySyntax::Mcp] {
+        let outcome =
+            input(json!({"target":"pub:fixture@1.2","max_depth":2,"include_importers":true}))
+                .prepare(syntax)
+                .unwrap()
+                .run(&api)
+                .await
+                .unwrap();
+        let packages = &outcome.json()["transitive"]["packages"];
+        assert_eq!(packages[1]["registry"], "flutter_sdk");
+        assert_eq!(packages[0]["importers"][0]["registry"], "flutter_sdk");
+        let text = outcome.text(DependencyTextOptions {
+            syntax,
+            verbose: true,
+            width: 100,
+            color: false,
+        });
+        assert!(
+            text.contains("required by flutter@0.0.0 (flutter_sdk)"),
+            "{text}"
+        );
+    }
+}

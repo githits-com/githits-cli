@@ -4884,6 +4884,19 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
   const cases = [
     { label: "runtime", spec: SMOKE_PACKAGE_SPEC, cli: [], mcp: {} },
     {
+      label: "NuGet",
+      spec: "nuget:newtonsoft.json@13.0.3",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "Packagist",
+      spec: "packagist:monolog/monolog@3.8.1",
+      cli: [],
+      mcp: {},
+    },
+    { label: "Pub", spec: "pub:http@1.2.1", cli: [], mcp: {} },
+    {
       label: "Maven repository",
       spec: "maven:junit:junit@4.13.2",
       cli: [],
@@ -4997,43 +5010,42 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
     }
     const details = asComparisonRecord(observed.details);
     const suggestions = details?.availablePackageVersions;
-    if (Array.isArray(suggestions) && suggestions.length > 0) {
-      const version = suggestions[0];
-      assert(
-        typeof version === "string" && typeof details?.package === "string",
-        `${context}: invalid typed version suggestion`,
-      );
-      const retryTarget = `${details.package}@${version}`;
-      const retryArgs = ["pkg", "deps", retryTarget, "--depth", "2", "--json"];
-      const expectedAction =
-        surface === "CLI"
-          ? `Try: githits ${retryArgs.join(" ")}`
-          : `Retry pkg_deps with target=${JSON.stringify(retryTarget)}.`;
-      assert(
-        details.action === expectedAction,
-        `${context}: wrong replay action`,
-      );
-      const retried =
-        surface === "CLI"
-          ? assertJsonOutput(
-              await runCliWithEnv(retryArgs, env, target),
-              context,
-            )
-          : JSON.parse(
-              await runMcpOutput(
-                "pkg_deps",
-                { target: retryTarget, format: "json", max_depth: 2 },
-                env,
-                target,
-              ),
-            );
-      assertRecord(retried, context);
-      assert(
-        retried.version === version,
-        `${context}: replay resolved the wrong release`,
-      );
-      console.log(`Replayed dependency version recovery ${surface}`);
-    }
+    assert(
+      Array.isArray(suggestions) && suggestions.length > 0,
+      `${context}: missing typed version suggestions`,
+    );
+    const version = suggestions[0];
+    assert(
+      typeof version === "string" && typeof details?.package === "string",
+      `${context}: invalid typed version suggestion`,
+    );
+    const retryTarget = `${details.package}@${version}`;
+    const retryArgs = ["pkg", "deps", retryTarget, "--depth", "2", "--json"];
+    const expectedAction =
+      surface === "CLI"
+        ? `Try: githits ${retryArgs.join(" ")}`
+        : `Retry pkg_deps with target=${JSON.stringify(retryTarget)}.`;
+    assert(
+      details.action === expectedAction,
+      `${context}: wrong replay action`,
+    );
+    const retried =
+      surface === "CLI"
+        ? assertJsonOutput(await runCliWithEnv(retryArgs, env, target), context)
+        : JSON.parse(
+            await runMcpOutput(
+              "pkg_deps",
+              { target: retryTarget, format: "json", max_depth: 2 },
+              env,
+              target,
+            ),
+          );
+    assertRecord(retried, context);
+    assert(
+      retried.version === version,
+      `${context}: replay resolved the wrong release`,
+    );
+    console.log(`Replayed dependency version recovery ${surface}`);
   }
   console.log("CLI dependency live smoke passed");
 }

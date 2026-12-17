@@ -190,6 +190,9 @@ The `DependencyApi` boundary reads one package release through
 items, declaration groups, graph, importers, and issues independently. Maven
 JSON also selects `package.registry_repository` for the root release and emits
 `registryRepository` when available. Text and other registries omit this selector.
+Dependency targets use the full package registry list, including NuGet,
+Maven, Packagist and Pub. Graph nodes and importers can use additional
+namespaces such as `flutter_sdk`, which is not an addressable package registry.
 The lifecycle filter applies to declaration groups. Traversal depth applies to
 graph-derived evidence. Interpret graph indices against the returned node array
 and preserve unavailable evidence separately from empty evidence.
