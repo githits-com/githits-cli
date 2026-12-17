@@ -22,3 +22,5 @@ unsafe_code = "forbid"
 [profile.release]
 opt-level = "s"
 strip = "symbols"
+lto = "fat"
+codegen-units = 1
