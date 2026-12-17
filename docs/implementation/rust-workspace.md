@@ -18,6 +18,13 @@ stdio adapter validates the shared schema, calls the tool, and builds the MCP
 response and retry action. Credential and validation precedence stays specific
 to each transport. Each tool supplies its own request and formatting options.
 
+The CLI starts TLS preparation after credential lookup and client setup
+succeed for HTTPS tool and settings commands. A Tokio blocking task calls the same
+AWS-LC provider used by rustls. It does no network or credential work.
+Runtime shutdown waits for it before AWS-LC releases shared state. Actual TLS
+connections still perform their own random generation and verification.
+Local commands and stdio MCP requests skip this preparation.
+
 The binary's terminal module detects the width of the selected output stream
 and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
 redirected output. The tool library accepts width and color as formatter inputs,
@@ -139,7 +146,10 @@ the public API up to 240 seconds for backend work and its own response, with
 is 270 seconds. Every route without its own deadline uses the default,
 including dependency queries, research, code diff and upgrade reviews.
 Example generation uses 245 seconds. Indexing requests use the wait-based
-budgets below.
+budgets below. When a local request deadline expires, JSON errors include
+`details.timeoutMs` with that request's configured duration. Advisory lookup
+diagnostics carry `timeoutMs` alongside the code. A gateway 504 alone
+does not establish that the local deadline elapsed.
 
 The binary follows the [local session attribution contract](config.md#request-session-identifiers).
 The host resolves its session once per process at the first request. Linux
@@ -248,6 +258,10 @@ group's highest score and advisory IDs grouped by severity band, score and
 score type under `component_severity`. Both formats separate Related rows
 whose applicability to the inspected release is unproved. A verified vcpkg
 source fix identifies the release whose source contains the upstream fix.
+Verbose text and JSON also show the candidate source and upstream fix commits
+when provided. When offering full reports, the CLI links to the first direct
+advisory if it has no publications, or the first Related advisory if no direct
+ID is present.
 Compact MCP text without details validates the entire first Related page before showing
 up to five rows. It reports the full count when rows are omitted and never
 follows a Related cursor. In a combined request, `limit` controls only the package page.
@@ -337,7 +351,10 @@ carry the caller's width, color setting, and retry syntax.
 The `ChangelogApi` boundary reads publisher notes and parsed statements through
 `GET /v1/changelog`. The shared tool requests only the active view and collects
 all matching statement pages, checking ordered positions, release identity
-and page progress. With no tier filter, counts reflect the collected labels,
+and page progress. After a full first page it reads up to three subsequent
+pages concurrently and validates them in offset order. A short nonfinal page
+discards later reads and resumes serially from the returned offset. With no
+tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package-inspection
 metadata. A capped timeline supplies statements only when the release,
 normalized version, link and source match. The recent-release window
@@ -547,11 +564,13 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. Start and status select the same hit highlights, repository
-evidence, documentation previews, read actions, locator details, source
-indexing status, resolution details and aggregate progress estimates. The
-child groups select their parents. The highlights group is atomic even when
-only title spans are consumed. Summary text cannot substitute for a preview.
+status action. Pass the output format and text options to `run()`. Start and
+status select the same repository evidence, documentation previews, read
+actions, locator details, source indexing status, resolution details and
+aggregate progress estimates. The child groups select their parents.
+Only JSON and colored text select the hit highlights group for title spans.
+Matched source lines and documentation previews retain their own highlights
+in every mode. Summary text cannot substitute for a preview.
 
 `SearchOutcome::text()` uses the typed observation to render provenance,
 coverage, preparation, semantic scopes, numbered source and preview text.

@@ -65,7 +65,9 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM):
+        # After a rejected refresh, hold the second discovery (browser login).
+        if (self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM)
+                and (self.server.mode != "interrupt-relogin" or len(self.server.requests) > 1)):
             if self.server.mode == "interrupt-refresh" and path != DISCOVER:
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
@@ -119,7 +121,9 @@ class Fixture(BaseHTTPRequestHandler):
             if self.server.mode == "save":
                 # OAuth and the persistence probe completed. Block only the final token write.
                 self.server.token_path.mkdir()
-            if self.server.mode == "exchange":
+            if self.server.mode == "interrupt-relogin":
+                self.reply({"error": "invalid_grant"}, 400)
+            elif self.server.mode == "exchange":
                 self.reply({"error": "temporarily_unavailable"}, 503)
             else:
                 assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
@@ -437,6 +441,10 @@ def check_research_interrupt(server, entry, research_path):
                                       seed="stored", tty=(False, False))
     assert code in (-signal.SIGINT, 130) and not stdout and not stderr, (code, stdout, stderr)
     assert calls == [("POST", research_path), ("GET", DISCOVER)], calls
+    if research_path == RESEARCH_STREAM:
+        code, _, _, calls = run(server, entry, RESEARCH_ARGS, mode="interrupt-relogin", seed="expired")
+        assert code == -signal.SIGINT, code
+        assert calls == [("GET", DISCOVER), ("POST", "/token"), ("GET", DISCOVER)], calls
     modes = ["interrupt-headers"]
     if research_path == "/ask":
         modes.append("interrupt-denied")

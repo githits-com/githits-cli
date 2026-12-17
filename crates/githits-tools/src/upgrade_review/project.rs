@@ -419,6 +419,18 @@ pub(super) fn change_preview(
     selected.into_iter().map(|(_, item)| item).collect()
 }
 
+/// Keep the same bounded advisory title in compact JSON and terminal previews.
+pub(super) fn compact_summary(summary: Option<&str>) -> Option<String> {
+    let title = crate::sanitize(&summary?.split_whitespace().collect::<Vec<_>>().join(" "));
+    let title = crate::visible_summary(Some(title.trim()))?;
+    if title.chars().count() > 140 {
+        let start = title.chars().take(137).collect::<String>();
+        Some(format!("{}...", start.trim_end()))
+    } else {
+        Some(title.to_owned())
+    }
+}
+
 pub(super) fn ranked(advisories: &[UpgradeAdvisory]) -> Vec<&UpgradeAdvisory> {
     let mut rows: Vec<_> = advisories.iter().collect();
     rows.sort_by(|a, b| {
@@ -483,6 +495,11 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
             .map(|a| {
                 let mut example = json!({});
                 optional(&mut example, "id", a.id.as_ref());
+                optional(
+                    &mut example,
+                    "summary",
+                    compact_summary(a.summary.as_deref()),
+                );
                 optional(
                     &mut example,
                     "severity",

@@ -675,9 +675,10 @@ dependencies = [
 
 [[package]]
 name = "githits"
-version = "0.46.0"
+version = "0.47.0"
 dependencies = [
  "apple-native-keyring-store",
+ "aws-lc-rs",
  "base64",
  "clap",
  "console",
@@ -744,6 +745,7 @@ dependencies = [
 name = "githits-tools"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "githits-api",
  "regex",
  "serde",

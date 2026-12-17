@@ -29,6 +29,7 @@ mod protocol_tests;
 struct McpServer<F> {
     package_handler: F,
     log_threshold: Arc<AtomicU8>,
+    save_warning_sent: Arc<AtomicBool>,
 }
 
 impl<F> McpServer<F> {
@@ -36,6 +37,7 @@ impl<F> McpServer<F> {
         Self {
             package_handler,
             log_threshold: Arc::default(),
+            save_warning_sent: Arc::default(),
         }
     }
 }
@@ -289,6 +291,7 @@ where
             &context,
             progress.clone(),
             self.log_threshold.clone(),
+            self.save_warning_sent.clone(),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
         // rmcp drops the response to a cancelled request. Dropping this
@@ -360,6 +363,7 @@ async fn with_credential_notices<T>(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
     log_threshold: Arc<AtomicU8>,
+    save_warning_sent: Arc<AtomicBool>,
     tool: impl Future<Output = T>,
 ) -> T {
     let peer = context.peer.clone();
@@ -398,10 +402,17 @@ async fn with_credential_notices<T>(
         );
         let peer = peer.clone();
         let message = message.to_owned();
+        let save_warning_sent = save_warning_sent.clone();
         let _ = sender.try_send(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
             } else if (!modern || request_level.is_some()) && level as u8 >= threshold {
+                // Only an eligible, still-running request can claim the warning.
+                if level == model::LoggingLevel::Warning
+                    && save_warning_sent.swap(true, Ordering::Relaxed)
+                {
+                    return;
+                }
                 let _ = peer
                     .notify_logging_message(
                         model::LoggingMessageNotificationParam::new(level, json!(message))
@@ -875,12 +886,12 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     };
     let result = if name == "search_status" {
         match SearchStatusInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute_status(input).await,
+            Ok(input) => crate::search::execute_status(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     } else {
         match SearchInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute(input).await,
+            Ok(input) => crate::search::execute(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     };

@@ -137,6 +137,12 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
 - `security.current` and `security.target` carry counts and assessment status.
   `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
   Up to two confirmed `targetExamples` include reported fixes and links.
+  Each example can include `summary`, the advisory title shown beneath its
+  ID in compact text. Both runtimes normalize whitespace, remove terminal
+  controls and omit empty or placeholder titles. Titles longer than 140
+  Unicode code points end in `...` within that limit. Verbose preserves
+  the original summary. Compact GraphQL requests summaries only on target
+  advisories because the client ranks those rows before choosing two.
   Transitive totals count packages. The three groups can overlap.
   An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
   `security.current`, `security.target` or `security.transitive`, including

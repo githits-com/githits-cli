@@ -107,9 +107,9 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
-| `code diff` | Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
+| `code diff` | Check whether errors after resolving both commits retain their identities. Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` batch | `POST /v1/packages/vulnerabilities/batch` omits `results[].assessment.findings[].summary` and `fixed_in_versions`. Show the title and source-reported fixes in text and JSON when supplied. Verified package upgrades are a separate result. |
-| `pkg vulns` | Match [pagination churn handling](../implementation/package-vulnerability-assessments.md) across all advisory streams. Native returns a retryable error on changed pages. TypeScript restarts once and reports incomplete results from the latest attempt if churn persists. Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges, higher fixes and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
+| `pkg vulns` | Match [pagination churn handling](../implementation/package-vulnerability-assessments.md) across all advisory streams. Native returns a retryable error on changed pages. TypeScript restarts once and reports incomplete results from the latest attempt if churn persists. Restore the CLI report command for direct advisories without publication links and for Related-only reports. Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges, higher fixes and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
 | `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
 | `resolve_target` | The resolve response lacks a distinct replay locator and rejects the Pub filter. Compare fractional ranking scores when both producers supply the same precision. |
 | `get_example` | Verify explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
@@ -197,12 +197,8 @@ to qualify the candidate.
   compressed sizes and cold and warm npx time to MCP initialization against
   the TypeScript control on the same runner and registry. Attach the manifest,
   comparisons and platform gaps to the PR.
-- Compare POSIX prompt interruption directly across packed launch paths.
-  Require SIGINT (shell status 130), no stack or partial writes, and status
-  zero for ordinary decline and Ctrl-D. The rehearsal compares other process
-  statuses separately.
-- Include third-party notices in each platform package and verify them
-  after unpacking, including CDLA-Permissive-2.0 for bundled Linux roots.
+  In particular, verify Linux global and npx prompt EOF, clean output and
+  absence of writes on both architectures with the packed checks.
 
 ### Signing and release
 

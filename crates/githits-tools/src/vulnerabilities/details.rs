@@ -4,6 +4,7 @@ use super::{
     text::{severity_label, wrap_words},
 };
 use crate::{ApiError, ToolError, sanitize};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use githits_api::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest, SourceAdvisory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -22,6 +23,8 @@ struct SourceError {
     retryable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u128>,
 }
 
 type SourceResult = Result<Option<SourceAdvisory>, SourceError>;
@@ -35,6 +38,7 @@ fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) ->
         message: format!("Current OSV source unavailable ({code})."),
         retryable,
         retry_after_seconds,
+        timeout_ms: None,
     })
 }
 
@@ -58,6 +62,12 @@ fn source_result(
         }
         Err(AdvisoryError::Transport(ApiError::Connect | ApiError::Network)) => {
             unavailable("UPSTREAM_ERROR", true, None)
+        }
+        Err(AdvisoryError::Transport(ApiError::RequestDeadline(duration))) => {
+            unavailable("TIMEOUT", true, None).map_err(|error| SourceError {
+                timeout_ms: Some(duration.as_millis()),
+                ..error
+            })
         }
         Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
         Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
@@ -147,23 +157,9 @@ impl Sources {
             let mut pending = requests
                 .by_ref()
                 .take(4)
-                .map(|request| {
-                    let id = request.id();
-                    let lookup = api.advisory(request);
-                    (id, Box::pin(lookup))
-                })
-                .collect::<Vec<_>>();
-            while !pending.is_empty() {
-                let (index, response) = std::future::poll_fn(|cx| {
-                    for (i, (_, lookup)) in pending.iter_mut().enumerate() {
-                        if let std::task::Poll::Ready(result) = lookup.as_mut().poll(cx) {
-                            return std::task::Poll::Ready((i, result));
-                        }
-                    }
-                    std::task::Poll::Pending
-                })
-                .await;
-                let (id, _) = pending.remove(index);
+                .map(|request| async move { (request.id(), api.advisory(request).await) })
+                .collect::<FuturesUnordered<_>>();
+            while let Some((id, response)) = pending.next().await {
                 sources
                     .reports
                     .insert(id.to_owned(), source_result(id, response)?);
@@ -376,5 +372,30 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
             &format!("Content normalization: {status}{changes}"),
             "  ",
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_source_timeout_keeps_the_package_verdict() {
+        for (error, expected) in [
+            (
+                ApiError::RequestDeadline(std::time::Duration::from_secs(250)),
+                Some(250000),
+            ),
+            (ApiError::Timeout, None),
+        ] {
+            let result = source_result("fixture", Err(AdvisoryError::Transport(error))).unwrap();
+            let Err(error) = result else {
+                panic!("missing diagnostic");
+            };
+            let value = json!(error);
+            assert_eq!(value["code"], "TIMEOUT");
+            assert_eq!(value["retryable"], true);
+            assert_eq!(value.get("timeoutMs").and_then(Value::as_u64), expected);
+        }
     }
 }

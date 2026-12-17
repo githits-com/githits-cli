@@ -5,7 +5,7 @@ mod output;
 mod source;
 mod text;
 
-use crate::ToolError;
+use crate::{Format, ToolError};
 use githits_api::{SearchApi, SearchGroup, SearchObservation, SearchRequest};
 use serde_json::Value;
 
@@ -23,6 +23,16 @@ const GROUPS: &[SearchGroup] = &[
     SearchGroup::IndexingEstimates,
     SearchGroup::ResolutionDetails,
 ];
+
+// Child selectors include results. Only colored titles and JSON use the
+// separate highlight group. Matched lines carry their own highlight spans.
+fn groups(format: Format, options: SearchTextOptions) -> &'static [SearchGroup] {
+    if format == Format::Text && !options.color {
+        &GROUPS[1..]
+    } else {
+        GROUPS
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SearchSyntax {
@@ -51,12 +61,13 @@ impl SearchQuery {
     pub async fn run(
         self,
         api: &impl SearchApi,
-        syntax: SearchSyntax,
+        format: Format,
+        options: SearchTextOptions,
     ) -> Result<SearchOutcome, ToolError> {
         let observation = api
-            .search(&self.request, GROUPS)
+            .search(&self.request, groups(format, options))
             .await
-            .map_err(|error| error::map(error, false, syntax))?;
+            .map_err(|error| error::map(error, false, options.syntax))?;
         build_outcome(Some(self), observation)
     }
 }
@@ -66,12 +77,17 @@ impl SearchStatusQuery {
     pub async fn run(
         self,
         api: &impl SearchApi,
-        syntax: SearchSyntax,
+        format: Format,
+        options: SearchTextOptions,
     ) -> Result<SearchOutcome, ToolError> {
         let observation = api
-            .search_status(&self.search_ref, self.wait_timeout_ms, GROUPS)
+            .search_status(
+                &self.search_ref,
+                self.wait_timeout_ms,
+                groups(format, options),
+            )
             .await
-            .map_err(|error| error::map(error, true, syntax))?;
+            .map_err(|error| error::map(error, true, options.syntax))?;
         build_outcome(None, observation)
     }
 }

@@ -283,6 +283,7 @@ impl<'a> Hosted<'a> {
             return;
         };
         let mut checked = Vec::new();
+        crate::interrupt::command_handles_interrupts();
         let mut interrupts = Interrupts::new();
         for target in targets {
             // Watch each command, not the whole loop, which could start the

@@ -1,8 +1,13 @@
 import { posix, win32 } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { colorize } from "@githits/mcp/internal";
 import { ExitPromptError } from "@inquirer/core";
-import type { ExecOptions, ExecService } from "../../services/exec-service.js";
+import type {
+  ExecOptions,
+  ExecResult,
+  ExecService,
+} from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
 import type { PromptService } from "../../services/prompt-service.js";
 import type { AgentDefinition, InitSetupScope } from "./agent-definitions.js";
@@ -119,6 +124,26 @@ async function claudeManaged(fs: FileSystemService): Promise<boolean> {
   }
 }
 
+async function runCheck(
+  exec: ExecService,
+  native: NativeAuth,
+  context: ExecOptions,
+  step: "help" | "status",
+): Promise<ExecResult> {
+  try {
+    return await exec.exec(native.command, native[step], {
+      ...context,
+      timeoutMs: step === "help" ? 5_000 : 10_000,
+    });
+  } finally {
+    // Child close can beat a pending SIGINT. The first immediate can run in
+    // this turn's check phase. The next one crosses a poll phase, so Node can
+    // dispatch the signal before we start another check or remove the listener.
+    await setImmediate();
+    await setImmediate();
+  }
+}
+
 /** Probe failures are unknown; native configuration output never reaches logging. */
 async function probe(
   exec: ExecService,
@@ -126,10 +151,7 @@ async function probe(
   context: ExecOptions,
 ): Promise<HostAuthStatus> {
   try {
-    const result = await exec.exec(native.command, native.status, {
-      ...context,
-      timeoutMs: 10_000,
-    });
+    const result = await runCheck(exec, native, context, "status");
     return result.exitCode === 0 ? native.parse(result.stdout) : "unknown";
   } catch {
     return "unknown";
@@ -142,10 +164,7 @@ async function supportsAuth(
   context: ExecOptions,
 ): Promise<boolean> {
   try {
-    const result = await exec.exec(native.command, native.help, {
-      ...context,
-      timeoutMs: 5_000,
-    });
+    const result = await runCheck(exec, native, context, "help");
     if (result.exitCode !== 0) return false;
     const help = stripVTControlCharacters(`${result.stdout}\n${result.stderr}`);
     // Never run `auth list` when a CLI could interpret `list` as a server name.

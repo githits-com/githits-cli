@@ -94,6 +94,11 @@ def hosts(binaries):
         script = binaries / name
         script.write_text("""#!/bin/sh
 name=${0##*/}
+interrupt_check() {
+    kill -INT "$PPID"
+    : < "$TMPDIR/until-cancelled"
+    exit 1
+}
 [ "$1" = --version ] && { echo fixture; exit 0; }
 echo "$name $*" >> "$HOME/calls"
 if [ -f "$HOME/confirmed" ] && [ "$name" = opencode ] && [ "$3" = list ]; then
@@ -102,15 +107,13 @@ if [ -f "$HOME/confirmed" ] && [ "$name" = opencode ] && [ "$3" = list ]; then
     exit 0
 fi
 if [ -f "$HOME/initial" ] && [ "$3" = "$(/bin/cat "$HOME/initial")" ]; then
-    kill -INT "$PPID"
-    exit 1
+    interrupt_check
 fi
 case "$*" in
   'mcp auth --help') echo "$name mcp auth list"; echo "$name mcp auth [name]";;
   'mcp auth list')
     if [ -f "$HOME/recheck" ] && [ -f "$HOME/ran" ]; then
-        kill -INT "$PPID"
-        exit 1
+        interrupt_check
     fi
     echo 'GitHits not authenticated'
     echo 'https://mcp.githits.com';;
@@ -131,6 +134,10 @@ def exercise(cli, case, flags, rounds, width=80, shell=False):
         (binaries / "stty").symlink_to(shutil.which("stty"))
         if case.startswith("host"):
             hosts(binaries)
+            if "initial" in case or "recheck" in case:
+                # A child can exit before the OS delivers its SIGINT. No writer
+                # opens this FIFO, so the parent must cancel the in-flight check.
+                os.mkfifo(base / "until-cancelled")
             if "initial" in case:
                 (home / "initial").write_text("--help" if "help" in case else "list")
             if "confirmed" in case:
@@ -300,13 +307,16 @@ def compare_guided(commands):
                 assert calls.count(b"mcp auth GitHits") == int(len(before) == 2)
             code, text, _, _ = exercise(native, case, remote, [[*review, *before, (prompt, b"\x1b")]])[0]
             assert code == int(failed) and "Sign-in cancelled." in text
-        for phase in ("initial-help", "initial-status", "initial-confirmed"):
+        checks = [b"opencode mcp auth --help", b"opencode mcp auth list",
+                  b"kilo mcp auth --help", b"kilo mcp auth list"]
+        for phase, count in (("initial-help", 1), ("initial-status", 2), ("initial-confirmed", 4)):
             _, text, tree, _ = compare(case + "-" + phase, remote, [review],
                                         [["Sign-in cancelled.", "kilo mcp auth GitHits"]], int(failed))
             pending = "Kilo Code" if phase == "initial-confirmed" else "each tool"
             assert f"Complete sign-in in {pending}:" in text
             assert ("opencode mcp auth GitHits" in text) == (phase != "initial-confirmed")
-            assert b"mcp auth GitHits" not in tree[Path("home/calls")]
+            calls = tree[Path("home/calls")].splitlines()
+            assert calls == checks[:count], calls
         for phase in ("interrupt", "recheck"):
             _, _, tree, _ = compare(case + "-" + phase, remote,
                                     [[*review, (HOST, ENTER), (RUN, ENTER)]],

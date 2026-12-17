@@ -7,7 +7,7 @@ use super::project::{
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
-use crate::format::{escape_line_value, sanitize, shell_quote};
+use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -301,21 +301,38 @@ impl VulnerabilityOutcome {
         }
         if self.query.details {
             self.sources.append_direct(&mut blocks, options.width);
-        } else {
-            if has_related || (!inline_details && !self.advisories.is_empty()) {
-                let scope = if has_related {
-                    "selected package and Related advisories"
-                } else {
-                    "selected package advisories"
-                };
-                let hint = match options.syntax {
-                    VulnerabilitySyntax::Cli => format!("Full reports: add --details for {scope}."),
-                    VulnerabilitySyntax::Mcp => {
-                        format!("Full advisory report: use details=true for {scope}.")
+        } else if has_related || (!inline_details && !self.advisories.is_empty()) {
+            let scope = if has_related {
+                "selected package and Related advisories"
+            } else {
+                "selected package advisories"
+            };
+            let hint = match options.syntax {
+                VulnerabilitySyntax::Cli => {
+                    let first = self
+                        .advisories
+                        .iter()
+                        .chain(self.related.iter().flat_map(|page| &page.entries))
+                        .find(|row| !row.osv_id.is_empty());
+                    let details = format!("Full reports: add --details for {scope}.");
+                    if let Some(row) = first
+                        && !self
+                            .advisories
+                            .iter()
+                            .any(|a| a.osv_id == row.osv_id && !a.advisory_publications.is_empty())
+                    {
+                        let action =
+                            advisory_action("Full advisory report:", &row.osv_id, options.width);
+                        format!("{action}\n{details}")
+                    } else {
+                        details
                     }
-                };
-                blocks.push(wrap_words(&hint, options.width, "", ""));
-            }
+                }
+                VulnerabilitySyntax::Mcp => {
+                    format!("Full advisory report: use details=true for {scope}.")
+                }
+            };
+            blocks.push(wrap_terminal_prose(&hint, options.width));
         }
         if (self.query.details || self.advisories.is_empty())
             && let Some(dep) = self
@@ -324,21 +341,21 @@ impl VulnerabilityOutcome {
                 .and_then(|g| g.advisories.as_ref())
                 .and_then(|p| p.entries.first())
         {
-            let direct = if self.advisories.is_empty() {
-                ""
+            let action = match options.syntax {
+                VulnerabilitySyntax::Cli => advisory_action("Full dependency advisory report:", &dep.osv_id, options.width),
+                VulnerabilitySyntax::Mcp => "For dependency advisory reports, call pkg_vulns on the dependency registry:name@resolvedVersion with details=true.".into(),
+            };
+            let hint = if self.advisories.is_empty() {
+                action
             } else {
-                "Source results cover selected direct advisories. "
+                let separator = if options.syntax == VulnerabilitySyntax::Cli {
+                    '\n'
+                } else {
+                    ' '
+                };
+                format!("Source results cover selected direct advisories.{separator}{action}")
             };
-            let action=match options.syntax{
-                VulnerabilitySyntax::Cli=>format!("Full dependency advisory report: githits vulns --verbose --json -- {}",shell_quote(&dep.osv_id)),
-                VulnerabilitySyntax::Mcp=>"For dependency advisory reports, call pkg_vulns on the dependency registry:name@resolvedVersion with details=true.".into(),
-            };
-            blocks.push(wrap_words(
-                &format!("{direct}{action}"),
-                options.width,
-                "",
-                "",
-            ));
+            blocks.push(wrap_terminal_prose(&hint, options.width));
         }
         format!("{}\n", blocks.join("\n\n"))
     }
@@ -789,6 +806,16 @@ impl VulnerabilityOutcome {
 
 const COMPACT_ADVISORY_ID_LIMIT: usize = 3;
 
+fn advisory_action(label: &str, id: &str, width: usize) -> String {
+    let command = format!("githits vulns --verbose --json -- {}", shell_quote(id));
+    let separator = if label.width() + 1 + command.width() > width {
+        '\n'
+    } else {
+        ' '
+    };
+    format!("{label}{separator}{command}")
+}
+
 fn format_advisory_ids(ids: &[&str]) -> String {
     let mut list = ids
         .iter()
@@ -940,16 +967,6 @@ fn advisory_text(
             lines.push(wrap_words(&summary, options.width, "    ", "    "));
         }
     }
-    if style == AdvisoryStyle::Related
-        && let Some(fix) = &row.verified_source_fix
-    {
-        lines.push(wrap_words(
-            &format!("Upstream fix verified in vcpkg source: {}", fix.version),
-            options.width,
-            "    ",
-            "    ",
-        ));
-    }
     let incomplete = row.assessment_complete == Some(false) && style != AdvisoryStyle::Related;
     if incomplete {
         let reasons = if row.assessment_reasons.is_empty() {
@@ -969,7 +986,7 @@ fn advisory_text(
         ));
     }
     let detail_width = if options.verbose { 12 } else { 8 };
-    let mut detail = |name: &str, value: String| {
+    let detail = |lines: &mut Vec<String>, name: &str, value: String| {
         let prefix = format!("    {name:<detail_width$}");
         if style == AdvisoryStyle::Related {
             lines.push(wrap_words(
@@ -985,6 +1002,7 @@ fn advisory_text(
     let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
     if !row.assessment_reasons.is_empty() && !affecting && !incomplete {
         detail(
+            &mut lines,
             "reason",
             row.assessment_reasons
                 .iter()
@@ -1008,7 +1026,11 @@ fn advisory_text(
         } else {
             0
         };
-        detail("affected", range_list(&ranges.ranges, hidden, options));
+        detail(
+            &mut lines,
+            "affected",
+            range_list(&ranges.ranges, hidden, options),
+        );
     }
     let matched = &row.matched_affected_version_ranges;
     if affecting
@@ -1020,10 +1042,11 @@ fn advisory_text(
                 || !matched.iter().all(|range| ranges.ranges.contains(range))
         })
     {
-        detail("matched", range_list(matched, 0, options));
+        detail(&mut lines, "matched", range_list(matched, 0, options));
     }
     if !row.fixed_in_versions.is_empty() {
         detail(
+            &mut lines,
             "fixed in",
             format!("{} (source-reported)", list(&row.fixed_in_versions)),
         );
@@ -1035,6 +1058,7 @@ fn advisory_text(
                 .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
         });
         detail(
+            &mut lines,
             "fix",
             if bound {
                 "none reported (upper bound only)"
@@ -1044,12 +1068,32 @@ fn advisory_text(
             .into(),
         );
     }
+    if style == AdvisoryStyle::Related
+        && let Some(fix) = &row.verified_source_fix
+    {
+        lines.push(wrap_words(
+            &format!("Upstream fix verified in vcpkg source: {}", fix.version),
+            options.width,
+            "    ",
+            "    ",
+        ));
+        if options.verbose {
+            for (name, sha) in [
+                ("source SHA", &fix.candidate_source_sha),
+                ("fix SHA", &fix.fix_sha),
+            ] {
+                if let Some(value) = sha.as_ref().filter(|s| !s.is_empty()) {
+                    detail(&mut lines, name, value.clone());
+                }
+            }
+        }
+    }
     if options.verbose {
         if !row.aliases.is_empty() {
-            detail("aliases", list(&row.aliases));
+            detail(&mut lines, "aliases", list(&row.aliases));
         }
         if let Some(score) = row.severity_score.filter(|score| *score > 0.0) {
-            detail("severity", format!("{score} (CVSS)"));
+            detail(&mut lines, "severity", format!("{score} (CVSS)"));
         }
         for (label, value) in [
             ("published", published),
@@ -1057,11 +1101,11 @@ fn advisory_text(
             ("withdrawn", withdrawn),
         ] {
             if let Some(value) = value {
-                detail(label, value);
+                detail(&mut lines, label, value);
             }
         }
         if row.is_malicious == Some(true) {
-            detail("malicious", "yes".into());
+            detail(&mut lines, "malicious", "yes".into());
         }
         if let Some(checks) = &row.evidence {
             for e in &checks.entries {

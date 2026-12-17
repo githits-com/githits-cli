@@ -8,6 +8,7 @@ mod doctor;
 mod example;
 mod grep;
 mod init;
+mod interrupt;
 mod list;
 mod mcp;
 mod mcp_skill;
@@ -182,7 +183,9 @@ async fn main() -> ExitCode {
         operands |= arg == "--";
         operands || arg != "--no-color"
     });
-    let status = update_check::run(&args[1..], run_cli(&args)).await;
+    // Keep the large CLI future off the Windows main thread's 1 MiB stack.
+    let command = Box::pin(update_check::run(&args[1..], run_cli(&args)));
+    let status = interrupt::run(command).await;
     // A previous host login may have installed Tokio's SIGINT handler.
     // Finish terminal and notice cleanup before reporting prompt interruption.
     #[cfg(unix)]
@@ -516,14 +519,34 @@ fn debug_http() -> bool {
     })
 }
 
+// Endpoints are already normalized. Only one-shot CLI commands benefit from
+// preparing the process-wide generator on each client construction.
+fn should_prepare_tls(endpoint: &str) -> bool {
+    endpoint.starts_with("https://") && attribution::MCP_AGENT.try_with(|_| ()).is_err()
+}
+
+fn prepare_cli_tls() {
+    // Overlap AWS-LC initialization with DNS and TCP. Runtime shutdown joins
+    // blocking work before AWS-LC releases shared state. TLS still generates
+    // and checks its own randomness independently of this hint.
+    tokio::task::spawn_blocking(|| {
+        let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
+    });
+}
+
 fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
+    let prepare = should_prepare_tls(environment.api_url.as_str());
     let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
             print_diagnostics(request)
         }
     })?;
-    attribution::attach(api)
+    let api = attribution::attach(api)?;
+    if prepare {
+        prepare_cli_tls();
+    }
+    Ok(api)
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {
@@ -693,6 +716,18 @@ fn error_text(error: &Failure, width: usize) -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[tokio::test]
+    async fn tls_preparation_is_for_https_cli_requests_only() {
+        let endpoint = "https://example.org";
+        assert!(super::should_prepare_tls(endpoint));
+        assert!(!super::should_prepare_tls("http://127.0.0.1:8080"));
+        crate::attribution::MCP_AGENT
+            .scope(None, async {
+                assert!(!super::should_prepare_tls(endpoint));
+            })
+            .await;
+    }
 
     #[test]
     fn every_cli_command_has_an_auto_login_classification() {
