@@ -321,17 +321,9 @@ impl VulnerabilityOutcome {
                             .iter()
                             .any(|a| a.osv_id == row.osv_id && !a.advisory_publications.is_empty())
                     {
-                        let command = format!(
-                            "githits vulns --verbose --json -- {}",
-                            shell_quote(&row.osv_id)
-                        );
-                        let label = "Full advisory report:";
-                        let separator = if label.width() + 1 + command.width() > options.width {
-                            '\n'
-                        } else {
-                            ' '
-                        };
-                        format!("{label}{separator}{command}\n{details}")
+                        let action =
+                            advisory_action("Full advisory report:", &row.osv_id, options.width);
+                        format!("{action}\n{details}")
                     } else {
                         details
                     }
@@ -349,21 +341,21 @@ impl VulnerabilityOutcome {
                 .and_then(|g| g.advisories.as_ref())
                 .and_then(|p| p.entries.first())
         {
-            let direct = if self.advisories.is_empty() {
-                ""
+            let action = match options.syntax {
+                VulnerabilitySyntax::Cli => advisory_action("Full dependency advisory report:", &dep.osv_id, options.width),
+                VulnerabilitySyntax::Mcp => "For dependency advisory reports, call pkg_vulns on the dependency registry:name@resolvedVersion with details=true.".into(),
+            };
+            let hint = if self.advisories.is_empty() {
+                action
             } else {
-                "Source results cover selected direct advisories. "
+                let separator = if options.syntax == VulnerabilitySyntax::Cli {
+                    '\n'
+                } else {
+                    ' '
+                };
+                format!("Source results cover selected direct advisories.{separator}{action}")
             };
-            let action=match options.syntax{
-                VulnerabilitySyntax::Cli=>format!("Full dependency advisory report: githits vulns --verbose --json -- {}",shell_quote(&dep.osv_id)),
-                VulnerabilitySyntax::Mcp=>"For dependency advisory reports, call pkg_vulns on the dependency registry:name@resolvedVersion with details=true.".into(),
-            };
-            blocks.push(wrap_words(
-                &format!("{direct}{action}"),
-                options.width,
-                "",
-                "",
-            ));
+            blocks.push(wrap_terminal_prose(&hint, options.width));
         }
         format!("{}\n", blocks.join("\n\n"))
     }
@@ -813,6 +805,16 @@ impl VulnerabilityOutcome {
 }
 
 const COMPACT_ADVISORY_ID_LIMIT: usize = 3;
+
+fn advisory_action(label: &str, id: &str, width: usize) -> String {
+    let command = format!("githits vulns --verbose --json -- {}", shell_quote(id));
+    let separator = if label.width() + 1 + command.width() > width {
+        '\n'
+    } else {
+        ' '
+    };
+    format!("{label}{separator}{command}")
+}
 
 fn format_advisory_ids(ids: &[&str]) -> String {
     let mut list = ids

@@ -1375,7 +1375,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             "affected_finding_count":u64::from(scope=="affected"),"non_affecting_finding_count":u64::from(scope=="non_affecting"),
             "unknown_finding_count":1,"advisories":{"total_count":1,"package_count":1,"truncated":false,
             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
-            "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-one",
+            "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-27r3-jxmh-p828",
             "severity_score":match scope {"unknown"=>Value::Null,"all"=>json!(0.0),_=>json!(7.5)},
             "severity_type":"CVSS_V3","is_malicious":scope=="affected","assessment_status":status,
             "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
@@ -1428,7 +1428,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
                 assert!(text.contains("0 non-affecting | 1 unknown"));
             }
             assert!(text.contains(if syntax == Cli {
-                "Full dependency advisory report:"
+                "Full dependency advisory report:\ngithits vulns --verbose --json -- 'GHSA-27r3-jxmh-p828'"
             } else {
                 "For dependency advisory reports,"
             }));
