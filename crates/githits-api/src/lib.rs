@@ -504,6 +504,10 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
+            // The headers already establish a rejection even if its body was lost.
+            Err(_) if status == Some(StatusCode::TOO_MANY_REQUESTS) => Err(ApiError::RateLimited {
+                retry_after_seconds,
+            }),
             Err(error) if error.is_connect() => Err(ApiError::Connect),
             Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
                 Err(ApiError::RequestDeadline(deadline))
@@ -690,6 +694,17 @@ mod tests {
     }
 
     pub(super) async fn stalled_client(connect: bool) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        stalled_response(
+            connect,
+            b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await
+    }
+
+    async fn stalled_response(
+        connect: bool,
+        response: &'static [u8],
+    ) -> (ApiClient, tokio::task::JoinHandle<()>) {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -715,10 +730,7 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             if !connect {
                 socket.readable().await.unwrap();
-                socket
-                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
-                    .await
-                    .unwrap();
+                socket.write_all(response).await.unwrap();
             }
             socket.read_to_end(&mut vec![]).await.unwrap();
         });
@@ -737,6 +749,33 @@ mod tests {
             .unwrap_err();
         server.await.unwrap();
         error
+    }
+
+    #[tokio::test]
+    async fn throttled_example_keeps_retry_after_when_the_body_stalls() {
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let error = api
+            .generate_example(&ExampleRequest {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(
+            matches!(
+                error,
+                ExampleError::Api(ApiError::RateLimited {
+                    retry_after_seconds: Some(17)
+                })
+            ),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]

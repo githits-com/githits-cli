@@ -528,7 +528,12 @@ impl<'a> Accounts<'a> {
             ));
         }
         if !status.is_success() {
-            let bytes = response.bytes().await.unwrap_or_default();
+            let body = response.bytes().await;
+            let details = body
+                .as_ref()
+                .err()
+                .and_then(|error| deadline_details(error, started));
+            let bytes = body.unwrap_or_default();
             let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
             let detail = [&value["error"], &value["message"], &value["reason"]]
                 .into_iter()
@@ -540,21 +545,24 @@ impl<'a> Accounts<'a> {
                 _ if status.is_server_error() => "BACKEND_ERROR",
                 _ => "INVALID_ARGUMENT",
             };
-            return Err(Failure::new(
-                code,
-                detail
-                    .filter(|detail| !detail.trim().is_empty())
-                    .map_or_else(
-                        || {
-                            format!(
-                                "Account settings request failed with status {}.",
-                                status.as_u16()
-                            )
-                        },
-                        normalize_error_detail,
-                    ),
-                status.is_server_error(),
-            ));
+            return Err(Failure {
+                details,
+                ..Failure::new(
+                    code,
+                    detail
+                        .filter(|detail| !detail.trim().is_empty())
+                        .map_or_else(
+                            || {
+                                format!(
+                                    "Account settings request failed with status {}.",
+                                    status.as_u16()
+                                )
+                            },
+                            normalize_error_detail,
+                        ),
+                    status.is_server_error(),
+                )
+            });
         }
         let bytes = response
             .bytes()
@@ -570,11 +578,15 @@ impl<'a> Accounts<'a> {
     }
 }
 
+fn deadline_details(error: &reqwest::Error, started: Instant) -> Option<Value> {
+    (error.is_timeout() && started.elapsed() >= SETTINGS_TIMEOUT)
+        .then(|| json!({"timeoutMs":SETTINGS_TIMEOUT.as_millis()}))
+}
+
 fn transport_failure(error: reqwest::Error, started: Instant) -> Failure {
     if error.is_timeout() {
         Failure {
-            details: (started.elapsed() >= SETTINGS_TIMEOUT)
-                .then(|| json!({"timeoutMs":SETTINGS_TIMEOUT.as_millis()})),
+            details: deadline_details(&error, started),
             ..Failure::new(
                 "TIMEOUT",
                 "GitHits account settings request timed out.",
