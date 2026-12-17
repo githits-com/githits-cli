@@ -50,6 +50,7 @@ are historical records and change only to correct blatant factual errors.
 - **Complete advisory evidence follow-up** - Package vulnerability text now points CLI users to `githits vulns --verbose --json` for complete returned source details, rather than a bounded text preview. Package assessments and MCP source-detail requests are unchanged.
 - **Agent evals** - Isolate descriptor runs from shell skill probes, report Codex startup failures on each failing shard, and check MCP discovery in pull requests.
 - **Package info JSON** - When GitHits skips the newest release of a package, for example because it is deprecated, `githits pkg info --json` and `pkg_info` now report the security result as `vulnerabilities.affectsSelectedVersion`, for the release in `version`. Before, the result appeared as `vulnerabilities.affectsLatest`, as if the newest release had been checked. Nothing changes when the newest release is the one checked.
+- **Setup** - Pressing Ctrl-C as a hosted sign-in check finishes now stops setup from starting another check. Your saved configuration stays in place.
 
 ### Security
 
