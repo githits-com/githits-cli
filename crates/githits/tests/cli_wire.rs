@@ -5345,10 +5345,12 @@ mod vulnerability_batch {
     #[test]
     fn both_batch_hosts_rank_publications_and_preserve_verbose_evidence() {
         let mut affected = result(0, "affected", Some("4.0.6"));
+        affected["assessment"]["assessment_reasons"] =
+            json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
         let finding = &mut affected["assessment"]["findings"][0];
         finding["severity_score"] = json!(8.0);
         finding["summary"] = json!("Request parsing error");
-        finding["fixed_in_versions"] = json!(["4.0.7", "2.5.5"]);
+        finding["fixed_in_versions"] = json!(["4.0.6", "4.0.7", "2.5.5"]);
         finding["advisory_publications"] = json!([
             {"original_id":"CVE-example","source_publisher":"cve_list","url":"https://example.org/alias"},
             {"original_id":"GHSA-example","source_publisher":"osv","url":"https://example.org/source"},
@@ -5394,7 +5396,7 @@ mod vulnerability_batch {
                     let row = &report["results"][0]["assessment"]["findings"][0];
                     assert_eq!(row["severityScore"].as_u64(), Some(8));
                     assert_eq!(row["summary"], "Request parsing error");
-                    assert_eq!(row["fixedInVersions"], json!(["4.0.7", "2.5.5"]));
+                    assert_eq!(row["fixedInVersions"], json!(["4.0.6", "4.0.7", "2.5.5"]));
                     let unknown = &report["results"][1]["assessment"]["findings"][0];
                     assert_eq!(unknown.get("summary"), Some(&Value::Null));
                     assert_eq!(unknown["fixedInVersions"], json!([]));
@@ -5408,11 +5410,9 @@ mod vulnerability_batch {
                         text.contains("GHSA-example | unknown | severity unknown"),
                         "{text}"
                     );
-                    assert!(
-                        text.contains(
-                            "Request parsing error\nSource-reported fixes: 4.0.7, 2.5.5\n"
-                        )
-                    );
+                    assert!(text.contains(
+                        "Request parsing error\nSource-reported fixes: 4.0.6, 4.0.7, 2.5.5\n"
+                    ));
                     assert!(
                         text.contains(
                             "GHSA-example | unknown | severity unknown\nFix not reported\n"
@@ -5429,8 +5429,59 @@ mod vulnerability_batch {
                         text.contains("unresolved: Uncertain range Check upstream"),
                         verbose
                     );
-                    assert_eq!(text.contains("SHIPPED_COMPONENTS_INCOMPLETE"), verbose);
+                    assert!(!text.contains("SHIPPED_COMPONENTS_INCOMPLETE"));
+                    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(!words.contains("FUTURE_REASON"));
+                    assert_eq!(
+                        words.contains("A shipped-code check could not finish"),
+                        verbose,
+                        "{words}"
+                    );
+                    assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
+                    assert!(
+                        words.contains("GHSA-example: GitHub's reviewed advisory"),
+                        "{words}"
+                    );
+                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn disagreement_requires_reason_and_matching_affected_version() {
+        let mut missing = result(0, "affected", Some("4.0.6"));
+        missing["assessment"]["assessment_reasons"] = json!(["REVIEWED_FIX_DISAGREEMENT"]);
+        let mut unknown = result(1, "unknown", Some("1.2"));
+        unknown["assessment"]["assessment_reasons"] = json!(["REVIEWED_FIX_DISAGREEMENT"]);
+        unknown["assessment"]["findings"][0]["fixed_in_versions"] = json!(["1.2"]);
+        let mut no_reason = result(2, "affected", Some("4.0.7"));
+        no_reason["assessment"]["findings"][0]["fixed_in_versions"] = json!(["4.0.7"]);
+        let body = json!({"results":[missing,unknown,no_reason]});
+        for mcp in [false, true] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let text = if mcp {
+                let mut cmd = without_npm_update_check();
+                cmd.env("GITHITS_ENV", "prod")
+                    .env("GITHITS_PUBLIC_API_URL", &url)
+                    .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+                call_mcp_tool(&mut cmd,"pkg_vulns",json!({"targets":&SPECS[..3]}))["content"][0]["text"].as_str().unwrap().to_owned()
+            } else {
+                let output = command(&url).args(&SPECS[..3]).output().unwrap();
+                assert!(output.status.success());
+                String::from_utf8(output.stdout).unwrap()
+            };
+            server.join().unwrap();
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(words.matches("See which:").count(), 2, "{words}");
+            assert!(!words.contains("GitHub's reviewed advisory"));
+            for target in &SPECS[..2] {
+                let action = if mcp {
+                    format!("pkg_vulns target={}", json!(target))
+                } else {
+                    format!("githits pkg vulns {target}")
+                };
+                assert!(text.lines().any(|line| line == action), "{words}");
             }
         }
     }

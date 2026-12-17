@@ -1297,7 +1297,7 @@ describe("upgrade unknown vulnerability evidence", () => {
         surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown",
       );
       expect(text).toContain("Advisory has no affected ranges");
-      expect(text).toContain("FUTURE_REASON");
+      expect(text).not.toContain("FUTURE_REASON");
       expect(text).toContain("future_code");
       expect(text.split(message)).toHaveLength(2);
     }
@@ -1764,6 +1764,73 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
   }
 });
 
+it("explains reviewed fixes on affected upgrade advisories", () => {
+  const row = structuredClone(formatterReview());
+  row.security.removed = [{ id: "FIXED-1", fixedIn: ["4.4.0"] }];
+  row.security.current!.advisories = [
+    { id: "FIXED-1", assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] },
+  ];
+  row.security.target!.advisories = [structuredClone(row.security.added[0]!)];
+  row.security.target!.advisories[0]!.assessmentReasons = [
+    "REVIEWED_FIX_DISAGREEMENT",
+    "FUTURE_REASON",
+  ];
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { surface, terminalWidth },
+      ).replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(3);
+      expect(text).toContain("FIXED-1: 4.3.6: GitHub's reviewed advisory");
+      expect(text).toContain("4.4.3: GitHub's reviewed advisory");
+      expect(text).not.toContain("FUTURE_REASON");
+    }
+});
+
+it("uses target advisory reasons only for compact upgrade text", async () => {
+  const backend = structuredClone(backendResponse);
+  const row = backend.reviews[0]!;
+  row.security.target!.advisories = [
+    {
+      ...row.security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: mock(async () => backend),
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = await renderUpgradeReview(service, request, {
+        surface,
+        terminalWidth,
+        json: false,
+      });
+      expect(
+        text
+          .replace(/\s+/g, " ")
+          .split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+      ).toHaveLength(2);
+    }
+  const json = await renderUpgradeReview(service, request, { json: true });
+  expect(json).not.toMatch(
+    /REVIEWED_FIX_DISAGREEMENT|GitHub's reviewed advisory/,
+  );
+});
+
 it("distinguishes known target findings from fixes that could not be checked", async () => {
   const backend = structuredClone(backendResponse);
   const component = {
@@ -1829,4 +1896,171 @@ it("distinguishes known target findings from fixes that could not be checked", a
     );
     expect(result.reviews[0].security.bundledComponents).toEqual(rows);
   }
+});
+
+it("shows a bundled component and a reviewed fix disagreement once each in the same review", async () => {
+  const backend = structuredClone(backendResponse);
+  const security = backend.reviews[0]!.security;
+  security.bundledComponents = [
+    {
+      component: "libxml2",
+      currentVersions: ["2.12.9"],
+      targetVersions: ["2.14.6"],
+      fixedCount: 0,
+      notAddressedCount: 0,
+      introducedCount: 1,
+      targetAffectedCount: 1,
+    },
+  ];
+  security.target!.advisories = [
+    {
+      ...security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            json: false,
+            surface,
+            terminalWidth,
+          })
+        ).replace(/\s+/g, " ");
+        expect(
+          text.split("Bundled: libxml2 2.12.9 -> 2.14.6: 1 affected | 1 added"),
+        ).toHaveLength(2);
+        expect(
+          text.split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+        ).toHaveLength(2);
+      }
+  }
+});
+
+it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
+  const backend = structuredClone(backendResponse);
+  backend.reviews[0]!.unknownDetails = [
+    {
+      section: "TRANSITIVE_SECURITY",
+      code: "transitive_dependencies_unresolved",
+      message: "Dependency graph incomplete.",
+    },
+  ];
+  const security = backend.reviews[0]!.security;
+  security.added = [];
+  security.current!.assessmentStatus = "AFFECTED";
+  Object.assign(security.target!, {
+    affectedCount: 0,
+    allCount: 1,
+    nonAffectingCount: 1,
+    assessmentStatus: "NON_AFFECTING",
+  });
+  Object.assign(security.transitive!, {
+    targetAffected: 0,
+    introducedPackages: [],
+    introducedPackageDetails: { entries: [], totalCount: 0, truncated: false },
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      minSeverity: "critical",
+      verbose,
+    });
+    const data = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(data[verbose ? "filter" : "checks"].minSeverity).toBe("critical");
+    expect(data.reviews[0].security.current.assessmentStatus).toBe("AFFECTED");
+    expect(data.reviews[0].security.target).not.toHaveProperty(
+      "assessmentStatus",
+    );
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            surface,
+            terminalWidth,
+            json: false,
+          })
+        ).replace(/\s+/g, " ");
+        expect(text).toContain(
+          "Current: This version is affected, but no finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "Target: No affected finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "Dependency check incomplete. No confirmed dependency finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          `Lower ${surface === "cli" ? "--min-severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
+        );
+        expect(text).not.toMatch(
+          /0 affected|0 confirmed affected|current: AFFECTED|0 still affected/i,
+        );
+      }
+  }
+});
+
+it("ranks a publisher label without inventing a numeric score", async () => {
+  const backend = structuredClone(backendResponse);
+  const target = backend.reviews[0]!.security.target!;
+  target.affectedCount = target.allCount = 3;
+  target.advisories = [
+    { id: "MEDIUM", severity: 6.9 },
+    { id: "LOW", severity: 2.5 },
+    { id: "HIGH", severityLabel: "HIGH" },
+  ].map((row) => ({ ...row, aliases: [], fixedIn: [] }));
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const data = JSON.parse(
+    await renderUpgradeReview(service, request, { json: true }),
+  );
+  expect(data.reviews[0].security.targetExamples[0]).toMatchObject({
+    id: "HIGH",
+    severityLabel: "high",
+  });
+  expect(data.reviews[0].security.targetExamples[0]).not.toHaveProperty(
+    "severity",
+  );
+  const text = await renderUpgradeReview(service, request, { json: false });
+  expect(text.indexOf("HIGH high")).toBeGreaterThan(-1);
+  expect(text.indexOf("HIGH high")).toBeLessThan(text.indexOf("MEDIUM"));
+});
+
+it("labels batch triage deltas as severity matches", () => {
+  const response = formatterResponse([
+    formatterReview(),
+    formatterReview({ name: "other" }),
+  ]);
+  response.filter = { minSeverity: "critical" };
+  const text = formatPackageUpgradeReviewTerminal(response, { verbose: true });
+  expect(text).toContain("direct matches:");
+  expect(text).toContain("transitive matches:");
 });

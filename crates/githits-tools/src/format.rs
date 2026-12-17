@@ -419,6 +419,18 @@ pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
+pub fn quote_cli_arg(argument: &str) -> String {
+    if !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
+    {
+        argument.to_owned()
+    } else {
+        shell_quote(argument)
+    }
+}
+
 pub fn shell_quote(value: &str) -> String {
     if !value.chars().any(shell_control) {
         return format!("'{}'", value.replace('\'', "'\"'\"'"));

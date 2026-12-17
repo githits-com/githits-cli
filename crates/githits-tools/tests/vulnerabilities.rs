@@ -993,7 +993,10 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
     status["unknown_vulnerability_count"] = json!(1);
     status["all_vulnerability_count"] = json!(1);
 
-    let api = Fixture::new([Ok(clear), Ok(unknown)]);
+    let mut future = unknown.clone();
+    future["vulnerabilities"]["advisories"]["entries"][0]["assessment_reasons"] =
+        json!(["FUTURE_REASON"]);
+    let api = Fixture::new([Ok(clear), Ok(unknown), Ok(future)]);
     let text = input("npm:fixture@2.0.0", Format::Text)
         .prepare()
         .unwrap()
@@ -1017,6 +1020,17 @@ async fn text_keeps_reported_assessment_reasons_without_inferring_completeness()
     assert!(text.contains("1 unknown"));
     assert!(text.contains("[unknown]"));
     assert!(text.contains("Advisory range could not be evaluated"));
+    let mut query = input("npm:fixture@2.0.0", Format::Text);
+    query.advisory_scope = Some("unknown".into());
+    let text = query
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap()
+        .text(options);
+    assert!(text.contains("Some advisory results could not be determined."));
+    assert!(!text.contains("FUTURE_REASON"));
 }
 
 #[tokio::test]
@@ -1467,7 +1481,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-27r3-jxmh-p828",
             "severity_score":match scope {"unknown"=>Value::Null,"all"=>json!(0.0),_=>json!(7.5)},
             "severity_type":"CVSS_V3","is_malicious":scope=="affected","assessment_status":status,
-            "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
+            "assessment_reasons":if unknown {vec!["future_Reason"]}else if scope=="affected" {vec!["reviewed_fix_disagreement"]}else{vec![]},
             "higher_fixed_versions":[],"fixed_in_versions":[],"summary":"No summary available",
             "matched_affected_version_ranges":if scope=="affected" {vec!["<2"]}else{vec![]}}]}
         });
@@ -1501,7 +1515,25 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             assert_eq!(occurrence["assessmentReasons"], json!(["future_Reason"]));
         } else {
             assert!(occurrence.get("assessmentStatus").is_none());
-            assert!(occurrence.get("assessmentReasons").is_none());
+            if scope == "affected" {
+                assert_eq!(
+                    occurrence["assessmentReasons"],
+                    json!(["reviewed_fix_disagreement"])
+                );
+                for syntax in [Cli, Mcp] {
+                    for width in [40, 80] {
+                        let text = result.text(VulnerabilityTextOptions {
+                            syntax,
+                            width,
+                            color: false,
+                            verbose: false,
+                        });
+                        assert_eq!(text.split_whitespace().collect::<Vec<_>>().join(" ").matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
+                    }
+                }
+            } else {
+                assert!(occurrence.get("assessmentReasons").is_none());
+            }
         }
         for syntax in [Cli, Mcp] {
             let text = result.text(VulnerabilityTextOptions {
@@ -1517,7 +1549,15 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
                 !unknown && syntax == Mcp
             );
             assert_eq!(text.contains("reasons below"), scope == "unknown");
-            assert_eq!(text.contains("future_Reason"), unknown);
+            assert!(!text.contains("future_Reason"));
+            if scope == "unknown" {
+                assert!(
+                    text.split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .contains("Some advisory results could not be determined.")
+                );
+            }
             if scope == "all" {
                 assert!(text.contains("0 non-affecting | 1 unknown"));
             }
@@ -1986,6 +2026,28 @@ async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits(
         json!({"version":"8.20.0#0","candidate_source_sha":source,"fix_sha":fix});
     regular["vulnerabilities"]["related"] =
         page(&[related], 1, None, false)["vulnerabilities"]["advisories"].take();
+    let mut scoped = regular.clone();
+    scoped["filters"]["min_severity"] = json!("high");
+    scoped["vulnerabilities"]["summary"]["assessment_status"] = json!("non_affecting");
+    scoped["vulnerabilities"]["summary"]["current_version_affected"] = json!(false);
+    let mut args = input("vcpkg:curl@8.19.0#0", Format::Text);
+    args.min_severity = Some("high".into());
+    let outcome = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(scoped)]))
+        .await
+        .unwrap();
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        width: 80,
+        color: false,
+        verbose: false,
+    });
+    assert!(
+        text.contains("No affected finding matches the severity filter."),
+        "{text}"
+    );
     for verbose in [false, true] {
         for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
             let api = Fixture::new([Ok(regular.clone())]);
@@ -2311,6 +2373,238 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
                 text.contains("Empty: CVE (refresh partial) | Partial:\n  OSV repo"),
                 "{text}"
             );
+        }
+    }
+}
+
+#[tokio::test]
+async fn disagreement_follows_visible_row_or_precedes_capped_results() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+    let reasons = json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
+    for (hidden, mixed) in [(false, false), (true, false), (true, true)] {
+        let id = if hidden {
+            "GHSA-42h9-826w-cgv3"
+        } else {
+            "GHSA-3g3m-2fjr-6pw4"
+        };
+        let mut rows: Vec<_> = (0..if hidden { 5 } else { 0 })
+            .map(|i| row(&format!("EXAMPLE-{i}")))
+            .collect();
+        if mixed {
+            rows[0]["assessment_reasons"] = reasons.clone();
+        }
+        let mut last = row(id);
+        last["severity_score"] = json!(0.1);
+        last["assessment_reasons"] = reasons.clone();
+        last["assessment_complete"] = json!(true);
+        rows.push(last);
+        let mut report = page(&rows, rows.len() as u64, None, false);
+        summary(&mut report, rows.len() as u64, &[]);
+        for gap in [false, true] {
+            let security = &mut report["vulnerabilities"]["summary"];
+            security["assessment_reasons"] = reasons.clone();
+            security["assessment_complete"] = json!(!gap);
+            if gap {
+                security["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"GHSA-other","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
+            }
+            for syntax in [Cli, Mcp] {
+                let api = Fixture::new([Ok(report.clone())]);
+                let outcome = input("npm:fixture@2.0.0", Format::Text)
+                    .prepare_for(syntax)
+                    .unwrap()
+                    .run(&api)
+                    .await
+                    .unwrap();
+                let json = outcome.json();
+                assert_eq!(json["summary"]["assessmentReasons"], reasons);
+                assert_eq!(json["summary"]["assessmentStatus"], "AFFECTED");
+                assert_eq!(json["summary"]["assessmentComplete"], !gap);
+                for width in [40, 80] {
+                    let text = outcome.text(VulnerabilityTextOptions {
+                        syntax,
+                        width,
+                        color: false,
+                        verbose: false,
+                    });
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert_eq!(
+                        text.matches(sentence).count(),
+                        if mixed { 2 } else { 1 },
+                        "{text}"
+                    );
+                    assert!(
+                        !text.contains("FUTURE_REASON")
+                            && !text.contains("incomplete")
+                            && !text.contains("could not be determined")
+                    );
+                    assert_eq!(text.contains("Tags unavailable."), gap, "{text}");
+                    if hidden && syntax == Mcp {
+                        assert!(text.contains(&format!("{id}: {sentence}")), "{text}");
+                        assert!(text.find(sentence) < text.find("EXAMPLE-0"));
+                    } else {
+                        assert!(text.rfind(sentence) > text.find(id));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtered_zero_distinguishes_affected_from_no_matches() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    for (status, projected, headline) in [
+        (
+            "affected",
+            Some("AFFECTED"),
+            "This version is affected, but no finding matches the severity filter.",
+        ),
+        (
+            "non_affecting",
+            None,
+            "No finding matches the severity filter.",
+        ),
+        (
+            "unknown",
+            Some("UNKNOWN"),
+            "No affected finding matches the severity filter.",
+        ),
+    ] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, 0, &[]);
+        report["filters"]["min_severity"] = json!("critical");
+        let s = &mut report["vulnerabilities"]["summary"];
+        s["source_checks"] = json!([{"source":"osv_repository","status":"partial","refresh":null}]);
+        s["assessment_status"] = json!(status);
+        s["current_version_affected"] = json!(false);
+        if status == "unknown" {
+            s["unknown_vulnerability_count"] = json!(1);
+            s["all_vulnerability_count"] = json!(1);
+        }
+        report["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":49,"affected_package_count":0,"affected_finding_count":0,
+            "non_affecting_finding_count":1,"unknown_finding_count":0,
+            "advisories":{"total_count":0,"package_count":0,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":0,"medium":0,"low":0,"unrated":0},"entries":[]}
+        });
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.min_severity = Some("critical".into());
+        args.include_transitive = Some(true);
+        let outcome = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report)]))
+            .await
+            .unwrap();
+        let data = outcome.json();
+        assert_eq!(
+            data["summary"]["affected"].as_bool(),
+            (status == "affected").then_some(true)
+        );
+        assert_eq!(data["summary"]["assessmentStatus"].as_str(), projected);
+        assert_eq!(data["summary"]["total"], 0);
+        assert_eq!(
+            data["summary"]["corpusChecks"]["OSV_REPOSITORY"]["state"],
+            "PARTIAL"
+        );
+        assert_eq!(data["filter"]["minSeverity"], "critical");
+        for (syntax, flag) in [(Cli, "--severity"), (Mcp, "min_severity")] {
+            for width in [40, 80] {
+                let text = outcome.text(VulnerabilityTextOptions {
+                    syntax,
+                    width,
+                    color: false,
+                    verbose: false,
+                });
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains("Partial: OSV repo"), "{text}");
+                assert!(text.contains(headline), "{text}");
+                assert!(
+                    text.contains("No affected dependency finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(text.contains("49 resolved package versions checked."));
+                assert!(text.contains(&format!(
+                    "Lower {flag} to see lower ratings, or omit it to include unrated findings."
+                )));
+                assert!(
+                    !text.contains("affect this version")
+                        && !text.contains("0 affected")
+                        && !text.contains("0 all; affected")
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn disagreement_names_only_filters_excluding_affected_rows() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    report["vulnerabilities"]["summary"]["assessment_reasons"] =
+        json!(["REVIEWED_FIX_DISAGREEMENT"]);
+    for syntax in [Cli, Mcp] {
+        for scope in ["unknown", "non_affecting", "affected", "all"] {
+            for severity in [None, Some("critical")] {
+                let mut request = input("npm:fixture@2.0.0", Format::Text);
+                request.min_severity = severity.map(str::to_owned);
+                request.advisory_scope = Some(scope.into());
+                request.include_withdrawn = Some(true);
+                report["filters"]["advisory_scope"] = json!(scope);
+                report["filters"]["min_severity"] = json!(severity);
+                report["filters"]["include_withdrawn"] = json!(true);
+                let outcome = request
+                    .prepare_for(syntax)
+                    .unwrap()
+                    .run(&Fixture::new([Ok(report.clone())]))
+                    .await
+                    .unwrap();
+                let mut flags = Vec::new();
+                if severity.is_some() {
+                    flags.push(if syntax == Cli {
+                        "--severity"
+                    } else {
+                        "min_severity"
+                    });
+                }
+                if matches!(scope, "non_affecting" | "unknown") {
+                    flags.push(if syntax == Cli {
+                        "--scope"
+                    } else {
+                        "advisory_scope"
+                    });
+                }
+                for width in [40, 80] {
+                    let output = outcome.text(VulnerabilityTextOptions {
+                        syntax,
+                        width,
+                        color: false,
+                        verbose: false,
+                    });
+                    let words = output.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(words.contains("This version is affected"), "{words}");
+                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{words}");
+                    if flags.is_empty() {
+                        assert!(!words.contains("See which:"), "{words}");
+                    } else {
+                        assert!(
+                            words.contains(&format!("Omit {} to see it.", flags.join(" and "))),
+                            "{words}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

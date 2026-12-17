@@ -181,6 +181,7 @@ pub struct UpgradeVersionSecurity {
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeAdvisory {
+    pub assessment_reasons: Option<Vec<String>>,
     pub id: Option<String>,
     pub aliases: Vec<String>,
     pub summary: Option<String>,

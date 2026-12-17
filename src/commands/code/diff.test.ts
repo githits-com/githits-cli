@@ -414,7 +414,7 @@ describe("formatCodeDiffError", () => {
     expect(output).toContain("(+5 more)");
   });
 
-  it("renders available package versions with their proven refs", () => {
+  it("shows a ref only when the alternative has no package version", () => {
     const output = formatCodeDiffError({
       code: "VERSION_NOT_FOUND",
       message: "Version was not found.",
@@ -430,11 +430,9 @@ describe("formatCodeDiffError", () => {
     });
 
     expect(output).toContain(
-      "Available versions/refs: 2.1.1 (ref: 2.1.1), 4.0.0 (ref: 4.0.0),\n0123456789abcdef0123456789abcdef01234567",
+      "Available versions/refs: 2.1.1, 4.0.0, 0123456789abcdef0123456789abcdef01234567",
     );
-    expect(output).not.toContain(
-      "0123456789abcdef0123456789abcdef01234567 (ref:",
-    );
+    expect(output).not.toContain("(ref:");
   });
 
   it("preserves a local lower bound when the backend also truncated", () => {

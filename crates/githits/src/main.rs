@@ -34,7 +34,7 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_pkg_info_batch, format_pkg_info_json, format_text,
+    format_pkg_info_batch, format_pkg_info_json, format_text, quote_cli_arg,
 };
 use serde_json::json;
 use std::env;
@@ -250,6 +250,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             let options = TextOptions {
                 width: crate::terminal::stdout_width(80),
                 color: crate::terminal::stdout_color(),
+                vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
                 unresolved_advisory_action: Some(|target| {
                     format!(
                         "githits pkg vulns '{}' --scope unknown",
@@ -586,18 +587,6 @@ fn retry_package_command(original: &[String], spec: &str, target: &str) -> Strin
         .collect::<Vec<_>>()
         .join(" ");
     format!("Try: githits {args}")
-}
-
-fn quote_cli_arg(argument: &str) -> String {
-    if !argument.is_empty()
-        && argument
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
-    {
-        argument.to_owned()
-    } else {
-        githits_tools::shell_quote(argument)
-    }
 }
 
 fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {

@@ -1168,6 +1168,7 @@ pub async fn serve_stdio() -> Result<(), Failure> {
     let server = McpServer::new(|input: PkgInfoInput| async move {
         let options = TextOptions {
             read_syntax: ReadSyntax::Mcp,
+            vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Mcp),
             unresolved_advisory_action: Some(|target| {
                 format!(
                     "pkg_vulns target={} advisory_scope=\"unknown\"",

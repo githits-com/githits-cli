@@ -56,7 +56,9 @@ pub struct UpgradeReviewQuery {
 }
 
 pub struct UpgradeReviewOutcome {
-    checks: serde_json::Value,
+    min_severity: Option<VulnerabilitySeverity>,
+    include_transitive_security: bool,
+    include_dependency_issues: bool,
     verbose: bool,
     batch: UpgradeReviewBatch,
     changes: Option<Changes>,
@@ -252,7 +254,9 @@ impl UpgradeReviewQuery {
             return Err(ToolError::from_batch_api(ApiError::MalformedResponse));
         }
         Ok(UpgradeReviewOutcome {
-            checks: serde_json::json!({"transitiveSecurity":self.include_transitive_security,"dependencyIssues":self.include_dependency_issues,"minSeverity":self.min_severity.unwrap_or(VulnerabilitySeverity::Low)}),
+            min_severity: self.min_severity,
+            include_transitive_security: self.include_transitive_security,
+            include_dependency_issues: self.include_dependency_issues,
             verbose: self.verbose,
             batch,
             changes: self.changes,

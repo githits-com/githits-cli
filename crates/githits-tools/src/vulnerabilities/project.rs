@@ -46,7 +46,15 @@ impl VulnerabilityOutcome {
             summary["sourceCoverage"] = json!("unknown");
             summary["feedFreshness"] = json!("unknown");
         }
-        if let Some(affected) = counts.current_version_affected {
+        // A filtered zero in older responses cannot establish that the version is unaffected.
+        if self.query.min_severity.is_some() && counts.affected_vulnerability_count == 0 {
+            if status == "NON_AFFECTING" {
+                summary.as_object_mut().unwrap().remove("assessmentStatus");
+            }
+            if status == "AFFECTED" || counts.current_version_affected == Some(true) {
+                summary["affected"] = json!(true);
+            }
+        } else if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
         }
         if let Some(complete) = counts.assessment_complete {

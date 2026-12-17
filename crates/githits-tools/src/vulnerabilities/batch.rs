@@ -209,13 +209,29 @@ impl VulnerabilityBatchOutcome<'_> {
                 false,
             );
             let summary_end = lines.len();
+            let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
+            let matches = |finding: &githits_api::VulnerabilityFinding| {
+                finding.assessment_status == "affected"
+                    && assessment
+                        .version
+                        .as_ref()
+                        .is_some_and(|version| finding.fixed_in_versions.contains(version))
+            };
             if options.verbose || assessment.coverage_gaps.is_empty() {
-                lines.extend(
-                    assessment
-                        .assessment_reasons
-                        .iter()
-                        .map(|reason| super::text::assessment_reason(&reason.to_ascii_uppercase())),
-                );
+                let reasons = assessment
+                    .assessment_reasons
+                    .iter()
+                    .filter_map(|reason| super::assessment_reason(reason))
+                    .collect::<Vec<_>>();
+                if !assessment.assessment_complete
+                    && !assessment.assessment_reasons.is_empty()
+                    && notice.is_none()
+                    && reasons.is_empty()
+                    && assessment.coverage_gaps.is_empty()
+                {
+                    lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
+                }
+                lines.extend(reasons.into_iter().map(str::to_owned));
             }
             if options.verbose {
                 for gap in &assessment.coverage_gaps {
@@ -266,6 +282,11 @@ impl VulnerabilityBatchOutcome<'_> {
                 } else if !summarize_missing {
                     lines.push("Fix not reported".into());
                 }
+                if let Some(notice) = notice
+                    && matches(f)
+                {
+                    lines.push(format!("{}: {notice}", f.osv_id));
+                }
                 if !options.verbose {
                     let primary = crate::publications::primary_by(
                         &f.osv_id,
@@ -297,14 +318,25 @@ impl VulnerabilityBatchOutcome<'_> {
                     assessment.upgrade_paths.join(", ")
                 ));
             }
+            let mut lines = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
+            if notice.is_some() && !assessment.findings.iter().any(matches) {
+                let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
+                    (Some((name, _)), Some(version)) => format!("{name}@{version}"),
+                    _ => target.to_string(),
+                };
+                lines.insert(
+                    summary_end,
+                    super::reviewed_fix_pointer(&inspected, options.syntax, options.width),
+                );
+            }
             if !notices.is_empty() {
                 let separator = if lines.len() > summary_end { "\n" } else { "" };
                 lines.insert(
                     summary_end,
-                    format!("\n{}{separator}", notices.join("\n\n")),
+                    wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
                 );
             }
-            output.extend(lines.iter().map(|line| wrap(line)));
+            output.extend(lines);
         }
         output.join("\n")
     }

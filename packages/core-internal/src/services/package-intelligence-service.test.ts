@@ -1323,7 +1323,7 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
   });
 
   it.each(["AFFECTED", "NON_AFFECTING", "UNKNOWN", "ALL"] as const)(
-    "selects assessment status for UNKNOWN/ALL and conditional reasons otherwise: %s",
+    "only gates reasons behind details for non-affecting occurrences: %s",
     async (scope) => {
       const body = mutableTransitiveAuditBody();
       const summary = mutableTransitiveAuditSummary(body);
@@ -1373,7 +1373,7 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
       );
       expect(query).toContain("assessmentReasons");
       expect(query.includes("assessmentReasons @include")).toBe(
-        scope !== "ALL" && scope !== "UNKNOWN",
+        scope === "NON_AFFECTING",
       );
       if (scope === "ALL" || scope === "UNKNOWN")
         expect(
@@ -1562,8 +1562,8 @@ describe("PackageIntelligenceServiceImpl.packageVulnerabilities", () => {
     const calls = fetchFn.mock.calls as unknown as Array<[string, RequestInit]>;
     const wire = JSON.parse(String(calls[1]![1].body));
     expect(wire.variables.includeTransitiveAdvisoryDetails).toBe(true);
-    expect(wire.query).toContain(
-      "assessmentReasons @include(if: $includeTransitiveAdvisoryDetails)",
+    expect(wire.query).toMatch(
+      /assessmentReasons\s+matchedAffectedVersionRanges/,
     );
   });
 

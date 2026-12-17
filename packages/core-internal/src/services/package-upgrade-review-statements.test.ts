@@ -4,6 +4,7 @@ import {
   PackageIntelligenceServiceImpl,
   type PackageUpgradeReviewParams,
   packageUpgradeReviewQuery,
+  packageUpgradeSummaryQuery,
 } from "./package-intelligence-service.js";
 import { abortDuringRequest, createMockTokenProvider } from "./test-helpers.js";
 
@@ -788,6 +789,18 @@ describe("upgrade assessment evidence", () => {
 });
 
 describe("assessment projection breadth", () => {
+  it("requests only target reasons for compact upgrade text and none for compact JSON", () => {
+    for (const single of [true, false]) {
+      const query = packageUpgradeSummaryQuery(single, true);
+      expect(query.match(/assessmentReasons/g)).toHaveLength(1);
+      expect(query).toMatch(
+        /target \{[^}]*advisories \{[^}]*assessmentReasons/,
+      );
+      expect(packageUpgradeSummaryQuery(single, false)).not.toContain(
+        "assessmentReasons",
+      );
+    }
+  });
   it("keeps generic detail messages in compact text but omits unused retryability and advisory assessment fields", () => {
     const params: PackageUpgradeReviewParams = {
       packages: [identity],

@@ -229,3 +229,114 @@ it("retains version-specific upstream status and both branches without deciding 
     ),
   ).toEqual(rows.map((r) => r.assessment));
 });
+
+it("keeps a confirmed disagreement complete and hides unknown reason codes", async () => {
+  const assessment = {
+    version: "13.0.7",
+    assessmentStatus: "affected",
+    assessmentComplete: true,
+    assessmentReasons: ["reviewed_fix_disagreement", "future_reason"],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 1,
+    unknownVulnerabilityCount: 0,
+    findings: [],
+    upgradePaths: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      { assessment },
+      {
+        assessment: {
+          ...assessment,
+          version: "0.33.0",
+          assessmentComplete: false,
+          assessmentReasons: ["future_reason"],
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const width of [40, 80]) {
+      const { output, failed } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["npm:glob@13.0.7", "npm:axios@0.33.0"], {}),
+        { surface, width },
+      );
+      const text = output.replace(/\s+/g, " ");
+      expect(failed).toBe(0);
+      expect(text).toContain("1/2 complete, 1 incomplete");
+      expect(
+        text.split(
+          "GitHub and the project disagree about fixes in this version.",
+        ),
+      ).toHaveLength(2);
+      expect(output.split("\n")).toContain(
+        surface === "cli"
+          ? "githits pkg vulns npm:glob@13.0.7"
+          : 'pkg_vulns target="npm:glob@13.0.7"',
+      );
+      expect(text).not.toMatch(/future_reason/i);
+      expect(
+        text.split("Some advisory results could not be determined."),
+      ).toHaveLength(2);
+    }
+});
+
+it("ties each reviewed fix to an affected exact match only with the package reason", async () => {
+  const finding = {
+    osvId: "GHSA-right",
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["1.0", "13.0.7"],
+    sourceUrl: "https://example.org",
+    severityScore: null,
+    severityType: null,
+    isMalicious: false,
+    advisoryPublications: [],
+  };
+  const assessment = {
+    version: "13.0.7",
+    assessmentStatus: "affected",
+    assessmentComplete: false,
+    coverageGaps: [],
+    affectedVulnerabilityCount: 3,
+    unknownVulnerabilityCount: 1,
+    upgradePaths: [],
+    findings: [
+      finding,
+      { ...finding, osvId: "GHSA-wrong", fixedInVersions: ["13.0.70"] },
+      {
+        ...finding,
+        osvId: "GHSA-unknown",
+        assessmentStatus: "unknown" as const,
+      },
+      { ...finding, osvId: "GHSA-other" },
+    ],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          ...assessment,
+          assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+        },
+      },
+      { assessment: { ...assessment, assessmentReasons: [] } },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const width of [40, 80]) {
+      const { output } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["npm:glob@13.0.7", "npm:glob@13.0.7"], {}),
+        { surface, width },
+      );
+      const text = output.replace(/\s+/g, " ");
+      expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
+      for (const id of ["GHSA-right", "GHSA-other"])
+        expect(text).toContain(
+          id + " | affected | severity unknown GitHub's reviewed advisory",
+        );
+      expect(text).not.toContain("See which");
+    }
+});

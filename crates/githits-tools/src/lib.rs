@@ -20,7 +20,7 @@ mod search;
 mod upgrade_review;
 mod vulnerabilities;
 
-pub use format::{sanitize, shell_quote};
+pub use format::{quote_cli_arg, sanitize, shell_quote};
 pub use githits_api::advisory;
 pub use pkg_info::parse_registry;
 pub use vulnerabilities::{

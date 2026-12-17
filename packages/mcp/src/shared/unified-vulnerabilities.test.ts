@@ -1275,6 +1275,21 @@ it("shows upstream unknowns apart from package counts including zero affected", 
     );
     expect(text).toContain("Upstream advisory list truncated");
   }
+  Object.assign(security, {
+    assessmentStatus: "UNKNOWN",
+    currentVersionAffected: false,
+    allVulnerabilityCount: 0,
+  });
+  report.related = undefined;
+  const filtered = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(filtered).toContain(
+    "Port assessment incomplete. Check upstream evidence against your build.",
+  );
+  expect(filtered).toContain(
+    "No affected finding matches the severity filter.",
+  );
   security.upstreamAdvisories = null;
   expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
     "Upstream advisory evidence unavailable",
@@ -1282,4 +1297,20 @@ it("shows upstream unknowns apart from package counts including zero affected", 
   expect(
     buildPackageVulnerabilitiesSuccessPayload(report).upstreamAdvisories,
   ).toBeNull();
+});
+
+it("qualifies a filtered zero alongside Related matches", () => {
+  const report = fixture();
+  Object.assign(report.security!, {
+    assessmentStatus: "NON_AFFECTING",
+    affectedVulnerabilityCount: 0,
+    allVulnerabilityCount: 0,
+    currentVersionAffected: false,
+    vulnerabilities: [],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(text).toContain("No affected finding matches the severity filter.");
+  expect(text).toContain("CVE-related");
 });

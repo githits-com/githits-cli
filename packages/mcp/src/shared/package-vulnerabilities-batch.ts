@@ -21,7 +21,12 @@ import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import { withVersionRefRecovery } from "./version-ref-recovery.js";
-import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
+import {
+  assessmentExplanations,
+  incompleteAssessment,
+  reviewedFixNotice,
+  reviewedFixPointer,
+} from "./vulnerability-assessment.js";
 
 interface Batch {
   labels: readonly string[];
@@ -96,12 +101,14 @@ function complete(a: VulnerabilityBatchAssessment): boolean {
 
 function assessmentLines(
   a: VulnerabilityBatchAssessment,
-  requested: string | undefined,
+  target: VulnerabilityBatchParams["targets"][number],
+  surface: "cli" | "mcp",
   verbose: boolean,
   width: number,
   position: number,
   excerpts?: Map<string, number>,
 ): string[] {
+  const requested = target.version;
   const lines: string[] = [];
   if (a.version === null) lines.push("Inspected version unconfirmed.");
   else if (a.version !== requested)
@@ -130,9 +137,25 @@ function assessmentLines(
   lines.push(
     ...upstreamAdvisoryLines(a.upstreamAdvisories, excerpts, position),
   );
-  if (verbose || !a.coverageGaps.length)
-    for (const reason of a.assessmentReasons)
-      lines.push(formatVulnerabilityAssessmentReason(reason.toUpperCase()));
+  const disagreement = reviewedFixNotice(a.assessmentReasons);
+  const matches = (
+    finding: VulnerabilityBatchAssessment["findings"][number],
+  ): boolean =>
+    finding.assessmentStatus === "affected" &&
+    a.version !== null &&
+    !!finding.fixedInVersions?.includes(a.version);
+  if (verbose || !a.coverageGaps.length) {
+    const reasons = assessmentExplanations(a.assessmentReasons);
+    lines.push(...reasons);
+    if (
+      !a.assessmentComplete &&
+      a.assessmentReasons.length &&
+      !disagreement &&
+      !reasons.length &&
+      !a.coverageGaps.length
+    )
+      lines.push(incompleteAssessment + ".");
+  }
   if (verbose) {
     for (const gap of a.coverageGaps) {
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
@@ -146,6 +169,7 @@ function assessmentLines(
     else facts.push("severity unknown");
     if (f.isMalicious) facts.push("malicious");
     lines.push(facts.join(" | "));
+    if (disagreement && matches(f)) lines.push(disagreement);
     const title = f.summary?.trim().replace(/\s+/g, " ");
     if (title && !isPlaceholderSummary(title)) lines.push(title);
     lines.push(
@@ -184,11 +208,35 @@ function assessmentLines(
   }
   if (a.upgradePaths.length)
     lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
-  if (notice) {
-    const separator = lines.length > summaryEnd ? [""] : [];
-    lines.splice(summaryEnd, 0, "", ...notice.split("\n"), ...separator);
+  const output = lines.map((line) =>
+    wrapTerminalProse(sanitizeTerminalText(line), width).join("\n"),
+  );
+  if (disagreement && !a.findings.some(matches)) {
+    output.splice(
+      summaryEnd,
+      0,
+      reviewedFixPointer(
+        { ...target, version: a.version ?? requested },
+        surface,
+        width,
+      ),
+    );
   }
-  return lines;
+  if (notice) {
+    const separator = output.length > summaryEnd ? [""] : [];
+    output.splice(
+      summaryEnd,
+      0,
+      "",
+      ...notice
+        .split("\n")
+        .flatMap((line) =>
+          wrapTerminalProse(sanitizeTerminalText(line), width),
+        ),
+      ...separator,
+    );
+  }
+  return output;
 }
 
 interface RenderOptions {
@@ -266,13 +314,12 @@ export async function renderVulnerabilityBatch(
       heading,
       ...assessmentLines(
         assessment,
-        params.targets[i]?.version,
+        params.targets[i] as VulnerabilityBatchParams["targets"][number],
+        options.surface,
         verbose,
         options.width ?? 80,
         i + 1,
         excerpts,
-      ).flatMap((line) =>
-        wrapTerminalProse(sanitizeTerminalText(line), options.width),
       ),
     ].join("\n");
   });
