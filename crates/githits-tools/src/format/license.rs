@@ -148,6 +148,10 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
         }
         for file in &repo.files {
             if let Some(path) = &file.path {
+                if path.chars().any(char::is_control) {
+                    lines.push(format!("  Repository file: {}", quote_operand(path)));
+                    continue;
+                }
                 let action =
                     crate::read::action(syntax, &file.target, Some(path), None, None, None);
                 lines.push(format!("  {action}"));

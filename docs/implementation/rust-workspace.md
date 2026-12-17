@@ -476,7 +476,8 @@ Compact text selects `selected_version.license_info` for the display label or
 release license. JSON and verbose text select its `.evidence` group, which
 includes the base facts, publisher statements, recorded checkout and repository
 evidence. The read formatter renders exact file locators for search and license
-reports. Set `TextOptions.read_syntax` for the calling host.
+reports. Paths containing control characters appear as escaped evidence only
+because the read route rejects them. Set `TextOptions.read_syntax` for the calling host.
 
 Only explicit verbose requests select `selected_version.license_info.artifacts`.
 This can initiate acquisition of missing originals. Native output preserves the

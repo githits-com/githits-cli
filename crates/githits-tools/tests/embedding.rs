@@ -1146,9 +1146,12 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
         assert!(text.contains(&action));
         if syntax == ReadSyntax::Cli {
             assert!(text.contains("--literal-path -- '-file:12'"));
-        } else {
-            assert!(text.contains(r#"path="a\u0085\"b""#));
         }
+        assert!(text.contains(r#"Repository file: "a\u0085\"b""#));
+        assert_eq!(
+            text.matches("read target=").count() + text.matches("githits read ").count(),
+            2
+        );
         assert!(text.contains(r#"Blocking path: "block\u007fer""#));
         assert!(text.contains(r#"Member: "x\u0085y""#));
         assert!(text.contains(r#"Member: "./License  Terms.txt" (original available)"#));
