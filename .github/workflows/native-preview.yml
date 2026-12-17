@@ -72,8 +72,8 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add "$TARGET"
-          cargo build --locked --release -p githits --target "$TARGET"
-          cargo test --locked --release -p githits --target "$TARGET" \
+          cargo build --locked --profile packaged -p githits --target "$TARGET"
+          cargo test --locked --profile packaged -p githits --target "$TARGET" \
             --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
             pkg_info_uses_the_public_api_override cached_required_update
       - name: Set up Python for terminal smoke tests
@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: |
           archive="githits-$TARGET.tar.gz"
-          COPYFILE_DISABLE=1 tar -czf "$archive" -C "target/$TARGET/release" githits
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "target/$TARGET/packaged" githits
           shasum -a 256 "$archive" > "$archive.sha256"
           shasum -a 256 -c "$archive.sha256"
           mkdir "$RUNNER_TEMP/extracted"

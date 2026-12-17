@@ -450,10 +450,11 @@ reach the child twice. Redirected stdin cannot enter guided prompts.
 
 Run **Unsigned native npm rehearsal** manually from the default branch with
 the full 40-character commit SHA to test. The workflow checks out that SHA
-with read-only access. It exports disposable build trees, verifies the
-committed version and derives two successive patch versions for the native
-candidate and TypeScript rollback. It never pushes these versions or uses
-registry credentials.
+with read-only access. It uses the selected revision’s `packaged` profile,
+or `release` for revisions that predate it. It exports disposable build trees,
+verifies the committed version and derives two successive patch versions for
+the native candidate and TypeScript rollback. It never pushes these versions
+or uses registry credentials.
 
 Each build uploads its executable, third-party notices and manifest in a tar archive. The
 collector validates the target set, revision, version, binary and notice hashes
