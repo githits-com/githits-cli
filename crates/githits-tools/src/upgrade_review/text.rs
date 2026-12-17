@@ -839,6 +839,40 @@ impl Text {
         }
     }
 
+    fn bundled_components(&mut self, rows: &[githits_api::UpgradeBundledComponent]) {
+        let versions = |list: &Option<Vec<String>>| match list.as_deref() {
+            None => "unknown".to_owned(),
+            Some([]) => "none found".to_owned(),
+            Some(items) => items.join(", "),
+        };
+        for row in rows {
+            let mut counts = match row.target_affected_count {
+                None => "affected count unknown".to_owned(),
+                Some(count) => format!("{count} affected"),
+            };
+            for (count, label) in [
+                (row.fixed_count, "fixed"),
+                (row.introduced_count, "added"),
+                (row.unchanged_count, "not confirmed fixed"),
+            ] {
+                if count > 0 {
+                    counts.push_str(&format!(" | {count} {label}"));
+                }
+            }
+            self.wrapped(
+                "  Bundled: ",
+                &format!(
+                    "{} {} -> {}: {counts}",
+                    row.component,
+                    versions(&row.current_versions),
+                    versions(&row.target_versions),
+                ),
+                "           ",
+                "",
+            );
+        }
+    }
+
     fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
         if self.options.verbose {
             self.section("Security", "1");
@@ -881,6 +915,9 @@ impl Text {
             "          ",
             if attention { "33" } else { "" },
         );
+        if let Some(rows) = &evidence.bundled_components {
+            self.bundled_components(rows);
+        }
         for (label, summary) in [("Current", &evidence.current), ("Target", &evidence.target)] {
             if let Some(summary) = summary {
                 if !self.options.verbose
