@@ -1423,7 +1423,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             "affected_finding_count":u64::from(scope=="affected"),"non_affecting_finding_count":u64::from(scope=="non_affecting"),
             "unknown_finding_count":1,"advisories":{"total_count":1,"package_count":1,"truncated":false,
             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
-            "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-one",
+            "entries":[{"registry":"npm","name":"dep","version":"1.0.0","osv_id":"GHSA-27r3-jxmh-p828",
             "severity_score":match scope {"unknown"=>Value::Null,"all"=>json!(0.0),_=>json!(7.5)},
             "severity_type":"CVSS_V3","is_malicious":scope=="affected","assessment_status":status,
             "assessment_reasons":if unknown {vec!["future_Reason"]}else{vec![]},
@@ -1481,7 +1481,7 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
                 assert!(text.contains("0 non-affecting | 1 unknown"));
             }
             assert!(text.contains(if syntax == Cli {
-                "Full dependency advisory report:"
+                "Full dependency advisory report:\ngithits vulns --verbose --json -- 'GHSA-27r3-jxmh-p828'"
             } else {
                 "For dependency advisory reports,"
             }));
@@ -1899,6 +1899,91 @@ async fn single_report_keeps_a_publication_url_without_an_original_id() {
 }
 
 #[tokio::test]
+async fn cli_offers_a_direct_report_without_publications() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("GHSA-direct")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let api = Fixture::new([Ok(regular)]);
+    let mut args = input("npm:fixture@2.0.0", Format::Text);
+    args.verbose = Some(true);
+    let report = args.prepare().unwrap().run(&api).await.unwrap();
+    let options = VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: true,
+        color: false,
+        width: 80,
+    };
+    assert!(report.text(options).contains("Full advisory report: githits vulns --verbose --json -- 'GHSA-direct'\nFull reports: add --details for selected package advisories."));
+    let narrow = report.text(VulnerabilityTextOptions {
+        width: 60,
+        ..options
+    });
+    assert!(
+        narrow.contains("Full advisory report:\ngithits vulns --verbose --json -- 'GHSA-direct'\n")
+    );
+    assert!(
+        !report
+            .text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Mcp,
+                ..options
+            })
+            .contains("githits vulns")
+    );
+}
+
+#[tokio::test]
+async fn related_only_reports_offer_the_cli_action_and_keep_verbose_fix_commits() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &[]);
+    regular["package"] = json!({"registry":"vcpkg","name":"curl","version":"8.19.0#0"});
+    let mut related = row("CVE-related");
+    related["advisory_publications"] = json!([{"advisory_id":"CVE-related","source":"osv","advisory_url":"https://example.test/related"}]);
+    let source = "b".repeat(40);
+    let fix = "c".repeat(40);
+    related["verified_source_fix"] =
+        json!({"version":"8.20.0#0","candidate_source_sha":source,"fix_sha":fix});
+    regular["vulnerabilities"]["related"] =
+        page(&[related], 1, None, false)["vulnerabilities"]["advisories"].take();
+    for verbose in [false, true] {
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let api = Fixture::new([Ok(regular.clone())]);
+            let mut args = input("vcpkg:curl@8.19.0#0", Format::Text);
+            args.verbose = Some(verbose);
+            let report = args.prepare_for(syntax).unwrap().run(&api).await.unwrap();
+            let text = report.text(VulnerabilityTextOptions {
+                syntax,
+                verbose,
+                color: false,
+                width: 80,
+            });
+            if syntax == VulnerabilitySyntax::Cli {
+                assert!(text.contains("Full advisory report: githits vulns --verbose --json -- 'CVE-related'\nFull reports: add --details for selected package and Related advisories."));
+            } else {
+                assert!(text.contains("use details=true"));
+                assert!(!text.contains("githits vulns"));
+            }
+            assert!(text.contains("Upstream fix verified in vcpkg source: 8.20.0#0"));
+            assert_eq!(
+                text.contains(&format!(
+                    "    source SHA   {source}\n    fix SHA      {fix}"
+                )),
+                verbose
+            );
+            let proof = &report.json()["related"]["advisories"][0]["verifiedSourceFix"];
+            assert_eq!(
+                *proof,
+                if verbose {
+                    json!({"version":"8.20.0#0","candidateSourceSha":source,"fixSha":fix})
+                } else {
+                    json!({"version":"8.20.0#0"})
+                }
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn package_and_related_links_prefer_originals_and_share_numbered_references() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut finding = row("GHSA-x");
@@ -1927,6 +2012,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
                 color: false,
                 width: 80,
             });
+            assert!(!text.contains("githits vulns"));
             assert!(text.contains("related [1,2]"));
             assert!(!text.contains("file:///"));
             assert!(text.contains(if syntax == VulnerabilitySyntax::Cli {

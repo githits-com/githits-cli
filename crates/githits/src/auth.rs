@@ -20,6 +20,7 @@ pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MES
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT, parse_port};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(crate) use session::finish_rotation;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -205,7 +206,7 @@ pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Fa
 #[derive(Clone)]
 enum RefreshSource {
     Environment,
-    Local(Arc<LocalAuth>),
+    Local(Arc<LocalAuth>, std::time::Instant),
     Throttled(Failure),
     // A proactive exchange spent the refresh token still on disk.
     Unsaved(StorageMode),
@@ -237,14 +238,14 @@ impl Credential {
     }
 
     async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
-        let store = match &self.refresh {
+        let (store, started) = match &self.refresh {
             RefreshSource::Environment | RefreshSource::Unsaved(_) => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
-            RefreshSource::Local(store) => store,
+            RefreshSource::Local(store, started) => (store, *started),
         };
         session::refresh(
             store.clone(),
-            session::RefreshWhen::Rejected(self.bearer().clone()),
+            session::RefreshWhen::Rejected(self.bearer().clone(), started),
             session::SaveWarning::Immediate,
         )
         .await
@@ -771,7 +772,7 @@ mod tests {
         let observed = submitted.clone();
         let credential = Credential {
             bearer: BearerToken::new("fake-access").unwrap(),
-            refresh: RefreshSource::Local(store),
+            refresh: RefreshSource::Local(store, std::time::Instant::now()),
         };
         let client = credential
             .provide(Url::parse(&url).unwrap(), move |_| {

@@ -267,6 +267,15 @@ async fn a_save_warning_precedes_an_immediate_tool_result() {
         ))
     });
     peer.initialize(LEGACY[4]).await;
+    peer.call("logging/setLevel", json!({"level":"error"}))
+        .await;
+    peer.call(
+        "tools/call",
+        json!({"name":"pkg_info","arguments":{"target":"pypi:apsw","format":"json"}}),
+    )
+    .await;
+    peer.call("logging/setLevel", json!({"level":"warning"}))
+        .await;
     peer.id += 1;
     peer.transmit(json!({
         "jsonrpc": "2.0", "id": peer.id, "method": "tools/call", "params": {

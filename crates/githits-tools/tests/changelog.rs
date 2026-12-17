@@ -562,3 +562,95 @@ fn rejects_conflicting_views_and_bounds() {
             .contains("'...' is not supported")
     );
 }
+
+#[derive(PartialEq)]
+enum Pages {
+    Full,
+    Short,
+    Changed,
+}
+
+struct PagedApi {
+    scenario: Pages,
+    offsets: Mutex<Vec<u32>>,
+}
+
+impl PackageApi for PagedApi {
+    async fn package_info(&self, _: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
+        panic!("unexpected package inspection")
+    }
+}
+
+impl ChangelogApi for PagedApi {
+    async fn package_changelog(
+        &self,
+        request: ChangelogRequest<'_>,
+    ) -> Result<ChangelogTimeline, ApiError> {
+        let offset = request.statements_offset.unwrap_or_default();
+        self.offsets.lock().unwrap().push(offset);
+        let mut end = (offset + 100).min(435);
+        if offset == 100 {
+            // Let the later reads finish first. A fourth must not start yet.
+            tokio::task::yield_now().await;
+            assert_eq!(*self.offsets.lock().unwrap(), [0, 100, 200, 300]);
+            if self.scenario == Pages::Short {
+                end = 150;
+            }
+        }
+        let mut page = timeline(
+            (offset..end).map(statement).collect(),
+            435,
+            435 - end,
+            (end < 435).then_some(end),
+        );
+        if self.scenario == Pages::Changed {
+            match offset {
+                100 => page["package"]["to_version"] = json!("3.0.0"),
+                200 => page["statements"]["next_offset"] = json!(999),
+                // This read can only be cancelled, never completed.
+                300 => std::future::pending().await,
+                _ => {}
+            }
+        }
+        Ok(serde_json::from_value(page).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn bounds_parallel_pages_and_restarts_serially_after_a_short_page() {
+    for (scenario, expected) in [
+        (Pages::Full, vec![0, 100, 200, 300, 400]),
+        (Pages::Short, vec![0, 100, 200, 300, 150, 250, 350]),
+    ] {
+        let api = PagedApi {
+            scenario,
+            offsets: Mutex::default(),
+        };
+        let report = input("npm:@fixture/example", Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap()
+            .json();
+        assert_eq!(report["statements"]["items"].as_array().unwrap().len(), 435);
+        assert_eq!(*api.offsets.lock().unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn first_in_order_failure_wins_and_cancels_outstanding_reads() {
+    let api = PagedApi {
+        scenario: Pages::Changed,
+        offsets: Mutex::default(),
+    };
+    let error = input("npm:@fixture/example", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "BACKEND_ERROR");
+    assert!(error.retryable);
+    assert_eq!(*api.offsets.lock().unwrap(), [0, 100, 200, 300]);
+}

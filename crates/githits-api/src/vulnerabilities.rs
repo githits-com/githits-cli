@@ -275,6 +275,8 @@ pub struct VulnerabilityAdvisory {
 #[derive(Debug, Deserialize)]
 pub struct VulnerabilityVerifiedSourceFix {
     pub version: String,
+    pub candidate_source_sha: Option<String>,
+    pub fix_sha: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
