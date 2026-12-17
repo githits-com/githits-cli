@@ -66,6 +66,17 @@ export async function platformNotices(triple: string): Promise<string> {
         relative(root, join(f.parentPath, f.name)).split(sep).join("/"),
       )
       .sort();
+    // These two archives omit the workspace license. Both .cargo_vcs_info.json
+    // files point at https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
+    if (id === "objc2-core-foundation v0.3.2" || id === "objc2-io-kit v0.3.2") {
+      const license = (
+        await readFile(join(import.meta.dir, "objc2-LICENSE.md"), "utf8")
+      ).trim();
+      const owners = texts.get(license) ?? [];
+      owners.push(`${id} (Apache-2.0) — upstream LICENSE.md`);
+      texts.set(license, owners);
+      continue;
+    }
     assert(files.length, `Missing license for ${id}`);
     for (const file of files) {
       const text = (await readFile(join(root, file), "utf8")).trim();
@@ -74,6 +85,16 @@ export async function platformNotices(triple: string): Promise<string> {
       owners.push(`${id} (${pkg.license}) — ${file}`);
       texts.set(text, owners);
     }
+  }
+  if (triple.endsWith("-apple-darwin")) {
+    assert(
+      [...texts.keys()].some(
+        (text) =>
+          text.startsWith("Apache License") &&
+          text.includes("END OF TERMS AND CONDITIONS"),
+      ),
+      "Missing Apache-2.0 terms for objc2",
+    );
   }
   return [...texts]
     .map(([text, owners]) => `${owners.join("\n")}\n\n${text}\n`)
