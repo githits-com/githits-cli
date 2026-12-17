@@ -10,7 +10,9 @@ after its intent-focused first sentence so stale full-description searches can
 discover it. No callable aliases remain. Legacy `githits code files` and
 `githits docs list` remain available in TypeScript. At native cutover, use
 `githits list site:<host[/path]>` for hosted pages or `githits list <package>`
-for package files. To find the site from a package, use
+for package files. For the recursive inventory from
+`githits code files <target> [prefix]`, use
+`githits list -R <target> [prefix]`. To find the site from a package, use
 `githits search "<topic>" --source docs --in <package>`. The unified service
 does not route through legacy services or fall back to their GraphQL roots.
 
