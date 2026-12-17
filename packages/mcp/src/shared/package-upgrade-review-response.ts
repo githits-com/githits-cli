@@ -593,17 +593,15 @@ function compactText(
     appendWrappedText(
       lines,
       "  Direct: ",
-      [
+      advisoryCounts(
         `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected`,
-        s.fixedCount && `${s.fixedCount} fixed`,
-        s.addedCount && `${s.addedCount} added`,
-        s.notAddressedCount && `${s.notAddressedCount} not confirmed fixed`,
-      ]
-        .filter(Boolean)
-        .join(" | "),
+        s.fixedCount,
+        s.addedCount,
+        s.notAddressedCount,
+      ),
       width,
     );
-    appendBundledComponents(lines, s.bundledComponents, width, false);
+    appendBundledComponents(lines, s.bundledComponents, width);
     for (const side of ["current", "target"] as const) {
       const v = s[side];
       if (!v) continue;
@@ -1380,50 +1378,48 @@ function formatDeprecationLine(
   return lines.length > 1 ? lines : undefined;
 }
 
+function advisoryCounts(
+  affected: string,
+  fixed: number,
+  added: number,
+  notAddressed: number,
+): string {
+  return [
+    affected,
+    fixed && `${fixed} fixed`,
+    added && `${added} added`,
+    notAddressed && `${notAddressed} not confirmed fixed`,
+  ]
+    .filter(Boolean)
+    .join(" | ");
+}
+
 function appendBundledComponents(
   lines: string[],
   rows: PackageUpgradeBundledComponent[] | undefined,
   width: number,
-  verbose: boolean,
 ): void {
   const versions = (values: string[] | null): string =>
     values === null
       ? "unknown"
       : values.length
         ? values.map((v) => safeRiskText(v)).join(", ")
-        : "not found";
+        : "none found";
   for (const row of rows ?? []) {
-    const left =
+    const counts = advisoryCounts(
       row.targetAffectedCount === null
-        ? "target count unknown"
-        : row.targetAffectedCount === 0
-          ? row.notAddressedCount > 0
-            ? "none known in target"
-            : "none left"
-          : `${row.targetAffectedCount} left`;
-    const unverified =
-      !verbose &&
-      row.notAddressedCount > 0 &&
-      row.notAddressedCount + row.introducedCount >
-        (row.targetAffectedCount ?? 0)
-        ? `, ${row.notAddressedCount} not confirmed fixed`
-        : "";
-    const added = row.introducedCount
-      ? `, ${row.introducedCount} introduced`
-      : "";
+        ? "affected count unknown"
+        : `${row.targetAffectedCount} affected`,
+      row.fixedCount,
+      row.introducedCount,
+      row.notAddressedCount,
+    );
     appendWrappedText(
       lines,
       "  Bundled: ",
-      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}, ${row.fixedCount} fixed${added}${unverified}, ${left}`,
+      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}: ${counts}`,
       width,
     );
-    if (verbose)
-      appendWrappedText(
-        lines,
-        "    ",
-        `${row.notAddressedCount} without a verified fix${row.introducedCount ? "" : ", 0 introduced"}`,
-        width,
-      );
   }
 }
 
@@ -1448,12 +1444,7 @@ function formatVulnerabilitySection(
       ? (line) => attentionLine(line, useColors)
       : undefined,
   );
-  appendBundledComponents(
-    lines,
-    security.bundledComponents,
-    width,
-    options.verbose === true,
-  );
+  appendBundledComponents(lines, security.bundledComponents, width);
   for (const [label, summary] of [
     ["Current", security.current],
     ["Target", security.target],

@@ -375,8 +375,8 @@ Both JSON views include `reviews[].security.bundledComponents` when the service
 reports bundled software with known advisories. A null result is normal and adds
 no output. An empty list means both checks finished without matching advisories.
 A null version list means unknown, while an empty list means no copy was found.
-Text shows one entry per component. Verbose text includes advisories without a
-verified fix. This can include fixes that could not be checked. Use
+Both text views show the target count first, followed by nonzero counts for
+fixed, added and unverified findings. These groups can overlap. Use
 `targetAffectedCount` directly for known target findings. It may be null or
 include findings that could not be classified as new or retained. Counts can
 overlap across components and must not be added to the package totals.

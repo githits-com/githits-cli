@@ -1812,25 +1812,18 @@ it("distinguishes known target findings from fixes that could not be checked", a
       terminalWidth: 100,
     });
     expect(text).toContain(
-      "Bundled: libxml2 2.12.9 -> 2.14.6, 2 fixed, 1 introduced, 12 left",
+      "Bundled: libxml2 2.12.9 -> 2.14.6: 12 affected | 2 fixed | 1 added | 1 not confirmed fixed",
     );
     expect(text).toContain(
-      verbose
-        ? "Bundled: TLS 2.12.9 -> unknown, 2 fixed, target count unknown"
-        : "Bundled: TLS 2.12.9 -> unknown, 2 fixed, 11 not confirmed fixed, target count unknown",
-    );
-    if (!verbose)
-      expect(text).toContain(
-        "Mixed 2.12.9 -> 2.14.6, 2 fixed, 1 introduced, 1 not confirmed fixed, 1 left",
-      );
-    expect(text.includes("1 without a verified fix, 0 introduced")).toBe(
-      verbose,
+      "Bundled: TLS 2.12.9 -> unknown: affected count unknown | 2 fixed | 11 not confirmed fixed",
     );
     expect(text).toContain(
-      verbose
-        ? "Other 2.12.9 -> not found, 0 fixed, none known in target"
-        : "Other 2.12.9 -> not found, 0 fixed, 1 not confirmed fixed, none known in target",
+      "Mixed 2.12.9 -> 2.14.6: 1 affected | 2 fixed | 1 added | 1 not confirmed fixed",
     );
+    expect(text).toContain(
+      "Other 2.12.9 -> none found: 0 affected | 1 not confirmed fixed",
+    );
+    expect(text).not.toContain("0 introduced");
     const result = JSON.parse(
       await renderUpgradeReview(service, request, { json: true }),
     );
