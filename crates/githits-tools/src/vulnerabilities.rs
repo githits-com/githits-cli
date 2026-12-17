@@ -303,6 +303,7 @@ impl VulnerabilityQuery {
             return Err(malformed());
         }
         if let Some(page) = report
+            .vulnerabilities
             .transitive
             .as_ref()
             .and_then(|graph| graph.advisories.as_ref())
