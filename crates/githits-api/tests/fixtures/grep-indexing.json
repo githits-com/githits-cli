@@ -42,7 +42,8 @@
           "ref": "v2.53.0",
           "version": null
         }
-      ]
+      ],
+      "repo_url": null
     }
   ],
   "traversal": "non_resumable_partial",
@@ -57,14 +58,22 @@
           "kind": "repo_tag",
           "repo_url": "https://github.com/git/git",
           "git_ref": "v2.41.0-rc2",
-          "release_correspondence": null
+          "release_correspondence": null,
+          "registry": null,
+          "package_name": null,
+          "version": null,
+          "commit_sha": null
         },
         "resolved_requested": {
           "repo_url": "https://github.com/git/git",
           "git_ref": "v2.41.0-rc2",
           "commit_sha": "79bdd48716a4c455bdc8ffd91d57a18d5cd55baa",
           "committed_at": "2023-05-24T20:55:19Z",
-          "release_correspondence": null
+          "release_correspondence": null,
+          "kind": null,
+          "registry": null,
+          "package_name": null,
+          "version": null
         },
         "freshness": "indexing",
         "freshness_reason": "requested_ref_indexing",
@@ -72,28 +81,36 @@
         "available_versions": [],
         "available_refs": [
           {
-            "ref": "v2.43.0"
+            "ref": "v2.43.0",
+            "version": null
           },
           {
-            "ref": "v2.39.5"
+            "ref": "v2.39.5",
+            "version": null
           },
           {
-            "ref": "v2.47.1"
+            "ref": "v2.47.1",
+            "version": null
           },
           {
-            "ref": "HEAD"
+            "ref": "HEAD",
+            "version": null
           },
           {
-            "ref": "c44beea485f0f2feaf460e2ac87fdd5608d63cf0"
+            "ref": "c44beea485f0f2feaf460e2ac87fdd5608d63cf0",
+            "version": null
           },
           {
-            "ref": "v2.55.0"
+            "ref": "v2.55.0",
+            "version": null
           },
           {
-            "ref": "v2.53.0"
+            "ref": "v2.53.0",
+            "version": null
           }
         ],
-        "suggested_refs": []
+        "suggested_refs": [],
+        "served": null
       }
     }
   ],
@@ -107,8 +124,10 @@
         "lower_seconds": 5,
         "upper_seconds": 15,
         "sample_count": 5,
-        "source": "same_repository_refs"
-      }
+        "source": "same_repository_refs",
+        "elapsed_seconds": null
+      },
+      "unavailable_reason": null
     }
   ],
   "path_warnings": []

@@ -460,6 +460,81 @@ mod selected_evidence {
     }
 
     #[test]
+    fn shared_preparation_groups_aliases_and_keeps_nested_advice_with_hits() {
+        let explicit = "github:owner/repo@release";
+        for (pending, aliases, expected) in [
+            (
+                vec!["npm:cold", "npm:cold"],
+                vec!["npm:cold"],
+                "Requested: npm:cold\n      Search hosted documentation instead: site:docs.example.test",
+            ),
+            (
+                vec!["npm:cold", "npm:alias", "npm:cold"],
+                vec!["npm:cold", "npm:alias"],
+                "Requested: npm:cold\n      Search hosted documentation instead: site:docs.example.test\n    Requested: npm:alias",
+            ),
+            (
+                vec![explicit],
+                vec![explicit, "npm:alias"],
+                "Requested: github:owner/repo@release\n    Requested: npm:alias",
+            ),
+        ] {
+            let mut fixture: Value = serde_json::from_str(include_str!(
+                "../../githits-api/tests/fixtures/grep-selected.json"
+            ))
+            .unwrap();
+            let mut requested = vec!["npm:express".to_owned(), "site:expressjs.com".to_owned()];
+            let mut inputs = Vec::new();
+            for target in pending {
+                inputs.push(json!({
+                    "input_index":requested.len(), "target":target,"reason":"repository_indexing","retryable":true,
+                    "progress_ref":"private-progress",
+                    "suggested_site_targets":(target=="npm:cold" && !inputs.is_empty()).then_some(["site:docs.example.test"])
+                }));
+                requested.push(target.to_owned());
+            }
+            fixture["unavailable_targets"] = json!(inputs);
+            fixture["indexing_estimates"] = json!([{
+                "kind":"repository","targets":aliases,"repo_url":"https://github.com/owner/repo",
+                "commit_sha":"b".repeat(40),"estimate":{"lower_seconds":100,"upper_seconds":120}
+            }]);
+            let page: GrepResponse = serde_json::from_value(fixture).unwrap();
+            for syntax in [GrepSyntax::Mcp, GrepSyntax::Cli] {
+                let text = text::render(
+                    &page,
+                    &requested,
+                    GrepTextOptions {
+                        syntax,
+                        width: 160,
+                        color: false,
+                    },
+                );
+                assert!(text.contains(expected), "{text}");
+                assert_eq!(text.matches("estimated total: 100-120s").count(), 1);
+                assert_eq!(text.matches("Requested: ").count(), aliases.len());
+                assert!(text.find("Preparing:").unwrap() < text.find("[1]").unwrap());
+                assert!(!text.contains("private-progress"));
+            }
+        }
+    }
+
+    #[test]
+    fn documentation_work_alongside_hits_offers_a_fresh_search_without_a_retryable_input() {
+        let mut fixture: Value = serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/grep-selected.json"
+        ))
+        .unwrap();
+        fixture["indexing_estimates"] = json!([{"kind":"documentation","targets":["site:docs.example.test"],"unavailable_reason":"no_history"}]);
+        fixture["next_cursor"] = Value::Null;
+        fixture["traversal"] = json!("complete");
+        let page: GrepResponse = serde_json::from_value(fixture).unwrap();
+        let text = render(&page, GrepSyntax::Mcp);
+        assert!(text.contains("site:docs.example.test (preparing documentation, no estimate yet)"));
+        assert!(text.contains("To check for newer results, repeat this grep."));
+        assert!(text.contains("Use wait_timeout_ms=30000; omit cursor."));
+    }
+
+    #[test]
     fn pending_work_retains_aliases_and_ref_only_alternatives() {
         // Recorded pending page with the selected groups transcribed from the
         // corresponding production tool response and opaque references replaced.
