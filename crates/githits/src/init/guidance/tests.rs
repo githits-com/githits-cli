@@ -45,7 +45,7 @@ fn markers_preserve_surrounding_bytes() {
             let before = before.replace('\n', eol);
             let orphan = format!("{before}{marker}{eol}My instructions  {eol}");
             let new = block::install(&orphan, false, false).unwrap();
-            assert!(block::current(&new, false));
+            assert!(block::current(&new, false, false));
             assert_eq!(block::install(&new, false, false), None);
             assert_eq!(block::remove(&new, false), Some(orphan));
             let stale = format!("{before}{}{eol}Tail  {eol}\t", old.replace('\n', eol));
@@ -91,7 +91,7 @@ fn cli_block_never_replaces_another_block() {
     );
     for kept in [&GUIDANCE.block[..], previous_mcp, "my own GitHits notes"] {
         assert_eq!(block::install(&file(kept), false, true), None);
-        assert!(block::current(&file(kept), true));
+        assert!(block::current(&file(kept), false, true));
     }
     assert_eq!(
         block::install(&file(&GUIDANCE.cli_block), false, true),
@@ -102,11 +102,66 @@ fn cli_block_never_replaces_another_block() {
             block::install(&file(replaced), false, false).unwrap(),
             file(&GUIDANCE.block)
         );
-        assert!(!block::current(&file(replaced), false));
+        assert!(!block::current(&file(replaced), false, false));
     }
     let cli_vscode = block::install("", true, true).unwrap();
     assert!(cli_vscode.starts_with(GUIDANCE.cli_vscode_header.trim()));
     assert_eq!(block::remove(&cli_vscode, true).unwrap(), "");
+    // Whitespace edits make a CLI block the user's own.
+    let edited = format!("    {}\n", GUIDANCE.cli_block);
+    assert_eq!(block::install(&file(&edited), false, true), None);
+    // Header-like text is only disposable in the VS Code user file.
+    let headed = format!(
+        "{}\n\n{marker}\n{}\n{marker}\n",
+        GUIDANCE.cli_vscode_header, GUIDANCE.block
+    );
+    assert_eq!(
+        block::remove(&headed, false).unwrap(),
+        format!("{}\n", GUIDANCE.cli_vscode_header)
+    );
+}
+
+#[test]
+fn previous_block_after_orphan_upgrades_with_any_line_ending() {
+    let marker = &GUIDANCE.marker;
+    let previous = "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.";
+    for eol in ["\n", "\r\n"] {
+        for bom in ["", "\u{feff}"] {
+            let original = format!("{bom}Intro{eol}{marker}{eol}User text{eol}");
+            let prior = format!("{original}{eol}{marker}{eol}{previous}{eol}{marker}{eol}");
+            let upgraded = block::install(&prior, false, false).unwrap();
+            assert!(upgraded.contains(&format!("{eol}User text{eol}")));
+            assert!(block::current(&upgraded, false, false));
+            assert!(block::current(&upgraded, false, true));
+            assert_eq!(block::install(&upgraded, false, false), None);
+            assert_eq!(block::remove(&upgraded, false).unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn block_change_swaps_only_an_exact_githits_header() {
+    let marker = &GUIDANCE.marker;
+    let with =
+        |header: &str, body: &str| format!("{}\n\n{marker}\n{body}\n{marker}\n", header.trim());
+    let (mcp, cli) = (&GUIDANCE.vscode_header, &GUIDANCE.cli_vscode_header);
+    let mcp_file = with(mcp, &GUIDANCE.block);
+    assert_eq!(
+        block::install(&with(cli, &GUIDANCE.cli_block), true, false).unwrap(),
+        mcp_file
+    );
+    assert_eq!(
+        block::install(&with(cli, &GUIDANCE.block), true, false).unwrap(),
+        mcp_file
+    );
+    assert!(block::current(&mcp_file, true, false));
+    assert!(!block::current(&with(cli, &GUIDANCE.block), true, false));
+    let custom = with("---\nname: Mine\n---", &GUIDANCE.cli_block);
+    assert_eq!(
+        block::install(&custom, true, false).unwrap(),
+        with("---\nname: Mine\n---", &GUIDANCE.block)
+    );
+    assert_eq!(block::install(&mcp_file, true, true), None);
 }
 
 #[test]
@@ -140,7 +195,7 @@ fn recover_orphan_after_older_setup() {
         let prior = format!("{original}\n{marker}\n{body}\n{marker}\n");
         assert_eq!(block::remove(&prior, false).unwrap(), original);
         let new = block::install(&prior, false, false).unwrap_or(prior);
-        assert!(block::current(&new, false));
+        assert!(block::current(&new, false, false));
         assert_eq!(block::remove(&new, false).unwrap(), original);
     }
 }
@@ -731,7 +786,11 @@ fn empty_instruction_target_survives_selected_or_unselected_alias() {
         assert!(alias.is_symlink());
         assert_eq!(fs::read(&alias).unwrap(), b"");
         success(Plan::new(&[("claude-code", Remote)], Project, base, false).install());
-        assert!(block::current(&fs::read_to_string(&target).unwrap(), false));
+        assert!(block::current(
+            &fs::read_to_string(&target).unwrap(),
+            false,
+            false
+        ));
     }
 }
 

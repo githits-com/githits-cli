@@ -98,7 +98,7 @@ pub(super) async fn run(
         outcome,
         paths,
         || flow.retry(options),
-        "CLI skill verification failed.",
+        "CLI skill or instruction verification failed.",
         false,
     ));
     report::sections(catalog, paths, &result, &selected);

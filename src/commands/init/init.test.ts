@@ -6293,7 +6293,8 @@ describe("initAction", () => {
       "retains callback port and browser choice after timeout (browser %s)",
       async (browser) => {
         const deps = await createUnauthLoginDeps()();
-        deps.authService.startCallbackServer = mock(async () => ({
+        deps.authService.startCallbackServer = mock(async (port: number) => ({
+          port,
           result: new Promise<never>(() => {}),
           close: async () => {},
         }));
@@ -6761,8 +6762,9 @@ describe("initAction", () => {
         const authService =
           dependencyAttempts === 1
             ? createMockAuthService({
-                startCallbackServer: mock(() =>
+                startCallbackServer: mock((port: number) =>
                   Promise.resolve({
+                    port: port || 49152,
                     result: Promise.resolve({
                       type: "oauth_error" as const,
                       message: "OAuth attempt cancelled",
