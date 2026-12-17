@@ -623,8 +623,13 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "Full advisory report: githits vulns --verbose --json -- 'GHSA-example'",
     "Full reports: add --details for selected package advisories.",
   ].join("\n");
-  expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({
-    known: ["standalone advisory report action"],
+  expect(
+    compareVulnerabilityText(
+      cliWithActions.replace(/Full advisory report: .*\n/, ""),
+      cliWithActions,
+    ),
+  ).toEqual({
+    known: [],
     unexpected: ["terminal text"],
   });
   const withRelated = [
@@ -2104,7 +2109,7 @@ it("isolates missing REST sample fields while preserving the negative decision",
     ).unexpected,
   ).toEqual([]);
   expect(
-    compareVulnerabilityText(native, reference + "\n  [2] unrelated source")
+    compareVulnerabilityText(native, `${reference}\n  [2] unrelated source`)
       .unexpected,
   ).toEqual(["terminal text"]);
   expect(compareVulnerabilityText(base, reference).unexpected).toEqual([

@@ -3832,9 +3832,9 @@ export function compareVulnerabilityText(
       )?.[0];
       if (sources && !actual.includes("Advisory sources\n")) {
         const references = new Set(
-          Array.from(sample.matchAll(/\[([\d,]+)\]/g), ([, ids]) =>
-            ids!.split(","),
-          ).flat(),
+          sample
+            .match(/\[\d+(?:,\d+)*\]/g)
+            ?.flatMap((ids) => ids.slice(1, -1).split(",")),
         );
         const entries = Array.from(
           sources.matchAll(/^ {2}\[(\d+)\]/gm),
@@ -3870,15 +3870,6 @@ export function compareVulnerabilityText(
     );
     expected = expected.replace(
       /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
-      "",
-    );
-  }
-  const directSource =
-    /^Full advisory report: githits vulns --verbose --json -- [^\n]+$/m;
-  if (!directSource.test(actual) && directSource.test(expected)) {
-    known.push("standalone advisory report action");
-    expected = expected.replace(
-      /\nFull advisory report: githits vulns --verbose --json -- [^\n]+/,
       "",
     );
   }
