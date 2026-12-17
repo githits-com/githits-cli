@@ -5235,6 +5235,8 @@ mod vulnerability_batch {
     #[test]
     fn both_batch_hosts_rank_publications_and_preserve_verbose_evidence() {
         let mut affected = result(0, "affected", Some("4.0.6"));
+        affected["assessment"]["assessment_reasons"] =
+            json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
         let finding = &mut affected["assessment"]["findings"][0];
         finding["severity_score"] = json!(8.0);
         finding["advisory_publications"] = json!([
@@ -5302,7 +5304,11 @@ mod vulnerability_batch {
                         text.contains("unresolved: Uncertain range Check upstream"),
                         verbose
                     );
-                    assert_eq!(text.contains("SHIPPED_COMPONENTS_INCOMPLETE"), verbose);
+                    assert!(!text.contains("SHIPPED_COMPONENTS_INCOMPLETE"));
+                    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(!words.contains("FUTURE_REASON"));
+                    assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
+                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
                 }
             }
         }

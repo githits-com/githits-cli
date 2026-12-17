@@ -229,3 +229,50 @@ it("retains version-specific upstream status and both branches without deciding 
     ),
   ).toEqual(rows.map((r) => r.assessment));
 });
+
+it("keeps a confirmed disagreement complete and hides unknown reason codes", async () => {
+  const assessment = {
+    version: "13.0.7",
+    assessmentStatus: "affected",
+    assessmentComplete: true,
+    assessmentReasons: ["reviewed_fix_disagreement", "future_reason"],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 1,
+    unknownVulnerabilityCount: 0,
+    findings: [],
+    upgradePaths: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      { assessment },
+      {
+        assessment: {
+          ...assessment,
+          version: "0.33.0",
+          assessmentComplete: false,
+          assessmentReasons: ["future_reason"],
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const width of [40, 80]) {
+      const { output, failed } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["npm:glob@13.0.7", "npm:axios@0.33.0"], {}),
+        { surface, width },
+      );
+      const text = output.replace(/\s+/g, " ");
+      expect(failed).toBe(0);
+      expect(text).toContain("1/2 complete, 1 incomplete");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(2);
+      expect(text).not.toMatch(/future_reason/i);
+      expect(
+        text.split("Some advisory results could not be determined."),
+      ).toHaveLength(2);
+    }
+});

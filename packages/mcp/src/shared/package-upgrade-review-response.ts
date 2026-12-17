@@ -51,9 +51,10 @@ import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 import {
+  assessmentExplanations,
   formatAssessmentUncertainty,
-  formatVulnerabilityAssessmentReason,
   isAssessmentStatusImplied,
+  reviewedFixNotice,
 } from "./vulnerability-assessment.js";
 
 export type VersionDelta =
@@ -1528,14 +1529,10 @@ function formatAdvisoryProse(advisory: UpgradeAdvisorySummary): string {
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  if (advisory.assessmentReasons?.length)
-    parts.push(
-      safeRiskText(
-        advisory.assessmentReasons
-          .map(formatVulnerabilityAssessmentReason)
-          .join("; "),
-      ),
-    );
+  const notice = reviewedFixNotice(advisory.assessmentReasons);
+  if (notice) parts.push(notice);
+  const reasons = assessmentExplanations(advisory.assessmentReasons);
+  if (reasons.length) parts.push(reasons.join("; "));
   if (advisory.summary) parts.push(advisory.summary);
   if (advisory.fixedIn?.length)
     parts.push(`fixed in ${advisory.fixedIn.join(", ")}`);

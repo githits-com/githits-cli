@@ -362,7 +362,14 @@ impl VulnerabilityOutcome {
 
     fn assessment_notice(&self, options: VulnerabilityTextOptions) -> String {
         let mut blocks = Vec::new();
-        let reasons = self
+        if let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons)
+            && !visible_advisories(&self.advisories, options)
+                .iter()
+                .any(|row| reviewed_fix_notice(&row.assessment_reasons).is_some())
+        {
+            blocks.push(wrap_indented(notice, options.width));
+        }
+        let mut reasons = self
             .summary
             .assessment_reasons
             .iter()
@@ -370,8 +377,15 @@ impl VulnerabilityOutcome {
                 !(self.summary.assessment_status == "unsupported"
                     && reason.eq_ignore_ascii_case("UNSUPPORTED_NATIVE_CORPUS"))
             })
-            .map(|reason| assessment_reason(reason))
+            .filter_map(|reason| assessment_reason(reason))
             .collect::<Vec<_>>();
+        if reasons.is_empty()
+            && self.summary.assessment_complete == Some(false)
+            && self.summary.coverage_gaps.is_empty()
+            && self.summary.assessment_status != "unsupported"
+        {
+            reasons.push(INCOMPLETE_ASSESSMENT);
+        }
         if !reasons.is_empty() && (options.verbose || self.summary.coverage_gaps.is_empty()) {
             blocks.push(wrap_indented(
                 &format!("{}.", reasons.join(". ")),
@@ -762,6 +776,10 @@ impl VulnerabilityOutcome {
                     &" ".repeat(prefix.len() + 1),
                 ));
             };
+            let notice = reviewed_fix_notice(&row.assessment_reasons);
+            if let Some(notice) = notice {
+                detail("reason", notice);
+            }
             if row.assessment_status == "affected" {
                 if !row.matched_affected_version_ranges.is_empty() {
                     detail("matched", &list(&row.matched_affected_version_ranges));
@@ -782,8 +800,20 @@ impl VulnerabilityOutcome {
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
                 detail("reason", "This finding could not be evaluated.");
             } else {
-                for reason in &row.assessment_reasons {
-                    detail("reason", &assessment_reason(reason));
+                let mut reasons = row
+                    .assessment_reasons
+                    .iter()
+                    .filter_map(|r| assessment_reason(r))
+                    .peekable();
+                if row.assessment_status.eq_ignore_ascii_case("unknown")
+                    && reasons.peek().is_none()
+                    && notice.is_none()
+                    && !row.assessment_reasons.is_empty()
+                {
+                    detail("reason", &format!("{INCOMPLETE_ASSESSMENT}."));
+                }
+                for reason in reasons {
+                    detail("reason", reason);
                 }
             }
             if options.verbose
@@ -866,25 +896,32 @@ enum AdvisoryStyle {
     Related,
 }
 
+fn visible_advisories(
+    rows: &[VulnerabilityAdvisory],
+    options: VulnerabilityTextOptions,
+) -> &[VulnerabilityAdvisory] {
+    if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
+        rows
+    } else {
+        &rows[..rows.len().min(usize::from(super::MCP_PREVIEW))]
+    }
+}
+
 fn advisory_list(
     links: &mut Links,
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
     style: AdvisoryStyle,
 ) -> String {
-    let count = if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
-        rows.len()
-    } else {
-        rows.len().min(usize::from(super::MCP_PREVIEW))
-    };
-    let labels: Vec<_> = rows[..count].iter().map(severity_label).collect();
+    let visible = visible_advisories(rows, options);
+    let labels: Vec<_> = visible.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
-    let mut blocks: Vec<_> = rows[..count]
+    let mut blocks: Vec<_> = visible
         .iter()
         .zip(labels)
         .map(|(row, label)| advisory_text(links, row, &label, label_width, options, style))
         .collect();
-    let hidden = rows.len() - count;
+    let hidden = rows.len() - visible.len();
     if hidden > 0 {
         let hint = format!("... (+{hidden} more; use verbose=true or format=json)");
         blocks.push(
@@ -967,19 +1004,24 @@ fn advisory_text(
             lines.push(wrap_words(&summary, options.width, "    ", "    "));
         }
     }
+    if let Some(notice) = reviewed_fix_notice(&row.assessment_reasons) {
+        lines.push(wrap_words(notice, options.width, "    ", "    "));
+    }
     let incomplete = row.assessment_complete == Some(false) && style != AdvisoryStyle::Related;
+    let reasons = row
+        .assessment_reasons
+        .iter()
+        .filter_map(|r| assessment_reason(r))
+        .collect::<Vec<_>>()
+        .join("; ");
     if incomplete {
-        let reasons = if row.assessment_reasons.is_empty() {
-            "Some advisory results could not be determined".into()
+        let message = if reasons.is_empty() {
+            INCOMPLETE_ASSESSMENT
         } else {
-            row.assessment_reasons
-                .iter()
-                .map(|r| assessment_reason(r))
-                .collect::<Vec<_>>()
-                .join("; ")
+            &reasons
         };
         lines.push(wrap_words(
-            &format!("{reasons}."),
+            &format!("{message}."),
             options.width,
             "    ",
             "  ",
@@ -1000,16 +1042,8 @@ fn advisory_text(
         }
     };
     let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
-    if !row.assessment_reasons.is_empty() && !affecting && !incomplete {
-        detail(
-            &mut lines,
-            "reason",
-            row.assessment_reasons
-                .iter()
-                .map(|reason| assessment_reason(reason))
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+    if !reasons.is_empty() && !affecting && !incomplete {
+        detail(&mut lines, "reason", reasons);
     }
     let ranges = row.affected_version_display.as_ref();
     let show_match = concise
@@ -1155,15 +1189,13 @@ fn evidence_lines(
             if e.complete { "" } else { "; incomplete" }
         ),
     );
-    if !e.reasons.is_empty() {
-        push(
-            "      Reason:",
-            &e.reasons
-                .iter()
-                .map(|r| assessment_reason(r))
-                .collect::<Vec<_>>()
-                .join("; "),
-        );
+    let reasons = e
+        .reasons
+        .iter()
+        .filter_map(|r| assessment_reason(r))
+        .collect::<Vec<_>>();
+    if !reasons.is_empty() {
+        push("      Reason:", &reasons.join("; "));
     }
     let mut location = Vec::new();
     if let Some(url) = &e.repository_url {
@@ -1254,26 +1286,30 @@ fn unknown_hint(scope: VulnerabilityScope, syntax: VulnerabilitySyntax) -> &'sta
     }
 }
 
-pub(crate) fn assessment_reason(reason: &str) -> String {
-    match reason.to_ascii_uppercase().as_str() {
-        "SOURCE_NOT_ASSESSED" => {
-            "Some advisory assessments are not available for this release".into()
-        }
-        "SOURCE_PREPARING" => "Some advisory assessments are still running".into(),
-        "SOURCE_INCOMPLETE" => "Some advisory results could not be determined".into(),
-        "SOURCE_UNAVAILABLE" => "Some advisory data is unavailable".into(),
+pub(crate) const INCOMPLETE_ASSESSMENT: &str = "Some advisory results could not be determined";
+
+/// A source disagreement explains an affected finding, independent of completeness.
+pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
+    reasons.iter().any(|reason| reason.eq_ignore_ascii_case("REVIEWED_FIX_DISAGREEMENT"))
+        .then_some("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.")
+}
+
+pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
+    Some(match reason.to_ascii_uppercase().as_str() {
+        "SOURCE_NOT_ASSESSED" => "Some advisory assessments are not available for this release",
+        "SOURCE_PREPARING" => "Some advisory assessments are still running",
+        "SOURCE_INCOMPLETE" => INCOMPLETE_ASSESSMENT,
+        "SOURCE_UNAVAILABLE" => "Some advisory data is unavailable",
         "RELATED_APPLICABILITY_UNPROVED" => {
-            "Related findings are not established as affecting this package".into()
+            "Related findings are not established as affecting this package"
         }
-        "UNSUPPORTED_NATIVE_CORPUS" => {
-            "Advisory corpus coverage is incomplete for this registry".into()
-        }
-        "LOOKUP_FAILED" => "Advisory lookup failed".into(),
-        "INVALID_VERSION" => "Version could not be evaluated".into(),
-        "INVALID_RANGE" => "Advisory range could not be evaluated".into(),
-        "MISSING_RANGES" => "Advisory has no affected ranges".into(),
-        _ => prose(reason),
-    }
+        "UNSUPPORTED_NATIVE_CORPUS" => "Advisory corpus coverage is incomplete for this registry",
+        "LOOKUP_FAILED" => "Advisory lookup failed",
+        "INVALID_VERSION" => "Version could not be evaluated",
+        "INVALID_RANGE" => "Advisory range could not be evaluated",
+        "MISSING_RANGES" => "Advisory has no affected ranges",
+        _ => return None,
+    })
 }
 
 fn wrap_indented(value: &str, width: usize) -> String {

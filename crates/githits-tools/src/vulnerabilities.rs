@@ -6,8 +6,10 @@ pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
 mod text;
 
+pub(crate) use text::{
+    INCOMPLETE_ASSESSMENT, assessment_reason, compact_coverage_gaps, reviewed_fix_notice,
+};
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
-pub(crate) use text::{assessment_reason, compact_coverage_gaps};
 
 use crate::{ApiError, Format, Target, ToolError};
 use githits_api::{

@@ -80,10 +80,12 @@ import {
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import {
+  assessmentExplanations,
   formatAdvisoryAssessment,
   formatAssessmentUncertainty,
-  formatVulnerabilityAssessmentReason,
+  incompleteAssessment,
   isAssessmentStatusImplied,
+  reviewedFixNotice,
 } from "./vulnerability-assessment.js";
 
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
@@ -1282,14 +1284,23 @@ export function formatPackageVulnerabilitiesTerminal(
         .filter(Boolean)
         .join("\n")
     : undefined;
-  const reasons = (payload.summary.assessmentReasons ?? []).filter(
-    (reason) =>
-      payload.summary.assessmentStatus !== "UNSUPPORTED" ||
-      reason !== "UNSUPPORTED_NATIVE_CORPUS",
+  const directNotice = reviewedFixNotice(payload.summary.assessmentReasons);
+  const showNotice =
+    directNotice &&
+    !visibleAdvisories(payload.advisories ?? [], verbose, surface).some((row) =>
+      reviewedFixNotice(row.assessmentReasons),
+    );
+  const reasons = assessmentExplanations(
+    (payload.summary.assessmentReasons ?? []).filter(
+      (reason) =>
+        payload.summary.assessmentStatus !== "UNSUPPORTED" ||
+        reason !== "UNSUPPORTED_NATIVE_CORPUS",
+    ),
   );
   const gaps = payload.summary.coverageGaps ?? [];
   const gapCount = gaps.length;
   const assessmentNotice = [
+    ...(showNotice ? [directNotice] : []),
     ...(report.paginationComplete === false
       ? [
           "Results changed during pagination; shown findings are incomplete. Run the report again for a complete list.",
@@ -1299,15 +1310,7 @@ export function formatPackageVulnerabilitiesTerminal(
     (verbose || gapCount === 0) &&
     (reasons.length > 0 ||
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
-      ? [
-          reasons.length
-            ? reasons
-                .map(
-                  (reason) => `${formatVulnerabilityAssessmentReason(reason)}.`,
-                )
-                .join(" ")
-            : "Some advisory results could not be determined.",
-        ]
+      ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
     ...(gapCount && !verbose
       ? [
@@ -2609,6 +2612,16 @@ function formatBreakdownParts(
 // Advisory rendering
 // --------------------------------------------------------------------
 
+function visibleAdvisories(
+  advisories: LeanAdvisory[],
+  verbose: boolean,
+  surface: VulnerabilitiesTextSurface,
+): LeanAdvisory[] {
+  return verbose || surface === "cli"
+    ? advisories
+    : advisories.slice(0, DEFAULT_ADVISORY_CAP);
+}
+
 function formatAdvisoryList(
   advisories: LeanAdvisory[],
   verbose: boolean,
@@ -2619,10 +2632,7 @@ function formatAdvisoryList(
   publicationLinks: AdvisoryPublicationLinks,
   releaseCheck = false,
 ): string {
-  const renderedAdvisories =
-    verbose || surface === "cli"
-      ? advisories
-      : advisories.slice(0, DEFAULT_ADVISORY_CAP);
+  const renderedAdvisories = visibleAdvisories(advisories, verbose, surface);
   const labelWidth = Math.max(
     ...renderedAdvisories.map((a) => severityColumnLabel(a).length),
   );
@@ -2790,17 +2800,23 @@ function formatAdvisoryLines(
       );
     }
   }
+  const notice = reviewedFixNotice(advisory.assessmentReasons);
+  if (notice)
+    lines.push(
+      ...wrapTerminalProse(
+        "    " + notice,
+        normaliseTerminalWidth(terminalWidth),
+        "    ",
+      ),
+    );
+  const reasons = assessmentExplanations(advisory.assessmentReasons).join("; ");
   if (
     advisory.assessmentComplete === false &&
     advisory.relationship !== "RELATED"
   ) {
-    const reasons = (advisory.assessmentReasons ?? [])
-      .map(formatVulnerabilityAssessmentReason)
-      .map(sanitizeProse)
-      .join("; ");
     lines.push(
       ...wrapTerminalProse(
-        `    ${reasons || "Some advisory results could not be determined"}.`,
+        `    ${reasons || incompleteAssessment}.`,
         normaliseTerminalWidth(terminalWidth),
       ),
     );
@@ -2813,7 +2829,7 @@ function formatAdvisoryLines(
     lines.push(`    ${label.padEnd(detailWidth)} ${value}`);
   };
   if (
-    advisory.assessmentReasons?.length &&
+    reasons &&
     (advisory.assessmentComplete !== false ||
       advisory.relationship === "RELATED") &&
     formatAdvisoryAssessment(
@@ -2821,13 +2837,7 @@ function formatAdvisoryLines(
       advisory.affectsInspectedVersion,
     ) !== "affects this version"
   ) {
-    pushRow(
-      "reason",
-      advisory.assessmentReasons
-        .map(formatVulnerabilityAssessmentReason)
-        .map(sanitizeProse)
-        .join("; "),
-    );
+    pushRow("reason", reasons);
   }
   const showMatch =
     concise &&
@@ -2955,10 +2965,8 @@ function formatEvidenceLines(
   const lines = [
     `    Evidence: ${human(evidence.kind)} | ${human(evidence.relationship)} | ${sanitizeIdentity(evidence.sourceId)} | ${human(evidence.assessmentStatus)}${evidence.complete ? "" : "; incomplete"}`,
   ];
-  if (evidence.reasons.length)
-    lines.push(
-      `      Reason: ${evidence.reasons.map(formatVulnerabilityAssessmentReason).map(sanitizeProse).join("; ")}`,
-    );
+  const reasons = assessmentExplanations(evidence.reasons);
+  if (reasons.length) lines.push("      Reason: " + reasons.join("; "));
   const location = [
     evidence.repositoryUrl
       ? sanitizeIdentity(evidence.repositoryUrl)
@@ -3316,18 +3324,20 @@ function formatTransitiveOccurrence(
   const labelStart = lines[0]?.indexOf(paddedLabel) ?? 0;
   lines[0] = `${lines[0]?.slice(0, labelStart) ?? ""}${coloredLabel}${" ".repeat(paddedLabel.length - label.length)}${lines[0]?.slice(labelStart + paddedLabel.length) ?? ""}`;
 
-  if (
-    !occurrence.affectsResolvedVersion &&
-    occurrence.assessmentReasons?.length
-  ) {
-    for (const reason of occurrence.assessmentReasons)
-      lines.push(
-        ...formatFreeDetail(
-          "reason",
-          formatVulnerabilityAssessmentReason(reason),
-          options.terminalWidth,
-        ),
-      );
+  const notice = reviewedFixNotice(occurrence.assessmentReasons);
+  if (notice)
+    lines.push(...formatFreeDetail("reason", notice, options.terminalWidth));
+  if (!occurrence.affectsResolvedVersion) {
+    const reasons = assessmentExplanations(occurrence.assessmentReasons);
+    if (
+      !reasons.length &&
+      occurrence.assessmentReasons?.length &&
+      !notice &&
+      occurrence.assessmentStatus === "UNKNOWN"
+    )
+      reasons.push(incompleteAssessment + ".");
+    for (const reason of reasons)
+      lines.push(...formatFreeDetail("reason", reason, options.terminalWidth));
   }
   if (occurrence.affectsResolvedVersion) {
     lines.push(

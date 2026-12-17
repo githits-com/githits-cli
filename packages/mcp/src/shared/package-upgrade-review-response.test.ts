@@ -1296,7 +1296,7 @@ describe("upgrade unknown vulnerability evidence", () => {
         surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown",
       );
       expect(text).toContain("Advisory has no affected ranges");
-      expect(text).toContain("FUTURE_REASON");
+      expect(text).not.toContain("FUTURE_REASON");
       expect(text).toContain("future_code");
       expect(text.split(message)).toHaveLength(2);
     }
@@ -1761,4 +1761,25 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
     expect(text).not.toContain("deprecation unknown");
     expect(text).not.toContain("fixes may no longer arrive");
   }
+});
+
+it("explains reviewed fixes on affected upgrade advisories", () => {
+  const row = structuredClone(formatterReview());
+  row.security.added[0]!.assessmentReasons = [
+    "REVIEWED_FIX_DISAGREEMENT",
+    "FUTURE_REASON",
+  ];
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { surface, terminalWidth },
+      ).replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(2);
+      expect(text).not.toContain("FUTURE_REASON");
+    }
 });

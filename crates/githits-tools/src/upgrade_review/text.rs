@@ -1053,7 +1053,7 @@ impl Text {
                 self.advisory_links
                     .references(advisory.advisory_publications.iter(), usize::MAX)
             );
-            let prose = match (
+            let mut prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
             ) {
@@ -1064,6 +1064,23 @@ impl Text {
                 (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
                 (None, true) => String::new(),
             };
+            if let Some(reasons) = &advisory.assessment_reasons {
+                let mut parts: Vec<_> = crate::vulnerabilities::reviewed_fix_notice(reasons)
+                    .into_iter()
+                    .collect();
+                let explanation = reasons
+                    .iter()
+                    .filter_map(|r| crate::vulnerabilities::assessment_reason(r))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if !explanation.is_empty() {
+                    parts.push(&explanation);
+                }
+                if !prose.is_empty() {
+                    parts.push(&prose);
+                }
+                prose = parts.join(" | ");
+            }
             if prose.is_empty() {
                 self.line(&prefix, "");
             } else {

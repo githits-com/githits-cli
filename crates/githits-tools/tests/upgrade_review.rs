@@ -78,6 +78,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
     let advisory = json!({
+        "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
         "severity_label":"high","fixed_in":[],"is_malicious":false,
         "advisory_publications":[
@@ -281,6 +282,17 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             r#"pkg_changelog {"target":"npm:@fixture/example@1.5"}"#,
         ),
     ] {
+        for width in [40, 80] {
+            let text = outcome.text(UpgradeReviewTextOptions {
+                syntax,
+                width,
+                color: false,
+                verbose: true,
+            });
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
+            assert!(!words.contains("future_reason"));
+        }
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,

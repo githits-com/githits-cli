@@ -1151,7 +1151,10 @@ describe("effective overview assessment facts", () => {
       "RELATED_APPLICABILITY_UNPROVED",
       "Related findings are not established as affecting this package",
     ],
-    ["FUTURE_REASON\u001b[31m", "FUTURE_REASON"],
+    [
+      "FUTURE_REASON\u001b[31m",
+      "Some advisory results could not be determined",
+    ],
   ])(
     "preserves genuine %s uncertainty without a manual-analysis command",
     (reason, explanation) => {
@@ -1274,9 +1277,7 @@ it.each([
     expect(text.includes("Related findings are not established")).toBe(
       assessmentReasons.includes("RELATED_APPLICABILITY_UNPROVED"),
     );
-    expect(text.includes("FUTURE_REASON")).toBe(
-      assessmentReasons.includes("FUTURE_REASON"),
-    );
+    expect(text).not.toContain("FUTURE_REASON");
     expect(buildPackageSummarySuccessPayload(fixture)).toEqual(before);
   },
 );
@@ -1407,4 +1408,30 @@ it("shows security support near the selected identity even for a supported relea
   expect(stale).toContain("unconfirmed");
   expect(stale).not.toContain("support ends");
   expect(stale).toContain("observed 2026-06-01");
+});
+
+it("explains a source disagreement without declaring incomplete coverage", () => {
+  const fixture = happyFixture();
+  fixture.security = {
+    vulnerabilityCount: 1,
+    hasCurrentVulnerabilities: true,
+    assessmentStatus: "AFFECTED",
+    assessmentComplete: true,
+    assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"],
+  };
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        terminalWidth,
+      }).replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(2);
+      expect(text).not.toMatch(
+        /incomplete|FUTURE_REASON|could not be determined/,
+      );
+    }
 });

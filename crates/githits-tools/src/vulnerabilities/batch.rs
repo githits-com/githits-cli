@@ -209,13 +209,25 @@ impl VulnerabilityBatchOutcome<'_> {
                 false,
             );
             let summary_end = lines.len();
+            let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
+            if let Some(notice) = notice {
+                lines.push(notice.into());
+            }
             if options.verbose || assessment.coverage_gaps.is_empty() {
-                lines.extend(
-                    assessment
-                        .assessment_reasons
-                        .iter()
-                        .map(|reason| super::text::assessment_reason(&reason.to_ascii_uppercase())),
-                );
+                let reasons = assessment
+                    .assessment_reasons
+                    .iter()
+                    .filter_map(|reason| super::assessment_reason(reason))
+                    .collect::<Vec<_>>();
+                if !assessment.assessment_complete
+                    && !assessment.assessment_reasons.is_empty()
+                    && notice.is_none()
+                    && reasons.is_empty()
+                    && assessment.coverage_gaps.is_empty()
+                {
+                    lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
+                }
+                lines.extend(reasons.into_iter().map(str::to_owned));
             }
             if options.verbose {
                 for gap in &assessment.coverage_gaps {

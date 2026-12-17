@@ -326,8 +326,9 @@ are only populated for complete lists. An unavailable requested graph is
 Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
 JSON omits nonpositive or absent severity scores, false malware flags,
 implied statuses and empty reasons. It preserves unfamiliar
-status and reason strings. Text omits reasons on confirmed matches and
-points to the host's unknown-scope option when unresolved rows are excluded.
+status and reason strings. Text explains a reported fix disagreement on confirmed
+matches and omits unrecognized assessment reasons. It points to the host's
+unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed

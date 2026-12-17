@@ -1049,3 +1049,33 @@ async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplica
         }
     }
 }
+
+#[tokio::test]
+async fn overview_disagreement_does_not_change_completeness() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    fixture["security"] = json!({"selected_version_affected":true,"affected_vulnerability_count":1,"assessment_status":"affected","unknown_vulnerability_count":0,"assessment_complete":true,"assessment_reasons":["reviewed_fix_disagreement","future_reason"]});
+    let report = Target::parse("npm:tiny")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture.to_string(),
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    for width in [40, 80] {
+        let text = format_text(
+            &report,
+            TextOptions {
+                width,
+                ..Default::default()
+            },
+        );
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
+        assert!(!words.contains("incomplete") && !words.contains("future_reason"));
+    }
+}

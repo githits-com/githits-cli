@@ -366,18 +366,25 @@ fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<S
     let Some(security) = &report.security else {
         return Vec::new();
     };
+    let mut lines = Vec::new();
+    if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
+        security.assessment_reasons.as_deref().unwrap_or_default(),
+    ) {
+        lines.push(wrap(notice, width, true));
+    }
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
     if !verbose
         && gaps
             .iter()
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
-        return crate::vulnerabilities::compact_coverage_gaps(gaps)
-            .iter()
-            .map(|line| wrap(line, width, true))
-            .collect();
+        lines.extend(
+            crate::vulnerabilities::compact_coverage_gaps(gaps)
+                .iter()
+                .map(|line| wrap(line, width, true)),
+        );
+        return lines;
     }
-    let mut lines = Vec::new();
     for gap in gaps {
         let mut explanation = format!("{} {}", gap.message, gap.next_step);
         if let Some(retry) = &gap.retry_at {
@@ -397,11 +404,17 @@ fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<S
             .filter(|reason| {
                 !unsupported || !reason.eq_ignore_ascii_case("unsupported_native_corpus")
             })
-            .map(|reason| crate::vulnerabilities::assessment_reason(reason))
+            .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
             .collect::<Vec<_>>();
         if !reasons.is_empty() {
             lines.push(wrap(&format!("{}.", reasons.join("; ")), width, true));
-        } else if !unsupported && security.unknown_vulnerability_count == 0 {
+        } else if !unsupported
+            && (security.unknown_vulnerability_count == 0
+                || security
+                    .assessment_reasons
+                    .as_ref()
+                    .is_some_and(|r| !r.is_empty()))
+        {
             lines.push(wrap(
                 "Some advisory results could not be determined.",
                 width,
