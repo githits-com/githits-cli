@@ -30,6 +30,9 @@ Each fragment contains:
 3. User impact, compatibility, migration, or operational action, identifying
    the affected artifact when the scope is not obvious.
 
+The bullet is the final public release note. A pull request that makes another
+pending fragment wrong corrects it. `changes/README.md` has the writing rules.
+
 Keep `none` explicit for unaffected artifacts; that is the signal that an
 independent package release is not required. When another public package is
 added, add it to `changes/README.md`, fragment validation, and every new

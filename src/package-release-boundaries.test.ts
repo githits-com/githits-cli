@@ -141,6 +141,8 @@ describe("package release boundaries", () => {
       expect(body).toMatch(
         /^- \*\*[^*\n]+\*\* - \S[^\n]*(?:\n {2,}\S[^\n]*)*$/,
       );
+      // Fragments become public release notes, which do not name our backend.
+      expect(body).not.toMatch(/pkgseer/i);
     }
   });
 
