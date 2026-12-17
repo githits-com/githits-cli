@@ -483,7 +483,10 @@ Only explicit verbose requests select `selected_version.license_info.artifacts`.
 This can initiate acquisition of missing originals. Native output preserves the
 archive URL, raw member path, original availability and SHA-256. It omits the
 reader revision, an implementation detail absent from the public response.
-Neither host requests file content.
+The public response carries one nullable SHA-256 per archive. The shared formatter
+copies it into each file's JSON retrieval coordinates and uses the inspection
+status for the recorded checkout state. An unknown digest stays null in JSON
+and appears as unavailable in text. Neither host requests file content.
 
 Compact text requests only the advisory history total. JSON and verbose text
 also request `advisory_history.recent`. JSON retains the public explanation

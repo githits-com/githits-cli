@@ -277,7 +277,7 @@ pub struct LicenseObservation {
 
 #[derive(Debug, Deserialize)]
 pub struct LicenseInspection {
-    pub state: String,
+    pub status: String,
     pub causes: Vec<String>,
 }
 
@@ -296,25 +296,17 @@ pub struct LicenseRead {
     pub path: Option<String>,
 }
 
-#[derive(Debug, Deserialize, serde::Serialize)]
-#[serde(rename_all(serialize = "camelCase"))]
+#[derive(Debug, Deserialize)]
 pub struct LicenseArtifact {
     pub archive_url: String,
+    pub archive_sha256: Option<String>,
     pub files: Vec<LicenseArtifactFile>,
 }
 
-#[derive(Debug, Deserialize, serde::Serialize)]
-#[serde(rename_all(serialize = "camelCase"))]
+#[derive(Debug, Deserialize)]
 pub struct LicenseArtifactFile {
-    pub original_available: bool,
-    pub retrieval: LicenseRetrieval,
-}
-
-#[derive(Debug, Deserialize, serde::Serialize)]
-#[serde(rename_all(serialize = "camelCase"))]
-pub struct LicenseRetrieval {
     pub path: Option<String>,
-    pub archive_sha256: String,
+    pub available: bool,
 }
 
 #[derive(Debug, Deserialize)]

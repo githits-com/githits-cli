@@ -45,7 +45,7 @@ pub(super) fn project(info: &LicenseInfo) -> Value {
         result["repositoryInspectionAttempt"] = json!(
             info.inspection
                 .as_ref()
-                .map(|attempt| json!({"state":attempt.state,"cause":attempt.causes}))
+                .map(|attempt| json!({"state":attempt.status,"cause":attempt.causes}))
         );
         result["repositoryEvidence"] = json!(info.repository.as_ref().map(|repo| json!({
             "repositoryUrl":repo.repository_url, "commitSha":repo.commit_sha,"status":repo.status,
@@ -56,9 +56,25 @@ pub(super) fn project(info: &LicenseInfo) -> Value {
         })));
     }
     if let Some(artifacts) = &info.artifacts {
-        result["publishedArtifacts"] = json!(artifacts);
+        result["publishedArtifacts"] =
+            Value::Array(artifacts.iter().map(project_archive).collect());
     }
     result
+}
+
+// Existing CLI and MCP consumers read retrieval coordinates per file.
+fn project_archive(archive: &githits_api::LicenseArtifact) -> Value {
+    let files = archive
+        .files
+        .iter()
+        .map(|file| {
+            json!({
+                "originalAvailable": file.available,
+                "retrieval": {"path": file.path, "archiveSha256": archive.archive_sha256}
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"archiveUrl":archive.archive_url, "files":files})
 }
 
 pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> String {
@@ -118,12 +134,11 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
         );
         for file in &archive.files {
             let member = file
-                .retrieval
                 .path
                 .as_deref()
                 .map(quote_operand)
                 .unwrap_or_else(|| "path unavailable".into());
-            let availability = if file.original_available {
+            let availability = if file.available {
                 "available"
             } else {
                 "unavailable"
@@ -131,7 +146,10 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
             lines.push(format!("  Member: {} (original {availability})", member));
             add(
                 &mut lines,
-                format!("Archive SHA-256: {}", file.retrieval.archive_sha256),
+                format!(
+                    "Archive SHA-256: {}",
+                    archive.archive_sha256.as_deref().unwrap_or("unavailable")
+                ),
             );
         }
     }
@@ -159,7 +177,7 @@ pub(super) fn text(info: &LicenseInfo, width: usize, syntax: ReadSyntax) -> Stri
         }
     }
     if let Some(attempt) = &info.inspection {
-        let history = std::iter::once(&attempt.state)
+        let history = std::iter::once(&attempt.status)
             .chain(&attempt.causes)
             .map(String::as_str)
             .collect::<Vec<_>>()

@@ -1071,14 +1071,15 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
             {"field":"licenses","scope":"repository_manifest","statements":[]},
             {"field":"license","scope":"release","statements":[long,url]}
         ],
-        "inspection":{"state":"future_state","causes":["http_error","404"]},
+        "inspection":{"status":"future_state","causes":["http_error","404"]},
         "repository":{"repository_url":"https://github.com/example/project","commit_sha":sha,"status":"future_status",
             "blockers":["LICENSES","block\u{7f}er"],"files":[{"target":target,"path":"licenses/  NOTICE"},{"target":target,"path":"-file:12"},{"target":target,"path":null},{"target":target,"path":"a\u{85}\"b"}]},
-        "artifacts":[{"archive_url":"https://example.org/pkg.zip","files":[
-            {"original_available":true,"retrieval":{"path":"./License  Terms.txt","archive_sha256":"a".repeat(64)}},
-            {"original_available":false,"retrieval":{"path":null,"archive_sha256":"a".repeat(64)}},
-            {"original_available":false,"retrieval":{"path":"x\u{85}y","archive_sha256":"a".repeat(64)}}
-        ]}]
+        "artifacts":[{"archive_url":"https://example.org/pkg.zip","archive_sha256":"a".repeat(64),"files":[
+            {"available":true,"path":"./License  Terms.txt"},
+            {"available":false,"path":null},
+            {"available":false,"path":"x\u{85}y"}
+        ]},{"archive_url":"https://example.org/unknown.zip","archive_sha256":null,
+            "files":[{"available":false,"path":null}]}]
     });
     let package = Target::parse("npm:tiny").unwrap();
     let result = package
@@ -1114,7 +1115,19 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
         repo["files"][2]["readTarget"].get("path"),
         Some(&Value::Null)
     );
-    let file = &info["publishedArtifacts"][0]["files"][0];
+    assert_eq!(
+        info["publishedArtifacts"][1]["files"][0]["retrieval"].get("archiveSha256"),
+        Some(&Value::Null)
+    );
+    let archive = &info["publishedArtifacts"][0];
+    assert_eq!(archive["archiveUrl"], "https://example.org/pkg.zip");
+    assert_eq!(
+        archive["files"][1],
+        json!({
+            "originalAvailable":false, "retrieval":{"path":null,"archiveSha256":"a".repeat(64)}
+        })
+    );
+    let file = &archive["files"][0];
     assert_eq!(
         file,
         &json!({"originalAvailable":true,"retrieval":{"path":"./License  Terms.txt","archiveSha256":"a".repeat(64)}})
@@ -1157,6 +1170,7 @@ async fn license_observations_keep_repository_paths_and_archive_coordinates_exac
         assert!(text.contains(r#"Member: "./License  Terms.txt" (original available)"#));
         assert!(text.contains("Member: path unavailable (original unavailable)"));
         assert!(text.contains("Recorded checkout: future_state / http_error / 404"));
+        assert!(text.contains("Archive SHA-256: unavailable"));
         assert!(!text.contains("reader revision"));
     }
     let license = &mut fixture["selected_version"]["license_info"];
