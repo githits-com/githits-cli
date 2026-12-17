@@ -724,3 +724,41 @@ async fn detailed_overview_projects_license_and_history_without_claiming_release
     assert!(text.contains("License context  MIT"));
     assert!(!text.contains("License evidence"));
 }
+
+#[tokio::test]
+async fn facet_retry_guidance_follows_the_reported_flag_and_existing_message() {
+    for (retryable, detail, expected) in [
+        (Some(true), "Lookup timed out.", 1),
+        (Some(true), "Lookup timed out. Try again.", 1),
+        (Some(true), "Retry after refresh.", 0),
+        (Some(false), "Lookup failed.", 0),
+        (None, "Lookup failed.", 0),
+    ] {
+        let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["facet_errors"] = json!([{
+            "facet":"security","code":"UPSTREAM_ERROR","detail":detail,"retryable":retryable
+        }]);
+        let result = Target::parse("npm:tiny")
+            .unwrap()
+            .run(
+                &TestApi {
+                    groups: COMPACT,
+                    fixture: &fixture.to_string(),
+                },
+                Format::Text,
+                false,
+            )
+            .await
+            .unwrap();
+        let text = format_text(
+            &result,
+            TextOptions {
+                width: 40,
+                ..Default::default()
+            },
+        );
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains(detail));
+        assert_eq!(words.matches("Try again.").count(), expected, "{text}");
+    }
+}

@@ -5997,6 +5997,7 @@ fn pkg_info_keeps_a_throttled_overview_on_stdout_and_signals_partial_success() {
             let text = String::from_utf8(output.stdout).unwrap();
             assert!(text.contains("express @ 5.3.0"));
             assert_eq!(text.matches("RATE_LIMITED").count(), 1);
+            assert_eq!(text.matches("Try again.").count(), 1);
             assert!(text.contains("Recent changelogs, Selected-release vulnerability assessment"));
         }
     }

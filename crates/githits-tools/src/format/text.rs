@@ -226,7 +226,10 @@ pub(super) fn format_package_text(
         sections.extend(notice);
     }
     let mut throttled = Vec::new();
+    let mut retryable = false;
+    let mut retry_guidance = false;
     for failure in &report.facet_errors {
+        retryable |= failure.retryable == Some(true);
         let label = match failure.facet.as_str() {
             "package.github_repository" => "GitHub metadata",
             "selected_version.registry_repository" => "Registry provenance",
@@ -239,6 +242,7 @@ pub(super) fn format_package_text(
         if failure.code == "RATE_LIMITED" {
             throttled.push(label);
         } else {
+            retry_guidance |= crate::has_retry_guidance(&failure.detail);
             sections.push(wrap(
                 &format!("{label} ({}): {}", failure.code, failure.detail),
                 width,
@@ -255,6 +259,9 @@ pub(super) fn format_package_text(
             width,
             false,
         ));
+    }
+    if retryable && !retry_guidance {
+        sections.push("Try again.".into());
     }
     if result.verbose {
         if let Some(info) = &release.license_info {
