@@ -261,7 +261,8 @@ actions and retry times. Verbose text shows the messages and
 recovery steps. Verbose JSON preserves the check, reason, message, next step,
 and any advisory ID and retry time under `summary.coverageGaps`.
 Both offer a typed retry when the API supplies published version alternatives.
-Every selected advisory page includes `vulnerabilities.evidence`. The package
+Advisory pages include `vulnerabilities.evidence` except when the combined
+page supplies only the bundled source order for non-verbose text. The package
 and upgrade reports share publisher attribution, URL validation and reference
 numbering. Compact release checks prefer the representative publisher over
 an alias or mirror. Verbose reports include individual checks, assessment
@@ -311,9 +312,9 @@ In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed
 higher fix when available, and original links. Verbose text skips a repeated
-publisher fix when the nearest fix already gives the entire list. It does not expose graph
-calculation time, per-package excluded counts, full historical advisory
-ranges, dates, or the full list of checked higher fixes.
+publisher fix when the nearest fix already gives the entire list.
+The API does not expose graph calculation time, per-package excluded counts,
+full historical advisory ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
 and unknown feed coverage semantics. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
