@@ -65,9 +65,13 @@ without resolving/probing MCP configuration. It offers only verified skill roots
 project skill support is independent of MCP project support. It reviews exact,
 deduplicated paths, authenticates with existing CLI login/recovery, then writes
 and verifies `githits-code` and `githits-package` plus their reference files.
-Existing MCP settings, other skills and instruction files are retained. No
-MCP/onboarding skill or MCP-first instruction block is added. The skills use a
-CLI binary or `npx`; init does not install a global binary.
+It also writes the CLI-only managed block (`cliBlock`) into the instruction
+file of each selected agent that has one at that scope, when that file has no
+GitHits block yet. An existing
+block that is not a CLI block, including the MCP block or a block the user
+edited, is kept unchanged. Existing MCP settings and other skills are retained.
+No MCP/onboarding skill is added. The skills use a CLI binary or `npx`; init
+does not install a global binary.
 
 Skills are integral to this route, so there is no second guidance selector.
 Combining it with `--no-guidance` fails immediately, before scope selection or
@@ -373,16 +377,26 @@ writing. Edits that would also change an alias elsewhere leave the file intact.
 
 ## Supporting MCP guidance
 
-Guided setup writes a managed GitHits block into each selected agent's
-instruction file. `GITHITS_GUIDANCE_BLOCK` in
-`src/commands/init/guidance-assets.ts` owns this text. It directs agents to use
-GitHits for open-source dependency navigation, research, docs, examples, and
-package questions, including vulnerabilities, upgrade reviews, changelogs, and
-diffs. Agents inspect workspace, private, and modified code locally. They read
-`githits-mcp` before external lookups and call `quick_start` once per session
-before other GitHits tools if the skill is absent. If GitHits is unavailable or
-lacks the required version or content, agents use another source and state the
-gap. The skill tells agents to skip `quick_start` when it is already loaded.
+Guided MCP setup writes a managed GitHits block into each selected agent's
+instruction file. `crates/githits/data/init-guidance.json` owns both block
+variants for the TypeScript and native init:
+
+- `block` (MCP setups) says to use GitHits first for public dependency code and
+  docs, including installed dependencies, and for examples, research, package
+  data, vulnerabilities, changelogs, upgrade reviews and version diffs. Agents
+  load `githits-mcp`, or call `quick_start` once per session if it is absent.
+- `cliBlock` (direct CLI setup) says to use the GitHits CLI first and to load
+  `githits-code`, with `githits-package` for package questions.
+
+Both continue with the same two paragraphs: treat GitHits as the dependency checkout and keep lookups within the
+normal workflow; when GitHits is unavailable or lacks the content, use another
+source and state the gap, and inspect project, private or modified code and
+local diagnostics locally. A tree has one GitHits block per file. MCP setup
+replaces a CLI block; CLI setup never replaces another block, so a configured
+MCP block wins. The VS Code user file uses `vscodeHeader` or `cliVscodeHeader`
+accordingly; replacing the block also swaps a header that is exactly the other
+GitHits header, and uninstall deletes that file when only either header
+remains. Other instruction files never treat a header as disposable.
 
 Rerun guided `githits init` with the intended agents selected to replace an
 older managed block. Local MCP startup refreshes eligible installed skill
@@ -394,8 +408,8 @@ Markdown code fence. The first complete pair owns its text. Setup inserts before
 leaving that marker untouched. Older setup could append a block after an
 orphan. For exactly three markers, prefer the last pair if only it contains
 a shipped block. Keep the SHA-256 digest of each outgoing block body in
-`historicalBlockHashes` in `crates/githits/data/init-guidance.json` when
-changing the current block. Hash the exact UTF-8 body without marker lines
+`historicalBlockHashes` (MCP) or `historicalCliBlockHashes` (CLI) in
+`crates/githits/data/init-guidance.json` when changing a current block. Hash the exact UTF-8 body without marker lines
 or a final newline.
 
 Uninstall removes the managed block and preserves the remaining instruction

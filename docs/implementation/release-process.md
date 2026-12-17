@@ -347,10 +347,10 @@ These are test builds without publisher signatures or notarization. Checksums
 detect corruption, they do not establish publisher identity.
 
 ```sh
-case "$(uname -s)" in
-  Linux) archive=githits-x86_64-unknown-linux-musl.tar.gz
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-aarch64) archive="githits-$(uname -m)-unknown-linux-musl.tar.gz"
          sha256sum -c "$archive.sha256" ;;
-  Darwin) archive=githits-aarch64-apple-darwin.tar.gz
+  Darwin-*) archive=githits-aarch64-apple-darwin.tar.gz
           shasum -a 256 -c "$archive.sha256" ;;
   *) false ;;
 esac &&
@@ -372,8 +372,30 @@ bin="$HOME/.local/githits-preview/githits"
 "$bin" pkg info npm:express
 ```
 
-The preview shares existing credentials and settings. Run `"$bin" login` if
-needed, including when a recovery message suggests npm login. Disable
+On Windows, run PowerShell 7 from the download directory. This selects the
+native architecture even in an emulated shell.
+
+```powershell
+$cpu = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+  "X64" { "x86_64" }
+  "Arm64" { "aarch64" }
+  default { throw "Unsupported architecture" }
+}
+$archive = "githits-$cpu-pc-windows-msvc.tar.gz"
+$expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch" }
+$dir = Join-Path $HOME "githits-preview"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+tar.exe -xzf $archive -C $dir
+if ($LASTEXITCODE) { throw "Extraction failed" }
+$bin = Join-Path $dir "githits.exe"
+& $bin --version
+& $bin pkg info npm:express
+```
+
+The preview shares existing credentials and settings. If you need to sign in,
+use the preview executable even when a recovery message suggests npm login.
+Run `"$bin" login` on POSIX or `& $bin login` in PowerShell. Disable
 other GitHits servers for the test session and restart the agent after
 setup. For Claude Code, run this from the test project to keep the absolute
 path in your local settings.
@@ -382,12 +404,19 @@ path in your local settings.
 claude mcp add --scope local githits-preview -- "$bin" mcp
 ```
 
-For Codex, add this to `~/.codex/config.toml`, replacing `/path/githits`
-with the absolute path printed by `"$bin" mcp` in a terminal.
+In PowerShell use the executable path stored in `$bin`.
+
+```powershell
+claude mcp add --scope local githits-preview -- $bin mcp
+```
+
+For Codex, add the following to `~/.codex/config.toml`. Replace `/path/githits`
+with the absolute path printed by `"$bin" mcp` on POSIX or `& $bin mcp` in
+PowerShell. Keep the single quotes so Windows backslashes stay literal.
 
 ```toml
 [mcp_servers.githits-preview]
-command = "/path/githits"
+command = '/path/githits'
 args = ["mcp"]
 ```
 
@@ -402,7 +431,8 @@ and package vulnerability reports can lack per-artifact evidence. See the
 ### Creating a preview
 
 Run **Native preview** on main with **publish** unchecked for Actions artifacts
-only. PRs changing the workflow, setup smoke test or target table also run
+only. PRs changing the workflow, notice generator or license inputs,
+setup smoke test or target table also run
 these read-only checks. For each publication, obtain the repository owner's explicit approval
 in the release conversation for the main commit and its tag and prerelease.
 Check **publish** only for that approved dispatch. The run records the actor
@@ -450,10 +480,11 @@ reach the child twice. Redirected stdin cannot enter guided prompts.
 
 Run **Unsigned native npm rehearsal** manually from the default branch with
 the full 40-character commit SHA to test. The workflow checks out that SHA
-with read-only access. It exports disposable build trees, verifies the
-committed version and derives two successive patch versions for the native
-candidate and TypeScript rollback. It never pushes these versions or uses
-registry credentials.
+with read-only access. It uses the selected revision’s `packaged` profile,
+or `release` for revisions that predate it. It exports disposable build trees,
+verifies the committed version and derives two successive patch versions for
+the native candidate and TypeScript rollback. It never pushes these versions
+or uses registry credentials.
 
 Each build uploads its executable, third-party notices and manifest in a tar archive. The
 collector validates the target set, revision, version, binary and notice hashes

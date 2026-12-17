@@ -14,9 +14,13 @@ import { FileSystemServiceImpl } from "../../services/filesystem-service.js";
 import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
 import {
   GITHITS_GUIDANCE_BLOCK as body,
+  GITHITS_CLI_GUIDANCE_BLOCK as cliBody,
+  GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER as cliVscodeHeader,
   GITHITS_SKILL_SOURCE_PATHS,
   GITHITS_GUIDANCE_MARKER as marker,
+  GITHITS_VSCODE_INSTRUCTIONS_HEADER as vscodeHeader,
 } from "./guidance-assets.js";
+import { isCliGuidanceBody } from "./guidance-block.js";
 import { unprotectedGuidance } from "./guidance-paths.js";
 import {
   executeManagedBlockSetup,
@@ -41,7 +45,10 @@ describe("instruction preservation", () => {
       const installed = mergeManagedBlock(original, marker, body);
       if (installed.status !== "added") throw new Error(installed.status);
       expect(installed.content).toBe(
-        original.replace(marker, [marker, body, marker, marker].join(eol)),
+        original.replace(
+          marker,
+          [marker, body.replaceAll("\n", eol), marker, marker].join(eol),
+        ),
       );
       expect(mergeManagedBlock(installed.content, marker, body).status).toBe(
         "already_configured",
@@ -67,7 +74,9 @@ describe("instruction preservation", () => {
       ].join(eol);
       const result = mergeManagedBlock(original, marker, body);
       if (result.status !== "updated") throw new Error(result.status);
-      expect(result.content).toBe(original.replace("old", body));
+      expect(result.content).toBe(
+        original.replace("old", body.replaceAll("\n", eol)),
+      );
       expect(mergeManagedBlock(result.content, marker, body).status).toBe(
         "already_configured",
       );
@@ -102,6 +111,138 @@ describe("instruction preservation", () => {
       status: "updated",
       content: original.replace("one", body),
     });
+  });
+});
+
+describe("guidance block variants", () => {
+  const cliOnly = { keepNonCliBlock: true };
+  const file = (text: string): string =>
+    `Notes\n\n${marker}\n${text}\n${marker}\n`;
+  const previousMcpBlock =
+    "Use GitHits for open-source dependency code navigation, research, documentation, package data, vulnerabilities, upgrade reviews, changelogs, code diffs between versions or refs, and package dependencies. You can also use it to inspect locally installed open-source dependencies more effectively. Use it for OSS examples and package questions too. Read the `githits-mcp` skill before external lookups; if absent, call GitHits `quick_start` once per session before other GitHits tools. Inspect workspace, private and modified code locally. If GitHits is unavailable or lacks the needed version or content, use another source and state the gap.";
+
+  it("names the CLI skills only in the CLI block", () => {
+    expect(cliBody).toContain("`githits-code`");
+    expect(cliBody).toContain("`githits-package`");
+    expect(cliBody).not.toContain("githits-mcp");
+    expect(cliBody).not.toContain("quick_start");
+    expect(body).toContain("`githits-mcp`");
+    expect(body).toContain("`quick_start`");
+    expect(body).not.toContain("githits-code");
+    expect(isCliGuidanceBody(cliBody)).toBe(true);
+    expect(isCliGuidanceBody(body)).toBe(false);
+  });
+
+  it("shares the checkout and fallback paragraphs between both blocks", () => {
+    expect(body.split("\n\n").slice(1)).toEqual(cliBody.split("\n\n").slice(1));
+  });
+
+  it("adds the CLI block where no GitHits block exists", () => {
+    expect(
+      mergeManagedBlock("Notes\n", marker, cliBody, undefined, cliOnly),
+    ).toEqual({ status: "added", content: file(cliBody) });
+  });
+
+  it.each([
+    ["the current MCP block", body],
+    ["the previous MCP block", previousMcpBlock],
+    ["a block the user edited", "my own GitHits notes"],
+  ])("keeps %s during CLI-only setup", (_name, existing) => {
+    expect(
+      mergeManagedBlock(file(existing), marker, cliBody, undefined, cliOnly),
+    ).toEqual({ status: "already_configured" });
+  });
+
+  it("recognizes an installed CLI block as configured", () => {
+    expect(
+      mergeManagedBlock(file(cliBody), marker, cliBody, undefined, cliOnly),
+    ).toEqual({ status: "already_configured" });
+  });
+
+  it("replaces a CLI block and the previous MCP block during MCP setup", () => {
+    for (const existing of [cliBody, previousMcpBlock])
+      expect(mergeManagedBlock(file(existing), marker, body)).toEqual({
+        status: "updated",
+        content: file(body),
+      });
+  });
+
+  it("deletes a VS Code file that only kept either GitHits header", () => {
+    for (const header of [vscodeHeader, cliVscodeHeader])
+      expect(
+        removeManagedBlock(
+          `${header}\n\n${marker}\n${cliBody}\n${marker}\n`,
+          marker,
+          vscodeHeader,
+        ),
+      ).toEqual({ status: "removed", content: "" });
+  });
+
+  it("keeps header-like text in files without a GitHits header", () => {
+    const source = `${cliVscodeHeader}\n\n${marker}\n${body}\n${marker}\n`;
+    expect(removeManagedBlock(source, marker)).toEqual({
+      status: "removed",
+      content: `${cliVscodeHeader}\n`,
+    });
+  });
+
+  for (const eol of ["\n", "\r\n"])
+    for (const bom of ["", "﻿"])
+      it(`upgrades a previous block after an orphan with ${JSON.stringify(eol)}${bom ? " and a BOM" : ""}`, () => {
+        const original = `${bom}${["Intro", marker, "User text", ""].join(eol)}`;
+        const prior = `${original}${eol}${[marker, previousMcpBlock, marker, ""].join(eol)}`;
+        const upgraded = mergeManagedBlock(prior, marker, body);
+        if (upgraded.status !== "updated") throw new Error(upgraded.status);
+        expect(upgraded.content).toContain(`${eol}User text${eol}`);
+        for (const [next, options] of [
+          [body, {}],
+          [cliBody, cliOnly],
+        ] as const)
+          expect(
+            mergeManagedBlock(
+              upgraded.content,
+              marker,
+              next,
+              undefined,
+              options,
+            ).status,
+          ).toBe("already_configured");
+        expect(removeManagedBlock(upgraded.content, marker)).toEqual({
+          status: "removed",
+          content: original,
+        });
+      });
+
+  it("keeps a CLI block with whitespace edits during CLI-only setup", () => {
+    const edited = `    ${cliBody}\n`;
+    expect(
+      mergeManagedBlock(file(edited), marker, cliBody, undefined, cliOnly),
+    ).toEqual({ status: "already_configured" });
+  });
+
+  it("swaps only an exact GitHits VS Code header when the block changes", () => {
+    const cliFile = `${cliVscodeHeader}\n\n${marker}\n${cliBody}\n${marker}\n`;
+    const mcpFile = `${vscodeHeader}\n\n${marker}\n${body}\n${marker}\n`;
+    expect(mergeManagedBlock(cliFile, marker, body, vscodeHeader)).toEqual({
+      status: "updated",
+      content: mcpFile,
+    });
+    expect(mergeManagedBlock(mcpFile, marker, body, vscodeHeader).status).toBe(
+      "already_configured",
+    );
+    const stale = `${cliVscodeHeader}\n\n${marker}\n${body}\n${marker}\n`;
+    expect(mergeManagedBlock(stale, marker, body, vscodeHeader)).toEqual({
+      status: "updated",
+      content: mcpFile,
+    });
+    const custom = `---\nname: Mine\n---\n\n${marker}\n${cliBody}\n${marker}\n`;
+    expect(mergeManagedBlock(custom, marker, body, vscodeHeader)).toEqual({
+      status: "updated",
+      content: custom.replace(cliBody, body),
+    });
+    expect(
+      mergeManagedBlock(mcpFile, marker, cliBody, cliVscodeHeader, cliOnly),
+    ).toEqual({ status: "already_configured" });
   });
 });
 
