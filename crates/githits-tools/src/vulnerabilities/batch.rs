@@ -306,20 +306,26 @@ fn version_error(
     if let Some(latest) = details.remove("latest_version") {
         details.insert("latestVersion".into(), latest);
     }
-    let matching_pin = target
-        .trim()
-        .rsplit_once('@')
-        .is_some_and(|(package, version)| {
-            details
-                .get("package")
-                .and_then(Value::as_str)
-                .is_some_and(|name| package.trim().eq_ignore_ascii_case(name.trim()))
-                && details
-                    .get("requestedVersion")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    == Some(version.trim())
-        });
+    let pin = Target::parse(target).ok()?;
+    let package = format!("{}:{}", pin.registry, pin.name);
+    let version = pin.version.as_deref()?;
+    let matching_pin = details
+        .get("package")
+        .and_then(Value::as_str)
+        .is_some_and(|name| package.eq_ignore_ascii_case(name.trim()))
+        && details
+            .get("requestedVersion")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|requested| {
+                // Go adds a tag prefix and Swift removes it in version-miss responses.
+                version == requested
+                    || match pin.registry {
+                        "go" => requested.strip_prefix('v') == Some(version),
+                        "swift" => version.strip_prefix('v') == Some(requested),
+                        _ => false,
+                    }
+            });
     let error = ToolError {
         details: Some(Value::Object(details)),
         ..ToolError::new(

@@ -5473,6 +5473,44 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn version_recovery_matches_canonical_batch_coordinates() {
+        let cases = [
+            ("cargo:serde@99.99.99", "crates:serde", "99.99.99", "1.0.0"),
+            (
+                "go:github.com/gin-gonic/gin@99.99.99",
+                "go:github.com/gin-gonic/gin",
+                "v99.99.99",
+                "v1.0.0",
+            ),
+            (
+                "swift:github.com/apple/swift-nio@v99.99.99",
+                "swift:github.com/apple/swift-nio",
+                "99.99.99",
+                "1.0.0",
+            ),
+        ];
+        let rows: Vec<_> = cases.iter().enumerate().map(|(index, (_,package,requested,suggestion))| {
+            json!({"index":index,"error":{"status":404,"code":"VERSION_NOT_FOUND","detail":"No release found.",
+                "package":package,"requested_version":requested,"available_package_versions":[suggestion]}})
+        }).collect();
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args(cases.map(|case| case.0))
+            .arg("--json")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        for (index, (_, package, _, suggestion)) in cases.iter().enumerate() {
+            assert_eq!(
+                report["results"][index]["details"]["action"],
+                format!("Try: githits pkg vulns {package}@{suggestion} --json")
+            );
+        }
+    }
+
+    #[test]
     fn version_recovery_preserves_alternatives_and_only_retries_the_failed_target() {
         let alternatives = json!([
             "7.20.0",
