@@ -31,6 +31,25 @@ function cargo(args: string[]): string {
   });
 }
 
+// granit-parser puts its inherited licenses in .licenses/ under author names.
+export function isNotice(path: string): boolean {
+  return (
+    /(^|\/)\.?licen[cs]es?\//i.test(path) ||
+    /(^|\/)(licen[cs]e|copying|(?:third[._-]?party[._-]?)?notices?|copyright|unlicense)([._-]|$)/i.test(
+      path,
+    )
+  );
+}
+
+// Rust 1.100.1 src/ci/docker/scripts/musl.sh pins the statically linked libc.
+// https://www.musl-libc.org/releases/musl-1.2.5.tar.gz, musl-1.2.5/COPYRIGHT
+const muslFile = "musl-1.2.5-COPYRIGHT.txt";
+function terms(file: string): string {
+  return readFileSync(join(import.meta.dir, file), "utf8")
+    .replaceAll("\r\n", "\n")
+    .trim();
+}
+
 /** Use the target's normal dependency graph, excluding tests and build tools. */
 export async function platformNotices(triple: string): Promise<string> {
   const { packages }: { packages: Crate[] } = JSON.parse(
@@ -64,16 +83,11 @@ export async function platformNotices(triple: string): Promise<string> {
     const files = (
       await readdir(root, { recursive: true, withFileTypes: true })
     )
-      .filter(
-        (f) =>
-          f.isFile() &&
-          /^(licen[cs]e|copying|(?:third[._-]?party[._-]?)?notices?|copyright|unlicense)([._-]|$)/i.test(
-            f.name,
-          ),
-      )
+      .filter((f) => f.isFile())
       .map((f) =>
         relative(root, join(f.parentPath, f.name)).split(sep).join("/"),
       )
+      .filter(isNotice)
       .sort();
     // These two archives omit the workspace license. Both .cargo_vcs_info.json
     // files point at https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md
@@ -94,6 +108,9 @@ export async function platformNotices(triple: string): Promise<string> {
       owners.push(`${id} (${pkg.license}) — ${file}`);
       texts.set(text, owners);
     }
+  }
+  if (triple.endsWith("-linux-musl")) {
+    texts.set(terms(muslFile), ["musl v1.2.5 — COPYRIGHT"]);
   }
   if (triple.endsWith("-apple-darwin")) {
     assert(
@@ -120,15 +137,14 @@ export function checkNotices(
       /^webpki-root-certs v\S+ \(CDLA-Permissive-2\.0\) — LICENSE$/m.test(text),
       `Missing webpki-root-certs attribution for ${triple}`,
     );
-    const cdla = readFileSync(
-      join(import.meta.dir, "CDLA-Permissive-2.0.txt"),
-      "utf8",
+    const normalized = text.replaceAll("\r\n", "\n");
+    assert(
+      normalized.includes(terms("CDLA-Permissive-2.0.txt")),
+      `Missing full CDLA-Permissive-2.0 terms for ${triple}`,
     );
     assert(
-      text
-        .replaceAll("\r\n", "\n")
-        .includes(cdla.replaceAll("\r\n", "\n").trim()),
-      `Missing full CDLA-Permissive-2.0 terms for ${triple}`,
+      normalized.includes(terms(muslFile)),
+      `Missing musl copyright and license for ${triple}`,
     );
   }
 }

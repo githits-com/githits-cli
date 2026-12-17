@@ -46,7 +46,9 @@ independent of the MCP package.
   library notices from the pinned compiler’s sysroot. The collector checks
   both the executable and notice digests. Verify the notices after unpacking
   each npm tarball. Both Linux packages must include the CDLA-Permissive-2.0
-  text for the bundled root certificates. Pin every optional dependency exactly. Keep the root
+  text for the bundled root certificates and the musl copyright and license.
+  Check the musl version in Rust’s `src/ci/docker/scripts/musl.sh` when
+  upgrading the toolchain. Pin every optional dependency exactly. Keep the root
   engine range, public version export and types, metadata, skills and assistant
   assets. Exclude the TypeScript command bundle, its runtime dependencies,
   private workspace references and extra bins.

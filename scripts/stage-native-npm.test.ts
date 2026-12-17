@@ -12,7 +12,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
-import { checkNotices, noticesFile, stdNotices } from "./native-npm/notices.ts";
+import {
+  checkNotices,
+  isNotice,
+  noticesFile,
+  stdNotices,
+} from "./native-npm/notices.ts";
 import { withCleanup } from "./smoke-cleanup.ts";
 import { stageLauncher } from "./stage-native-npm.ts";
 
@@ -174,13 +179,26 @@ it("launches the matching optional package locally with unchanged streams, argv,
   });
 }, 20000);
 
-const roots =
+it("includes inherited licenses named after their authors", () => {
+  expect(isNotice(".licenses/ChenYuheng-MIT")).toBe(true);
+  expect(isNotice("vendor/licenses/Ethiraric-Apache")).toBe(true);
+  expect(isNotice("src/lib.rs")).toBe(false);
+});
+
+const cdla =
   "webpki-root-certs v1.0.12 (CDLA-Permissive-2.0) — LICENSE\n\n" +
   (await Bun.file(
     join(import.meta.dir, "native-npm/CDLA-Permissive-2.0.txt"),
   ).text());
-it("requires the Linux root attribution and license text", () => {
+const roots =
+  cdla +
+  "\n" +
+  (await Bun.file(
+    join(import.meta.dir, "native-npm/musl-1.2.5-COPYRIGHT.txt"),
+  ).text());
+it("requires the Linux root attribution, license text and musl copyright", () => {
   const linux = targets.find((t) => t.os === "linux")!;
+  expect(() => checkNotices(linux, cdla)).toThrow("Missing musl copyright");
   expect(() => checkNotices(linux, "fixture".repeat(30000))).toThrow(
     new Error(`Missing webpki-root-certs attribution for ${linux.triple}`),
   );
