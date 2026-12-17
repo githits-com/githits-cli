@@ -294,20 +294,56 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
     use nix::errno::Errno;
     use nix::sys::signal::kill;
     use nix::unistd::Pid;
-    use time::PrimitiveDateTime;
-    use time::macros::format_description;
 
     match kill(Pid::from_raw(pid), None) {
         Err(Errno::ESRCH) => return (true, None),
         Err(_) => return (false, None),
         Ok(()) => {}
     }
+    // A signalable setuid process (e.g. login) may hide its start time from
+    // proc_pidinfo. Keep ps for reclaiming another process's lock.
+    #[cfg(target_os = "macos")]
+    let start = if pid == process::id() as i32 {
+        mac_process_start(pid).or_else(|| ps_process_start(pid))
+    } else {
+        ps_process_start(pid)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let start = ps_process_start(pid);
+    (
+        false,
+        start.and_then(|time| unambiguous_start_time(time, &jiff::tz::TimeZone::system())),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn mac_process_start(pid: i32) -> Option<time::OffsetDateTime> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let pid = Pid::from_u32(pid.try_into().ok()?);
+    let mut system = System::new().ok()?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    // sysinfo uses zero for processes without readable start information.
+    // Unknown identity cannot prove PID reuse.
+    let seconds = std::num::NonZeroU64::new(system.process(pid)?.start_time())?;
+    time::OffsetDateTime::from_unix_timestamp(seconds.get().try_into().ok()?).ok()
+}
+
+#[cfg(unix)]
+fn ps_process_start(pid: i32) -> Option<time::OffsetDateTime> {
+    use time::PrimitiveDateTime;
+    use time::macros::format_description;
+
     let mut command = Command::new("ps");
     command
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
         .args(["-p", &pid.to_string(), "-o", "lstart="]);
-    let start = process_output(command).and_then(|(status, output)| {
+    process_output(command).and_then(|(status, output)| {
         if !status.success() {
             return None;
         }
@@ -320,9 +356,8 @@ fn inspect_process(pid: i32) -> (bool, Option<String>) {
             ),
         )
         .ok()?;
-        unambiguous_start_time(parsed.assume_utc(), &jiff::tz::TimeZone::system())
-    });
-    (false, start)
+        Some(parsed.assume_utc())
+    })
 }
 
 #[cfg(unix)]
@@ -470,6 +505,39 @@ mod tests {
         drop(lock);
         assert!(!path.exists());
         assert!(AuthLock::acquire(home.path()).is_ok());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_reused_pid_can_belong_to_a_setuid_process() {
+        // Like login, top can be signalable while its start time is hidden from proc_pidinfo.
+        let mut child = Command::new("/usr/bin/top")
+            .args(["-l", "0", "-pid", &process::id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let expected = ps_process_start(pid);
+        let observed = inspect_process(pid);
+        let _ = child.kill();
+        child.wait().unwrap();
+        let start = expected.expect("ps can inspect top");
+        assert_eq!(
+            observed,
+            (
+                false,
+                unambiguous_start_time(start, &jiff::tz::TimeZone::system())
+            )
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_lock_identity_matches_the_shared_ps_timestamp() {
+        let pid = i32::try_from(process::id()).unwrap();
+        let observed = mac_process_start(pid).expect("current process start time");
+        assert_eq!(Some(observed), ps_process_start(pid));
     }
 
     #[cfg(unix)]
