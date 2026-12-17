@@ -6,7 +6,7 @@ import { join } from "node:path";
 import root from "../../package.json";
 import { targets } from "../../src/cli/native-targets.mjs";
 import { collect, digest } from "./collect.ts";
-import { noticesFile } from "./notices.ts";
+import { noticesFile, stdNotices } from "./notices.ts";
 import { versions } from "./versions.ts";
 
 it("rejects archives with a different commit, version, target or executable before staging", async () => {
@@ -18,7 +18,9 @@ it("rejects archives with a different commit, version, target or executable befo
     const binary = join(dir, target.executable);
     await writeFile(binary, "fixture");
     await writeFile(join(dir, noticesFile), "fixture notices");
+    await writeFile(join(dir, stdNotices), "fixture library notices");
     const manifest = {
+      stdNoticesSha256: await digest(join(dir, stdNotices)),
       noticesSha256: await digest(join(dir, noticesFile)),
       commit: "expected",
       version: versions(root.version).candidate,
@@ -39,6 +41,7 @@ it("rejects archives with a different commit, version, target or executable befo
           `${field}/${target.triple}.tar.gz`,
           "manifest.json",
           noticesFile,
+          stdNotices,
           target.executable,
         ],
         { cwd: dir },

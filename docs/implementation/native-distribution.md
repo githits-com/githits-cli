@@ -40,9 +40,10 @@ independent of the MCP package.
   on a private session bus. Both Linux targets must pass.
 - [Stage](../../scripts/stage-native-npm.ts) a restricted
   `@githits/cli-<os>-<cpu>` package per executable with `LICENSE`,
-  `THIRD-PARTY-NOTICES.txt` and `bin/githits[.exe]`. The build host uses
+  `THIRD-PARTY-NOTICES.txt`, `COPYRIGHT-library.html` and `bin/githits[.exe]`. The build host uses
   the target's locked Cargo dependency tree and local source files to gather
-  licenses and attributions, including nested notices. The collector checks
+  licenses and attributions, including nested notices. It copies the standard
+  library notices from the pinned compiler’s sysroot. The collector checks
   both the executable and notice digests. Verify the notices after unpacking
   each npm tarball. Both Linux packages must include the CDLA-Permissive-2.0
   text for the bundled root certificates. Pin every optional dependency exactly. Keep the root

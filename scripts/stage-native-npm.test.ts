@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
-import { checkNotices, noticesFile } from "./native-npm/notices.ts";
+import { checkNotices, noticesFile, stdNotices } from "./native-npm/notices.ts";
 import { withCleanup } from "./smoke-cleanup.ts";
 import { stageLauncher } from "./stage-native-npm.ts";
 
@@ -180,12 +180,18 @@ const roots =
     join(import.meta.dir, "native-npm/CDLA-Permissive-2.0.txt"),
   ).text());
 it("requires the Linux root attribution and license text", () => {
-  expect(() => checkNotices("linux", roots.split("\n")[0]!)).toThrow();
-  expect(() => checkNotices("linux", roots.split("\n")[2]!)).toThrow();
+  const linux = targets.find((t) => t.os === "linux")!;
+  expect(() => checkNotices(linux, "fixture".repeat(30000))).toThrow(
+    new Error(`Missing webpki-root-certs attribution for ${linux.triple}`),
+  );
+  expect(() => checkNotices(linux, roots.split("\n")[0]!)).toThrow();
+  expect(() => checkNotices(linux, roots.split("\n")[2]!)).toThrow();
   expect(() =>
-    checkNotices("linux", roots.split("\n").slice(0, 3).join("\n")),
+    checkNotices(linux, roots.split("\n").slice(0, 3).join("\n")),
   ).toThrow();
-  expect(() => checkNotices("win32", "  ")).toThrow();
+  expect(() =>
+    checkNotices(targets.find((t) => t.os === "win32")!, "  "),
+  ).toThrow();
 });
 
 it.skipIf(process.platform === "win32")(
@@ -201,6 +207,10 @@ it.skipIf(process.platform === "win32")(
       for (const target of targets) {
         const dir = join(input, target.triple);
         await mkdir(join(dir, "bin"), { recursive: true });
+        await writeFile(
+          join(dir, stdNotices),
+          "<title>Copyright notices for The Rust Standard Library</title></html>",
+        );
         await writeFile(join(dir, target.executable), target.triple);
         await writeFile(
           join(dir, noticesFile),
@@ -254,6 +264,7 @@ it.skipIf(process.platform === "win32")(
             .split("\n")
             .sort(),
         ).toEqual([
+          `package/${stdNotices}`,
           "package/LICENSE",
           `package/${noticesFile}`,
           `package/${target.executable}`,

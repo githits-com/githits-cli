@@ -419,8 +419,9 @@ The published bunup build still ships the TypeScript CLI. For a local
 rehearsal on a POSIX collection host, run
 `bun scripts/stage-native-npm.ts <collected> <tarballs>` with a verified
 executable at `<collected>/<triple>/bin/githits[.exe]` and its matching
-`<collected>/<triple>/THIRD-PARTY-NOTICES.txt` per target and an
-empty output directory. The script stages outside the workspace and packs
+`THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` in each target
+folder. Supply an empty output directory. The script stages outside the
+workspace and packs
 offline with lifecycle scripts disabled. It compares extracted file lists,
 bytes and executable permissions with the staged inputs. It never publishes.
 

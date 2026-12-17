@@ -4,6 +4,15 @@ import { readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 
+export const stdNotices = "COPYRIGHT-library.html";
+export function stdNoticesPath(): string {
+  const sysroot = execFileSync("rustc", ["--print", "sysroot"], {
+    cwd: join(import.meta.dir, "../.."),
+    encoding: "utf8",
+  }).trim();
+  return join(sysroot, "share/doc/rust", stdNotices);
+}
+
 export const noticesFile = "THIRD-PARTY-NOTICES.txt";
 
 interface Crate {
@@ -101,12 +110,15 @@ export async function platformNotices(triple: string): Promise<string> {
     .join("\n--------\n\n");
 }
 
-export function checkNotices(os: string, text: string): void {
-  assert(text.trim(), "Missing third-party notices");
+export function checkNotices(
+  { os, triple }: { os: string; triple: string },
+  text: string,
+): void {
+  assert(text.trim(), `Missing third-party notices for ${triple}`);
   if (os === "linux") {
-    assert.match(
-      text,
-      /^webpki-root-certs v\S+ \(CDLA-Permissive-2\.0\) — LICENSE$/m,
+    assert(
+      /^webpki-root-certs v\S+ \(CDLA-Permissive-2\.0\) — LICENSE$/m.test(text),
+      `Missing webpki-root-certs attribution for ${triple}`,
     );
     const cdla = readFileSync(
       join(import.meta.dir, "CDLA-Permissive-2.0.txt"),
@@ -116,7 +128,7 @@ export function checkNotices(os: string, text: string): void {
       text
         .replaceAll("\r\n", "\n")
         .includes(cdla.replaceAll("\r\n", "\n").trim()),
-      "Missing full CDLA-Permissive-2.0 terms",
+      `Missing full CDLA-Permissive-2.0 terms for ${triple}`,
     );
   }
 }

@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import root from "../package.json";
 import { targets } from "../src/cli/native-targets.mjs";
 
-import { checkNotices, noticesFile } from "./native-npm/notices.ts";
+import { checkNotices, noticesFile, stdNotices } from "./native-npm/notices.ts";
 
 const checkout = resolve(import.meta.dir, "..");
 const { dependencies, devDependencies, scripts, workspaces, ...metadata } =
@@ -105,9 +105,10 @@ async function stagePlatform(
     os: [target.os],
     cpu: [target.cpu],
     license: root.license,
-    files: [target.executable, noticesFile],
+    files: [target.executable, noticesFile, stdNotices],
   });
   await copyFile(join(checkout, "LICENSE"), join(dir, "LICENSE"));
+  await copyFile(join(input, stdNotices), join(dir, stdNotices));
   await copyFile(join(input, noticesFile), join(dir, noticesFile));
   await copyFile(join(input, target.executable), join(dir, target.executable));
   await chmod(join(dir, target.executable), 0o755);
@@ -152,7 +153,7 @@ async function pack(
   const pkg = join(unpack, "package");
   assert.deepEqual(await packageFiles(pkg), files);
   if (platform)
-    checkNotices(platform.os, await readFile(join(pkg, noticesFile), "utf8"));
+    checkNotices(platform, await readFile(join(pkg, noticesFile), "utf8"));
   for (const file of files)
     assert.equal(
       await digest(join(pkg, file)),
@@ -172,10 +173,14 @@ export async function stageNativePackages(
     targets.map((t) => t.triple).sort(),
   );
   for (const t of targets) {
-    checkNotices(
-      t.os,
-      await readFile(join(input, t.triple, noticesFile), "utf8"),
+    const library = await readFile(join(input, t.triple, stdNotices), "utf8");
+    assert(
+      library.includes(
+        "<title>Copyright notices for The Rust Standard Library</title>",
+      ) && library.trimEnd().endsWith("</html>"),
+      `Missing Rust standard library notices for ${t.triple}`,
     );
+    checkNotices(t, await readFile(join(input, t.triple, noticesFile), "utf8"));
   }
   const temp = await mkdtemp(join(tmpdir(), "githits-npm-"));
   try {
