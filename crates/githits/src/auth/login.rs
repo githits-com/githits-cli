@@ -240,7 +240,7 @@ impl LoginArgs {
                 if matches!(error.failure.code, "TIMEOUT" | "NETWORK") {
                     return Err(exchange_transport_failure(*error.failure));
                 }
-                if login_action(&error.failure).is_some() {
+                if error.failure.code == "RATE_LIMITED" || login_action(&error.failure).is_some() {
                     return Err(finish_failure(*error.failure));
                 }
                 return Err(protocol_error(format!(
@@ -349,7 +349,7 @@ fn finish_failure(mut error: Failure) -> Failure {
 }
 
 fn start_failure(mut error: Failure) -> Failure {
-    if login_action(&error).is_some() {
+    if error.code == "RATE_LIMITED" || login_action(&error).is_some() {
         error.message = format!("Could not start sign-in: {}", error.message);
         return error;
     }
@@ -373,6 +373,10 @@ fn login_action(error: &Failure) -> Option<&str> {
 }
 
 pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
+    if error.code == "RATE_LIMITED" {
+        super::write_stderr(crate::error_text(error, crate::terminal::stderr_width(80)));
+        return;
+    }
     if let Some(action) = login_action(error) {
         use std::io::IsTerminal;
         let text = format!("{}\n\n{action}", error.message);
@@ -404,7 +408,7 @@ fn write_login_error(message: &str) {
 pub(super) fn needs_login_recovery(error: &Failure) -> bool {
     !matches!(
         error.code,
-        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
+        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT" | "RATE_LIMITED"
     )
 }
 

@@ -29,7 +29,13 @@ enum ActionCommand {
 }
 
 #[derive(Args)]
-#[command(args_override_self = true, disable_help_subcommand = true)]
+#[command(
+    args_override_self = true,
+    disable_help_subcommand = true,
+    after_help = "Choose hosted MCP, local MCP or direct CLI use with skills. Review the
+selected agents and follow their sign-in steps. Claude Desktop connects
+through the GitHits directory."
+)]
 pub(crate) struct InitArgs {
     #[command(subcommand)]
     command: Option<ActionCommand>,

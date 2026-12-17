@@ -20,7 +20,13 @@ use std::{
 };
 
 #[derive(clap::Args)]
-#[command(args_override_self = true)]
+#[command(
+    args_override_self = true,
+    after_help = "Choose user or project settings. Project removal leaves user settings and
+guidance intact. Use --keep-guidance to keep skills and instructions.
+Disconnect Claude connectors in Claude. Stored credentials remain until you run
+  githits logout"
+)]
 pub(crate) struct UninstallArgs {
     /// Remove GitHits from all configured tools without prompting.
     #[arg(short = 'y', long)]

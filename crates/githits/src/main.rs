@@ -49,8 +49,21 @@ const CLIENT_VERSION: &str = match PREVIEW_VERSION {
 };
 
 #[derive(Parser)]
-#[command(version = CLIENT_VERSION, about = "GitHits CLI")]
+#[command(version = CLIENT_VERSION, about = "GitHits CLI", after_help = r#"Getting started:
+  githits init
+  githits login
+  githits mcp
+  githits example "query"
+  githits research npm:express "How?"
+  githits resolve express
+
+Learn more at https://githits.com
+Docs: https://docs.githits.com
+Support: support@githits.com"#)]
 struct Cli {
+    /// Disable colored output.
+    #[arg(long)]
+    no_color: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -101,6 +114,10 @@ storage and older local files. Tokens already issued stay valid until they expir
         command: CodeCommand,
     },
     /// Show MCP setup instructions or start the local MCP server.
+    #[command(
+        after_help = "In a terminal, this shows setup instructions. Redirect stdin or stdout to start
+the server. Sign in before calling tools that require an account."
+    )]
     Mcp {
         #[command(subcommand)]
         command: Option<McpCommand>,
@@ -116,6 +133,14 @@ enum PackageCommand {
     Changelog(changelog::ChangelogArgs),
     UpgradeReview(upgrade_review::UpgradeReviewArgs),
     /// Show a package overview.
+    #[command(
+        after_help = "Use one package or up to 30 --package entries. Supported registries:
+npm, pypi, hex, crates, nuget, maven, zig, vcpkg, packagist, rubygems, go, swift, pub.
+
+Examples:
+  githits pkg info npm:express@4.21.2
+  githits pkg info --package npm:express --package pypi:requests"
+    )]
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
         #[arg(required_unless_present = "packages")]
@@ -141,20 +166,22 @@ enum CodeCommand {
 #[derive(Subcommand)]
 enum McpCommand {
     /// Start the stdio MCP server.
+    #[command(
+        after_help = "Use this command in MCP configuration files. For interactive setup, run
+  githits mcp"
+    )]
     Start,
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().collect();
-    // Init also accepts the TypeScript root spelling before the subcommand.
-    if args.get(1).is_some_and(|arg| arg == "--no-color")
-        && args
-            .get(2)
-            .is_some_and(|arg| arg == "init" || arg == "uninstall")
-    {
-        args.swap(1, 2);
-    }
+    // Keep the command at argv[1] for update policy, diagnostics and SIGINT.
+    let mut operands = false;
+    args.retain(|arg| {
+        operands |= arg == "--";
+        operands || arg != "--no-color"
+    });
     let status = update_check::run(&args[1..], run_cli(&args)).await;
     // A previous host login may have installed Tokio's SIGINT handler.
     // Finish terminal and notice cleanup before reporting prompt interruption.
@@ -351,6 +378,9 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
 
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let mut command = Cli::command();
+    if terminal::plain_output_requested() {
+        command = command.color(clap::ColorChoice::Never);
+    }
     let error = match command.try_get_matches_from_mut(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
