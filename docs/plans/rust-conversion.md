@@ -102,7 +102,6 @@ back every shared descriptor claim with output or revise the shared descriptor.
 
 | Surface | Evidence still needed |
 | --- | --- |
-| `pkg info` | Check detailed license observations. |
 | `grep` | Verify selected resolution, path and timing groups after deployment, including continuation. Check timing on preparation errors separately. |
 | `read` | Verify selected release and retry evidence, pending reads and symbol guidance after deployment. Check continuation actions. |
 | `list` | Verify structured preparation failures against a pending target after deployment. |
@@ -121,8 +120,6 @@ alternatives, hit evidence, progress and replayable follow-up actions.
 **Package overview.** Complete the overview with the remaining selectors.
 Compare CLI and MCP text at 80 and 40 columns and check the JSON evidence.
 
-- Compare publisher statements, repository inspection and published archive
-  evidence once the public API exposes them under `selected_version.license_info`.
 - When an inspected release lacks an
   eligible public source ref, include the source-ref note and publisher
   recovery guidance.

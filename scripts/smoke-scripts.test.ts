@@ -784,8 +784,8 @@ it("compares available package evidence and reports missing observations by posi
     ],
   };
   expect(comparePkgInfoJson(actual, expected)).toEqual({
-    known: ["results.1.info.licenseInfo.publisherEvidence"],
-    unexpected: [],
+    known: [],
+    unexpected: ["results.1.info.licenseInfo.publisherEvidence"],
   });
   expect(
     comparePkgInfoJson({ results: [{ info: {} }] }, { results: [{ info }] })
@@ -849,14 +849,14 @@ it("requires assessment, registry evidence and source checks on every route", ()
   });
 });
 
-it("requires recent changes and license context while reporting unsupported publisher rows", () => {
+it("requires recent changes, license context and publisher statements", () => {
   const expected =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n  Publisher license (RELEASE): MIT\n\nRecent changes\n  1.0.0";
   const native =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n\nRecent changes\n  1.0.0";
   expect(comparePkgInfoText(native, expected)).toEqual({
-    known: ["publisher observations"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   for (const changed of [
     native.replace("1.0.0", "2.0.0"),
@@ -868,6 +868,40 @@ it("requires recent changes and license context while reporting unsupported publ
       "terminal text",
     ]);
   }
+});
+
+it("compares archive retrieval evidence except for the reader revision", () => {
+  const digest = "a".repeat(64);
+  const title = "  Archive SHA-256:";
+  const native = `${title}\n    ${digest}`;
+  const expected = `${native}\n    (reader revision 1)`;
+  expect(comparePkgInfoText(native, expected)).toEqual({
+    known: ["archive reader revision"],
+    unexpected: [],
+  });
+  expect(
+    comparePkgInfoText(native.replace(digest, "b".repeat(64)), expected)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  const evidence = (retrieval: object) => ({
+    results: [
+      {
+        info: {
+          licenseInfo: { publishedArtifacts: [{ files: [{ retrieval }] }] },
+        },
+      },
+    ],
+  });
+  const result = comparePkgInfoJson(
+    evidence({}),
+    evidence({ archiveSha256: digest, readerRevision: 1 }),
+  );
+  expect(result.known).toEqual([
+    "results.0.info.licenseInfo.publishedArtifacts.0.files.0.retrieval.readerRevision",
+  ]);
+  expect(result.unexpected).toEqual([
+    "results.0.info.licenseInfo.publishedArtifacts.0.files.0.retrieval.archiveSha256",
+  ]);
 });
 
 describe("CLI search smoke contract", () => {

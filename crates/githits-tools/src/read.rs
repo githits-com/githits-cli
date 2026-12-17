@@ -1,3 +1,5 @@
+mod action;
+pub(crate) use action::action;
 mod error;
 mod output;
 

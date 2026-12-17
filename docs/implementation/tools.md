@@ -498,7 +498,7 @@ Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
 This can request missing NuGet originals for every applicable target, even
 with a known license. Use verbose JSON for the archive URL, original availability
 and `files[].retrieval` coordinates. Use the parent registry, name and resolved
-version together with the raw member path, archive SHA-256 and reader revision. Neither query selects license file bodies.
+version together with the raw member path, archive SHA-256 and, in TypeScript only, reader revision. The native client omits the internal reader revision from text and JSON. Neither query selects license file bodies.
 The shared selection must fit one 30-target operation. Verify changes with the
 maximum mixed batch in the CLI smoke suite.
 

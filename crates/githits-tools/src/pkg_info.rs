@@ -175,8 +175,8 @@ impl Target {
     fn info_groups(&self, format: Format, verbose: bool) -> Vec<DataGroup> {
         let mut groups = BASE_GROUPS.to_vec();
         let detailed = verbose || format == Format::Json;
-        groups.push(DataGroup::LicenseInfo);
         if detailed {
+            groups.push(DataGroup::LicenseEvidence);
             groups.push(DataGroup::RecentAdvisories);
             groups.push(if self.version.is_some() {
                 DataGroup::ChangelogBody
@@ -184,10 +184,15 @@ impl Target {
                 DataGroup::RecentChangelogBodies
             });
         } else {
+            groups.push(DataGroup::LicenseInfo);
             groups.push(DataGroup::AdvisoryHistory);
         }
         if self.version.is_some() {
             groups.push(DataGroup::VersionRecovery);
+        }
+        // Archive selection can initiate acquisition of missing originals.
+        if verbose {
+            groups.push(DataGroup::LicenseArtifacts);
         }
         groups
     }

@@ -1223,13 +1223,6 @@ const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
   (fixture) => fixture.mcpTool === "pkg_info",
 );
 
-const PUBLIC_API_PKG_INFO_GAPS = new Set([
-  "licenseInfo.publisherEvidence",
-  "licenseInfo.repositoryInspectionAttempt",
-  "licenseInfo.repositoryEvidence",
-  "licenseInfo.publishedArtifacts",
-]);
-
 const REFRESHING_PKG_INFO_FIELDS = [
   "downloads.lastMonth",
   "downloads.total",
@@ -1339,21 +1332,33 @@ export function comparePkgInfoJson(
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
-      return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
+      if (
+        field &&
+        /^licenseInfo\.publishedArtifacts\.\d+\.files\.\d+\.retrieval\.readerRevision$/.test(
+          field,
+        )
+      )
+        return true;
+      return false;
     },
   );
   diff.known.push(...extras);
   return diff;
 }
 
+const PUBLIC_API_GREP_GAPS = new Set([
+  "targetResolutions",
+  "pathWarnings",
+  "indexingEstimates",
+  "details.indexingEstimate",
+]);
+
 export function compareGrepJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) => path === "details.indexingEstimate",
+  return compareJsonFields(actual, expected, (path) =>
+    PUBLIC_API_GREP_GAPS.has(path),
   );
 }
 
@@ -1384,20 +1389,16 @@ export function comparePkgInfoText(
 ): PackageComparison {
   const diff: PackageComparison = { known: [], unexpected: [] };
   const baseline = normalizePkgInfoComparisonText(expected);
-  const native = normalizePkgInfoComparisonText(actual).split("\n");
-  let index = 0;
-  for (const line of baseline.split("\n")) {
-    if (native[index] === line) {
-      index++;
-      continue;
-    }
-    if (!/^ {2}Publisher [^ ]+ \([^)]+\):/.test(line)) {
-      diff.unexpected.push("terminal text");
-      return diff;
-    }
-    diff.known.push("publisher observations");
-  }
-  if (index !== native.length) diff.unexpected.push("terminal text");
+  const native = normalizePkgInfoComparisonText(actual);
+  // Archive reader revisions are implementation metadata omitted by REST.
+  const comparable = baseline.replace(
+    /(^ {2}Archive SHA-256:\s+[a-fA-F0-9]{64})\s+\(reader\s+revision\s+\d+\)$/gm,
+    (_, digest: string) => {
+      diff.known.push("archive reader revision");
+      return digest;
+    },
+  );
+  if (native !== comparable) diff.unexpected.push("terminal text");
   return diff;
 }
 
