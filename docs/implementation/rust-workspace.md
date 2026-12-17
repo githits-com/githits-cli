@@ -328,11 +328,12 @@ higher fix when available, and original links. Verbose text skips a repeated
 publisher fix when the nearest fix already gives the entire list.
 The API does not expose graph calculation time, per-package excluded counts,
 full historical advisory ranges, dates, or the full list of checked higher fixes.
-The native projection shares the direct scope, fix evidence, candidate status
-and unknown feed coverage semantics. The upgrade review action uses the sole
+The native projection shares the direct scope, fix evidence and candidate status.
+A report with no affected findings marks source coverage and feed freshness
+unknown only when no source checks are supplied. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
 has zero or multiple candidates. The REST projection lacks the GraphQL
-corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
+publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
