@@ -6,6 +6,10 @@ on:
     paths:
       - .github/workflows/native-preview.yml
       - src/cli/native-targets.mjs
+      - scripts/native-npm/notices.ts
+      - scripts/native-npm/*COPYRIGHT.txt
+      - scripts/native-npm/*LICENSE.md
+      - scripts/native-npm/CDLA-Permissive-2.0.txt
       - scripts/cli-smoke-setup.py
   workflow_dispatch:
     inputs:
@@ -80,15 +84,29 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Package and verify extracted executable
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: Package and verify extracted executable and notices
         shell: bash
         run: |
           archive="githits-$TARGET.tar.gz"
-          COPYFILE_DISABLE=1 tar -czf "$archive" -C "target/$TARGET/packaged" githits
+          dir="target/$TARGET/packaged"
+          bun -e '
+            import { targets } from "./src/cli/native-targets.mjs";
+            import { writeNotices } from "./scripts/native-npm/notices.ts";
+            await writeNotices(process.argv[1], targets.find(t => t.triple === process.env.TARGET));
+          ' "$dir"
+          notices=(THIRD-PARTY-NOTICES.txt COPYRIGHT-library.html)
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$dir" githits "${notices[@]}"
           shasum -a 256 "$archive" > "$archive.sha256"
           shasum -a 256 -c "$archive.sha256"
           mkdir "$RUNNER_TEMP/extracted"
           tar -xzf "$archive" -C "$RUNNER_TEMP/extracted"
+          for file in "${notices[@]}"; do
+            test -s "$RUNNER_TEMP/extracted/$file"
+            cmp "$dir/$file" "$RUNNER_TEMP/extracted/$file"
+          done
           bin="$RUNNER_TEMP/extracted/githits"
           if [[ "$RUNNER_OS" == Linux ]]; then
             readelf -ld "$bin" > "$RUNNER_TEMP/elf"

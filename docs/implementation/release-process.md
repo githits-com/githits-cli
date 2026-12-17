@@ -402,7 +402,8 @@ and package vulnerability reports can lack per-artifact evidence. See the
 ### Creating a preview
 
 Run **Native preview** on main with **publish** unchecked for Actions artifacts
-only. PRs changing the workflow, setup smoke test or target table also run
+only. PRs changing the workflow, notice generator or license inputs,
+setup smoke test or target table also run
 these read-only checks. For each publication, obtain the repository owner's explicit approval
 in the release conversation for the main commit and its tag and prerelease.
 Check **publish** only for that approved dispatch. The run records the actor
