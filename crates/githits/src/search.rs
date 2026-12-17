@@ -104,7 +104,7 @@ impl SearchArgs {
             return exit;
         }
         let result = match search_client().await {
-            Ok(api) => query.run(&api, SearchSyntax::Cli).await,
+            Ok(api) => query.run(&api, format, options).await,
             Err(error) => Err(error),
         };
         print_result(result, format, options, false)
@@ -147,7 +147,7 @@ impl SearchStatusArgs {
         if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &query).await {
             return exit;
         }
-        let result = async { query?.run(&search_client().await?, SearchSyntax::Cli).await }.await;
+        let result = async { query?.run(&search_client().await?, format, options).await }.await;
         print_result(result, format, options, true)
     }
 }
@@ -201,6 +201,7 @@ fn print_result(
         }
         Err(mut error) => {
             crate::auth::add_terms_action(&mut error);
+            crate::ref_retry::cli(&mut error);
             if format == Format::Json {
                 eprintln!("{}", error.json());
             } else {
@@ -216,14 +217,29 @@ fn print_result(
     }
 }
 
-pub(crate) async fn execute(input: SearchInput) -> Result<SearchOutcome, Failure> {
+pub(crate) async fn execute(input: SearchInput, format: Format) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client().await?, SearchSyntax::Mcp).await
+    query
+        .run(
+            &search_client().await?,
+            format,
+            SearchTextOptions::default(),
+        )
+        .await
 }
 
-pub(crate) async fn execute_status(input: SearchStatusInput) -> Result<SearchOutcome, Failure> {
+pub(crate) async fn execute_status(
+    input: SearchStatusInput,
+    format: Format,
+) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client().await?, SearchSyntax::Mcp).await
+    query
+        .run(
+            &search_client().await?,
+            format,
+            SearchTextOptions::default(),
+        )
+        .await
 }
 
 pub(crate) fn render(

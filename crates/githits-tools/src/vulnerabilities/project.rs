@@ -1,5 +1,6 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
-use crate::format::date;
+use crate::format::{date, json_score};
+use crate::publications::{primary, publication_json, publisher};
 use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
@@ -20,7 +21,7 @@ impl VulnerabilityOutcome {
     pub fn json(&self) -> Value {
         let package = &self.package;
         let counts = &self.summary;
-        let compact = !self.query.verbose;
+        let compact = !self.query.verbose && !self.query.details;
         let status = counts.assessment_status.to_ascii_uppercase();
         let reasons: Vec<_> = counts
             .assessment_reasons
@@ -50,7 +51,7 @@ impl VulnerabilityOutcome {
             summary["assessmentComplete"] = json!(complete);
         }
         if !counts.coverage_gaps.is_empty() {
-            if self.query.verbose {
+            if !compact {
                 summary["coverageGaps"] = json!(counts.coverage_gaps);
             } else {
                 let mut steps = Vec::new();
@@ -166,24 +167,24 @@ impl VulnerabilityOutcome {
                 if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
-                if self.query.verbose {
+                if !compact {
                     let scores: HashMap<_, _> = bundled_scores(group).collect();
                     let mut severity_summary = json!({});
                     for (band, count) in bundled_severity_counts(group) {
                         severity_summary[band] = json!(count);
                     }
-                    severity_summary["highestScore"] = json!(group.component_severity.highest_score);
+                    severity_summary["highestScore"] = json!(group.component_severity.highest_score.map(json_score));
                     projected["componentSeveritySummary"] = severity_summary;
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                             let (published, modified, withdrawn) = advisory_dates(row);
                             omit_nulls(json!({
-                                "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                                "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                             }))
                         } else { json!({"id":id}) };
                         if let Some(severity) = scores.get(id.as_str()) {
-                            advisory["severityScore"] = json!(severity.score);
+                            advisory["severityScore"] = json!(severity.score.map(json_score));
                             advisory["severityType"] = json!(severity.score_type);
                             advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
                         }
@@ -191,10 +192,10 @@ impl VulnerabilityOutcome {
                     }).collect());
                 } else {
                     projected["componentSeverity"] = json!({
-                        "highestScore":group.component_severity.highest_score,
+                        "highestScore":group.component_severity.highest_score.map(json_score),
                         "scores":group.component_severity.scores.iter().map(|score| json!({
                             "band":score.band,
-                            "score":score.score,
+                            "score":score.score.map(json_score),
                             "scoreType":score.score_type,
                             "advisoryIds":score.advisory_ids,
                         })).collect::<Vec<_>>(),
@@ -246,6 +247,7 @@ impl VulnerabilityOutcome {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
         }
+        self.sources.project(&mut result);
         result
     }
 
@@ -277,7 +279,7 @@ impl VulnerabilityOutcome {
                     "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
-                    "severity":row.severity_score.filter(|score| *score > 0.0),
+                    "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
                     "isMalicious":row.is_malicious.filter(|value| *value),
                     "assessmentStatus":match row.assessment_status.as_str() {
                         "affected" | "non_affecting" => None,
@@ -290,7 +292,7 @@ impl VulnerabilityOutcome {
                     "affectsResolvedVersion":row.assessment_status == "affected",
                     "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
                     "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
-                    "advisoryPublications":row.advisory_publications,
+                    "advisoryPublications":row.advisory_publications.as_ref().map(|ps|ps.iter().map(|p|publication_json(Some(&row.osv_id),p)).collect::<Vec<_>>()),
                 }));
                 packages
                     .entry((&row.registry, &row.name))
@@ -339,6 +341,14 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
+fn publications(row: &VulnerabilityAdvisory) -> Option<Vec<Value>> {
+    some_items(&row.advisory_publications).map(|ps| {
+        ps.iter()
+            .map(|p| publication_json(Some(&row.osv_id), p))
+            .collect()
+    })
+}
+
 fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     let (published, modified, withdrawn) = advisory_dates(row);
     let status = row.assessment_status.to_ascii_uppercase();
@@ -351,7 +361,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "id":row.osv_id,
         "aliases":some_items(&row.aliases),
         "summary":advisory_summary(row),
-        "severity":row.severity_score.filter(|score| *score > 0.0),
+        "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
         "severityLabel":severity_band(row.severity_score),
         "assessmentStatus":(status != assumed).then_some(&status),
         "assessmentReasons":(!row.assessment_reasons.is_empty()).then(|| row.assessment_reasons.iter().map(|reason| reason.to_ascii_uppercase()).collect::<Vec<_>>()),
@@ -366,7 +376,36 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
     if compact {
-        result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
+        if let Some(p) = primary(&row.osv_id, &row.advisory_publications) {
+            result["advisoryUrl"] = json!(p.advisory_url);
+            result["sourcePublisher"] = json!(publisher(&p.source));
+            if p.advisory_id != row.osv_id {
+                result["sourceId"] = json!(p.advisory_id);
+            }
+        } else {
+            result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
+        }
+    } else {
+        if let Some(ps) = publications(row) {
+            result["advisoryPublications"] = json!(ps);
+        }
+        if let Some(complete) = row.assessment_complete {
+            result["assessmentComplete"] = json!(complete);
+        }
+        if let Some(checks) = &row.evidence {
+            result["evidence"]=checks.entries.iter().map(|e|json!({
+                "kind":e.kind.to_ascii_uppercase(), "relationship":e.relationship.to_ascii_uppercase(),
+                "sourceId":e.advisory_id,"assessmentStatus":e.assessment_status.to_ascii_uppercase(),
+                "complete":e.complete,"reasons":e.reasons,"repositoryUrl":e.repository_url,
+                "commitSha":e.commit_sha,"proofKind":e.proof_kind.as_deref().map(str::to_ascii_uppercase),
+                "evaluatedAt":e.evaluated_at,"checkedAt":e.checked_at,"withdrawnAt":e.withdrawn_at,
+                "sourceStale":e.source_stale,"sourceContentChanged":e.source_content_changed,
+                "sourcePublisher":publisher(&e.source),"advisoryUrl":e.advisory_url
+            })).collect();
+            if checks.truncated {
+                result["evidenceTruncated"] = json!(true);
+            }
+        }
     }
     if compact && row.duplicate_ids.iter().all(|id| row.aliases.contains(id)) {
         result.as_object_mut().unwrap().remove("duplicateIds");
@@ -421,7 +460,7 @@ fn omit_nulls(mut value: Value) -> Value {
     value
 }
 
-fn some_items(items: &[String]) -> Option<&[String]> {
+fn some_items<T>(items: &[T]) -> Option<&[T]> {
     (!items.is_empty()).then_some(items)
 }
 

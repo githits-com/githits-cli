@@ -246,7 +246,9 @@ fn write_json(path: &Path, dir: &Path, value: &Value) -> io::Result<()> {
         options.permissions(fs::Permissions::from_mode(mode));
     }
     let mut temporary = options.prefix(".githits-auth-").tempfile_in(dir)?;
-    serde_json::to_writer_pretty(temporary.as_file_mut(), value).map_err(io::Error::other)?;
+    // Batch the serializer's small writes while the auth lock is held.
+    let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    temporary.write_all(&bytes)?;
     temporary.flush()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())

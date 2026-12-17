@@ -391,6 +391,61 @@ it("reports the exact changelog generation text gap without ignoring a release t
   });
 });
 
+it("rejects missing advisory publications, report details and artifact evidence", () => {
+  const advisory = {
+    sourcePublisher: "Go",
+    sourceId: "GO-1",
+    advisoryUrl: "https://example.test/1",
+  };
+  const expected = {
+    advisories: [
+      {
+        ...advisory,
+        advisoryPublications: [{ url: advisory.advisoryUrl }],
+        assessmentComplete: true,
+      },
+    ],
+    related: { advisories: [advisory] },
+    sourceDetails: [],
+    bundledSourceDetails: [],
+    bundledAdvisoryGroups: [
+      { artifactDigest: "digest", advisories: [{ advisoryPublications: [] }] },
+    ],
+  };
+  const actual = {
+    advisories: [{ advisoryUrl: "https://osv.dev/vulnerability/GO-1" }],
+    related: { advisories: [{}] },
+    bundledAdvisoryGroups: [{ advisories: [{}] }],
+  };
+  const diff = compareVulnerabilityJson(actual, expected);
+  expect(diff.known).toEqual([]);
+  expect(diff.unexpected.sort()).toEqual(
+    [
+      "advisories.0.advisoryPublications",
+      "advisories.0.advisoryUrl",
+      "advisories.0.assessmentComplete",
+      "advisories.0.sourceId",
+      "advisories.0.sourcePublisher",
+      "bundledAdvisoryGroups.0.advisories.0.advisoryPublications",
+      "bundledAdvisoryGroups.0.artifactDigest",
+      "bundledSourceDetails",
+      "related.advisories.0.sourceId",
+      "related.advisories.0.sourcePublisher",
+      "related.advisories.0.advisoryUrl",
+      "sourceDetails",
+    ].sort(),
+  );
+  for (const line of [
+    "Details: --details",
+    "Details: details=true",
+    "    GO GO-1  https://example.test/1",
+  ]) {
+    expect(
+      compareVulnerabilityText("package\n", `package\n${line}\n`).unexpected,
+    ).toEqual(["terminal text"]);
+  }
+});
+
 it("keeps vulnerability comparison gaps separate from changed package evidence", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_vulns"]).caseName).toBe("pkg_vulns");
   const expected = {
@@ -404,13 +459,13 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     advisories: [{ id: "GHSA-example" }],
   };
   expect(compareVulnerabilityJson(actual, expected)).toEqual({
-    known: ["summary.assessmentComplete", "advisories.0.evidence"],
-    unexpected: [],
+    known: [],
+    unexpected: ["summary.assessmentComplete", "advisories.0.evidence"],
   });
   expect(
     compareVulnerabilityJson({ ...actual, summary: { total: 3 } }, expected)
       .unexpected,
-  ).toEqual(["summary.total"]);
+  ).toContain("summary.total");
   expect(compareVulnerabilityJson(expected, expected)).toEqual({
     known: [],
     unexpected: [],
@@ -477,8 +532,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
   expect(compareVulnerabilityText(nativeText, tsText)).toEqual({
-    known: ["advisory publications", "full source report guidance"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(nativeText.replace("high", "low"), tsText)
@@ -553,8 +608,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "    GO-2025-0001 [1] | unscored - Summary",
   );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
-    known: ["advisory publications"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(
@@ -568,9 +623,14 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     "Full advisory report: githits vulns --verbose --json -- 'GHSA-example'",
     "Full reports: add --details for selected package advisories.",
   ].join("\n");
-  expect(compareVulnerabilityText(nativeText, cliWithActions)).toEqual({
-    known: ["standalone advisory report action", "full source report guidance"],
-    unexpected: [],
+  expect(
+    compareVulnerabilityText(
+      cliWithActions.replace(/Full advisory report: .*\n/, ""),
+      cliWithActions,
+    ),
+  ).toEqual({
+    known: [],
+    unexpected: ["terminal text"],
   });
   const withRelated = [
     nativeText,
@@ -587,7 +647,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ].join("\n");
   const regularWithReason = `${nativeText}\n\nRelated findings are not established as affecting this package.`;
   expect(compareVulnerabilityText(regularWithReason, withRelated)).toEqual({
-    known: ["full source report guidance"],
+    known: [],
     unexpected: ["terminal text"],
   });
   expect(compareVulnerabilityText(nativeText, withRelated).unexpected).toEqual([
@@ -626,7 +686,7 @@ it("reports only absent code diff correspondence and partial error identity as g
   });
 });
 
-it("keeps dependency replay gaps visible until the typed array appears", () => {
+it("requires typed dependency alternatives and retry actions", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_deps"]).caseName).toBe("pkg_deps");
   const expected = {
     code: "VERSION_NOT_FOUND",
@@ -641,8 +701,8 @@ it("keeps dependency replay gaps visible until the typed array appears", () => {
     details: { requestedVersion: "99.0.0" },
   };
   expect(compareDependencyJson(withoutTypedRecovery, expected)).toEqual({
-    known: ["details.availablePackageVersions", "details.action"],
-    unexpected: [],
+    known: [],
+    unexpected: ["details.availablePackageVersions", "details.action"],
   });
   expect(compareDependencyJson(expected, expected)).toEqual({
     known: [],
@@ -754,19 +814,54 @@ it("compares available package evidence and reports missing observations by posi
   });
 });
 
+it("requires assessment and registry evidence and checks gaps on the batch route", () => {
+  const actual = { results: [{ info: { vulnerabilities: {} } }] };
+  const expected = {
+    results: [
+      {
+        info: {
+          registryRepository: {},
+          registryLatestDifference: {},
+          vulnerabilities: {
+            assessmentComplete: false,
+            assessmentReasons: ["INVALID_RANGE"],
+            coverageGaps: [{ message: "Invalid range" }],
+          },
+        },
+      },
+    ],
+  };
+  const fields = [
+    "results.0.info.registryRepository",
+    "results.0.info.registryLatestDifference",
+    "results.0.info.vulnerabilities.assessmentComplete",
+    "results.0.info.vulnerabilities.assessmentReasons",
+  ];
+  const gaps = "results.0.info.vulnerabilities.coverageGaps";
+  expect(comparePkgInfoJson(actual, expected, "single")).toEqual({
+    known: [gaps],
+    unexpected: fields,
+  });
+  expect(comparePkgInfoJson(actual, expected, "batch")).toEqual({
+    known: [],
+    unexpected: [...fields, gaps],
+  });
+});
+
 it("requires recent changes and license context while reporting unsupported publisher rows", () => {
   const expected =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n  Publisher license (RELEASE): MIT\n\nRecent changes\n  1.0.0";
   const native =
-    "License context  MIT\n\nLicense evidence\n\nRecent changes\n  1.0.0";
+    "License context  MIT\nPackage registry  registry\n\nLicense evidence\n\nRecent changes\n  1.0.0";
   expect(comparePkgInfoText(native, expected)).toEqual({
-    known: ["Package registry", "publisher observations"],
+    known: ["publisher observations"],
     unexpected: [],
   });
   for (const changed of [
     native.replace("1.0.0", "2.0.0"),
     native.split("Recent changes")[0]!,
     native.replace("License context  MIT\n", ""),
+    native.replace("Package registry  registry\n", ""),
   ]) {
     expect(comparePkgInfoText(changed, expected).unexpected).toEqual([
       "terminal text",
@@ -2036,11 +2131,22 @@ it("isolates missing REST sample fields while preserving the negative decision",
   expect(compareVulnerabilityText(native, reference)).toEqual({
     known: [
       "excluded advisory sample",
-      "latest advisory edit",
       "advisory publications",
+      "latest advisory edit",
     ],
     unexpected: [],
   });
+  const incomplete = "No confirmed vulnerabilities affect this version.";
+  expect(
+    compareVulnerabilityText(
+      native.replace(base, incomplete),
+      reference.replace(base, incomplete),
+    ).unexpected,
+  ).toEqual([]);
+  expect(
+    compareVulnerabilityText(native, `${reference}\n  [2] unrelated source`)
+      .unexpected,
+  ).toEqual(["terminal text"]);
   expect(compareVulnerabilityText(base, reference).unexpected).toEqual([
     "terminal text",
   ]);
@@ -2066,7 +2172,7 @@ it("compares wrapped exclusion samples with or without publisher metadata", () =
   }
 });
 
-it("checks native record locators when a project publication is available only in GraphQL", () => {
+it("rejects a generic record locator in place of a project publication", () => {
   const id = "GHSA-example";
   const reference = {
     advisories: [
@@ -2083,21 +2189,26 @@ it("checks native record locators when a project publication is available only i
       { id, advisoryUrl: "https://github.com/advisories/GHSA-example" },
     ],
   };
-  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
-  native.advisories[0]!.advisoryUrl = "https://example.org/wrong";
+  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([
+    "advisories.0.sourcePublisher",
+    "advisories.0.advisoryUrl",
+  ]);
+  Object.assign(native.advisories[0]!, { sourcePublisher: "GITHUB_PROJECT" });
   expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([
     "advisories.0.advisoryUrl",
   ]);
 });
 
-it("accounts for inline publisher links without masking range changes", () => {
+it("requires inline publisher links and exact ranges", () => {
   const native =
     "    matched  >=1\n\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   const reference =
     "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
-  expect(compareVulnerabilityText(native, reference).unexpected).toEqual([]);
+  expect(compareVulnerabilityText(native, reference).unexpected).toEqual([
+    "terminal text",
+  ]);
   expect(
-    compareVulnerabilityText(native.replace(">=1", ">=2"), reference)
+    compareVulnerabilityText(reference.replace(">=1", ">=2"), reference)
       .unexpected,
   ).toEqual(["terminal text"]);
 });
@@ -2150,7 +2261,7 @@ it("checks native unknown coverage and counts when GraphQL supplies scoped check
   ).toEqual(["summary.total"]);
 });
 
-it("checks related REST locators independently of GraphQL publisher links", () => {
+it("requires related publication links and publishers", () => {
   const id = "CVE-2022-24999";
   const related = (url: string, publisher?: string) => ({
     related: {
@@ -2172,9 +2283,40 @@ it("checks related REST locators independently of GraphQL publisher links", () =
       related("https://www.cve.org/CVERecord?id=CVE-2022-24999"),
       reference,
     ).unexpected,
-  ).toEqual([]);
+  ).toEqual([
+    "related.advisories.0.advisoryUrl",
+    "related.advisories.0.sourcePublisher",
+  ]);
   expect(
-    compareVulnerabilityJson(related("https://example.org/wrong"), reference)
-      .unexpected,
+    compareVulnerabilityJson(
+      related("https://example.org/wrong", "OSV"),
+      reference,
+    ).unexpected,
   ).toEqual(["related.advisories.0.advisoryUrl"]);
+});
+
+it("accepts only removal of the repeated empty site heading before search hits", () => {
+  const sources =
+    "Found 1 result.\n\nSources:\n  - site:docs.example.com (144 pages, partial)";
+  const hit = "\n\n[1] https://docs.example.com/guide";
+  const label = "\n\n- https://docs.example.com";
+  const bare = sources.replace(" (144 pages, partial)", "");
+  expect(compareSearchText(bare + hit, bare + label + hit).unexpected).toEqual(
+    [],
+  );
+  const native = sources + hit;
+  const baseline = sources + label + hit;
+  expect(compareSearchText(native, baseline)).toEqual({
+    known: ["duplicate site URL without details"],
+    unexpected: [],
+  });
+  for (const other of [
+    sources + label + "\n  indexing" + hit,
+    sources + label + ".org" + hit,
+    baseline + " changed",
+  ]) {
+    expect(compareSearchText(native, other).unexpected).toEqual([
+      "search text",
+    ]);
+  }
 });

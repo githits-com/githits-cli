@@ -32,7 +32,7 @@ impl GrepApi for MockApi<'_> {
             Ok(fixture) => Ok(serde_json::from_str(fixture).unwrap()),
             Err((status, fixture)) => {
                 let mut problem: githits_api::GrepProblem = serde_json::from_str(fixture).unwrap();
-                problem.common.status = status;
+                problem.repository.common.status = status;
                 Err(Box::new(problem).into())
             }
         }
@@ -694,5 +694,59 @@ async fn repository_labels_preserve_names_and_non_repository_urls() {
         .await
         .unwrap();
         assert!(text.contains(&format!("  - {label}@01234567")), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn top_level_ref_failure_keeps_ordered_alternatives_and_original_message() {
+    let fixture = r#"{"code":"REF_NOT_FOUND","detail":"Original message.","repo_url":"https://github.com/x/y","git_ref":"bad","suggested_refs":[],"available_refs":[{"ref":"main"},{"ref":"v2"}]}"#;
+    let error = input(json!({}))
+        .prepare(GrepSyntax::Mcp)
+        .unwrap()
+        .run(
+            &MockApi {
+                result: Err((404, fixture)),
+                wait: 30000,
+                cursor: None,
+            },
+            options(GrepSyntax::Mcp),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "REF_NOT_FOUND");
+    assert_eq!(error.message, "Original message.");
+    assert_eq!(
+        error.details.as_ref().unwrap()["availableRefs"],
+        json!([{"ref":"main","version":null},{"ref":"v2","version":null}])
+    );
+    assert_eq!(
+        error.text(80, None),
+        "Repository https://github.com/x/y has no ref bad.\nDid you mean main, v2?"
+    );
+}
+
+#[tokio::test]
+async fn grep_ref_evidence_handles_ambiguity_and_partial_metadata() {
+    for fixture in [
+        r#"{"code":"REF_NOT_FOUND","repo_url":42,"git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
+        r#"{"code":"AMBIGUOUS_REF","repo_url":"https://github.com/x/y","git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
+    ] {
+        let error =
+            input(json!({"targets":[{"target":"npm:example@1.2.3"},{"target":"github:x/y@bad"}]}))
+                .prepare(GrepSyntax::Mcp)
+                .unwrap()
+                .run(
+                    &MockApi {
+                        result: Err((404, fixture)),
+                        wait: 30000,
+                        cursor: None,
+                    },
+                    options(GrepSyntax::Mcp),
+                )
+                .await
+                .unwrap_err();
+        assert_eq!(error.code, "REF_NOT_FOUND");
+        assert_eq!(error.corrected_ref_target("github:x/y@bad"), None);
+        assert_eq!(error.text(80, None), "Original message.");
     }
 }

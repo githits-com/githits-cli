@@ -181,6 +181,7 @@ impl GrepArgs {
             Ok(_) => ExitCode::FAILURE,
             Err(mut error) => {
                 crate::auth::add_terms_action(&mut error);
+                crate::ref_retry::cli(&mut error);
                 if json {
                     eprintln!("{}", error.json());
                 } else if matches!(error.code, "AUTH_REQUIRED" | "REAUTH_REQUIRED") {

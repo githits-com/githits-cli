@@ -14,10 +14,11 @@ use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
 
-/// Preserve fractional confidence and severity while matching integer JSON spelling.
+/// Match JavaScript integer spelling without rounding fractional scores.
 pub(crate) fn json_score(value: f64) -> Value {
-    if value.fract() == 0.0 && (0.0..=10.0).contains(&value) {
-        json!(value as u8)
+    // Only convert integers that are safe in both Rust and JavaScript.
+    if value.fract() == 0.0 && value.abs() < 2_f64.powi(53) {
+        json!(value as i64)
     } else {
         json!(value)
     }
@@ -110,19 +111,10 @@ pub fn format_json(result: &PackageResult) -> Value {
     let release = &report.selected_version;
     let explicit = release.requested_version.is_some();
     let recent = overview::advisories(report);
-    let mut vulnerabilities = report.security.as_ref().map(|security| {
-        let affects_key = if explicit {
-            "affectsSelectedVersion"
-        } else {
-            "affectsLatest"
-        };
-        json!({
-            "total": security.affected_vulnerability_count,
-            (affects_key): security.selected_version_affected,
-            "assessmentStatus": security.assessment_status.to_ascii_uppercase(),
-            "unknownVulnerabilityCount": security.unknown_vulnerability_count,
-        })
-    });
+    let mut vulnerabilities = report
+        .security
+        .as_ref()
+        .map(|security| overview::assessment_json(security, release));
     if !explicit
         && !recent.is_empty()
         && let Some(data) = &mut vulnerabilities
@@ -178,6 +170,10 @@ pub fn format_json(result: &PackageResult) -> Value {
         "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
+        "registryRepository": release.registry_repository,
+        "registryLatestDifference": release.registry_latest_difference.as_ref().map(|diff| json!({
+            "version": diff.version, "reason": diff.reason.to_ascii_uppercase(),
+        })),
         "publishedAt": date(release.published_at.as_deref()),
         "downloads": downloads,
         "github": github,
@@ -417,7 +413,7 @@ pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
+pub fn shell_quote(value: &str) -> String {
     if !value.chars().any(shell_control) {
         return format!("'{}'", value.replace('\'', "'\"'\"'"));
     }
@@ -436,4 +432,15 @@ pub(crate) fn shell_quote(value: &str) -> String {
     }
     quoted.push('\'');
     quoted
+}
+
+#[test]
+fn json_scores_use_integer_spelling_only_for_safe_whole_numbers() {
+    assert_eq!(json_score(0.92), json!(0.92));
+    assert_eq!(
+        json_score(9_007_199_254_740_991.0),
+        json!(9_007_199_254_740_991_i64)
+    );
+    assert_eq!(json_score(-11.0), json!(-11));
+    assert!(json_score(9_007_199_254_740_992.0).is_f64());
 }

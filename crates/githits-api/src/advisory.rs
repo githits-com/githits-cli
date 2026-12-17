@@ -18,6 +18,7 @@ pub trait AdvisoryApi: Send + Sync {
 #[derive(Debug)]
 pub struct AdvisoryRequest<'a> {
     id: &'a str,
+    source_only: bool,
     /// Request original source metadata on the first page of a verbose report.
     pub detailed: bool,
     pub limit: Option<u8>,
@@ -51,8 +52,19 @@ impl<'a> AdvisoryRequest<'a> {
         Ok(Self {
             id,
             detailed: false,
+            source_only: false,
             limit: None,
             after: None,
+        })
+    }
+
+    /// Full OSV record for a package finding. Only the standard first package group is needed.
+    pub fn source(id: &'a str) -> Result<Self, ApiError> {
+        Ok(Self {
+            source_only: true,
+            detailed: true,
+            limit: Some(1),
+            ..Self::new(id)?
         })
     }
 
@@ -92,7 +104,7 @@ impl AdvisoryApi for ApiClient {
         request: AdvisoryRequest<'_>,
     ) -> Result<AdvisoryReport, AdvisoryError> {
         let first = request.after.is_none();
-        let projects = first && request.id.starts_with("GHSA-");
+        let projects = first && !request.source_only && request.id.starts_with("GHSA-");
         let metadata = first && request.detailed;
         let max = if projects { 7 } else { 8 };
         if request.limit.is_some_and(|n| !(1..=max).contains(&n)) {
@@ -216,7 +228,7 @@ pub struct SourceMetadata {
     pub credits: Vec<Credit>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Credit {
     pub name: String,
     pub contact: Vec<String>,
@@ -252,7 +264,7 @@ pub struct ProjectPackage {
     pub name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Severity {
     pub r#type: String,
     pub score: String,
@@ -260,7 +272,7 @@ pub struct Severity {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Reference {
     pub r#type: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -306,7 +318,7 @@ pub struct RangeEvent {
     pub limit: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ContentSafety {
     pub filtered: bool,
     pub modifications: Vec<String>,
