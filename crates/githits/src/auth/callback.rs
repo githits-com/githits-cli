@@ -22,11 +22,33 @@ type Outcome = Result<String, Failure>;
 pub(super) struct Callback(JoinHandle<Result<Outcome, Failure>>);
 
 impl Callback {
-    pub(super) async fn start(port: u16, state: String) -> Result<Self, Failure> {
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
-            .await
-            .map_err(|error| protocol_error(format!("Failed to start callback server: {error}")))?;
-        Ok(Self(tokio::spawn(serve(listener, state))))
+    // Hold the socket through registration. Dropping it on any early return
+    // releases the port without starting a background task.
+    pub(super) async fn bind(
+        requested: Option<u16>,
+        saved: Option<u16>,
+    ) -> Result<(TcpListener, u16), Failure> {
+        let bind = |port| TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+        let failure = |error| protocol_error(format!("Failed to start callback server: {error}"));
+        let port = requested.or(saved).unwrap_or(0);
+        let listener = match bind(port).await {
+            Ok(listener) => listener,
+            Err(error) if port != 0 && error.kind() == ErrorKind::AddrInUse => {
+                if requested.is_some() {
+                    return Err(protocol_error(format!(
+                        "Port {port} is already in use. Choose a different --port or omit it to let GitHits choose a free port."
+                    )));
+                }
+                bind(0).await.map_err(failure)?
+            }
+            Err(error) => return Err(failure(error)),
+        };
+        let port = listener.local_addr().map_err(failure)?.port();
+        Ok((listener, port))
+    }
+
+    pub(super) fn start(listener: TcpListener, state: String) -> Self {
+        Self(tokio::spawn(serve(listener, state)))
     }
 
     pub(super) async fn finish(mut self) -> Result<Outcome, Failure> {

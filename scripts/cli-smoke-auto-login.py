@@ -769,15 +769,17 @@ def check(server, entry, research_path, client):
         ("save", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
     ]:
         code, stdout, stderr, calls = run(server, entry, eligible, mode=mode)
-        assert code == 1 and stdout == "" and calls == expected_calls, sign_in_failure(
-            client, mode, code, stdout, stderr, calls, expected_calls,
-        )
-        error = json.loads(stderr.splitlines()[-1])
-        assert error.keys() == {"error", "code", "retryable"}, mode
-        assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, mode
-        assert "try signing in again" not in stderr, mode
+        failure = sign_in_failure(client, mode, code, stdout, stderr, calls, expected_calls)
+        assert code == 1 and stdout == "" and calls == expected_calls, failure
+        try:
+            error = json.loads(stderr.splitlines()[-1])
+        except (IndexError, json.JSONDecodeError):
+            raise AssertionError(failure) from None
+        assert isinstance(error, dict) and error.keys() == {"error", "code", "retryable"}, failure
+        assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, failure
+        assert "try signing in again" not in stderr, failure
         if mode == "save":
-            assert "run `githits login --force`" in error["error"]
+            assert "run `githits login --force`" in error["error"], failure
 
     code, stdout, stderr, calls = run(server, entry, eligible[:-1], mode="registration")
     assert code == 1 and stdout == "" and len(calls) == 2
