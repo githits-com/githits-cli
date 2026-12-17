@@ -47,8 +47,9 @@ our [public API documentation](https://docs.githits.com/api/overview).
 ## Quick Start
 
 The CLI runs on Apple silicon Macs and on Linux and Windows (x64 or Arm64).
-On Intel Macs, 32-bit Windows and FreeBSD x64, use `npx -y githits@0.47.0 init`.
-[Moving to the native CLI](docs/native-cli.md) covers command replacements,
+On Intel Macs and 32-bit Windows, use `npx -y githits@0.47.0 init`. For local MCP,
+replace `githits@latest` with `githits@0.47.0` in your AI tool after each setup.
+[Moving to the native CLI](https://github.com/githits-com/githits-cli/blob/main/docs/native-cli.md) covers command replacements,
 scripts and network settings.
 
 ```sh
