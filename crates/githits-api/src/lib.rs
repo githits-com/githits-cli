@@ -504,10 +504,10 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
-            // The headers already establish a rejection even if its body was lost.
-            Err(_) if status == Some(StatusCode::TOO_MANY_REQUESTS) => Err(ApiError::RateLimited {
-                retry_after_seconds,
-            }),
+            // A partial body cannot authorize refresh. Keep confirmed rejections by status.
+            Err(_) if let Some(rejection) = status.filter(|s| s.is_client_error()) => {
+                Err(ApiError::from_response(rejection, &[], retry_after_seconds))
+            }
             Err(error) if error.is_connect() => Err(ApiError::Connect),
             Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
                 Err(ApiError::RequestDeadline(deadline))
@@ -701,7 +701,7 @@ mod tests {
         .await
     }
 
-    async fn stalled_response(
+    pub(super) async fn stalled_response(
         connect: bool,
         response: &'static [u8],
     ) -> (ApiClient, tokio::task::JoinHandle<()>) {

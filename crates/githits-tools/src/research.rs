@@ -1,8 +1,6 @@
 use crate::repository_target::{RepositoryTargetError, parse_repository_target};
 use crate::{ApiClient, ApiError, Format, ToolError, error, format};
-use githits_api::{
-    IncompleteReason, RESEARCH_TIMEOUT, ResearchError, ResearchProblem, normalize_research_id,
-};
+use githits_api::{IncompleteReason, ResearchError, ResearchProblem, normalize_research_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -154,8 +152,8 @@ fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> Re
             thread_id,
         } => {
             let error = match reason {
-                IncompleteReason::Deadline => ToolError {
-                    details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
+                IncompleteReason::Timeout(duration) => ToolError {
+                    details: duration.map(|d| json!({"timeoutMs":d.as_millis()})),
                     ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
                 },
                 IncompleteReason::Interrupted => {

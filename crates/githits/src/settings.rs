@@ -617,7 +617,29 @@ fn normalize_error_detail(detail: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::confirmation_answer;
+    use super::*;
+
+    #[tokio::test]
+    async fn settings_timeout_only_reports_a_deadline_that_elapsed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let start = Instant::now();
+        let error = client
+            .get(format!("http://{}/", listener.local_addr().unwrap()))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout());
+        assert_eq!(deadline_details(&error, start), None);
+        assert_eq!(
+            deadline_details(&error, start - SETTINGS_TIMEOUT),
+            Some(json!({"timeoutMs":120000}))
+        );
+    }
 
     #[test]
     fn confirmation_matches_default_no_and_partial_english_answers() {

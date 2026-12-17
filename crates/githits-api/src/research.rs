@@ -82,12 +82,16 @@ pub enum ResearchError {
 #[derive(Debug)]
 pub enum IncompleteReason {
     Interrupted,
-    Deadline,
+    Timeout(Option<Duration>),
     Malformed,
     Gateway {
         status: u16,
         retry_after_seconds: Option<u64>,
     },
+}
+
+fn timeout_reason(start: Instant) -> IncompleteReason {
+    IncompleteReason::Timeout((start.elapsed() >= RESEARCH_TIMEOUT).then_some(RESEARCH_TIMEOUT))
 }
 
 fn incomplete(reason: IncompleteReason, headers: Option<&header::HeaderMap>) -> ResearchError {
@@ -190,7 +194,7 @@ impl ApiClient {
                 if error.is_connect() {
                     ApiError::Network.into()
                 } else if error.is_timeout() {
-                    incomplete(IncompleteReason::Deadline, None)
+                    incomplete(timeout_reason(diagnostics.start), None)
                 } else {
                     incomplete(IncompleteReason::Interrupted, None)
                 }
@@ -206,7 +210,7 @@ impl ApiClient {
             thread_id: header_id(response.headers(), "x-githits-thread-id"),
         };
         if !response.status().is_success() {
-            return Err(read_problem(&mut response, &mut diagnostics.bytes).await);
+            return Err(read_problem(&mut response, &mut diagnostics).await);
         }
         let expected = if stream { "text/event-stream" } else { DISPLAY };
         if response
@@ -229,11 +233,15 @@ impl ApiClient {
                 .and_then(|body| display(&body))
                 .map_err(Into::into)
         };
-        result.map_err(|error| body_failure(error, response.headers()))
+        result.map_err(|error| body_failure(error, response.headers(), diagnostics.start))
     }
 }
 
-fn body_failure(error: ResearchError, headers: &header::HeaderMap) -> ResearchError {
+fn body_failure(
+    error: ResearchError,
+    headers: &header::HeaderMap,
+    start: Instant,
+) -> ResearchError {
     match error {
         ResearchError::Api(ApiError::MalformedResponse) => {
             incomplete(IncompleteReason::Malformed, Some(headers))
@@ -241,9 +249,7 @@ fn body_failure(error: ResearchError, headers: &header::HeaderMap) -> ResearchEr
         ResearchError::Api(ApiError::Network) => {
             incomplete(IncompleteReason::Interrupted, Some(headers))
         }
-        ResearchError::Api(ApiError::Timeout) => {
-            incomplete(IncompleteReason::Deadline, Some(headers))
-        }
+        ResearchError::Api(ApiError::Timeout) => incomplete(timeout_reason(start), Some(headers)),
         other => other,
     }
 }
@@ -283,15 +289,19 @@ impl Drop for ResearchDiagnostics<'_> {
     }
 }
 
-async fn read_problem(response: &mut Response, seen: &mut usize) -> ResearchError {
+async fn read_problem(
+    response: &mut Response,
+    diagnostics: &mut ResearchDiagnostics<'_>,
+) -> ResearchError {
     let status = response.status();
-    let body = read_body(response, MAX_PROBLEM, seen).await;
+    let body = read_body(response, MAX_PROBLEM, &mut diagnostics.bytes).await;
     let headers = response.headers();
     let retry = headers.get(header::RETRY_AFTER).and_then(retry_after);
     let bytes = match body {
         Ok(bytes) => bytes,
         Err(ApiError::MalformedResponse | ApiError::Network) => Vec::new(),
-        Err(error) => return body_failure(error.into(), headers),
+        Err(ApiError::Timeout) if status.is_client_error() => Vec::new(),
+        Err(error) => return body_failure(error.into(), headers, diagnostics.start),
     };
     let Ok(mut problem) = serde_json::from_slice::<ResearchProblem>(&bytes) else {
         return if status.is_server_error() {
@@ -620,6 +630,9 @@ mod timeout_tests {
     use super::*;
     async fn stalled(connect: bool) -> ResearchError {
         let (api, server) = crate::tests::stalled_client(connect).await;
+        run_stalled(api, server).await
+    }
+    async fn run_stalled(api: ApiClient, server: tokio::task::JoinHandle<()>) -> ResearchError {
         let error = api
             .research(
                 &ResearchRequest {
@@ -644,13 +657,27 @@ mod timeout_tests {
         );
     }
     #[tokio::test]
-    async fn research_body_deadline_beats_gateway_status() {
+    async fn stalled_throttle_preserves_rejection_and_delay() {
+        let (api, server) = crate::tests::stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        assert!(matches!(
+            run_stalled(api, server).await,
+            ResearchError::Api(ApiError::RateLimited {
+                retry_after_seconds: Some(17)
+            })
+        ));
+    }
+    #[tokio::test]
+    async fn early_research_body_timeout_does_not_claim_the_full_deadline() {
         let error = stalled(false).await;
         assert!(
             matches!(
                 error,
                 ResearchError::Incomplete {
-                    reason: IncompleteReason::Deadline,
+                    reason: IncompleteReason::Timeout(None),
                     ..
                 }
             ),
