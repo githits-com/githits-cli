@@ -293,6 +293,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(
             words.contains("Migration guide available at https://example.org/v2 (Moving to v2)")
         );
+        let detail = text
+            .rsplit("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
+            .next()
+            .unwrap();
+        assert!(
+            detail.find("Unknown evidence").unwrap()
+                < detail.find("Migration guide available").unwrap()
+        );
         assert!(words.contains(advisory_action));
         assert!(words.contains(changelog_action));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
@@ -695,6 +703,21 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .count(),
         2
     );
+    let mut narrow = row.clone();
+    narrow["changelog_statements"]["items"][0]["classification"] =
+        json!({"tier":"no_impact","ambiguous":false,"model":"fixture","formulation":"v1"});
+    narrow["changelog_statements"]["items"][0]["text"] = json!("Authentication changed.");
+    let narrow = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&narrow))
+        .await
+        .unwrap();
+    let smallest = narrow.text(UpgradeReviewTextOptions {
+        width: 20,
+        ..options
+    });
+    assert!(smallest.contains("    * Authentication\n"), "{smallest}");
     let mut long = row.clone();
     long["risk_coverage"]["items_should_know_confident"] = json!(6);
     let block = &mut long["changelog_statements"];

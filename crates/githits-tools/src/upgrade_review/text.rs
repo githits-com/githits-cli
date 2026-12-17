@@ -529,8 +529,9 @@ impl Text {
             self.wrapped("  ", &title, "  ", "1");
             // The standalone renderer owns source and quote indentation within a release.
             let start = self.lines.len();
+            let indent = if options.width >= 22 { "  " } else { "" };
             let nested = crate::ChangelogTextOptions {
-                width: options.width.saturating_sub(2),
+                width: options.width - indent.len(),
                 ..options
             };
             if let Some(notice) = notice {
@@ -541,7 +542,7 @@ impl Text {
             }
             for line in &mut self.lines[start..] {
                 if !line.is_empty() {
-                    line.insert_str(0, "  ");
+                    line.insert_str(0, indent);
                 }
             }
             if !has_items {
@@ -560,7 +561,6 @@ impl Text {
 
     fn review(&mut self, review: &UpgradeReview, outcome: &UpgradeReviewOutcome, batch: bool) {
         self.section(&identity(review), "1;36");
-        self.guides(review, "  ");
         self.lifecycle(review, false);
         if !review.unknown_details.is_empty() {
             self.section("Unknown evidence", "1;33");
@@ -568,6 +568,7 @@ impl Text {
                 self.wrapped("  - ", &unknown(detail), "    ", "");
             }
         }
+        self.guides(review, "  ");
         if let Some(security) = &review.security {
             self.security(review, security);
         }
