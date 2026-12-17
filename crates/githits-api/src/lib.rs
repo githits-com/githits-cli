@@ -127,6 +127,9 @@ pub enum ApiError {
     },
     #[error("The public API request timed out.")]
     Timeout,
+    /// The configured request deadline elapsed locally, distinct from a gateway timeout.
+    #[error("The public API request timed out.")]
+    RequestDeadline(Duration),
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
     AuthenticationRefreshTimeout {
@@ -460,7 +463,15 @@ impl ApiClient {
         token: BearerToken,
     ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
-        let response = self.authorized_request(request, &token).send().await;
+        let request = self
+            .authorized_request(request, &token)
+            .build()
+            .map_err(|_| ApiError::Network)?;
+        let deadline = request
+            .timeout()
+            .copied()
+            .unwrap_or(DEFAULT_REQUEST_TIMEOUT);
+        let response = self.http.execute(request).await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -494,6 +505,9 @@ impl ApiClient {
                 bytes,
             }),
             Err(error) if error.is_connect() => Err(ApiError::Connect),
+            Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
+                Err(ApiError::RequestDeadline(deadline))
+            }
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
@@ -782,7 +796,7 @@ mod tests {
         let request = client.http.get(url).timeout(Duration::from_secs(1));
         assert!(matches!(
             client.send(request, "GET", "/").await,
-            Err(ApiError::Timeout)
+            Err(ApiError::RequestDeadline(duration)) if duration == Duration::from_secs(1)
         ));
         assert_eq!(*events.lock().unwrap(), [(Some(200), 7)]);
         timeout(Duration::from_secs(5), server)

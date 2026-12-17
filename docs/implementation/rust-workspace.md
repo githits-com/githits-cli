@@ -139,7 +139,10 @@ the public API up to 240 seconds for backend work and its own response, with
 is 270 seconds. Every route without its own deadline uses the default,
 including dependency queries, research, code diff and upgrade reviews.
 Example generation uses 245 seconds. Indexing requests use the wait-based
-budgets below.
+budgets below. When a local request deadline expires, JSON errors include
+`details.timeoutMs` with that request's configured duration. Advisory lookup
+diagnostics carry `timeoutMs` alongside the code. A gateway 504 alone
+does not establish that the local deadline elapsed.
 
 The binary follows the [local session attribution contract](config.md#request-session-identifiers).
 The host resolves its session once per process at the first request. Linux
