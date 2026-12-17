@@ -101,7 +101,11 @@ impl VulnerabilityArgs {
             async |query, environment, credential| {
                 let api = client(environment, credential)?;
                 match query {
-                    Query::Single(query) => Ok(render(&query.run(&api).await?, format, options)),
+                    Query::Single(query) => {
+                        let report = query.run(&api).await?;
+                        failed = report.source_failed();
+                        Ok(render(&report, format, options))
+                    }
                     Query::Batch(query) => {
                         let report = query.run(&api).await?;
                         failed = report.failed() > 0;

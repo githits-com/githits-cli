@@ -325,7 +325,7 @@ async fn continues_regular_pages_with_resolved_identity_and_filters() {
             scope: Some(VulnerabilityScope::All),
             min_severity: Some(VulnerabilitySeverity::High),
             bundled_only: Some(false),
-            fields: vec![Advisories, VulnerabilityGroup::Evidence],
+            fields: vec![Advisories, VulnerabilityGroup::Evidence, Coverage],
             transitive_limit: None,
             after: Some("opaque/cursor".into()),
         }
@@ -1073,7 +1073,7 @@ async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict()
 
 #[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
-    use VulnerabilityGroup::{Evidence, Summary, TransitiveAdvisories};
+    use VulnerabilityGroup::{Evidence, TransitiveAdvisories};
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
@@ -1116,11 +1116,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(
             calls[0].fields,
             [
-                if format == Format::Json {
-                    Coverage
-                } else {
-                    Summary
-                },
+                Coverage,
                 Advisories,
                 UpgradePaths,
                 Bundled,
@@ -1312,6 +1308,14 @@ async fn dependency_uncertainty_is_actionable_and_future_evidence_is_lossless() 
             );
             assert_eq!(text.contains("reasons below"), scope == "unknown");
             assert_eq!(text.contains("future_Reason"), unknown);
+            if scope == "all" {
+                assert!(text.contains("0 non-affecting | 1 unknown"));
+            }
+            assert!(text.contains(if syntax == Cli {
+                "Full dependency advisory report:"
+            } else {
+                "For dependency advisory reports,"
+            }));
         }
     }
 }
@@ -1745,6 +1749,7 @@ async fn package_and_related_links_prefer_originals_and_share_numbered_reference
                 assert!(text.contains("GHSA-x [1,2]"));
                 assert!(text.contains("Repository: @0123456789ab (release)"));
                 assert!(text.contains("Source check: current."));
+                assert!(text.contains("Some advisory results could not be determined."));
                 assert!(text.contains("Source content changed"));
                 assert_eq!(text.matches("https://example.test/project").count(), 1);
                 assert_eq!(first["assessmentComplete"], false);
@@ -1769,7 +1774,7 @@ async fn details_keep_current_osv_source_separate_from_package_assessment() {
     regular["vulnerabilities"]["related"] =
         page(&[row("related")], 1, None, false)["vulnerabilities"]["advisories"].take();
     let source = json!({"requested_id":"GHSA-x","advisory":{
-        "osv_id":"GHSA-x","summary":"current","details":"first\n  second\u{001b}[31m","source_url":"https://example.test/source","aliases":[],"affected":[],"published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
+        "osv_id":"GHSA-x","summary":"current","details":"first\r  second\u{001b}[31m","source_url":"https://example.test/source","aliases":[],"affected":[],"published_at":null,"modified_at":"2026-01-01","withdrawn_at":null,
         "source_metadata":{"schema_version":"1.9","related_ids":[],"upstream_ids":[],"credits":[]},
         "content_safety":{"filtered":false,"modifications":[]},"severity":[],"references":[{"type":"WEB","url":null}]
     },"affected_packages":null,"diagnostics":[]});
@@ -1796,4 +1801,35 @@ async fn details_keep_current_osv_source_separate_from_package_assessment() {
     assert!(text.contains("Current OSV source unavailable."));
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("details=true"));
+}
+
+#[tokio::test]
+async fn source_failures_are_distinct_from_missing_records_and_protocol_errors() {
+    let mut regular = page(&[row("GHSA-x")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let query = || input("npm:fixture@2", Format::Json);
+    for failure in [
+        Err(ApiError::MalformedResponse),
+        Err(ApiError::Unauthenticated),
+        Ok(json!({
+            "requested_id":"GHSA-x","advisory":{"osv_id":"other","aliases":[],"summary":null,"details":null,"published_at":null,"modified_at":"today","withdrawn_at":null,"source_url":"https://example.test","severity":[],"references":[],"affected":[],"content_safety":{"filtered":false,"modifications":[]}},"affected_packages":null,"diagnostics":[]
+        })),
+    ] {
+        let mut arg = query();
+        arg.details = Some(true);
+        let fixture = Fixture::new([Ok(regular.clone()), failure]);
+        assert!(arg.prepare().unwrap().run(&fixture).await.is_err());
+    }
+    let partial = json!({"requested_id":"GHSA-x","advisory":null,"affected_packages":null,"diagnostics":[{
+        "section":"advisory","code":"TIMEOUT","message":"not shown","retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":null
+    }]});
+    let fixture = Fixture::new([Ok(regular), Ok(partial)]);
+    let result = args.prepare().unwrap().run(&fixture).await.unwrap();
+    assert_eq!(
+        result.json()["sourceDetails"][0]["error"]["code"],
+        "TIMEOUT"
+    );
+    assert!(result.source_failed());
 }

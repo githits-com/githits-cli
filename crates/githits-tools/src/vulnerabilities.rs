@@ -16,7 +16,7 @@ use githits_api::{
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
-use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, Summary, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, UpgradePaths};
 use VulnerabilityScope::{Affected, All, NonAffecting, Unknown};
 use VulnerabilitySeverity::{Critical, High, Low, Medium};
 
@@ -135,7 +135,7 @@ impl VulnerabilityQuery {
         api: &(impl VulnerabilityApi + githits_api::advisory::AdvisoryApi),
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
-            if self.json_output { Coverage } else { Summary },
+            Coverage,
             Advisories,
             UpgradePaths,
             Bundled,
@@ -185,7 +185,7 @@ impl VulnerabilityQuery {
         }
         // A cursor belongs to the resolved release and to the exact row filters.
         request.version = package.version.as_deref();
-        request.fields = &[Advisories, VulnerabilityGroup::Evidence];
+        request.fields = &[Advisories, VulnerabilityGroup::Evidence, Coverage];
         request.transitive_advisory_limit = None;
         let mut advisories = self
             .collect_pages(
@@ -226,6 +226,7 @@ impl VulnerabilityQuery {
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
         {
+            request.fields = &[Advisories, VulnerabilityGroup::Evidence];
             request.scope = Some(Affected);
             request.include_bundled_only_findings = Some(true);
             let first = self.fetch(api, &request).await?;

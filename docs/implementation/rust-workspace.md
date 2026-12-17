@@ -245,7 +245,7 @@ Compact MCP text without details validates the entire first Related page before 
 up to five rows. It reports the full count when rows are omitted and never
 follows a Related cursor. In a combined request, `limit` controls only the package page.
 CLI text, verbose MCP and JSON paginate Related rows independently.
-JSON also requests summary coverage. Compact JSON carries the score buckets
+Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
 direct package counts. Text counts advisory IDs per band. Verbose JSON uses
@@ -271,7 +271,10 @@ CLI `--details` and MCP `details=true` additionally request
 `GET /v1/vulnerabilities/{id}` once per distinct selected direct, bundled
 or Related ID with `advisory.source_metadata` and the minimum package page.
 The current OSV record is independent of the assessed release. Missing
-records and failed lookups remain visible alongside successful reports.
+records and source diagnostics remain visible alongside successful reports.
+A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
+the assessment as a successful tool result. Invalid source records and
+authorization failures stop the request.
 Dependency advisories require a separate lookup.
 
 CLI `--transitive` and MCP `include_transitive: true` add findings on

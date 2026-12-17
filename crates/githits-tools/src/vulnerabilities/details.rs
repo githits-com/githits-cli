@@ -3,17 +3,93 @@ use super::{
     VulnerabilityOutcome, VulnerabilityScope,
     text::{severity_label, wrap_words},
 };
-use crate::{ToolError, sanitize};
+use crate::{ApiError, ToolError, sanitize};
 use githits_api::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest, SourceAdvisory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+
+impl VulnerabilityOutcome {
+    pub fn source_failed(&self) -> bool {
+        self.sources.reports.values().any(Result::is_err)
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceError {
+    code: String,
+    message: String,
+    retryable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after_seconds: Option<u64>,
+}
+
+type SourceResult = Result<Option<SourceAdvisory>, SourceError>;
+
+fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
+    Err(SourceError {
+        code: code.into(),
+        message: format!("Current OSV source unavailable ({code})."),
+        retryable,
+        retry_after_seconds,
+    })
+}
+
+fn source_result(
+    id: &str,
+    response: Result<githits_api::advisory::AdvisoryReport, AdvisoryError>,
+) -> Result<SourceResult, ToolError> {
+    let fatal = |e| crate::error::source_transport(e, "Invalid advisory source response.");
+    Ok(match response {
+        Ok(report) => {
+            if let Some(record) = report.advisory {
+                if record.osv_id != id || record.source_metadata.is_none() {
+                    return Err(super::malformed());
+                }
+                Ok(Some(record))
+            } else if let Some(d) = report.diagnostics.iter().find(|d| d.section == "advisory") {
+                unavailable(&d.code, d.retryable, None)
+            } else {
+                Ok(None)
+            }
+        }
+        Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
+        Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
+        Err(AdvisoryError::Problem(problem)) => {
+            let p = problem.common;
+            match p.status {
+                401 => return Err(fatal(ApiError::Unauthenticated)),
+                403 if p.code == "TERMS_ACCEPTANCE_REQUIRED" => {
+                    return Err(fatal(ApiError::TermsAcceptanceRequired(Box::new(p))));
+                }
+                403 => return Err(fatal(ApiError::Forbidden)),
+                _ => unavailable(
+                    &p.code,
+                    p.retryable.unwrap_or(p.status == 429 || p.status >= 500),
+                    p.retry_after_seconds,
+                ),
+            }
+        }
+        Err(AdvisoryError::Http {
+            status,
+            retry_after_seconds,
+        }) => {
+            let code = match status {
+                404 => "NOT_FOUND",
+                429 => "RATE_LIMITED",
+                _ => "UPSTREAM_ERROR",
+            };
+            unavailable(code, status == 429 || status >= 500, retry_after_seconds)
+        }
+    })
+}
 
 #[derive(Default)]
 pub(super) struct Sources {
     direct: Vec<(String, String)>,
     bundled: Vec<(String, String)>,
     related: Vec<(String, String)>,
-    reports: HashMap<String, Result<Option<SourceAdvisory>, ToolError>>,
+    reports: HashMap<String, SourceResult>,
 }
 
 impl Sources {
@@ -64,22 +140,7 @@ impl Sources {
                 continue;
             }
             let request = AdvisoryRequest::source(id).map_err(|_| super::malformed())?;
-            let report = match api.advisory(request).await {
-                Ok(report) => Ok(report.advisory),
-                Err(AdvisoryError::Transport(e)) => {
-                    Err(ToolError::from_api(e, &outcome.query.target))
-                }
-                Err(AdvisoryError::Problem(p)) => Err(ToolError::new(
-                    "SOURCE_ERROR",
-                    p.common.detail,
-                    p.common.retryable.unwrap_or(false),
-                )),
-                Err(e @ AdvisoryError::Http { status, .. }) => Err(ToolError::new(
-                    "SOURCE_ERROR",
-                    e.to_string(),
-                    status == 429 || status >= 500,
-                )),
-            };
+            let report = source_result(id, api.advisory(request).await)?;
             sources.reports.insert(id.clone(), report);
         }
         Ok(sources)
@@ -87,22 +148,10 @@ impl Sources {
 
     pub(super) fn project(&self, result: &mut Value) {
         let rows = |entries: &[(String, String)]| {
-            Value::Array(entries.iter().map(|(id,_)|{
-            let mut row=json!({"advisoryId":id,"source":null});
-            match &self.reports[id]{
-                Ok(Some(s))=>{
-                    let m=s.source_metadata.as_ref().expect("selected source metadata");
-                    row["source"]=json!({"osvId":s.osv_id,"aliases":s.aliases,"sourceUrl":s.source_url,
-                        "summary":s.summary,"details":s.details,"publishedAt":s.published_at,"modifiedAt":s.modified_at,
-                        "withdrawnAt":s.withdrawn_at,"severity":s.severity,"references":s.references,
-                        "contentSafety":s.content_safety,"schemaVersion":m.schema_version,"relatedIds":m.related_ids,
-                        "upstreamIds":m.upstream_ids,"credits":m.credits});
-                }
-                Ok(None)=>{}
-                Err(e)=>row["error"]=json!({"message":e.message,"code":e.code,"retryable":e.retryable})
-            }
-            row
-        }).collect())
+            entries
+                .iter()
+                .map(|(id, _)| self.source_json(id))
+                .collect::<Value>()
         };
         if !self.direct.is_empty() {
             result["sourceDetails"] = rows(&self.direct);
@@ -113,6 +162,28 @@ impl Sources {
         if !self.related.is_empty() {
             result["related"]["sourceDetails"] = rows(&self.related);
         }
+    }
+
+    fn source_json(&self, id: &str) -> Value {
+        let mut row = json!({"advisoryId":id,"source":null});
+        match &self.reports[id] {
+            Ok(Some(s)) => {
+                let m = s
+                    .source_metadata
+                    .as_ref()
+                    .expect("selected source metadata");
+                row["source"] = json!({
+                    "osvId":s.osv_id,"aliases":s.aliases,"sourceUrl":s.source_url,
+                    "summary":s.summary,"details":s.details,"publishedAt":s.published_at,"modifiedAt":s.modified_at,
+                    "withdrawnAt":s.withdrawn_at,"severity":s.severity,"references":s.references,
+                    "contentSafety":s.content_safety,"schemaVersion":m.schema_version,"relatedIds":m.related_ids,
+                    "upstreamIds":m.upstream_ids,"credits":m.credits
+                });
+            }
+            Ok(None) => {}
+            Err(e) => row["error"] = json!(e),
+        }
+        row
     }
 
     pub(super) fn append_direct(&self, blocks: &mut Vec<String>, width: usize) {
@@ -158,13 +229,16 @@ impl Sources {
                 Ok(None) => lines.push("  Current OSV source unavailable.".into()),
                 Err(e) => lines.push(wrap_words(
                     &format!(
-                        "{} {}",
+                        "{} {}{}",
                         e.message,
                         if e.retryable {
                             "Retryable."
                         } else {
                             "Not retryable."
-                        }
+                        },
+                        e.retry_after_seconds
+                            .map(|s| format!(" Retry after {s}s."))
+                            .unwrap_or_default()
                     ),
                     width,
                     "  ",
@@ -218,14 +292,14 @@ fn render(lines: &mut Vec<String>, s: &SourceAdvisory, width: usize) {
                 .map(|t| format!(" [{t}]"))
                 .unwrap_or_default();
             lines.push(line(&format!("{}{kind}", credit.name), "    "));
-            for contact in &credit.contact {
+            for contact in credit.contact.iter().filter(|v| !v.is_empty()) {
                 lines.push(line(contact, "      "));
             }
         }
     }
     if let Some(body) = s.details.as_deref().filter(|s| !s.is_empty()) {
         lines.push("  Advisory text:".into());
-        for raw in body.split('\n') {
+        for raw in body.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
             let clean = sanitize(&raw.replace('\t', "    "));
             lines.push(if clean.is_empty() {
                 String::new()
