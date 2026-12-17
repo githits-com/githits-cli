@@ -37,7 +37,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Applies severity and scope, always excludes withdrawn advisories. Unavailable for vcpkg.
     #[arg(long)]
     transitive: bool,
-    /// Request full source reports (unavailable in this native build).
+    /// Request current OSV reports for package, bundled and Related advisories.
     #[arg(long)]
     details: bool,
     /// Expand bundled evidence and coverage gaps, or batch aliases.
@@ -101,7 +101,11 @@ impl VulnerabilityArgs {
             async |query, environment, credential| {
                 let api = client(environment, credential)?;
                 match query {
-                    Query::Single(query) => Ok(render(&query.run(&api).await?, format, options)),
+                    Query::Single(query) => {
+                        let report = query.run(&api).await?;
+                        failed = report.source_failed();
+                        Ok(render(&report, format, options))
+                    }
                     Query::Batch(query) => {
                         let report = query.run(&api).await?;
                         failed = report.failed() > 0;
