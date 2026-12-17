@@ -3962,6 +3962,14 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
       mcp: { from_version: "4.19.2", to_version: "4.20.0" },
     },
     {
+      label: "generated release",
+      target: "npm:lodash@4.17.21",
+      mode: "exact",
+      view: "statements",
+      cli: [],
+      mcp: {},
+    },
+    {
       label: "Pub exact",
       target: "pub:http@1.2.1",
       mode: "exact",
@@ -4076,6 +4084,18 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
               actual.statements.items.length > 0,
             `${context}: missing statements`,
           );
+          if (label === "generated release") {
+            const coverage = actual.statements.coverage;
+            assert(
+              Array.isArray(coverage) &&
+                coverage[0]?.generation?.status === "generated" &&
+                actual.statements.items.some(
+                  (item) =>
+                    Array.isArray(item.commits) && item.commits.length === 1,
+                ),
+              `${context}: missing commit evidence`,
+            );
+          }
         } else if (view !== "no notes") {
           assert(
             actual.statements === undefined,
