@@ -111,8 +111,8 @@ impl Target {
                 };
                 skill_matches(name, &installed, content)
             }),
-            Kind::Block { cli, .. } => {
-                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text, cli))
+            Kind::Block { vscode, cli } => {
+                fs::read_to_string(&self.path).is_ok_and(|text| block::current(&text, vscode, cli))
             }
         }
     }

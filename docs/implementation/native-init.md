@@ -158,7 +158,8 @@ the cursor on exit. Indent a completed answer two spaces beyond its question.
 Preflight missing destinations for a skill before its first write. Apply
 skills before instructions. Stop installation on failure, verify active
 targets before historical cleanup and continue independent cleanup after
-an error. Direct CLI skills skip blocks and historical cleanup. Keep explicit
+an error. Direct CLI skills write the CLI block, which keeps any other
+block, and skip historical cleanup. Keep explicit
 repair separate from [automatic maintenance](init-guidance-and-expanded-agent-support.md#installed-mcp-skill-lifecycle).
 
 Use `guidance/block.rs` for the same [marker choice](init-guidance-and-expanded-agent-support.md#supporting-mcp-guidance)

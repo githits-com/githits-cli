@@ -65,8 +65,9 @@ without resolving/probing MCP configuration. It offers only verified skill roots
 project skill support is independent of MCP project support. It reviews exact,
 deduplicated paths, authenticates with existing CLI login/recovery, then writes
 and verifies `githits-code` and `githits-package` plus their reference files.
-It also writes the CLI-only managed block (`cliBlock`) into each selected
-agent's instruction file when that file has no GitHits block yet. An existing
+It also writes the CLI-only managed block (`cliBlock`) into the instruction
+file of each selected agent that has one at that scope, when that file has no
+GitHits block yet. An existing
 block that is not a CLI block, including the MCP block or a block the user
 edited, is kept unchanged. Existing MCP settings and other skills are retained.
 No MCP/onboarding skill is added. The skills use a CLI binary or `npx`; init
@@ -393,7 +394,9 @@ source and state the gap, and inspect project, private or modified code and
 local diagnostics locally. A tree has one GitHits block per file. MCP setup
 replaces a CLI block; CLI setup never replaces another block, so a configured
 MCP block wins. The VS Code user file uses `vscodeHeader` or `cliVscodeHeader`
-accordingly, and uninstall deletes a file that only kept either header.
+accordingly; replacing the block also swaps a header that is exactly the other
+GitHits header, and uninstall deletes that file when only either header
+remains. Other instruction files never treat a header as disposable.
 
 Rerun guided `githits init` with the intended agents selected to replace an
 older managed block. Local MCP startup refreshes eligible installed skill

@@ -33,15 +33,38 @@ fn body(cli: bool) -> &'static str {
     }
 }
 
-/// Body between the markers of an owned pair, with normalized line endings.
+/// Text between a pair's marker lines, without the two delimiting line endings
+/// and with LF line endings. Other whitespace is kept, so an edited block does
+/// not match shipped text.
 fn pair_body(pair: &str) -> String {
     let marker = &GUIDANCE.marker;
     let text = pair.replace("\r\n", "\n");
-    text.strip_prefix(marker.as_str())
+    let inner = text
+        .strip_prefix(marker.as_str())
         .and_then(|rest| rest.strip_suffix(marker.as_str()))
-        .unwrap_or_default()
-        .trim()
-        .to_owned()
+        .unwrap_or_default();
+    let inner = inner.strip_prefix('\n').unwrap_or(inner);
+    inner.strip_suffix('\n').unwrap_or(inner).to_owned()
+}
+
+fn header(cli: bool) -> &'static str {
+    if cli {
+        &GUIDANCE.cli_vscode_header
+    } else {
+        &GUIDANCE.vscode_header
+    }
+}
+
+/// When a VS Code file starts with only a GitHits-supplied header that differs
+/// from the wanted one, return the replacement prefix. Customized front matter
+/// is kept.
+fn header_replacement(prefix: &str, vscode: bool, cli: bool, eol: &str) -> Option<String> {
+    let current = prefix.replace("\r\n", "\n");
+    let current = current.trim();
+    let wanted = header(cli).trim();
+    let ours = [header(false).trim(), header(true).trim()].contains(&current);
+    (vscode && ours && current != wanted)
+        .then(|| format!("{}{eol}{eol}", wanted.replace('\n', eol)))
 }
 
 /// CLI-only setup keeps any existing block that is not a CLI block, so a
@@ -67,15 +90,17 @@ fn locate(text: &str) -> Markers {
         })
         .take(4)
         .collect();
+    // Compare with LF endings: shipped bodies span several lines.
     let body = |i: usize| {
         text[marks[i].1..marks[i + 1].0.start]
             .strip_suffix('\n')
             .unwrap_or("")
             .trim_end_matches('\r')
+            .replace("\r\n", "\n")
     };
     let pair = match marks.len() {
         0 | 1 => None,
-        3 if shipped(body(1)) && !shipped(body(0)) => Some(marks[1].0.start..marks[2].0.end),
+        3 if shipped(&body(1)) && !shipped(&body(0)) => Some(marks[1].0.start..marks[2].0.end),
         _ => Some(marks[0].0.start..marks[1].0.end),
     };
     Markers {
@@ -92,11 +117,8 @@ fn block(eol: &str, cli: bool) -> String {
     )
 }
 
-pub(super) fn current(source: &str, cli: bool) -> bool {
-    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
-    locate(text).pair.is_some_and(|pair| {
-        text[pair.clone()].replace("\r\n", "\n") == block("\n", cli) || kept(&text[pair], cli)
-    })
+pub(super) fn current(source: &str, vscode: bool, cli: bool) -> bool {
+    install(source, vscode, cli).is_none()
 }
 
 fn ending(text: &str) -> &'static str {
@@ -115,16 +137,18 @@ pub(super) fn install(source: &str, vscode: bool, cli: bool) -> Option<String> {
     let bom = &source[..source.len() - text.len()];
     let marks = locate(text);
     if let Some(pair) = marks.pair {
-        if text[pair.clone()].replace("\r\n", "\n") == block("\n", cli)
-            || kept(&text[pair.clone()], cli)
-        {
+        if kept(&text[pair.clone()], cli) {
             return None;
         }
-        let replacement = block(ending(&text[pair.clone()]), cli);
+        let eol = ending(&text[pair.clone()]);
+        let prefix = header_replacement(&text[..pair.start], vscode, cli, eol);
+        if text[pair.clone()].replace("\r\n", "\n") == block("\n", cli) && prefix.is_none() {
+            return None;
+        }
         return Some(format!(
             "{bom}{}{}{}",
-            &text[..pair.start],
-            replacement,
+            prefix.as_deref().unwrap_or(&text[..pair.start]),
+            block(eol, cli),
             &text[pair.end..]
         ));
     }
@@ -133,13 +157,8 @@ pub(super) fn install(source: &str, vscode: bool, cli: bool) -> Option<String> {
     if let Some(at) = marks.orphan {
         return Some(format!("{bom}{}{content}{eol}{}", &text[..at], &text[at..]));
     }
-    let header = if cli {
-        &GUIDANCE.cli_vscode_header
-    } else {
-        &GUIDANCE.vscode_header
-    };
     let mut result = if vscode && text.trim().is_empty() {
-        format!("{bom}{}", header.trim().replace('\n', eol))
+        format!("{bom}{}", header(cli).trim().replace('\n', eol))
     } else {
         source.to_owned()
     };
