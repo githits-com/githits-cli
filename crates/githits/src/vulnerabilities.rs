@@ -112,17 +112,22 @@ impl VulnerabilityArgs {
                         // Retrying the whole batch would charge successful positions again.
                         let retry = |target: &str| {
                             let operand = crate::quote_cli_arg(target);
+                            let color = if crate::terminal::plain_output_requested() {
+                                " --no-color"
+                            } else {
+                                ""
+                            };
                             let verbose = if options.verbose { " --verbose" } else { "" };
                             let json = if format == Format::Json {
                                 " --json"
                             } else {
                                 ""
                             };
-                            format!("githits pkg vulns {operand}{verbose}{json}")
+                            format!("Try: githits{color} pkg vulns {operand}{verbose}{json}")
                         };
                         Ok(match format {
                             Format::Json => report.json(options.verbose, retry).to_string(),
-                            Format::Text => report.text(options, retry),
+                            Format::Text => format!("{}\n", report.text(options, retry)),
                         })
                     }
                 }

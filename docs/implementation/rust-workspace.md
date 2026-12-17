@@ -211,7 +211,13 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. Each publication retains its `originalId`,
-`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+`sourcePublisher` and `url`. Compact text shows one publisher URL per
+finding, preferring the representative ID and then a non-OSV publication.
+Verbose text includes the source URL, distinct publication URLs, aliases and
+coverage gap reasons. Missing scores are labeled unknown. Whole scores use
+integer JSON numbers. Coverage gaps keep their own advisory IDs.
+Version recovery targets only the missing pin and preserves output flags.
+JSON retains the API problem metadata alongside the recovery action.
 Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.

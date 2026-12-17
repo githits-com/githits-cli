@@ -5212,6 +5212,82 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn both_batch_hosts_rank_publications_and_preserve_verbose_evidence() {
+        let mut affected = result(0, "affected", Some("4.0.6"));
+        let finding = &mut affected["assessment"]["findings"][0];
+        finding["severity_score"] = json!(8.0);
+        finding["advisory_publications"] = json!([
+            {"original_id":"CVE-example","source_publisher":"cve_list","url":"https://example.org/alias"},
+            {"original_id":"GHSA-example","source_publisher":"osv","url":"https://example.org/source"},
+            {"original_id":"GHSA-example","source_publisher":"github_project","url":"https://example.org/original"}
+        ]);
+        let mut unresolved = result(1, "unknown", Some("1.2"));
+        unresolved["assessment"]["assessment_reasons"] = json!(["shipped_components_incomplete"]);
+        unresolved["assessment"]["findings"][0]["advisory_publications"] = json!([
+            {"original_id":"","source_publisher":"osv","url":"https://example.org/no-id"}
+        ]);
+        let body = json!({"results":[affected,unresolved]});
+        for mcp in [false, true] {
+            for (verbose, json) in [(false, false), (true, false), (false, true)] {
+                let (url, server) = api_fixture_server("200 OK", body.to_string());
+                let text = if mcp {
+                    let mut cmd = without_npm_update_check();
+                    cmd.env("GITHITS_ENV", "prod")
+                        .env("GITHITS_PUBLIC_API_URL", &url)
+                        .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+                    let reply = call_mcp_tool(
+                        &mut cmd,
+                        "pkg_vulns",
+                        json!({"targets":&SPECS[..2],"verbose":verbose,"format":if json {"json"} else {"text"}}),
+                    );
+                    reply["content"][0]["text"].as_str().unwrap().to_owned()
+                } else {
+                    let mut cmd = command(&url);
+                    cmd.args(&SPECS[..2]);
+                    if verbose {
+                        cmd.arg("--verbose");
+                    }
+                    if json {
+                        cmd.arg("--json");
+                    }
+                    let output = cmd.output().unwrap();
+                    assert!(output.status.success());
+                    String::from_utf8(output.stdout).unwrap()
+                };
+                server.join().unwrap();
+                assert_eq!(text.ends_with('\n'), !mcp);
+                if json {
+                    let report: Value = serde_json::from_str(&text).unwrap();
+                    let row = &report["results"][0]["assessment"]["findings"][0];
+                    assert_eq!(row["severityScore"].as_u64(), Some(8));
+                    assert_eq!(row["advisoryPublications"].as_array().unwrap().len(), 3);
+                    assert!(
+                        report["results"][1]["assessment"]["findings"][0]["severityScore"]
+                            .is_null()
+                    );
+                } else {
+                    assert!(
+                        text.contains("GHSA-example | unknown | severity unknown"),
+                        "{text}"
+                    );
+                    assert!(text.contains("https://example.org/original"));
+                    assert_eq!(
+                        text.matches("https://example.org/source").count(),
+                        if verbose { 2 } else { 1 }
+                    );
+                    assert_eq!(text.contains("https://example.org/alias"), verbose);
+                    assert_eq!(text.contains("https://example.org/no-id"), verbose);
+                    assert_eq!(
+                        text.contains("unresolved: Uncertain range Check upstream"),
+                        verbose
+                    );
+                    assert_eq!(text.contains("SHIPPED_COMPONENTS_INCOMPLETE"), verbose);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn one_post_preserves_versions_duplicates_and_failures() {
         let mut first = result(0, "affected", Some("4.0.6"));
         first["assessment"]["upgrade_paths"] = json!(["4.0.7"]);
@@ -5292,7 +5368,6 @@ mod vulnerability_batch {
                     "Lookup failed",
                     "Try again.",
                     "Check upstream",
-                    "https://example.org/source",
                     "https://example.org/advisory",
                     "4/7 complete, 2 incomplete, 1 failed",
                 ] {
@@ -5410,6 +5485,44 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn version_recovery_matches_canonical_batch_coordinates() {
+        let cases = [
+            ("cargo:serde@99.99.99", "crates:serde", "99.99.99", "1.0.0"),
+            (
+                "go:github.com/gin-gonic/gin@99.99.99",
+                "go:github.com/gin-gonic/gin",
+                "v99.99.99",
+                "v1.0.0",
+            ),
+            (
+                "swift:github.com/apple/swift-nio@v99.99.99",
+                "swift:github.com/apple/swift-nio",
+                "99.99.99",
+                "1.0.0",
+            ),
+        ];
+        let rows: Vec<_> = cases.iter().enumerate().map(|(index, (_,package,requested,suggestion))| {
+            json!({"index":index,"error":{"status":404,"code":"VERSION_NOT_FOUND","detail":"No release found.",
+                "package":package,"requested_version":requested,"available_package_versions":[suggestion]}})
+        }).collect();
+        let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
+        let output = command(&url)
+            .args(cases.map(|case| case.0))
+            .arg("--json")
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        for (index, (_, package, _, suggestion)) in cases.iter().enumerate() {
+            assert_eq!(
+                report["results"][index]["details"]["action"],
+                format!("Try: githits pkg vulns {package}@{suggestion} --json")
+            );
+        }
+    }
+
+    #[test]
     fn version_recovery_preserves_alternatives_and_only_retries_the_failed_target() {
         let alternatives = json!([
             "7.20.0",
@@ -5425,7 +5538,13 @@ mod vulnerability_batch {
                 "available_package_versions":alternatives}},
             {"index":2,"error":{"status":404,"code":"VERSION_NOT_FOUND",
                 "detail":"Missing revision.","package":"vcpkg:openssl","requested_version":"1.1.1n#2",
-                "available_package_versions":[]}}]});
+                "available_package_versions":[]}},
+            {"index":3,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Other package.","package":"npm:other","requested_version":"4.0.7",
+                "available_package_versions":["5"]}},
+            {"index":4,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Other version.","package":"npm:form-data","requested_version":"3",
+                "available_package_versions":["5"]}}]});
         for json in [true, false] {
             let (url, server) = api_fixture_server("200 OK", body.to_string());
             let mut cmd = command(&url);
@@ -5433,6 +5552,9 @@ mod vulnerability_batch {
                 SPECS[0],
                 "npm:undici@9999.0.0",
                 "vcpkg:openssl@1.1.1n#2",
+                SPECS[2],
+                SPECS[2],
+                "--no-color",
                 "--verbose",
             ]);
             if json {
@@ -5453,20 +5575,24 @@ mod vulnerability_batch {
                 assert!(details.get("available_package_versions").is_none());
                 assert_eq!(
                     details["action"],
-                    "githits pkg vulns npm:undici@7.20.0 --verbose --json"
+                    "Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose --json"
                 );
                 let empty = &rows[2]["details"];
                 assert_eq!(empty["requestedVersion"], "1.1.1n#2");
-                assert!(empty.get("availablePackageVersions").is_none());
+                assert_eq!(empty["availablePackageVersions"], json!([]));
+                for index in [3, 4] {
+                    assert!(rows[index]["details"].get("action").is_none());
+                }
                 assert!(empty.get("action").is_none());
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(text.contains("6.21.3 (+1 more)"), "{text}");
                 assert!(
-                    text.lines()
-                        .any(|line| line == "githits pkg vulns npm:undici@7.20.0 --verbose")
+                    text.lines().any(|line| line
+                        == "Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose")
                 );
                 assert!(text.contains("Missing revision."));
+                assert_eq!(text.matches("Try: githits").count(), 1);
             }
         }
     }
