@@ -906,6 +906,46 @@ describe("complete statement CLI/MCP parity", () => {
     expect(text).not.toContain("change 1");
     expect(text).toContain("change 3");
   });
+  it("groups repeated notices, keeps an exact retry and preserves legacy warnings", async () => {
+    const { service, response } = evidenceService();
+    const row = response.reviews[0]!;
+    delete row.unknownDetails;
+    row.unknowns = ["Missing advisory evidence"];
+    const block = row.changelog.statements!;
+    block.coverage = Array.from({ length: 427 }, (_, i) => ({
+      ...block.coverage[0]!,
+      version: String(427 - i),
+      status: "NOT_ASSESSED" as const,
+      statementsNotAssessed: 1,
+      generation: { status: "NOT_GENERATED" as const, reason: "no_step" },
+    }));
+    const { json } = await mcpJson(args, service);
+    expect(json).toHaveProperty(
+      "reviews.0.unknowns.0",
+      "Missing advisory evidence",
+    );
+    expect(json).toHaveProperty("reviews.0.changelog.analysis", [
+      expect.objectContaining({
+        kind: "classification_incomplete",
+        count: 427,
+        version: "427",
+        lastVersion: "1",
+        retry: expect.objectContaining({
+          cli: "githits pkg changelog npm:express@427",
+        }),
+      }),
+      expect.objectContaining({
+        kind: "commit_analysis_unavailable",
+        count: 427,
+        version: "427",
+        lastVersion: "1",
+      }),
+    ]);
+    const text = await mcpText(args, service);
+    expect(text).toContain("Missing advisory evidence");
+    expect(text.match(/no_step/g)).toHaveLength(1);
+    expect(text).toContain("427 releases");
+  });
   it("preserves generated statement and coverage evidence across CLI and MCP", async () => {
     const { service, response } = evidenceService();
     const statements = response.reviews[0]!.changelog.statements!;

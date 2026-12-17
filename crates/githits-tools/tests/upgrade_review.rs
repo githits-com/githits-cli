@@ -377,6 +377,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             {"version":"2","status":"classified","statements_total":9,"statements_assessed":9,
             "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
     }
+    partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -420,6 +421,17 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    let analysis = &payload["reviews"][1]["changelog"]["analysis"];
+    assert_eq!(analysis.as_array().unwrap().len(), 1);
+    assert_eq!(analysis[0]["count"], 9);
+    assert_eq!(analysis[0]["lastVersion"], "1");
+    assert_eq!(
+        analysis[0]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert!(words.contains("9 releases"));
+    assert!(words.contains("Releases:"));
+
     assert!(text.contains("Current registry notice"));
     assert!(text.contains("Target registry notice"));
     assert!(!text.contains("Registry notice for both releases"));

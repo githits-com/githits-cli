@@ -232,7 +232,7 @@ const DESCRIPTION_ROUTING: Record<
       "not package-level risk or an accept decision",
       "changelog statements in source order with nearby URLs and coverage",
       "keep any returned unclassified statements",
-      "triage rows",
+      "Start with one summary call",
       "at most 30",
       "start assessments here",
       "pkg_changelog or code_diff",

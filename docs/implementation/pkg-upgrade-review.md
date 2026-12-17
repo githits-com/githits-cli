@@ -131,7 +131,8 @@ The compact envelope has `summary`, optional `filter`, ordered `reviews`
 (including duplicates) and effective `checks` with `transitiveSecurity`,
 `dependencyIssues` and `minSeverity`. Each review keeps package identity,
 both versions, delta, lifecycle by side, available migration guides and
-structured `unknownDetails`. Missing values differ from measured zeroes.
+structured `unknownDetails`. Only older injected providers without structured
+warnings retain their `unknowns` strings. Missing values differ from measured zeroes.
 
 - `security.current` and `security.target` carry counts and assessment status.
   `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
@@ -139,7 +140,10 @@ structured `unknownDetails`. Missing values differ from measured zeroes.
   Transitive totals count packages. The three groups can overlap.
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
-  `riskCoverage` and analysis notices remain separate.
+  `riskCoverage` and analysis notices remain separate. Summary notices group
+  equal kinds and messages. `count`, `version` and `lastVersion` describe the
+  affected releases in source order. A retry addresses the target when affected
+  or the first affected release otherwise. Verbose preserves each notice.
 - `dependencyChanges.direct` counts added, changed and removed dependencies.
   `compatibility` keeps up to ten peer constraint strings, the total, omitted
   and note counts. Requested dependency issues retain totals and counts by

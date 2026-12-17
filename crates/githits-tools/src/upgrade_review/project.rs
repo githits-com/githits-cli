@@ -483,14 +483,15 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
                 if !a.fixed_in.is_empty() {
                     example["fixedIn"] = json!(a.fixed_in);
                 }
-                optional(
-                    &mut example,
-                    "url",
-                    a.advisory_publications
-                        .iter()
-                        .find(|p| super::text::is_publication_url(&p.advisory_url))
-                        .map(|p| &p.advisory_url),
-                );
+                if let Some(p) = a
+                    .advisory_publications
+                    .iter()
+                    .find(|p| super::text::is_publication_url(&p.advisory_url))
+                {
+                    example["url"] = json!(p.advisory_url);
+                    example["originalId"] = json!(p.advisory_id);
+                    example["sourcePublisher"] = json!(publisher(&p.source));
+                }
                 example
             })
             .collect();
@@ -505,6 +506,40 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
  "introducedTruncated":t.introduced_package_details.truncated,"fixedTruncated":t.fixed_package_details.truncated,"stillAffectedTruncated":t.still_affected_package_details.truncated});
     }
     value
+}
+
+// REST supplies only classification gaps. Preserve the target retry when present.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ClassificationGap<'a> {
+    #[serde(flatten)]
+    pub notice: crate::changelog::Notice<'a>,
+    pub count: usize,
+    pub last_version: &'a str,
+}
+pub(super) fn classification_gap(review: &UpgradeReview) -> Option<ClassificationGap<'_>> {
+    let coverage = &review.changelog_statements.as_ref()?.coverage;
+    let mut gaps = coverage
+        .iter()
+        .filter(|v| v.status == "not_assessed" || v.statements_not_assessed > 0);
+    let first = &gaps.next()?.version;
+    let mut last_version = first;
+    let mut retry = first;
+    let mut count = 1;
+    for gap in gaps {
+        count += 1;
+        last_version = &gap.version;
+        if gap.version == review.target_version {
+            retry = &gap.version;
+        }
+    }
+    let mut notice = crate::changelog::incomplete_notice(&review.registry, &review.name, retry);
+    notice.version = first;
+    Some(ClassificationGap {
+        notice,
+        count,
+        last_version,
+    })
 }
 
 fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
@@ -546,9 +581,8 @@ fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
     let c = &mut value["changelog"];
     *c = json!({"riskCoverage":r.risk_coverage});
     if let Some(b) = &r.changelog_statements {
-        let notices = crate::changelog::analysis_notices(&b.coverage, &r.registry, &r.name);
-        if !notices.is_empty() {
-            c["analysis"] = json!(notices);
+        if let Some(gap) = classification_gap(r) {
+            c["analysis"] = json!([gap]);
         }
         let e = &mut c["statements"];
         *e = json!({"selection":selection,"totalCount":b.total_count,"matchingCount":b.matching_count});

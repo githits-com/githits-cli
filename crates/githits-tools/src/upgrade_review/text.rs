@@ -54,7 +54,7 @@ impl UpgradeReviewOutcome {
                     "--verbose (use --changes actionable for required actions)."
                 }
                 UpgradeReviewSyntax::Mcp => {
-                    "verbose=true (use changes=actionable for required actions)."
+                    "verbose=true (use changes=\"actionable\" for required actions)."
                 }
             };
             report.wrapped("Full evidence: ", hint, "  ", "");
@@ -172,8 +172,25 @@ impl Text {
                 width: self.options.width,
                 color: self.options.color,
             };
-            for notice in analysis_notices(&block.coverage, &r.registry, &r.name) {
-                render_notice(&mut self.lines, &notice, options);
+            if let Some(gap) = super::project::classification_gap(r) {
+                let label = if gap.count == 1 {
+                    gap.notice.version.to_string()
+                } else {
+                    format!(
+                        "{} releases ({} ... {}):",
+                        gap.count, gap.notice.version, gap.last_version
+                    )
+                };
+                let retry = gap.notice.retry_command(options.syntax).unwrap_or_default();
+                self.wrapped(
+                    "",
+                    &format!(
+                        "{label} {} Please retry later with {retry}",
+                        gap.notice.message
+                    ),
+                    "  ",
+                    "",
+                );
             }
             if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
             {
@@ -677,7 +694,11 @@ impl Text {
         } else {
             self.wrapped("  ", &counts, "  ", "");
             self.wrapped(
-                "  Classification coverage: ",
+                if self.options.verbose {
+                    "  Classification coverage: "
+                } else {
+                    "  Releases: "
+                },
                 &format!("{versions} | {no_impact} statements labeled no impact"),
                 "    ",
                 "",

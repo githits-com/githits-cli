@@ -349,7 +349,7 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(text.isError).toBeUndefined();
     expect(text.content[0]?.text).toStartWith("npm:express");
     expect(text.content[0]?.text).toContain("Direct:");
-    expect(text.content[0]?.text).toContain("Coverage:");
+    expect(text.content[0]?.text).toContain("Releases:");
     expect(text.content[0]?.text).not.toContain("pkg_upgrade_review");
     expect(text.content[0]?.text).not.toContain("\x1b[");
     expect(() => JSON.parse(text.content[0]?.text ?? "")).toThrow();

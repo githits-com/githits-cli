@@ -2538,7 +2538,7 @@ export function compareUpgradeReviewText(
   const known = new Set<string>();
   // The aggregate omits commit-generation evidence.
   expected = expected.replace(
-    /^ {4}Commit-based changelog analysis was unavailable \([a-z_]+\)\.\n/gm,
+    /^(?: {4}|[^\s]+ |\d+ releases \(\S+ \.\.\. \S+\): )Commit-based changelog analysis\s+was\s+unavailable\s+\([a-z_]+\)\.\n/gm,
     () => {
       known.add("commit-based changelog generation");
       return "";

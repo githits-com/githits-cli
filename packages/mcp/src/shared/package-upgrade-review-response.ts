@@ -10,7 +10,7 @@ import type {
 } from "@githits/core-internal";
 import {
   AdvisoryPublicationLinks,
-  primaryPublication,
+  isPublicationUrl,
 } from "./advisory-publication-links.js";
 import {
   buildChangelogAnalysisNotices,
@@ -279,8 +279,32 @@ export async function renderUpgradeReview(
 
 type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
 
+/** Group by the producer's explanation. Keep a single actionable retry per group. */
+function summaryNotices(
+  notices: ChangelogAnalysisNotice[] | undefined,
+  target: string,
+) {
+  if (!notices?.length) return undefined;
+  const groups = new Map<
+    string,
+    ChangelogAnalysisNotice & { count: number; lastVersion: string }
+  >();
+  for (const notice of notices) {
+    const key = `${notice.kind}:${notice.message}`;
+    const group = groups.get(key);
+    if (!group)
+      groups.set(key, { ...notice, count: 1, lastVersion: notice.version });
+    else {
+      group.count++;
+      group.lastVersion = notice.version;
+      if (notice.version === target && notice.retry) group.retry = notice.retry;
+    }
+  }
+  return [...groups.values()];
+}
+
 function summarizeReview(
-  row: WireReview,
+  row: WireReview & { unknowns?: string[] },
   selection: UpgradeChangelogSelection,
   single: boolean,
 ) {
@@ -331,14 +355,21 @@ function summarizeReview(
         isMalicious,
         fixedIn,
         advisoryPublications,
-      }) => ({
-        id,
-        severity,
-        severityLabel: lowerEnum(severityLabel),
-        isMalicious,
-        fixedIn: fixedIn?.length ? fixedIn : undefined,
-        url: id ? primaryPublication(id, advisoryPublications)?.url : undefined,
-      }),
+      }) => {
+        const original = advisoryPublications?.find(
+          (p) => p.advisoryId === id && isPublicationUrl(p.url),
+        );
+        return {
+          id,
+          severity,
+          severityLabel: lowerEnum(severityLabel),
+          isMalicious,
+          fixedIn: fixedIn?.length ? fixedIn : undefined,
+          url: original?.url,
+          originalId: original?.originalId,
+          sourcePublisher: original?.sourcePublisher,
+        };
+      },
     );
   const t = s.transitive;
   const d = row.dependencyChanges?.direct;
@@ -432,7 +463,10 @@ function summarizeReview(
       fallback: lowerEnum(c.fallback),
       analysis:
         e &&
-        buildChangelogAnalysisNotices(e.coverage, `${registryName}:${name}`),
+        summaryNotices(
+          buildChangelogAnalysisNotices(e.coverage, `${registryName}:${name}`),
+          targetVersion,
+        ),
       statements: e && {
         selection,
         totalCount: e.totalCount,
@@ -466,6 +500,10 @@ function summarizeReview(
       introducedOutdated: issues.introducedOutdated.length,
     },
     unknownDetails: unknownDetails?.length ? unknownDetails : undefined,
+    unknowns:
+      !unknownDetails?.length && row.unknowns?.length
+        ? row.unknowns
+        : undefined,
     [sameNotices]: sameRegistryFacts(row.lifecycle),
   };
 }
@@ -498,12 +536,7 @@ function compactText(
 ): string {
   const width = normaliseTerminalWidth(options.terminalWidth);
   const lines: string[] = [];
-  const links = new Map<string, number>();
-  const ref = (url?: string): string => {
-    if (!url) return "";
-    if (!links.has(url)) links.set(url, links.size + 1);
-    return ` [${links.get(url)}]`;
-  };
+  const links = new AdvisoryPublicationLinks();
   const line = (value: string): void =>
     appendWrappedText(lines, "", safeRiskText(value), width, "  ");
   const ordered = reviews
@@ -525,11 +558,11 @@ function compactText(
     line(
       `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
     );
-    line(
-      `Direct: ${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected | ${s.fixedCount} fixed, ${s.addedCount} added, ${s.notAddressedCount} without a verified fix`,
-    );
-    lines.push(
-      ...formatReviewLifecycle(r, width, options, false, r[sameNotices]),
+    appendWrappedText(
+      lines,
+      "  Direct: ",
+      `${s.current?.affectedCount ?? "unknown"} affected -> ${s.target?.affectedCount ?? "unknown"} affected | ${s.fixedCount} fixed | ${s.addedCount} added | ${s.notAddressedCount} without a verified fix`,
+      width,
     );
     for (const side of ["current", "target"] as const) {
       const v = s[side];
@@ -549,21 +582,56 @@ function compactText(
         );
       else if (uncertain) line(`${side}: ${uncertain}`);
     }
-    for (const u of r.unknownDetails ?? [])
-      line(`${u.section} (${u.code}): ${u.message}`);
-    for (const a of s.targetExamples ?? [])
-      line(
-        `Open on target: ${formatAdvisoryPrefix(a)}${ref(a.url)}${a.fixedIn ? ` | fixed in ${a.fixedIn.join(", ")}` : ""}`,
-      );
-    if (s.targetExamplesOmitted)
-      line(`+${s.targetExamplesOmitted} more confirmed on target`);
     const t = s.transitive;
     if (t)
-      line(
-        `Transitive: ${t.currentAffected} -> ${t.targetAffected} affected packages | ${t.fixedCount} fixed, ${t.introducedCount} added, ${t.stillAffectedCount} still affected`,
+      appendWrappedText(
+        lines,
+        "  Transitive: ",
+        `${t.currentAffected} affected packages -> ${t.targetAffected} | ${t.fixedCount} fixed | ${t.introducedCount} added | ${t.stillAffectedCount} still affected`,
+        width,
+        "             ",
       );
-    for (const guide of r.migrationGuides ?? [])
-      line(`Migration: ${guide.label ?? ""}${ref(guide.url)}`);
+    else lines.push("  Transitive: not checked");
+    if (s.targetExamples?.length) {
+      const preview = s.targetExamples
+        .map((a) => {
+          const publication =
+            a.id && a.url && a.sourcePublisher && a.originalId
+              ? [
+                  {
+                    advisoryId: a.id,
+                    originalId: a.originalId,
+                    sourcePublisher: a.sourcePublisher,
+                    url: a.url,
+                  },
+                ]
+              : undefined;
+          return safeRiskText(
+            formatAdvisoryPrefix(a) +
+              links.references(a.id, publication) +
+              (a.fixedIn ? ` fixed in ${a.fixedIn.join(", ")}` : ""),
+          );
+        })
+        .join(", ");
+      appendWrappedText(
+        lines,
+        "    Open on target: ",
+        preview +
+          (s.targetExamplesOmitted
+            ? ` (+${s.targetExamplesOmitted} more confirmed)`
+            : ""),
+        width,
+        "      ",
+      );
+    }
+    appendSection(
+      lines,
+      formatReviewLifecycle(r, width, options, false, r[sameNotices]),
+    );
+    for (const u of r.unknownDetails ?? [])
+      line(`${u.section} (${u.code}): ${u.message}`);
+    for (const message of r.unknowns ?? []) line(message);
+    lines.push(...formatMigrationGuides(r, options, ""));
     for (const peer of compat?.peerDependencyChanges ?? [])
       line(`Peer: ${peer}`);
     if (compat?.omittedCount) line(`+${compat.omittedCount} peer changes`);
@@ -577,21 +645,43 @@ function compactText(
         `Dependency issues: ${issues.currentTotal} -> ${issues.targetTotal} | introduced: ${issues.introducedDeprecated} deprecated, ${issues.introducedDuplicates} duplicates, ${issues.introducedConflicts} conflicts, ${issues.introducedOutdated} outdated`,
       );
     const e = c.statements;
-    if (!t) line("Transitive: not checked");
+    if (
+      e &&
+      c.riskCoverage.versionsClassified +
+        c.riskCoverage.versionsNotAssessed +
+        c.riskCoverage.versionsWithoutNotes +
+        c.riskCoverage.versionsUnparseable ===
+        0
+    )
+      line("No release coverage available.");
     if (e)
       line(
         `Changes: ${e.matchingCount} of ${e.totalCount} match ${e.selection}`,
       );
-    line(
-      `Whole range: ${formatRiskTierCount(c, "must_act", "require action")} | ${formatRiskTierCount(c, "should_know", "should know")} | ${c.riskCoverage.itemsUnclassified} too long to classify`,
+    appendWrappedText(
+      lines,
+      "  ",
+      `${formatRiskTierCount(c, "must_act", "require action")} | ${formatRiskTierCount(c, "should_know", "should know")} | ${c.riskCoverage.itemsUnclassified} too long to classify`,
+      width,
     );
-    line(`Coverage: ${riskCoverageText(c)}`);
+    appendWrappedText(
+      lines,
+      "  ",
+      `Releases: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} statements labeled no impact`,
+      width,
+      "    ",
+    );
     if (c.fallback === "package_versions")
-      line("Using package versions because release notes are unavailable.");
+      line("Using package-version metadata for the release list.");
     for (const notice of c.analysis ?? []) {
       const messages = formatChangelogAnalysisNotice(notice, options.surface);
-      line(`${notice.version} ${messages.join(" ")}`);
+      const label =
+        notice.count > 1
+          ? `${notice.count} releases (${notice.version} ... ${notice.lastVersion}):`
+          : notice.version;
+      line(`${label} ${messages.join(" ")}`);
     }
+    let lastUrl: string | undefined;
     for (const item of e?.changeExamples ?? []) {
       const label = item.classification;
       const shortened =
@@ -600,7 +690,7 @@ function compactText(
         ? Array.from(item.text).slice(0, 240).join("")
         : item.text;
       line(
-        `${item.version}${item.source === "generated" ? " (generated from commits)" : ""}${ref(item.url)} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text, quote].filter(Boolean).join(" ")}${item.textTruncated || shortened ? "..." : ""}`,
+        `${item.version}${item.source === "generated" ? " (generated from commits)" : ""} [${label?.tier === "must_act" ? "action" : label?.tier === "should_know" ? "review" : label?.tier === "no_impact" ? "no impact" : (label?.tier ?? "unclassified")}${label?.ambiguous ? ", uncertain" : ""}] ${[item.heading, item.context?.heading === item.heading ? undefined : item.context?.heading, item.context?.text, quote].filter(Boolean).join(" ")}${item.textTruncated || shortened ? "..." : ""}`,
       );
       if (shortened) line("Excerpt. Use verbose for the full bounded quote.");
       if (item.textTruncated || item.context?.textTruncated)
@@ -609,10 +699,14 @@ function compactText(
             ? 'Truncated. Use verbose=true with format="json" for full text.'
             : "Truncated. Use --verbose --json for full text.",
         );
+      if (item.url && item.url !== lastUrl) {
+        lines.push(safeRiskText(item.url));
+        lastUrl = item.url;
+      }
     }
     if (e?.omittedCount) line(`+${e.omittedCount} more matching changes`);
   }
-  for (const [url, i] of links) line(`[${i}] ${url}`);
+  appendSection(lines, links.format(width));
   line(
     `Full evidence: ${options.surface === "mcp" ? "verbose=true" : "--verbose"} (use ${options.surface === "mcp" ? 'changes="actionable"' : "--changes actionable"} for required actions).`,
   );
@@ -1730,7 +1824,7 @@ function riskCoverageText(
 
 /** Share compact guide links across detailed reports and batch triage rows. */
 function formatMigrationGuides(
-  review: UpgradeReview,
+  review: Pick<UpgradeReview, "migrationGuides">,
   options: FormatPackageUpgradeReviewTerminalOptions,
   prefix: string = "  ",
 ): string[] {
@@ -1747,7 +1841,7 @@ function formatMigrationGuides(
       prefix,
       `Migration guide available at ${url}${informativeLabel ? ` (${label})` : ""}`,
       normaliseTerminalWidth(options.terminalWidth),
-      `${prefix}  `,
+      prefix ? `${prefix}  ` : "    ",
     );
   }
   return lines;
