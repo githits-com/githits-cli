@@ -2036,3 +2036,22 @@ async fn source_reads_overlap_within_four_and_keep_report_order() {
         ids
     );
 }
+
+#[tokio::test]
+async fn fatal_source_error_stops_before_the_next_group() {
+    let ids = ["A", "B", "C", "D", "E"];
+    let mut regular = page(&ids.map(row), 5, None, false);
+    summary(&mut regular, 5, &[]);
+    let mut replies = vec![Ok(regular)];
+    for id in &ids[..3] {
+        replies.push(Ok(
+            json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]}),
+        ));
+    }
+    replies.push(Err(ApiError::Unauthenticated));
+    let api = Fixture::new(replies);
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+    assert_eq!(error.code, "AUTH_REQUIRED");
+}
