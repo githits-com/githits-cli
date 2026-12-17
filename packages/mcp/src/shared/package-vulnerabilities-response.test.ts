@@ -1652,7 +1652,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       filter: { minSeverity: "high" },
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nFilter  severity >= high\nNo vulnerabilities matching the filter affect this version.\n",
+      "clean @ 1.0.0 | npm\nFilter  severity >= high\nNo finding matches the severity filter.\nLower --severity to see lower ratings, or omit it to include unrated findings.\n",
     );
   });
 
@@ -3753,4 +3753,49 @@ it("explains an affected dependency even when no direct advisory applies", () =>
       ).toHaveLength(2);
       expect(text).not.toContain("FUTURE_REASON");
     }
+});
+
+it("keeps an affected verdict when a severity filter hides every finding", () => {
+  for (const affected of [false, true]) {
+    const report = transitiveVulnerabilityFixture();
+    report.security!.assessmentStatus = affected ? "AFFECTED" : "NON_AFFECTING";
+    Object.assign(report.transitive!, {
+      affectedCount: 0,
+      totalCount: 0,
+      packageCount: 0,
+      occurrenceCount: 0,
+      packages: [],
+    });
+    const filter = { minSeverity: "critical" } as const;
+    const data = buildPackageVulnerabilitiesSuccessPayload(report, { filter });
+    expect(data.summary.total).toBe(0);
+    expect(data.summary.affected).toBe(affected ? true : undefined);
+    expect(data.summary.assessmentStatus).toBe(
+      affected ? "AFFECTED" : undefined,
+    );
+    expect(data.filter).toEqual(filter);
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = formatPackageVulnerabilitiesTerminal(report, {
+          filter,
+          surface,
+          terminalWidth,
+        }).replace(/\s+/g, " ");
+        expect(text).toContain(
+          affected
+            ? "This version is affected, but no finding matches the severity filter."
+            : "No finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "No dependency finding matches the severity filter.",
+        );
+        expect(text).toContain("49 resolved package versions checked.");
+        expect(text).toContain(
+          `Lower ${surface === "cli" ? "--severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
+        );
+        expect(text).not.toMatch(
+          /affect this version|0 affected|0 all; AFFECTED/,
+        );
+      }
+  }
 });

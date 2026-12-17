@@ -27,6 +27,36 @@ pub struct VulnerabilityTextOptions {
     pub width: usize,
 }
 
+pub(crate) fn severity_name(severity: VulnerabilitySeverity) -> &'static str {
+    match severity {
+        VulnerabilitySeverity::Low => "low",
+        VulnerabilitySeverity::Medium => "medium",
+        VulnerabilitySeverity::High => "high",
+        VulnerabilitySeverity::Critical => "critical",
+    }
+}
+
+pub(crate) fn severity_filter_hint(option: &str) -> String {
+    format!("Lower {option} to see lower ratings, or omit it to include unrated findings.")
+}
+
+pub(crate) fn no_severity_match(affected: bool) -> &'static str {
+    if affected {
+        "This version is affected, but no finding matches the severity filter."
+    } else {
+        "No finding matches the severity filter."
+    }
+}
+
+pub(crate) const NO_DEPENDENCY_MATCH: &str = "No dependency finding matches the severity filter.";
+
+fn filter_hint(options: VulnerabilityTextOptions) -> String {
+    severity_filter_hint(match options.syntax {
+        VulnerabilitySyntax::Cli => "--severity",
+        VulnerabilitySyntax::Mcp => "min_severity",
+    })
+}
+
 impl VulnerabilityOutcome {
     /// Render regular findings alongside separately rated bundled evidence.
     pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
@@ -62,12 +92,7 @@ impl VulnerabilityOutcome {
             VulnerabilityScope::All => lines.push("Scope   all package advisories".into()),
         }
         if let Some(severity) = self.query.min_severity {
-            let band = match severity {
-                VulnerabilitySeverity::Low => "low",
-                VulnerabilitySeverity::Medium => "medium",
-                VulnerabilitySeverity::High => "high",
-                VulnerabilitySeverity::Critical => "critical",
-            };
+            let band = severity_name(severity);
             lines.push(format!("Filter  severity >= {band}"));
         }
         if self.query.include_withdrawn == Some(true) {
@@ -77,10 +102,24 @@ impl VulnerabilityOutcome {
         if count == 0 {
             let filtered =
                 self.query.min_severity.is_some() || self.query.include_withdrawn == Some(true);
-            lines.push(wrap_indented(
-                &self.no_affected(scope, filtered),
-                options.width,
-            ));
+            if self.filtered_zero() {
+                let affected = self.summary.assessment_status == "affected"
+                    || self.summary.current_version_affected == Some(true);
+                let headline = if self.advisories.is_empty() {
+                    no_severity_match(affected)
+                } else if affected {
+                    "This version is affected, but no affected finding matches the severity filter."
+                } else {
+                    "No affected finding matches the severity filter."
+                };
+                lines.push(wrap_indented(headline, options.width));
+                lines.push(wrap_indented(&filter_hint(options), options.width));
+            } else {
+                lines.push(wrap_indented(
+                    &self.no_affected(scope, filtered),
+                    options.width,
+                ));
+            }
             if !filtered
                 && scope == VulnerabilityScope::Affected
                 && package.version.is_some()
@@ -451,6 +490,16 @@ impl VulnerabilityOutcome {
         blocks.join("\n")
     }
 
+    fn filtered_zero(&self) -> bool {
+        self.query.min_severity.is_some()
+            && self.summary.affected_vulnerability_count == 0
+            && self.package.version.is_some()
+            && !matches!(
+                self.summary.assessment_status.as_str(),
+                "unsupported" | "not_assessed"
+            )
+    }
+
     fn no_affected(&self, scope: VulnerabilityScope, filtered: bool) -> String {
         if self.summary.assessment_status == "unsupported" {
             return "Direct vulnerability assessment unsupported.".into();
@@ -501,7 +550,12 @@ impl VulnerabilityOutcome {
             return;
         }
         let uncertainty = match summary.assessment_status.as_str() {
-            "affected" if summary.affected_vulnerability_count > 0 => None,
+            "affected"
+                if summary.affected_vulnerability_count > 0
+                    || self.query.min_severity.is_some() =>
+            {
+                None
+            }
             "non_affecting" if summary.affected_vulnerability_count == 0 => None,
             "unsupported" => Some(
                 "vulnerability data unavailable for this package assessment; no findings is not evidence of safety",
@@ -674,9 +728,30 @@ impl VulnerabilityOutcome {
         let count = graph.affected_finding_count;
         let packages = graph.affected_package_count;
         let versions = graph.resolved_version_count;
-        let mut lines = vec![
-            "Resolved dependencies".into(),
-            wrap_prose(
+        let mut lines = vec!["Resolved dependencies".into()];
+        if self.query.min_severity.is_some() && count == 0 {
+            let message = if graph
+                .advisories
+                .as_ref()
+                .is_some_and(|page| page.total_count > 0)
+            {
+                "No affected dependency finding matches the severity filter."
+            } else {
+                NO_DEPENDENCY_MATCH
+            };
+            lines.push(wrap_prose(message, width));
+            if !self.filtered_zero() {
+                lines.push(wrap_prose(&filter_hint(options), width));
+            }
+            lines.push(wrap_prose(
+                &format!(
+                    "{versions} resolved package {} checked.",
+                    plural(versions, "version", "versions")
+                ),
+                width,
+            ));
+        } else {
+            lines.push(wrap_prose(
                 &format!(
                     "{count} affected advisory {} in {packages} dependency {}; {versions} resolved package {} checked.",
                     plural(count, "occurrence", "occurrences"),
@@ -684,8 +759,8 @@ impl VulnerabilityOutcome {
                     plural(versions, "version", "versions")
                 ),
                 width,
-            ),
-        ];
+            ));
+        }
         let Some(page) = &graph.advisories else {
             lines.push(wrap_prose("Dependency advisory list unavailable.", width));
             return lines.join("\n");

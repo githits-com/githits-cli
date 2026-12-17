@@ -85,7 +85,10 @@ import {
   formatAssessmentUncertainty,
   incompleteAssessment,
   isAssessmentStatusImplied,
+  noDependencyMatch,
+  noSeverityMatch,
   reviewedFixNotice,
+  severityFilterHint,
 } from "./vulnerability-assessment.js";
 
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
@@ -384,6 +387,15 @@ export function buildPackageVulnerabilitiesSuccessPayload(
 
   if (options.filter !== undefined) {
     payload.filter = options.filter;
+    if (options.filter.minSeverity && total === 0) {
+      // Older responses describe only visible matches. A filtered zero cannot establish safety.
+      if (payload.summary.assessmentStatus === "NON_AFFECTING")
+        delete payload.summary.assessmentStatus;
+      if (payload.summary.assessmentStatus === "AFFECTED")
+        payload.summary.affected = true;
+      else if (payload.summary.affected === false)
+        delete payload.summary.affected;
+    }
   }
 
   const sortedAdvisories = sortAdvisories(
@@ -1372,6 +1384,15 @@ export function formatPackageVulnerabilitiesTerminal(
       )
     : undefined;
   const filterLines = formatFilterLines(payload.filter);
+  const filteredZero =
+    !!payload.filter?.minSeverity &&
+    !!payload.version &&
+    payload.summary.affectedVulnerabilityCount === 0 &&
+    payload.summary.assessmentStatus !== "UNSUPPORTED" &&
+    payload.summary.assessmentStatus !== "NOT_ASSESSED";
+  const widen = severityFilterHint(
+    surface === "mcp" ? "min_severity" : "--severity",
+  );
   const transitiveBlock =
     payload.transitive && report.transitive
       ? formatTransitiveAuditTerminal(payload.transitive, report.transitive, {
@@ -1380,6 +1401,8 @@ export function formatPackageVulnerabilitiesTerminal(
           surface,
           terminalWidth: options.terminalWidth,
           includeWithdrawn: payload.filter?.includeWithdrawn === true,
+          severityFiltered: !!payload.filter?.minSeverity,
+          filterHint: filteredZero ? undefined : widen,
           publicationLinks,
         })
       : undefined;
@@ -1409,9 +1432,24 @@ export function formatPackageVulnerabilitiesTerminal(
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
     lines.push(...filterLines);
-    lines.push(
-      ...wrapTerminalProse(formatNoAffectedVulnerabilitiesLine(payload), width),
-    );
+    if (filteredZero) {
+      const affected = payload.summary.affected === true;
+      const headline = payload.advisories?.length
+        ? affected
+          ? "This version is affected, but no affected finding matches the severity filter."
+          : "No affected finding matches the severity filter."
+        : noSeverityMatch(affected);
+      lines.push(
+        ...wrapTerminalProse(headline, width),
+        ...wrapTerminalProse(widen, width),
+      );
+    } else
+      lines.push(
+        ...wrapTerminalProse(
+          formatNoAffectedVulnerabilitiesLine(payload),
+          width,
+        ),
+      );
     if (lifecycleNotice)
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
@@ -2443,7 +2481,10 @@ function formatAssessmentLines(
         summary.regularAffectedVulnerabilityCount === undefined
           ? summary.allVulnerabilityCount
           : undefined,
-      assessmentStatus: summary.assessmentStatus,
+      assessmentStatus:
+        payload.filter?.minSeverity && summary.assessmentStatus === "AFFECTED"
+          ? undefined
+          : summary.assessmentStatus,
     },
     payload.filter?.advisoryScope ?? "affected",
     surface,
@@ -3092,6 +3133,8 @@ interface FormatTransitiveAuditOptions {
   surface: VulnerabilitiesTextSurface;
   terminalWidth?: number;
   includeWithdrawn: boolean;
+  severityFiltered: boolean;
+  filterHint?: string;
   publicationLinks: AdvisoryPublicationLinks;
 }
 
@@ -3108,7 +3151,26 @@ function formatTransitiveAuditTerminal(
 ): string {
   const width = normaliseTerminalWidth(options.terminalWidth);
   const lines = ["Resolved dependencies"];
-  lines.push(...wrapFreeText(formatTransitiveSummaryLine(audit), width));
+  const {
+    occurrenceCount,
+    affectedCount,
+    totalPackagesAnalyzed: versions,
+  } = audit.summary;
+  const filteredZero = options.severityFiltered && affectedCount === 0;
+  if (filteredZero) {
+    const message =
+      occurrenceCount === 0
+        ? noDependencyMatch
+        : "No affected dependency finding matches the severity filter.";
+    lines.push(...wrapFreeText(message, width));
+    if (options.filterHint)
+      lines.push(...wrapFreeText(options.filterHint, width));
+  }
+  const summaryLine =
+    filteredZero && occurrenceCount === 0
+      ? `${versions} resolved package ${versions === 1 ? "version" : "versions"} checked.`
+      : formatTransitiveSummaryLine(audit);
+  lines.push(...wrapFreeText(summaryLine, width));
 
   const breakdown = formatTransitiveBreakdown(
     audit.summary,

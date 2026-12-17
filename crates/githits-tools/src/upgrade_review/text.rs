@@ -28,6 +28,7 @@ impl UpgradeReviewOutcome {
         let mut report = Text {
             lines: Vec::new(),
             advisory_links: Default::default(),
+            min_severity: self.min_severity,
             options,
         };
         let mut reviews: Vec<_> = self.batch.reviews.iter().collect();
@@ -84,6 +85,15 @@ impl UpgradeReviewOutcome {
             "1",
         );
         if batch {
+            if let Some(level) = self.min_severity {
+                report.line(
+                    &format!(
+                        "Filter  severity >= {}",
+                        crate::vulnerabilities::severity_name(level)
+                    ),
+                    "",
+                );
+            }
             report.batch(self, &reviews);
         }
         if !batch || options.verbose {
@@ -97,6 +107,7 @@ impl UpgradeReviewOutcome {
 }
 
 struct Text {
+    min_severity: Option<githits_api::VulnerabilitySeverity>,
     lines: Vec<String>,
     advisory_links: crate::publications::Links,
     options: UpgradeReviewTextOptions,
@@ -480,7 +491,8 @@ impl Text {
                 {
                     return None;
                 }
-                uncertainty_text(summary).map(|text| format!("{label}: {text}"))
+                uncertainty_text(summary, self.min_severity.is_some())
+                    .map(|text| format!("{label}: {text}"))
             })
             .collect::<Vec<_>>()
             .join(" / ");
@@ -829,9 +841,65 @@ impl Text {
         }
     }
 
+    fn severity_filter(
+        &mut self,
+        evidence: &UpgradeSecurity,
+        level: githits_api::VulnerabilitySeverity,
+    ) {
+        use crate::vulnerabilities::{
+            NO_DEPENDENCY_MATCH, no_severity_match, severity_filter_hint, severity_name,
+        };
+        self.wrapped(
+            "  ",
+            &format!("Filter  severity >= {}", severity_name(level)),
+            "    ",
+            "",
+        );
+        let empty = |side: &UpgradeVersionSecurity| {
+            (side.affected_count == 0
+                && !matches!(
+                    side.assessment_status.as_str(),
+                    "unsupported" | "not_assessed"
+                ))
+            .then(|| no_severity_match(side.assessment_status.eq_ignore_ascii_case("affected")))
+        };
+        let current = evidence.current.as_ref().and_then(empty);
+        let target = evidence.target.as_ref().and_then(empty);
+        if current == Some(no_severity_match(false)) && current == target {
+            self.wrapped("  ", no_severity_match(false), "    ", "");
+        } else {
+            for (side, message) in [("Current", current), ("Target", target)] {
+                if let Some(message) = message {
+                    self.wrapped(&format!("  {side}: "), message, "    ", "");
+                }
+            }
+        }
+        let dependencies = evidence.transitive.as_ref().and_then(|t| {
+            match (t.current_affected == 0, t.target_affected == 0) {
+                (true, true) => Some("  "),
+                (true, false) => Some("  Current: "),
+                (false, true) => Some("  Target: "),
+                _ => None,
+            }
+        });
+        if let Some(prefix) = dependencies {
+            self.wrapped(prefix, NO_DEPENDENCY_MATCH, "    ", "");
+        }
+        if current.is_some() || target.is_some() || dependencies.is_some() {
+            let option = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => "--min-severity",
+                UpgradeReviewSyntax::Mcp => "min_severity",
+            };
+            self.wrapped("  ", &severity_filter_hint(option), "    ", "");
+        }
+    }
+
     fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
         if self.options.verbose {
             self.section("Security", "1");
+        }
+        if let Some(level) = self.min_severity {
+            self.severity_filter(evidence, level);
         }
         let current = evidence.current.as_ref().map(|value| value.affected_count);
         let target = evidence.target.as_ref().map(|value| value.affected_count);
@@ -840,14 +908,19 @@ impl Text {
         let unchanged = count(&evidence.unchanged);
         let attention = added.unwrap_or(0) > 0 || unchanged.unwrap_or(0) > 0;
         let mut direct = format!(
-            "{}{} -> {} affected",
+            "{}{} -> {} {}",
             display_count(current, "unknown"),
-            if self.options.verbose {
+            if self.options.verbose && self.min_severity.is_none() {
                 " affected"
             } else {
                 ""
             },
-            display_count(target, "unknown")
+            display_count(target, "unknown"),
+            if self.min_severity.is_some() {
+                "matching findings"
+            } else {
+                "affected"
+            }
         );
         for (n, label) in [
             (fixed, "fixed"),
@@ -890,7 +963,19 @@ impl Text {
             let introduced = transitive.introduced_package_details.total_count;
             let fixed = transitive.fixed_package_details.total_count;
             let remaining = transitive.still_affected_package_details.total_count;
-            let mut summary = if self.options.verbose {
+            let mut summary = if self.min_severity.is_some() {
+                let gap = if !self.options.verbose
+                    && super::project::incomplete(review, "transitive_security")
+                {
+                    "incomplete | "
+                } else {
+                    ""
+                };
+                format!(
+                    "{gap}{} -> {} packages with matches",
+                    transitive.current_affected, transitive.target_affected
+                )
+            } else if self.options.verbose {
                 format!(
                     "{} affected packages -> {}",
                     transitive.current_affected, transitive.target_affected
@@ -980,7 +1065,7 @@ impl Text {
         label: &str,
         summary: &UpgradeVersionSecurity,
     ) {
-        let uncertainty = uncertainty_text(summary);
+        let uncertainty = uncertainty_text(summary, self.min_severity.is_some());
         let explanation = if summary.unknown_count > 0 {
             let noun = if summary.all_count == 1 {
                 "advisory"
@@ -1460,9 +1545,10 @@ fn display_count(count: Option<u64>, unavailable: &str) -> String {
     count.map_or_else(|| unavailable.into(), |count| count.to_string())
 }
 
-fn uncertainty_text(summary: &UpgradeVersionSecurity) -> Option<String> {
+fn uncertainty_text(summary: &UpgradeVersionSecurity, filtered: bool) -> Option<String> {
     let status = summary.assessment_status.to_ascii_uppercase();
     match (status.as_str(), summary.affected_count > 0) {
+        ("AFFECTED", false) if filtered => None,
         ("AFFECTED", true) | ("NON_AFFECTING", false) => None,
         ("UNSUPPORTED", _) => Some("vulnerability data unavailable for this package assessment; no findings is not evidence of safety".into()),
         ("UNKNOWN", _) => Some("assessment incomplete".into()),
@@ -1494,15 +1580,20 @@ fn advisory_label(advisory: &UpgradeAdvisory) -> String {
 }
 
 pub(super) fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
-    advisory
-        .severity
-        .unwrap_or_else(|| match advisory.severity_label.as_deref() {
+    advisory.severity.unwrap_or_else(|| {
+        match advisory
+            .severity_label
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("critical") => 9.0,
             Some("high") => 7.0,
             Some("medium") => 4.0,
             Some("low") => 0.1,
             _ => -1.0,
-        })
+        }
+    })
 }
 
 fn change_item(item: &UpgradeChange) -> String {

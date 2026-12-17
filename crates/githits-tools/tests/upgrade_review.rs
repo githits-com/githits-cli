@@ -193,7 +193,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         ["summary", "reviews", "filter"]
     );
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(rendered["filter"], json!({"changes":"important"}));
+    assert_eq!(
+        rendered["filter"],
+        json!({"changes":"important","minSeverity":"high"})
+    );
     assert_eq!(
         rendered["summary"],
         json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
@@ -401,7 +404,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
         "advisories": [
             {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
-            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity_label": "high", "fixed_in": []},
+            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity":null, "severity_label": "high", "fixed_in": []},
             {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
@@ -1029,4 +1032,95 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
     assert!(!words.contains("date unknown"));
     assert!(words.contains("for the current release."));
     assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
+}
+
+#[tokio::test]
+async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
+    let mut row = review("npm", "ws", "8.20.0", "8.20.1");
+    for (side, version, status) in [
+        ("current", "8.20.0", "affected"),
+        ("target", "8.20.1", "non_affecting"),
+    ] {
+        row["security"][side] = json!({"version":version,"assessment_status":status,"affected_count":0,
+          "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]});
+    }
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    row["security"]["transitive"] = json!({"current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty});
+    for verbose in [false, true] {
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":1,"reviews":[row]}),
+            expected_pairs: vec![("npm", "ws", "8.20.0", "8.20.1")],
+            expected_fields: if verbose {
+                &[
+                    DirectSecurityAllPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    TransitiveDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurityPublications,
+                ]
+            } else {
+                &[
+                    DirectSecurityPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurity,
+                ]
+            },
+            expected_changes: "focused",
+            expected_severity: Some(VulnerabilitySeverity::Critical),
+        };
+        let outcome = input(json!({"registry":"npm","package_name":"ws","current_version":"8.20.0","target_version":"8.20.1","min_severity":"critical","verbose":verbose})).prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        assert_eq!(
+            data[if verbose { "filter" } else { "checks" }]["minSeverity"],
+            "critical"
+        );
+        let security = &data["reviews"][0]["security"];
+        assert_eq!(security["current"]["assessmentStatus"], "AFFECTED");
+        assert!(security["target"].get("assessmentStatus").is_none());
+        for (syntax, flag) in [
+            (UpgradeReviewSyntax::Cli, "--min-severity"),
+            (UpgradeReviewSyntax::Mcp, "min_severity"),
+        ] {
+            for width in [40, 80] {
+                let text = outcome.text(UpgradeReviewTextOptions {
+                    syntax,
+                    width,
+                    verbose,
+                    color: false,
+                });
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains("Current: This version is affected, but no finding matches the severity filter."),"{text}");
+                assert!(
+                    text.contains("Target: No finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(
+                    text.contains("No dependency finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(text.contains(&format!(
+                    "Lower {flag} to see lower ratings, or omit it to include unrated findings."
+                )));
+                assert!(
+                    !text.contains("0 affected")
+                        && !text.contains("0 confirmed affected")
+                        && !text.contains("Current: AFFECTED"),
+                    "{text}"
+                );
+            }
+        }
+    }
 }

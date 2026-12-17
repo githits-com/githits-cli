@@ -84,6 +84,13 @@ Transitive security defaults on; `--no-transitive-security` or
 off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 `--min-severity` / `min_severity` accepts low, medium, high or critical; low is
 unfiltered, while the other values map to CVSS 4, 7 and 9.
+For active filters, label direct and transitive counts as matches. Identify
+the current or target release when only one side has no matches, and preserve
+an explicit affected status even at zero matches. Explain how to include
+lower ratings and unrated findings. Compact JSON reports the threshold under
+`checks.minSeverity` and verbose JSON echoes active thresholds under
+`filter.minSeverity`. A target advisory with only a severity label ranks at
+the lower bound of its band without adding a numeric score to text or JSON.
 
 ### Statement filters
 
@@ -430,7 +437,8 @@ reverts and private-code applicability remain limitations recorded in
 ## Unknown vulnerability evidence
 
 Direct current/target JSON summaries retain `unknownVulnerabilityCount` and
-`assessmentStatus`. Detailed text adds a Current/Target assessment line only for
+`assessmentStatus`, except for filtered zeroes where `NON_AFFECTING` cannot
+establish a release-wide verdict and is omitted. Detailed text adds a Current/Target assessment line for
 unknown advisories or a non-implied status. Unknown totals include the all-count
 and a complete package/version target in CLI or MCP follow-up syntax. Implied
 AFFECTED/NON_AFFECTING statuses add no text. Status-only uncertainty is explained

@@ -2280,3 +2280,81 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
         }
     }
 }
+
+#[tokio::test]
+async fn filtered_zero_distinguishes_affected_from_no_matches() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    for affected in [false, true] {
+        let mut report = page(&[], 0, None, false);
+        summary(&mut report, 0, &[]);
+        report["filters"]["min_severity"] = json!("critical");
+        let s = &mut report["vulnerabilities"]["summary"];
+        s["assessment_status"] = json!(if affected {
+            "affected"
+        } else {
+            "non_affecting"
+        });
+        s["current_version_affected"] = json!(false);
+        report["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":49,"affected_package_count":0,"affected_finding_count":0,
+            "non_affecting_finding_count":1,"unknown_finding_count":0,
+            "advisories":{"total_count":0,"package_count":0,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":0,"medium":0,"low":0,"unrated":0},"entries":[]}
+        });
+        let mut args = input("npm:fixture@2.0.0", Format::Text);
+        args.min_severity = Some("critical".into());
+        args.include_transitive = Some(true);
+        let outcome = args
+            .prepare()
+            .unwrap()
+            .run(&Fixture::new([Ok(report)]))
+            .await
+            .unwrap();
+        let data = outcome.json();
+        assert_eq!(
+            data["summary"]["affected"].as_bool(),
+            affected.then_some(true)
+        );
+        assert_eq!(
+            data["summary"]["assessmentStatus"].as_str(),
+            affected.then_some("AFFECTED")
+        );
+        assert_eq!(data["summary"]["total"], 0);
+        assert_eq!(data["filter"]["minSeverity"], "critical");
+        for (syntax, flag) in [(Cli, "--severity"), (Mcp, "min_severity")] {
+            for width in [40, 80] {
+                let text = outcome.text(VulnerabilityTextOptions {
+                    syntax,
+                    width,
+                    color: false,
+                    verbose: false,
+                });
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(
+                    text.contains(if affected {
+                        "This version is affected, but no finding matches the severity filter."
+                    } else {
+                        "No finding matches the severity filter."
+                    }),
+                    "{text}"
+                );
+                assert!(
+                    text.contains("No dependency finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(text.contains("49 resolved package versions checked."));
+                assert!(text.contains(&format!(
+                    "Lower {flag} to see lower ratings, or omit it to include unrated findings."
+                )));
+                assert!(
+                    !text.contains("affect this version")
+                        && !text.contains("0 affected")
+                        && !text.contains("0 all; affected")
+                );
+            }
+        }
+    }
+}

@@ -1949,3 +1949,99 @@ it("shows a bundled component and a reviewed fix disagreement once each in the s
       }
   }
 });
+
+it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
+  const backend = structuredClone(backendResponse);
+  const security = backend.reviews[0]!.security;
+  security.added = [];
+  security.current!.assessmentStatus = "AFFECTED";
+  Object.assign(security.target!, {
+    affectedCount: 0,
+    allCount: 0,
+    assessmentStatus: "NON_AFFECTING",
+  });
+  Object.assign(security.transitive!, {
+    targetAffected: 0,
+    introducedPackages: [],
+    introducedPackageDetails: { entries: [], totalCount: 0, truncated: false },
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      minSeverity: "critical",
+      verbose,
+    });
+    const data = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(data[verbose ? "filter" : "checks"].minSeverity).toBe("critical");
+    expect(data.reviews[0].security.current.assessmentStatus).toBe("AFFECTED");
+    expect(data.reviews[0].security.target).not.toHaveProperty(
+      "assessmentStatus",
+    );
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            surface,
+            terminalWidth,
+            json: false,
+          })
+        ).replace(/\s+/g, " ");
+        expect(text).toContain(
+          "Current: This version is affected, but no finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "Target: No finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "No dependency finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          `Lower ${surface === "cli" ? "--min-severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
+        );
+        expect(text).not.toMatch(
+          /0 affected|0 confirmed affected|current: AFFECTED/i,
+        );
+      }
+  }
+});
+
+it("ranks a publisher label without inventing a numeric score", async () => {
+  const backend = structuredClone(backendResponse);
+  const target = backend.reviews[0]!.security.target!;
+  target.affectedCount = target.allCount = 3;
+  target.advisories = [
+    { id: "MEDIUM", severity: 6.9 },
+    { id: "LOW", severity: 2.5 },
+    { id: "HIGH", severityLabel: "HIGH" },
+  ].map((row) => ({ ...row, aliases: [], fixedIn: [] }));
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const data = JSON.parse(
+    await renderUpgradeReview(service, request, { json: true }),
+  );
+  expect(data.reviews[0].security.targetExamples[0]).toMatchObject({
+    id: "HIGH",
+    severityLabel: "high",
+  });
+  expect(data.reviews[0].security.targetExamples[0]).not.toHaveProperty(
+    "severity",
+  );
+  const text = await renderUpgradeReview(service, request, { json: false });
+  expect(text.indexOf("HIGH high")).toBeGreaterThan(-1);
+  expect(text.indexOf("HIGH high")).toBeLessThan(text.indexOf("MEDIUM"));
+});
