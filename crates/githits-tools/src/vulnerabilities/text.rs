@@ -321,10 +321,17 @@ impl VulnerabilityOutcome {
                             .iter()
                             .any(|a| a.osv_id == row.osv_id && !a.advisory_publications.is_empty())
                     {
-                        format!(
-                            "Full advisory report: githits vulns --verbose --json -- {}\n{details}",
+                        let command = format!(
+                            "githits vulns --verbose --json -- {}",
                             shell_quote(&row.osv_id)
-                        )
+                        );
+                        let label = "Full advisory report:";
+                        let separator = if label.width() + 1 + command.width() > options.width {
+                            '\n'
+                        } else {
+                            ' '
+                        };
+                        format!("{label}{separator}{command}\n{details}")
                     } else {
                         details
                     }

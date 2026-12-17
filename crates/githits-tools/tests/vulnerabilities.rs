@@ -1861,6 +1861,13 @@ async fn cli_offers_a_direct_report_without_publications() {
         width: 80,
     };
     assert!(report.text(options).contains("Full advisory report: githits vulns --verbose --json -- 'GHSA-direct'\nFull reports: add --details for selected package advisories."));
+    let narrow = report.text(VulnerabilityTextOptions {
+        width: 60,
+        ..options
+    });
+    assert!(
+        narrow.contains("Full advisory report:\ngithits vulns --verbose --json -- 'GHSA-direct'\n")
+    );
     assert!(
         !report
             .text(VulnerabilityTextOptions {
