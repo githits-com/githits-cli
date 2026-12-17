@@ -754,7 +754,7 @@ async fn grep_ref_evidence_handles_ambiguity_and_partial_metadata() {
 #[tokio::test]
 async fn path_warnings_use_matching_suggestions_once_in_both_formats() {
     let mut page: Value = serde_json::from_str(MIXED).unwrap();
-    let warning = json!({"target":"npm:example@1.2.3","path":"packages/example/src/","repository_subpath":"packages/example","requested_input_indices":[0],"message":"Package root repeated","suggestions":[
+    let warning = json!({"target":"npm:example@1.2.3","path":"packages/example/src/","repository_subpath":"packages/example","requested_input_indices":[0],"suggestions":[
         {"target":"github:example/example","path":"ignore"},
         {"target":"npm:example@1.2.3","path":"src/"}
     ]});
