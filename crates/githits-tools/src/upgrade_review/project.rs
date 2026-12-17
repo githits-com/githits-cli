@@ -243,7 +243,7 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
         result["advisoryPublications"] = advisory
             .advisory_publications
             .iter()
-            .map(|p| publication_json(advisory.id.as_deref(), p))
+            .map(|p| crate::publications::publication_json(advisory.id.as_deref(), p))
             .collect();
     }
     optional(&mut result, "id", advisory.id.as_deref());
@@ -263,20 +263,6 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
     );
     optional(&mut result, "isMalicious", advisory.is_malicious);
     result
-}
-
-pub(super) fn publisher(source: &str) -> &str {
-    match source {
-        "osv" => "OSV",
-        "vcpkg" => "VCPKG",
-        "github_project" => "GITHUB_PROJECT",
-        "cve_list" => "CVE_LIST",
-        other => other,
-    }
-}
-
-fn publication_json(id: Option<&str>, p: &githits_api::UpgradeAdvisoryPublication) -> Value {
-    json!({"advisoryId":id,"originalId":p.advisory_id,"sourcePublisher":publisher(&p.source),"url":p.advisory_url})
 }
 
 fn project_transitive(security: &UpgradeTransitiveSecurity) -> Value {
@@ -313,7 +299,7 @@ fn project_transitive_package(package: &UpgradeTransitivePackage) -> Value {
         result["advisoryPublications"] = package
             .advisory_publications
             .iter()
-            .map(|p| publication_json(Some(&p.finding_id), &p.publication))
+            .map(|p| crate::publications::publication_json(Some(&p.finding_id), &p.publication))
             .collect();
     }
     optional(
@@ -516,11 +502,11 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
                 if let Some(p) = a
                     .advisory_publications
                     .iter()
-                    .find(|p| super::text::is_publication_url(&p.advisory_url))
+                    .find(|p| crate::publications::is_publication_url(&p.advisory_url))
                 {
                     example["url"] = json!(p.advisory_url);
                     example["originalId"] = json!(p.advisory_id);
-                    example["sourcePublisher"] = json!(publisher(&p.source));
+                    example["sourcePublisher"] = json!(crate::publications::publisher(&p.source));
                 }
                 example
             })

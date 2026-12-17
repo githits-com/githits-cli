@@ -5128,7 +5128,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                 text.contains("Source: https://example.org/schedule"),
                 verbose
             );
-            assert!(text.contains("npm:past@2.0.0") && text.contains("[non-affecting]"));
+            assert!(text.contains("past@2.0.0 [non-affecting]"));
         }
     }
     assert_eq!(reports[0], reports[1]);
@@ -6119,6 +6119,85 @@ fn advisory_evidence_keeps_withdrawals_partial_displays_and_raw_ranges_distinct(
                 }
             }
         }
+    }
+}
+
+#[test]
+fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
+    use serde_json::json;
+    for (mcp, missing) in [(false, false), (true, false), (false, true), (true, true)] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut first = accept_fixture_client(&listener);
+            let request = read_request(&mut first);
+            assert!(request.contains("vulnerabilities.coverage"));
+            assert!(request.contains("vulnerabilities.evidence"));
+            let report = json!({
+                "package":{"registry":"npm","name":"fixture","version":"1"},
+                "filters":{"advisory_scope":"affected","include_withdrawn":false,"include_bundled_only_findings":false},
+                "vulnerabilities":{
+                    "summary":{"affected_vulnerability_count":1,"regular_affected_vulnerability_count":1,
+                        "bundled_group_count":0,"bundled_advisory_count":0,"non_affecting_vulnerability_count":0,
+                        "all_vulnerability_count":1,"unknown_vulnerability_count":0,"assessment_status":"affected",
+                        "assessment_reasons":[],"current_version_affected":true},
+                    "bundled":{"groups":[]},"advisories":{"entries":[{"osv_id":"GHSA-x","duplicate_ids":[],
+                        "affects_inspected_version":true,"assessment_status":"affected","assessment_reasons":[],
+                        "matched_affected_version_ranges":[]}],"page_info":{"total_count":1,"has_next_page":false}}
+                }
+            });
+            respond(&mut first, "200 OK", &report.to_string());
+            let mut second = accept_fixture_client(&listener);
+            assert!(read_request(&mut second).starts_with(
+                "GET /v1/vulnerabilities/GHSA-x?fields=advisory.source_metadata&limit=1 "
+            ));
+            if missing {
+                respond(
+                    &mut second,
+                    "404 Not Found",
+                    r#"{"code":"NOT_FOUND","detail":"missing"}"#,
+                );
+                return;
+            }
+            respond(
+                &mut second,
+                "429 Too Many Requests\r\nRetry-After: 7",
+                r#"{"code":"RATE_LIMITED","detail":"fixture","retryable":true}"#,
+            );
+        });
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let report: Value = if mcp {
+            let reply = call_mcp_tool(
+                &mut command,
+                "pkg_vulns",
+                json!({"target":"npm:fixture","format":"json","details":true}),
+            );
+            assert_ne!(reply["isError"], true);
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+        } else {
+            let output = command
+                .args(["pkg", "vulns", "npm:fixture", "--details", "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(i32::from(!missing)));
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        server.join().unwrap();
+        assert_eq!(report["advisories"][0]["id"], "GHSA-x");
+        if missing {
+            assert_eq!(
+                report["sourceDetails"][0],
+                json!({"advisoryId":"GHSA-x","source":null})
+            );
+            continue;
+        }
+        let error = &report["sourceDetails"][0]["error"];
+        assert_eq!(error["code"], "RATE_LIMITED");
+        assert_eq!(error["retryAfterSeconds"], 7);
     }
 }
 

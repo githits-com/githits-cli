@@ -220,7 +220,37 @@ pub struct VulnerabilityPageInfo {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct VulnerabilityOriginalChecks {
+    pub entries: Vec<VulnerabilityOriginalCheck>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VulnerabilityOriginalCheck {
+    pub kind: String,
+    pub relationship: String,
+    pub advisory_id: String,
+    pub source: String,
+    pub advisory_url: Option<String>,
+    pub assessment_status: String,
+    pub complete: bool,
+    pub reasons: Vec<String>,
+    pub repository_url: Option<String>,
+    pub commit_sha: Option<String>,
+    pub proof_kind: Option<String>,
+    pub evaluated_at: Option<String>,
+    pub checked_at: Option<String>,
+    pub source_stale: Option<bool>,
+    pub source_content_changed: Option<bool>,
+    pub withdrawn_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct VulnerabilityAdvisory {
+    pub assessment_complete: Option<bool>,
+    pub evidence: Option<VulnerabilityOriginalChecks>,
+    #[serde(default)]
+    pub advisory_publications: Vec<VulnerabilityPublication>,
     pub osv_id: String,
     pub summary: Option<String>,
     pub severity_score: Option<f64>,

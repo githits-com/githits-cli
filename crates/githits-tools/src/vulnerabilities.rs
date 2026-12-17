@@ -1,4 +1,5 @@
 mod batch;
+mod details;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
 pub(crate) use project::severity_band;
@@ -16,7 +17,7 @@ use githits_api::{
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
-use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, Summary, UpgradePaths};
+use VulnerabilityGroup::{Advisories, Bundled, Coverage, Related, UpgradePaths};
 use VulnerabilityScope::{Affected, All, NonAffecting, Unknown};
 use VulnerabilitySeverity::{Critical, High, Low, Medium};
 
@@ -42,6 +43,7 @@ pub struct VulnerabilityQuery {
     min_severity: Option<VulnerabilitySeverity>,
     include_withdrawn: Option<bool>,
     verbose: bool,
+    details: bool,
     json_output: bool,
     include_transitive: bool,
     compact_mcp: bool,
@@ -54,6 +56,7 @@ struct RelatedAdvisories {
 
 pub struct VulnerabilityOutcome {
     query: VulnerabilityQuery,
+    sources: details::Sources,
     lifecycle: Option<githits_api::Lifecycle>,
     package: VulnerabilityPackage,
     summary: VulnerabilitySummary,
@@ -110,16 +113,12 @@ impl VulnerabilityInput {
                 "Transitive vulnerability analysis is unavailable for vcpkg. Request a direct vulnerability report for the port.",
             ));
         }
-        if self.details == Some(true) {
-            return Err(ToolError::argument(
-                "Full advisory source details are unavailable in the native vulnerability report.",
-            ));
-        }
         Ok(VulnerabilityQuery {
             target,
             scope,
             min_severity,
             include_withdrawn: self.include_withdrawn,
+            details: self.details == Some(true),
             verbose: self.verbose == Some(true),
             include_transitive: self.include_transitive == Some(true),
             compact_mcp: syntax == VulnerabilitySyntax::Mcp
@@ -131,9 +130,12 @@ impl VulnerabilityInput {
 }
 
 impl VulnerabilityQuery {
-    pub async fn run(self, api: &impl VulnerabilityApi) -> Result<VulnerabilityOutcome, ToolError> {
+    pub async fn run(
+        self,
+        api: &(impl VulnerabilityApi + githits_api::advisory::AdvisoryApi),
+    ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
-            if self.json_output { Coverage } else { Summary },
+            Coverage,
             Advisories,
             UpgradePaths,
             Bundled,
@@ -144,11 +146,9 @@ impl VulnerabilityQuery {
             fields.push(VulnerabilityGroup::UpgradeGuidance);
         }
         if self.include_transitive {
-            fields.extend([
-                VulnerabilityGroup::TransitiveAdvisories,
-                VulnerabilityGroup::Evidence,
-            ]);
+            fields.push(VulnerabilityGroup::TransitiveAdvisories);
         }
+        fields.push(VulnerabilityGroup::Evidence);
         let mut request = VulnerabilityRequest {
             registry: self.target.registry,
             name: &self.target.name,
@@ -185,7 +185,7 @@ impl VulnerabilityQuery {
         }
         // A cursor belongs to the resolved release and to the exact row filters.
         request.version = package.version.as_deref();
-        request.fields = &[Advisories];
+        request.fields = &[Advisories, VulnerabilityGroup::Evidence, Coverage];
         request.transitive_advisory_limit = None;
         let mut advisories = self
             .collect_pages(
@@ -205,7 +205,7 @@ impl VulnerabilityQuery {
                     api,
                     &package,
                     &VulnerabilityRequest {
-                        fields: &[Related],
+                        fields: &[Related, VulnerabilityGroup::Evidence],
                         scope: None,
                         include_bundled_only_findings: None,
                         ..request
@@ -222,10 +222,11 @@ impl VulnerabilityQuery {
             None
         };
 
-        let bundled_advisories = if self.verbose
+        let bundled_advisories = if (self.verbose || (self.details && self.json_output))
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
         {
+            request.fields = &[Advisories, VulnerabilityGroup::Evidence];
             request.scope = Some(Affected);
             request.include_bundled_only_findings = Some(true);
             let first = self.fetch(api, &request).await?;
@@ -246,7 +247,8 @@ impl VulnerabilityQuery {
         } else {
             HashMap::new()
         };
-        Ok(VulnerabilityOutcome {
+        let mut outcome = VulnerabilityOutcome {
+            sources: details::Sources::default(),
             query: self,
             lifecycle,
             package,
@@ -258,7 +260,11 @@ impl VulnerabilityQuery {
             bundled_advisories,
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
-        })
+        };
+        if outcome.query.details {
+            outcome.sources = details::Sources::load(api, &outcome).await?;
+        }
+        Ok(outcome)
     }
 
     async fn fetch(
@@ -324,7 +330,7 @@ impl VulnerabilityQuery {
             if !page.page_info.has_next_page && count != total {
                 return Err(malformed());
             }
-            if self.compact_mcp && request.fields == [Related] {
+            if self.compact_mcp && !self.details && request.fields.contains(&Related) {
                 // Validate the entire first page before limiting the preview.
                 rows.truncate(usize::from(MCP_PREVIEW));
                 return Ok(rows);
@@ -356,7 +362,7 @@ impl VulnerabilityQuery {
             if &next.package != package {
                 return Err(changed_report());
             }
-            page = if request.fields == [Related] {
+            page = if request.fields.contains(&Related) {
                 next.vulnerabilities.related
             } else {
                 next.vulnerabilities.advisories

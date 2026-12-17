@@ -180,12 +180,7 @@ pub struct UpgradeAdvisory {
 }
 
 /// Link and attribution for one original advisory in a finding.
-#[derive(Debug, Deserialize)]
-pub struct UpgradeAdvisoryPublication {
-    pub advisory_id: String,
-    pub source: String,
-    pub advisory_url: String,
-}
+pub type UpgradeAdvisoryPublication = crate::VulnerabilityPublication;
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeTransitiveSecurity {
