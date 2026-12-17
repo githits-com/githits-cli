@@ -521,26 +521,28 @@ fn should_prepare_tls(endpoint: &str) -> bool {
     endpoint.starts_with("https://") && attribution::MCP_AGENT.try_with(|_| ()).is_err()
 }
 
-fn prepare_cli_tls(endpoint: &str) {
-    if should_prepare_tls(endpoint) {
-        // Overlap AWS-LC initialization with DNS and TCP. Runtime shutdown joins
-        // blocking work before AWS-LC releases shared state. TLS still generates
-        // and checks its own randomness independently of this hint.
-        tokio::task::spawn_blocking(|| {
-            let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
-        });
-    }
+fn prepare_cli_tls() {
+    // Overlap AWS-LC initialization with DNS and TCP. Runtime shutdown joins
+    // blocking work before AWS-LC releases shared state. TLS still generates
+    // and checks its own randomness independently of this hint.
+    tokio::task::spawn_blocking(|| {
+        let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
+    });
 }
 
 fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
-    prepare_cli_tls(environment.api_url.as_str());
+    let prepare = should_prepare_tls(environment.api_url.as_str());
     let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
             print_diagnostics(request)
         }
     })?;
-    attribution::attach(api)
+    let api = attribution::attach(api)?;
+    if prepare {
+        prepare_cli_tls();
+    }
+    Ok(api)
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {

@@ -229,8 +229,10 @@ impl SettingsArgs {
             Ok(None) => auth::credential_for_request(&auth::auth_scope()).await?,
             Err(exit) => return Ok(exit),
         };
-        crate::prepare_cli_tls(&base);
         let accounts = Accounts::new(base, credential.bearer())?;
+        if crate::should_prepare_tls(&accounts.base) {
+            crate::prepare_cli_tls();
+        }
         match &self.command {
             None | Some(Command::Show) => self.print_settings(&accounts.get().await?),
             Some(Command::Get { key: name }) => {
