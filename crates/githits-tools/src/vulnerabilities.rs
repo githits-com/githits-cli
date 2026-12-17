@@ -4,6 +4,7 @@ pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
 pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
+pub(crate) mod source_checks;
 mod text;
 
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
@@ -137,6 +138,7 @@ impl VulnerabilityQuery {
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
             Coverage,
+            VulnerabilityGroup::SourceChecks,
             Advisories,
             UpgradePaths,
             Bundled,

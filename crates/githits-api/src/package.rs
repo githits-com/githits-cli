@@ -27,6 +27,7 @@ pub enum DataGroup {
     Security,
     SecurityAssessment,
     SecurityCoverageGaps,
+    SecuritySourceChecks,
     RegistryRepository,
     RegistryLatestDifference,
     AdvisoryHistory,
@@ -49,6 +50,7 @@ impl DataGroup {
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
             Self::SecurityAssessment => "security.assessment",
+            Self::SecuritySourceChecks => "security.source_checks",
             Self::SecurityCoverageGaps => "security.coverage_gaps",
             Self::RegistryRepository => "selected_version.registry_repository",
             Self::RegistryLatestDifference => "selected_version.registry_latest_difference",
@@ -229,6 +231,8 @@ pub struct ContentSafety {
 
 #[derive(Debug, Deserialize)]
 pub struct Security {
+    #[serde(default)]
+    pub source_checks: Vec<crate::SourceCheck>,
     pub affected_vulnerability_count: u64,
     pub selected_version_affected: bool,
     pub assessment_status: String,

@@ -40,7 +40,9 @@ impl VulnerabilityOutcome {
         if !compact || !reasons.is_empty() {
             summary["assessmentReasons"] = json!(reasons);
         }
-        if counts.affected_vulnerability_count == 0 {
+        if let Some(checks) = super::source_checks::evidence(&counts.source_checks, compact) {
+            summary["corpusChecks"] = checks;
+        } else if counts.affected_vulnerability_count == 0 {
             summary["sourceCoverage"] = json!("unknown");
             summary["feedFreshness"] = json!("unknown");
         }

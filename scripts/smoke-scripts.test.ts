@@ -815,7 +815,7 @@ it("compares available package evidence and reports missing observations by posi
   });
 });
 
-it("requires assessment and registry evidence and checks gaps on the batch route", () => {
+it("requires assessment, registry evidence and source checks on every route", () => {
   const actual = { results: [{ info: { vulnerabilities: {} } }] };
   const expected = {
     results: [
@@ -826,6 +826,7 @@ it("requires assessment and registry evidence and checks gaps on the batch route
           vulnerabilities: {
             assessmentComplete: false,
             assessmentReasons: ["INVALID_RANGE"],
+            corpusChecks: { OSV_PACKAGES: { state: "READ" } },
             coverageGaps: [{ message: "Invalid range" }],
           },
         },
@@ -838,14 +839,13 @@ it("requires assessment and registry evidence and checks gaps on the batch route
     "results.0.info.vulnerabilities.assessmentComplete",
     "results.0.info.vulnerabilities.assessmentReasons",
   ];
-  const gaps = "results.0.info.vulnerabilities.coverageGaps";
-  expect(comparePkgInfoJson(actual, expected, "single")).toEqual({
-    known: [gaps],
-    unexpected: fields,
-  });
-  expect(comparePkgInfoJson(actual, expected, "batch")).toEqual({
+  expect(comparePkgInfoJson(actual, expected)).toEqual({
     known: [],
-    unexpected: [...fields, gaps],
+    unexpected: [
+      ...fields,
+      "results.0.info.vulnerabilities.corpusChecks",
+      "results.0.info.vulnerabilities.coverageGaps",
+    ],
   });
 });
 
@@ -2262,52 +2262,32 @@ it("requires inline publisher links and exact ranges", () => {
   ).toEqual(["terminal text"]);
 });
 
-it("checks native unknown coverage and counts when GraphQL supplies scoped checks", () => {
-  const verdict = "No known direct vulnerabilities found.";
-  const caveat = "Source coverage and feed freshness unavailable.";
-  const checks = "Empty: OSV registry, GitHub project (untracked)";
-  const wrapped =
-    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)";
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${wrapped}`).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${wrapped}`)
-      .unexpected,
-  ).toEqual([]);
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${wrapped}\n  Check a release`)
-      .unexpected,
-  ).not.toEqual([]);
-  expect(
-    compareVulnerabilityText(
-      `${verdict}\n${caveat}`,
-      `${verdict}\nOSV registry: no records, success 2026-12-01 10:15Z`,
-    ).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${checks}`)
-      .unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(verdict, `${verdict}\n${checks}`).unexpected,
-  ).toEqual(["terminal text"]);
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
-  ).toEqual([]);
-  const reference = {
-    summary: { total: 0, corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } } },
-  };
-  const native = {
-    summary: { total: 0, sourceCoverage: "unknown", feedFreshness: "unknown" },
-  };
-  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
+it("requires compact and detailed source checks in both reports", () => {
+  for (const checks of [
+    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)",
+    "OSV registry: no records, success 2026-12-01 10:15Z",
+  ]) {
+    expect(
+      comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
+    ).toEqual(["terminal text"]);
+    expect(
+      compareVulnerabilityText(
+        "No known direct vulnerabilities found.",
+        `No known direct vulnerabilities found.\n${checks}`,
+      ).unexpected,
+    ).toEqual(["terminal text"]);
+  }
   expect(
     compareVulnerabilityJson(
-      { summary: { ...native.summary, total: 1 } },
-      reference,
+      { summary: { total: 0 } },
+      {
+        summary: {
+          total: 0,
+          corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } },
+        },
+      },
     ).unexpected,
-  ).toEqual(["summary.total"]);
+  ).toEqual(["summary.corpusChecks"]);
 });
 
 it("requires related publication links and publishers", () => {

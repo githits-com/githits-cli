@@ -81,7 +81,8 @@ impl VulnerabilityOutcome {
                 &self.no_affected(scope, filtered),
                 options.width,
             ));
-            if !filtered
+            if self.summary.source_checks.is_empty()
+                && !filtered
                 && scope == VulnerabilityScope::Affected
                 && package.version.is_some()
                 && self.summary.assessment_status != "unsupported"
@@ -139,14 +140,28 @@ impl VulnerabilityOutcome {
                 .advisories
                 .iter()
                 .any(|r| r.assessment_status == "affected");
-        let mut blocks = vec![lines.join("\n")];
-        blocks.extend(crate::format::lifecycle::release_sections(
+        let lifecycle = crate::format::lifecycle::release_sections(
             self.lifecycle.as_ref(),
             package.version.as_deref().unwrap_or_default(),
             options.width,
             options.verbose,
             false,
-        ));
+        );
+        let checks = super::source_checks::lines(
+            &self.summary.source_checks,
+            options.verbose,
+            options.width,
+            !self.summary.coverage_gaps.is_empty(),
+        );
+        if !lifecycle.is_empty() {
+            lines.push(String::new());
+            lines.push(lifecycle.join("\n\n"));
+            if !checks.is_empty() {
+                lines.push(String::new());
+            }
+        }
+        lines.extend(checks);
+        let mut blocks = vec![lines.join("\n")];
         let notice = self.assessment_notice(options);
         if !notice.is_empty() {
             blocks.push(notice);

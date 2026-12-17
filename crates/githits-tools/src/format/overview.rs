@@ -12,6 +12,7 @@ pub(super) fn assesses_selected_version(release: &SelectedVersion) -> bool {
 pub(super) fn assessment_json(
     security: &githits_api::Security,
     release: &SelectedVersion,
+    verbose: bool,
 ) -> Value {
     let affects_key = if assesses_selected_version(release) {
         "affectsSelectedVersion"
@@ -42,6 +43,7 @@ pub(super) fn assessment_json(
         (affects_key): security.selected_version_affected,
         "assessmentStatus": security.assessment_status.to_ascii_uppercase(),
         "assessmentComplete": security.assessment_complete,
+        "corpusChecks": crate::vulnerabilities::source_checks::evidence(&security.source_checks, !verbose),
         "assessmentReasons": reasons,
         "coverageGaps": (!gaps.is_empty()).then_some(gaps),
         "unknownVulnerabilityCount": security.unknown_vulnerability_count,

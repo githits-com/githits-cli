@@ -1228,7 +1228,6 @@ const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "licenseInfo.repositoryInspectionAttempt",
   "licenseInfo.repositoryEvidence",
   "licenseInfo.publishedArtifacts",
-  "vulnerabilities.corpusChecks",
 ]);
 
 const REFRESHING_PKG_INFO_FIELDS = [
@@ -1316,7 +1315,6 @@ function compareJsonFields(
 export function comparePkgInfoJson(
   actual: unknown,
   expected: unknown,
-  route: "single" | "batch" = "single",
 ): PackageComparison {
   const native = normalizePkgInfoComparisonJson(actual);
   const items = asComparisonRecord(native)?.results;
@@ -1341,7 +1339,6 @@ export function comparePkgInfoJson(
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
-      if (field === "vulnerabilities.coverageGaps") return route === "single";
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
@@ -1381,36 +1378,12 @@ function normalizePkgInfoComparisonText(text: string): string {
     .join("\n");
 }
 
-// Native REST has no per-corpus observations. Match only the GraphQL
-// formatter's scoped rows, keeping verdicts, actions and other evidence.
-function withoutCorpusRows(
-  actual: string,
-  expected: string,
-  known: string[],
-): string {
-  const row =
-    /^(?:OSV registry|CVE compatible import|GitHub project poll|OSV repository): [^\n]+(?:\n {2}(?:full |success |\d{4}-)[^\n]*)?(?:\n|$)/gm;
-  // Wrapped evidence continues at two spaces. Require corpus vocabulary
-  // throughout each continuation so an indented action still compares.
-  const compact =
-    /^(?:Records|Empty|Partial|Unavailable|Not checked): (?:OSV registry|CVE|GitHub project|OSV repo|vcpkg ports)\b[^\n]*(?:\n {2}(?:(?:OSV|registry|repo|CVE|GitHub|project|vcpkg|ports|Records|Empty|Partial|Unavailable|Not|checked|untracked|refresh|failed|partial|running|history|unavailable|no|poll|yet)\b|[ (),:|])+(?=$))*(?:\n|$)/gm;
-  if (!actual.match(compact) && expected.match(compact)) {
-    known.push("advisory corpus checks");
-    return expected.replace(compact, "").replace(/\n{3,}/g, "\n\n");
-  }
-  if (actual.match(row) || !expected.match(row)) return expected;
-  known.push("advisory corpus checks");
-  return expected.replace(row, "").replace(/\n{3,}/g, "\n\n");
-}
-
 export function comparePkgInfoText(
   actual: string,
   expected: string,
 ): PackageComparison {
   const diff: PackageComparison = { known: [], unexpected: [] };
-  const baseline = normalizePkgInfoComparisonText(
-    withoutCorpusRows(actual, expected, diff.known),
-  );
+  const baseline = normalizePkgInfoComparisonText(expected);
   const native = normalizePkgInfoComparisonText(actual).split("\n");
   let index = 0;
   for (const line of baseline.split("\n")) {
@@ -1482,11 +1455,7 @@ async function assertPkgInfoComparison(
         const actual = await run(cliLaunchTarget);
         const diff =
           format === "json"
-            ? comparePkgInfoJson(
-                actual,
-                expected,
-                "targets" in fixture.mcp ? "batch" : "single",
-              )
+            ? comparePkgInfoJson(actual, expected)
             : comparePkgInfoText(String(actual), String(expected));
         if (diff.known.length) {
           console.log(
@@ -3823,18 +3792,8 @@ export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const reference = structuredClone(expected);
-  const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
-  if (
-    summary?.total === 0 &&
-    summary.corpusChecks &&
-    !asComparisonRecord(asComparisonRecord(actual)?.summary)?.corpusChecks
-  ) {
-    summary.sourceCoverage = "unknown";
-    summary.feedFreshness = "unknown";
-  }
-  return compareJsonFields(actual, reference, (path) =>
-    /^(?:summary\.(?:corpusChecks|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
+  return compareJsonFields(actual, expected, (path) =>
+    /^(?:summary\.(?:latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
       path,
     ),
   );
@@ -3845,16 +3804,6 @@ export function compareVulnerabilityText(
   expected: string,
 ): PackageComparison {
   const known: string[] = [];
-  expected = withoutCorpusRows(actual, expected, known);
-  if (
-    known.length &&
-    /^No known direct vulnerabilities found(?:\.| \(.*\)\.)$/m.test(expected)
-  ) {
-    expected = expected.replace(
-      /^No known direct vulnerabilities found.*$/m,
-      "$&\nSource coverage and feed freshness unavailable.",
-    );
-  }
   // REST lacks the whole sample. Its optional publishers and prose may wrap
   // without indentation. Keep the edit date and coverage caveat independent.
   const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
