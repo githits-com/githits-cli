@@ -348,6 +348,11 @@ fn transport(error: ApiError) -> Value {
         ApiError::Network | ApiError::Connect => {
             diagnostic("NETWORK", "Could not reach the advisory service.", true)
         }
+        ApiError::RequestDeadline(duration) => {
+            let mut item = diagnostic("TIMEOUT", "Advisory request timed out.", true);
+            item["timeoutMs"] = json!(duration.as_millis());
+            item
+        }
         ApiError::Timeout => diagnostic("TIMEOUT", "Advisory request timed out.", true),
         ApiError::MalformedResponse => diagnostic(
             "UPSTREAM_ERROR",
@@ -361,7 +366,7 @@ fn failure_detail(mut failure: Failure) -> Value {
     crate::auth::add_terms_action(&mut failure);
     let mut item = diagnostic(failure.code, &failure.message, failure.retryable);
     if let Some(details) = &failure.details {
-        for key in ["action", "hint", "retryAfterSeconds"] {
+        for key in ["action", "hint", "retryAfterSeconds", "timeoutMs"] {
             if let Some(value) = details.get(key) {
                 item[key] = value.clone();
             }
@@ -385,4 +390,23 @@ fn failure_detail(mut failure: Failure) -> Value {
         }
     }
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_local_advisory_deadlines_report_a_duration() {
+        let deadline = transport(ApiError::RequestDeadline(std::time::Duration::from_secs(
+            250,
+        )));
+        assert_eq!(deadline["timeoutMs"], 250000);
+        assert!(transport(ApiError::Timeout).get("timeoutMs").is_none());
+        let refresh = transport(ApiError::AuthenticationRefreshTimeout {
+            message: "Sign-in timed out.".into(),
+            timeout_ms: Some(120000),
+        });
+        assert_eq!(refresh["timeoutMs"], 120000);
+    }
 }

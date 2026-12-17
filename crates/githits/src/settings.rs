@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(120);
 const PATH: &str = "/functions/v1/settings/me";
 const TERMS_URL: &str = "https://githits.com/legal/terms-of-service/";
 const REFRESH_WARNING: &str = "Terms acceptance was saved, but authentication refresh failed. Run `githits login --force` before retrying other commands.";
@@ -466,7 +467,7 @@ fn accounts_url() -> Result<String, Failure> {
 impl<'a> Accounts<'a> {
     fn new(base: String, bearer: &'a BearerToken) -> Result<Self, Failure> {
         let client = crate::proxy::client_builder()?
-            .timeout(Duration::from_secs(120))
+            .timeout(SETTINGS_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| crate::proxy::client_error(&error, CONNECTION_ERROR))?;
@@ -505,12 +506,13 @@ impl<'a> Accounts<'a> {
         if let Some(body) = body {
             request = request.json(&body);
         }
+        let started = Instant::now();
         let response = self
             .bearer
             .authorize_request(request)
             .send()
             .await
-            .map_err(transport_failure)?;
+            .map_err(|error| transport_failure(error, started))?;
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
             return Err(crate::auth_failure(
@@ -526,7 +528,12 @@ impl<'a> Accounts<'a> {
             ));
         }
         if !status.is_success() {
-            let bytes = response.bytes().await.unwrap_or_default();
+            let body = response.bytes().await;
+            let details = body
+                .as_ref()
+                .err()
+                .and_then(|error| deadline_details(error, started));
+            let bytes = body.unwrap_or_default();
             let value = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
             let detail = [&value["error"], &value["message"], &value["reason"]]
                 .into_iter()
@@ -538,23 +545,29 @@ impl<'a> Accounts<'a> {
                 _ if status.is_server_error() => "BACKEND_ERROR",
                 _ => "INVALID_ARGUMENT",
             };
-            return Err(Failure::new(
-                code,
-                detail
-                    .filter(|detail| !detail.trim().is_empty())
-                    .map_or_else(
-                        || {
-                            format!(
-                                "Account settings request failed with status {}.",
-                                status.as_u16()
-                            )
-                        },
-                        normalize_error_detail,
-                    ),
-                status.is_server_error(),
-            ));
+            return Err(Failure {
+                details,
+                ..Failure::new(
+                    code,
+                    detail
+                        .filter(|detail| !detail.trim().is_empty())
+                        .map_or_else(
+                            || {
+                                format!(
+                                    "Account settings request failed with status {}.",
+                                    status.as_u16()
+                                )
+                            },
+                            normalize_error_detail,
+                        ),
+                    status.is_server_error(),
+                )
+            });
         }
-        let bytes = response.bytes().await.map_err(transport_failure)?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| transport_failure(error, started))?;
         let settings: Settings = serde_json::from_slice(&bytes)
             .map_err(|_| Failure::new("PROTOCOL_ERROR", INVALID_RESPONSE, false))?;
         if settings.valid() {
@@ -565,13 +578,21 @@ impl<'a> Accounts<'a> {
     }
 }
 
-fn transport_failure(error: reqwest::Error) -> Failure {
+fn deadline_details(error: &reqwest::Error, started: Instant) -> Option<Value> {
+    (error.is_timeout() && started.elapsed() >= SETTINGS_TIMEOUT)
+        .then(|| json!({"timeoutMs":SETTINGS_TIMEOUT.as_millis()}))
+}
+
+fn transport_failure(error: reqwest::Error, started: Instant) -> Failure {
     if error.is_timeout() {
-        Failure::new(
-            "TIMEOUT",
-            "GitHits account settings request timed out.",
-            true,
-        )
+        Failure {
+            details: deadline_details(&error, started),
+            ..Failure::new(
+                "TIMEOUT",
+                "GitHits account settings request timed out.",
+                true,
+            )
+        }
     } else {
         Failure::new("NETWORK", CONNECTION_ERROR, true)
     }
@@ -596,7 +617,29 @@ fn normalize_error_detail(detail: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::confirmation_answer;
+    use super::*;
+
+    #[tokio::test]
+    async fn settings_timeout_only_reports_a_deadline_that_elapsed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(100))
+            .build()
+            .unwrap();
+        let start = Instant::now();
+        let error = client
+            .get(format!("http://{}/", listener.local_addr().unwrap()))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout());
+        assert_eq!(deadline_details(&error, start), None);
+        assert_eq!(
+            deadline_details(&error, start - SETTINGS_TIMEOUT),
+            Some(json!({"timeoutMs":120000}))
+        );
+    }
 
     #[test]
     fn confirmation_matches_default_no_and_partial_english_answers() {

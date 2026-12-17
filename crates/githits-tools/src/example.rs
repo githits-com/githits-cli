@@ -104,6 +104,10 @@ fn example_error(failure: ExampleError, recovery: Option<&str>) -> ToolError {
         ExampleError::Api(ApiError::RateLimited {
             retry_after_seconds,
         }) => ToolError::rate_limited("Request rate limited.", retry_after_seconds),
+        ExampleError::Api(ApiError::RequestDeadline(duration)) => ToolError {
+            details: Some(json!({"timeoutMs": duration.as_millis()})),
+            ..uncertainty("TIMEOUT", "The request timed out.", recovery)
+        },
         ExampleError::Api(ApiError::Timeout) => {
             uncertainty("TIMEOUT", "The request timed out.", recovery)
         }
@@ -209,6 +213,20 @@ mod tests {
         assert_eq!(error.code, "NETWORK");
         assert!(error.retryable);
         assert_eq!(error.message, ApiError::Connect.to_string());
+    }
+
+    #[test]
+    fn only_the_local_example_deadline_has_a_duration() {
+        let local = example_error(
+            ApiError::RequestDeadline(std::time::Duration::from_secs(245)).into(),
+            None,
+        );
+        let gateway = example_error(public_problem(504, "TIMEOUT", None), None);
+        assert_eq!(local.code, "TIMEOUT");
+        assert!(!local.retryable);
+        assert_eq!(local.message, gateway.message);
+        assert_eq!(local.details, Some(json!({"timeoutMs":245000})));
+        assert!(gateway.details.is_none());
     }
 
     #[test]
