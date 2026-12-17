@@ -5,6 +5,86 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
+## [githits 0.47.0] - 2026-12-17
+
+### Added
+
+- **Batch advisory fixes** - Exact-release vulnerability batches show advisory titles and source-reported fixes across branches separately from verified package upgrades.
+- **Upstream evidence for vcpkg** - Single and batch vulnerability reports show upstream commit checks, component ranges, source patches and advisory excerpts for comparison with local builds.
+- **MCP server instructions and up-front `quick_start`** - GitHits MCP servers now publish short initialize instructions that say when to use GitHits and to load the `githits-mcp` skill or call `quick_start` once. `quick_start` sets `_meta["anthropic/alwaysLoad"]` so Claude Code loads it at session start. `@githits/mcp` exports `MCP_SERVER_INSTRUCTIONS`, and a caller-supplied `instructions` value still replaces the default.
+- **Bundled component fixes** - `githits pkg vulns` and `pkg_vulns` show which upstream releases fix selected advisories, how far the check went when no fix was found, and which checks remain incomplete. They also show how many advisories newer package versions fix and any platform requirements. JSON includes candidate comparisons and coverage evidence.
+- **Upstream security support** - Package info, vulnerability reports and upgrade reviews show when security support has ended even if the source gives no end date. Compact JSON includes nonempty status observations. Verbose output adds their attribution details.
+- **Bundled vulnerability summaries** - `githits pkg vulns` and `pkg_vulns` show package upgrades first, count each advisory once per bundled component version, and highlight the most severe IDs. Use verbose output for file evidence. Both JSON views include every group's file paths.
+
+### Changed
+
+- **BREAKING: compact upgrade reviews** - CLI and MCP now summarize text and JSON by default. Single reviews preview up to two prioritized changes instead of five. For all matching statements and full JSON evidence, use `githits pkg upgrade-review --verbose --json` or call `pkg_upgrade_review` with `format: "json", verbose: true`.
+- **Release process** - Maintainers now tag the exact commit that passed Main and dispatch each package publication separately. Merging a release PR no longer publishes packages.
+- **Faster upgrade reviews** - Compare up to 30 upgrades in one request. Even verbose reviews retrieve matching changelog statements without fetching each page separately.
+- **Shorter MCP tool descriptions** - Evidence tools no longer end with the "Load the GitHits guide once per session first" line. The MCP server instructions and the up-front `quick_start` now carry that rule, so each loaded tool definition is shorter.
+- **Benchmark workflow in the MCP guide** - `quick_start` and the `githits-mcp` skill now say to look things up to make a change when implementing, draft early and let errors choose further lookups, read public signatures before implementation source, and stop after two lookups that change nothing. They route unknown declarations to symbol search, recover from empty results with symbol search or `list`, and keep `research` and `get_example` for questions, cross-file behavior and cross-project usage. `search` and `grep` descriptions use the same routing.
+- **Combined `githits-code` retrieval workflow** - The code skill now uses one workflow drawn from benchmark-optimized per-agent variants: look things up to make a change, draft early and let errors choose further lookups, read public signatures before implementation source, and stop retrieving when two lookups change nothing.
+- **One retrieval workflow for MCP and CLI guidance** - `quick_start` and the `githits-mcp` skill now carry the same retrieval workflow as the `githits-code` skill, rendered with MCP tool names: name the missing fact, request selectors or line ranges directly, batch independent lookups, and fix rejected arguments before reading results.
+- **Discover upstream security support** - The MCP descriptions for `pkg_info` and `pkg_upgrade_review` now highlight support dates for individual releases and comparisons across upgrades.
+- **Setup review** - `githits init` now lists the tools selected for skills and instructions in one row. The project notice explains that changing the shared GitHits entry affects both Claude Code and Pi.
+- **Upgrade evidence** - Single-package reviews flag gaps in advisory coverage early and show examples of advisories that still affect the target, with links to the original publications when available.
+- **Upgrade advisory titles** - Compact CLI and MCP upgrade reviews now show a short description of each previewed target advisory when available. JSON includes it in `security.targetExamples[].summary`.
+
+### Fixed
+
+- **BREAKING: advisory lookup JSON** - `githits vulns --json` resolves publisher evidence through `advisoryResult`. Matching project originals move from `githubProjectRecords` into `advisoryResult.advisory.publications.entries`; unmatched or differing observations remain in the former field, so consumers must read both. Folded summaries and withdrawal dates belong to their publication. Verbose publications may use `detailsRef: "advisory"` instead of repeating OSV detail; follow that reference to the existing full source record. An absent publication inventory was not fetched or is referenced, while `[]` means fetched with none reported. Use `results[].status` for overall success: an independent OSV miss or ambiguity can accompany a successful publisher lookup and exit 0. Text now uses bounded source previews; `--verbose --json` retains complete returned evidence. Package evidence, source indexes and earlier-page retention remain intact. This is a pre-1.0 breaking minor change.
+- **Sign-in** - Agent setup and `githits auth status` now explain which setting prevented a sign-in check and how to fix it. After setup, you can check your sign-in without repeating installation. GitHits rejects user names and passwords in the MCP URL before contacting the sign-in service.
+- **Package license evidence** - Show the identified release expression, publisher links, pinned repository reads and inspection limits in package info JSON and verbose text. Verbose mode also requests archive retrieval metadata and may trigger acquisition of missing NuGet originals.
+- **Setup** - Ctrl-C during a hosted sign-in recheck or a Windows sign-in command stops the remaining prompts and keeps your setup. Unfinished sign-ins appear in Next Steps. Suggested login and sign-in check commands now skip npm confirmation.
+- **Setup** - `githits init` now explains how to recover from an invalid token, an unavailable keychain, an expired browser link or a sign-in that could not be saved. `githits auth status` also rejects whitespace-only tokens and embedded line breaks without revealing the value.
+- **Setup** - `githits init` can set up MCP and CLI skills even when an unused search or source service URL is malformed. Direct CLI requests still check both service URLs.
+- **Uninstall** - `githits init uninstall` rejects setup-only flags before making changes. Previously, `--install-agents cursor --yes` could remove GitHits from every configured tool. Invalid init arguments now include `retryable: false` in JSON errors.
+- **Setup** - `githits init` no longer counts a failed guidance installation as a failed MCP tool. Setup still reports the guidance error and exits with status 1.
+- **Uninstall** - GitHits now checks whether a tool still lists GitHits when its removal command says the entry is already absent. If the entry remains, uninstall explains how to check it and exits nonzero.
+- **Uninstall** - GitHits stops before making changes if a selected tool shares its MCP entry with a tool you kept. Project removal also stops in your home folder or when a project entry links to user config, even with `--yes`. Project files that link to your user guidance are kept, so your user files stay intact.
+- **Project uninstall** - GitHits skips confirmation when only protected guidance remains, shows which linked files it kept, and reports what it removed without listing unused config paths.
+- **Setup sign-in recovery** - Setup explains invalid storage settings without asking you to retry sign-in, clarifies skipped tools and keeps remaining instructions when you interrupt a hosted sign-in check.
+- **Upgrade review targets** - When one bundled upgrade candidate fixes advisories and passes the package and platform checks, `githits pkg vulns` and `pkg_vulns` can fill its version into the upgrade-review command. The report still shows how many advisories it fixes.
+- **Logout reports incomplete cleanup** - If GitHits cannot clear the active keychain or a local sign-in file, it now exits with an error and explains how to finish signing out. It still tries every storage location.
+- **Uninstall** - When GitHits cannot remove guidance, the CLI identifies each affected path once, explains how to fix it and gives a scoped retry command when safe. Results omit absent tools and unchanged guidance.
+- **Complete advisory evidence follow-up** - Package vulnerability text now points CLI users to `githits vulns --verbose --json` for complete returned source details, rather than a bounded text preview. Package assessments and MCP source-detail requests are unchanged.
+- **Agent evals** - Isolate descriptor runs from shell skill probes, report Codex startup failures on each failing shard, and check MCP discovery in pull requests.
+- **Package info JSON** - When GitHits skips the newest release of a package, for example because it is deprecated, `githits pkg info --json` and `pkg_info` now report the security result as `vulnerabilities.affectsSelectedVersion`, for the release in `version`. Before, the result appeared as `vulnerabilities.affectsLatest`, as if the newest release had been checked. Nothing changes when the newest release is the one checked.
+- **Setup** - Pressing Ctrl-C as a hosted sign-in check finishes now stops setup from starting another check. Your saved configuration stays in place.
+
+### Security
+
+- **CLI dependency security** - Update the direct `semver` dependency to 7.8.6 to fix GHSA-rfgr-cjwv-66j6, a regular-expression denial of service in range parsing. Commands and APIs are unchanged.
+
+## [@githits/mcp 0.47.0] - 2026-12-17
+
+### Added
+
+- **Batch advisory fixes** - Exact-release vulnerability batches show advisory titles and source-reported fixes across branches separately from verified package upgrades.
+- **Upstream evidence for vcpkg** - Single and batch vulnerability reports show upstream commit checks, component ranges, source patches and advisory excerpts for comparison with local builds.
+- **MCP server instructions and up-front `quick_start`** - GitHits MCP servers now publish short initialize instructions that say when to use GitHits and to load the `githits-mcp` skill or call `quick_start` once. `quick_start` sets `_meta["anthropic/alwaysLoad"]` so Claude Code loads it at session start. `@githits/mcp` exports `MCP_SERVER_INSTRUCTIONS`, and a caller-supplied `instructions` value still replaces the default.
+- **Bundled component fixes** - `githits pkg vulns` and `pkg_vulns` show which upstream releases fix selected advisories, how far the check went when no fix was found, and which checks remain incomplete. They also show how many advisories newer package versions fix and any platform requirements. JSON includes candidate comparisons and coverage evidence.
+- **Upstream security support** - Package info, vulnerability reports and upgrade reviews show when security support has ended even if the source gives no end date. Compact JSON includes nonempty status observations. Verbose output adds their attribution details.
+- **Bundled vulnerability summaries** - `githits pkg vulns` and `pkg_vulns` show package upgrades first, count each advisory once per bundled component version, and highlight the most severe IDs. Use verbose output for file evidence. Both JSON views include every group's file paths.
+
+### Changed
+
+- **BREAKING: compact upgrade reviews** - CLI and MCP now summarize text and JSON by default. Single reviews preview up to two prioritized changes instead of five. For all matching statements and full JSON evidence, use `githits pkg upgrade-review --verbose --json` or call `pkg_upgrade_review` with `format: "json", verbose: true`.
+- **Faster upgrade reviews** - Compare up to 30 upgrades in one request. Even verbose reviews retrieve matching changelog statements without fetching each page separately.
+- **Shorter MCP tool descriptions** - Evidence tools no longer end with the "Load the GitHits guide once per session first" line. The MCP server instructions and the up-front `quick_start` now carry that rule, so each loaded tool definition is shorter.
+- **Benchmark workflow in the MCP guide** - `quick_start` and the `githits-mcp` skill now say to look things up to make a change when implementing, draft early and let errors choose further lookups, read public signatures before implementation source, and stop after two lookups that change nothing. They route unknown declarations to symbol search, recover from empty results with symbol search or `list`, and keep `research` and `get_example` for questions, cross-file behavior and cross-project usage. `search` and `grep` descriptions use the same routing.
+- **One retrieval workflow for MCP and CLI guidance** - `quick_start` and the `githits-mcp` skill now carry the same retrieval workflow as the `githits-code` skill, rendered with MCP tool names: name the missing fact, request selectors or line ranges directly, batch independent lookups, and fix rejected arguments before reading results.
+- **Discover upstream security support** - The MCP descriptions for `pkg_info` and `pkg_upgrade_review` now highlight support dates for individual releases and comparisons across upgrades.
+- **Upgrade evidence** - Single-package reviews flag gaps in advisory coverage early and show examples of advisories that still affect the target, with links to the original publications when available.
+- **Upgrade advisory titles** - Compact CLI and MCP upgrade reviews now show a short description of each previewed target advisory when available. JSON includes it in `security.targetExamples[].summary`.
+
+### Fixed
+
+- **Package license evidence** - Show the identified release expression, publisher links, pinned repository reads and inspection limits in package info JSON and verbose text. Verbose mode also requests archive retrieval metadata and may trigger acquisition of missing NuGet originals.
+- **Upgrade review targets** - When one bundled upgrade candidate fixes advisories and passes the package and platform checks, `githits pkg vulns` and `pkg_vulns` can fill its version into the upgrade-review command. The report still shows how many advisories it fixes.
+- **Complete advisory evidence follow-up** - Package vulnerability text now points CLI users to `githits vulns --verbose --json` for complete returned source details, rather than a bounded text preview. Package assessments and MCP source-detail requests are unchanged.
+- **Package info JSON** - When GitHits skips the newest release of a package, for example because it is deprecated, `githits pkg info --json` and `pkg_info` now report the security result as `vulnerabilities.affectsSelectedVersion`, for the release in `version`. Before, the result appeared as `vulnerabilities.affectsLatest`, as if the newest release had been checked. Nothing changes when the newest release is the one checked.
+
 ## [githits 0.46.0] - 2026-12-15
 
 ### Added

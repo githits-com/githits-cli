@@ -377,6 +377,13 @@ Transitive security is selected by default and dependency issues are opt-in.
 The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
 one formatter, with caller width, color, verbosity and follow-up syntax.
 
+Both direct security publication selections include `security.bundled_components`.
+The service returns one row per component with known advisories in either
+release. Both JSON views map `unchanged_count` to `notAddressedCount`, which
+includes fixes that could not be verified. Use `target_affected_count` directly
+for the known findings on the target. Unknown counts and versions remain null.
+A null component list adds no output. An empty list stays empty in JSON.
+
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or
@@ -932,10 +939,11 @@ never write those decoded bytes. Match whole marker lines with LF or CRLF.
 A standalone marker is reserved even inside a code fence.
 Insert before a single orphan marker. With exactly three markers an older
 installer may have appended a complete block after an orphan. Prefer
-the last pair only if its body is a shipped block and the first is not.
-Otherwise use the first pair. When changing the canonical block, add the
-SHA-256 of the outgoing UTF-8 body without marker lines or a final newline
-to `historicalBlockHashes` in the shared guidance data. Preserve unrelated
+the last pair only if its body is a shipped block and the first is not;
+compare bodies with LF endings. Otherwise use the first pair. When changing
+a canonical block, add the SHA-256 of the outgoing UTF-8 body without marker
+lines or a final newline to `historicalBlockHashes` (MCP) or
+`historicalCliBlockHashes` (CLI) in the shared guidance data. Preserve unrelated
 bytes. On removal drop at most one preceding blank separator at EOF or
 before another blank line. Keep the paragraph break before following text.
 
@@ -965,12 +973,18 @@ even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
 
-## Release profile
+## Release profiles
 
 The workspace release profile optimizes for size and strips symbols from
 native builds. Keep panic unwinding so terminal and lock cleanup still runs.
-Direct release builds, native previews and npm rehearsals use this profile.
+Use this profile for local release builds and ordinary CI.
 For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
+
+Native previews, npm rehearsals and release packages use `--profile packaged`
+for builds and tests. This profile inherits release settings and adds fat
+link-time optimization and one codegen unit to reduce download size. Collect
+the executable from `target/<triple>/packaged/` so smoke tests and packaging
+use the same bytes.
 
 ## Local checks
 
@@ -1059,7 +1073,7 @@ Avrea runners. TypeScript-only jobs stay on GitHub runners.
   saves it. A cache saved by a pull request is invisible to other pull
   requests and pushes useful entries out.
 - Build test binaries with the `test` profile and `--workspace`, so later steps
-  reuse what nextest built. The release profile is for the shipped executable.
+  reuse what nextest built. Use the packaged profile for distribution workflows.
 
 Anyone whose pull request runs can write to the sccache storage. Workflows that
 publish or attest native binaries must therefore compile without it.

@@ -88,8 +88,9 @@ fresh targets when no profile is selected. See
 [init profiles and guidance](init-guidance-and-expanded-agent-support.md) for
 native host contracts, guidance placement, and the Desktop directory handoff.
 
-The direct CLI option installs code/package skills with their reference files,
-retains MCP settings and offers CLI sign-in. It checks auth even when those
+The direct CLI option installs code/package skills with their reference files
+and the CLI instruction block where no GitHits block exists, retains MCP
+settings and offers CLI sign-in. It checks auth even when those
 skills already verify. No global CLI installation is required; skills can use
 `npx`.
 

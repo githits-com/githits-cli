@@ -371,6 +371,18 @@ on 2026-10-27 (PR #519). Release verification on 2026-10-29 also passed against
 production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive security
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
+Both JSON views include `reviews[].security.bundledComponents` when the service
+reports bundled software with known advisories. A null result is normal and adds
+no output. An empty list means both checks finished without matching advisories.
+A null version list means unknown, while an empty list means no copy was found.
+Both text views show the target count first, followed by nonzero counts for
+fixed, added and unverified findings. These groups can overlap. Use
+`targetAffectedCount` directly for known target findings. It may be null or
+include findings that could not be classified as new or retained. Counts can
+overlap across components and must not be added to the package totals.
+
+The detailed query fetches each direct advisory list once and restores the
+equivalent JSON names locally to stay within the 30-package query budget.
 Direct advisory deltas use backend logical advisory identities (`id` and
 aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
 Retained current advisories have no confirmed fix in this comparison.
@@ -425,8 +437,10 @@ in human words; future backend status values remain verbatim.
 Compact batch triage shows unknown advisory counts and non-implied uncertainty,
 omitting redundant statuses. Generic unknown-detail messages appear below compact
 rows. Verbose batches reserve those messages for each package's detailed report,
-so they appear once. Upgrade transitive security shows affected package summaries,
-not the occurrence rows used by `pkg vulns --transitive --scope all`.
+so they appear once. Each transitive package row gives the total affected count
+and labels the maximum severity separately, as in `2 affected, highest 8.7 high`.
+The maximum describes the most severe affected advisory. For individual
+occurrences, use `pkg vulns --transitive --scope all`.
 
 The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;

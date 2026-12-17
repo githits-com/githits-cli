@@ -14,6 +14,7 @@ import type {
 import {
   buildPackageUpgradeReview,
   formatPackageUpgradeReviewTerminal,
+  renderUpgradeReview,
 } from "./package-upgrade-review-response.js";
 
 const ANSI_SGR_PATTERN = new RegExp(
@@ -354,6 +355,7 @@ describe("package upgrade review response", () => {
     security.removed.push(fixed);
     const packageRow =
       security.transitive!.introducedPackageDetails.entries[0]!;
+    packageRow.name = "工具箱";
     packageRow.advisoryPublications = [
       {
         ...fixed.advisoryPublications[0]!,
@@ -387,7 +389,10 @@ describe("package upgrade review response", () => {
     expect(output).toContain("Fixed direct advisories");
     expect(output).toContain("GHSA-new high(7.5) [1,2]");
     expect(output).toContain("fixed in 4.4.3");
-    expect(output).toContain("npm:left-pad@1.0.0 affected=1");
+    expect(output).toContain("npm:工具箱@1.0.0 | 1 affected, highest 4 medium");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { terminalWidth: 50 }),
+    ).toContain("    - npm:工具箱@1.0.0\n      1 affected, highest 4 medium");
     expect(
       output.split("Advisories: GHSA-transitive [1], UNLISTED [1]"),
     ).toHaveLength(3);
@@ -1756,5 +1761,72 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
     expect(text.match(/Source: endoflife.date/g)).toHaveLength(1);
     expect(text).not.toContain("deprecation unknown");
     expect(text).not.toContain("fixes may no longer arrive");
+  }
+});
+
+it("distinguishes known target findings from fixes that could not be checked", async () => {
+  const backend = structuredClone(backendResponse);
+  const component = {
+    component: "libxml2",
+    currentVersions: ["2.12.9"],
+    targetVersions: ["2.14.6"],
+    fixedCount: 2,
+    notAddressedCount: 1,
+    introducedCount: 1,
+    targetAffectedCount: 12,
+  };
+  const rows = [
+    component,
+    { ...component, component: "Mixed", targetAffectedCount: 1 },
+    {
+      ...component,
+      component: "TLS",
+      targetVersions: null,
+      targetAffectedCount: null,
+      notAddressedCount: 11,
+      introducedCount: 0,
+    },
+    {
+      ...component,
+      component: "Other",
+      targetVersions: [],
+      fixedCount: 0,
+      introducedCount: 0,
+      targetAffectedCount: 0,
+    },
+  ];
+  backend.reviews[0]!.security.bundledComponents = rows;
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    const text = await renderUpgradeReview(service, request, {
+      json: false,
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      "Bundled: libxml2 2.12.9 -> 2.14.6: 12 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Bundled: TLS 2.12.9 -> unknown: affected count unknown | 2 fixed | 11 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Mixed 2.12.9 -> 2.14.6: 1 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Other 2.12.9 -> none found: 0 affected | 1 not confirmed fixed",
+    );
+    expect(text).not.toContain("0 introduced");
+    const result = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(result.reviews[0].security.bundledComponents).toEqual(rows);
   }
 });
