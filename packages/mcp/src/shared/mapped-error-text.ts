@@ -83,20 +83,27 @@ export function formatMappedErrorText(
       );
     else if (
       (details.side || details.stage) &&
-      !/did you mean/i.test(mapped.message) &&
-      !(suggestions.length === 1 && details.action)
+      !/did you mean/i.test(mapped.message)
     ) {
+      const available =
+        mapped.code === "VERSION_NOT_FOUND" && details.availableVersions?.length
+          ? details.availableVersions.map((entry) => entry.version || entry.ref)
+          : undefined;
+      const choices = available ?? suggestions;
       if (
-        mapped.code === "VERSION_NOT_FOUND" &&
-        details.availableVersions?.length
-      )
+        choices.length &&
+        !(choices.length === 1 && details.action) &&
+        !listsAlternatives(mapped.message, choices)
+      ) {
+        const label = available
+          ? "Available versions/refs"
+          : mapped.code === "REF_NOT_FOUND"
+            ? "Available refs"
+            : "Published versions";
         lines.push(
-          `Available versions/refs: ${recoveryList(details.availableVersions.map((entry) => (entry.version ? `${entry.version} (ref: ${entry.ref})` : entry.ref)))}`,
+          `${label}: ${recoveryList(choices, !available && details.publishedVersionsTruncated)}`,
         );
-      else if (suggestions.length)
-        lines.push(
-          `${mapped.code === "REF_NOT_FOUND" ? "Available refs" : "Published versions"}: ${recoveryList(suggestions, details.publishedVersionsTruncated)}`,
-        );
+      }
     }
     if (details.refKinds?.length)
       lines.push(`Matching ref types: ${details.refKinds.join(", ")}`);
@@ -282,6 +289,14 @@ export function appendRateLimitTiming(message: string, advice: string): string {
 /** Preserve existing retry advice instead of appending a second instruction. */
 export function hasRetryGuidance(message: string): boolean {
   return /\b(?:retry|try again)\b/i.test(message);
+}
+
+// Compare complete choices before wrapping or truncating. A version prefix is not a match.
+function listsAlternatives(message: string, choices: string[]): boolean {
+  const list = `: ${choices.join(", ")}`;
+  return message
+    .split(". ")
+    .some((sentence) => sentence.replace(/\.$/, "").endsWith(list));
 }
 
 /** Bound human alternatives without dropping JSON facts or producer truncation. */

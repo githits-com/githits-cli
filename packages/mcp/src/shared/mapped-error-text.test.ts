@@ -200,7 +200,47 @@ describe("readable mapped error content", () => {
 });
 
 describe("readable non-indexing recovery", () => {
-  it("does not claim CodeDiff resolver alternatives are indexed and retains ref identities", () => {
+  it("keeps a complete list once, preserving the retry and full JSON refs", () => {
+    const commit = "a".repeat(40);
+    const mapped: MappedError = {
+      code: "VERSION_NOT_FOUND",
+      message: "Missing. Indexed alternatives: 2.0.0, 1.0.0. Choose one.",
+      details: {
+        side: "to",
+        action: 'Retry code_diff with to="2.0.0".',
+        availableVersions: [
+          { version: "2.0.0", ref: commit },
+          { version: "1.0.0", ref: "v1" },
+        ],
+      },
+    };
+    const text = formatMappedErrorText(mapped);
+    expect(text).toContain("Indexed alternatives: 2.0.0, 1.0.0.");
+    expect(text).not.toContain("Available versions/refs:");
+    expect(text).toContain("Comparison side: to");
+    expect(text).toEndWith('Retry code_diff with to="2.0.0".');
+    const json = JSON.parse(
+      mcpMappedErrorResult(mapped, undefined, "json").content[0]!.text,
+    );
+    expect(json.details.availableVersions[0].ref).toBe(commit);
+    const partial = formatMappedErrorText({
+      ...mapped,
+      message: "Indexed alternatives: 2.0.0, 1.0.01.",
+    });
+    expect(partial).toContain("Available versions/refs: 2.0.0, 1.0.0");
+    const mixed = formatMappedErrorText({
+      ...mapped,
+      message: "Missing.",
+      details: {
+        ...mapped.details,
+        availableVersions: [{ version: "2.0.0", ref: commit }, { ref: "main" }],
+      },
+    });
+    expect(mixed).toContain("Available versions/refs: 2.0.0, main");
+    expect(partial).not.toContain(commit);
+  });
+
+  it("shows package versions without claiming they are indexed", () => {
     const text = formatMappedErrorText({
       code: "VERSION_NOT_FOUND",
       message: "Version was not found.",
@@ -210,7 +250,8 @@ describe("readable non-indexing recovery", () => {
         refKinds: ["BRANCH", "TAG"],
       },
     });
-    expect(text).toContain("Available versions/refs: 1.0.2 (ref: release-1)");
+    expect(text).toContain("Available versions/refs: 1.0.2");
+    expect(text).not.toContain("release-1");
     expect(text).not.toContain("Indexed");
     expect(text).toContain("Matching ref types: BRANCH, TAG");
   });
