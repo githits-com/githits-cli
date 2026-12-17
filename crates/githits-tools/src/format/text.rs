@@ -16,6 +16,8 @@ pub struct TextOptions {
     /// Set only when the host can open a single-release advisory report.
     pub vulnerability_syntax: Option<crate::VulnerabilitySyntax>,
     pub now: SystemTime,
+    /// Syntax for license file actions and full publisher statement hints.
+    pub read_syntax: crate::ReadSyntax,
     /// Host-formatted command for a release with unresolved advisories.
     pub unresolved_advisory_action: Option<fn(&str) -> String>,
 }
@@ -27,6 +29,7 @@ impl Default for TextOptions {
             color: false,
             vulnerability_syntax: None,
             now: SystemTime::now(),
+            read_syntax: crate::ReadSyntax::Cli,
             unresolved_advisory_action: None,
         }
     }
@@ -312,7 +315,7 @@ pub(super) fn format_package_text(
     }
     if result.verbose {
         if let Some(info) = &release.license_info {
-            sections.push(super::overview::license_text(info, width));
+            sections.push(super::license::text(info, width, options.read_syntax));
         }
         if let Some(github) = &package.github_repository {
             let mut fields = Vec::new();
@@ -375,7 +378,13 @@ fn advisory_coverage(
     let Some(security) = &report.security else {
         return Vec::new();
     };
-    let mut lines = Vec::new();
+    let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
+    let mut lines = crate::vulnerabilities::source_checks::lines(
+        &security.source_checks,
+        verbose,
+        width,
+        !gaps.is_empty(),
+    );
     if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
         security.assessment_reasons.as_deref().unwrap_or_default(),
     ) {
@@ -393,7 +402,6 @@ fn advisory_coverage(
             lines.push(wrap_terminal_prose(notice, width));
         }
     }
-    let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
     if !verbose
         && gaps
             .iter()

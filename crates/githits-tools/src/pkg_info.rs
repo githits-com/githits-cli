@@ -25,6 +25,8 @@ const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::SecurityAssessment,
+    DataGroup::SecurityCoverageGaps,
+    DataGroup::SecuritySourceChecks,
     DataGroup::RegistryRepository,
     DataGroup::RegistryLatestDifference,
     DataGroup::Lifecycle,
@@ -173,8 +175,8 @@ impl Target {
     fn info_groups(&self, format: Format, verbose: bool) -> Vec<DataGroup> {
         let mut groups = BASE_GROUPS.to_vec();
         let detailed = verbose || format == Format::Json;
-        groups.push(DataGroup::LicenseInfo);
         if detailed {
+            groups.push(DataGroup::LicenseEvidence);
             groups.push(DataGroup::RecentAdvisories);
             groups.push(if self.version.is_some() {
                 DataGroup::ChangelogBody
@@ -182,10 +184,15 @@ impl Target {
                 DataGroup::RecentChangelogBodies
             });
         } else {
+            groups.push(DataGroup::LicenseInfo);
             groups.push(DataGroup::AdvisoryHistory);
         }
         if self.version.is_some() {
             groups.push(DataGroup::VersionRecovery);
+        }
+        // Archive selection can initiate acquisition of missing originals.
+        if verbose {
+            groups.push(DataGroup::LicenseArtifacts);
         }
         groups
     }
@@ -199,12 +206,7 @@ impl Target {
     ) -> Result<Vec<Result<PackageResult, ToolError>>, ToolError> {
         let groups = targets
             .iter()
-            .map(|target| {
-                let mut fields = target.info_groups(format, verbose);
-                // Only the batch route accepts detailed coverage gaps.
-                fields.push(DataGroup::SecurityCoverageGaps);
-                fields
-            })
+            .map(|target| target.info_groups(format, verbose))
             .collect::<Vec<_>>();
         let requests = targets
             .iter()
@@ -265,7 +267,7 @@ pub(crate) fn normalise_report_version(
     if registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
         return Ok(format!("v{version}"));
     }
-    if registry != "swift"
+    if !matches!(registry, "swift" | "packagist")
         && let Some(numeric) = version.strip_prefix(['v', 'V'])
         && numeric.starts_with(|ch: char| ch.is_ascii_digit())
         && !(registry == "go" && version.starts_with('v'))
@@ -298,11 +300,13 @@ mod report_target_tests {
     use super::*;
 
     #[test]
-    fn report_versions_match_go_and_swift_registry_conventions() {
+    fn report_versions_follow_registry_tag_conventions() {
         for (spec, version) in [
             ("go:golang.org/x/text@0.14.0", "v0.14.0"),
             ("go:golang.org/x/text@v0.14.0", "v0.14.0"),
             ("swift:github.com/apple/swift-log@v1.6.1", "v1.6.1"),
+            ("packagist:vendor/lib@v1.2.3", "v1.2.3"),
+            ("packagist:vendor/lib@V1.2.3", "V1.2.3"),
         ] {
             let target = Target::parse_report(spec).unwrap();
             assert_eq!(target.version.as_deref(), Some(version));

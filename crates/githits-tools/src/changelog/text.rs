@@ -97,7 +97,7 @@ impl ChangelogOutcome {
                 .iter()
                 .filter(|notice| Some(notice.version) == version)
             {
-                render_notice(&mut lines, notice, options);
+                render_notice(&mut lines, notice, options, upstream_missing);
             }
             let items = self.statements.as_ref().map(|block| {
                 block
@@ -109,8 +109,14 @@ impl ChangelogOutcome {
                 render_statements(&mut lines, items, options, false);
                 continue;
             }
+            let explained = coverage.is_some_and(|row| {
+                render_generation(&mut lines, row, upstream_missing, options.width)
+            });
             if let Some(url) = entry.html_url.as_deref().filter(|url| !url.is_empty()) {
                 prose(&mut lines, url, "  ", options.width);
+            }
+            if explained {
+                continue;
             }
             if self.query.view == ChangelogView::Verbatim
                 && let Some(body) = &entry.body
@@ -226,12 +232,47 @@ fn statement_summary(
     }
 }
 
+/// Returns whether generation already explains an empty statement selection.
+pub(crate) fn render_generation(
+    lines: &mut Vec<String>,
+    release: &super::ChangelogVersionCoverage,
+    missing: bool,
+    width: usize,
+) -> bool {
+    match release.generation.as_ref().map(|g| g.status.as_str()) {
+        Some("generated") if release.statements_total == 0 => {
+            prose(
+                lines,
+                "No actionable statements (generated from commits).",
+                "  ",
+                width,
+            );
+            true
+        }
+        Some("pending") => missing,
+        _ => false,
+    }
+}
+
 pub(crate) fn render_notice(
     lines: &mut Vec<String>,
     notice: &super::project::Notice<'_>,
     options: ChangelogTextOptions,
+    missing: bool,
 ) {
-    prose(lines, notice.message, "  ", options.width);
+    if missing && notice.kind == "commit_analysis_incomplete" {
+        prose(
+            lines,
+            &format!(
+                "Upstream release notes aren't available to this request and {}",
+                notice.message
+            ),
+            "  ",
+            options.width,
+        );
+    } else {
+        prose(lines, &notice.message, "  ", options.width);
+    }
     if let Some(command) = notice.retry_command(options.syntax) {
         prose(
             lines,

@@ -173,17 +173,12 @@ pub(crate) fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
         });
     }
     let package = Target::parse(spec).map_err(|error| {
-        let registries = REGISTRIES.iter().copied().filter(|registry| *registry != "pub").collect::<Vec<_>>().join(", ");
+        let registries = REGISTRIES.join(", ");
         ToolError::argument(format!(
             "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (approved full HTTPS URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
             error.message,
         ))
     })?;
-    if package.registry == "pub" {
-        return Err(ToolError::argument(
-            "The public search API does not support the pub registry.",
-        ));
-    }
     Ok(SearchTarget::Package {
         registry: package.registry.into(),
         name: package.name,

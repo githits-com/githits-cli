@@ -1,5 +1,5 @@
 use super::SearchSyntax;
-use crate::format::shell_quote;
+use crate::ReadSyntax;
 use githits_api::{SearchHit, SearchRead, SearchRepositoryEvidence};
 use serde_json::{Value, json};
 
@@ -32,57 +32,18 @@ pub(super) fn follow_up(hit: &SearchHit) -> String {
 /// Producer actions can point to a different target or range than the displayed hit.
 pub(super) fn action(hit: &SearchHit, syntax: SearchSyntax) -> Option<String> {
     let read = hit.read.as_ref()?;
-    let mut parts = Vec::new();
-    match syntax {
-        SearchSyntax::Mcp => {
-            parts.push(format!("read target={}", json!(read.target)));
-            if let Some(path) = &read.path {
-                parts.push(format!("path={}", json!(path)));
-            }
-            if let Some(selector) = &read.selector {
-                parts.push(format!("selector={}", json!(selector)));
-            }
-            let (start, end) = bounded_range(hit, read);
-            if let Some(start) = start {
-                parts.push(format!("start_line={start}"));
-            }
-            if let Some(end) = end {
-                parts.push(format!("end_line={end}"));
-            }
-        }
-        SearchSyntax::Cli => {
-            parts.push(format!("githits read {}", shell_quote(&read.target)));
-            if let Some(path) = read.path.as_deref().filter(|path| !path.starts_with('-')) {
-                parts.push(shell_quote(path));
-            }
-            if read.path.as_ref().is_some_and(|path| {
-                path.rsplit_once(':').is_some_and(|(_, suffix)| {
-                    let (start, end) = suffix.split_once('-').unwrap_or((suffix, ""));
-                    !start.is_empty()
-                        && start
-                            .bytes()
-                            .chain(end.bytes())
-                            .all(|byte| byte.is_ascii_digit())
-                })
-            }) {
-                parts.push("--literal-path".into());
-            }
-            if let Some(selector) = &read.selector {
-                let separator = if selector.starts_with('-') { "=" } else { " " };
-                parts.push(format!("--selector{separator}{}", shell_quote(selector)));
-            }
-            match (read.start_line, read.end_line) {
-                (Some(start), Some(end)) => parts.push(format!("--lines {start}-{end}")),
-                (Some(start), None) => parts.push(format!("--start {start}")),
-                (None, Some(end)) => parts.push(format!("--lines -{end}")),
-                _ => {}
-            }
-            if let Some(path) = read.path.as_deref().filter(|path| path.starts_with('-')) {
-                parts.push(format!("-- {}", shell_quote(path)));
-            }
-        }
-    }
-    Some(parts.join(" "))
+    let (syntax, (start, end)) = match syntax {
+        SearchSyntax::Mcp => (ReadSyntax::Mcp, bounded_range(hit, read)),
+        SearchSyntax::Cli => (ReadSyntax::Cli, (read.start_line, read.end_line)),
+    };
+    Some(crate::read::action(
+        syntax,
+        &read.target,
+        read.path.as_deref(),
+        read.selector.as_deref(),
+        start,
+        end,
+    ))
 }
 
 /// Keep the unseen portions of the producer selection available in text.

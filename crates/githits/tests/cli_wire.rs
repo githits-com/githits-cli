@@ -459,7 +459,11 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
         ),
         (
             "pkg info --help",
-            &["pub", "--package npm:express --package pypi:requests"],
+            &[
+                "pub",
+                "--package npm:express --package pypi:requests",
+                "NuGet originals",
+            ],
         ),
     ] {
         let output = without_npm_update_check()
@@ -1218,7 +1222,7 @@ fn code_diff_cli_replays_the_typed_missing_version_action() {
             .output()
             .unwrap();
         let request = server.join().unwrap();
-        assert!(request.starts_with("POST /v1/code/diff?fields=files "));
+        assert!(request.starts_with("POST /v1/code/diff?fields=files%2Cresolution_details "));
         let (_, body) = request.split_once("\r\n\r\n").unwrap();
         (output, serde_json::from_str::<Value>(body).unwrap())
     };
@@ -1277,7 +1281,7 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
         server
             .join()
             .unwrap()
-            .starts_with("POST /v1/code/diff?fields=files ")
+            .starts_with("POST /v1/code/diff?fields=files%2Cresolution_details ")
     );
     assert_eq!(result["isError"], true);
     assert_eq!(
@@ -1314,6 +1318,57 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
     assert!(child.wait().unwrap().success());
     assert_eq!(response["id"], 2);
     response["result"].clone()
+}
+
+#[test]
+fn pub_upgrade_review_replays_the_same_default_request_on_both_hosts() {
+    let response = json!({"total":1,"reviews":[{
+        "registry":"pub","name":"http","current_version":"1.5.0","target_version":"1.6.0",
+        "version_delta":"minor","unknown_details":[],"migration_guides":[],
+        "changelog_statements":{"total_count":0,"matching_count":0,"coverage":[],"items":[]},
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,
+            "versions_without_notes":0,"versions_unparseable":0,"items_no_impact":0,
+            "items_must_act_confident":0,"items_must_act_ambiguous":0,
+            "items_should_know_confident":0,"items_should_know_ambiguous":0,"items_unclassified":0}
+    }]});
+    for mcp in [false, true] {
+        let (url, server) = api_fixture_server("200 OK", response.to_string());
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let text = if mcp {
+            let reply = call_mcp_tool(
+                &mut command,
+                "pkg_upgrade_review",
+                json!({
+                    "registry":"pub","package_name":"http","current_version":"1.5.0","target_version":"1.6.0"
+                }),
+            );
+            assert_ne!(reply["isError"], true);
+            reply["content"][0]["text"].as_str().unwrap().to_owned()
+        } else {
+            let output = command
+                .args(["pkg", "upgrade-review", "pub:http@1.5.0..1.6.0"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert!(text.contains("pub:http 1.5.0 -> 1.6.0 (minor)"), "{text}");
+        let request = server.join().unwrap();
+        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+        let route = headers.lines().next().unwrap();
+        assert!(route.starts_with("POST /v1/package-upgrade-reviews?"));
+        assert!(route.contains("security.transitive"));
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap()["packages"],
+            json!([{
+                "registry":"pub","name":"http","current_version":"1.5.0","target_version":"1.6.0"
+            }])
+        );
+    }
 }
 
 #[test]
@@ -1805,8 +1860,11 @@ fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
     assert!(latest.contains("selected_version.registry_latest_difference"));
     for target in posted {
         let fields = target["fields"].as_str().unwrap();
+        assert!(fields.contains("selected_version.license_info.evidence"));
+        assert!(!fields.contains("selected_version.license_info.artifacts"));
         assert!(fields.contains("security.assessment"));
         assert!(fields.contains("security.coverage_gaps"));
+        assert!(fields.contains("security.source_checks"));
         assert!(fields.contains("selected_version.registry_repository"));
     }
     let selected = posted[2]["fields"].as_str().unwrap();
@@ -1944,8 +2002,11 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
+    assert!(request.contains("selected_version.license_info.evidence"));
+    assert!(!request.contains("selected_version.license_info.artifacts"));
     assert!(request.contains("security.assessment"));
-    assert!(!request.contains("security.coverage_gaps"));
+    assert!(request.contains("security.coverage_gaps"));
+    assert!(request.contains("security.source_checks"));
     assert!(request.contains("selected_version.registry_repository"));
     assert!(request.contains("selected_version.registry_latest_difference"));
     assert!(request.contains("selected_version.changelog.body"));
@@ -5104,7 +5165,7 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
                             "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
                             "entries":[{"registry":"npm","name":"past","version":"2.0.0","osv_id":"GHSA-past",
                                 "severity_score":8.0,"assessment_status":"non_affecting","assessment_reasons":[],
-                                "matched_affected_version_ranges":[],"advisory_publications":[]}]}
+                                "matched_affected_version_ranges":[],"higher_fixed_versions":[],"advisory_publications":[]}]}
                     }
                 }
             });
@@ -5157,6 +5218,10 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             assert_eq!(
                 graph["packages"][0]["occurrences"][0]["affectsResolvedVersion"],
                 false
+            );
+            assert_eq!(
+                graph["packages"][0]["occurrences"][0]["fixVersionsAboveResolved"],
+                json!([])
             );
             reports.push(report);
         } else {
@@ -5225,7 +5290,7 @@ mod vulnerability_batch {
         if matches!(status, "affected" | "unknown") {
             assessment["findings"] = json!([{
                 "osv_id":"GHSA-example", "source_url":"https://example.org/source", "aliases":["CVE-example"], "severity_score":null,
-                "severity_type":null, "is_malicious":false, "assessment_status":status,
+                "severity_type":null, "is_malicious":false, "assessment_status":status, "fixed_in_versions":[],
                 "assessment_complete":complete, "advisory_publications":[{
                     "original_id":"example",
                     "source_publisher":"github","url":"https://example.org/advisory"
@@ -5241,13 +5306,53 @@ mod vulnerability_batch {
     }
 
     #[test]
+    fn compact_batch_reports_missing_fixes_once_per_release() {
+        let mut row = result(0, "affected", Some("4.0.6"));
+        let assessment = &mut row["assessment"];
+        let mut second = assessment["findings"][0].clone();
+        second["osv_id"] = json!("GHSA-second");
+        let mut third = second.clone();
+        third["osv_id"] = json!("GHSA-third");
+        third["fixed_in_versions"] = json!(["4.0.7"]);
+        assessment["findings"]
+            .as_array_mut()
+            .unwrap()
+            .extend([second, third]);
+        assessment["affected_vulnerability_count"] = json!(3);
+        let body = json!({"results":[row,result(1,"non_affecting",Some("1.2"))]});
+        for verbose in [false, true] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let mut cmd = command(&url);
+            cmd.args(&SPECS[..2]);
+            if verbose {
+                cmd.arg("--verbose");
+            }
+            let output = cmd.output().unwrap();
+            server.join().unwrap();
+            assert!(output.status.success());
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                text.contains("No source-reported fix for 2 of 3 findings."),
+                !verbose
+            );
+            assert_eq!(
+                text.matches("Fix not reported").count(),
+                if verbose { 2 } else { 0 }
+            );
+            assert!(text.contains("GHSA-second") && text.contains("GHSA-third"));
+            assert!(text.contains("Source-reported fixes: 4.0.7"));
+        }
+    }
+
+    #[test]
     fn both_batch_hosts_rank_publications_and_preserve_verbose_evidence() {
         let mut affected = result(0, "affected", Some("4.0.6"));
         affected["assessment"]["assessment_reasons"] =
             json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
         let finding = &mut affected["assessment"]["findings"][0];
         finding["severity_score"] = json!(8.0);
-        finding["fixed_in_versions"] = json!(["4.0.6"]);
+        finding["summary"] = json!("Request parsing error");
+        finding["fixed_in_versions"] = json!(["4.0.6", "4.0.7", "2.5.5"]);
         finding["advisory_publications"] = json!([
             {"original_id":"CVE-example","source_publisher":"cve_list","url":"https://example.org/alias"},
             {"original_id":"GHSA-example","source_publisher":"osv","url":"https://example.org/source"},
@@ -5292,6 +5397,11 @@ mod vulnerability_batch {
                     let report: Value = serde_json::from_str(&text).unwrap();
                     let row = &report["results"][0]["assessment"]["findings"][0];
                     assert_eq!(row["severityScore"].as_u64(), Some(8));
+                    assert_eq!(row["summary"], "Request parsing error");
+                    assert_eq!(row["fixedInVersions"], json!(["4.0.6", "4.0.7", "2.5.5"]));
+                    let unknown = &report["results"][1]["assessment"]["findings"][0];
+                    assert_eq!(unknown.get("summary"), Some(&Value::Null));
+                    assert_eq!(unknown["fixedInVersions"], json!([]));
                     assert_eq!(row["advisoryPublications"].as_array().unwrap().len(), 3);
                     assert!(
                         report["results"][1]["assessment"]["findings"][0]["severityScore"]
@@ -5301,6 +5411,14 @@ mod vulnerability_batch {
                     assert!(
                         text.contains("GHSA-example | unknown | severity unknown"),
                         "{text}"
+                    );
+                    assert!(text.contains(
+                        "Request parsing error\nSource-reported fixes: 4.0.6, 4.0.7, 2.5.5\n"
+                    ));
+                    assert!(
+                        text.contains(
+                            "GHSA-example | unknown | severity unknown\nFix not reported\n"
+                        )
                     );
                     assert!(text.contains("https://example.org/original"));
                     assert_eq!(
@@ -5323,7 +5441,7 @@ mod vulnerability_batch {
                     );
                     assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
                     assert!(
-                        words.contains("affected | score 8 GitHub's reviewed advisory"),
+                        words.contains("GHSA-example: GitHub's reviewed advisory"),
                         "{words}"
                     );
                     assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
@@ -5705,6 +5823,9 @@ mod vulnerability_batch {
             .map(|index| result(index, "affected", Some("1.2.3")))
             .collect();
         rows[0]["assessment"]["findings"][0]["advisory_publications"] = json!([]);
+        rows[0]["assessment"]["findings"][0]["summary"] = json!("  No  summary available  ");
+        rows[1]["assessment"]["findings"][0]["summary"] = json!("  Two\nlines  ");
+        rows[2]["assessment"]["findings"][0]["fixed_in_versions"] = json!(["1.2.\n4"]);
         rows[1]["assessment"]["findings"][0]["advisory_publications"][0]["url"] =
             json!("https://example.org/source");
         let (url, server) = api_fixture_server("200 OK", json!({"results":rows}).to_string());
@@ -5723,6 +5844,9 @@ mod vulnerability_batch {
         assert_eq!(body["targets"].as_array().unwrap().len(), 30);
         assert_eq!(body["targets"][0]["name"], "@scope/demo");
         let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Two lines\nFix not reported"));
+        assert!(text.contains("Source-reported fixes: 1.2.4"));
+        assert!(!text.contains("summary available"));
         assert_eq!(text.matches("https://example.org/source").count(), 30);
         assert_eq!(text.matches("https://example.org/advisory").count(), 28);
         assert!(text.contains("Aliases: CVE-example"));
@@ -5733,6 +5857,11 @@ mod vulnerability_batch {
         let first = result(0, "non_affecting", Some("4.0.6"));
         let mut both = result(1, "affected", Some("1.2"));
         both["error"] = json!({"code":"UPSTREAM_ERROR","detail":"Failure"});
+        let mut missing_fixes = result(1, "unknown", Some("1.2"));
+        missing_fixes["assessment"]["findings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("fixed_in_versions");
         let mut missing_finding = result(1, "unknown", Some("1.2"));
         missing_finding["assessment"]["findings"] = json!([]);
         let mut missing_version = result(1, "non_affecting", None);
@@ -5747,6 +5876,7 @@ mod vulnerability_batch {
             json!([first, both]),
             json!([first,{"index":1,"assessment":null}]),
             json!([first, missing_finding]),
+            json!([first, missing_fixes]),
         ] {
             let (url, server) =
                 api_fixture_server("200 OK", json!({"results":results}).to_string());
@@ -6353,6 +6483,7 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
             let mut first = accept_fixture_client(&listener);
             let request = read_request(&mut first);
             assert!(request.contains("vulnerabilities.coverage"));
+            assert!(request.contains("vulnerabilities.source_checks"));
             assert!(request.contains("vulnerabilities.evidence"));
             let report = json!({
                 "package":{"registry":"npm","name":"fixture","version":"1"},

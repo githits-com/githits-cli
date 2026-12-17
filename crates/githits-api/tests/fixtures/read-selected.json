@@ -1,0 +1,73 @@
+{
+  "code_index_state": "stale",
+  "content": {
+    "body": "{\"name\":\"express\"}\n",
+    "start_line": 1,
+    "end_line": 1
+  },
+  "indexing_ref": null,
+  "is_binary": false,
+  "metadata": {
+    "language": "json",
+    "total_lines": 1
+  },
+  "path": "package.json",
+  "target_resolution": {
+    "freshness": "current",
+    "freshness_reason": "exact_current",
+    "requested": {
+      "commit_sha": null,
+      "git_ref": "main",
+      "kind": "repo_branch",
+      "name": null,
+      "registry": null,
+      "repo_url": "https://github.com/example/repository",
+      "version": null,
+      "committed_at": null,
+      "release_correspondence": null
+    },
+    "resolved_requested": {
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "git_ref": "0123456789abcdef0123456789abcdef01234567",
+      "kind": null,
+      "name": null,
+      "registry": null,
+      "repo_url": "https://github.com/example/repository",
+      "version": null,
+      "committed_at": "2025-03-28T18:29:16Z",
+      "release_correspondence": null
+    },
+    "served": {
+      "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+      "git_ref": "0123456789abcdef0123456789abcdef01234567",
+      "kind": null,
+      "name": null,
+      "registry": null,
+      "repo_url": "https://github.com/example/repository",
+      "version": null,
+      "committed_at": "2025-03-28T18:29:16Z",
+      "release_correspondence": null
+    },
+    "available_versions": [],
+    "available_refs": [],
+    "suggested_refs": []
+  },
+  "kind": "code",
+  "repository_file_path": "package.json",
+  "indexing_estimates": [
+    {
+      "kind": "repository",
+      "targets": ["npm:express"],
+      "repo_url": "https://github.com/expressjs/express",
+      "commit_sha": null,
+      "estimate": {
+        "lower_seconds": 12,
+        "upper_seconds": 31,
+        "elapsed_seconds": null,
+        "sample_count": null,
+        "source": null
+      },
+      "unavailable_reason": null
+    }
+  ]
+}
