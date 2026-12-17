@@ -273,6 +273,7 @@ pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> Str
         } else if (side.is_some() || stage.is_some())
             && !error.message.to_ascii_lowercase().contains("did you mean")
         {
+            let retry_choice = suggestions.first().copied();
             let (label, choices, truncated) = if error.code == "REF_NOT_FOUND" {
                 ("Available refs", suggestions, truncated)
             } else if !versions.is_empty() {
@@ -293,7 +294,9 @@ pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> Str
                 ("Published versions", suggestions, truncated)
             };
             if !choices.is_empty()
-                && !(choices.len() == 1 && action.is_some())
+                && !(choices.len() == 1
+                    && choices.first().copied() == retry_choice
+                    && action.is_some())
                 && !lists_alternatives(&error.message, &choices)
             {
                 rows.push(format!(

@@ -44,6 +44,21 @@ fn missing_version_shows_each_choice_once_without_losing_retry_or_json_refs() {
 }
 
 #[test]
+fn keep_a_ref_only_choice_when_retry_uses_a_published_version() {
+    let error = ToolError {
+        details: Some(json!({
+            "side":"to", "action":"Retry code_diff with to=\"2.0.0\".",
+            "availableVersions":[{"ref":"main"}],
+            "publishedVersions":["2.0.0","1.0.0"]
+        })),
+        ..ToolError::new("VERSION_NOT_FOUND", "Missing.", false)
+    };
+    let text = format_code_diff_error(&error, false, 80);
+    assert!(text.contains("Available versions/refs: main"));
+    assert!(text.ends_with("Retry code_diff with to=\"2.0.0\"."));
+}
+
+#[test]
 fn code_diff_error_text_preserves_lookup_and_rate_limit_recovery() {
     let lookup = ToolError {
         details: Some(json!({
