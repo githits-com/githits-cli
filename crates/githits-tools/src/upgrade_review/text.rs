@@ -28,6 +28,7 @@ impl UpgradeReviewOutcome {
         let mut report = Text {
             lines: Vec::new(),
             advisory_links: Default::default(),
+            min_severity: self.min_severity,
             options,
         };
         let mut reviews: Vec<_> = self.batch.reviews.iter().collect();
@@ -84,6 +85,15 @@ impl UpgradeReviewOutcome {
             "1",
         );
         if batch {
+            if let Some(level) = self.min_severity {
+                report.line(
+                    &format!(
+                        "Filter  severity >= {}",
+                        crate::vulnerabilities::severity_name(level)
+                    ),
+                    "",
+                );
+            }
             report.batch(self, &reviews);
         }
         if !batch || options.verbose {
@@ -97,6 +107,7 @@ impl UpgradeReviewOutcome {
 }
 
 struct Text {
+    min_severity: Option<githits_api::VulnerabilitySeverity>,
     lines: Vec<String>,
     advisory_links: crate::publications::Links,
     options: UpgradeReviewTextOptions,
@@ -117,11 +128,7 @@ impl Text {
             &position.map_or_else(|| id.clone(), |p| format!("#{p} {id}")),
             "1;36",
         );
-        if let Some(s) = &r.security {
-            self.security(r, s);
-        } else {
-            self.line("Security assessment unavailable", "33");
-        }
+        self.security(r);
         self.lifecycle(r, false);
         self.deprecation(r);
         if !r.unknown_details.is_empty() {
@@ -480,12 +487,18 @@ impl Text {
                 {
                     return None;
                 }
-                uncertainty_text(summary).map(|text| format!("{label}: {text}"))
+                uncertainty_text(summary, self.min_severity.is_some())
+                    .map(|text| format!("{label}: {text}"))
             })
             .collect::<Vec<_>>()
             .join(" / ");
         let mut direct = format!(
-            "direct vulnerabilities: {} added / {} without a verified fix{uncertainty}",
+            "{}: {} added / {} without a verified fix{uncertainty}",
+            if self.min_severity.is_some() {
+                "direct matches"
+            } else {
+                "direct vulnerabilities"
+            },
             display_count(security.and_then(|value| count(&value.introduced)), "?"),
             display_count(security.and_then(|value| count(&value.unchanged)), "?"),
         );
@@ -501,9 +514,19 @@ impl Text {
                 || "transitive: not checked".into(),
                 |value| {
                     format!(
-                        "transitive: {} added / {} still affected",
+                        "{}: {} added / {} {}",
+                        if self.min_severity.is_some() {
+                            "transitive matches"
+                        } else {
+                            "transitive"
+                        },
                         value.introduced_package_details.total_count,
-                        value.still_affected_package_details.total_count
+                        value.still_affected_package_details.total_count,
+                        if self.min_severity.is_some() {
+                            "remaining"
+                        } else {
+                            "still affected"
+                        }
                     )
                 },
             );
@@ -809,9 +832,7 @@ impl Text {
             }
         }
         self.guides(review, "  ");
-        if let Some(security) = &review.security {
-            self.security(review, security);
-        }
+        self.security(review);
         if !batch {
             self.advisory_sources();
         }
@@ -863,9 +884,89 @@ impl Text {
         }
     }
 
-    fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+    fn severity_filter(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+        use crate::vulnerabilities::{
+            NO_DEPENDENCY_MATCH, no_severity_match, severity_filter_hint,
+        };
+        let empty = |side: &UpgradeVersionSecurity| {
+            (side.affected_count == 0
+                && !matches!(
+                    side.assessment_status.as_str(),
+                    "unsupported" | "not_assessed"
+                ))
+            .then(|| {
+                no_severity_match(
+                    side.assessment_status.eq_ignore_ascii_case("affected"),
+                    side.all_count > 0,
+                )
+            })
+        };
+        let current = evidence.current.as_ref().and_then(empty);
+        let target = evidence.target.as_ref().and_then(empty);
+        if let Some(message) = current
+            && current == target
+            && evidence
+                .current
+                .as_ref()
+                .is_some_and(|side| !side.assessment_status.eq_ignore_ascii_case("affected"))
+        {
+            self.wrapped("  ", message, "    ", "");
+        } else {
+            for (side, message) in [("Current", current), ("Target", target)] {
+                if let Some(message) = message {
+                    self.wrapped(&format!("  {side}: "), message, "    ", "");
+                }
+            }
+        }
+        let dependencies = evidence.transitive.as_ref().and_then(|t| {
+            match (t.current_affected == 0, t.target_affected == 0) {
+                (true, true) => Some("  "),
+                (true, false) => Some("  Current: "),
+                (false, true) => Some("  Target: "),
+                _ => None,
+            }
+        });
+        if let Some(prefix) = dependencies {
+            let message = if super::project::incomplete(review, "transitive_security") {
+                "Dependency check incomplete. No confirmed dependency finding matches the severity filter."
+            } else {
+                NO_DEPENDENCY_MATCH
+            };
+            self.wrapped(prefix, message, "    ", "");
+        }
+        if current.is_some() || target.is_some() || dependencies.is_some() {
+            let option = match self.options.syntax {
+                UpgradeReviewSyntax::Cli => "--min-severity",
+                UpgradeReviewSyntax::Mcp => "min_severity",
+            };
+            self.wrapped("  ", &severity_filter_hint(option), "    ", "");
+        }
+    }
+
+    fn security(&mut self, review: &UpgradeReview) {
+        if review.security.is_none() && self.options.verbose && self.min_severity.is_none() {
+            return;
+        }
         if self.options.verbose {
             self.section("Security", "1");
+        }
+        if let Some(level) = self.min_severity {
+            self.wrapped(
+                "  ",
+                &format!(
+                    "Filter severity >= {}",
+                    crate::vulnerabilities::severity_name(level)
+                ),
+                "    ",
+                "",
+            );
+        }
+        let Some(evidence) = &review.security else {
+            self.line("Security assessment unavailable", "33");
+            return;
+        };
+        if self.min_severity.is_some() {
+            self.severity_filter(review, evidence);
         }
         let current = evidence.current.as_ref().map(|value| value.affected_count);
         let target = evidence.target.as_ref().map(|value| value.affected_count);
@@ -874,14 +975,19 @@ impl Text {
         let unchanged = count(&evidence.unchanged);
         let attention = added.unwrap_or(0) > 0 || unchanged.unwrap_or(0) > 0;
         let mut direct = format!(
-            "{}{} -> {} affected",
+            "{}{} -> {} {}",
             display_count(current, "unknown"),
-            if self.options.verbose {
+            if self.options.verbose && self.min_severity.is_none() {
                 " affected"
             } else {
                 ""
             },
-            display_count(target, "unknown")
+            display_count(target, "unknown"),
+            if self.min_severity.is_some() {
+                "matching findings"
+            } else {
+                "affected"
+            }
         );
         for (n, label) in [
             (fixed, "fixed"),
@@ -927,7 +1033,19 @@ impl Text {
             let introduced = transitive.introduced_package_details.total_count;
             let fixed = transitive.fixed_package_details.total_count;
             let remaining = transitive.still_affected_package_details.total_count;
-            let mut summary = if self.options.verbose {
+            let mut summary = if self.min_severity.is_some() {
+                let gap = if !self.options.verbose
+                    && super::project::incomplete(review, "transitive_security")
+                {
+                    "incomplete | "
+                } else {
+                    ""
+                };
+                format!(
+                    "{gap}{} -> {} packages with matches",
+                    transitive.current_affected, transitive.target_affected
+                )
+            } else if self.options.verbose {
                 format!(
                     "{} affected packages -> {}",
                     transitive.current_affected, transitive.target_affected
@@ -946,7 +1064,14 @@ impl Text {
             for (n, label) in [
                 (fixed, "fixed"),
                 (introduced, "added"),
-                (remaining, "still affected"),
+                (
+                    remaining,
+                    if self.min_severity.is_some() {
+                        "remaining matches"
+                    } else {
+                        "still affected"
+                    },
+                ),
             ] {
                 if self.options.verbose || n > 0 {
                     summary.push_str(&format!(" | {n} {label}"));
@@ -968,17 +1093,28 @@ impl Text {
         if !self.options.verbose {
             return;
         }
-        for (label, findings, style) in [
-            ("Added direct advisories", &evidence.introduced, "33"),
-            ("Fixed direct advisories", &evidence.fixed, ""),
+        for (label, findings, version, style) in [
+            (
+                "Added direct advisories",
+                &evidence.introduced,
+                &evidence.target,
+                "33",
+            ),
+            (
+                "Fixed direct advisories",
+                &evidence.fixed,
+                &evidence.current,
+                "",
+            ),
             (
                 "Current direct advisories without a verified fix",
                 &evidence.unchanged,
+                &evidence.target,
                 "33",
             ),
         ] {
             if let Some(findings) = findings {
-                self.advisories(label, findings, style);
+                self.advisories(label, findings, version.as_ref(), style);
             }
         }
         if let Some(transitive) = &evidence.transitive {
@@ -1006,7 +1142,7 @@ impl Text {
         label: &str,
         summary: &UpgradeVersionSecurity,
     ) {
-        let uncertainty = uncertainty_text(summary);
+        let uncertainty = uncertainty_text(summary, self.min_severity.is_some());
         let explanation = if summary.unknown_count > 0 {
             let noun = if summary.all_count == 1 {
                 "advisory"
@@ -1055,6 +1191,13 @@ impl Text {
             if let Some(title) = super::project::compact_summary(advisory.summary.as_deref()) {
                 self.wrapped("      ", &title, "        ", "");
             }
+            if let Some(notice) = advisory
+                .assessment_reasons
+                .as_deref()
+                .and_then(crate::vulnerabilities::reviewed_fix_notice)
+            {
+                self.wrapped("      ", notice, "        ", "");
+            }
         }
         if advisories.len() > 2 {
             self.line(&format!("    +{} more confirmed", advisories.len() - 2), "");
@@ -1077,12 +1220,31 @@ impl Text {
         }
     }
 
-    fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
+    fn advisories(
+        &mut self,
+        label: &str,
+        advisories: &[UpgradeAdvisory],
+        version: Option<&UpgradeVersionSecurity>,
+        style: &str,
+    ) {
         if advisories.is_empty() {
             return;
         }
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
+        // Diff rows can lack the concrete version's assessment.
+        let notices = version
+            .into_iter()
+            .flat_map(|v| &v.advisories)
+            .filter_map(|row| {
+                Some((
+                    row.id.as_deref()?,
+                    crate::vulnerabilities::reviewed_fix_notice(
+                        row.assessment_reasons.as_deref()?,
+                    )?,
+                ))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         for advisory in advisories.iter().take(limit) {
             let prefix = format!(
                 "    - {}{}",
@@ -1090,7 +1252,7 @@ impl Text {
                 self.advisory_links
                     .references(advisory.advisory_publications.iter(), usize::MAX)
             );
-            let prose = match (
+            let mut prose = match (
                 advisory.summary.as_deref().filter(|text| !text.is_empty()),
                 advisory.fixed_in.is_empty(),
             ) {
@@ -1101,6 +1263,30 @@ impl Text {
                 (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
                 (None, true) => String::new(),
             };
+            let reasons = advisory.assessment_reasons.as_deref().unwrap_or_default();
+            let notice = crate::vulnerabilities::reviewed_fix_notice(reasons)
+                .or_else(|| notices.get(advisory.id.as_deref()?).copied());
+            if notice.is_some() || !reasons.is_empty() {
+                let mut parts = Vec::new();
+                if let Some(notice) = notice {
+                    parts.push(match version {
+                        Some(summary) => format!("{}: {notice}", summary.version),
+                        None => notice.to_owned(),
+                    });
+                }
+                let explanation = reasons
+                    .iter()
+                    .filter_map(|r| crate::vulnerabilities::assessment_reason(r))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                if !explanation.is_empty() {
+                    parts.push(explanation);
+                }
+                if !prose.is_empty() {
+                    parts.push(prose);
+                }
+                prose = parts.join(" | ");
+            }
             if prose.is_empty() {
                 self.line(&prefix, "");
             } else {
@@ -1436,9 +1622,10 @@ fn display_count(count: Option<u64>, unavailable: &str) -> String {
     count.map_or_else(|| unavailable.into(), |count| count.to_string())
 }
 
-fn uncertainty_text(summary: &UpgradeVersionSecurity) -> Option<String> {
+fn uncertainty_text(summary: &UpgradeVersionSecurity, filtered: bool) -> Option<String> {
     let status = summary.assessment_status.to_ascii_uppercase();
     match (status.as_str(), summary.affected_count > 0) {
+        ("AFFECTED", false) if filtered => None,
         ("AFFECTED", true) | ("NON_AFFECTING", false) => None,
         ("UNSUPPORTED", _) => Some("vulnerability data unavailable for this package assessment; no findings is not evidence of safety".into()),
         ("UNKNOWN", _) => Some("assessment incomplete".into()),
@@ -1470,15 +1657,20 @@ fn advisory_label(advisory: &UpgradeAdvisory) -> String {
 }
 
 pub(super) fn advisory_sort_score(advisory: &UpgradeAdvisory) -> f64 {
-    advisory
-        .severity
-        .unwrap_or_else(|| match advisory.severity_label.as_deref() {
+    advisory.severity.unwrap_or_else(|| {
+        match advisory
+            .severity_label
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
             Some("critical") => 9.0,
             Some("high") => 7.0,
             Some("medium") => 4.0,
             Some("low") => 0.1,
             _ => -1.0,
-        })
+        }
+    })
 }
 
 fn change_item(item: &UpgradeChange) -> String {

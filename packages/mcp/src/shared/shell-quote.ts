@@ -38,3 +38,8 @@ function hasShellControl(value: string): boolean {
   }
   return false;
 }
+
+export const quoteCliArg = (value: string): string =>
+  /^[A-Za-z0-9_:@%+=,./-]+$/.test(value) && value.length > 0
+    ? value
+    : shellQuoteExact(value);

@@ -64,7 +64,12 @@ export type {
   LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 
-import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
+import {
+  assessmentExplanations,
+  incompleteAssessment,
+  reviewedFixNotice,
+  reviewedFixPointer,
+} from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
 // Lean JSON envelope
@@ -601,12 +606,14 @@ function formatAdvisoryCoverage(
 ): string {
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
+  const notice = reviewedFixNotice(assessment.assessmentReasons);
   const lines = formatCorpusChecks(
     checks,
     width,
     verbose,
     assessment.coverageGaps,
   );
+  if (notice) lines.push(reviewedFixPointer(lean, surface, width));
   if (
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
@@ -624,25 +631,20 @@ function formatAdvisoryCoverage(
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
   } else if (assessment.assessmentComplete === false) {
-    const reasons = (assessment.assessmentReasons ?? []).filter(
-      (reason) =>
-        assessment.assessmentStatus !== "UNSUPPORTED" ||
-        reason !== "UNSUPPORTED_NATIVE_CORPUS",
+    const reasons = assessmentExplanations(
+      (assessment.assessmentReasons ?? []).filter(
+        (reason) =>
+          assessment.assessmentStatus !== "UNSUPPORTED" ||
+          reason !== "UNSUPPORTED_NATIVE_CORPUS",
+      ),
     );
-    if (reasons.length)
-      lines.push(
-        wrapText(
-          `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`,
-          width,
-        ),
-      );
+    if (reasons.length) lines.push(wrapText(`${reasons.join("; ")}.`, width));
     else if (
-      !assessment.unknownVulnerabilityCount &&
+      (!assessment.unknownVulnerabilityCount ||
+        assessment.assessmentReasons?.length) &&
       assessment.assessmentStatus !== "UNSUPPORTED"
     )
-      lines.push(
-        wrapText("Some advisory results could not be determined.", width),
-      );
+      lines.push(wrapText(incompleteAssessment + ".", width));
   }
   if (
     assessment.unknownVulnerabilityCount &&

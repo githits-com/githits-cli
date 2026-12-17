@@ -66,6 +66,9 @@ describe("createPackageUpgradeReviewTool", () => {
     ]);
 
     const inputSchema = z.toJSONSchema(z.object(tool.schema));
+    expect(inputSchema.properties?.min_severity).toMatchObject({
+      description: expect.stringContaining("direct and dependency findings"),
+    });
     expect(inputSchema.properties?.packages).toMatchObject({
       description: expect.stringContaining("at most 30 upgrades"),
     });

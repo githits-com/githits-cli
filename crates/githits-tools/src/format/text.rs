@@ -13,6 +13,8 @@ use unicode_width::UnicodeWidthStr;
 pub struct TextOptions {
     pub width: usize,
     pub color: bool,
+    /// Set only when the host can open a single-release advisory report.
+    pub vulnerability_syntax: Option<crate::VulnerabilitySyntax>,
     pub now: SystemTime,
     /// Host-formatted command for a release with unresolved advisories.
     pub unresolved_advisory_action: Option<fn(&str) -> String>,
@@ -23,6 +25,7 @@ impl Default for TextOptions {
         Self {
             width: 80,
             color: false,
+            vulnerability_syntax: None,
             now: SystemTime::now(),
             unresolved_advisory_action: None,
         }
@@ -244,7 +247,8 @@ pub(super) fn format_package_text(
         .collect::<Vec<_>>();
     sections.push(lines.join("\n"));
 
-    let mut coverage = advisory_coverage(report, result.verbose, width);
+    let mut coverage =
+        advisory_coverage(report, result.verbose, width, options.vulnerability_syntax);
     if let Some(action) = options.unresolved_advisory_action
         && crate::vulnerabilities::supports_registry(&package.registry)
         && report
@@ -362,22 +366,46 @@ pub(super) fn format_package_text(
     format!("{}\n", sections.join("\n\n"))
 }
 
-fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<String> {
+fn advisory_coverage(
+    report: &PackageInfo,
+    verbose: bool,
+    width: usize,
+    syntax: Option<crate::VulnerabilitySyntax>,
+) -> Vec<String> {
     let Some(security) = &report.security else {
         return Vec::new();
     };
+    let mut lines = Vec::new();
+    if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
+        security.assessment_reasons.as_deref().unwrap_or_default(),
+    ) {
+        if let Some(syntax) = syntax {
+            let target = format!(
+                "{}:{}@{}",
+                report.package.registry,
+                report.package.name,
+                report.selected_version.resolved_version
+            );
+            lines.push(crate::vulnerabilities::reviewed_fix_pointer(
+                &target, syntax, width,
+            ));
+        } else {
+            lines.push(wrap_terminal_prose(notice, width));
+        }
+    }
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
     if !verbose
         && gaps
             .iter()
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
-        return crate::vulnerabilities::compact_coverage_gaps(gaps)
-            .iter()
-            .map(|line| wrap(line, width, true))
-            .collect();
+        lines.extend(
+            crate::vulnerabilities::compact_coverage_gaps(gaps)
+                .iter()
+                .map(|line| wrap(line, width, true)),
+        );
+        return lines;
     }
-    let mut lines = Vec::new();
     for gap in gaps {
         let mut explanation = format!("{} {}", gap.message, gap.next_step);
         if let Some(retry) = &gap.retry_at {
@@ -397,11 +425,17 @@ fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<S
             .filter(|reason| {
                 !unsupported || !reason.eq_ignore_ascii_case("unsupported_native_corpus")
             })
-            .map(|reason| crate::vulnerabilities::assessment_reason(reason))
+            .filter_map(|reason| crate::vulnerabilities::assessment_reason(reason))
             .collect::<Vec<_>>();
         if !reasons.is_empty() {
             lines.push(wrap(&format!("{}.", reasons.join("; ")), width, true));
-        } else if !unsupported && security.unknown_vulnerability_count == 0 {
+        } else if !unsupported
+            && (security.unknown_vulnerability_count == 0
+                || security
+                    .assessment_reasons
+                    .as_ref()
+                    .is_some_and(|r| !r.is_empty()))
+        {
             lines.push(wrap(
                 "Some advisory results could not be determined.",
                 width,

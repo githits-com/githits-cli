@@ -2219,3 +2219,44 @@ it("keeps excluded evidence separate from findings on both surfaces", async () =
   }
   expect(fn).toHaveBeenCalledTimes(6);
 });
+
+it("keeps a reviewed fix disagreement affected and successful across CLI and MCP", async () => {
+  const report = structuredClone(defaultVulnerabilityReport);
+  const assessmentReasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
+  const assessment = {
+    assessmentStatus: "AFFECTED",
+    assessmentComplete: true,
+    assessmentReasons,
+  };
+  Object.assign(report.security!, assessment);
+  Object.assign(report.security!.vulnerabilities![0]!, assessment);
+  const service = mock(async () => report);
+  const previous = process.exitCode ?? 0;
+  process.exitCode = 0;
+  try {
+    const cli = await cliJson(
+      "npm:express",
+      {},
+      cliDeps({
+        packageIntelligenceService: createMockPackageIntelligenceService({
+          packageVulnerabilities: service,
+        }),
+      }),
+    );
+    expect(process.exitCode).toBe(0);
+    const mcp = await mcpJson({ target: "npm:express" }, service);
+    expect(mcp.isError).toBeUndefined();
+    expect(cli).toEqual(mcp.json);
+    expect(cli).toMatchObject({
+      summary: assessment,
+      advisories: expect.arrayContaining([
+        expect.objectContaining({
+          affectsInspectedVersion: true,
+          assessmentReasons,
+        }),
+      ]),
+    });
+  } finally {
+    process.exitCode = previous;
+  }
+});

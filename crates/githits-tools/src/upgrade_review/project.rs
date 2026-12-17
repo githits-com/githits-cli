@@ -24,7 +24,11 @@ impl UpgradeReviewOutcome {
         let mut result = json!({"summary": self.summary()});
         if !self.verbose {
             result["view"] = json!("summary");
-            result["checks"] = self.checks.clone();
+            result["checks"] = json!({
+                "transitiveSecurity": self.include_transitive_security,
+                "dependencyIssues": self.include_dependency_issues,
+                "minSeverity": self.min_severity.unwrap_or(githits_api::VulnerabilitySeverity::Low),
+            });
         }
         // Move the projected values into the envelope. json! would serialize them again.
         result["reviews"] = self
@@ -32,11 +36,25 @@ impl UpgradeReviewOutcome {
             .reviews
             .iter()
             .map(|review| {
-                if self.verbose {
+                let mut row = if self.verbose {
                     project_review(review, self.selection(), true)
                 } else {
                     compact_review(review, self.selection(), self.batch.reviews.len() == 1)
+                };
+                if self.min_severity.is_some() {
+                    // Older filtered responses report negatives for versions with hidden matches.
+                    for side in ["current", "target"] {
+                        if row["security"][side]["affectedCount"] == 0
+                            && row["security"][side]["assessmentStatus"] == "NON_AFFECTING"
+                        {
+                            row["security"][side]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove("assessmentStatus");
+                        }
+                    }
                 }
+                row
             })
             .collect();
         optional(
@@ -45,6 +63,11 @@ impl UpgradeReviewOutcome {
             self.changes
                 .map(|changes| json!({"changes": changes.name()})),
         );
+        if self.verbose
+            && let Some(level) = self.min_severity
+        {
+            result["filter"]["minSeverity"] = json!(level);
+        }
         result
     }
 

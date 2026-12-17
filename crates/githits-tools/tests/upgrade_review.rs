@@ -78,6 +78,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
     let advisory = json!({
+        "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
         "severity_label":"high","fixed_in":[],"is_malicious":false,
         "advisory_publications":[
@@ -93,11 +94,19 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             {"finding_id":"FIXTURE-1","advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"},
             {"finding_id":"HIDDEN","advisory_id":"HIDDEN","source":"custom","advisory_url":"https://example.org/3"}]
     });
+    npm["security"]["target"] = json!({
+        "version":"2.0.0","assessment_status":"affected","affected_count":1,"unknown_count":0,
+        "non_affecting_count":0,"all_count":1,"advisories":[advisory]
+    });
     npm["security"]["introduced"] = json!([advisory]);
+    npm["security"]["introduced"][0]["assessment_reasons"] = json!([]);
+    npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
-        "assessment_status":"unknown","affected_count":0,"unknown_count":1,
-        "non_affecting_count":0,"all_count":1,"advisories":[]
+        "assessment_status":"unknown","affected_count":1,"unknown_count":1,
+        "non_affecting_count":0,"all_count":2,"advisories":[
+            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],"assessment_reasons":["reviewed_fix_disagreement"]}
+        ]
     });
     npm["security"]["transitive"] = json!({
         "current_affected":0,"target_affected":3,"introduced_packages":["npm:工具箱"],
@@ -143,7 +152,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 "model":"fixture","formulation":"v1","ambiguous":false}}]
     });
     npm["risk_coverage"]["versions_not_assessed"] = json!(1);
-    let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    let mut go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    go_response["security"] = Value::Null;
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":3,"reviews":[npm,go_response,npm]}),
@@ -184,7 +194,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         ["summary", "reviews", "filter"]
     );
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(rendered["filter"], json!({"changes":"important"}));
+    assert_eq!(
+        rendered["filter"],
+        json!({"changes":"important","minSeverity":"high"})
+    );
     assert_eq!(
         rendered["summary"],
         json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
@@ -281,6 +294,36 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             r#"pkg_changelog {"target":"npm:@fixture/example@1.5"}"#,
         ),
     ] {
+        for width in [40, 80] {
+            let text = outcome.text(UpgradeReviewTextOptions {
+                syntax,
+                width,
+                color: false,
+                verbose: true,
+            });
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+            for version in ["1.0.0", "2.0.0"] {
+                assert_eq!(
+                    words.matches(&format!("{version}: {sentence}")).count(),
+                    2,
+                    "{text}"
+                );
+            }
+            assert!(
+                words.contains("FIXED-1: 1.0.0: GitHub's reviewed advisory"),
+                "{words}"
+            );
+            assert!(!words.contains("future_reason"));
+            assert!(
+                words.contains("direct matches:") && words.contains("transitive matches:"),
+                "{words}"
+            );
+            assert!(
+                words.contains("Filter severity >= high Security assessment unavailable"),
+                "{words}"
+            );
+        }
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,
@@ -370,7 +413,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
         "advisories": [
             {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
-            {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
+            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity":null, "severity_label": "high", "fixed_in": []},
             {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
@@ -436,7 +479,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains(&format!(
-        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high +1 more confirmed",
+        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected. +1 more confirmed",
         "🐛".repeat(137)
     )));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
@@ -562,6 +605,8 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
     let payload = outcome.json();
     let examples = &payload["reviews"][0]["security"]["targetExamples"];
     assert_eq!(examples[0]["summary"], "Multipart parser DoS");
+    assert_eq!(examples[0]["severityLabel"], "high");
+    assert!(examples[0].get("severity").is_none());
     assert!(examples[1].get("summary").is_none());
     assert_eq!(examples.as_array().unwrap().len(), 2);
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
@@ -1076,6 +1121,101 @@ async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
             );
             assert!(text.contains("Mixed 1 -> 2: 1 affected | 1 added | 1 not confirmed fixed"));
             assert!(!text.contains("0 introduced"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
+    let mut row = review("npm", "ws", "8.20.0", "8.20.1");
+    row["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
+    for (side, version, status) in [
+        ("current", "8.20.0", "affected"),
+        ("target", "8.20.1", "non_affecting"),
+    ] {
+        row["security"][side] = json!({"version":version,"assessment_status":status,"affected_count":0,
+          "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]});
+    }
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    row["security"]["target"]["all_count"] = json!(1);
+    row["security"]["target"]["non_affecting_count"] = json!(1);
+    row["security"]["transitive"] = json!({"current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty});
+    for verbose in [false, true] {
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":1,"reviews":[row]}),
+            expected_pairs: vec![("npm", "ws", "8.20.0", "8.20.1")],
+            expected_fields: if verbose {
+                &[
+                    DirectSecurityAllPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    TransitiveDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurityPublications,
+                ]
+            } else {
+                &[
+                    DirectSecurityPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurity,
+                ]
+            },
+            expected_changes: "focused",
+            expected_severity: Some(VulnerabilitySeverity::Critical),
+        };
+        let outcome = input(json!({"registry":"npm","package_name":"ws","current_version":"8.20.0","target_version":"8.20.1","min_severity":"critical","verbose":verbose})).prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        assert_eq!(
+            data[if verbose { "filter" } else { "checks" }]["minSeverity"],
+            "critical"
+        );
+        let security = &data["reviews"][0]["security"];
+        assert_eq!(security["current"]["assessmentStatus"], "AFFECTED");
+        assert!(security["target"].get("assessmentStatus").is_none());
+        for (syntax, flag) in [
+            (UpgradeReviewSyntax::Cli, "--min-severity"),
+            (UpgradeReviewSyntax::Mcp, "min_severity"),
+        ] {
+            for width in [40, 80] {
+                let text = outcome.text(UpgradeReviewTextOptions {
+                    syntax,
+                    width,
+                    verbose,
+                    color: false,
+                });
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains("Current: This version is affected, but no finding matches the severity filter."),"{text}");
+                assert!(
+                    text.contains("Target: No affected finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(
+                    text.contains("Dependency check incomplete. No confirmed dependency finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(text.contains(&format!(
+                    "Lower {flag} to see lower ratings, or omit it to include unrated findings."
+                )));
+                assert!(
+                    !text.contains("0 affected")
+                        && !text.contains("0 confirmed affected")
+                        && !text.contains("Current: AFFECTED")
+                        && !text.contains("0 still affected"),
+                    "{text}"
+                );
+            }
         }
     }
 }

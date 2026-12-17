@@ -1652,7 +1652,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       filter: { minSeverity: "high" },
     });
     expect(output).toBe(
-      "clean @ 1.0.0 | npm\nFilter  severity >= high\nNo vulnerabilities matching the filter affect this version.\n",
+      "clean @ 1.0.0 | npm\nFilter  severity >= high\nNo finding matches the severity filter.\nLower --severity to see lower ratings, or omit it to include unrated findings.\n",
     );
   });
 
@@ -2190,7 +2190,16 @@ describe("direct assessment evidence", () => {
     expect(text).not.toContain("[non-affecting]");
     expect(text).toContain("Advisory range could not be evaluated");
     expect(text).toContain("Advisory has no affected ranges");
-    expect(text).toContain("FUTURE_REASON");
+    expect(text).not.toContain("FUTURE_REASON");
+  });
+  it("explains an unknown row with only an unfamiliar reason and no completeness field", () => {
+    const report = unknownFixture();
+    report.security!.vulnerabilities![0]!.assessmentReasons = ["FUTURE_REASON"];
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      filter: { advisoryScope: "unknown" },
+    });
+    expect(text).toContain("Some advisory results could not be determined.");
+    expect(text).not.toContain("FUTURE_REASON");
   });
   it("renders future status values verbatim and wraps prose", () => {
     const report = unknownFixture();
@@ -2479,7 +2488,7 @@ describe("complete transitive unknown evidence", () => {
       expect(text).toContain("1 unknown advisory occurrence");
       expect(text).not.toContain("unknown-only:");
       expect(text).toContain("Advisory range could not be evaluated");
-      expect(text).toContain("FUTURE_REASON");
+      expect(text).not.toContain("FUTURE_REASON");
       expect(text).toContain("[unknown]");
       expect(text).not.toContain("[non-affecting]");
       expect(text).not.toContain("nearest fix");
@@ -2783,7 +2792,10 @@ describe("global advisory reasons stay actionable", () => {
   it.each([
     ["LOOKUP_FAILED", "Advisory lookup failed"],
     ["INVALID_VERSION", "Version could not be evaluated"],
-    ["FUTURE_REASON\u001b[31m", "FUTURE_REASON"],
+    [
+      "FUTURE_REASON\u001b[31m",
+      "Some advisory results could not be determined",
+    ],
   ])(
     "keeps %s visible when there are no advisory rows",
     (reason, explanation) => {
@@ -2864,9 +2876,7 @@ it.each([
     expect(text.includes("Related findings are not established")).toBe(
       assessmentReasons.includes("RELATED_APPLICABILITY_UNPROVED"),
     );
-    expect(text.includes("FUTURE_REASON")).toBe(
-      assessmentReasons.includes("FUTURE_REASON"),
-    );
+    expect(text).not.toContain("FUTURE_REASON");
     expect(buildPackageVulnerabilitiesSuccessPayload(report)).toEqual(before);
   },
 );
@@ -3649,4 +3659,209 @@ describe("selected release security support", () => {
       formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
     ).not.toContain("security support");
   });
+});
+
+it("explains reviewed fixes at the visible finding or once above capped results", () => {
+  const sentence =
+    "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+  const reasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
+  for (const [hidden, mixed] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)
+    for (const gap of [false, true]) {
+      const report = cloneFixture();
+      const rows = report.security!.vulnerabilities!;
+      const last = rows[rows.length - 1]!;
+      if (!hidden) rows.splice(0, rows.length - 1);
+      if (mixed) rows[0]!.assessmentReasons = reasons;
+      Object.assign(report.security!, {
+        coverageGaps: gap
+          ? [
+              {
+                check: "release",
+                reason: "unavailable",
+                advisoryId: "GHSA-other",
+                message: "Tags unavailable.",
+                nextStep: "Retry.",
+              },
+            ]
+          : [],
+        assessmentComplete: !gap,
+        assessmentStatus: "AFFECTED",
+        assessmentReasons: reasons,
+        affectedVulnerabilityCount: rows.length,
+        allVulnerabilityCount: rows.length,
+      });
+      Object.assign(last, {
+        osvId: hidden ? "GHSA-42h9-826w-cgv3" : "GHSA-3g3m-2fjr-6pw4",
+        severityScore: 0.1,
+        assessmentComplete: true,
+        affectsInspectedVersion: true,
+        assessmentStatus: "AFFECTED",
+        assessmentReasons: reasons,
+      });
+      for (const surface of ["cli", "mcp"] as const)
+        for (const terminalWidth of [40, 80]) {
+          const text = formatPackageVulnerabilitiesTerminal(report, {
+            surface,
+            terminalWidth,
+          }).replace(/\s+/g, " ");
+          expect(text.split(sentence)).toHaveLength(mixed ? 3 : 2);
+          expect(text).not.toMatch(
+            /FUTURE_REASON|incomplete|could not be determined/,
+          );
+          expect(text.includes("Tags unavailable.")).toBe(gap);
+          if (hidden && surface === "mcp") {
+            expect(text).toContain(`${last.osvId}: ${sentence}`);
+            expect(text.indexOf(sentence)).toBeLessThan(
+              text.indexOf(rows[0]!.osvId!),
+            );
+          } else
+            expect(text.lastIndexOf(sentence)).toBeGreaterThan(
+              text.indexOf(last.osvId!),
+            );
+        }
+      expect(
+        buildPackageVulnerabilitiesSuccessPayload(report).summary,
+      ).toMatchObject({
+        assessmentReasons: reasons,
+        assessmentStatus: "AFFECTED",
+        assessmentComplete: !gap,
+      });
+    }
+});
+
+it("explains an affected dependency even when no direct advisory applies", () => {
+  const report = transitiveVulnerabilityFixture();
+  report.transitive!.packages[1]!.occurrences[0]!.assessmentReasons = [
+    "REVIEWED_FIX_DISAGREEMENT",
+    "FUTURE_REASON",
+  ];
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        terminalWidth,
+        verbose: true,
+      }).replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(2);
+      expect(text).not.toContain("FUTURE_REASON");
+    }
+});
+
+it("keeps an affected verdict when a severity filter hides every finding", () => {
+  for (const affected of [false, true]) {
+    const report = transitiveVulnerabilityFixture();
+    report.security!.assessmentStatus = affected ? "AFFECTED" : "NON_AFFECTING";
+    Object.assign(report.transitive!, {
+      affectedCount: 0,
+      totalCount: 0,
+      packageCount: 0,
+      occurrenceCount: 0,
+      packages: [],
+    });
+    const filter = { minSeverity: "critical" } as const;
+    const data = buildPackageVulnerabilitiesSuccessPayload(report, { filter });
+    expect(data.summary.total).toBe(0);
+    expect(data.summary.affected).toBe(affected ? true : undefined);
+    expect(data.summary.assessmentStatus).toBe(
+      affected ? "AFFECTED" : undefined,
+    );
+    expect(data.filter).toEqual(filter);
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = formatPackageVulnerabilitiesTerminal(report, {
+          filter,
+          surface,
+          terminalWidth,
+        }).replace(/\s+/g, " ");
+        expect(text).toContain(
+          affected
+            ? "This version is affected, but no finding matches the severity filter."
+            : "No finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "No dependency finding matches the severity filter.",
+        );
+        expect(text).toContain("49 resolved package versions checked.");
+        expect(text).toContain(
+          `Lower ${surface === "cli" ? "--severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
+        );
+        expect(text).not.toMatch(
+          /affect this version|0 affected|0 all; AFFECTED/,
+        );
+      }
+  }
+});
+
+it("distinguishes no affected matches from findings in other scopes", () => {
+  const report = transitiveVulnerabilityFixture();
+  report.security!.unknownVulnerabilityCount =
+    report.security!.allVulnerabilityCount = 1;
+  Object.assign(report.transitive!, {
+    affectedCount: 0,
+    unknownCount: 1,
+    totalCount: 1,
+    packageCount: 0,
+    occurrenceCount: 0,
+    packages: [],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(text).toContain("No affected finding matches the severity filter.");
+  expect(text).toContain(
+    "No affected dependency finding matches the severity filter.",
+  );
+  expect(text).toContain("--scope unknown");
+});
+
+it("only names filters that hide affected advisories", () => {
+  const report = cloneFixture();
+  Object.assign(report.security!, {
+    assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    assessmentStatus: "AFFECTED",
+    vulnerabilities: [],
+    affectedVulnerabilityCount: 0,
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80])
+      for (const advisoryScope of [
+        "affected",
+        "all",
+        "non_affecting",
+        "unknown",
+      ] as const)
+        for (const minSeverity of ["critical", undefined] as const) {
+          const text = formatPackageVulnerabilitiesTerminal(report, {
+            surface,
+            terminalWidth,
+            filter: { minSeverity, advisoryScope, includeWithdrawn: true },
+          }).replace(/\s+/g, " ");
+          const flags = [
+            ...(minSeverity
+              ? [surface === "cli" ? "--severity" : "min_severity"]
+              : []),
+            ...(["non_affecting", "unknown"].includes(advisoryScope)
+              ? [surface === "cli" ? "--scope" : "advisory_scope"]
+              : []),
+          ];
+          expect(text).toContain("This version is affected");
+          expect(
+            text.split(
+              "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+            ),
+          ).toHaveLength(2);
+          if (flags.length)
+            expect(text).toContain(
+              "Omit " + flags.join(" and ") + " to see it.",
+            );
+          else expect(text).not.toContain("See which:");
+        }
 });

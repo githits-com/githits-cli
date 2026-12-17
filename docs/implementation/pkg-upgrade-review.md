@@ -84,6 +84,14 @@ Transitive security defaults on; `--no-transitive-security` or
 off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 `--min-severity` / `min_severity` accepts low, medium, high or critical; low is
 unfiltered, while the other values map to CVSS 4, 7 and 9.
+For active filters, label direct and transitive counts as matches. Identify
+the current or target release when only one side has no matches, and preserve
+an explicit affected status even at zero matches. Incomplete dependency
+checks qualify zeroes as no confirmed matches. Explain how to include
+lower ratings and unrated findings. Compact JSON reports the threshold under
+`checks.minSeverity` and verbose JSON echoes active thresholds under
+`filter.minSeverity`. A target advisory with only a severity label ranks at
+the lower bound of its band without adding a numeric score to text or JSON.
 
 ### Statement filters
 
@@ -143,6 +151,8 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
   Unicode code points end in `...` within that limit. Verbose preserves
   the original summary. Compact GraphQL requests summaries only on target
   advisories because the client ranks those rows before choosing two.
+  Compact text also selects target advisory reasons to explain reported fix
+  disagreements. Compact JSON omits them.
   Transitive totals count packages. The three groups can overlap.
   An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
   `security.current`, `security.target` or `security.transitive`, including
@@ -428,7 +438,8 @@ reverts and private-code applicability remain limitations recorded in
 ## Unknown vulnerability evidence
 
 Direct current/target JSON summaries retain `unknownVulnerabilityCount` and
-`assessmentStatus`. Detailed text adds a Current/Target assessment line only for
+`assessmentStatus`, except for filtered zeroes where `NON_AFFECTING` cannot
+establish a release-wide verdict and is omitted. Detailed text adds a Current/Target assessment line for
 unknown advisories or a non-implied status. Unknown totals include the all-count
 and a complete package/version target in CLI or MCP follow-up syntax. Implied
 AFFECTED/NON_AFFECTING statuses add no text. Status-only uncertainty is explained
@@ -449,8 +460,8 @@ again. Detailed text renders `unknownDetails` alone. Details retain the
 backend section, arbitrary code, message and optional retryability. Compact text
 shows readable section labels under Coverage gaps.
 Verbose text preserves section, code and message, including future codes and version suggestions.
-Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
-from compact batch queries.
+Retryability is selected for summaries and verbose JSON. Compact batch queries
+omit assessment details except for target reasons used in text.
 
 Advisory lists contain affected advisories from a comparison side, so JSON omits
 implied AFFECTED status and empty assessment-reason arrays on current/target and

@@ -52,9 +52,13 @@ import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 import {
+  assessmentExplanations,
   formatAssessmentUncertainty,
-  formatVulnerabilityAssessmentReason,
   isAssessmentStatusImplied,
+  noDependencyMatch,
+  noSeverityMatch,
+  reviewedFixNotice,
+  severityFilterHint,
 } from "./vulnerability-assessment.js";
 
 export type VersionDelta =
@@ -213,7 +217,10 @@ export interface UpgradeReview {
 }
 
 export interface UpgradeReviewResponse {
-  filter?: { changes: "actionable" | "important" | "all" };
+  filter?: {
+    changes?: "actionable" | "important" | "all";
+    minSeverity?: SeverityLabel;
+  };
   summary: {
     total: number;
     withUnknowns: number;
@@ -226,6 +233,7 @@ export interface UpgradeReviewResponse {
 
 export interface FormatPackageUpgradeReviewTerminalOptions {
   surface?: "cli" | "mcp";
+  minSeverity?: SeverityLabel;
   verbose?: boolean;
   useColors?: boolean;
   terminalWidth?: number;
@@ -239,6 +247,8 @@ export async function renderUpgradeReview(
   signal?: AbortSignal,
 ): Promise<string> {
   const { packages, options } = request;
+  const minSeverity =
+    options.minSeverity === undefined ? undefined : options.minSeverityLabel;
   if (options.verbose) {
     const result = await buildPackageUpgradeReview(
       service,
@@ -256,14 +266,23 @@ export async function renderUpgradeReview(
   const params = upgradeParams(packages, options);
   const args = serviceRequestArgs(signal);
   const response: PackageUpgradeSummaryResponse = service.packageUpgradeSummary
-    ? await service.packageUpgradeSummary(params, ...args)
+    ? await service.packageUpgradeSummary(
+        { ...params, includeTargetReasons: !output.json },
+        ...args,
+      )
     : await service.packageUpgradeReview(
         { ...params, changelogView: "text" },
         ...args,
       );
   const reviews = response.reviews.map((row) =>
-    summarizeReview(row, options.changesSelection, packages.length === 1),
+    summarizeReview(
+      row,
+      options.changesSelection,
+      packages.length === 1,
+      !output.json,
+    ),
   );
+  if (minSeverity) omitFilteredNegatives(reviews);
   if (output.json)
     return JSON.stringify({
       view: "summary",
@@ -278,7 +297,7 @@ export async function renderUpgradeReview(
       },
       reviews,
     });
-  return compactText(reviews, output);
+  return compactText(reviews, { ...output, minSeverity });
 }
 
 type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
@@ -321,6 +340,7 @@ function summarizeReview(
   row: WireReview & { unknowns?: string[] },
   selection: UpgradeChangelogSelection,
   single: boolean,
+  text: boolean,
 ) {
   const {
     security: s,
@@ -337,14 +357,7 @@ function summarizeReview(
   } = row;
   const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
   const incomplete = (section: string): true | undefined =>
-    unknownDetails?.some(
-      (u) =>
-        u.section === section &&
-        (section === "TRANSITIVE_SECURITY"
-          ? u.code === "transitive_vulnerability_checks_incomplete" ||
-            u.code === "transitive_dependencies_unresolved"
-          : u.code === "vulnerability_checks_incomplete"),
-    ) || undefined;
+    incompleteCoverage(unknownDetails, section);
   const assessment = (side: "current" | "target") => {
     const v = s[side];
     if (!v) return undefined;
@@ -383,6 +396,7 @@ function summarizeReview(
         severityLabel,
         isMalicious,
         fixedIn,
+        assessmentReasons,
         advisoryPublications,
       }) => {
         const original = advisoryPublications?.find(
@@ -391,6 +405,9 @@ function summarizeReview(
         return {
           id,
           summary: compactAdvisorySummary(summary),
+          notice: text
+            ? reviewedFixNotice(assessmentReasons ?? undefined)
+            : undefined,
           severity,
           severityLabel: lowerEnum(severityLabel),
           isMalicious,
@@ -562,6 +579,98 @@ function compareAdvisories(
   );
 }
 
+function incompleteCoverage(
+  unknownDetails: PackageUpgradeUnknownEvidence[] | undefined,
+  section: string,
+): true | undefined {
+  return (
+    unknownDetails?.some(
+      (u) =>
+        u.section === section &&
+        (section === "TRANSITIVE_SECURITY"
+          ? u.code === "transitive_vulnerability_checks_incomplete" ||
+            u.code === "transitive_dependencies_unresolved"
+          : u.code === "vulnerability_checks_incomplete"),
+    ) || undefined
+  );
+}
+
+interface FilteredSecurity {
+  current?: {
+    affectedCount: number;
+    allCount: number;
+    assessmentStatus?: string;
+  };
+  target?: {
+    affectedCount: number;
+    allCount: number;
+    assessmentStatus?: string;
+  };
+  transitive?: { currentAffected: number; targetAffected: number };
+}
+
+// A negative from a filtered report is not a verdict on the whole release.
+function omitFilteredNegatives(
+  reviews: { security: FilteredSecurity }[],
+): void {
+  for (const { security } of reviews)
+    for (const side of [security.current, security.target])
+      if (
+        side?.affectedCount === 0 &&
+        side.assessmentStatus === "NON_AFFECTING"
+      )
+        delete side.assessmentStatus;
+}
+
+function appendSeverityFilter(
+  lines: string[],
+  review: {
+    security: FilteredSecurity;
+    unknownDetails?: PackageUpgradeUnknownEvidence[];
+  },
+  options: FormatPackageUpgradeReviewTerminalOptions,
+): void {
+  if (!options.minSeverity) return;
+  const width = normaliseTerminalWidth(options.terminalWidth);
+  const write = (value: string): void =>
+    appendWrappedText(lines, "  ", value, width, "    ");
+  write(`Filter  severity >= ${options.minSeverity}`);
+  const { current, target, transitive } = review.security;
+  const empty = (side: FilteredSecurity["current"]): string | undefined =>
+    side?.affectedCount === 0 &&
+    side.assessmentStatus !== "NOT_ASSESSED" &&
+    side.assessmentStatus !== "UNSUPPORTED"
+      ? noSeverityMatch(side.assessmentStatus === "AFFECTED", side.allCount > 0)
+      : undefined;
+  const before = empty(current);
+  const after = empty(target);
+  if (before && before === after && current?.assessmentStatus !== "AFFECTED")
+    write(before);
+  else {
+    if (before) write(`Current: ${before}`);
+    if (after) write(`Target: ${after}`);
+  }
+  const currentEmpty = transitive?.currentAffected === 0;
+  const targetEmpty = transitive?.targetAffected === 0;
+  if (currentEmpty || targetEmpty)
+    write(
+      (currentEmpty && targetEmpty
+        ? ""
+        : currentEmpty
+          ? "Current: "
+          : "Target: ") +
+        (incompleteCoverage(review.unknownDetails, "TRANSITIVE_SECURITY")
+          ? "Dependency check incomplete. No confirmed dependency finding matches the severity filter."
+          : noDependencyMatch),
+    );
+  if (before || after || currentEmpty || targetEmpty)
+    write(
+      severityFilterHint(
+        options.surface === "mcp" ? "min_severity" : "--min-severity",
+      ),
+    );
+}
+
 function compactText(
   reviews: ReturnType<typeof summarizeReview>[],
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -590,11 +699,12 @@ function compactText(
     line(
       `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
     );
+    appendSeverityFilter(lines, r, options);
     appendWrappedText(
       lines,
       "  Direct: ",
       advisoryCounts(
-        `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} affected`,
+        `${s.current?.affectedCount ?? "unknown"} -> ${s.target?.affectedCount ?? "unknown"} ${options.minSeverity ? "matching findings" : "affected"}`,
         s.fixedCount,
         s.addedCount,
         s.notAddressedCount,
@@ -619,7 +729,8 @@ function compactText(
         );
       const uncertain = formatAssessmentUncertainty(
         v.assessmentStatus,
-        v.affectedCount > 0,
+        v.affectedCount > 0 ||
+          (!!options.minSeverity && v.assessmentStatus === "AFFECTED"),
       );
       if (v.unknownVulnerabilityCount)
         line(
@@ -648,6 +759,7 @@ function compactText(
           "    ",
         );
         if (a.summary) line(a.summary, "      ");
+        if (a.notice) line(a.notice, "      ");
       }
       if (s.targetExamplesOmitted)
         line(`+${s.targetExamplesOmitted} more confirmed`, "    ");
@@ -659,10 +771,11 @@ function compactText(
         "  Transitive: ",
         [
           t.coverageIncomplete && "incomplete",
-          `${t.currentAffected} -> ${t.targetAffected} confirmed affected packages`,
+          `${t.currentAffected} -> ${t.targetAffected} ${options.minSeverity ? "packages with matches" : "confirmed affected packages"}`,
           t.fixedCount && `${t.fixedCount} fixed`,
           t.introducedCount && `${t.introducedCount} added`,
-          t.stillAffectedCount && `${t.stillAffectedCount} still affected`,
+          t.stillAffectedCount &&
+            `${t.stillAffectedCount} ${options.minSeverity ? "remaining matches" : "still affected"}`,
         ]
           .filter(Boolean)
           .join(" | "),
@@ -807,8 +920,15 @@ export async function buildPackageUpgradeReview(
     options.changesSelection,
     options.verbose === true,
   );
-  if (options.explicitChanges)
-    result.filter = { changes: options.explicitChanges };
+  if (options.explicitChanges || options.minSeverity !== undefined) {
+    result.filter = {};
+    if (options.explicitChanges)
+      result.filter.changes = options.explicitChanges;
+    if (options.minSeverity !== undefined) {
+      result.filter.minSeverity = options.minSeverityLabel;
+      omitFilteredNegatives(result.reviews);
+    }
+  }
   return result;
 }
 
@@ -1095,6 +1215,7 @@ export function formatPackageUpgradeReviewTerminal(
   response: UpgradeReviewResponse,
   options: FormatPackageUpgradeReviewTerminalOptions = {},
 ): string {
+  options = { ...options, minSeverity: response.filter?.minSeverity };
   const useColors = options.useColors === true;
   const width = normaliseTerminalWidth(options.terminalWidth);
   const publicationLinks = new AdvisoryPublicationLinks();
@@ -1105,6 +1226,8 @@ export function formatPackageUpgradeReviewTerminal(
     ),
   ];
   if (response.reviews.length > 1) {
+    if (options.minSeverity)
+      lines.push(`Filter  severity >= ${options.minSeverity}`);
     appendWrappedText(
       lines,
       "Across packages: ",
@@ -1122,7 +1245,7 @@ export function formatPackageUpgradeReviewTerminal(
       : response.reviews;
   if (reviews.length > 1) {
     appendSection(lines, formatBatchTriage(reviews, options, publicationLinks));
-    if (response.filter)
+    if (response.filter?.changes)
       appendWrappedText(
         lines,
         "  ",
@@ -1434,10 +1557,11 @@ function formatVulnerabilitySection(
   const width = normaliseTerminalWidth(options.terminalWidth);
   const useColors = options.useColors === true;
   const lines = [sectionTitle("Security", useColors)];
+  appendSeverityFilter(lines, review, options);
   appendWrappedText(
     lines,
     "  Direct: ",
-    `${current} affected -> ${target} affected | ${security.removed.length} fixed | ${security.added.length} added | ${security.notAddressed.length} without a verified fix`,
+    `${options.minSeverity ? `${current} -> ${target} matching findings` : `${current} affected -> ${target} affected`} | ${security.removed.length} fixed | ${security.added.length} added | ${security.notAddressed.length} without a verified fix`,
     width,
     "          ",
     security.added.length > 0 || security.notAddressed.length > 0
@@ -1453,7 +1577,8 @@ function formatVulnerabilitySection(
     const unknown = summary.unknownVulnerabilityCount ?? 0;
     const uncertainty = formatAssessmentUncertainty(
       summary.assessmentStatus,
-      summary.affectedCount > 0,
+      summary.affectedCount > 0 ||
+        (!!options.minSeverity && summary.assessmentStatus === "AFFECTED"),
     );
     if (unknown === 0 && uncertainty === undefined) continue;
     const target = `${review.registry}:${review.name}@${summary.version}`;
@@ -1493,6 +1618,7 @@ function formatVulnerabilitySection(
     lines,
     "Added direct advisories",
     security.added,
+    security.target,
     limit,
     width,
     useColors,
@@ -1503,6 +1629,7 @@ function formatVulnerabilitySection(
     lines,
     "Fixed direct advisories",
     security.removed,
+    security.current,
     limit,
     width,
     useColors,
@@ -1513,6 +1640,7 @@ function formatVulnerabilitySection(
     lines,
     "Current direct advisories without a verified fix",
     security.notAddressed,
+    security.target,
     limit,
     width,
     useColors,
@@ -1533,6 +1661,7 @@ function appendAdvisoryLines(
   lines: string[],
   label: string,
   advisories: UpgradeAdvisorySummary[],
+  assessed: VersionVulnerabilitySummary | undefined,
   limit: number,
   width: number,
   useColors: boolean,
@@ -1541,13 +1670,24 @@ function appendAdvisoryLines(
 ): void {
   if (advisories.length === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
+  // Diff rows can lack the concrete version's assessment.
+  const notices = new Map(
+    assessed?.advisories.flatMap((row) => {
+      const notice = reviewedFixNotice(row.assessmentReasons);
+      return row.id && notice ? [[row.id, notice] as const] : [];
+    }),
+  );
   for (const advisory of advisories.slice(0, limit)) {
     const sources = publicationLinks.references(
       advisory.id,
       advisory.advisoryPublications,
     );
     const prefix = `    - ${formatAdvisoryPrefix(advisory)}${sources}`;
-    const prose = formatAdvisoryProse(advisory);
+    const prose = formatAdvisoryProse(
+      advisory,
+      assessed?.version,
+      advisory.id && notices.get(advisory.id),
+    );
     if (prose) {
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
     } else {
@@ -1568,7 +1708,11 @@ function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
   return `${id}${severity}${malicious}`;
 }
 
-function formatAdvisoryProse(advisory: UpgradeAdvisorySummary): string {
+function formatAdvisoryProse(
+  advisory: UpgradeAdvisorySummary,
+  version?: string,
+  versionNotice?: string,
+): string {
   const parts: string[] = [];
   const uncertainty = formatAssessmentUncertainty(
     advisory.assessmentStatus,
@@ -1577,14 +1721,10 @@ function formatAdvisoryProse(advisory: UpgradeAdvisorySummary): string {
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  if (advisory.assessmentReasons?.length)
-    parts.push(
-      safeRiskText(
-        advisory.assessmentReasons
-          .map(formatVulnerabilityAssessmentReason)
-          .join("; "),
-      ),
-    );
+  const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
+  if (notice) parts.push(version ? `${version}: ${notice}` : notice);
+  const reasons = assessmentExplanations(advisory.assessmentReasons);
+  if (reasons.length) parts.push(reasons.join("; "));
   if (advisory.summary) parts.push(advisory.summary);
   if (advisory.fixedIn?.length)
     parts.push(`fixed in ${advisory.fixedIn.join(", ")}`);
@@ -1603,7 +1743,7 @@ function formatTransitiveVulnerabilitySummary(
   appendWrappedText(
     lines,
     "  Transitive: ",
-    `${transitive.currentAffected} affected packages -> ${transitive.targetAffected} | ${transitive.fixedPackageDetailsTotalCount} fixed | ${transitive.introducedPackageDetailsTotalCount} added | ${transitive.stillAffectedPackageDetailsTotalCount} still affected`,
+    `${options.minSeverity ? `${transitive.currentAffected} -> ${transitive.targetAffected} packages with matches` : `${transitive.currentAffected} affected packages -> ${transitive.targetAffected}`} | ${transitive.fixedPackageDetailsTotalCount} fixed | ${transitive.introducedPackageDetailsTotalCount} added | ${transitive.stillAffectedPackageDetailsTotalCount} ${options.minSeverity ? "remaining matches" : "still affected"}`,
     width,
     "             ",
     transitive.introducedPackageDetailsTotalCount > 0 ||
@@ -2005,7 +2145,8 @@ function formatBatchTriage(
           return undefined;
         const uncertainty = formatAssessmentUncertainty(
           summary.assessmentStatus,
-          summary.affectedCount > 0,
+          summary.affectedCount > 0 ||
+            (!!options.minSeverity && summary.assessmentStatus === "AFFECTED"),
         );
         return uncertainty === undefined
           ? undefined
@@ -2013,9 +2154,9 @@ function formatBatchTriage(
       })
       .filter(Boolean)
       .join(" / ");
-    const security = `direct vulnerabilities: ${review.security.added.length} added / ${review.security.notAddressed.length} without a verified fix${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}${target ? "" : " / target assessment unavailable"}`;
+    const security = `${options.minSeverity ? "direct matches" : "direct vulnerabilities"}: ${review.security.added.length} added / ${review.security.notAddressed.length} without a verified fix${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}${target ? "" : " / target assessment unavailable"}`;
     const transitiveText = transitive
-      ? `transitive: ${transitive.introducedPackageDetailsTotalCount} added / ${transitive.stillAffectedPackageDetailsTotalCount} still affected`
+      ? `${options.minSeverity ? "transitive matches" : "transitive"}: ${transitive.introducedPackageDetailsTotalCount} added / ${transitive.stillAffectedPackageDetailsTotalCount} ${options.minSeverity ? "remaining" : "still affected"}`
       : "transitive: not checked";
     const dependencyCount = review.dependencyChanges
       ? [
@@ -2119,8 +2260,8 @@ function appendCompactTargetAdvisories(
 }
 
 function advisorySortScore(advisory: UpgradeAdvisorySummary): number {
-  if (advisory.severity !== undefined) return advisory.severity;
-  const label = advisory.severityLabel;
+  if (typeof advisory.severity === "number") return advisory.severity;
+  const label = advisory.severityLabel?.toLowerCase();
   return label && Object.hasOwn(SEVERITY_LABEL_TO_CVSS, label)
     ? SEVERITY_LABEL_TO_CVSS[label as SeverityLabel]
     : -1;

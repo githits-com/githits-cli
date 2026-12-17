@@ -97,8 +97,7 @@ action through `TextOptions`.
 Use `Target::run_info_batch()` with `PackageBatchApi` and
 `format_pkg_info_batch()` for an ordered set of results and errors. The host
 supplies any retry or unresolved-advisory action.
-Leave `TextOptions.unresolved_advisory_action` unset for a host without an advisory
-tool.
+Set `TextOptions.vulnerability_syntax` to offer a CLI or MCP follow-up when sources disagree about a fix. Leave it and `TextOptions.unresolved_advisory_action` unset for a host without an advisory tool.
 Invalid inputs and API failures return a `ToolError` with the shared error
 message, code, retryability and structured details. Its JSON and text
 formatters are shared across adapters. The binary supplies local credential
@@ -326,8 +325,9 @@ are only populated for complete lists. An unavailable requested graph is
 Dependency occurrences follow the [assessment contract](package-vulnerability-assessments.md).
 JSON omits nonpositive or absent severity scores, false malware flags,
 implied statuses and empty reasons. It preserves unfamiliar
-status and reason strings. Text omits reasons on confirmed matches and
-points to the host's unknown-scope option when unresolved rows are excluded.
+status and reason strings. Text explains a reported fix disagreement on confirmed
+matches and omits unrecognized assessment reasons. It points to the host's
+unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed

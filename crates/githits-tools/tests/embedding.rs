@@ -1049,3 +1049,55 @@ async fn incomplete_overviews_show_retry_guidance_once_and_avoid_generic_duplica
         }
     }
 }
+
+#[tokio::test]
+async fn overview_disagreement_does_not_change_completeness() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    fixture["package"]["name"] = json!("@scope/a-package-name-longer-than-forty-columns");
+    fixture["security"] = json!({"selected_version_affected":true,"affected_vulnerability_count":1,"assessment_status":"affected","unknown_vulnerability_count":0,"assessment_complete":true,"assessment_reasons":["reviewed_fix_disagreement","future_reason"]});
+    let report = Target::parse("npm:@scope/a-package-name-longer-than-forty-columns")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &fixture.to_string(),
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let embedded = format_text(&report, TextOptions::default());
+    assert!(!embedded.contains("githits pkg vulns") && !embedded.contains("pkg_vulns"));
+    assert_eq!(embedded.matches("GitHub's reviewed advisory").count(), 1);
+    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
+    for syntax in [Cli, Mcp] {
+        for width in [40, 80] {
+            let text = format_text(
+                &report,
+                TextOptions {
+                    width,
+                    vulnerability_syntax: Some(syntax),
+                    ..Default::default()
+                },
+            );
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                words
+                    .matches("GitHub and the project disagree about fixes in this version.")
+                    .count(),
+                1,
+                "{text}"
+            );
+            assert!(
+                text.contains(if syntax == Cli {
+                    "githits pkg vulns npm:@scope/a-package-name-longer-than-forty-columns@1.0.0"
+                } else {
+                    r#"pkg_vulns target="npm:@scope/a-package-name-longer-than-forty-columns@1.0.0""#
+                }),
+                "{words}"
+            );
+            assert!(!words.contains("incomplete") && !words.contains("future_reason"));
+        }
+    }
+}
