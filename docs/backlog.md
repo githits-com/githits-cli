@@ -4,12 +4,15 @@
 
 When the next `githits` release includes the package publisher claims from
 [PR #882](https://github.com/githits-com/githits-cli/pull/882), update
-`skills/githits-onboarding/SKILL.md` on that release branch and ship the same
+[`skills/githits-package/references/package.md`](../skills/githits-package/references/package.md)
+on that release branch and ship the same
 update in the CLI artifact. The release procedure owns this timing so the public
 skill does not advertise behavior ahead of the released CLI. Explain that
 `githits vulns <id>` shows publisher-reported affected versions with original
 advisory links, and that both JSON modes retain package `publisherClaims` beside
 existing evidence. Keep installed-release assessment on `githits pkg vulns`.
+Then run `bun run plugins:generate` and `bun run plugins:check` so the generated
+copies match the released behavior.
 Use the [command reference](implementation/cli-commands.md#githits-vulns) and
 [claim contract](implementation/advisory-lookup.md#package-publisher-claims), and
 follow the [public Agent Skill lifecycle](implementation/release-process.md#public-agent-skill-lifecycle).
