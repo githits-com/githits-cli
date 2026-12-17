@@ -7,15 +7,15 @@ use crate::{
 use githits_api::{GrepError, GrepPreparationIssue, GrepProblem};
 use serde_json::{Value, json};
 
-pub(super) fn map(error: GrepError, syntax: GrepSyntax) -> ToolError {
+pub(super) fn map(error: GrepError, syntax: GrepSyntax, targets: &[String]) -> ToolError {
     let problem = match error {
         GrepError::Problem(problem) => problem,
         GrepError::Transport(error) => return source_transport(error, "Malformed grep response."),
     };
-    public_problem(*problem, syntax)
+    public_problem(*problem, syntax, targets)
 }
 
-fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
+fn public_problem(problem: GrepProblem, syntax: GrepSyntax, targets: &[String]) -> ToolError {
     let GrepProblem {
         repository,
         target_issues,
@@ -32,18 +32,8 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
         return source_terms(problem, syntax == GrepSyntax::Cli);
     }
 
-    if matches!(public_code, "REF_NOT_FOUND" | "AMBIGUOUS_REF") {
-        let details = crate::error::repository_details(&repository, |_| None);
-        return ToolError {
-            details: (details != json!({})).then_some(details),
-            ..ToolError::new(
-                "REF_NOT_FOUND",
-                problem.detail.clone(),
-                problem.retryable.unwrap_or(false),
-            )
-        };
-    }
     let code = match (public_code, problem.status) {
+        ("REF_NOT_FOUND" | "AMBIGUOUS_REF", _) => "REF_NOT_FOUND",
         ("GREP_TARGET_PREPARATION_REQUIRED", _) => target_issues
             .iter()
             .map(issue_code)
@@ -80,7 +70,19 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     } else {
         "apiCode"
     };
-    let mut details = json!({(key):public_code});
+    let mut details = if matches!(public_code, "REF_NOT_FOUND" | "AMBIGUOUS_REF") {
+        crate::error::repository_details(&repository, |_| None)
+    } else {
+        json!({(key):public_code})
+    };
+    if code == "REF_NOT_FOUND"
+        && public_code == "GREP_TARGET_PREPARATION_REQUIRED"
+        && let Some(issue) = target_issues
+            .iter()
+            .find(|i| issue_code(i) == "REF_NOT_FOUND")
+    {
+        preparation_ref(&mut details, issue, targets);
+    }
     if let Some(seconds) = problem.retry_after_seconds {
         details["retryAfterSeconds"] = json!(seconds);
     }
@@ -149,6 +151,43 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     ToolError {
         details: Some(details),
         ..ToolError::new(code, repository.common.detail, retryable)
+    }
+}
+
+// A preparation issue identifies the failed input independently of the other
+// targets. Keep the full issue list and expose that operand for host replay.
+fn preparation_ref(details: &mut Value, issue: &GrepPreparationIssue, targets: &[String]) {
+    let Some(target) = issue
+        .input_index
+        .and_then(|i| targets.get(i as usize))
+        .or(issue.target.as_ref())
+    else {
+        return;
+    };
+    let Some(Ok(parsed)) = crate::repository_target::parse_repository_target(target) else {
+        return;
+    };
+    let Some(reference) = parsed.git_ref else {
+        return;
+    };
+    if issue
+        .details
+        .repo_url
+        .as_ref()
+        .is_some_and(|url| url != &parsed.url)
+    {
+        return;
+    }
+    details["repoUrl"] = json!(parsed.url);
+    details["requestedRef"] = json!(reference);
+    for (name, values) in [
+        ("suggestedRefs", &issue.details.suggested_refs),
+        ("availableRefs", &issue.details.available_refs),
+        ("availableVersions", &issue.details.available_versions),
+    ] {
+        if let Some(values) = values {
+            details[name] = json!(values);
+        }
     }
 }
 

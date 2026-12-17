@@ -206,7 +206,10 @@ impl ToolError {
         let operand = operand.trim();
         let (base, fragment) = operand.split_at(operand.find('#').unwrap_or(operand.len()));
         let parsed = crate::repository_target::parse_repository_target(base)?.ok()?;
-        if parsed.url != repo || parsed.git_ref.as_deref() != Some(requested) {
+        if parsed.url != repo
+            || parsed.git_ref.as_deref() != Some(requested)
+            || suggestions[0].contains('#')
+        {
             return None;
         }
         Some(format!(
@@ -221,9 +224,12 @@ impl ToolError {
             return None;
         }
         let d = self.details.as_ref()?;
+        if d["apiCode"] == "AMBIGUOUS_REF" {
+            return None;
+        }
         let repo = d["repoUrl"].as_str()?;
         let requested = d["requestedRef"].as_str()?;
-        let refs = ["suggestedRefs", "availableRefs"]
+        let refs = ["suggestedRefs", "availableRefs", "availableVersions"]
             .into_iter()
             .filter_map(|key| d[key].as_array())
             .find(|items| !items.is_empty())?;
@@ -514,16 +520,18 @@ pub(crate) fn repository_details(
     if let Some(refs) = &problem.suggested_refs {
         details["suggestedRefs"] = json!(refs);
     }
-    if matches!(
-        problem.common.code.as_str(),
-        "REF_NOT_FOUND" | "AMBIGUOUS_REF"
-    ) && let Some(repo) = &problem.repo_url
+    if problem.common.code == "AMBIGUOUS_REF" {
+        details["apiCode"] = json!("AMBIGUOUS_REF");
+    }
+    if problem.common.code == "REF_NOT_FOUND"
+        && let Some(repo) = &problem.repo_url
         && let Some(reference) = problem
             .suggested_refs
             .iter()
             .chain(&problem.available_refs)
             .flatten()
             .next()
+        && !reference.r#ref.contains('#')
         && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
     {
         details["action"] = json!(action);

@@ -13,8 +13,12 @@ pub(super) fn mcp(error: &mut Failure, tool: &str, args: &Value) {
             changes.push(format!("{key}={}", json!(next)));
         }
     };
-    visit("target".into(), &args["target"]);
-    if let Some(targets) = args["targets"].as_array() {
+    if matches!(tool, "list" | "read" | "search") {
+        visit("target".into(), &args["target"]);
+    }
+    if matches!(tool, "grep" | "search")
+        && let Some(targets) = args["targets"].as_array()
+    {
         for (i, target) in targets.iter().enumerate() {
             if tool == "grep" {
                 visit(format!("targets[{i}].target"), &target["target"]);
@@ -24,7 +28,15 @@ pub(super) fn mcp(error: &mut Failure, tool: &str, args: &Value) {
         }
     }
     if !changes.is_empty() {
-        set_action(error, format!("Retry {tool} with {}.", changes.join(", ")));
+        let omit = match tool {
+            "list" if args["after"].is_string() => " Omit after.",
+            "grep" if args["cursor"].is_string() => " Omit cursor.",
+            _ => "",
+        };
+        set_action(
+            error,
+            format!("Retry {tool} with {}.{omit}", changes.join(", ")),
+        );
     }
 }
 
@@ -210,5 +222,55 @@ mod tests {
                 )
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    fn missing() -> Failure {
+        Failure {
+            details: Some(
+                json!({"repoUrl":"https://github.com/x/y","requestedRef":"bad","availableRefs":[{"ref":"main"}]}),
+            ),
+            ..Failure::new("REF_NOT_FOUND", "Missing.", false)
+        }
+    }
+    #[test]
+    fn exact_pattern_survives_terminal_rendering() {
+        let args = ["grep", "-F", "a\tb", "github:x/y@bad"].map(str::to_owned);
+        let mut error = missing();
+        let action = command(&error, args.to_vec()).unwrap();
+        set_action(&mut error, action);
+        assert!(
+            error
+                .text(80, None)
+                .ends_with(r"Try: githits grep -F $'a\x09b' github:x/y@main")
+        );
+    }
+    #[test]
+    fn retry_names_only_declared_targets_and_discards_the_cursor() {
+        for (tool, args, expected) in [
+            (
+                "list",
+                json!({"target":"github:x/y@bad","after":"page"}),
+                r#"Retry list with target="github:x/y@main". Omit after."#,
+            ),
+            (
+                "grep",
+                json!({"target":"github:x/y@bad","targets":[{"target":"github:x/y@bad"}],"cursor":"page"}),
+                r#"Retry grep with targets[0].target="github:x/y@main". Omit cursor."#,
+            ),
+        ] {
+            let mut error = missing();
+            mcp(&mut error, tool, &args);
+            assert_eq!(error.details.unwrap()["action"], expected);
+        }
+    }
+    #[test]
+    fn fragment_delimiters_in_suggested_refs_are_not_replayed_as_selectors() {
+        let mut error = missing();
+        error.details.as_mut().unwrap()["availableRefs"][0]["ref"] = json!("release#2");
+        assert_eq!(error.corrected_ref_target("github:x/y@bad"), None);
     }
 }

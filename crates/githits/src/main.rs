@@ -552,7 +552,7 @@ fn quote_cli_arg(argument: &str) -> String {
     {
         argument.to_owned()
     } else {
-        format!("'{}'", argument.replace('\'', "'\"'\"'"))
+        githits_tools::shell_quote(argument)
     }
 }
 
