@@ -65,6 +65,7 @@ export interface WorkloadRunMetadata {
   status: string;
   durationMs?: number;
   exitCode?: number;
+  startupError?: string;
   timedOut?: boolean;
   workloadDir?: string;
   validationViolations?: EvalValidationViolationSummary[];
@@ -150,6 +151,7 @@ export interface WorkloadReport {
   status: string;
   durationMs?: number;
   exitCode?: number;
+  startupError?: string;
   timedOut?: boolean;
   artifacts: Record<string, string>;
   missingArtifacts: string[];
@@ -761,6 +763,7 @@ function buildWorkloadReport(
     status: validationViolations.length > 0 ? "failed" : workload.status,
     durationMs: workload.durationMs,
     exitCode: workload.exitCode,
+    startupError: workload.startupError,
     timedOut: workload.timedOut,
     artifacts,
     missingArtifacts,
