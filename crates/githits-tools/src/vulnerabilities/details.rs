@@ -1,6 +1,6 @@
 //! Current OSV reports are independent of the package verdict.
 use super::{
-    VulnerabilityOutcome, VulnerabilityScope,
+    RelatedAdvisories, VulnerabilityAdvisory, VulnerabilityOutcome,
     text::{severity_label, wrap_words},
 };
 use crate::{ApiError, ToolError, sanitize};
@@ -101,10 +101,12 @@ pub(super) struct Sources {
 impl Sources {
     pub(super) async fn load(
         api: &impl AdvisoryApi,
-        outcome: &VulnerabilityOutcome,
+        direct: &[VulnerabilityAdvisory],
+        bundled: &[VulnerabilityAdvisory],
+        related: Option<&RelatedAdvisories>,
     ) -> Result<Self, ToolError> {
         let mut sources = Self::default();
-        for row in &outcome.advisories {
+        for row in direct {
             let status = match row.assessment_status.as_str() {
                 "affected" => "affects this version",
                 "non_affecting" => "non-affecting",
@@ -115,20 +117,13 @@ impl Sources {
                 format!("{}; {status}", severity_label(row)),
             ));
         }
-        if matches!(
-            outcome.query.scope,
-            None | Some(VulnerabilityScope::All | VulnerabilityScope::Affected)
-        ) {
-            let mut seen = std::collections::HashSet::new();
-            for id in outcome.bundled.iter().flat_map(|group| &group.advisory_ids) {
-                if seen.insert(id) {
-                    sources
-                        .bundled
-                        .push((id.clone(), "Potentially applicable bundled advisory".into()));
-                }
-            }
+        for row in bundled {
+            sources.bundled.push((
+                row.osv_id.clone(),
+                "Potentially applicable bundled advisory".into(),
+            ));
         }
-        if let Some(related) = &outcome.related {
+        if let Some(related) = related {
             for row in &related.entries {
                 sources.related.push((
                     row.osv_id.clone(),

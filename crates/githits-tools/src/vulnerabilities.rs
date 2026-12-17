@@ -196,7 +196,6 @@ impl VulnerabilityQuery {
                 None,
             )
             .await?;
-        project::sort_advisories(&mut advisories);
 
         let related = if let Some(first) = vulnerabilities.related {
             let total_count = first.page_info.total_count;
@@ -222,11 +221,15 @@ impl VulnerabilityQuery {
             None
         };
 
-        let bundled_advisories = if (self.verbose || (self.details && self.json_output))
+        let bundled_advisories = if (self.verbose || self.details)
             && matches!(filters.advisory_scope, Affected | All)
             && !bundled.is_empty()
         {
-            request.fields = &[Advisories, VulnerabilityGroup::Evidence];
+            request.fields = if self.verbose || self.json_output {
+                &[Advisories, VulnerabilityGroup::Evidence]
+            } else {
+                &[Advisories]
+            };
             request.scope = Some(Affected);
             request.include_bundled_only_findings = Some(true);
             let first = self.fetch(api, &request).await?;
@@ -241,14 +244,23 @@ impl VulnerabilityQuery {
                 Some(bundled_ids),
             )
             .await?
-            .into_iter()
-            .map(|row| (row.osv_id.clone(), row))
-            .collect()
         } else {
-            HashMap::new()
+            Vec::new()
         };
-        let mut outcome = VulnerabilityOutcome {
-            sources: details::Sources::default(),
+        // Direct text reports follow the ranked findings. JSON source arrays retain page order.
+        if !self.json_output {
+            project::sort_advisories(&mut advisories);
+        }
+        let sources = if self.details {
+            details::Sources::load(api, &advisories, &bundled_advisories, related.as_ref()).await?
+        } else {
+            details::Sources::default()
+        };
+        if self.json_output {
+            project::sort_advisories(&mut advisories);
+        }
+        Ok(VulnerabilityOutcome {
+            sources,
             query: self,
             lifecycle,
             package,
@@ -257,14 +269,13 @@ impl VulnerabilityQuery {
             related,
             transitive: vulnerabilities.transitive,
             bundled,
-            bundled_advisories,
+            bundled_advisories: bundled_advisories
+                .into_iter()
+                .map(|row| (row.osv_id.clone(), row))
+                .collect(),
             guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
-        };
-        if outcome.query.details {
-            outcome.sources = details::Sources::load(api, &outcome).await?;
-        }
-        Ok(outcome)
+        })
     }
 
     async fn fetch(

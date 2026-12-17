@@ -273,6 +273,10 @@ CLI `--details` and MCP `details=true` additionally request
 or Related ID with `advisory.source_metadata` and the minimum package page.
 The client reads up to four IDs concurrently and checks each group for fatal
 errors before starting the next. Missing OSV records are null results.
+Source arrays preserve advisory page order in JSON. Direct text reports follow
+the ranked findings. Bundled reports use the combined affected page filtered
+to group IDs in both formats. Non-verbose details text requests only the
+advisory list for that ordering. Whole severity scores use integer JSON numbers.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.
 A source failure makes the CLI exit 1 after writing the assessment. MCP keeps
@@ -306,7 +310,8 @@ points to the host's unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
 The API supplies matched ranges, publisher fixes, the nearest confirmed
-higher fix when available, and original links. It does not expose graph
+higher fix when available, and original links. Verbose text skips a repeated
+publisher fix when the nearest fix already gives the entire list. It does not expose graph
 calculation time, per-package excluded counts, full historical advisory
 ranges, dates, or the full list of checked higher fixes.
 The native projection shares the direct scope, fix evidence, candidate status
