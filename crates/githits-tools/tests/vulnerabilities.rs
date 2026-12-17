@@ -137,6 +137,87 @@ fn summary(value: &mut Value, regular: u64, bundled: &[&str]) {
 }
 
 #[tokio::test]
+async fn direct_text_sources_follow_ranked_findings() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("B"), row("A")], 2, None, false);
+    summary(&mut regular, 2, &[]);
+    let missing = |id: &str| json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]});
+    let api = Fixture::new([Ok(regular), Ok(missing("A")), Ok(missing("B"))]);
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.details = Some(true);
+    let result = args.prepare().unwrap().run(&api).await.unwrap();
+    let text = result.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        width: 80,
+        color: false,
+    });
+    assert!(text.contains("[1/2] A | Assessment:"));
+    assert!(text.contains("[2/2] B | Assessment:"));
+}
+
+#[tokio::test]
+async fn source_reports_follow_advisory_page_order_and_keep_group_order_separate() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["first", "second"]);
+    let combined = page(&[row("second"), row("other"), row("first")], 3, None, true);
+    let missing = |id: &str| json!({"requested_id":id,"advisory":null,"affected_packages":null,"diagnostics":[]});
+    for format in [Format::Json, Format::Text] {
+        let api = Fixture::new([
+            Ok(regular.clone()),
+            Ok(combined.clone()),
+            Ok(missing("second")),
+            Ok(missing("first")),
+        ]);
+        let mut args = input("npm:fixture@2", format);
+        args.details = Some(true);
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        assert_eq!(data["bundledSourceDetails"][0]["advisoryId"], "second");
+        assert_eq!(data["bundledSourceDetails"][1]["advisoryId"], "first");
+        assert_eq!(
+            api.calls.lock().unwrap()[1]
+                .fields
+                .contains(&VulnerabilityGroup::Evidence),
+            format == Format::Json
+        );
+    }
+}
+
+#[tokio::test]
+async fn whole_advisory_scores_are_integers_in_both_json_views() {
+    let mut direct = row("direct");
+    direct["severity_score"] = json!(11.0);
+    let mut regular = page(&[direct], 1, None, false);
+    summary(&mut regular, 1, &["bundled"]);
+    regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({
+        "highest_score":8.0, "scores":[{"band":"high","score":8.0,"score_type":"CVSS_V3","advisory_ids":["bundled"]}]
+    });
+    let combined = page(&[row("bundled")], 1, None, true);
+    for verbose in [false, true] {
+        let api = Fixture::new([Ok(regular.clone()), Ok(combined.clone())]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.verbose = Some(verbose);
+        let data = args.prepare().unwrap().run(&api).await.unwrap().json();
+        assert_eq!(data["advisories"][0]["severity"].as_u64(), Some(11));
+        let group = &data["bundledAdvisoryGroups"][0];
+        let (highest, score) = if verbose {
+            (
+                &group["componentSeveritySummary"]["highestScore"],
+                &group["advisories"][0]["severityScore"],
+            )
+        } else {
+            (
+                &group["componentSeverity"]["highestScore"],
+                &group["componentSeverity"]["scores"][0]["score"],
+            )
+        };
+        assert_eq!(highest.as_u64(), Some(8));
+        assert_eq!(score.as_u64(), Some(8));
+    }
+}
+
+#[tokio::test]
 async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
     let mut regular = page(&[row("shared")], 1, None, false);
     summary(&mut regular, 1, &["bundled", "shared"]);
@@ -467,6 +548,18 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         );
         assert_eq!(calls[0].bundled_only, Some(false));
     }
+}
+
+#[tokio::test]
+async fn bundled_details_validate_terminal_count_before_accepting_all_group_ids() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled"]);
+    let incomplete = page(&[row("bundled")], 2, None, true);
+    let api = Fixture::new([Ok(regular), Ok(incomplete)]);
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.details = Some(true);
+    let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
 }
 
 #[tokio::test]
@@ -1087,9 +1180,9 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             "by_severity":{"malware":0,"critical":0,"high":5,"medium":4,"low":4,"unrated":0},
             "entries":(0..5).map(|id|json!({
                 "registry":"npm","name":"dep","version":"1.0.0","osv_id":format!("GHSA-{id}"),
-                "severity_score":7.5,"severity_type":"CVSS_V3","assessment_status":"affected",
+                "severity_score":if id==0 {7.5} else {7.0},"severity_type":"CVSS_V3","assessment_status":"affected",
                 "assessment_reasons":["future_Reason"],"matched_affected_version_ranges":["<1.2.0"],
-                "fixed_in_versions":["1.2.0"],"nearest_fixed_version":"1.3.0",
+                "fixed_in_versions":[if id == 0 {"1.2.0"} else {"1.3.0"}],"nearest_fixed_version":"1.3.0",
                 "advisory_publications":[{"source":"osv","advisory_id":"original","advisory_url":"https://example.org/advisory"}]
             })).collect::<Vec<_>>()}
     });
@@ -1170,6 +1263,9 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(text.contains("verbose=true"), limit.is_some());
         assert!(text.contains("matched         <1.2.0"));
         assert!(text.contains("nearest fix     1.3.0"));
+        assert_eq!(affected["severity"], json!(7.5));
+        assert_eq!(dep["occurrences"][1]["severity"].as_u64(), Some(7));
+        assert_eq!(text.matches("reported fixes").count(), usize::from(verbose));
         assert!(text.contains("dep@1.0.0"));
     }
 }
@@ -1918,7 +2014,7 @@ async fn source_reads_overlap_within_four_and_keep_report_order() {
             Ok(serde_json::from_value(json!({"requested_id":request.id(),"advisory":null,"affected_packages":null,"diagnostics":[]})).unwrap())
         }
     }
-    let ids = ["A", "B", "C", "D", "E"];
+    let ids = ["B", "A", "C", "D", "E"];
     let mut regular = page(&ids.map(row), 5, None, false);
     summary(&mut regular, 5, &[]);
     let api = Concurrent {
