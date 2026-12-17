@@ -505,9 +505,11 @@ maximum mixed batch in the CLI smoke suite.
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed
 native and retained repository findings. The backend decides package
-applicability and Related evidence stays separate. `affectsLatest` remains
-the unpinned compatibility key. An explicit selector uses
-`affectsSelectedVersion`. Text labels the selected release and shows uncertainty
+applicability and Related evidence stays separate. Read
+`vulnerabilities.affectsSelectedVersion` for an explicit selector or when
+`registryLatestDifference` explains why the default lookup skipped the
+registry latest. The flag describes `version`. Only a default lookup assessing
+the registry latest uses `vulnerabilities.affectsLatest`. Text labels the selected release and shows uncertainty
 independently of confirmed affectedness. Native advisory history is package-wide,
 deduplicated and withdrawn-excluded. It can remain available without a
 selected-release assessment. Its canonical JSON paths are `advisoryHistory.total`

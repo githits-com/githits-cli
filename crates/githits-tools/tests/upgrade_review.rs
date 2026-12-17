@@ -364,7 +364,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         "advisories": [
             {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
             {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
-            {"id": "MALICIOUS-ON-TARGET", "aliases": [], "is_malicious": true, "fixed_in": []}
+            {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
     confirmed["security"]["unchanged"] =
@@ -428,9 +428,10 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     };
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains(
-        "Open on target: MALICIOUS-ON-TARGET malicious HIGH-ON-TARGET high +1 more confirmed"
-    ));
+    assert!(words.contains(&format!(
+        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high +1 more confirmed",
+        "🐛".repeat(137)
+    )));
     assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
     assert!(words.contains("Migration guide available at https://example.org/guide"));
     assert!(words.contains("0 require action (+5 uncertain)"));
@@ -445,6 +446,10 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert_eq!(
+        payload["reviews"][0]["security"]["targetExamples"][0]["summary"],
+        format!("{}...", "🐛".repeat(137))
+    );
     assert!(words.contains("Transitive: incomplete | 0 -> 0 confirmed affected packages"));
     assert_eq!(
         payload["reviews"][0]["security"]["transitive"]["coverageIncomplete"],
@@ -497,18 +502,18 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         "version": "3.1.23", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3, "deprecated": false,
         "advisories": [
-            {"id": "THIRD-ON-TARGET", "aliases": [], "severity_label": "low", "fixed_in": [],
+            {"id": "THIRD-ON-TARGET", "summary":"Hidden title", "aliases": [], "severity_label": "low", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": "THIRD-ON-TARGET", "source": "osv", "advisory_url": "https://example.test/hidden"}
              ]},
-            {"id": ID, "aliases": [], "severity_label": "high", "fixed_in": [],
+            {"id": ID, "summary":" Multipart\nparser \x1b[31mDoS\x1b[0m ", "aliases": [], "severity_label": "high", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://fixture@example.test/invalid"},
                 {"advisory_id": ID, "source": "github_project", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
              ]},
-            {"id": "SECOND-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
+            {"id": "SECOND-ON-TARGET", "summary":"No summary available", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
              "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "custom", "advisory_url": URL}]}
         ]
     });
@@ -547,6 +552,11 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         .run(&api)
         .await
         .unwrap();
+    let payload = outcome.json();
+    let examples = &payload["reviews"][0]["security"]["targetExamples"];
+    assert_eq!(examples[0]["summary"], "Multipart parser DoS");
+    assert!(examples[1].get("summary").is_none());
+    assert_eq!(examples.as_array().unwrap().len(), 2);
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
@@ -559,8 +569,10 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         let preview = first.split_once("Open on target:").unwrap().1;
         let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(preview.starts_with(&format!(
-            "{ID} high [1] SECOND-ON-TARGET medium(6.9) [1] +1 more confirmed"
+            "{ID} high [1] Multipart parser DoS SECOND-ON-TARGET medium(6.9) [1] +1 more confirmed"
         )));
+        assert!(!text.contains("Hidden title"));
+        assert!(!text.contains("No summary available"));
         assert!(!second.contains("Open on target:"));
         assert_eq!(text.matches(URL).count(), 1);
         assert_eq!(

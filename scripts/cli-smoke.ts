@@ -9,7 +9,6 @@ import {
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
-import { advisoryRecordUrl } from "../packages/mcp/src/shared/package-vulnerabilities-response.js";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
 import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
@@ -1229,11 +1228,6 @@ const PUBLIC_API_PKG_INFO_GAPS = new Set([
   "licenseInfo.repositoryInspectionAttempt",
   "licenseInfo.repositoryEvidence",
   "licenseInfo.publishedArtifacts",
-  "registryLatestDifference",
-  "registryRepository",
-  "vulnerabilities.assessmentComplete",
-  "vulnerabilities.assessmentReasons",
-  "vulnerabilities.coverageGaps",
   "vulnerabilities.corpusChecks",
 ]);
 
@@ -1322,6 +1316,7 @@ function compareJsonFields(
 export function comparePkgInfoJson(
   actual: unknown,
   expected: unknown,
+  route: "single" | "batch" = "single",
 ): PackageComparison {
   const native = normalizePkgInfoComparisonJson(actual);
   const items = asComparisonRecord(native)?.results;
@@ -1346,6 +1341,7 @@ export function comparePkgInfoJson(
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
+      if (field === "vulnerabilities.coverageGaps") return route === "single";
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
@@ -1427,14 +1423,11 @@ export function comparePkgInfoText(
       index++;
       continue;
     }
-    const gap = /^(Package registry) +|^ {2}Publisher [^ ]+ \([^)]+\):/.exec(
-      line,
-    );
-    if (!gap) {
+    if (!/^ {2}Publisher [^ ]+ \([^)]+\):/.test(line)) {
       diff.unexpected.push("terminal text");
       return diff;
     }
-    diff.known.push(gap[1] ?? "publisher observations");
+    diff.known.push("publisher observations");
   }
   if (index !== native.length) diff.unexpected.push("terminal text");
   return diff;
@@ -1494,7 +1487,11 @@ async function assertPkgInfoComparison(
         const actual = await run(cliLaunchTarget);
         const diff =
           format === "json"
-            ? comparePkgInfoJson(actual, expected)
+            ? comparePkgInfoJson(
+                actual,
+                expected,
+                "targets" in fixture.mcp ? "batch" : "single",
+              )
             : comparePkgInfoText(String(actual), String(expected));
         if (diff.known.length) {
           console.log(
@@ -1804,27 +1801,6 @@ export function compareReadText(
   expected: string,
 ): PackageComparison {
   return { known: [], unexpected: actual === expected ? [] : ["read text"] };
-}
-
-function compareSourceDateText(
-  actual: string,
-  expected: string,
-  label: string,
-): PackageComparison {
-  if (actual === expected) return { known: [], unexpected: [] };
-  const expectedLines = expected.split("\n");
-  const sourceIndex = expectedLines.indexOf("Sources:");
-  const sourceLine = expectedLines[sourceIndex + 1];
-  if (sourceIndex >= 0 && sourceLine?.startsWith("  - ")) {
-    expectedLines[sourceIndex + 1] = sourceLine.replace(
-      / \(committed \d{4}-\d{2}-\d{2}\)$|committed \d{4}-\d{2}-\d{2}, /,
-      "",
-    );
-    if (actual === expectedLines.join("\n")) {
-      return { known: ["Sources date (committedAt)"], unexpected: [] };
-    }
-  }
-  return { known: [], unexpected: [label] };
 }
 
 export function compareListJson(
@@ -2793,6 +2769,22 @@ async function runUpgradeReviewCliSubset(
           assert(actual.view === "summary", context);
           for (const row of actual.reviews) {
             assertRecord(row, context);
+            assertRecord(row.security, context);
+            const examples = row.security.targetExamples;
+            if (examples !== undefined) {
+              assert(Array.isArray(examples) && examples.length <= 2, context);
+              for (const example of examples) {
+                assertRecord(example, context);
+                if (example.summary !== undefined) {
+                  assert(
+                    typeof example.summary === "string" &&
+                      example.summary.trim() !== "" &&
+                      Array.from(example.summary).length <= 140,
+                    `${context}: invalid compact advisory title`,
+                  );
+                }
+              }
+            }
             assertRecord(row.changelog, context);
             const e = row.changelog.statements;
             assertRecord(e, context);
@@ -3780,23 +3772,12 @@ export function compareDependencyJson(
   expected: unknown,
 ): PackageComparison {
   const record = asComparisonRecord(actual);
-  const details = asComparisonRecord(record?.details);
-  return compareJsonFields(actual, expected, (path) => {
-    if (
-      path === "registryRepository" &&
-      record?.registryRepository === undefined
-    )
-      return true;
-    if (
-      record?.code === "VERSION_NOT_FOUND" &&
-      details?.availablePackageVersions === undefined
-    ) {
-      return (
-        path === "details.availablePackageVersions" || path === "details.action"
-      );
-    }
-    return false;
-  });
+  return compareJsonFields(
+    actual,
+    expected,
+    (path) =>
+      path === "registryRepository" && record?.registryRepository === undefined,
+  );
 }
 
 export function compareCodeDiffJson(
@@ -3817,8 +3798,6 @@ export function compareVulnerabilityJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  // REST only has a record locator. Verify that locator, even when GraphQL
-  // has an original publication URL instead.
   const reference = structuredClone(expected);
   const summary = asComparisonRecord(asComparisonRecord(reference)?.summary);
   if (
@@ -3829,26 +3808,8 @@ export function compareVulnerabilityJson(
     summary.sourceCoverage = "unknown";
     summary.feedFreshness = "unknown";
   }
-  for (const section of [undefined, "related"]) {
-    const owner = (report: unknown): Record<string, unknown> | undefined =>
-      section
-        ? asComparisonRecord(asComparisonRecord(report)?.[section])
-        : asComparisonRecord(report);
-    const nativeRows = owner(actual)?.advisories;
-    const rows = owner(reference)?.advisories;
-    if (Array.isArray(nativeRows) && Array.isArray(rows)) {
-      for (const [index, row] of rows.entries()) {
-        if (
-          row.sourcePublisher &&
-          !nativeRows[index]?.sourcePublisher &&
-          typeof row.id === "string"
-        )
-          row.advisoryUrl = advisoryRecordUrl(row.id);
-      }
-    }
-  }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:summary\.(?:corpusChecks|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.relationship|bundledAdvisoryGroups\.\d+\.advisories\.\d+\.matches)$/.test(
       path,
     ),
   );
@@ -3873,27 +3834,32 @@ export function compareVulnerabilityText(
   // without indentation. Keep the edit date and coverage caveat independent.
   const sampleHeading = /^(?:Excluded example:|Non-affecting examples:)/m;
   if (!sampleHeading.test(actual) && sampleHeading.test(expected)) {
-    const stripped = expected.replace(
+    const sample = expected.match(
       /^(?:Excluded example:|Non-affecting examples:)[\s\S]*?\n(?=Latest advisory edit:|Source coverage and feed freshness)/m,
-      "",
-    );
-    if (stripped !== expected) {
+    )?.[0];
+    if (sample) {
       known.push("excluded advisory sample");
-      expected = stripped;
+      expected = expected.replace(sample, "");
+      // Only remove the bibliography if every entry belongs to the omitted sample.
+      const sources = expected.match(
+        /\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/,
+      )?.[0];
+      if (sources && !actual.includes("Advisory sources\n")) {
+        const references = new Set(
+          sample
+            .match(/\[\d+(?:,\d+)*\]/g)
+            ?.flatMap((ids) => ids.slice(1, -1).split(",")),
+        );
+        const entries = Array.from(
+          sources.matchAll(/^ {2}\[(\d+)\]/gm),
+          ([, id]) => id!,
+        );
+        if (entries.length && entries.every((id) => references.has(id))) {
+          known.push("advisory publications");
+          expected = expected.replace(sources, "");
+        }
+      }
     }
-  }
-  if (
-    !actual.includes("Details: ") &&
-    /^Details: (?:--details|details=true)$/m.test(expected)
-  ) {
-    known.push("direct report details action");
-    expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
-  }
-  const inlinePublication =
-    /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
-  if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
-    known.push("inline advisory publications");
-    expected = expected.replace(inlinePublication, "");
   }
   if (
     !actual.includes("Latest advisory edit:") &&
@@ -3901,19 +3867,6 @@ export function compareVulnerabilityText(
   ) {
     known.push("latest advisory edit");
     expected = expected.replace(/^Latest advisory edit:\s+\S+\n/m, "");
-  }
-  if (
-    !actual.includes("Advisory sources\n") &&
-    expected.includes("Advisory sources\n")
-  ) {
-    known.push("advisory publications");
-    expected = expected
-      .replace(/\n\nAdvisory sources\n[\s\S]*?(?=\n\n|$)/, "")
-      .replace(
-        /^([^\n]+?\S) \[\d+(?:,\d+)*\](?= {2}(?:\[|\d{4}-\d{2}-\d{2}))/gm,
-        "$1",
-      )
-      .replace(/^( {4}\S+) \[\d+(?:,\d+)*\](?= \S|$)/gm, "$1");
   }
   if (!actual.includes("      File:") && expected.includes("      File:")) {
     known.push("individual bundled file matches and verified fixes");
@@ -3933,27 +3886,6 @@ export function compareVulnerabilityText(
       /\n {6}(?:File:|Verified fix for this advisory)[^\n]*(?:\n {6}[^\n]*)*/g,
       "",
     );
-  }
-  const directSource =
-    /^Full advisory report: githits vulns --verbose --json -- [^\n]+$/m;
-  if (!directSource.test(actual) && directSource.test(expected)) {
-    known.push("standalone advisory report action");
-    expected = expected.replace(
-      /\nFull advisory report: githits vulns --verbose --json -- [^\n]+/,
-      "",
-    );
-  }
-  const sourceGuidance = [
-    "Full reports: add --details for selected package advisories.",
-    "Full reports: add --details for selected package and Related advisories.",
-    "Full advisory report: use details=true for selected package advisories.",
-    "Full advisory report: use details=true for selected package and Related\nadvisories.",
-  ];
-  for (const guidance of sourceGuidance) {
-    if (!actual.includes(guidance) && expected.includes(guidance)) {
-      known.push("full source report guidance");
-      expected = expected.replace(`\n${guidance}`, "");
-    }
   }
   return {
     known,
@@ -4552,6 +4484,88 @@ async function runVulnerabilityCliSubset(
         ];
         reportToolComparison(context, { ...diff, known });
       }
+    }
+  }
+  const pins = [
+    "npm:express@4.17.1",
+    "pypi:lxml@5.3.0",
+    "npm:express@99.99.99",
+  ];
+  for (const surface of ["CLI", "MCP"] as const) {
+    const context = `vulnerability batch ${surface}`;
+    const run = async (target: CliLaunchTarget, format: "text" | "json") => {
+      if (surface === "MCP")
+        return runMcpOutput(
+          "pkg_vulns",
+          { targets: pins, format },
+          env,
+          target,
+        );
+      const result = await runCliWithEnv(
+        ["pkg", "vulns", ...pins, ...(format === "json" ? ["--json"] : [])],
+        env,
+        target,
+      );
+      assert(
+        result.exitCode === 1 && !result.stderr,
+        `${context}: expected partial success`,
+      );
+      return result.stdout;
+    };
+    const text = await run(options.target, "text");
+    assert(
+      pins.every((pin, index) => text.includes(`[${index + 1}] ${pin}`)) &&
+        text.includes("Version not found:"),
+      `${context}: missing assessment, publication or recovery`,
+    );
+    const report = JSON.parse(await run(options.target, "json"));
+    assert(
+      pins.every((pin, index) => report.results?.[index]?.target === pin) &&
+        report.results.length === pins.length &&
+        Array.isArray(report.results[0].assessment?.findings) &&
+        Array.isArray(report.results[1].assessment?.findings) &&
+        report.results[2].code === "VERSION_NOT_FOUND",
+      `${context}: missing ordered batch results`,
+    );
+    for (const { assessment } of report.results.slice(0, 2)) {
+      if (
+        assessment.coverageGaps.some(
+          (gap: { advisoryId?: string }) => gap.advisoryId,
+        )
+      )
+        assert(
+          text.includes("unresolved advisory check"),
+          `${context}: missing unresolved check`,
+        );
+      for (const finding of assessment.findings) {
+        const urls = finding.advisoryPublications.map(
+          (p: { url: string }) => p.url,
+        );
+        assert(
+          text.includes(finding.osvId) &&
+            [...urls, finding.sourceUrl].some((url) => text.includes(url)),
+          `${context}: missing finding or publication`,
+        );
+      }
+    }
+    if (options.compare) {
+      const expected = JSON.parse(await run(options.compare, "json"));
+      // Native keeps the indexed HTTP problem metadata alongside the recovery action.
+      for (const key of ["type", "title", "status", "instance"]) {
+        if (!(key in expected.results[2].details))
+          delete report.results[2].details[key];
+      }
+      const diff = compareJsonFields(report, expected, (path) =>
+        /^results\.\d+\.assessment\.findings\.\d+\.(?:summary|fixedInVersions)$/.test(
+          path,
+        ),
+      );
+      reportToolComparison(context, {
+        ...diff,
+        known: [
+          ...new Set(diff.known.map((path) => path.replace(/\.\d+/g, ".*"))),
+        ],
+      });
     }
   }
   console.log("CLI vulnerability live smoke passed");

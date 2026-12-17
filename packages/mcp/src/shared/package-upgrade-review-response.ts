@@ -46,6 +46,7 @@ import {
   SEVERITY_LABEL_TO_CVSS,
   type SeverityLabel,
 } from "./package-vulnerabilities-request.js";
+import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import {
@@ -303,6 +304,16 @@ function summaryNotices(
   return [...groups.values()];
 }
 
+/** Bound only the two compact examples. Verbose retains the full advisory. */
+function compactAdvisorySummary(summary?: string): string | undefined {
+  const title = safeRiskText(summary ?? "");
+  if (!title || isPlaceholderSummary(title)) return undefined;
+  const chars = Array.from(title);
+  return chars.length > 140
+    ? chars.slice(0, 137).join("").trimEnd() + "..."
+    : title;
+}
+
 function summarizeReview(
   row: WireReview & { unknowns?: string[] },
   selection: UpgradeChangelogSelection,
@@ -364,6 +375,7 @@ function summarizeReview(
     .map(
       ({
         id,
+        summary,
         severity,
         severityLabel,
         isMalicious,
@@ -375,6 +387,7 @@ function summarizeReview(
         );
         return {
           id,
+          summary: compactAdvisorySummary(summary),
           severity,
           severityLabel: lowerEnum(severityLabel),
           isMalicious,
@@ -631,6 +644,7 @@ function compactText(
             (a.fixedIn ? ` fixed in ${a.fixedIn.join(", ")}` : ""),
           "    ",
         );
+        if (a.summary) line(a.summary, "      ");
       }
       if (s.targetExamplesOmitted)
         line(`+${s.targetExamplesOmitted} more confirmed`, "    ");

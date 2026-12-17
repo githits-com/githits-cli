@@ -1,6 +1,6 @@
 use githits_tools::{
-    SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchRequest,
-    SearchStatusInput, SearchSyntax,
+    Format, SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchRequest,
+    SearchStatusInput, SearchSyntax, SearchTextOptions,
 };
 use serde_json::{Value, json};
 
@@ -129,7 +129,14 @@ async fn start_preserves_order_and_exact_available_locator_evidence() {
     let output = search(input)
         .prepare(SearchSyntax::Cli)
         .unwrap()
-        .run(&api, SearchSyntax::Cli)
+        .run(
+            &api,
+            Format::Json,
+            SearchTextOptions {
+                syntax: SearchSyntax::Cli,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap()
         .json();
@@ -176,7 +183,7 @@ async fn status_distinguishes_active_no_snapshot_and_terminal_retained_snapshot(
     let active = status()
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&api, SearchSyntax::Mcp)
+        .run(&api, Format::Json, SearchTextOptions::default())
         .await
         .unwrap()
         .json();
@@ -201,7 +208,14 @@ async fn status_distinguishes_active_no_snapshot_and_terminal_retained_snapshot(
     let terminal = status()
         .prepare(SearchSyntax::Cli)
         .unwrap()
-        .run(&api, SearchSyntax::Cli)
+        .run(
+            &api,
+            Format::Json,
+            SearchTextOptions {
+                syntax: SearchSyntax::Cli,
+                ..Default::default()
+            },
+        )
         .await
         .unwrap()
         .json();
@@ -228,7 +242,7 @@ async fn keeps_inline_progress_without_an_explicit_session_status() {
     let payload = status()
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&api, SearchSyntax::Mcp)
+        .run(&api, Format::Json, SearchTextOptions::default())
         .await
         .unwrap()
         .json();
@@ -260,7 +274,7 @@ async fn rejects_impossible_search_observations() {
         let error = status()
             .prepare(SearchSyntax::Mcp)
             .unwrap()
-            .run(&api, SearchSyntax::Mcp)
+            .run(&api, Format::Json, SearchTextOptions::default())
             .await
             .err()
             .unwrap();
@@ -308,7 +322,7 @@ async fn preserves_projected_freshness_contributors_and_coverage() {
     let payload = status()
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&api, SearchSyntax::Mcp)
+        .run(&api, Format::Json, SearchTextOptions::default())
         .await
         .unwrap()
         .json();

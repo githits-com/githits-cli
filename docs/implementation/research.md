@@ -195,7 +195,8 @@ the response through EOF. Trailing bytes are discarded and counted in the
 `GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
 transport failure during close.
 
-Ctrl-C during initial sign-in or refresh after rejection exits silently.
+Ctrl-C during initial sign-in or refresh after rejection gives no credit warning.
+An exchange already sent finishes saving and reports any storage failure before exit.
 After dispatch, Ctrl-C exits the native CLI with status 130 and warns on
 stderr that the request may still use credits. JSON reports `CANCELLED` with `retryable: false` for a pending answer
 and preserves known rejection codes. Until successful response headers or run IDs arrive, receipt is

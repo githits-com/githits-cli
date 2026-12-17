@@ -744,6 +744,7 @@ dependencies = [
 name = "githits-tools"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "githits-api",
  "regex",
  "serde",

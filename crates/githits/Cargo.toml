@@ -49,6 +49,7 @@ tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 nix = { version = "0.31", features = ["pthread"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(unix)'.dependencies]

@@ -211,7 +211,13 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. Each publication retains its `originalId`,
-`sourcePublisher` and `url`. Coverage gaps keep their own advisory IDs.
+`sourcePublisher` and `url`. Compact text shows one publisher URL per
+finding, preferring the representative ID and then a non-OSV publication.
+Verbose text includes the source URL, distinct publication URLs, aliases and
+coverage gap reasons. Missing scores are labeled unknown. Whole scores use
+integer JSON numbers. Coverage gaps keep their own advisory IDs.
+Version recovery targets only the missing pin and preserves output flags.
+JSON retains the API problem metadata alongside the recovery action.
 Failed lookups preserve successful siblings on stdout and set exit
 status 1. Unknown or unsupported assessments remain evidence with explicit
 incomplete coverage. Missing or misindexed rows fail the whole call.
@@ -331,7 +337,10 @@ carry the caller's width, color setting, and retry syntax.
 The `ChangelogApi` boundary reads publisher notes and parsed statements through
 `GET /v1/changelog`. The shared tool requests only the active view and collects
 all matching statement pages, checking ordered positions, release identity
-and page progress. With no tier filter, counts reflect the collected labels,
+and page progress. After a full first page it reads up to three subsequent
+pages concurrently and validates them in offset order. A short nonfinal page
+discards later reads and resumes serially from the returned offset. With no
+tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package-inspection
 metadata. A capped timeline supplies statements only when the release,
 normalized version, link and source match. The recent-release window
@@ -431,7 +440,23 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, advisory history and `selected_version.lifecycle`.
+metadata, advisory history and `selected_version.lifecycle`. All modes select
+`security.assessment` for counts, completion and reasons. Array lookups also
+select `security.coverage_gaps`, which only the batch route accepts. Both
+paths render supplied gaps with the same advisory guidance as the vulnerability
+report. When only reasons are available, an incomplete assessment explains
+them without inventing advisory IDs. The package summary JSON keeps each
+gap's check, reason, message, next step and optional retry time.
+
+`selected_version.registry_repository` identifies the package registry
+separately from the source repository. A supplied version can be a selector
+such as Go's `latest`, so both explicit and default lookups select
+`selected_version.registry_latest_difference` to explain a skipped release
+without choosing a different version in the client. A skipped latest release,
+an explicit selection or an assessment marked non-latest uses
+`vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
+`vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
+history unchanged.
 All modes request `selected_version.license_info` to distinguish a default
 display label from a release license. Compact text requests only the history
 total. JSON and verbose text also request `advisory_history.recent`. JSON
@@ -525,11 +550,13 @@ Deserialize arguments as `SearchInput` or `SearchStatusInput`, then call
 request through `SearchApi` and returns a `SearchOutcome`. Its `json()`
 projection preserves the difference between an initial response, a retained
 result snapshot, and progress without any result. Only active sessions offer a
-status action. Start and status select the same hit highlights, repository
-evidence, documentation previews, read actions, locator details, source
-indexing status, resolution details and aggregate progress estimates. The
-child groups select their parents. The highlights group is atomic even when
-only title spans are consumed. Summary text cannot substitute for a preview.
+status action. Pass the output format and text options to `run()`. Start and
+status select the same repository evidence, documentation previews, read
+actions, locator details, source indexing status, resolution details and
+aggregate progress estimates. The child groups select their parents.
+Only JSON and colored text select the hit highlights group for title spans.
+Matched source lines and documentation previews retain their own highlights
+in every mode. Summary text cannot substitute for a preview.
 
 `SearchOutcome::text()` uses the typed observation to render provenance,
 coverage, preparation, semantic scopes, numbered source and preview text.
@@ -611,8 +638,14 @@ intact. Token rotation still saves the new credential on a sentinel timeout
 because the previous refresh token has already been spent.
 Linux file-mode logout leaves duplicate Secret Service entries untouched
 and names the affected records and server for manual removal.
-For the shared auth lock,
-the native host checks the Windows process handle's termination signal
+For the shared auth lock, macOS reads its own start time through `sysinfo`
+at the same whole-second precision as TypeScript's `ps` lookup. It uses
+`ps` if that lookup fails and for other processes, including setuid
+programs whose start time may be hidden from the native lookup.
+An unavailable start time or a repeated local time during a daylight saving
+transition cannot prove PID reuse. Other Unix systems still use `ps`.
+
+The native host checks the Windows process handle's termination signal
 without blocking. An exited
 owner can still appear in a process snapshot. For a live process, the same
 handle provides the creation timestamp at the same precision and in the same
@@ -912,6 +945,13 @@ after a picker selection, show how to clean the affected file by hand,
 even if no other tool was detected. Keep
 `--keep-guidance` on any remaining config retry. Redirected sessions
 without `--yes` give instructions instead of accepting consent.
+
+## Release profile
+
+The workspace release profile optimizes for size and strips symbols from
+native builds. Keep panic unwinding so terminal and lock cleanup still runs.
+Direct release builds, native previews and npm rehearsals use this profile.
+For local profiling that needs symbols, set `CARGO_PROFILE_RELEASE_STRIP=none`.
 
 ## Local checks
 
