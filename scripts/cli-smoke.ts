@@ -1223,13 +1223,7 @@ const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
   (fixture) => fixture.mcpTool === "pkg_info",
 );
 
-const PUBLIC_API_PKG_INFO_GAPS = new Set([
-  "licenseInfo.publisherEvidence",
-  "licenseInfo.repositoryInspectionAttempt",
-  "licenseInfo.repositoryEvidence",
-  "licenseInfo.publishedArtifacts",
-  "vulnerabilities.corpusChecks",
-]);
+const PUBLIC_API_PKG_INFO_GAPS = new Set(["vulnerabilities.corpusChecks"]);
 
 const REFRESHING_PKG_INFO_FIELDS = [
   "downloads.lastMonth",
@@ -1342,6 +1336,13 @@ export function comparePkgInfoJson(
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
       if (field === "vulnerabilities.coverageGaps") return route === "single";
+      if (
+        field &&
+        /^licenseInfo\.publishedArtifacts\.\d+\.files\.\d+\.retrieval\.readerRevision$/.test(
+          field,
+        )
+      )
+        return true;
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
@@ -1416,20 +1417,16 @@ export function comparePkgInfoText(
   const baseline = normalizePkgInfoComparisonText(
     withoutCorpusRows(actual, expected, diff.known),
   );
-  const native = normalizePkgInfoComparisonText(actual).split("\n");
-  let index = 0;
-  for (const line of baseline.split("\n")) {
-    if (native[index] === line) {
-      index++;
-      continue;
-    }
-    if (!/^ {2}Publisher [^ ]+ \([^)]+\):/.test(line)) {
-      diff.unexpected.push("terminal text");
-      return diff;
-    }
-    diff.known.push("publisher observations");
-  }
-  if (index !== native.length) diff.unexpected.push("terminal text");
+  const native = normalizePkgInfoComparisonText(actual);
+  // Archive reader revisions are implementation metadata omitted by REST.
+  const comparable = baseline.replace(
+    /(^ {2}Archive SHA-256:\s+[a-fA-F0-9]{64})\s+\(reader\s+revision\s+\d+\)$/gm,
+    (_, digest: string) => {
+      diff.known.push("archive reader revision");
+      return digest;
+    },
+  );
+  if (native !== comparable) diff.unexpected.push("terminal text");
   return diff;
 }
 

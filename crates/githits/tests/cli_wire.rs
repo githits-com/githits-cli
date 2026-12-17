@@ -457,7 +457,11 @@ fn native_help_preserves_copyable_examples_and_search_constraints() {
         ),
         (
             "pkg info --help",
-            &["pub", "--package npm:express --package pypi:requests"],
+            &[
+                "pub",
+                "--package npm:express --package pypi:requests",
+                "NuGet originals",
+            ],
         ),
     ] {
         let output = without_npm_update_check()
@@ -1803,6 +1807,8 @@ fn pkg_info_batch_preserves_positions_partial_facets_and_registry_recovery() {
     assert!(latest.contains("selected_version.registry_latest_difference"));
     for target in posted {
         let fields = target["fields"].as_str().unwrap();
+        assert!(fields.contains("selected_version.license_info.evidence"));
+        assert!(!fields.contains("selected_version.license_info.artifacts"));
         assert!(fields.contains("security.assessment"));
         assert!(fields.contains("security.coverage_gaps"));
         assert!(fields.contains("selected_version.registry_repository"));
@@ -1942,6 +1948,8 @@ fn pkg_info_uses_the_public_api_override_and_keeps_stdout_machine_readable() {
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /v1/packages/npm/express?"));
     assert!(request.contains("version=4.21.2"));
+    assert!(request.contains("selected_version.license_info.evidence"));
+    assert!(!request.contains("selected_version.license_info.artifacts"));
     assert!(request.contains("security.assessment"));
     assert!(!request.contains("security.coverage_gaps"));
     assert!(request.contains("selected_version.registry_repository"));
