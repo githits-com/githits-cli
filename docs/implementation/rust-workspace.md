@@ -337,7 +337,10 @@ carry the caller's width, color setting, and retry syntax.
 The `ChangelogApi` boundary reads publisher notes and parsed statements through
 `GET /v1/changelog`. The shared tool requests only the active view and collects
 all matching statement pages, checking ordered positions, release identity
-and page progress. With no tier filter, counts reflect the collected labels,
+and page progress. After a full first page it reads up to three subsequent
+pages concurrently and validates them in offset order. A short nonfinal page
+discards later reads and resumes serially from the returned offset. With no
+tier filter, counts reflect the collected labels,
 which may arrive between pages. Exact selections keep package-inspection
 metadata. A capped timeline supplies statements only when the release,
 normalized version, link and source match. The recent-release window
