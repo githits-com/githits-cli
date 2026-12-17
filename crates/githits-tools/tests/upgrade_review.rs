@@ -352,6 +352,12 @@ fn risk(confident: u32, uncertain: u32) -> Value {
 #[tokio::test]
 async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    confirmed["security"]["transitive"] = json!({
+        "current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty
+    });
     confirmed["security"]["target"] = json!({
         "version": "2", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
@@ -439,6 +445,11 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert!(words.contains("Transitive: incomplete | 0 -> 0 confirmed affected packages"));
+    assert_eq!(
+        payload["reviews"][0]["security"]["transitive"]["coverageIncomplete"],
+        true
+    );
     assert_eq!(
         payload["reviews"][1]["security"]["target"]["coverageIncomplete"],
         true

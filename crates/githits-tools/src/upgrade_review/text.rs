@@ -719,13 +719,18 @@ impl Text {
             );
         } else {
             self.wrapped("  ", &counts, "  ", "");
+            let noun = if no_impact == 1 && !self.options.verbose {
+                "statement"
+            } else {
+                "statements"
+            };
             self.wrapped(
                 if self.options.verbose {
                     "  Classification coverage: "
                 } else {
                     "  Releases: "
                 },
-                &format!("{versions} | {no_impact} statements labeled no impact"),
+                &format!("{versions} | {no_impact} {noun} labeled no impact"),
                 "    ",
                 "",
             );

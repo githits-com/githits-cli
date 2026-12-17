@@ -138,7 +138,7 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
   `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
   Up to two confirmed `targetExamples` include reported fixes and links.
   Transitive totals count packages. The three groups can overlap.
-  A matching incomplete-check notice adds `coverageIncomplete: true` to
+  An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
   `security.current`, `security.target` or `security.transitive`, including
   when the affected count is zero. Absence of the flag makes no completeness
   guarantee. Read assessment status, unknown counts and `unknownDetails`
@@ -426,7 +426,8 @@ The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
-backend section, arbitrary code, message and optional retryability. Compact text groups messages by readable section labels under Coverage gaps.
+backend section, arbitrary code, message and optional retryability. Compact text
+shows readable section labels under Coverage gaps.
 Verbose text preserves section, code and message, including future codes and version suggestions.
 Retryability is selected for summaries and verbose JSON; advisory assessment detail is omitted
 from compact batch queries.

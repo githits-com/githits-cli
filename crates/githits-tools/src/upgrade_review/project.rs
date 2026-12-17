@@ -447,15 +447,18 @@ pub(super) fn ranked(advisories: &[UpgradeAdvisory]) -> Vec<&UpgradeAdvisory> {
 }
 
 pub(super) fn incomplete(review: &UpgradeReview, section: &str) -> bool {
-    let code = if section == "transitive_security" {
-        "transitive_vulnerability_checks_incomplete"
-    } else {
-        "vulnerability_checks_incomplete"
-    };
-    review
-        .unknown_details
-        .iter()
-        .any(|u| u.section.eq_ignore_ascii_case(section) && u.code == code)
+    review.unknown_details.iter().any(|u| {
+        u.section.eq_ignore_ascii_case(section)
+            && if section == "transitive_security" {
+                matches!(
+                    u.code.as_str(),
+                    "transitive_vulnerability_checks_incomplete"
+                        | "transitive_dependencies_unresolved"
+                )
+            } else {
+                u.code == "vulnerability_checks_incomplete"
+            }
+    })
 }
 
 fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {

@@ -326,10 +326,10 @@ function summarizeReview(
     unknownDetails?.some(
       (u) =>
         u.section === section &&
-        u.code ===
-          (section === "TRANSITIVE_SECURITY"
-            ? "transitive_vulnerability_checks_incomplete"
-            : "vulnerability_checks_incomplete"),
+        (section === "TRANSITIVE_SECURITY"
+          ? u.code === "transitive_vulnerability_checks_incomplete" ||
+            u.code === "transitive_dependencies_unresolved"
+          : u.code === "vulnerability_checks_incomplete"),
     ) || undefined;
   const assessment = (side: "current" | "target") => {
     const v = s[side];
@@ -701,7 +701,7 @@ function compactText(
     appendWrappedText(
       lines,
       "  ",
-      `Releases: ${riskCoverageText(c, true)} | ${c.riskCoverage.unitsNoImpact} statements labeled no impact`,
+      `Releases: ${riskCoverageText(c, true)} | ${c.riskCoverage.unitsNoImpact} ${c.riskCoverage.unitsNoImpact === 1 ? "statement" : "statements"} labeled no impact`,
       width,
       "    ",
     );
