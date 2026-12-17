@@ -7,6 +7,43 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 #[test]
+fn missing_version_shows_each_choice_once_without_losing_retry_or_json_refs() {
+    let commit = "a".repeat(40);
+    let mut error = ToolError {
+        details: Some(json!({
+            "side":"to", "action":"Retry code_diff with to=\"2.0.0\".",
+            "availableVersions":[{"version":"2.0.0","ref":commit},{"version":"1.0.0","ref":"v1"}]
+        })),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            "Missing. Indexed alternatives: 2.0.0, 1.0.0. Choose one.",
+            false,
+        )
+    };
+    for cli in [false, true] {
+        let text = format_code_diff_error(&error, cli, 80);
+        assert_eq!(text.matches("2.0.0, 1.0.0").count(), 1);
+        assert!(!text.contains("Available versions/refs"));
+        assert!(text.contains("Comparison side: to"));
+        assert!(text.contains("Retry code_diff"));
+    }
+    assert_eq!(
+        error.details.as_ref().unwrap()["availableVersions"][0]["ref"],
+        commit
+    );
+    for message in ["Missing.", "Indexed alternatives: 2.0.0, 1.0.01."] {
+        error.message = message.into();
+        let text = format_code_diff_error(&error, false, 80);
+        assert!(text.contains("Available versions/refs: 2.0.0, 1.0.0"));
+        assert!(!text.contains(&commit));
+    }
+    error.details.as_mut().unwrap()["availableVersions"][1] = json!({"ref":"main"});
+    assert!(
+        format_code_diff_error(&error, true, 80).contains("Available versions/refs: 2.0.0, main")
+    );
+}
+
+#[test]
 fn code_diff_error_text_preserves_lookup_and_rate_limit_recovery() {
     let lookup = ToolError {
         details: Some(json!({

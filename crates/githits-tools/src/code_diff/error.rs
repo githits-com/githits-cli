@@ -227,6 +227,14 @@ fn suggestions<'a>(error: &ToolError, details: &'a Value) -> Vec<&'a str> {
     }
 }
 
+// Compare the complete list before wrapping or truncating. A version prefix is not a match.
+fn lists_alternatives(message: &str, choices: &[&str]) -> bool {
+    let list = format!(": {}", choices.join(", "));
+    message
+        .split(". ")
+        .any(|sentence| sentence.trim_end_matches('.').ends_with(&list))
+}
+
 /// Human output for CodeDiff comparison errors, including the failed side and retry when supplied.
 pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> String {
     use crate::format::{sanitize, wrap};
@@ -243,17 +251,6 @@ pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> Str
     let ref_kinds = strings(details, "refKinds");
     let versions = entries(details, "availableVersions");
     let available_refs = entries(details, "availableRefs");
-    let formatted_versions: Vec<_> = versions
-        .iter()
-        .filter_map(|entry| {
-            let reference = entry["ref"].as_str()?;
-            let version = entry["version"].as_str();
-            Some(version.map_or_else(
-                || reference.to_owned(),
-                |version| format!("{version} (ref: {reference})"),
-            ))
-        })
-        .collect();
     let mut rows = vec![error.message.clone()];
     if lookup {
         let suggestions = suggestions(error, details);
@@ -275,26 +272,48 @@ pub fn format_code_diff_error(error: &ToolError, cli: bool, width: usize) -> Str
             }
         } else if (side.is_some() || stage.is_some())
             && !error.message.to_ascii_lowercase().contains("did you mean")
-            && !(suggestions.len() == 1 && action.is_some())
         {
-            if error.code == "VERSION_NOT_FOUND" && !versions.is_empty() {
-                rows.push(format!(
-                    "Available versions/refs: {}",
-                    recovery_list(&formatted_versions, 5, false)
-                ));
-            } else if !suggestions.is_empty() {
-                let label = if error.code == "REF_NOT_FOUND" {
-                    "Available refs"
-                } else {
-                    "Published versions"
-                };
+            let (label, choices, truncated) = if error.code == "REF_NOT_FOUND" {
+                ("Available refs", suggestions, truncated)
+            } else if !versions.is_empty() {
+                (
+                    "Available versions/refs",
+                    versions
+                        .iter()
+                        .filter_map(|entry| {
+                            entry["version"]
+                                .as_str()
+                                .filter(|v| !v.is_empty())
+                                .or_else(|| entry["ref"].as_str())
+                        })
+                        .collect(),
+                    false,
+                )
+            } else {
+                ("Published versions", suggestions, truncated)
+            };
+            if !choices.is_empty()
+                && !(choices.len() == 1 && action.is_some())
+                && !lists_alternatives(&error.message, &choices)
+            {
                 rows.push(format!(
                     "{label}: {}",
-                    recovery_list(&suggestions, 5, truncated)
+                    recovery_list(&choices, 5, truncated)
                 ));
             }
         }
     } else if !cli {
+        let formatted_versions: Vec<_> = versions
+            .iter()
+            .filter_map(|entry| {
+                let reference = entry["ref"].as_str()?;
+                let version = entry["version"].as_str();
+                Some(version.map_or_else(
+                    || reference.to_owned(),
+                    |version| format!("{version} (ref: {reference})"),
+                ))
+            })
+            .collect();
         let refs: Vec<_> = available_refs
             .iter()
             .filter_map(|entry| entry["ref"].as_str())
