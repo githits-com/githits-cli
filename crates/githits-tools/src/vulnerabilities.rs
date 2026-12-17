@@ -332,14 +332,11 @@ impl VulnerabilityQuery {
                 }
             }
             let count = seen.len() as u64;
-            if count > total {
+            if count > total || (!page.page_info.has_next_page && count != total) {
                 return Err(malformed());
             }
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
                 return Ok(rows);
-            }
-            if !page.page_info.has_next_page && count != total {
-                return Err(malformed());
             }
             if self.compact_mcp && !self.details && request.fields.contains(&Related) {
                 // Validate the entire first page before limiting the preview.

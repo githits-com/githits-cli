@@ -187,7 +187,7 @@ async fn source_reports_follow_advisory_page_order_and_keep_group_order_separate
 #[tokio::test]
 async fn whole_advisory_scores_are_integers_in_both_json_views() {
     let mut direct = row("direct");
-    direct["severity_score"] = json!(7.0);
+    direct["severity_score"] = json!(11.0);
     let mut regular = page(&[direct], 1, None, false);
     summary(&mut regular, 1, &["bundled"]);
     regular["vulnerabilities"]["bundled"]["groups"][0]["component_severity"] = json!({
@@ -199,7 +199,7 @@ async fn whole_advisory_scores_are_integers_in_both_json_views() {
         let mut args = input("npm:fixture@2", Format::Json);
         args.verbose = Some(verbose);
         let data = args.prepare().unwrap().run(&api).await.unwrap().json();
-        assert_eq!(data["advisories"][0]["severity"].as_u64(), Some(7));
+        assert_eq!(data["advisories"][0]["severity"].as_u64(), Some(11));
         let group = &data["bundledAdvisoryGroups"][0];
         let (highest, score) = if verbose {
             (
@@ -548,6 +548,18 @@ async fn empty_bundle_projection_keeps_the_regular_report_across_registries() {
         );
         assert_eq!(calls[0].bundled_only, Some(false));
     }
+}
+
+#[tokio::test]
+async fn bundled_details_validate_terminal_count_before_accepting_all_group_ids() {
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["bundled"]);
+    let incomplete = page(&[row("bundled")], 2, None, true);
+    let api = Fixture::new([Ok(regular), Ok(incomplete)]);
+    let mut args = input("npm:fixture@2", Format::Text);
+    args.details = Some(true);
+    let error = args.prepare().unwrap().run(&api).await.err().unwrap();
+    assert_eq!(error.code, "PROTOCOL_ERROR");
 }
 
 #[tokio::test]

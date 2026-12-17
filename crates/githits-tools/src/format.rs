@@ -16,8 +16,9 @@ use time::{Date, OffsetDateTime, UtcOffset};
 
 /// Preserve fractional confidence and severity while matching integer JSON spelling.
 pub(crate) fn json_score(value: f64) -> Value {
-    if value.fract() == 0.0 && (0.0..=10.0).contains(&value) {
-        json!(value as u8)
+    // Only convert integers that are safe in both Rust and JavaScript.
+    if value.fract() == 0.0 && value.abs() < 2_f64.powi(53) {
+        json!(value as i64)
     } else {
         json!(value)
     }
