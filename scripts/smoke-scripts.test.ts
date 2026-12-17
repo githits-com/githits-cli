@@ -49,6 +49,7 @@ import {
   parseCliSmokeArgs,
   parseRootHelpCommands,
 } from "./cli-smoke.ts";
+import { documentedCommands } from "./cli-smoke-commands.ts";
 import { FAKE_BROWSER_SCRIPT } from "./cli-smoke-login.ts";
 import { parseMcpCallArgs } from "./mcp-call.ts";
 import { parseMcpSmokeArgs, STABLE_MCP_SMOKE_CONFIG } from "./mcp-smoke.ts";
@@ -2319,4 +2320,26 @@ it("accepts only removal of the repeated empty site heading before search hits",
       "search text",
     ]);
   }
+});
+
+it("checks CLI examples in shell blocks, references, command tables and help", () => {
+  expect(
+    documentedCommands(
+      [
+        'npx -y githits@latest grep -Fi "two words" npm:express',
+        "Read with `githits read <target> <path> [--lines N-M]`.",
+        "githits code diff        Compare source",
+        "  githits grep 'foo\\|bar' npm:express",
+        "Example: githits pkg info npm:express",
+        "githits docs read <page>",
+      ].join("\n"),
+    ),
+  ).toEqual([
+    ["grep", "-Fi", "two words", "npm:express"],
+    ["read", "<target>", "<path>", "--lines", "1-5"],
+    ["code", "diff"],
+    ["grep", "foo\\|bar", "npm:express"],
+    ["pkg", "info", "npm:express"],
+    ["docs", "read", "<page>"],
+  ]);
 });

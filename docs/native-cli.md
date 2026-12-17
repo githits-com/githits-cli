@@ -2,8 +2,8 @@
 
 Keep using `npx githits@latest` on Apple silicon Macs and on Linux and Windows
 (x64 or Arm64). On Intel Macs, 32-bit Windows and FreeBSD x64, pin the previous CLI
-with `npm install -g githits@0.46.0` or use `npx -y githits@0.46.0`. In local
-MCP configurations, replace `githits@latest` with `githits@0.46.0` too.
+with `npm install -g githits@0.47.0` or use `npx -y githits@0.47.0`. In local
+MCP configurations, replace `githits@latest` with `githits@0.47.0` too.
 
 ## Update commands and scripts
 

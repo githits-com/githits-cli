@@ -24,7 +24,7 @@ look up or guess owners. Reuse returned targets, commit refs, paths and read act
 
 ```bash
 githits list lp:beautifulsoup
-githits search func_file_conv --in lp:ubuntu/+source/hello --source code
+githits list lp:ubuntu/+source/hello build-aux/
 ```
 
 Raw-diff availability belongs to the backend. Unequal Launchpad comparisons

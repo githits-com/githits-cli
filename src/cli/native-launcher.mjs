@@ -2,9 +2,11 @@
 // @ts-check
 /**
  * @param {string} message
- * @param {string} [nextStep]
+ * @param {string} [pin]
  */
-function fail(message, nextStep = "") {
+function fail(message, pin = "") {
+  const advice = `If an AI tool starts GitHits for you, replace githits@latest with ${pin} in its MCP settings.`;
+  const nextStep = pin ? `\n\n  npx -y ${pin}\n\n${advice}` : "";
   const separator = process.argv.indexOf("--", 2);
   if (
     process.argv
@@ -20,16 +22,24 @@ function fail(message, nextStep = "") {
     );
   } else {
     const width = process.stderr.columns || 80;
-    let line = "githits:";
-    for (const word of message.split(/\s+/)) {
-      if (line.length + word.length + 1 > width) {
-        console.error(line);
-        line = word;
-      } else {
-        line += ` ${word}`;
+    for (const paragraph of (pin
+      ? message + nextStep
+      : `githits: ${message}`
+    ).split("\n")) {
+      if (paragraph.startsWith("  ")) {
+        console.error(paragraph);
+        continue;
       }
+      let line = "";
+      for (const word of paragraph.split(/\s+/)) {
+        if (line && line.length + word.length + 1 > width) {
+          console.error(line);
+          line = "";
+        }
+        line = line ? `${line} ${word}` : word;
+      }
+      console.error(line);
     }
-    console.error(line + nextStep);
   }
   process.exitCode = 1;
 }
@@ -69,7 +79,7 @@ async function launch() {
     const pin = `githits@${lastTypeScriptVersion}`;
     return fail(
       `This version of GitHits does not run on ${name} (${platform}). Use the last version that does:`,
-      `\n\n  npx -y ${pin}\n\nIf an AI tool starts GitHits for you, replace githits@latest with ${pin} in its MCP settings.`,
+      pin,
     );
   }
 

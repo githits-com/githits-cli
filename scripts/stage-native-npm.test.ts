@@ -68,7 +68,7 @@ it("launches the matching optional package locally with unchanged streams, argv,
       expect(result.stderr.split("\n")).toContain(
         `  npx -y githits@${lastTypeScriptVersion}`,
       );
-      expect(result.stderr).toContain(
+      expect(result.stderr.replace(/\s+/g, " ")).toContain(
         `replace githits@latest with githits@${lastTypeScriptVersion}`,
       );
       expect(manifest.optionalDependencies).not.toHaveProperty(

@@ -47,7 +47,7 @@ our [public API documentation](https://docs.githits.com/api/overview).
 ## Quick Start
 
 The CLI runs on Apple silicon Macs and on Linux and Windows (x64 or Arm64).
-On Intel Macs, 32-bit Windows and FreeBSD x64, use `npx -y githits@0.46.0 init`.
+On Intel Macs, 32-bit Windows and FreeBSD x64, use `npx -y githits@0.47.0 init`.
 [Moving to the native CLI](docs/native-cli.md) covers command replacements,
 scripts and network settings.
 
@@ -545,7 +545,7 @@ CI, auth storage, and local diagnostics:
 | `GITHITS_API_TOKEN` | API token for authentication | unset |
 | `GITHITS_AUTH_STORAGE` | Override OAuth storage mode: `keychain` or `file` | `keychain` |
 | `GITHITS_DISABLE_UPDATE_CHECK` | Disable npm latest-version update notices | unset |
-| `GITHITS_TELEMETRY` | Emit local timing diagnostics to stderr | unset |
+| `GITHITS_DEBUG` | Set to `http-request` for request timing on stderr | unset |
 
 Full reference: https://docs.githits.com/cli/environment-variables
 
