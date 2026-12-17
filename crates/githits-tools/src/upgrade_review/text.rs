@@ -931,17 +931,28 @@ impl Text {
         if !self.options.verbose {
             return;
         }
-        for (label, findings, style) in [
-            ("Added direct advisories", &evidence.introduced, "33"),
-            ("Fixed direct advisories", &evidence.fixed, ""),
+        for (label, findings, version, style) in [
+            (
+                "Added direct advisories",
+                &evidence.introduced,
+                &evidence.target,
+                "33",
+            ),
+            (
+                "Fixed direct advisories",
+                &evidence.fixed,
+                &evidence.current,
+                "",
+            ),
             (
                 "Current direct advisories without a verified fix",
                 &evidence.unchanged,
+                &evidence.target,
                 "33",
             ),
         ] {
             if let Some(findings) = findings {
-                self.advisories(label, findings, style);
+                self.advisories(label, findings, version.as_ref(), style);
             }
         }
         if let Some(transitive) = &evidence.transitive {
@@ -1047,12 +1058,31 @@ impl Text {
         }
     }
 
-    fn advisories(&mut self, label: &str, advisories: &[UpgradeAdvisory], style: &str) {
+    fn advisories(
+        &mut self,
+        label: &str,
+        advisories: &[UpgradeAdvisory],
+        version: Option<&UpgradeVersionSecurity>,
+        style: &str,
+    ) {
         if advisories.is_empty() {
             return;
         }
         self.line(&format!("  {label}"), style);
         let limit = self.limit(2);
+        // Diff rows can lack the concrete version's assessment.
+        let notices = version
+            .into_iter()
+            .flat_map(|v| &v.advisories)
+            .filter_map(|row| {
+                Some((
+                    row.id.as_deref()?,
+                    crate::vulnerabilities::reviewed_fix_notice(
+                        row.assessment_reasons.as_deref()?,
+                    )?,
+                ))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
         for advisory in advisories.iter().take(limit) {
             let prefix = format!(
                 "    - {}{}",
@@ -1071,10 +1101,11 @@ impl Text {
                 (None, false) => format!("fixed in {}", advisory.fixed_in.join(", ")),
                 (None, true) => String::new(),
             };
-            if let Some(reasons) = &advisory.assessment_reasons {
-                let mut parts: Vec<_> = crate::vulnerabilities::reviewed_fix_notice(reasons)
-                    .into_iter()
-                    .collect();
+            let reasons = advisory.assessment_reasons.as_deref().unwrap_or_default();
+            let notice = crate::vulnerabilities::reviewed_fix_notice(reasons)
+                .or_else(|| notices.get(advisory.id.as_deref()?).copied());
+            if notice.is_some() || !reasons.is_empty() {
+                let mut parts: Vec<_> = notice.into_iter().collect();
                 let explanation = reasons
                     .iter()
                     .filter_map(|r| crate::vulnerabilities::assessment_reason(r))

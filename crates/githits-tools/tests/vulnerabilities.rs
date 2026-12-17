@@ -2212,7 +2212,7 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
     };
     let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
     let reasons = json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
-    for hidden in [false, true] {
+    for (hidden, mixed) in [(false, false), (true, false), (true, true)] {
         let id = if hidden {
             "GHSA-42h9-826w-cgv3"
         } else {
@@ -2221,6 +2221,9 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
         let mut rows: Vec<_> = (0..if hidden { 5 } else { 0 })
             .map(|i| row(&format!("EXAMPLE-{i}")))
             .collect();
+        if mixed {
+            rows[0]["assessment_reasons"] = reasons.clone();
+        }
         let mut last = row(id);
         last["severity_score"] = json!(0.1);
         last["assessment_reasons"] = reasons.clone();
@@ -2255,7 +2258,11 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
                         verbose: false,
                     });
                     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                    assert_eq!(text.matches(sentence).count(), 1, "{text}");
+                    assert_eq!(
+                        text.matches(sentence).count(),
+                        if mixed { 2 } else { 1 },
+                        "{text}"
+                    );
                     assert!(
                         !text.contains("FUTURE_REASON")
                             && !text.contains("incomplete")
@@ -2266,7 +2273,7 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
                         assert!(text.contains(&format!("{id}: {sentence}")), "{text}");
                         assert!(text.find(sentence) < text.find("EXAMPLE-0"));
                     } else {
-                        assert!(text.find(sentence) > text.find(id));
+                        assert!(text.rfind(sentence) > text.find(id));
                     }
                 }
             }

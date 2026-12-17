@@ -365,23 +365,23 @@ impl VulnerabilityOutcome {
         let visible = visible_advisories(&self.advisories, options);
         let disagrees =
             |row: &VulnerabilityAdvisory| reviewed_fix_notice(&row.assessment_reasons).is_some();
-        if !visible.iter().any(disagrees) {
-            let ids = self.advisories[visible.len()..]
-                .iter()
-                .filter(|row| disagrees(row))
-                .map(|row| sanitize(&row.osv_id))
-                .collect::<Vec<_>>();
-            if !ids.is_empty() {
-                blocks.push(wrap_indented(
-                    &format!("{}: {REVIEWED_FIX}", ids.join(", ")),
-                    options.width,
-                ));
-            } else if let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons) {
-                blocks.push(wrap_indented(
-                    &format!("For at least one advisory, {notice}"),
-                    options.width,
-                ));
-            }
+        let ids = self.advisories[visible.len()..]
+            .iter()
+            .filter(|row| disagrees(row))
+            .map(|row| sanitize(&row.osv_id))
+            .collect::<Vec<_>>();
+        if !ids.is_empty() {
+            blocks.push(wrap_indented(
+                &format!("{}: {REVIEWED_FIX}", ids.join(", ")),
+                options.width,
+            ));
+        } else if !visible.iter().any(disagrees)
+            && let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons)
+        {
+            blocks.push(wrap_indented(
+                &format!("For at least one advisory, {notice}"),
+                options.width,
+            ));
         }
         let mut reasons = self
             .summary
@@ -1340,6 +1340,9 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "DIVERGED_GIT_FIX_BOUNDARY" => {
             "The fix history diverges on this branch. Check the original fix and branch"
         }
+        "SHIPPED_COMPONENTS_INCOMPLETE" => "A shipped-code check could not finish",
+        "CVE_ENVIRONMENT_UNPROVED" => "The environment required by the CVE could not be verified",
+        "FIX_CATALOGUE_UNAVAILABLE" => "The fix catalogue is unavailable",
         "INVALID_RANGE" => "Advisory range could not be evaluated",
         "MISSING_RANGES" => "Advisory has no affected ranges",
         _ => return None,

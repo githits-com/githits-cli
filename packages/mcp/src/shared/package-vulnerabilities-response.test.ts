@@ -3665,12 +3665,17 @@ it("explains reviewed fixes at the visible finding or once above capped results"
   const sentence =
     "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
   const reasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
-  for (const hidden of [false, true])
+  for (const [hidden, mixed] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const)
     for (const gap of [false, true]) {
       const report = cloneFixture();
       const rows = report.security!.vulnerabilities!;
       const last = rows[rows.length - 1]!;
       if (!hidden) rows.splice(0, rows.length - 1);
+      if (mixed) rows[0]!.assessmentReasons = reasons;
       Object.assign(report.security!, {
         coverageGaps: gap
           ? [
@@ -3703,7 +3708,7 @@ it("explains reviewed fixes at the visible finding or once above capped results"
             surface,
             terminalWidth,
           }).replace(/\s+/g, " ");
-          expect(text.split(sentence)).toHaveLength(2);
+          expect(text.split(sentence)).toHaveLength(mixed ? 3 : 2);
           expect(text).not.toMatch(
             /FUTURE_REASON|incomplete|could not be determined/,
           );
@@ -3714,7 +3719,7 @@ it("explains reviewed fixes at the visible finding or once above capped results"
               text.indexOf(rows[0]!.osvId!),
             );
           } else
-            expect(text.indexOf(sentence)).toBeGreaterThan(
+            expect(text.lastIndexOf(sentence)).toBeGreaterThan(
               text.indexOf(last.osvId!),
             );
         }

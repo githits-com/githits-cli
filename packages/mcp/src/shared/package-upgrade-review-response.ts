@@ -1459,6 +1459,7 @@ function formatVulnerabilitySection(
     lines,
     "Added direct advisories",
     security.added,
+    security.target?.advisories,
     limit,
     width,
     useColors,
@@ -1469,6 +1470,7 @@ function formatVulnerabilitySection(
     lines,
     "Fixed direct advisories",
     security.removed,
+    security.current?.advisories,
     limit,
     width,
     useColors,
@@ -1479,6 +1481,7 @@ function formatVulnerabilitySection(
     lines,
     "Current direct advisories without a verified fix",
     security.notAddressed,
+    security.target?.advisories,
     limit,
     width,
     useColors,
@@ -1499,6 +1502,7 @@ function appendAdvisoryLines(
   lines: string[],
   label: string,
   advisories: UpgradeAdvisorySummary[],
+  assessed: UpgradeAdvisorySummary[] | undefined,
   limit: number,
   width: number,
   useColors: boolean,
@@ -1507,13 +1511,23 @@ function appendAdvisoryLines(
 ): void {
   if (advisories.length === 0) return;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
+  // Diff rows can lack the concrete version's assessment.
+  const notices = new Map(
+    assessed?.flatMap((row) => {
+      const notice = reviewedFixNotice(row.assessmentReasons);
+      return row.id && notice ? [[row.id, notice] as const] : [];
+    }),
+  );
   for (const advisory of advisories.slice(0, limit)) {
     const sources = publicationLinks.references(
       advisory.id,
       advisory.advisoryPublications,
     );
     const prefix = `    - ${formatAdvisoryPrefix(advisory)}${sources}`;
-    const prose = formatAdvisoryProse(advisory);
+    const prose = formatAdvisoryProse(
+      advisory,
+      advisory.id && notices.get(advisory.id),
+    );
     if (prose) {
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
     } else {
@@ -1534,7 +1548,10 @@ function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
   return `${id}${severity}${malicious}`;
 }
 
-function formatAdvisoryProse(advisory: UpgradeAdvisorySummary): string {
+function formatAdvisoryProse(
+  advisory: UpgradeAdvisorySummary,
+  versionNotice?: string,
+): string {
   const parts: string[] = [];
   const uncertainty = formatAssessmentUncertainty(
     advisory.assessmentStatus,
@@ -1543,7 +1560,7 @@ function formatAdvisoryProse(advisory: UpgradeAdvisorySummary): string {
   // Diff rows have no concrete report on the producer; NOT_ASSESSED adds no evidence.
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
-  const notice = reviewedFixNotice(advisory.assessmentReasons);
+  const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
   if (notice) parts.push(notice);
   const reasons = assessmentExplanations(advisory.assessmentReasons);
   if (reasons.length) parts.push(reasons.join("; "));

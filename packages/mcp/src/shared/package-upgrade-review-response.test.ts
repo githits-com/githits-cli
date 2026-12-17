@@ -1766,7 +1766,8 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
 
 it("explains reviewed fixes on affected upgrade advisories", () => {
   const row = structuredClone(formatterReview());
-  row.security.added[0]!.assessmentReasons = [
+  row.security.target!.advisories = [structuredClone(row.security.added[0]!)];
+  row.security.target!.advisories[0]!.assessmentReasons = [
     "REVIEWED_FIX_DISAGREEMENT",
     "FUTURE_REASON",
   ];

@@ -94,7 +94,12 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             {"finding_id":"FIXTURE-1","advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"},
             {"finding_id":"HIDDEN","advisory_id":"HIDDEN","source":"custom","advisory_url":"https://example.org/3"}]
     });
+    npm["security"]["target"] = json!({
+        "version":"2.0.0","assessment_status":"affected","affected_count":1,"unknown_count":0,
+        "non_affecting_count":0,"all_count":1,"advisories":[advisory]
+    });
     npm["security"]["introduced"] = json!([advisory]);
+    npm["security"]["introduced"][0]["assessment_reasons"] = json!([]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
         "assessment_status":"unknown","affected_count":0,"unknown_count":1,

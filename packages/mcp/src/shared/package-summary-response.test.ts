@@ -1427,7 +1427,7 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
       }).replace(/\s+/g, " ");
       expect(
         text.split(
-          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          "For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
         ),
       ).toHaveLength(2);
       expect(text).not.toMatch(

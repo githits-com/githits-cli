@@ -1287,10 +1287,13 @@ export function formatPackageVulnerabilitiesTerminal(
   const directRows = payload.advisories ?? [];
   const visible = visibleAdvisories(directRows, verbose, surface);
   const notices: string[] = [];
-  if (!visible.some((row) => reviewedFixNotice(row.assessmentReasons))) {
-    const hidden = directRows
-      .slice(visible.length)
-      .filter((row) => reviewedFixNotice(row.assessmentReasons));
+  const hidden = directRows
+    .slice(visible.length)
+    .filter((row) => reviewedFixNotice(row.assessmentReasons));
+  if (
+    hidden.length ||
+    !visible.some((row) => reviewedFixNotice(row.assessmentReasons))
+  ) {
     const notice =
       reviewedFixNotice(payload.summary.assessmentReasons) ??
       reviewedFixNotice(hidden[0]?.assessmentReasons);

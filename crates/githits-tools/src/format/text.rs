@@ -370,7 +370,11 @@ fn advisory_coverage(report: &PackageInfo, verbose: bool, width: usize) -> Vec<S
     if let Some(notice) = crate::vulnerabilities::reviewed_fix_notice(
         security.assessment_reasons.as_deref().unwrap_or_default(),
     ) {
-        lines.push(wrap(notice, width, true));
+        lines.push(wrap(
+            &format!("For at least one advisory, {notice}"),
+            width,
+            true,
+        ));
     }
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
     if !verbose

@@ -1075,7 +1075,7 @@ async fn overview_disagreement_does_not_change_completeness() {
             },
         );
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
+        assert_eq!(words.matches("For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
         assert!(!words.contains("incomplete") && !words.contains("future_reason"));
     }
 }
