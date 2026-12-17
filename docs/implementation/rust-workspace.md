@@ -18,6 +18,13 @@ stdio adapter validates the shared schema, calls the tool, and builds the MCP
 response and retry action. Credential and validation precedence stays specific
 to each transport. Each tool supplies its own request and formatting options.
 
+The CLI starts TLS preparation after credential lookup and client setup
+succeed for HTTPS tool and settings commands. A Tokio blocking task calls the same
+AWS-LC provider used by rustls. It does no network or credential work.
+Runtime shutdown waits for it before AWS-LC releases shared state. Actual TLS
+connections still perform their own random generation and verification.
+Local commands and stdio MCP requests skip this preparation.
+
 The binary's terminal module detects the width of the selected output stream
 and applies `NO_COLOR` to stdout. Commands retain their existing defaults for
 redirected output. The tool library accepts width and color as formatter inputs,
