@@ -726,20 +726,10 @@ async fn top_level_ref_failure_keeps_ordered_alternatives_and_original_message()
 }
 
 #[tokio::test]
-async fn grep_ref_evidence_handles_preparation_ambiguity_and_partial_metadata() {
-    for (fixture, expected) in [
-        (
-            r#"{"code":"REF_NOT_FOUND","repo_url":42,"git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
-            None,
-        ),
-        (
-            r#"{"code":"AMBIGUOUS_REF","repo_url":"https://github.com/x/y","git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
-            None,
-        ),
-        (
-            r#"{"code":"GREP_TARGET_PREPARATION_REQUIRED","detail":"Original message.","target_issues":[{"input_index":1,"reason":"repository_ref_not_found","retryable":false,"available_versions":[{"ref":"v2"}]}]}"#,
-            Some("github:x/y@v2"),
-        ),
+async fn grep_ref_evidence_handles_ambiguity_and_partial_metadata() {
+    for fixture in [
+        r#"{"code":"REF_NOT_FOUND","repo_url":42,"git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
+        r#"{"code":"AMBIGUOUS_REF","repo_url":"https://github.com/x/y","git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
     ] {
         let error =
             input(json!({"targets":[{"target":"npm:example@1.2.3"},{"target":"github:x/y@bad"}]}))
@@ -756,17 +746,7 @@ async fn grep_ref_evidence_handles_preparation_ambiguity_and_partial_metadata() 
                 .await
                 .unwrap_err();
         assert_eq!(error.code, "REF_NOT_FOUND");
-        assert_eq!(
-            error.corrected_ref_target("github:x/y@bad").as_deref(),
-            expected
-        );
-        if expected.is_none() {
-            assert_eq!(error.text(80, None), "Original message.");
-        } else {
-            assert_eq!(
-                error.details.unwrap()["targetIssues"][0]["available_versions"][0]["ref"],
-                "v2"
-            );
-        }
+        assert_eq!(error.corrected_ref_target("github:x/y@bad"), None);
+        assert_eq!(error.text(80, None), "Original message.");
     }
 }

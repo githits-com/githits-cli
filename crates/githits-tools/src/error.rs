@@ -229,7 +229,7 @@ impl ToolError {
         }
         let repo = d["repoUrl"].as_str()?;
         let requested = d["requestedRef"].as_str()?;
-        let refs = ["suggestedRefs", "availableRefs", "availableVersions"]
+        let refs = ["suggestedRefs", "availableRefs"]
             .into_iter()
             .filter_map(|key| d[key].as_array())
             .find(|items| !items.is_empty())?;

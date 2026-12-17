@@ -239,7 +239,7 @@ impl GrepSearch {
         let response = api
             .grep(self.request)
             .await
-            .map_err(|error| error::map(error, options.syntax, &targets))?;
+            .map_err(|error| error::map(error, options.syntax))?;
         validate_result(&response)?;
         let result = match self.format {
             Format::Json => {

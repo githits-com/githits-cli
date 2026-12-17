@@ -223,11 +223,6 @@ mod tests {
             );
         }
     }
-}
-
-#[cfg(test)]
-mod review_tests {
-    use super::*;
     fn missing() -> Failure {
         Failure {
             details: Some(
