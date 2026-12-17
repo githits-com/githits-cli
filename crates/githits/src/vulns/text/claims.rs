@@ -111,7 +111,7 @@ impl Text {
             ));
         }
         if claims["truncated"] == true {
-            self.add("    More publisher claims omitted by the source response.");
+            self.add("    Source response omitted publisher claims or original details.");
         }
     }
 }

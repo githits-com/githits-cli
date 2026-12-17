@@ -10,6 +10,7 @@ import {
 } from "../../packages/core-internal/src/services/advisory-test-helpers.js";
 import { readAdvisoryReports } from "./vulns.js";
 import { formatVulns } from "./vulns-format.js";
+import { publisherName } from "./vulns-publication-format.js";
 import { buildVulnsResponse } from "./vulns-response.js";
 
 // The same REST fixture qualifies both transports; only wire casing differs.
@@ -45,6 +46,71 @@ function lookup(group: unknown, mixed = false): AdvisoryLookup {
 }
 
 describe("package publisher claims", () => {
+  it.each(["constructor", "toString", "__proto__", "future_publisher"])(
+    "keeps open publisher names verbatim: %s",
+    (publisher) => {
+      expect(publisherName(publisher)).toBe(publisher);
+      const page = lookup(groups.claimOnly);
+      page.advisoryResult!.advisory!.advisoryPublications
+        .entries[0]!.sourcePublisher = publisher;
+      page.affectedPackages!.entries[0]!.publisherClaims!
+        .entries[0]!.sourcePublisher = publisher;
+      const text = formatVulns(
+        [{ inputId: page.requestedId, status: "success", lookup: page }],
+        { width: 40 },
+      ).replace(/\s+/g, " ");
+      expect(text).toContain(`${publisher}: https://www.cve.org/`);
+      expect(text).toContain(`Publisher claim: ${publisher} CVE-2026-146661`);
+    },
+  );
+  it("keeps a repeated current continuation failure retryable after prior-page deduplication", async () => {
+    const first = lookup(groups.claimOnly);
+    first.affectedPackages!.pageInfo = {
+      totalCount: 3,
+      hasNextPage: true,
+      endCursor: "second",
+    };
+    const second = lookup(groups.complex);
+    second.affectedPackages!.pageInfo = {
+      totalCount: 3,
+      hasNextPage: true,
+      endCursor: "third",
+    };
+    second.unknownDetails = [
+      {
+        section: "AFFECTED_PACKAGES",
+        code: "CLAIM_DETAIL_UNAVAILABLE",
+        message: "Could not reopen original.",
+        retryable: true,
+        candidateIds: null,
+        candidateIdsTruncated: null,
+      },
+    ];
+    const third = { ...structuredClone(second), affectedPackages: null };
+    const service = createMockAdvisoryService({
+      lookup: mock(async (_, __, after) => [
+        after === "third" ? third : after === "second" ? second : first,
+      ]),
+    });
+    const results = await readAdvisoryReports(
+      [first.requestedId],
+      false,
+      service,
+    );
+    const report = buildVulnsResponse(results).results[0]!;
+    expect(report.status).toBe("partial");
+    expect(report.coverage!.complete).toBe(false);
+    expect(report.packages).toHaveLength(2);
+    expect(report.diagnostics![0]).toMatchObject({
+      code: "CLAIM_DETAIL_UNAVAILABLE",
+      retryable: true,
+      section: "AFFECTED_PACKAGES",
+    });
+    expect(
+      report.diagnostics!.some((d) => d.code === "INCOMPLETE_PACKAGES"),
+    ).toBe(false);
+    expect(service.lookup).toHaveBeenCalledTimes(3);
+  });
   it.each([false, true])(
     "drains the real fourteen-group control in backend order (verbose=%s)",
     async (verbose) => {
@@ -145,7 +211,9 @@ describe("package publisher claims", () => {
           } else expect(text).not.toContain("Publisher claim:");
           if (name === "complex") {
             expect(text).toContain("Original detail unavailable.");
-            expect(text).toContain("More publisher claims omitted");
+            expect(text.replace(/\s+/g, " ")).toContain(
+              "Source response omitted publisher claims or original details.",
+            );
             expect(text.replace(/\s+/g, " ")).toContain(
               "through release-z (inclusive)",
             );

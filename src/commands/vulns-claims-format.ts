@@ -75,5 +75,5 @@ export function renderPublisherClaims(
       `    ${claims.entries.length - preview} more publisher claims; use --verbose.`,
     );
   if (claims.truncated)
-    add("    More publisher claims omitted by the source response.");
+    add("    Source response omitted publisher claims or original details.");
 }

@@ -145,24 +145,7 @@ impl Lookup {
     }
     fn append(&mut self, diagnostics: Vec<Diagnostic>, offset: usize) {
         for d in diagnostics {
-            let mut item = diagnostic(&d.code, &d.message, d.retryable);
-            item["section"] = json!(match d.section.as_str() {
-                "advisory" => "ADVISORY",
-                "advisory_result" => "ADVISORY_RESULT",
-                "affected_packages" => "AFFECTED_PACKAGES",
-                "github_project" => "GITHUB_PROJECT",
-                other => other,
-            });
-            if let Some(index) = d
-                .path
-                .as_deref()
-                .and_then(|path| path.strip_prefix("/affected_packages/entries/"))
-                .and_then(|tail| tail.split('/').next()?.parse::<usize>().ok())
-                .and_then(|n| n.checked_add(offset))
-            {
-                item["packageIndex"] = json!(index);
-            }
-            candidates(&mut item, d.candidate_ids, d.candidate_ids_truncated);
+            let item = advisory_diagnostic(d, offset);
             if !self.diagnostics.contains(&item) {
                 self.diagnostics.push(item);
             }
@@ -248,6 +231,29 @@ impl Lookup {
     }
 }
 
+/// Project the current page's diagnostic before result-level deduplication.
+fn advisory_diagnostic(d: Diagnostic, offset: usize) -> Value {
+    let mut item = diagnostic(&d.code, &d.message, d.retryable);
+    item["section"] = json!(match d.section.as_str() {
+        "advisory" => "ADVISORY",
+        "advisory_result" => "ADVISORY_RESULT",
+        "affected_packages" => "AFFECTED_PACKAGES",
+        "github_project" => "GITHUB_PROJECT",
+        other => other,
+    });
+    if let Some(index) = d
+        .path
+        .as_deref()
+        .and_then(|path| path.strip_prefix("/affected_packages/entries/"))
+        .and_then(|tail| tail.split('/').next()?.parse::<usize>().ok())
+        .and_then(|n| n.checked_add(offset))
+    {
+        item["packageIndex"] = json!(index);
+    }
+    candidates(&mut item, d.candidate_ids, d.candidate_ids_truncated);
+    item
+}
+
 async fn lookup(api: &ApiClient, request: AdvisoryRequest<'_>) -> Lookup {
     let id = request.id();
     let mut result = Lookup::default();
@@ -295,21 +301,23 @@ async fn lookup(api: &ApiClient, request: AdvisoryRequest<'_>) -> Lookup {
         };
         let offset = connection.entries.len();
         let Some(packages) = page.affected_packages else {
-            let before = result.diagnostics.len();
-            result.append(page.diagnostics, offset);
-            let failure = if before == result.diagnostics.len() {
+            // Select the current failure before accumulated diagnostics are deduplicated.
+            let failure = if page.diagnostics.is_empty() {
                 diagnostic(
                     "INCOMPLETE_PACKAGES",
                     "Package continuation failed; earlier evidence is retained.",
                     false,
                 )
             } else {
-                let i = result.diagnostics[before..]
+                let index = page
+                    .diagnostics
                     .iter()
-                    .position(|d| d["section"] == "AFFECTED_PACKAGES")
+                    .position(|d| d.section == "affected_packages")
                     .unwrap_or(0);
-                result.diagnostics.remove(before + i)
+                advisory_diagnostic(page.diagnostics.remove(index), offset)
             };
+            result.append(page.diagnostics, offset);
+            result.diagnostics.retain(|d| d != &failure);
             result.diagnostics.insert(0, failure);
             return result;
         };

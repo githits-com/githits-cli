@@ -35,6 +35,8 @@ the original's provenance when it cannot be reopened; an empty entries list
 means no claims were returned, subject to affected-packages diagnostics. An
 absent container means the server did not supply the additive field. Backend
 claim truncation is independent of package pagination and is always retained.
+It can mean omitted originals or unavailable original detail, so text describes
+both possibilities without asserting that additional claim links were omitted.
 
 Default text shows publisher attribution, original version strings, declared
 status and bounds (the lower `version` is inclusive when an upper bound is

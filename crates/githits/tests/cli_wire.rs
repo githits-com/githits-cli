@@ -6503,7 +6503,7 @@ fn advisory_package_claims_preserve_shared_raw_fixture_in_both_modes() {
                         if name == "complex" {
                             for expected in [
                                 "Original detail unavailable.",
-                                "More publisher claims omitted",
+                                "Source response omitted publisher claims or original details.",
                                 "through release-z (inclusive)",
                                 "At release-d: affected",
                             ] {
@@ -6633,4 +6633,51 @@ fn advisory_dense_claims_match_the_live_fourteen_group_fixture() {
         }
         server.join().unwrap();
     }
+}
+
+#[test]
+fn advisory_failed_continuation_keeps_a_repeated_current_diagnostic_retryable() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for index in 0..3 {
+            let mut page: Value = serde_json::from_str(ADVISORY).unwrap();
+            page["affected_packages"]["page_info"] = json!({"total_count":3,"has_next_page":true,"end_cursor":format!("page-{}", index + 1)});
+            if index > 0 {
+                page["diagnostics"] = json!([{"section":"affected_packages","code":"CLAIM_DETAIL_UNAVAILABLE","message":"Could not reopen original.","retryable":true,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]);
+            }
+            if index == 2 {
+                page["affected_packages"] = Value::Null;
+            }
+            let mut stream = accept_fixture_client(&listener);
+            let request = read_request(&mut stream);
+            let query = if index == 0 {
+                String::new()
+            } else {
+                format!("?after=page-{index}")
+            };
+            assert!(request.starts_with(&format!("GET /v1/vulnerabilities/CVE-valid{query} ")));
+            respond(&mut stream, "200 OK", &page.to_string());
+        }
+    });
+    let output = without_npm_update_check()
+        .env("GITHITS_API_TOKEN", "fixture")
+        .env("GITHITS_PUBLIC_API_URL", base)
+        .args(["vulns", "CVE-valid", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = &report["results"][0];
+    assert_eq!(report["status"], "partial");
+    assert_eq!(report["coverage"]["complete"], false);
+    assert_eq!(report["packages"].as_array().unwrap().len(), 2);
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["code"], "CLAIM_DETAIL_UNAVAILABLE");
+    assert_eq!(diagnostics[0]["retryable"], true);
+    assert_eq!(diagnostics[0]["section"], "AFFECTED_PACKAGES");
+    assert_eq!(diagnostics[0]["message"], "Could not reopen original.");
+    server.join().unwrap();
 }

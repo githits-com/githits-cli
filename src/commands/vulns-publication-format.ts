@@ -21,16 +21,18 @@ export function renderSourceText(
 }
 /** Use one publisher label vocabulary for original and package claim attribution. */
 export function publisherName(sourcePublisher: string): string {
-  return (
-    (
-      {
-        CVE_LIST: "CVE List",
-        GITHUB_PROJECT: "GitHub",
-        OSV: "OSV",
-        VCPKG: "vcpkg",
-      } as Record<string, string>
-    )[sourcePublisher] ?? sourcePublisher
-  );
+  switch (sourcePublisher) {
+    case "CVE_LIST":
+      return "CVE List";
+    case "GITHUB_PROJECT":
+      return "GitHub";
+    case "OSV":
+      return "OSV";
+    case "VCPKG":
+      return "vcpkg";
+    default:
+      return sourcePublisher;
+  }
 }
 function name(a: VulnsPublicationAffected): string {
   const pkg = a.package;
