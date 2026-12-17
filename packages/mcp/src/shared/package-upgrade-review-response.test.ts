@@ -1952,6 +1952,13 @@ it("shows a bundled component and a reviewed fix disagreement once each in the s
 
 it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
   const backend = structuredClone(backendResponse);
+  backend.reviews[0]!.unknownDetails = [
+    {
+      section: "TRANSITIVE_SECURITY",
+      code: "transitive_dependencies_unresolved",
+      message: "Dependency graph incomplete.",
+    },
+  ];
   const security = backend.reviews[0]!.security;
   security.added = [];
   security.current!.assessmentStatus = "AFFECTED";
@@ -2001,7 +2008,7 @@ it("distinguishes hidden upgrade findings from a clean version or dependency tre
           "Target: No finding matches the severity filter.",
         );
         expect(text).toContain(
-          "No dependency finding matches the severity filter.",
+          "Dependency check incomplete. No confirmed dependency finding matches the severity filter.",
         );
         expect(text).toContain(
           `Lower ${surface === "cli" ? "--min-severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
@@ -2044,4 +2051,15 @@ it("ranks a publisher label without inventing a numeric score", async () => {
   const text = await renderUpgradeReview(service, request, { json: false });
   expect(text.indexOf("HIGH high")).toBeGreaterThan(-1);
   expect(text.indexOf("HIGH high")).toBeLessThan(text.indexOf("MEDIUM"));
+});
+
+it("labels batch triage deltas as severity matches", () => {
+  const response = formatterResponse([
+    formatterReview(),
+    formatterReview({ name: "other" }),
+  ]);
+  response.filter = { minSeverity: "critical" };
+  const text = formatPackageUpgradeReviewTerminal(response, { verbose: true });
+  expect(text).toContain("direct matches:");
+  expect(text).toContain("transitive matches:");
 });

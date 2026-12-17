@@ -105,7 +105,10 @@ impl VulnerabilityOutcome {
             if self.filtered_zero() {
                 let affected = self.summary.assessment_status == "affected"
                     || self.summary.current_version_affected == Some(true);
-                let headline = if self.advisories.is_empty() {
+                let headline = if self.advisories.is_empty()
+                    && self.summary.non_affecting_vulnerability_count == 0
+                    && self.summary.unknown_vulnerability_count == 0
+                {
                     no_severity_match(affected)
                 } else if affected {
                     "This version is affected, but no affected finding matches the severity filter."
@@ -730,10 +733,12 @@ impl VulnerabilityOutcome {
         let versions = graph.resolved_version_count;
         let mut lines = vec!["Resolved dependencies".into()];
         if self.query.min_severity.is_some() && count == 0 {
-            let message = if graph
-                .advisories
-                .as_ref()
-                .is_some_and(|page| page.total_count > 0)
+            let message = if graph.non_affecting_finding_count > 0
+                || graph.unknown_finding_count > 0
+                || graph
+                    .advisories
+                    .as_ref()
+                    .is_some_and(|page| page.total_count > 0)
             {
                 "No affected dependency finding matches the severity filter."
             } else {

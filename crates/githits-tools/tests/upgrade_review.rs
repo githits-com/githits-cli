@@ -152,7 +152,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 "model":"fixture","formulation":"v1","ambiguous":false}}]
     });
     npm["risk_coverage"]["versions_not_assessed"] = json!(1);
-    let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    let mut go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    go_response["security"] = Value::Null;
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":3,"reviews":[npm,go_response,npm]}),
@@ -314,6 +315,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 "{words}"
             );
             assert!(!words.contains("future_reason"));
+            assert!(
+                words.contains("direct matches:") && words.contains("transitive matches:"),
+                "{words}"
+            );
+            assert!(
+                words.contains("Filter severity >= high Security assessment unavailable"),
+                "{words}"
+            );
         }
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
@@ -596,6 +605,8 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
     let payload = outcome.json();
     let examples = &payload["reviews"][0]["security"]["targetExamples"];
     assert_eq!(examples[0]["summary"], "Multipart parser DoS");
+    assert_eq!(examples[0]["severityLabel"], "high");
+    assert!(examples[0].get("severity").is_none());
     assert!(examples[1].get("summary").is_none());
     assert_eq!(examples.as_array().unwrap().len(), 2);
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
@@ -1037,6 +1048,7 @@ async fn upgrade_support_ignores_terminal_controls_during_layout() {
 #[tokio::test]
 async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
     let mut row = review("npm", "ws", "8.20.0", "8.20.1");
+    row["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
     for (side, version, status) in [
         ("current", "8.20.0", "affected"),
         ("target", "8.20.1", "non_affecting"),
@@ -1108,7 +1120,7 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                     "{text}"
                 );
                 assert!(
-                    text.contains("No dependency finding matches the severity filter."),
+                    text.contains("Dependency check incomplete. No confirmed dependency finding matches the severity filter."),
                     "{text}"
                 );
                 assert!(text.contains(&format!(

@@ -2287,17 +2287,33 @@ async fn filtered_zero_distinguishes_affected_from_no_matches() {
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
     };
-    for affected in [false, true] {
+    for (status, projected, headline) in [
+        (
+            "affected",
+            Some("AFFECTED"),
+            "This version is affected, but no finding matches the severity filter.",
+        ),
+        (
+            "non_affecting",
+            None,
+            "No finding matches the severity filter.",
+        ),
+        (
+            "unknown",
+            Some("UNKNOWN"),
+            "No affected finding matches the severity filter.",
+        ),
+    ] {
         let mut report = page(&[], 0, None, false);
         summary(&mut report, 0, &[]);
         report["filters"]["min_severity"] = json!("critical");
         let s = &mut report["vulnerabilities"]["summary"];
-        s["assessment_status"] = json!(if affected {
-            "affected"
-        } else {
-            "non_affecting"
-        });
+        s["assessment_status"] = json!(status);
         s["current_version_affected"] = json!(false);
+        if status == "unknown" {
+            s["unknown_vulnerability_count"] = json!(1);
+            s["all_vulnerability_count"] = json!(1);
+        }
         report["vulnerabilities"]["transitive"] = json!({
             "resolved_version_count":49,"affected_package_count":0,"affected_finding_count":0,
             "non_affecting_finding_count":1,"unknown_finding_count":0,
@@ -2316,12 +2332,9 @@ async fn filtered_zero_distinguishes_affected_from_no_matches() {
         let data = outcome.json();
         assert_eq!(
             data["summary"]["affected"].as_bool(),
-            affected.then_some(true)
+            (status == "affected").then_some(true)
         );
-        assert_eq!(
-            data["summary"]["assessmentStatus"].as_str(),
-            affected.then_some("AFFECTED")
-        );
+        assert_eq!(data["summary"]["assessmentStatus"].as_str(), projected);
         assert_eq!(data["summary"]["total"], 0);
         assert_eq!(data["filter"]["minSeverity"], "critical");
         for (syntax, flag) in [(Cli, "--severity"), (Mcp, "min_severity")] {
@@ -2333,16 +2346,9 @@ async fn filtered_zero_distinguishes_affected_from_no_matches() {
                     verbose: false,
                 });
                 let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains(headline), "{text}");
                 assert!(
-                    text.contains(if affected {
-                        "This version is affected, but no finding matches the severity filter."
-                    } else {
-                        "No finding matches the severity filter."
-                    }),
-                    "{text}"
-                );
-                assert!(
-                    text.contains("No dependency finding matches the severity filter."),
+                    text.contains("No affected dependency finding matches the severity filter."),
                     "{text}"
                 );
                 assert!(text.contains("49 resolved package versions checked."));

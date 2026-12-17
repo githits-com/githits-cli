@@ -128,11 +128,7 @@ impl Text {
             &position.map_or_else(|| id.clone(), |p| format!("#{p} {id}")),
             "1;36",
         );
-        if let Some(s) = &r.security {
-            self.security(r, s);
-        } else {
-            self.line("Security assessment unavailable", "33");
-        }
+        self.security(r);
         self.lifecycle(r, false);
         self.deprecation(r);
         if !r.unknown_details.is_empty() {
@@ -497,7 +493,12 @@ impl Text {
             .collect::<Vec<_>>()
             .join(" / ");
         let mut direct = format!(
-            "direct vulnerabilities: {} added / {} without a verified fix{uncertainty}",
+            "{}: {} added / {} without a verified fix{uncertainty}",
+            if self.min_severity.is_some() {
+                "direct matches"
+            } else {
+                "direct vulnerabilities"
+            },
             display_count(security.and_then(|value| count(&value.introduced)), "?"),
             display_count(security.and_then(|value| count(&value.unchanged)), "?"),
         );
@@ -513,9 +514,19 @@ impl Text {
                 || "transitive: not checked".into(),
                 |value| {
                     format!(
-                        "transitive: {} added / {} still affected",
+                        "{}: {} added / {} {}",
+                        if self.min_severity.is_some() {
+                            "transitive matches"
+                        } else {
+                            "transitive"
+                        },
                         value.introduced_package_details.total_count,
-                        value.still_affected_package_details.total_count
+                        value.still_affected_package_details.total_count,
+                        if self.min_severity.is_some() {
+                            "remaining"
+                        } else {
+                            "still affected"
+                        }
                     )
                 },
             );
@@ -821,9 +832,7 @@ impl Text {
             }
         }
         self.guides(review, "  ");
-        if let Some(security) = &review.security {
-            self.security(review, security);
-        }
+        self.security(review);
         if !batch {
             self.advisory_sources();
         }
@@ -841,20 +850,10 @@ impl Text {
         }
     }
 
-    fn severity_filter(
-        &mut self,
-        evidence: &UpgradeSecurity,
-        level: githits_api::VulnerabilitySeverity,
-    ) {
+    fn severity_filter(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
         use crate::vulnerabilities::{
-            NO_DEPENDENCY_MATCH, no_severity_match, severity_filter_hint, severity_name,
+            NO_DEPENDENCY_MATCH, no_severity_match, severity_filter_hint,
         };
-        self.wrapped(
-            "  ",
-            &format!("Filter  severity >= {}", severity_name(level)),
-            "    ",
-            "",
-        );
         let empty = |side: &UpgradeVersionSecurity| {
             (side.affected_count == 0
                 && !matches!(
@@ -883,7 +882,12 @@ impl Text {
             }
         });
         if let Some(prefix) = dependencies {
-            self.wrapped(prefix, NO_DEPENDENCY_MATCH, "    ", "");
+            let message = if super::project::incomplete(review, "transitive_security") {
+                "Dependency check incomplete. No confirmed dependency finding matches the severity filter."
+            } else {
+                NO_DEPENDENCY_MATCH
+            };
+            self.wrapped(prefix, message, "    ", "");
         }
         if current.is_some() || target.is_some() || dependencies.is_some() {
             let option = match self.options.syntax {
@@ -894,12 +898,30 @@ impl Text {
         }
     }
 
-    fn security(&mut self, review: &UpgradeReview, evidence: &UpgradeSecurity) {
+    fn security(&mut self, review: &UpgradeReview) {
+        if review.security.is_none() && self.options.verbose && self.min_severity.is_none() {
+            return;
+        }
         if self.options.verbose {
             self.section("Security", "1");
         }
         if let Some(level) = self.min_severity {
-            self.severity_filter(evidence, level);
+            self.wrapped(
+                "  ",
+                &format!(
+                    "Filter severity >= {}",
+                    crate::vulnerabilities::severity_name(level)
+                ),
+                "    ",
+                "",
+            );
+        }
+        let Some(evidence) = &review.security else {
+            self.line("Security assessment unavailable", "33");
+            return;
+        };
+        if self.min_severity.is_some() {
+            self.severity_filter(review, evidence);
         }
         let current = evidence.current.as_ref().map(|value| value.affected_count);
         let target = evidence.target.as_ref().map(|value| value.affected_count);

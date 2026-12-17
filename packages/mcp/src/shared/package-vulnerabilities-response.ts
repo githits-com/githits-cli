@@ -1434,7 +1434,11 @@ export function formatPackageVulnerabilitiesTerminal(
     lines.push(...filterLines);
     if (filteredZero) {
       const affected = payload.summary.affected === true;
-      const headline = payload.advisories?.length
+      const otherMatches =
+        payload.advisories?.length ||
+        payload.summary.nonAffectingVulnerabilityCount ||
+        payload.summary.unknownVulnerabilityCount;
+      const headline = otherMatches
         ? affected
           ? "This version is affected, but no affected finding matches the severity filter."
           : "No affected finding matches the severity filter."
@@ -3159,7 +3163,9 @@ function formatTransitiveAuditTerminal(
   const filteredZero = options.severityFiltered && affectedCount === 0;
   if (filteredZero) {
     const message =
-      occurrenceCount === 0
+      occurrenceCount === 0 &&
+      !audit.summary.unknownCount &&
+      !audit.summary.nonAffectingCount
         ? noDependencyMatch
         : "No affected dependency finding matches the severity filter.";
     lines.push(...wrapFreeText(message, width));

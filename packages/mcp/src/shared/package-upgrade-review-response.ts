@@ -357,14 +357,7 @@ function summarizeReview(
   } = row;
   const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
   const incomplete = (section: string): true | undefined =>
-    unknownDetails?.some(
-      (u) =>
-        u.section === section &&
-        (section === "TRANSITIVE_SECURITY"
-          ? u.code === "transitive_vulnerability_checks_incomplete" ||
-            u.code === "transitive_dependencies_unresolved"
-          : u.code === "vulnerability_checks_incomplete"),
-    ) || undefined;
+    incompleteCoverage(unknownDetails, section);
   const assessment = (side: "current" | "target") => {
     const v = s[side];
     if (!v) return undefined;
@@ -586,6 +579,22 @@ function compareAdvisories(
   );
 }
 
+function incompleteCoverage(
+  unknownDetails: PackageUpgradeUnknownEvidence[] | undefined,
+  section: string,
+): true | undefined {
+  return (
+    unknownDetails?.some(
+      (u) =>
+        u.section === section &&
+        (section === "TRANSITIVE_SECURITY"
+          ? u.code === "transitive_vulnerability_checks_incomplete" ||
+            u.code === "transitive_dependencies_unresolved"
+          : u.code === "vulnerability_checks_incomplete"),
+    ) || undefined
+  );
+}
+
 interface FilteredSecurity {
   current?: { affectedCount: number; assessmentStatus?: string };
   target?: { affectedCount: number; assessmentStatus?: string };
@@ -607,7 +616,10 @@ function omitFilteredNegatives(
 
 function appendSeverityFilter(
   lines: string[],
-  security: FilteredSecurity,
+  review: {
+    security: FilteredSecurity;
+    unknownDetails?: PackageUpgradeUnknownEvidence[];
+  },
   options: FormatPackageUpgradeReviewTerminalOptions,
 ): void {
   if (!options.minSeverity) return;
@@ -615,7 +627,7 @@ function appendSeverityFilter(
   const write = (value: string): void =>
     appendWrappedText(lines, "  ", value, width, "    ");
   write(`Filter  severity >= ${options.minSeverity}`);
-  const { current, target, transitive } = security;
+  const { current, target, transitive } = review.security;
   const empty = (side: FilteredSecurity["current"]): string | undefined =>
     side?.affectedCount === 0 &&
     side.assessmentStatus !== "NOT_ASSESSED" &&
@@ -638,7 +650,10 @@ function appendSeverityFilter(
         ? ""
         : currentEmpty
           ? "Current: "
-          : "Target: ") + noDependencyMatch,
+          : "Target: ") +
+        (incompleteCoverage(review.unknownDetails, "TRANSITIVE_SECURITY")
+          ? "Dependency check incomplete. No confirmed dependency finding matches the severity filter."
+          : noDependencyMatch),
     );
   if (before || after || currentEmpty || targetEmpty)
     write(
@@ -676,7 +691,7 @@ function compactText(
     line(
       `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
     );
-    appendSeverityFilter(lines, s, options);
+    appendSeverityFilter(lines, r, options);
     appendWrappedText(
       lines,
       "  Direct: ",
@@ -1533,7 +1548,7 @@ function formatVulnerabilitySection(
   const width = normaliseTerminalWidth(options.terminalWidth);
   const useColors = options.useColors === true;
   const lines = [sectionTitle("Security", useColors)];
-  appendSeverityFilter(lines, security, options);
+  appendSeverityFilter(lines, review, options);
   appendWrappedText(
     lines,
     "  Direct: ",
@@ -2130,9 +2145,9 @@ function formatBatchTriage(
       })
       .filter(Boolean)
       .join(" / ");
-    const security = `direct vulnerabilities: ${review.security.added.length} added / ${review.security.notAddressed.length} without a verified fix${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}${target ? "" : " / target assessment unavailable"}`;
+    const security = `${options.minSeverity ? "direct matches" : "direct vulnerabilities"}: ${review.security.added.length} added / ${review.security.notAddressed.length} without a verified fix${uncertainty}${assessmentText ? ` / ${assessmentText}` : ""}${target ? "" : " / target assessment unavailable"}`;
     const transitiveText = transitive
-      ? `transitive: ${transitive.introducedPackageDetailsTotalCount} added / ${transitive.stillAffectedPackageDetailsTotalCount} still affected`
+      ? `${options.minSeverity ? "transitive matches" : "transitive"}: ${transitive.introducedPackageDetailsTotalCount} added / ${transitive.stillAffectedPackageDetailsTotalCount} ${options.minSeverity ? "remaining" : "still affected"}`
       : "transitive: not checked";
     const dependencyCount = review.dependencyChanges
       ? [

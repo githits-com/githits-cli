@@ -3799,3 +3799,25 @@ it("keeps an affected verdict when a severity filter hides every finding", () =>
       }
   }
 });
+
+it("distinguishes no affected matches from findings in other scopes", () => {
+  const report = transitiveVulnerabilityFixture();
+  report.security!.unknownVulnerabilityCount =
+    report.security!.allVulnerabilityCount = 1;
+  Object.assign(report.transitive!, {
+    affectedCount: 0,
+    unknownCount: 1,
+    totalCount: 1,
+    packageCount: 0,
+    occurrenceCount: 0,
+    packages: [],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(text).toContain("No affected finding matches the severity filter.");
+  expect(text).toContain(
+    "No affected dependency finding matches the severity filter.",
+  );
+  expect(text).toContain("--scope unknown");
+});

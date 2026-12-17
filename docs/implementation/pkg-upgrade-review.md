@@ -86,7 +86,8 @@ off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 unfiltered, while the other values map to CVSS 4, 7 and 9.
 For active filters, label direct and transitive counts as matches. Identify
 the current or target release when only one side has no matches, and preserve
-an explicit affected status even at zero matches. Explain how to include
+an explicit affected status even at zero matches. Incomplete dependency
+checks qualify zeroes as no confirmed matches. Explain how to include
 lower ratings and unrated findings. Compact JSON reports the threshold under
 `checks.minSeverity` and verbose JSON echoes active thresholds under
 `filter.minSeverity`. A target advisory with only a severity label ranks at
