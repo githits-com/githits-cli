@@ -14,6 +14,7 @@ import type {
 import {
   buildPackageUpgradeReview,
   formatPackageUpgradeReviewTerminal,
+  renderUpgradeReview,
 } from "./package-upgrade-review-response.js";
 
 const ANSI_SGR_PATTERN = new RegExp(
@@ -1760,5 +1761,70 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
     expect(text.match(/Source: endoflife.date/g)).toHaveLength(1);
     expect(text).not.toContain("deprecation unknown");
     expect(text).not.toContain("fixes may no longer arrive");
+  }
+});
+
+it("distinguishes known target findings from fixes that could not be checked", async () => {
+  const backend = structuredClone(backendResponse);
+  const component = {
+    component: "libxml2",
+    currentVersions: ["2.12.9"],
+    targetVersions: ["2.14.6"],
+    fixedCount: 2,
+    notAddressedCount: 1,
+    introducedCount: 1,
+    targetAffectedCount: 12,
+  };
+  const rows = [
+    component,
+    {
+      ...component,
+      component: "TLS",
+      currentVersions: [],
+      targetVersions: null,
+      targetAffectedCount: null,
+      introducedCount: 0,
+    },
+  ];
+  backend.reviews[0]!.security.bundledComponents = [
+    ...rows,
+    {
+      ...component,
+      component: "silent",
+      fixedCount: 0,
+      notAddressedCount: 0,
+      introducedCount: 0,
+      targetAffectedCount: 0,
+    },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    const text = await renderUpgradeReview(service, request, {
+      json: false,
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      "Bundled: libxml2 2.12.9 -> 2.14.6, 2 fixed, 1 introduced, 12 left",
+    );
+    expect(text).toContain(
+      "Bundled: TLS not found -> unknown, 2 fixed, target count unknown",
+    );
+    expect(text.includes("1 without a verified fix, 0 introduced")).toBe(
+      verbose,
+    );
+    expect(text).not.toContain("silent");
+    const result = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(result.reviews[0].security.bundledComponents).toEqual(rows);
   }
 });

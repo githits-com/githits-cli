@@ -3,6 +3,7 @@ import type {
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
   ChangelogStatement,
   PackageIntelligenceService,
+  PackageUpgradeBundledComponent,
   PackageUpgradeChangelogRiskCoverage,
   PackageUpgradeReviewParams,
   PackageUpgradeSummaryResponse,
@@ -92,6 +93,7 @@ export interface VersionVulnerabilitySummary {
 }
 
 export interface UpgradeSecurity {
+  bundledComponents?: PackageUpgradeBundledComponent[];
   current?: VersionVulnerabilitySummary;
   target?: VersionVulnerabilitySummary;
   added: UpgradeAdvisorySummary[];
@@ -470,6 +472,7 @@ function summarizeReview(
       target: assessment("target"),
       addedCount: s.added.length,
       fixedCount: s.removed.length,
+      bundledComponents: affectedComponents(s.bundledComponents),
       notAddressedCount: s.notAddressed.length,
       targetExamples: examples?.length ? examples : undefined,
       targetExamplesOmitted: targets
@@ -600,6 +603,7 @@ function compactText(
         .join(" | "),
       width,
     );
+    appendBundledComponents(lines, s.bundledComponents, width, false);
     for (const side of ["current", "target"] as const) {
       const v = s[side];
       if (!v) continue;
@@ -862,6 +866,7 @@ function normaliseBackendSecurity(
     target: security.target
       ? normaliseBackendVersionVulnerabilitySummary(security.target)
       : undefined,
+    bundledComponents: affectedComponents(security.bundledComponents),
     added: security.added.map(normaliseBackendAdvisory),
     removed: security.removed.map(normaliseBackendAdvisory),
     notAddressed: security.notAddressed.map(normaliseBackendAdvisory),
@@ -1375,6 +1380,54 @@ function formatDeprecationLine(
   return lines.length > 1 ? lines : undefined;
 }
 
+function affectedComponents(rows?: PackageUpgradeBundledComponent[]) {
+  return rows?.filter(
+    (row) =>
+      row.fixedCount > 0 ||
+      row.notAddressedCount > 0 ||
+      row.introducedCount > 0 ||
+      (row.targetAffectedCount ?? 0) > 0,
+  );
+}
+
+function appendBundledComponents(
+  lines: string[],
+  rows: PackageUpgradeBundledComponent[] | undefined,
+  width: number,
+  verbose: boolean,
+): void {
+  const versions = (values: string[] | null): string =>
+    values === null
+      ? "unknown"
+      : values.length
+        ? values.map((v) => safeRiskText(v)).join(", ")
+        : "not found";
+  for (const row of rows ?? []) {
+    const left =
+      row.targetAffectedCount === null
+        ? "target count unknown"
+        : row.targetAffectedCount === 0
+          ? "none left"
+          : `${row.targetAffectedCount} left`;
+    const added = row.introducedCount
+      ? `, ${row.introducedCount} introduced`
+      : "";
+    appendWrappedText(
+      lines,
+      "  Bundled: ",
+      `${safeRiskText(row.component)} ${versions(row.currentVersions)} -> ${versions(row.targetVersions)}, ${row.fixedCount} fixed${added}, ${left}`,
+      width,
+    );
+    if (verbose)
+      appendWrappedText(
+        lines,
+        "    ",
+        `${row.notAddressedCount} without a verified fix${row.introducedCount ? "" : ", 0 introduced"}`,
+        width,
+      );
+  }
+}
+
 function formatVulnerabilitySection(
   review: UpgradeReview,
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -1395,6 +1448,12 @@ function formatVulnerabilitySection(
     security.added.length > 0 || security.notAddressed.length > 0
       ? (line) => attentionLine(line, useColors)
       : undefined,
+  );
+  appendBundledComponents(
+    lines,
+    security.bundledComponents,
+    width,
+    options.verbose === true,
   );
   for (const [label, summary] of [
     ["Current", security.current],

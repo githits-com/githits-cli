@@ -2695,6 +2695,12 @@ async function runUpgradeReviewCliSubset(
       identities: ["express"],
     },
     {
+      label: "bundled software",
+      cli: ["pypi:psycopg-binary@3.2.1..3.3.10"],
+      mcp: { ...pair("psycopg-binary", "3.2.1", "3.3.10"), registry: "pypi" },
+      identities: ["psycopg-binary"],
+    },
+    {
       label: "direct advisory evidence",
       cli: ["npm:lodash@4.17.15..4.17.21"],
       mcp: lodash,
@@ -2770,6 +2776,16 @@ async function runUpgradeReviewCliSubset(
           for (const row of actual.reviews) {
             assertRecord(row, context);
             assertRecord(row.security, context);
+            if (label === "bundled software") {
+              const components = row.security.bundledComponents;
+              assert(
+                Array.isArray(components) &&
+                  components.some(
+                    (item) => asComparisonRecord(item)?.component === "OpenSSL",
+                  ),
+                context,
+              );
+            }
             const examples = row.security.targetExamples;
             if (examples !== undefined) {
               assert(Array.isArray(examples) && examples.length <= 2, context);
@@ -2836,6 +2852,8 @@ async function runUpgradeReviewCliSubset(
                 actual.includes("Full evidence:")),
           `${context}: missing report headline`,
         );
+        if (label === "bundled software")
+          assert(actual.includes("Bundled: OpenSSL"), context);
         if (!mcp.verbose && identities.length > 1) {
           const rows = [
             ...actual.matchAll(
