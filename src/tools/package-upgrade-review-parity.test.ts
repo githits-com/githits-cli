@@ -962,6 +962,23 @@ describe("complete statement CLI/MCP parity", () => {
       expect(text).not.toContain("vulnerability_checks_incomplete");
     },
   );
+  it("routes confirmed target findings to the exact release on each host", async () => {
+    const { service, response } = evidenceService();
+    const target = response.reviews[0]!.security.target!;
+    target.affectedCount = target.allCount = 1;
+    target.advisories = [
+      { id: "GHSA-example", aliases: [], fixedIn: ["5.1.0"] },
+    ];
+    const cli = await cliText(
+      "npm:express@4.18.0..5.0.0",
+      {},
+      cliDeps({ packageIntelligenceService: service }),
+    );
+    expect(cli).toContain("githits pkg vulns npm:express@5.0.0");
+    expect(await mcpText(args, service)).toContain(
+      'pkg_vulns target="npm:express@5.0.0"',
+    );
+  });
   it("keeps bounded titles attached to ranked target examples on both hosts", async () => {
     const { service, response } = evidenceService();
     const target = response.reviews[0]!.security.target!;
@@ -1033,23 +1050,6 @@ describe("complete statement CLI/MCP parity", () => {
       );
     }
     expect(await mcpText(args, service)).not.toContain("No Summary Available");
-  });
-  it("routes confirmed target findings to the exact release on each host", async () => {
-    const { service, response } = evidenceService();
-    const target = response.reviews[0]!.security.target!;
-    target.affectedCount = target.allCount = 1;
-    target.advisories = [
-      { id: "GHSA-example", aliases: [], fixedIn: ["5.1.0"] },
-    ];
-    const cli = await cliText(
-      "npm:express@4.18.0..5.0.0",
-      {},
-      cliDeps({ packageIntelligenceService: service }),
-    );
-    expect(cli).toContain("githits pkg vulns npm:express@5.0.0");
-    expect(await mcpText(args, service)).toContain(
-      'pkg_vulns target="npm:express@5.0.0"',
-    );
   });
   it("groups repeated notices, keeps an exact retry and preserves legacy warnings", async () => {
     const { service, response } = evidenceService();
