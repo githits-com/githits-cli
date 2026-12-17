@@ -283,3 +283,51 @@ async fn reports_a_malformed_success_response() {
     ));
     wire.await.unwrap();
 }
+
+// Recorded public contract example, with the opaque cursor replaced.
+#[tokio::test]
+async fn selects_grep_evidence_in_the_query_even_on_continuation() {
+    use githits_api::GrepGroup::*;
+    let (url, capture) = server(200, include_str!("fixtures/grep-selected.json")).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let mut query = request(0);
+    query.fields = vec![ResolutionDetails, PathWarnings, IndexingEstimates];
+    query.cursor = Some("previous".to_owned());
+    let page = client.grep(query).await.unwrap();
+    let wire = capture.await.unwrap();
+    assert!(wire.starts_with(
+        "POST /v1/grep?fields=resolution_details%2Cpath_warnings%2Cindexing_estimates HTTP/1.1"
+    ));
+    let payload: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(payload.get("fields").is_none());
+    assert_eq!(payload["cursor"], "previous");
+    let rows = page.target_resolutions.unwrap();
+    assert_eq!(
+        rows[0]
+            .target_resolution
+            .served
+            .as_ref()
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("5.2.1")
+    );
+    assert!(page.path_warnings.unwrap().is_empty());
+    assert!(page.indexing_estimates.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn missing_selected_evidence_is_not_an_empty_array() {
+    use githits_api::GrepGroup::*;
+    for field in [ResolutionDetails, PathWarnings, IndexingEstimates] {
+        let (url, capture) = server(200, MIXED).await;
+        let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+        let mut query = request(0);
+        query.fields = vec![field];
+        assert!(matches!(
+            client.grep(query).await,
+            Err(GrepError::Transport(ApiError::MalformedResponse))
+        ));
+        capture.await.unwrap();
+    }
+}

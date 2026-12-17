@@ -1919,8 +1919,14 @@ it("selects the grep smoke subset and reports gaps without hiding mismatches", (
   expect(
     compareGrepJson({ hits: [{ line: 13 }], nextCursor: "other" }, expected),
   ).toEqual({
-    known: ["targetResolutions", "indexingEstimates", "pathWarnings"],
-    unexpected: ["hits.0.line", "nextCursor"],
+    known: [],
+    unexpected: [
+      "hits.0.line",
+      "nextCursor",
+      "targetResolutions",
+      "indexingEstimates",
+      "pathWarnings",
+    ],
   });
   expect(compareGrepJson({ ...expected, pathWarnings: [] }, expected)).toEqual({
     known: [],

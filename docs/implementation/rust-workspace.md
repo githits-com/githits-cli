@@ -506,8 +506,11 @@ first-page default of 30000 ms and sends a zero wait when continuing a page.
 Run `GrepSearch::run()` with the host's `GrepApi` and text options. JSON keeps
 the ordered result evidence and includes `contextClamping` when requested
 context was capped. Text uses the same sources, read locators and recovery
-facts. Logical target resolution, path warnings and indexing estimates are
-omitted until the public API supplies them.
+facts. The `fields` query selects resolution details for package release
+notes and for JSON containing package or repository inputs. Only exact and
+prefix package paths need path warnings. Both formats show pending work and
+use indexing estimates for retry waits, including on continuation pages.
+A missing selected array is a malformed response. An empty array is valid.
 
 ### Read
 
@@ -553,8 +556,10 @@ Read, list, grep and search preserve the repository, requested ref and ordered
 indexed and suggested alternatives supplied on lookup errors. Prefer suggested
 corrections to indexed refs. The host replays the original CLI arguments or
 identifies the matching MCP target fields. Changing refs drops the list or grep
-cursor. Status lookups have no target operand to replace. Preparation errors may include
-less evidence than successful inventory pages.
+cursor. Status lookups have no target operand to replace. For preparation failures, preserve the
+optional package, repository URL, indexing ref, alternatives, hint and
+duration independently. Use the total duration to choose the retry wait.
+Never extract missing evidence from the error message.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 
 ### Search and search status

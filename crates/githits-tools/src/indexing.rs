@@ -11,17 +11,22 @@ pub(crate) fn duration(value: &IndexingDuration) -> Value {
     })
 }
 
+fn compact(mut value: Value) -> Value {
+    value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    value
+}
+
+pub(crate) fn compact_duration(value: &IndexingDuration) -> Value {
+    compact(duration(value))
+}
+
 pub(crate) fn estimates(entries: &[IndexingWorkEstimate]) -> Vec<Value> {
     entries.iter().map(|row| {
-        let compact = |mut value: Value| {
-            value.as_object_mut().unwrap().retain(|_, v| !v.is_null());
-            value
-        };
         compact(json!({
             "kind": row.kind.to_ascii_uppercase(), "targets": row.targets,
             "repositoryUrl": row.repo_url, "commitSha": row.commit_sha,
             "unavailableReason": row.unavailable_reason.as_ref().map(|s| s.to_ascii_uppercase()),
-            "estimate": row.estimate.as_ref().map(duration).map(compact),
+            "estimate": row.estimate.as_ref().map(compact_duration),
         }))
     }).collect()
 }
@@ -47,7 +52,11 @@ pub(crate) fn wait(entries: &[IndexingWorkEstimate], single: Option<&IndexingDur
     })
 }
 
-pub(crate) fn duration_parts(lower: Option<u64>, upper: Option<u64>, elapsed: Option<u64>) -> Vec<String> {
+pub(crate) fn duration_parts(
+    lower: Option<u64>,
+    upper: Option<u64>,
+    elapsed: Option<u64>,
+) -> Vec<String> {
     let mut parts = Vec::new();
     if let (Some(low), Some(high)) = (lower, upper) {
         parts.push(format!("estimated total: {low}-{high}s"));
@@ -61,7 +70,11 @@ pub(crate) fn duration_parts(lower: Option<u64>, upper: Option<u64>, elapsed: Op
 }
 
 pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
-    let mut parts = duration_parts(value.and_then(|v| v.lower_seconds), value.and_then(|v| v.upper_seconds), value.and_then(|v| v.elapsed_seconds));
+    let mut parts = duration_parts(
+        value.and_then(|v| v.lower_seconds),
+        value.and_then(|v| v.upper_seconds),
+        value.and_then(|v| v.elapsed_seconds),
+    );
     match reason {
         Some("no_history") => parts.push("no estimate yet".into()),
         Some("unsupported_work") => parts.push("no estimate available".into()),

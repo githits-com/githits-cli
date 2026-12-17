@@ -109,7 +109,7 @@ async fn host_produces_typed_hit_json_with_no_synthetic_public_gap_fields() {
     assert_eq!(result["hits"][1]["__typename"], "GrepSiteHit");
     assert_eq!(result["hits"][1]["read"]["path"], Value::Null);
     for gap in ["targetResolutions", "pathWarnings", "indexingEstimates"] {
-        assert!(result.get(gap).is_none());
+        assert_eq!(result[gap], json!([]));
     }
 }
 
@@ -748,5 +748,30 @@ async fn grep_ref_evidence_handles_ambiguity_and_partial_metadata() {
         assert_eq!(error.code, "REF_NOT_FOUND");
         assert_eq!(error.corrected_ref_target("github:x/y@bad"), None);
         assert_eq!(error.text(80, None), "Original message.");
+    }
+}
+
+#[tokio::test]
+async fn path_warnings_use_matching_suggestions_once_in_both_formats() {
+    let mut page: Value = serde_json::from_str(MIXED).unwrap();
+    let warning = json!({"target":"npm:example@1.2.3","path":"packages/example/src/","repository_subpath":"packages/example","requested_input_indices":[0],"message":"Package root repeated","suggestions":[
+        {"target":"github:example/example","path":"ignore"},
+        {"target":"npm:example@1.2.3","path":"src/"}
+    ]});
+    page["path_warnings"] = json!([warning, warning]);
+    let body = page.to_string();
+    let expected = r#"Path is prefixed with package path "packages/example". Did you mean "src/"?"#;
+    for format in ["text", "json"] {
+        let output=input(json!({"format":format,"wait_timeout_ms":0,"targets":[{"target":"npm:example@1.2.3","path_selectors":[{"kind":"prefix","value":"packages/example/src/"}]}]}))
+            .prepare(GrepSyntax::Mcp).unwrap()
+            .run(&MockApi{result:Ok(&body),wait:0,cursor:None},options(GrepSyntax::Mcp)).await.unwrap();
+        if format == "text" {
+            assert_eq!(output.matches(&format!("Warning: {expected}")).count(), 1);
+        } else {
+            assert_eq!(
+                serde_json::from_str::<Value>(&output).unwrap()["pathWarnings"],
+                json!([expected])
+            );
+        }
     }
 }

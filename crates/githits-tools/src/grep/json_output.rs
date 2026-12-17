@@ -46,7 +46,9 @@ pub(super) fn format(result: &GrepResponse, adjustment: Option<&ContextClamping>
         json!({"inputIndex": entry.input_index, "target": entry.target, "targetResolution": resolution})
     }).collect::<Vec<_>>());
     output["pathWarnings"] = json!(super::text::warnings(result));
-    output["indexingEstimates"] = json!(crate::indexing::estimates(result.indexing_estimates.as_deref().unwrap_or_default()));
+    output["indexingEstimates"] = json!(crate::indexing::estimates(
+        result.indexing_estimates.as_deref().unwrap_or_default()
+    ));
     if let Some(adjustment) = adjustment {
         output["contextClamping"] = json!(adjustment);
     }

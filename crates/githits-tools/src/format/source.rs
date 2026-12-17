@@ -264,8 +264,10 @@ pub(crate) fn identity_json(value: &SourceIdentity) -> serde_json::Value {
 /// Logical grep resolutions and indexing errors omit absent package versions.
 /// Inventory success instead retains an explicit null on ref-only alternatives.
 pub(crate) fn alternatives(rows: &[githits_api::SourceAlternative]) -> Vec<serde_json::Value> {
-    rows.iter().map(|row| match &row.version {
-        Some(_) => serde_json::json!(row),
-        None => serde_json::json!({"ref": row.r#ref}),
-    }).collect()
+    rows.iter()
+        .map(|row| match &row.version {
+            Some(_) => serde_json::json!(row),
+            None => serde_json::json!({"ref": row.r#ref}),
+        })
+        .collect()
 }

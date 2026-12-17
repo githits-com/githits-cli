@@ -612,17 +612,22 @@ impl GrepApi for ApiClient {
         let http_request = if request.fields.is_empty() {
             http_request
         } else {
-            let fields = request.fields.iter().map(|field| match field {
-                GrepGroup::ResolutionDetails => "resolution_details",
-                GrepGroup::PathWarnings => "path_warnings",
-                GrepGroup::IndexingEstimates => "indexing_estimates",
-            }).collect::<Vec<_>>().join(",");
+            let fields = request
+                .fields
+                .iter()
+                .map(|field| match field {
+                    GrepGroup::ResolutionDetails => "resolution_details",
+                    GrepGroup::PathWarnings => "path_warnings",
+                    GrepGroup::IndexingEstimates => "indexing_estimates",
+                })
+                .collect::<Vec<_>>()
+                .join(",");
             http_request.query(&[("fields", fields)])
         };
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {
-            let page: GrepResponse = serde_json::from_slice(&response.bytes)
-                .map_err(|_| ApiError::MalformedResponse)?;
+            let page: GrepResponse =
+                serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
             if request.fields.iter().any(|field| match field {
                 GrepGroup::ResolutionDetails => page.target_resolutions.is_none(),
                 GrepGroup::PathWarnings => page.path_warnings.is_none(),

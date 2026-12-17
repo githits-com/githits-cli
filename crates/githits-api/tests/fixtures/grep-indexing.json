@@ -1,0 +1,115 @@
+{
+  "hits": [],
+  "targets": [],
+  "unavailable_targets": [
+    {
+      "input_index": 0,
+      "target": "github:git/git@v2.41.0-rc2",
+      "reason": "repository_indexing",
+      "retryable": true,
+      "progress_ref": "fixture-ref",
+      "suggested_site_targets": null,
+      "message": null,
+      "available_versions": null,
+      "requested_version": null,
+      "suggested_refs": null,
+      "available_refs": [
+        {
+          "ref": "v2.43.0",
+          "version": null
+        },
+        {
+          "ref": "v2.39.5",
+          "version": null
+        },
+        {
+          "ref": "v2.47.1",
+          "version": null
+        },
+        {
+          "ref": "HEAD",
+          "version": null
+        },
+        {
+          "ref": "c44beea485f0f2feaf460e2ac87fdd5608d63cf0",
+          "version": null
+        },
+        {
+          "ref": "v2.55.0",
+          "version": null
+        },
+        {
+          "ref": "v2.53.0",
+          "version": null
+        }
+      ]
+    }
+  ],
+  "traversal": "non_resumable_partial",
+  "next_cursor": null,
+  "total_matches": 0,
+  "target_resolutions": [
+    {
+      "input_index": 0,
+      "target": "github:git/git@v2.41.0-rc2",
+      "target_resolution": {
+        "requested": {
+          "kind": "repo_tag",
+          "repo_url": "https://github.com/git/git",
+          "git_ref": "v2.41.0-rc2",
+          "release_correspondence": null
+        },
+        "resolved_requested": {
+          "repo_url": "https://github.com/git/git",
+          "git_ref": "v2.41.0-rc2",
+          "commit_sha": "79bdd48716a4c455bdc8ffd91d57a18d5cd55baa",
+          "committed_at": "2023-05-24T20:55:19Z",
+          "release_correspondence": null
+        },
+        "freshness": "indexing",
+        "freshness_reason": "requested_ref_indexing",
+        "indexing_ref": "fixture-ref",
+        "available_versions": [],
+        "available_refs": [
+          {
+            "ref": "v2.43.0"
+          },
+          {
+            "ref": "v2.39.5"
+          },
+          {
+            "ref": "v2.47.1"
+          },
+          {
+            "ref": "HEAD"
+          },
+          {
+            "ref": "c44beea485f0f2feaf460e2ac87fdd5608d63cf0"
+          },
+          {
+            "ref": "v2.55.0"
+          },
+          {
+            "ref": "v2.53.0"
+          }
+        ],
+        "suggested_refs": []
+      }
+    }
+  ],
+  "indexing_estimates": [
+    {
+      "kind": "repository",
+      "targets": ["github:git/git@v2.41.0-rc2"],
+      "repo_url": "https://github.com/git/git",
+      "commit_sha": "79bdd48716a4c455bdc8ffd91d57a18d5cd55baa",
+      "estimate": {
+        "lower_seconds": 5,
+        "upper_seconds": 15,
+        "sample_count": 5,
+        "source": "same_repository_refs"
+      }
+    }
+  ],
+  "path_warnings": []
+}
