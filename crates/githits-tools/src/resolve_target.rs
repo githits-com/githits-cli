@@ -260,7 +260,7 @@ fn project_target(target: &ResolveTargetCandidate) -> Value {
         "groupKey": target.group_key,
         "name": target.display_name,
         "description": target.description,
-        "registry": target.registry,
+        "registry": target.registry.as_deref().map(str::to_lowercase),
         "packageName": target.package_name,
         "latestVersion": target.latest_version,
         "latestVersionMaliciousStatus": target.latest_version_malicious_status,
@@ -275,12 +275,12 @@ fn project_target(target: &ResolveTargetCandidate) -> Value {
         "matchedAliases": ranking.and_then(|evidence| evidence.matched_aliases.as_ref()),
         "docsAvailable": target.docs_available,
         "codeAvailable": target.code_available,
-        "nameSimilarity": ranking.and_then(|evidence| evidence.name_similarity),
+        "nameSimilarity": ranking.and_then(|evidence| evidence.name_similarity).map(crate::format::json_score),
         "docsPageCount": target.docs_page_count,
         "codeFileCount": target.code_file_count,
         "license": target.license,
         "matchTier": ranking.and_then(|evidence| evidence.match_tier),
-        "score": ranking.and_then(|evidence| evidence.score),
+        "score": ranking.and_then(|evidence| evidence.score).map(crate::format::json_score),
     });
     omit_null_fields(&mut value);
     value
