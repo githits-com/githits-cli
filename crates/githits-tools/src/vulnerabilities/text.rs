@@ -27,6 +27,16 @@ pub struct VulnerabilityTextOptions {
     pub width: usize,
 }
 
+pub(crate) fn reviewed_fix_pointer(target: &str, syntax: VulnerabilitySyntax) -> String {
+    let call = match syntax {
+        VulnerabilitySyntax::Cli => format!("githits pkg vulns {}", shell_quote(target)),
+        VulnerabilitySyntax::Mcp => format!("pkg_vulns target={}", serde_json::json!(target)),
+    };
+    format!(
+        "GitHub and the project disagree about vulnerability fixes in this version. See which: {call}"
+    )
+}
+
 impl VulnerabilityOutcome {
     /// Render regular findings alongside separately rated bundled evidence.
     pub fn text(&self, mut options: VulnerabilityTextOptions) -> String {
@@ -378,10 +388,38 @@ impl VulnerabilityOutcome {
         } else if !visible.iter().any(disagrees)
             && let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons)
         {
-            blocks.push(wrap_indented(
-                &format!("For at least one advisory, {notice}"),
-                options.width,
-            ));
+            let mut flags = Vec::new();
+            if self.query.min_severity.is_some() {
+                flags.push(if options.syntax == VulnerabilitySyntax::Cli {
+                    "--severity"
+                } else {
+                    "min_severity"
+                });
+            }
+            if matches!(
+                self.query.scope,
+                Some(VulnerabilityScope::NonAffecting | VulnerabilityScope::Unknown)
+            ) {
+                flags.push(if options.syntax == VulnerabilitySyntax::Cli {
+                    "--scope"
+                } else {
+                    "advisory_scope"
+                });
+            }
+            let message = if flags.is_empty() {
+                let mut target = format!("{}:{}", self.package.registry, self.package.name);
+                if let Some(version) = &self.package.version {
+                    target.push('@');
+                    target.push_str(version);
+                }
+                reviewed_fix_pointer(&target, options.syntax)
+            } else {
+                format!(
+                    "Your filter hides a disputed advisory. {notice} Omit {} to see it.",
+                    flags.join(" and ")
+                )
+            };
+            blocks.push(wrap_indented(&message, options.width));
         }
         let mut reasons = self
             .summary
@@ -457,6 +495,9 @@ impl VulnerabilityOutcome {
         }
         if self.package.version.is_none() || self.summary.assessment_status == "not_assessed" {
             return "Direct vulnerability assessment unavailable.".into();
+        }
+        if reviewed_fix_notice(&self.summary.assessment_reasons).is_some() {
+            return "This version is affected.".into();
         }
         if self.summary.assessment_complete == Some(false)
             || self.summary.unknown_vulnerability_count > 0

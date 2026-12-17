@@ -8,6 +8,7 @@ mod text;
 
 pub(crate) use text::{
     INCOMPLETE_ASSESSMENT, assessment_reason, compact_coverage_gaps, reviewed_fix_notice,
+    reviewed_fix_pointer,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 

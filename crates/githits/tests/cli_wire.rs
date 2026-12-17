@@ -5239,6 +5239,7 @@ mod vulnerability_batch {
             json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
         let finding = &mut affected["assessment"]["findings"][0];
         finding["severity_score"] = json!(8.0);
+        finding["fixed_in_versions"] = json!(["4.0.6"]);
         finding["advisory_publications"] = json!([
             {"original_id":"CVE-example","source_publisher":"cve_list","url":"https://example.org/alias"},
             {"original_id":"GHSA-example","source_publisher":"osv","url":"https://example.org/source"},
@@ -5313,8 +5314,50 @@ mod vulnerability_batch {
                         "{words}"
                     );
                     assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
-                    assert_eq!(words.matches("For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
+                    assert!(
+                        words.contains("affected | score 8 GitHub's reviewed advisory"),
+                        "{words}"
+                    );
+                    assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn disagreement_requires_reason_and_matching_affected_version() {
+        let mut missing = result(0, "affected", Some("4.0.6"));
+        missing["assessment"]["assessment_reasons"] = json!(["REVIEWED_FIX_DISAGREEMENT"]);
+        let mut unknown = result(1, "unknown", Some("1.2"));
+        unknown["assessment"]["assessment_reasons"] = json!(["REVIEWED_FIX_DISAGREEMENT"]);
+        unknown["assessment"]["findings"][0]["fixed_in_versions"] = json!(["1.2"]);
+        let mut no_reason = result(2, "affected", Some("4.0.7"));
+        no_reason["assessment"]["findings"][0]["fixed_in_versions"] = json!(["4.0.7"]);
+        let body = json!({"results":[missing,unknown,no_reason]});
+        for mcp in [false, true] {
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let text = if mcp {
+                let mut cmd = without_npm_update_check();
+                cmd.env("GITHITS_ENV", "prod")
+                    .env("GITHITS_PUBLIC_API_URL", &url)
+                    .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+                call_mcp_tool(&mut cmd,"pkg_vulns",json!({"targets":&SPECS[..3]}))["content"][0]["text"].as_str().unwrap().to_owned()
+            } else {
+                let output = command(&url).args(&SPECS[..3]).output().unwrap();
+                assert!(output.status.success());
+                String::from_utf8(output.stdout).unwrap()
+            };
+            server.join().unwrap();
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(words.matches("See which:").count(), 2, "{words}");
+            assert!(!words.contains("GitHub's reviewed advisory"));
+            for target in &SPECS[..2] {
+                let action = if mcp {
+                    format!("pkg_vulns target={}", json!(target))
+                } else {
+                    format!("githits pkg vulns '{target}'")
+                };
+                assert!(words.contains(&action), "{words}");
             }
         }
     }

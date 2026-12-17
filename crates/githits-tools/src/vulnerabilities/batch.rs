@@ -210,8 +210,21 @@ impl VulnerabilityBatchOutcome<'_> {
             );
             let summary_end = lines.len();
             let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
-            if let Some(notice) = notice {
-                lines.push(format!("For at least one advisory, {notice}"));
+            let matches = |finding: &githits_api::VulnerabilityFinding| {
+                finding.assessment_status == "affected"
+                    && assessment.version.as_ref().is_some_and(|version| {
+                        finding
+                            .fixed_in_versions
+                            .as_ref()
+                            .is_some_and(|fixes| fixes.contains(version))
+                    })
+            };
+            if notice.is_some() && !assessment.findings.iter().any(matches) {
+                let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
+                    (Some((name, _)), Some(version)) => format!("{name}@{version}"),
+                    _ => target.to_string(),
+                };
+                lines.push(super::reviewed_fix_pointer(&inspected, options.syntax));
             }
             if options.verbose || assessment.coverage_gaps.is_empty() {
                 let reasons = assessment
@@ -253,6 +266,11 @@ impl VulnerabilityBatchOutcome<'_> {
                     score,
                     if f.is_malicious { " | malicious" } else { "" }
                 ));
+                if let Some(notice) = notice
+                    && matches(f)
+                {
+                    lines.push(notice.into());
+                }
                 if !options.verbose {
                     let primary = crate::publications::primary_by(
                         &f.osv_id,

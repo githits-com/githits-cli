@@ -3754,3 +3754,41 @@ it("explains an affected dependency even when no direct advisory applies", () =>
       expect(text).not.toContain("FUTURE_REASON");
     }
 });
+
+it("only names filters that hide affected advisories", () => {
+  const report = cloneFixture();
+  Object.assign(report.security!, {
+    assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    vulnerabilities: [],
+    affectedVulnerabilityCount: 0,
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80])
+      for (const advisoryScope of [
+        "affected",
+        "all",
+        "non_affecting",
+        "unknown",
+      ] as const)
+        for (const minSeverity of ["critical", undefined] as const) {
+          const text = formatPackageVulnerabilitiesTerminal(report, {
+            surface,
+            terminalWidth,
+            filter: { minSeverity, advisoryScope, includeWithdrawn: true },
+          }).replace(/\s+/g, " ");
+          const flags = [
+            ...(minSeverity
+              ? [surface === "cli" ? "--severity" : "min_severity"]
+              : []),
+            ...(["non_affecting", "unknown"].includes(advisoryScope)
+              ? [surface === "cli" ? "--scope" : "advisory_scope"]
+              : []),
+          ];
+          expect(text).toContain("This version is affected.");
+          if (flags.length)
+            expect(text).toContain(
+              "Omit " + flags.join(" and ") + " to see it.",
+            );
+          else expect(text).toContain("See which:");
+        }
+});

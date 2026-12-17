@@ -1427,9 +1427,14 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
       }).replace(/\s+/g, " ");
       expect(
         text.split(
-          "For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          "GitHub and the project disagree about vulnerability fixes in this version.",
         ),
       ).toHaveLength(2);
+      expect(text).toContain(
+        surface === "cli"
+          ? "githits pkg vulns 'npm:express@4.18.2'"
+          : 'pkg_vulns target="npm:express@4.18.2"',
+      );
       expect(text).not.toMatch(
         /incomplete|FUTURE_REASON|could not be determined/,
       );

@@ -1066,16 +1066,36 @@ async fn overview_disagreement_does_not_change_completeness() {
         )
         .await
         .unwrap();
-    for width in [40, 80] {
-        let text = format_text(
-            &report,
-            TextOptions {
-                width,
-                ..Default::default()
-            },
-        );
-        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(words.matches("For at least one advisory, GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1,"{text}");
-        assert!(!words.contains("incomplete") && !words.contains("future_reason"));
+    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
+    for syntax in [Cli, Mcp] {
+        for width in [40, 80] {
+            let text = format_text(
+                &report,
+                TextOptions {
+                    width,
+                    syntax,
+                    ..Default::default()
+                },
+            );
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                words
+                    .matches(
+                        "GitHub and the project disagree about vulnerability fixes in this version."
+                    )
+                    .count(),
+                1,
+                "{text}"
+            );
+            assert!(
+                words.contains(if syntax == Cli {
+                    "githits pkg vulns 'npm:tiny@1.0.0'"
+                } else {
+                    r#"pkg_vulns target="npm:tiny@1.0.0""#
+                }),
+                "{words}"
+            );
+            assert!(!words.contains("incomplete") && !words.contains("future_reason"));
+        }
     }
 }

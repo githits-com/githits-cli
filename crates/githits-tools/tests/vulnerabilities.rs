@@ -2280,3 +2280,67 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
         }
     }
 }
+
+#[tokio::test]
+async fn disagreement_names_only_filters_excluding_affected_rows() {
+    use githits_tools::{
+        VulnerabilitySyntax::{Cli, Mcp},
+        VulnerabilityTextOptions,
+    };
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    report["vulnerabilities"]["summary"]["assessment_reasons"] =
+        json!(["REVIEWED_FIX_DISAGREEMENT"]);
+    for syntax in [Cli, Mcp] {
+        for scope in ["unknown", "non_affecting", "affected", "all"] {
+            for severity in [None, Some("critical")] {
+                let mut request = input("npm:fixture@2.0.0", Format::Text);
+                request.min_severity = severity.map(str::to_owned);
+                request.advisory_scope = Some(scope.into());
+                request.include_withdrawn = Some(true);
+                report["filters"]["advisory_scope"] = json!(scope);
+                report["filters"]["min_severity"] = json!(severity);
+                report["filters"]["include_withdrawn"] = json!(true);
+                let outcome = request
+                    .prepare_for(syntax)
+                    .unwrap()
+                    .run(&Fixture::new([Ok(report.clone())]))
+                    .await
+                    .unwrap();
+                let mut flags = Vec::new();
+                if severity.is_some() {
+                    flags.push(if syntax == Cli {
+                        "--severity"
+                    } else {
+                        "min_severity"
+                    });
+                }
+                if matches!(scope, "non_affecting" | "unknown") {
+                    flags.push(if syntax == Cli {
+                        "--scope"
+                    } else {
+                        "advisory_scope"
+                    });
+                }
+                for width in [40, 80] {
+                    let output = outcome.text(VulnerabilityTextOptions {
+                        syntax,
+                        width,
+                        color: false,
+                        verbose: false,
+                    });
+                    let words = output.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(words.contains("This version is affected."), "{words}");
+                    if flags.is_empty() {
+                        assert!(words.contains("See which:"), "{words}");
+                    } else {
+                        assert!(
+                            words.contains(&format!("Omit {} to see it.", flags.join(" and "))),
+                            "{words}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
