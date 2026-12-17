@@ -4,7 +4,7 @@ mod text;
 
 use crate::{Format, ToolError};
 use githits_api::{
-    GrepApi, GrepCorpus, GrepHit, GrepHitEvidence, GrepPathSelector, GrepPatternType, GrepRequest,
+    GrepApi, GrepGroup, GrepSelectorKind, GrepCorpus, GrepHit, GrepHitEvidence, GrepPathSelector, GrepPatternType, GrepRequest,
     GrepResponse, GrepTarget, MAX_GREP_WAIT_TIMEOUT_MS,
 };
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,22 @@ impl GrepInput {
             .targets
             .into_iter()
             .map(GrepInputTarget::prepare)
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut fields = Vec::new();
+        let package = |target: &GrepTarget| !is_site_grep_target(&target.target)
+            && crate::repository_target::parse_repository_target(&target.target).is_none();
+        // Only package release assessments appear in text. JSON also preserves
+        // repository identities. Site-only searches have no logical source rows.
+        if targets.iter().any(|t| if self.format == Format::Json {
+            !is_site_grep_target(&t.target)
+        } else { package(t) }) {
+            fields.push(GrepGroup::ResolutionDetails);
+        }
+        if targets.iter().any(|t| t.path_selectors.iter().any(|s| matches!(s.kind, GrepSelectorKind::Exact | GrepSelectorKind::Prefix)) && package(t)) {
+            fields.push(GrepGroup::PathWarnings);
+        }
+        // A ready scope can share a page with pending work, including on continuation.
+        fields.push(GrepGroup::IndexingEstimates);
         let effective_before = before.min(i64::from(MAX_CONTEXT)) as u8;
         let effective_after = after.min(i64::from(MAX_CONTEXT)) as u8;
         let context_clamping = (before > i64::from(MAX_CONTEXT) || after > i64::from(MAX_CONTEXT))
@@ -141,6 +156,7 @@ impl GrepInput {
             });
         Ok(GrepSearch {
             request: GrepRequest {
+                fields,
                 targets,
                 pattern: self.pattern,
                 pattern_type: self.pattern_type.unwrap_or(GrepPatternType::Regex),

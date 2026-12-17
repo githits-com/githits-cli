@@ -1,4 +1,5 @@
 use super::ContextClamping;
+use crate::format::source::{alternatives, identity_json};
 use githits_api::{GrepAvailableVersion, GrepResponse};
 use serde_json::{Value, json};
 
@@ -25,6 +26,27 @@ pub(super) fn format(result: &GrepResponse, adjustment: Option<&ContextClamping>
             .expect("typed unavailable target")
             .remove("repoUrl");
     }
+    output["targetResolutions"] = json!(result.target_resolutions.iter().flatten().map(|entry| {
+        let r = &entry.target_resolution;
+        let identity = |value: &githits_api::SourceIdentity| {
+            let mut fields = identity_json(value);
+            fields.as_object_mut().unwrap().retain(|k,v| k == "releaseCorrespondence" || !v.is_null());
+            fields
+        };
+        let mut resolution = json!({
+            "requested": r.requested.as_ref().map(identity),
+            "resolvedRequested": r.resolved_requested.as_ref().map(identity),
+            "served": r.served.as_ref().map(identity),
+            "freshness": r.freshness, "freshnessReason": r.freshness_reason, "indexingRef": r.indexing_ref,
+            "availableVersions": alternatives(&r.available_versions),
+            "availableRefs": alternatives(&r.available_refs),
+            "suggestedRefs": alternatives(&r.suggested_refs),
+        });
+        resolution.as_object_mut().unwrap().retain(|_,v| !v.is_null());
+        json!({"inputIndex": entry.input_index, "target": entry.target, "targetResolution": resolution})
+    }).collect::<Vec<_>>());
+    output["pathWarnings"] = json!(super::text::warnings(result));
+    output["indexingEstimates"] = json!(crate::indexing::estimates(result.indexing_estimates.as_deref().unwrap_or_default()));
     if let Some(adjustment) = adjustment {
         output["contextClamping"] = json!(adjustment);
     }

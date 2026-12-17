@@ -12,6 +12,7 @@ const PREPARATION: &str = include_str!("fixtures/grep-preparation.json");
 
 fn request(wait_timeout_ms: u32) -> GrepRequest {
     GrepRequest {
+        fields: vec![],
         targets: vec![
             GrepTarget {
                 target: "npm:example@1.2.3".into(),

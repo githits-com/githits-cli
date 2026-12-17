@@ -1,4 +1,4 @@
-//! Shared list and search presentation of total indexing durations.
+//! Shared list, grep and search presentation of total indexing durations.
 use crate::format::sanitize;
 use githits_api::{IndexingDuration, IndexingWorkEstimate};
 use serde_json::{Value, json};
@@ -47,18 +47,21 @@ pub(crate) fn wait(entries: &[IndexingWorkEstimate], single: Option<&IndexingDur
     })
 }
 
-pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
+pub(crate) fn duration_parts(lower: Option<u64>, upper: Option<u64>, elapsed: Option<u64>) -> Vec<String> {
     let mut parts = Vec::new();
-    if let Some(value) = value {
-        if let (Some(low), Some(high)) = (value.lower_seconds, value.upper_seconds) {
-            parts.push(format!("estimated total: {low}-{high}s"));
-        } else if let Some(high) = value.upper_seconds {
-            parts.push(format!("estimated total up to {high}s"));
-        }
-        if let Some(elapsed) = value.elapsed_seconds {
-            parts.push(format!("elapsed: {elapsed}s"));
-        }
+    if let (Some(low), Some(high)) = (lower, upper) {
+        parts.push(format!("estimated total: {low}-{high}s"));
+    } else if let Some(high) = upper {
+        parts.push(format!("estimated total up to {high}s"));
     }
+    if let Some(elapsed) = elapsed {
+        parts.push(format!("elapsed: {elapsed}s"));
+    }
+    parts
+}
+
+pub(crate) fn timing(value: Option<&IndexingDuration>, reason: Option<&str>) -> String {
+    let mut parts = duration_parts(value.and_then(|v| v.lower_seconds), value.and_then(|v| v.upper_seconds), value.and_then(|v| v.elapsed_seconds));
     match reason {
         Some("no_history") => parts.push("no estimate yet".into()),
         Some("unsupported_work") => parts.push("no estimate available".into()),
