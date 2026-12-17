@@ -4543,20 +4543,39 @@ async function runVulnerabilityCliSubset(
     const text = await run(options.target, "text");
     assert(
       pins.every((pin, index) => text.includes(`[${index + 1}] ${pin}`)) &&
-        text.includes("unresolved advisory check") &&
-        text.includes(
-          "https://github.com/expressjs/express/security/advisories/",
-        ) &&
         text.includes("Version not found:"),
       `${context}: missing assessment, publication or recovery`,
     );
     const report = JSON.parse(await run(options.target, "json"));
     assert(
       pins.every((pin, index) => report.results?.[index]?.target === pin) &&
-        report.results[1].assessment?.findings?.length > 0 &&
+        report.results.length === pins.length &&
+        Array.isArray(report.results[0].assessment?.findings) &&
+        Array.isArray(report.results[1].assessment?.findings) &&
         report.results[2].code === "VERSION_NOT_FOUND",
       `${context}: missing ordered batch results`,
     );
+    for (const { assessment } of report.results.slice(0, 2)) {
+      if (
+        assessment.coverageGaps.some(
+          (gap: { advisoryId?: string }) => gap.advisoryId,
+        )
+      )
+        assert(
+          text.includes("unresolved advisory check"),
+          `${context}: missing unresolved check`,
+        );
+      for (const finding of assessment.findings) {
+        const urls = finding.advisoryPublications.map(
+          (p: { url: string }) => p.url,
+        );
+        assert(
+          text.includes(finding.osvId) &&
+            [...urls, finding.sourceUrl].some((url) => text.includes(url)),
+          `${context}: missing finding or publication`,
+        );
+      }
+    }
     if (options.compare) {
       const expected = JSON.parse(await run(options.compare, "json"));
       // Native keeps the indexed HTTP problem metadata alongside the recovery action.

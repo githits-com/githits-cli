@@ -81,7 +81,7 @@ pub(crate) fn primary<'a>(
     id: &str,
     publications: &'a [VulnerabilityPublication],
 ) -> Option<&'a VulnerabilityPublication> {
-    primary_by(id, publications, |p| {
+    primary_by(id, publications.iter(), |p| {
         (&p.advisory_id, &p.source, &p.advisory_url)
     })
 }
@@ -89,14 +89,13 @@ pub(crate) fn primary<'a>(
 /// Both wire formats rank a publisher's own record ahead of mirrors and aliases.
 pub(crate) fn primary_by<'a, T>(
     id: &str,
-    publications: &'a [T],
+    publications: impl Iterator<Item = &'a T>,
     fields: impl Fn(&T) -> (&str, &str, &str),
 ) -> Option<&'a T> {
     publications
-        .iter()
         .filter_map(|publication| {
             let (original, publisher, url) = fields(publication);
-            if original.is_empty() || !is_publication_url(url) {
+            if !is_publication_url(url) {
                 return None;
             }
             let rank = (

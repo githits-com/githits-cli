@@ -5211,7 +5211,9 @@ mod vulnerability_batch {
         ]);
         let mut unresolved = result(1, "unknown", Some("1.2"));
         unresolved["assessment"]["assessment_reasons"] = json!(["shipped_components_incomplete"]);
-        unresolved["assessment"]["findings"][0]["advisory_publications"] = json!([]);
+        unresolved["assessment"]["findings"][0]["advisory_publications"] = json!([
+            {"original_id":"","source_publisher":"osv","url":"https://example.org/no-id"}
+        ]);
         let body = json!({"results":[affected,unresolved]});
         for mcp in [false, true] {
             for (verbose, json) in [(false, false), (true, false), (false, true)] {
@@ -5241,6 +5243,7 @@ mod vulnerability_batch {
                     String::from_utf8(output.stdout).unwrap()
                 };
                 server.join().unwrap();
+                assert_eq!(text.ends_with('\n'), !mcp);
                 if json {
                     let report: Value = serde_json::from_str(&text).unwrap();
                     let row = &report["results"][0]["assessment"]["findings"][0];
@@ -5261,6 +5264,7 @@ mod vulnerability_batch {
                         if verbose { 2 } else { 1 }
                     );
                     assert_eq!(text.contains("https://example.org/alias"), verbose);
+                    assert_eq!(text.contains("https://example.org/no-id"), verbose);
                     assert_eq!(
                         text.contains("unresolved: Uncertain range Check upstream"),
                         verbose
@@ -5484,7 +5488,13 @@ mod vulnerability_batch {
                 "available_package_versions":alternatives}},
             {"index":2,"error":{"status":404,"code":"VERSION_NOT_FOUND",
                 "detail":"Missing revision.","package":"vcpkg:openssl","requested_version":"1.1.1n#2",
-                "available_package_versions":[]}}]});
+                "available_package_versions":[]}},
+            {"index":3,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Other package.","package":"npm:other","requested_version":"4.0.7",
+                "available_package_versions":["5"]}},
+            {"index":4,"error":{"status":404,"code":"VERSION_NOT_FOUND",
+                "detail":"Other version.","package":"npm:form-data","requested_version":"3",
+                "available_package_versions":["5"]}}]});
         for json in [true, false] {
             let (url, server) = api_fixture_server("200 OK", body.to_string());
             let mut cmd = command(&url);
@@ -5492,6 +5502,9 @@ mod vulnerability_batch {
                 SPECS[0],
                 "npm:undici@9999.0.0",
                 "vcpkg:openssl@1.1.1n#2",
+                SPECS[2],
+                SPECS[2],
+                "--no-color",
                 "--verbose",
             ]);
             if json {
@@ -5512,20 +5525,24 @@ mod vulnerability_batch {
                 assert!(details.get("available_package_versions").is_none());
                 assert_eq!(
                     details["action"],
-                    "Try: githits pkg vulns npm:undici@7.20.0 --verbose --json"
+                    "Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose --json"
                 );
                 let empty = &rows[2]["details"];
                 assert_eq!(empty["requestedVersion"], "1.1.1n#2");
-                assert!(empty.get("availablePackageVersions").is_none());
+                assert_eq!(empty["availablePackageVersions"], json!([]));
+                for index in [3, 4] {
+                    assert!(rows[index]["details"].get("action").is_none());
+                }
                 assert!(empty.get("action").is_none());
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(text.contains("6.21.3 (+1 more)"), "{text}");
                 assert!(
-                    text.lines()
-                        .any(|line| line == "Try: githits pkg vulns npm:undici@7.20.0 --verbose")
+                    text.lines().any(|line| line
+                        == "Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose")
                 );
                 assert!(text.contains("Missing revision."));
+                assert_eq!(text.matches("Try: githits").count(), 1);
             }
         }
     }

@@ -136,7 +136,7 @@ impl VulnerabilityBatchOutcome<'_> {
                     row
                 }
                 Err(error) => {
-                    let details = version_error(error, &retry)
+                    let details = version_error(target, error, &retry)
                         .and_then(|error| error.details)
                         .unwrap_or_else(|| Value::Object(error.details.clone()));
                     json!({
@@ -179,7 +179,7 @@ impl VulnerabilityBatchOutcome<'_> {
             output.push(wrap(&format!("[{}] {target}", index + 1)));
             let assessment = match result {
                 Err(error) => {
-                    if let Some(recovery) = version_error(error, &retry) {
+                    if let Some(recovery) = version_error(target, error, &retry) {
                         output.push(recovery.text(options.width, None));
                         continue;
                     }
@@ -242,10 +242,13 @@ impl VulnerabilityBatchOutcome<'_> {
                     if f.is_malicious { " | malicious" } else { "" }
                 ));
                 if !options.verbose {
-                    let primary =
-                        crate::publications::primary_by(&f.osv_id, &f.advisory_publications, |p| {
-                            (&p.original_id, &p.source_publisher, &p.url)
-                        });
+                    let primary = crate::publications::primary_by(
+                        &f.osv_id,
+                        f.advisory_publications
+                            .iter()
+                            .filter(|p| !p.original_id.is_empty()),
+                        |p| (&p.original_id, &p.source_publisher, &p.url),
+                    );
                     lines.push(primary.map_or(&f.source_url, |p| &p.url).clone());
                     continue;
                 }
@@ -284,6 +287,7 @@ impl VulnerabilityBatchOutcome<'_> {
 
 /// Keep the indexed problem's metadata while using the single-report recovery contract.
 fn version_error(
+    target: &str,
     problem: &VulnerabilityProblem,
     retry: impl Fn(&str) -> String,
 ) -> Option<ToolError> {
@@ -295,13 +299,27 @@ fn version_error(
         details.insert("requestedVersion".into(), requested);
     }
     if let Some(versions) = details.remove("available_package_versions")
-        && versions.as_array().is_some_and(|items| !items.is_empty())
+        && versions.is_array()
     {
         details.insert("availablePackageVersions".into(), versions);
     }
     if let Some(latest) = details.remove("latest_version") {
         details.insert("latestVersion".into(), latest);
     }
+    let matching_pin = target
+        .trim()
+        .rsplit_once('@')
+        .is_some_and(|(package, version)| {
+            details
+                .get("package")
+                .and_then(Value::as_str)
+                .is_some_and(|name| package.trim().eq_ignore_ascii_case(name.trim()))
+                && details
+                    .get("requestedVersion")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    == Some(version.trim())
+        });
     let error = ToolError {
         details: Some(Value::Object(details)),
         ..ToolError::new(
@@ -310,7 +328,11 @@ fn version_error(
             problem.retryable.unwrap_or(false),
         )
     };
-    Some(error.with_version_retry(retry))
+    Some(if matching_pin {
+        error.with_version_retry(retry)
+    } else {
+        error
+    })
 }
 
 fn is_complete(assessment: &VulnerabilityAssessment) -> bool {
