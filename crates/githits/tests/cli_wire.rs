@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod support;
+
 const CLI: &str = env!("CARGO_BIN_EXE_githits");
 const EXPRESS: &str = include_str!("../../githits-api/tests/fixtures/express-4.21.2.json");
 const CODE_DIFF_PATCH: &str = include_str!("../../githits-api/tests/fixtures/code-diff.json");
@@ -750,7 +752,7 @@ fn auth_storage_errors_identify_the_setting_without_quoting_input() {
 // Keep the isolated fixtures free of caller settings while retaining the
 // Windows system directory needed to load Winsock providers.
 fn isolated_network_cli() -> Command {
-    let mut command = Command::new(CLI);
+    let mut command = Command::new(support::preview_test_binary());
     command.env_clear().env("npm_lifecycle_event", "npx");
     #[cfg(windows)]
     command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
