@@ -138,10 +138,9 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
-**Upgrade review.** Close the latest version, sampled changelog entries,
-advisory assessment and Pub admission gaps. The aggregate response does not
-expose `latestVersion` or `changelog.sampledEntries`. Do not substitute the
-target version or a prefix of the full entry list. Preserve direct and transitive original publication links
+**Upgrade review.** Close the sampled changelog entries, advisory assessment
+and Pub admission gaps. The aggregate response does not expose
+`changelog.sampledEntries`. Do not substitute a prefix of the full entry list. Preserve direct and transitive original publication links
 in detailed text and JSON and the [shared lifecycle formatter](../implementation/rust-workspace.md#embedding)
 for package info, vulnerability reports and upgrade reviews. Public aggregate
 selectors supply range evidence, risk counts, stable text ranking and

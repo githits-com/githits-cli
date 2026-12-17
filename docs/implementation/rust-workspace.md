@@ -367,6 +367,10 @@ Transitive security is selected by default and dependency issues are opt-in.
 The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
 one formatter, with caller width, color, verbosity and follow-up syntax.
 
+Both JSON views expose the registry's `latest_version` as `latestVersion`
+when supplied on the aggregate row. The requested target remains independent.
+An unknown latest version is omitted. No separate package lookup is needed.
+
 Every request selects `risk_coverage` and `migration_guides`. The aggregate
 applies a single `changes` selection (focused by default) across the range.
 Compact batches select `changelog.statements.coverage` without items or

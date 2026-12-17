@@ -104,6 +104,11 @@ fn project_review(review: &UpgradeReview, selection: &str, verbose: bool) -> Val
         "unknowns": review.unknown_details.iter().map(|detail| &detail.message).collect::<Vec<_>>(),
         "unknownDetails": review.unknown_details.iter().map(project_unknown).collect::<Vec<_>>(),
     });
+    optional(
+        &mut result,
+        "latestVersion",
+        review.latest_version.as_deref(),
+    );
     if let Some(pair) = &review.lifecycle {
         for (key, side) in [("current", &pair.current), ("target", &pair.target)] {
             if let Some(value) = crate::format::lifecycle_json(side.as_ref(), verbose) {
@@ -580,6 +585,7 @@ pub(super) fn classification_gap(review: &UpgradeReview) -> Option<Classificatio
 
 fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
     let mut value = json!({"registry":r.registry,"name":r.name,"currentVersion":r.current_version,"targetVersion":r.target_version,"versionDelta":r.version_delta});
+    optional(&mut value, "latestVersion", r.latest_version.as_deref());
     if !r.unknown_details.is_empty() {
         value["unknownDetails"] = r.unknown_details.iter().map(project_unknown).collect();
     }

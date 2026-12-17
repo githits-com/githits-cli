@@ -95,11 +95,12 @@ it("reports upgrade review gaps without deleting supported JSON fields", () => {
     ],
   };
   expect(compareUpgradeReviewJson(native, expected)).toEqual({
-    known: ["reviews.0.latestVersion"],
-    unexpected: ["reviews.0.changelog.statements"],
+    known: [],
+    unexpected: ["reviews.0.latestVersion", "reviews.0.changelog.statements"],
   });
   const drift = { reviews: [{ name: "test", changelog: { totalEntries: 2 } }] };
   expect(compareUpgradeReviewJson(drift, expected).unexpected).toEqual([
+    "reviews.0.latestVersion",
     "reviews.0.changelog.totalEntries",
     "reviews.0.changelog.statements",
   ]);
