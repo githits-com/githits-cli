@@ -404,8 +404,7 @@ dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
 every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
-The native review lacks latest-version metadata and per-advisory assessment
-status and reasons.
+The native review lacks per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
 matches do not stand in for statements or the sampled release set. Pub is
 unavailable for upgrade review.
