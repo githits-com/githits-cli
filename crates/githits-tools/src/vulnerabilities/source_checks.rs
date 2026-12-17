@@ -6,29 +6,68 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+// The public API permits new values. Only translate known wire spellings.
+fn spelling(value: &str, known: &[&str]) -> String {
+    if known.contains(&value) {
+        value.to_ascii_uppercase()
+    } else {
+        value.to_owned()
+    }
+}
+
 pub(crate) fn evidence(checks: &[SourceCheck], compact: bool) -> Option<Value> {
     if checks.is_empty() {
         return None;
     }
-    let mut result = if compact { json!({}) } else { json!([]) };
+    let mut rows = Vec::new();
+    let mut keyed = serde_json::Map::new();
     for check in checks {
-        let corpus = check.source.to_ascii_uppercase();
-        let state = check.state.to_ascii_uppercase();
-        let refresh = check.refresh.as_deref().map(str::to_ascii_uppercase);
+        let corpus = spelling(
+            &check.source,
+            &[
+                "osv_packages",
+                "cve_list_packages",
+                "github_project_packages",
+                "osv_repository",
+                "vcpkg",
+            ],
+        );
+        let state = spelling(
+            &check.state,
+            &["read", "empty", "partial", "unavailable", "not_checked"],
+        );
+        let refresh = check.refresh.as_deref().map(|value| {
+            spelling(
+                value,
+                &[
+                    "failed",
+                    "partial",
+                    "not_tracked",
+                    "not_started",
+                    "running",
+                    "unavailable",
+                    "succeeded",
+                ],
+            )
+        });
         if compact {
             let mut item = json!({"state":state});
             if let Some(refresh) = refresh {
                 item["refresh"] = json!(refresh);
             }
-            result[corpus] = item;
+            keyed.insert(corpus, item);
         } else {
-            result.as_array_mut().unwrap().push(json!({
+            rows.push(json!({
                 "corpus": corpus, "state": state, "acquisitionStatus":refresh,
                 "lastSuccessAt":check.last_success_at, "lastFullSuccessAt":check.last_full_success_at
             }));
         }
     }
-    Some(result)
+    Some(if compact {
+        Value::Object(keyed)
+    } else {
+        Value::Array(rows)
+    })
 }
 
 fn scope(source: &str, verbose: bool) -> &str {
@@ -152,4 +191,28 @@ pub(crate) fn lines(
         .into_iter()
         .map(|line| wrap_words(&line, width, "", "  "))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn new_observation_values_retain_their_spelling() {
+        let checks = serde_json::from_value::<Vec<SourceCheck>>(json!([
+            {"source":"partnerFeed","state":"futureState","refresh":"mixedCase"},
+            {"source":"partnerfeed","state":"not_checked","refresh":"not_tracked"}
+        ]))
+        .unwrap();
+        assert_eq!(
+            evidence(&checks, true).unwrap(),
+            json!({
+                "partnerFeed":{"state":"futureState","refresh":"mixedCase"},
+                "partnerfeed":{"state":"NOT_CHECKED","refresh":"NOT_TRACKED"}
+            })
+        );
+        let detailed = evidence(&checks, false).unwrap();
+        assert_eq!(detailed[0]["corpus"], "partnerFeed");
+        assert_eq!(detailed[0]["state"], "futureState");
+        assert_eq!(detailed[0]["acquisitionStatus"], "mixedCase");
+    }
 }
