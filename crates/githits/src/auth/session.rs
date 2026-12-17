@@ -7,7 +7,9 @@ use super::{
 use crate::Failure;
 use githits_tools::BearerToken;
 use std::sync::Arc;
+use std::time::Instant;
 use time::OffsetDateTime;
+use tokio::sync::Mutex;
 
 /// Terminal setup reports a failed save together with its other setup steps.
 /// Ordinary requests must warn even if the caller stops awaiting the exchange.
@@ -18,17 +20,17 @@ pub(super) enum SaveWarning {
 }
 
 pub(super) enum RefreshWhen {
-    Proactive,
+    Proactive(Instant),
     Unusable,
-    Rejected(BearerToken),
+    Rejected(BearerToken, Instant),
 }
 
 impl RefreshWhen {
     fn needed(&self, tokens: &StoredToken, now: OffsetDateTime) -> bool {
         match self {
-            Self::Proactive => proactive_due(tokens, now),
+            Self::Proactive(_) => proactive_due(tokens, now),
             Self::Unusable => !matches!(usable_bearer_at(tokens, now), Ok(Some(_))),
-            Self::Rejected(rejected) => {
+            Self::Rejected(rejected, _) => {
                 tokens.is_expired(now)
                     || BearerToken::new(&tokens.access_token).is_ok_and(|token| token == *rejected)
             }
@@ -48,6 +50,7 @@ pub(super) fn proactive_due(tokens: &StoredToken, now: OffsetDateTime) -> bool {
 }
 
 /// The session after a refresh attempt.
+#[derive(Clone)]
 pub(super) struct Refreshed {
     pub(super) tokens: StoredToken,
     /// An error identifies the store that failed to save the new tokens.
@@ -71,14 +74,55 @@ impl Refreshed {
     }
 }
 
+// A command and all calls in one stdio host use the same sign-in namespace.
+// The file lock protects other processes. This guard stays with the exchange
+// through settlement, even when the caller drops its future.
+static ROTATION: Mutex<Option<Completed>> = Mutex::const_new(None);
+
+type Outcome = Result<Option<Refreshed>, Failure>;
+
+struct Completed {
+    scope: String,
+    mode: StorageMode,
+    previous: StoredToken,
+    finished: Instant,
+    outcome: Outcome,
+}
+
+impl Completed {
+    fn matches(&self, store: &LocalAuth, loaded: &StoredToken) -> bool {
+        self.scope == store.scope
+            && self.mode == store.mode
+            && self.previous.refresh_token == loaded.refresh_token
+            && self.previous.access_token == loaded.access_token
+    }
+
+    fn unsaved(&self) -> Option<&Refreshed> {
+        self.outcome
+            .as_ref()
+            .ok()?
+            .as_ref()
+            .filter(|fresh| fresh.save.is_err())
+    }
+}
+
+pub(crate) async fn finish_rotation() {
+    drop(ROTATION.lock().await);
+}
+
 pub(super) async fn refresh(
     store: Arc<LocalAuth>,
     when: RefreshWhen,
     warning: SaveWarning,
 ) -> Result<Option<Refreshed>, Failure> {
+    // Queue local waiters here rather than blocking a thread per waiter
+    // on the cross-process lock while the first exchange is in progress.
+    let mut rotation = ROTATION.lock().await;
     let scope = store.scope.clone();
+    let mode = store.mode;
+    let writer = store.clone();
     let (transaction, before) = blocking(move || {
-        let transaction = store.acquire()?;
+        let transaction = writer.acquire()?;
         let tokens = transaction.tokens()?;
         Ok((transaction, tokens))
     })
@@ -86,6 +130,27 @@ pub(super) async fn refresh(
     let Some(before) = before else {
         return Ok(None);
     };
+    if let Some(last) = rotation
+        .as_ref()
+        .filter(|last| last.matches(&store, &before))
+    {
+        // Never present a spent credential again, even for later stdio calls.
+        if let Some(fresh) = last.unsaved() {
+            if let RefreshWhen::Rejected(rejected, _) = &when
+                && usable_bearer(&fresh.tokens)?.as_ref() == Some(rejected)
+            {
+                return Ok(None);
+            }
+            return last.outcome.clone();
+        }
+        // Compare with credential acquisition, not the arrival of the 401.
+        // Another parallel request can have finished refreshing in between.
+        if let RefreshWhen::Proactive(start) | RefreshWhen::Rejected(_, start) = &when
+            && *start <= last.finished
+        {
+            return last.outcome.clone();
+        }
+    }
     if !when.needed(&before, OffsetDateTime::now_utc()) {
         return Ok(Refreshed::stored(before));
     }
@@ -116,7 +181,16 @@ pub(super) async fn refresh(
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
         let response = oauth::refresh(&scope, &client, &refresh_token).await;
-        blocking(move || settle(transaction, before, response, warning)).await
+        let previous = before.clone();
+        let outcome = blocking(move || settle(transaction, before, response, warning)).await;
+        *rotation = Some(Completed {
+            scope,
+            mode,
+            previous,
+            finished: Instant::now(),
+            outcome: outcome.clone(),
+        });
+        outcome
     }))
     .await
     .map_err(|_| {
@@ -227,17 +301,30 @@ pub(super) async fn resolve_session(
     warning: SaveWarning,
 ) -> Result<Option<(StoredToken, super::RefreshSource)>, Failure> {
     use super::RefreshSource;
+    let started = Instant::now();
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
+    if let Some(fresh) = ROTATION
+        .lock()
+        .await
+        .as_ref()
+        .filter(|last| last.matches(&store, &loaded))
+        .and_then(Completed::unsaved)
+    {
+        return Ok(Some((
+            fresh.tokens.clone(),
+            RefreshSource::Unsaved(store.mode),
+        )));
+    }
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
-        match refresh(store.clone(), RefreshWhen::Proactive, warning).await {
+        match refresh(store.clone(), RefreshWhen::Proactive(started), warning).await {
             Ok(Some(Refreshed {
                 tokens,
                 save: Err(mode),
             })) => (tokens, RefreshSource::Unsaved(mode)),
-            Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store)),
+            Ok(Some(fresh)) => (fresh.tokens, RefreshSource::Local(store, Instant::now())),
             Ok(None) => return Ok(None),
             Err(error) if loaded.is_expired(OffsetDateTime::now_utc()) => return Err(error),
             // Try the valid bearer, but don't repeat a throttled exchange if
@@ -249,12 +336,12 @@ pub(super) async fn resolve_session(
                     "NETWORK" | "TIMEOUT" | "PROTOCOL_ERROR" | "BACKEND_ERROR"
                 ) =>
             {
-                (loaded, RefreshSource::Local(store))
+                (loaded, RefreshSource::Local(store, Instant::now()))
             }
             Err(error) => return Err(error),
         }
     } else {
-        (loaded, RefreshSource::Local(store))
+        (loaded, RefreshSource::Local(store, started))
     };
     Ok(Some((tokens, source)))
 }

@@ -6259,3 +6259,6 @@ fn pkg_info_rejects_misaligned_batch_results() {
         assert_eq!(error["code"], "PROTOCOL_ERROR");
     }
 }
+
+#[path = "cli_wire/shared_refresh.rs"]
+mod shared_refresh;

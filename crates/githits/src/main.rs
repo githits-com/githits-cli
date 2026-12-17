@@ -183,6 +183,9 @@ async fn main() -> ExitCode {
         operands || arg != "--no-color"
     });
     let status = update_check::run(&args[1..], run_cli(&args)).await;
+    // A cancelled tool or a failed sibling can drop the last caller while a
+    // refresh is still saving its replacement. Keep the runtime alive for it.
+    auth::finish_rotation().await;
     // A previous host login may have installed Tokio's SIGINT handler.
     // Finish terminal and notice cleanup before reporting prompt interruption.
     #[cfg(unix)]
@@ -197,7 +200,20 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
     };
-    match cli.command {
+    // Package commands can drop sibling requests on interruption. Other
+    // hosts retain their own signal handling, including Research recovery.
+    if matches!(cli.command, Command::Pkg { .. }) {
+        return tokio::select! {
+            biased;
+            result = execute_command(cli.command, auto_login) => result,
+            Ok(()) = tokio::signal::ctrl_c() => ExitCode::from(130),
+        };
+    }
+    execute_command(cli.command, auto_login).await
+}
+
+async fn execute_command(command: Command, auto_login: Option<AutoLogin>) -> ExitCode {
+    match command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
         Command::Init(args) => args.run().await,

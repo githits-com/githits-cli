@@ -399,8 +399,18 @@ refresh. Refresh throttling returns retryable `RATE_LIMITED` with the supplied
 delay, including after a bearer rejection. Connection failures during refresh
 report `NETWORK`. A local sign-in deadline reports `TIMEOUT` with
 `details.timeoutMs`. An HTTP 504 reports `TIMEOUT` without a local duration.
-A cancelled call stops waiting. An in-flight exchange can finish saving a
-rotated credential under the lock, so another request can use it.
+The native auth session coordinates refresh across parallel requests, including
+independent stdio tool calls. The process compares the sign-in read under the
+cross-process lock with the previous exchange. Calls that started acquiring
+the same credential before that exchange finished share its result, including
+a throttle, even if a rejection arrives later. A later call can try again.
+If saving failed, the process keeps using the replacement while the same
+spent credential remains in storage. A different sign-in supersedes it.
+
+Cancellation stops the caller from waiting. The exchange retains both locks
+through the save. Before the runtime stops, the host waits for that work to
+finish, including after a sibling error, package command Ctrl-C or stdio EOF.
+It does not wait for discarded public API responses.
 
 ### Interactive automatic sign-in
 
