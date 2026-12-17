@@ -690,6 +690,11 @@ async fn selected_read_retains_nullable_release_evidence_timing_and_actions() {
     source["available_refs"] = json!([{"ref":"main","version":null}]);
     source["suggested_refs"] = json!([{"ref":"dev","version":null}]);
     for syntax in [ReadSyntax::Mcp, ReadSyntax::Cli] {
+        api.expected_range = if syntax == ReadSyntax::Mcp {
+            (Some(1), Some(150))
+        } else {
+            (None, None)
+        };
         let data: Value = serde_json::from_str(&read_fixture(&api, syntax, "json").await).unwrap();
         assert_eq!(
             data["targetResolution"]["requested"].get("releaseCorrespondence"),
