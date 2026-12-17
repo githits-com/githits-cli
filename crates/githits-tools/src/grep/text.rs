@@ -945,45 +945,20 @@ fn correspondence(
             Some(name)
         }
     });
-    let target = match (package, &identity.version) {
-        (Some(name), Some(version)) => format!("{name}@{version}"),
-        (Some(name), None) => name.to_owned(),
-        _ => "the requested package".to_owned(),
-    };
-    let notice = match identity.release_correspondence.as_deref()? {
-        "tag_inferred" => format!("version tag, match to {target} unconfirmed"),
-        "unverified" => format!("match to {target} unconfirmed"),
-        "declared_revision_unavailable" => {
-            format!("listed revision for {target} unavailable; another revision selected")
-        }
-        _ => return None,
-    };
     let role = if resolution.served.is_some() && searched {
         "Source"
     } else {
         "Selected source"
     };
-    let commit = identity.commit_sha.as_deref().map(|sha| {
-        if sha.len() >= 12 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-            &sha[..7]
-        } else {
-            sha
-        }
-    });
-    let revision = identity.git_ref.as_deref().or(commit);
-    let locator = match (&identity.repo_url, revision) {
-        (Some(url), Some(reference)) => format!("{}@{reference}", repository_name(url)),
-        (Some(url), None) => repository_name(url),
-        (None, Some(reference)) => reference.to_owned(),
-        _ => return Some(sanitize(&format!("{role}: {notice}"))),
-    };
-    let detail = match (identity.git_ref.as_ref(), commit) {
-        (Some(_), Some(sha)) if identity.git_ref != identity.commit_sha => {
-            format!("commit {sha}, ")
-        }
-        _ => String::new(),
-    };
-    Some(sanitize(&format!("{role}: {locator} ({detail}{notice})")))
+    crate::format::source::correspondence(
+        role,
+        package,
+        identity.version.as_deref(),
+        identity.release_correspondence.as_deref(),
+        identity.repo_url.as_deref(),
+        identity.git_ref.as_deref(),
+        identity.commit_sha.as_deref(),
+    )
 }
 
 // Keep per-input recovery advice under the work it belongs to. A single

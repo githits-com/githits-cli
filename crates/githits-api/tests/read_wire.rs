@@ -60,6 +60,7 @@ const PREPARING: &str = r#"{
 
 fn request(target: &str) -> ReadRequest {
     ReadRequest {
+        source_details: false,
         target: target.into(),
         selector: None,
         path: None,
@@ -163,6 +164,7 @@ async fn sends_symbol_fragment_as_target_and_decodes_the_resolution_outcome() {
         panic!("expected symbol resolution");
     };
     assert_eq!(query(&wire.await.unwrap())["target"], target);
+    assert!(result.target_resolution.is_none());
     assert_eq!(result.status, "AMBIGUOUS");
     assert!(result.has_more);
     assert_eq!(
@@ -170,6 +172,29 @@ async fn sends_symbol_fragment_as_target_and_decodes_the_resolution_outcome() {
         Some("runInContext.map")
     );
     assert_eq!(result.candidates[0].end_line, Some(9623));
+}
+
+#[test]
+fn symbol_lookup_decodes_the_same_package_identities_as_a_file() {
+    let file: serde_json::Value = serde_json::from_str(CODE).unwrap();
+    let result: ReadResponse = serde_json::from_value(serde_json::json!({
+        "kind":"symbol_resolution", "status":"NOT_FOUND", "has_more":false,
+        "repo_url":"https://github.com/example/example", "git_ref":"v1.2.3",
+        "code_index_state":"current", "candidates":[], "suggestions":[],
+        "target_resolution":file["target_resolution"]
+    }))
+    .unwrap();
+    let ReadResponse::SymbolResolution(result) = result else {
+        panic!("expected symbol resolution");
+    };
+    let resolution = result.target_resolution.unwrap();
+    for identity in [
+        resolution.requested,
+        resolution.resolved_requested,
+        resolution.served,
+    ] {
+        assert_eq!(identity.name.as_deref(), Some("@scope/example"));
+    }
 }
 
 #[tokio::test]
@@ -318,5 +343,38 @@ async fn sends_selector_as_one_exact_query_value_with_site_path_and_bounds() {
             ("end_line".into(), "8".into()),
             ("wait_timeout_ms".into(), "0".into())
         ])
+    );
+}
+
+#[tokio::test]
+async fn source_groups_preserve_content_and_metadata_and_include_timing() {
+    let (url, capture) = server(200, include_str!("fixtures/read-selected.json")).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let result = client
+        .read(ReadRequest {
+            source_details: true,
+            path: Some("package.json".into()),
+            ..request("npm:express")
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        query(&capture.await.unwrap())["fields"],
+        "metadata,content,resolution_details,indexing_estimates"
+    );
+    let ReadResponse::Code(code) = result else {
+        panic!("expected code")
+    };
+    assert_eq!(
+        code.target_resolution.served.release_correspondence,
+        Some(None)
+    );
+    assert_eq!(
+        code.indexing_estimates.unwrap()[0]
+            .estimate
+            .as_ref()
+            .unwrap()
+            .upper_seconds,
+        Some(31)
     );
 }

@@ -1216,7 +1216,7 @@ fn code_diff_cli_replays_the_typed_missing_version_action() {
             .output()
             .unwrap();
         let request = server.join().unwrap();
-        assert!(request.starts_with("POST /v1/code/diff?fields=files "));
+        assert!(request.starts_with("POST /v1/code/diff?fields=files%2Cresolution_details "));
         let (_, body) = request.split_once("\r\n\r\n").unwrap();
         (output, serde_json::from_str::<Value>(body).unwrap())
     };
@@ -1275,7 +1275,7 @@ fn code_diff_mcp_renders_a_typed_missing_version_action() {
         server
             .join()
             .unwrap()
-            .starts_with("POST /v1/code/diff?fields=files ")
+            .starts_with("POST /v1/code/diff?fields=files%2Cresolution_details ")
     );
     assert_eq!(result["isError"], true);
     assert_eq!(

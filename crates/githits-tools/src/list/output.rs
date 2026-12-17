@@ -186,7 +186,7 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
                 options.width,
             ));
         } else {
-            append_preparing(
+            indexing::append_preparing(
                 &mut lines,
                 &result.requested_target,
                 "indexing",
@@ -199,8 +199,12 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         && let (Some(provenance), Some(resolution)) = (provenance, &result.target_resolution)
         && provenance.freshness != Some("current")
     {
-        let mut details = provenance.freshness_details();
-        details.extend(recovery_details(resolution));
+        let mut details = provenance.freshness_details(&result.indexing_estimates);
+        details.extend(crate::format::source::recovery_details(
+            &resolution.available_versions,
+            &resolution.available_refs,
+            &resolution.suggested_refs,
+        ));
         if !details.is_empty() {
             lines.push(String::new());
             lines.extend(details.iter().map(|line| {
@@ -236,46 +240,6 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
     lines.join("\n")
 }
 
-fn recovery_details(resolution: &ListTargetResolution) -> Vec<String> {
-    let labels = |versions: &[ListAvailableVersion]| {
-        versions
-            .iter()
-            .map(|value| {
-                match value
-                    .version
-                    .as_deref()
-                    .filter(|version| !version.is_empty())
-                {
-                    Some(version) => format!("{version}@{}", value.r#ref),
-                    None => value.r#ref.clone(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let mut parts = Vec::new();
-    if !resolution.available_versions.is_empty() {
-        parts.push(format!(
-            "versions={}",
-            labels(&resolution.available_versions)
-        ));
-    }
-    if !resolution.available_refs.is_empty() {
-        parts.push(format!("refs={}", labels(&resolution.available_refs)));
-    }
-    let mut details = Vec::new();
-    if !parts.is_empty() {
-        details.push(format!("queryable now: {}", parts.join(" | ")));
-    }
-    if !resolution.suggested_refs.is_empty() {
-        details.push(format!(
-            "suggested refs (may need indexing): {}",
-            labels(&resolution.suggested_refs)
-        ));
-    }
-    details
-}
-
 pub(super) fn retry_action(
     syntax: ListSyntax,
     refresh: bool,
@@ -292,26 +256,6 @@ pub(super) fn retry_action(
         ListSyntax::Mcp => (format!("wait_timeout_ms={wait_ms}"), " Omit after."),
     };
     format!("{retry} with {wait}.{}", if has_after { after } else { "" })
-}
-
-pub(super) fn append_preparing(
-    lines: &mut Vec<String>,
-    target: &str,
-    state: &str,
-    timing: &[String],
-    width: usize,
-) {
-    let timing = if timing.is_empty() {
-        "no estimate available".to_owned()
-    } else {
-        timing.join(", ")
-    };
-    lines.push(String::new());
-    lines.push("Preparing:".into());
-    lines.push(source_bullet(
-        &format!("{} ({state}, {timing})", escape_line_value(target)),
-        width,
-    ));
 }
 
 pub(super) fn empty_message(site: bool, pending: bool) -> &'static str {

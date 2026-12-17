@@ -7,6 +7,58 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 #[test]
+fn missing_version_shows_each_choice_once_without_losing_retry_or_json_refs() {
+    let commit = "a".repeat(40);
+    let mut error = ToolError {
+        details: Some(json!({
+            "side":"to", "action":"Retry code_diff with to=\"2.0.0\".",
+            "availableVersions":[{"version":"2.0.0","ref":commit},{"version":"1.0.0","ref":"v1"}]
+        })),
+        ..ToolError::new(
+            "VERSION_NOT_FOUND",
+            "Missing. Indexed alternatives: 2.0.0, 1.0.0. Choose one.",
+            false,
+        )
+    };
+    for cli in [false, true] {
+        let text = format_code_diff_error(&error, cli, 80);
+        assert_eq!(text.matches("2.0.0, 1.0.0").count(), 1);
+        assert!(!text.contains("Available versions/refs"));
+        assert!(text.contains("Comparison side: to"));
+        assert!(text.contains("Retry code_diff"));
+    }
+    assert_eq!(
+        error.details.as_ref().unwrap()["availableVersions"][0]["ref"],
+        commit
+    );
+    for message in ["Missing.", "Indexed alternatives: 2.0.0, 1.0.01."] {
+        error.message = message.into();
+        let text = format_code_diff_error(&error, false, 80);
+        assert!(text.contains("Available versions/refs: 2.0.0, 1.0.0"));
+        assert!(!text.contains(&commit));
+    }
+    error.details.as_mut().unwrap()["availableVersions"][1] = json!({"ref":"main"});
+    assert!(
+        format_code_diff_error(&error, true, 80).contains("Available versions/refs: 2.0.0, main")
+    );
+}
+
+#[test]
+fn keep_a_ref_only_choice_when_retry_uses_a_published_version() {
+    let error = ToolError {
+        details: Some(json!({
+            "side":"to", "action":"Retry code_diff with to=\"2.0.0\".",
+            "availableVersions":[{"ref":"main"}],
+            "publishedVersions":["2.0.0","1.0.0"]
+        })),
+        ..ToolError::new("VERSION_NOT_FOUND", "Missing.", false)
+    };
+    let text = format_code_diff_error(&error, false, 80);
+    assert!(text.contains("Available versions/refs: main"));
+    assert!(text.ends_with("Retry code_diff with to=\"2.0.0\"."));
+}
+
+#[test]
 fn code_diff_error_text_preserves_lookup_and_rate_limit_recovery() {
     let lookup = ToolError {
         details: Some(json!({
@@ -64,6 +116,9 @@ impl CodeDiffApi for Source {
         &self,
         request: &CodeDiffRequest<'_>,
     ) -> Result<CodeDiffResponse, CodeDiffError> {
+        if matches!(request.target, githits_api::CodeDiffTarget::Package { .. }) {
+            assert!(request.resolution_details);
+        }
         self.requests
             .lock()
             .unwrap()
@@ -584,4 +639,100 @@ fn retry_replaces_only_the_failed_range_side_and_preserves_flags_and_glob() {
             r"Try: githits code diff --repo-url https://github.com/fixture/example v1..v2 --stat --max-files=2 -- $'lib/a..b\x0afile'"
         )
     );
+}
+
+#[tokio::test]
+async fn failed_diff_retains_only_a_complete_pair_of_resolved_commits() {
+    let mut fixture: Value = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/code-diff-selected.json"
+    ))
+    .unwrap();
+    let mut problem = json!({"code":"RAW_DIFF_UNAVAILABLE","status":422,"detail":"Cannot compare these revisions.",
+        "package":fixture["package"],"from_resolution":fixture["from_resolution"],"to_resolution":fixture["to_resolution"]});
+    for complete in [true, false] {
+        if !complete {
+            problem.as_object_mut().unwrap().remove("to_resolution");
+        }
+        let mut source = Source::new(problem.clone());
+        source.failure = true;
+        let error = mcp(json!({"target":"npm:express","from":"4.21.2","to":"5.0.0"}))
+            .prepare()
+            .unwrap()
+            .run(&source)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "RAW_DIFF_UNAVAILABLE");
+        let pair = error
+            .details
+            .as_ref()
+            .and_then(|d| d.get("codeDiffResolution"));
+        assert_eq!(pair.is_some(), complete);
+        if let Some(pair) = pair {
+            assert_eq!(pair["package"]["registry"], "NPM");
+            assert_eq!(pair["from"]["refKind"], "TAG");
+            assert_eq!(
+                pair["from"]["commitSha"],
+                fixture["from_resolution"]["commit_sha"]
+            );
+            assert_eq!(
+                pair["to"]["commitSha"],
+                fixture["to_resolution"]["commit_sha"]
+            );
+        }
+        for cli in [true, false] {
+            assert_eq!(
+                format_code_diff_error(&error, cli, 140).contains("Compared commits:"),
+                complete
+            );
+        }
+    }
+    fixture["from_resolution"]["release_correspondence"] = json!("tag_inferred");
+    let source = Source::new(fixture);
+    let result = mcp(json!({"target":"npm:express","from":"4.21.2","to":"5.0.0"}))
+        .prepare()
+        .unwrap()
+        .run(&source)
+        .await
+        .unwrap();
+    assert_eq!(
+        result.json()["from"]["releaseCorrespondence"],
+        "tag_inferred"
+    );
+    assert_eq!(
+        result.json()["to"].get("releaseCorrespondence"),
+        Some(&Value::Null)
+    );
+    let terminal = result.terminal(Default::default());
+    assert!(!terminal.stdout.contains("From source:"));
+    for text in [terminal.stderr, result.mcp_text()] {
+        assert!(
+            text.contains("From source: github:expressjs/express@refs/tags/4.21.2"),
+            "{text}"
+        );
+        assert!(!text.contains("To source:"));
+    }
+}
+
+#[tokio::test]
+async fn repository_text_omits_release_evidence_while_json_requests_it() {
+    struct Selection(bool);
+    impl CodeDiffApi for Selection {
+        async fn code_diff(
+            &self,
+            request: &CodeDiffRequest<'_>,
+        ) -> Result<CodeDiffResponse, CodeDiffError> {
+            assert_eq!(request.resolution_details, self.0);
+            Ok(serde_json::from_value(evidence()).unwrap())
+        }
+    }
+    use githits_tools::Format;
+    for format in [Format::Json, Format::Text] {
+        mcp(json!({"target":"github:owner/project","from":"main","to":"next"}))
+            .prepare()
+            .unwrap()
+            .run_for(&Selection(format == Format::Json), format)
+            .await
+            .unwrap();
+    }
 }
