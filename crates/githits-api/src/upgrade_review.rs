@@ -145,12 +145,24 @@ pub struct UpgradeUnknownEvidence {
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeSecurity {
+    pub bundled_components: Option<Vec<UpgradeBundledComponent>>,
     pub current: Option<UpgradeVersionSecurity>,
     pub target: Option<UpgradeVersionSecurity>,
     pub introduced: Option<Vec<UpgradeAdvisory>>,
     pub fixed: Option<Vec<UpgradeAdvisory>>,
     pub unchanged: Option<Vec<UpgradeAdvisory>>,
     pub transitive: Option<UpgradeTransitiveSecurity>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpgradeBundledComponent {
+    pub component: String,
+    pub current_versions: Option<Vec<String>>,
+    pub target_versions: Option<Vec<String>>,
+    pub fixed_count: u64,
+    pub unchanged_count: u64,
+    pub introduced_count: u64,
+    pub target_affected_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -188,8 +188,30 @@ fn project_unknown(evidence: &UpgradeUnknownEvidence) -> Value {
     value
 }
 
-fn project_security(security: &UpgradeSecurity) -> Value {
+fn component_security(security: &UpgradeSecurity) -> Value {
     let mut result = json!({});
+    if let Some(rows) = &security.bundled_components {
+        result["bundledComponents"] = Value::Array(
+            rows.iter()
+                .map(|row| {
+                    json!({
+                        "component":row.component,
+                        "currentVersions":row.current_versions,
+                        "targetVersions":row.target_versions,
+                        "fixedCount":row.fixed_count,
+                        "notAddressedCount":row.unchanged_count,
+                        "introducedCount":row.introduced_count,
+                        "targetAffectedCount":row.target_affected_count,
+                    })
+                })
+                .collect(),
+        );
+    }
+    result
+}
+
+fn project_security(security: &UpgradeSecurity) -> Value {
+    let mut result = component_security(security);
     for (first, second, advisories) in [
         ("added", "introduced", &security.introduced),
         ("removed", "fixed", &security.fixed),
@@ -466,7 +488,7 @@ pub(super) fn incomplete(review: &UpgradeReview, section: &str) -> bool {
 
 fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
     use crate::format::lifecycle::has_notice;
-    let mut value = json!({});
+    let mut value = component_security(s);
     for (key, rows) in [
         ("addedCount", &s.introduced),
         ("fixedCount", &s.fixed),
