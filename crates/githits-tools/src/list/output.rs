@@ -199,7 +199,7 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         && let (Some(provenance), Some(resolution)) = (provenance, &result.target_resolution)
         && provenance.freshness != Some("current")
     {
-        let mut details = provenance.freshness_details();
+        let mut details = provenance.freshness_details(&result.indexing_estimates);
         details.extend(crate::format::source::recovery_details(
             &resolution.available_versions,
             &resolution.available_refs,

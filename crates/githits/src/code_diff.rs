@@ -92,7 +92,7 @@ impl CodeDiffArgs {
             }
             Ok(result) => {
                 let output = result.terminal(CodeDiffTerminalOptions {
-                    width: crate::terminal::stdout_width(0),
+                    width: crate::terminal::stderr_width(80),
                     color: crate::terminal::stdout_color(),
                     verbose: self.verbose,
                 });

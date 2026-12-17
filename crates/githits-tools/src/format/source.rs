@@ -148,13 +148,32 @@ impl SourceResolution<'_> {
         })
     }
 
-    pub(crate) fn freshness_details(&self) -> Vec<String> {
+    pub(crate) fn freshness_details(
+        &self,
+        work: &[githits_api::IndexingWorkEstimate],
+    ) -> Vec<String> {
         let state = self.freshness;
         if state == Some("current") {
             return Vec::new();
         }
         let mut details = Vec::new();
-        if let Some(requested) = self.resolved.or(self.requested)
+        let requested = self.resolved.or(self.requested);
+        let prepared = requested.is_some_and(|id| {
+            work.iter().any(|row| {
+                if let Some(sha) = id.commit_sha {
+                    row.kind == "repository"
+                        && id.repo_url.is_some()
+                        && row.repo_url.as_deref() == id.repo_url
+                        && row.commit_sha.as_deref() == Some(sha)
+                } else {
+                    self.requested
+                        .and_then(Identity::label)
+                        .is_some_and(|label| row.targets.contains(&label))
+                }
+            })
+        });
+        if !prepared
+            && let Some(requested) = requested
             && !self.served.is_some_and(|served| {
                 requested.same_commit(served)
                     && (requested.commit_date().is_none() || served.commit_date().is_some())
@@ -190,6 +209,7 @@ impl SourceResolution<'_> {
             Some("ref_resolution_deferred") => {
                 details.push("Branch resolution is deferred.".into())
             }
+            Some("requested_ref_indexing" | "no_current_fallback") if prepared => {}
             Some("no_current_fallback") if self.served.is_none() => {
                 details.push(
                     "Requested target is being indexed; no current snapshot is available yet."
@@ -199,7 +219,7 @@ impl SourceResolution<'_> {
             Some("requested_ref_indexing" | "no_current_fallback") => {
                 details.push("Requested ref is being indexed.".into())
             }
-            _ if state == Some("indexing") => {
+            _ if state == Some("indexing") && work.is_empty() => {
                 details.push("Requested target is being indexed.".into())
             }
             _ => {}

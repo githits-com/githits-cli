@@ -206,21 +206,36 @@ pub(crate) fn pending_error(
         "indexing"
     };
     append_preparing(&mut lines, target, state, &timing, width);
-    if let Some(rows) = details["availableVersions"]
+    let refs = details["availableRefs"]
         .as_array()
-        .filter(|v| !v.is_empty())
-    {
-        let mut summary = rows
-            .iter()
-            .take(5)
-            .filter_map(|row| row["version"].as_str().or_else(|| row["ref"].as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        if rows.len() > 5 {
-            summary.push_str(&format!(" (+{} more)", rows.len() - 5));
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["ref"].as_str())
+        .collect::<Vec<_>>();
+    let versions = details["availableVersions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            row["version"]
+                .as_str()
+                .or_else(|| row["ref"].as_str().filter(|r| !refs.contains(r)))
+        })
+        .collect::<Vec<_>>();
+    let mut groups = Vec::new();
+    for (label, values) in [("versions/refs", versions), ("refs", refs)] {
+        if values.is_empty() {
+            continue;
         }
+        let mut summary = format!("{label} {}", values[..values.len().min(5)].join(", "));
+        if values.len() > 5 {
+            summary.push_str(&format!(" (+{} more)", values.len() - 5));
+        }
+        groups.push(summary);
+    }
+    if !groups.is_empty() {
         lines.push(wrap_terminal_prose(
-            &format!("    Indexed alternatives: versions/refs {summary}"),
+            &format!("    Indexed alternatives: {}", groups.join(", ")),
             effective_width(width),
         ));
     }

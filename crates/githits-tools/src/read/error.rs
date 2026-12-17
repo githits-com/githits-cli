@@ -114,15 +114,32 @@ pub(super) fn map(
         if let Some(duration) = work.first().and_then(|row| row.estimate.as_ref()) {
             details["indexingEstimate"] = crate::indexing::compact_duration(duration);
         }
-        if let Some(rows) = &failure.available_versions {
-            details["availableVersions"] = json!(crate::format::source::alternatives(rows));
-            if !rows.is_empty() {
-                details["hint"] = json!(if rows.iter().any(|row| row.version.is_some()) {
-                    "Choose an indexed package version for immediate results."
+        for (key, rows) in [
+            ("availableVersions", failure.available_versions.as_deref()),
+            ("availableRefs", failure.available_refs.as_deref()),
+            ("suggestedRefs", failure.suggested_refs.as_deref()),
+        ] {
+            if let Some(rows) = rows {
+                if rows.is_empty() {
+                    details
+                        .as_object_mut()
+                        .expect("public error details")
+                        .remove(key);
                 } else {
-                    "Target the repository at an indexed ref for immediate results."
-                });
+                    details[key] = json!(crate::format::source::alternatives(rows));
+                }
             }
+        }
+        if let Some(rows) = failure
+            .available_versions
+            .as_ref()
+            .filter(|v| !v.is_empty())
+        {
+            details["hint"] = json!(if rows.iter().any(|row| row.version.is_some()) {
+                "Choose an indexed package version for immediate results."
+            } else {
+                "Target the repository at an indexed ref for immediate results."
+            });
         }
         let wait = match syntax {
             ReadSyntax::Cli => format!("--wait {ms}"),
@@ -154,6 +171,35 @@ pub(super) fn list_command(prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_advice_keeps_indexed_refs_and_omits_empty_choices() {
+        let mut body = json!({"code":"PACKAGE_INDEXING","detail":"Preparing.","available_versions":[],"available_refs":[{"ref":"main","version":null},{"ref":"v1"}],"suggested_refs":[]});
+        for expected in ["refs main, v1", "versions/refs 1.0, refs main, v1"] {
+            let error = map(
+                ReadError::Problem(serde_json::from_value(body.clone()).unwrap()),
+                Some("path"),
+                true,
+                ReadSyntax::Mcp,
+            );
+            let details = error.details.as_ref().unwrap();
+            assert_eq!(
+                details["availableRefs"],
+                json!([{"ref":"main"},{"ref":"v1"}])
+            );
+            assert!(details.get("suggestedRefs").is_none());
+            assert_eq!(
+                details.get("availableVersions").is_some(),
+                expected.starts_with("versions")
+            );
+            let text = crate::format_read_indexing(&error, "github:owner/repo", 120);
+            assert!(
+                text.contains(&format!("Indexed alternatives: {expected}")),
+                "{text}"
+            );
+            body["available_versions"] = json!([{"ref":"main"},{"ref":"v1","version":"1.0"}]);
+        }
+    }
+
     #[test]
     fn read_advice_uses_selected_choices_and_caps_the_total_wait() {
         let body = json!({"code":"PACKAGE_INDEXING","detail":"Preparing.","available_versions":[{"ref":"main","version":null}],

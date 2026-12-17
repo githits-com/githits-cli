@@ -746,3 +746,35 @@ async fn symbol_suggestions_replace_the_generic_search_action() {
         "Choose a nearby definition.\nSuggestion: Demo.run | src/demo.ts | similar name"
     ));
 }
+
+#[tokio::test]
+async fn stale_read_keeps_requested_facts_unless_preparation_shows_the_same_commit() {
+    let mut api = code_source("github:example/demo#sym", None);
+    let source = &mut api.result["target_resolution"];
+    source["requested"]["kind"] = json!("repo_head");
+    source["freshness"] = json!("fallback_recent");
+    source["freshness_reason"] = json!("requested_ref_indexing");
+    source["resolved_requested"]["commit_sha"] = json!("f".repeat(40));
+    source["resolved_requested"]["committed_at"] = json!("2026-01-01T00:00:00Z");
+    api.result["indexing_estimates"] = json!([{"kind":"repository","targets":["github:example/demo"],"repo_url":"https://github.com/example/demo","commit_sha":"f".repeat(40)}]);
+    for matching in [true, false] {
+        let text = read_fixture(&api, ReadSyntax::Mcp, "text")
+            .await
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(text.matches("observed HEAD").count(), 1, "{text}");
+        assert_eq!(text.matches("committed 2026-01-01").count(), 1, "{text}");
+        assert_eq!(
+            text.contains("Requested: github:example/demo@ffffffff"),
+            !matching,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("Requested ref is being indexed."),
+            !matching,
+            "{text}"
+        );
+        api.result["indexing_estimates"][0]["commit_sha"] = json!("e".repeat(40));
+    }
+}

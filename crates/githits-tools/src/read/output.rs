@@ -409,7 +409,7 @@ fn code_text(result: &ReadCode, hint: Option<&str>, options: ReadTextOptions) ->
             );
         }
     }
-    let mut details = resolution.freshness_details();
+    let mut details = resolution.freshness_details(work);
     if resolution.freshness != Some("current") {
         details.extend(crate::format::source::recovery_details(
             source.available_versions.as_deref().unwrap_or_default(),
