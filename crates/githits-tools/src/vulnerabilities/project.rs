@@ -126,7 +126,11 @@ impl VulnerabilityOutcome {
                     let mut projected = advisory(row, compact);
                     projected["relationship"] = json!("RELATED");
                     if let Some(fix) = &row.verified_source_fix {
-                        projected["verifiedSourceFix"] = json!({"version":fix.version});
+                        projected["verifiedSourceFix"] = if compact {
+                            json!({"version":fix.version})
+                        } else {
+                            omit_nulls(json!({"version":fix.version,"candidateSourceSha":fix.candidate_source_sha,"fixSha":fix.fix_sha}))
+                        };
                     }
                     projected
                 })

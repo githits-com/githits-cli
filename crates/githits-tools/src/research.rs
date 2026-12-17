@@ -1,8 +1,6 @@
 use crate::repository_target::{RepositoryTargetError, parse_repository_target};
 use crate::{ApiClient, ApiError, Format, ToolError, error, format};
-use githits_api::{
-    IncompleteReason, RESEARCH_TIMEOUT, ResearchError, ResearchProblem, normalize_research_id,
-};
+use githits_api::{IncompleteReason, ResearchError, ResearchProblem, normalize_research_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -154,10 +152,13 @@ fn map_failure(error: ResearchError, request: &ResearchRequest, cli: bool) -> Re
             thread_id,
         } => {
             let error = match reason {
-                IncompleteReason::Deadline => ToolError {
-                    details: Some(json!({"timeoutMs":RESEARCH_TIMEOUT.as_millis()})),
+                IncompleteReason::Timeout(duration) => ToolError {
+                    details: duration.map(|d| json!({"timeoutMs":d.as_millis()})),
                     ..ToolError::new("TIMEOUT", TIMEOUT_MESSAGE, false)
                 },
+                IncompleteReason::RateLimited(delay) => {
+                    return header_failure(Some(429), delay, tool_call_id, thread_id, request);
+                }
                 IncompleteReason::Interrupted => {
                     ToolError::new("NETWORK", INTERRUPTION_MESSAGE, false)
                 }
@@ -283,6 +284,23 @@ pub fn interrupted_research(
             thread_id,
         } => (Some(status), retry_after_seconds, tool_call_id, thread_id),
     };
+    ResearchInterruption::Pending(header_failure(
+        status,
+        delay,
+        tool_call_id,
+        thread_id,
+        request,
+    ))
+}
+
+// Only a complete problem can distinguish a daily quota from a short throttle.
+fn header_failure(
+    status: Option<u16>,
+    delay: Option<u64>,
+    tool_call_id: Option<String>,
+    thread_id: Option<String>,
+    request: &ResearchRequest,
+) -> ResearchFailure {
     let known = tool_call_id.is_some() || thread_id.is_some();
     let thread_id = thread_id.or_else(|| request.thread_id.clone());
     let error = match status {
@@ -344,12 +362,12 @@ pub fn interrupted_research(
             )
         }
     };
-    ResearchInterruption::Pending(ResearchFailure {
+    ResearchFailure {
         support: error.code == "CANCELLED" || (status == Some(429) && known),
         error: Box::new(error),
         tool_call_id,
         thread_id,
-    })
+    }
 }
 
 impl ResearchFailure {

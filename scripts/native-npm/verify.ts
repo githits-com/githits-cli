@@ -158,6 +158,7 @@ export async function verify(
     GITHITS_PUBLIC_API_URL: api.url.origin,
     GITHITS_API_URL: api.url.origin,
     GITHITS_MCP_URL: api.url.origin,
+    GITHITS_ACCOUNTS_URL: api.url.origin,
     GITHITS_API_TOKEN: "synthetic-session-smoke-token",
     GITHITS_AGENT: "rehearsal/1",
     CODEX_THREAD_ID: "npm-fixture",
@@ -303,6 +304,7 @@ export async function verify(
           }
           if (label === "upgrade" && version !== rollback) {
             const windows = process.platform === "win32";
+            const before = requests.length;
             const life = await install.invoke([
               windows ? "python" : "python3",
               resolve("scripts/native-npm/lifecycle.py"),
@@ -312,12 +314,15 @@ export async function verify(
               ...install.command,
             ]);
             assert.equal(life.code, 0, life.stderr);
+            assert.equal(
+              requests.length,
+              before,
+              "Unexpected request during prompt or shutdown",
+            );
             const statuses = JSON.parse(life.stdout);
             console.log(JSON.stringify({ version, kind, statuses }));
-            // The JS prompt handles Ctrl-C in raw mode. Compare process signals
-            // during MCP separately from that host-specific prompt status.
             // The outer npm process can finish normally on EOF before SIGTERM arrives.
-            const { promptInterrupt, outer, ...processStatuses } = statuses;
+            const { outer, ...processStatuses } = statuses;
             if (native) assert.deepEqual(processStatuses, controlStatuses);
             else controlStatuses = processStatuses;
             await withMcpClient(

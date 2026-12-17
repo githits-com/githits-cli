@@ -40,9 +40,13 @@ impl SearchStatusInput {
     pub fn prepare(self, syntax: SearchSyntax) -> Result<SearchStatusQuery, ToolError> {
         let wait_timeout_ms = wait(self.wait_timeout_ms, syntax)?;
         if matches!(self.search_ref.as_str(), "" | "." | "..") {
-            return Err(ToolError::argument(
-                "search_ref must be a nonempty path segment.",
-            ));
+            return Err(ToolError::argument(match syntax {
+                SearchSyntax::Cli if self.search_ref.is_empty() => {
+                    "Provide a non-empty <search-ref>."
+                }
+                SearchSyntax::Cli => "<search-ref> must not be '.' or '..'.",
+                SearchSyntax::Mcp => "search_ref must be a nonempty path segment.",
+            }));
         }
         Ok(SearchStatusQuery {
             search_ref: self.search_ref,
@@ -322,6 +326,33 @@ fn lower(value: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_status_rejects_empty_and_dot_segments_with_host_operand_names() {
+        for (reference, cli_message) in [
+            ("", "Provide a non-empty <search-ref>."),
+            (".", "<search-ref> must not be '.' or '..'."),
+            ("..", "<search-ref> must not be '.' or '..'."),
+        ] {
+            for (syntax, message) in [
+                (SearchSyntax::Cli, cli_message),
+                (
+                    SearchSyntax::Mcp,
+                    "search_ref must be a nonempty path segment.",
+                ),
+            ] {
+                let error = SearchStatusInput {
+                    search_ref: reference.into(),
+                    wait_timeout_ms: None,
+                }
+                .prepare(syntax)
+                .err()
+                .unwrap();
+                assert_eq!(error.code, "INVALID_ARGUMENT");
+                assert_eq!(error.message, message);
+            }
+        }
+    }
 
     #[test]
     fn kernel_org_keeps_origins_and_opaque_refs_in_multi_target_search() {
