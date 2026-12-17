@@ -11,13 +11,14 @@ publication or deployment.
 
 Follow [Creating a preview](release-process.md#creating-a-preview) for
 per-publication approval. The [preview workflow](../../.github/workflows/native-preview.yml)
-builds locked Linux x64 and Apple Silicon releases with preview identity
+builds all five targets in the [target table](../../src/cli/native-targets.mjs) with preview identity
 set only at compile time for those builds. Check the SHA-256 files, extract
-both archives on their target runners and compare the extracted
+all five archives on their target runners and compare the extracted
 `THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` byte for byte with
-the same build-host notices used for npm packages. Verify version and setup smoke
-against the extracted executables. Check static linkage on Linux and arm64
-architecture and an ad-hoc signature on macOS. Keep ordinary builds covered
+the same build-host notices used for npm packages. Verify CLI and MCP versions on
+every target and terminal setup on POSIX. Check static linkage on Linux,
+PE architecture on Windows, and arm64 architecture and an ad-hoc signature
+on macOS. Keep ordinary builds covered
 by the [stable update policy](update-check.md#native-cli). Only the separate
 publication job may write a prerelease for the dispatched main commit.
 

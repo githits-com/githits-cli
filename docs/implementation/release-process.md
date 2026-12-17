@@ -347,10 +347,10 @@ These are test builds without publisher signatures or notarization. Checksums
 detect corruption, they do not establish publisher identity.
 
 ```sh
-case "$(uname -s)" in
-  Linux) archive=githits-x86_64-unknown-linux-musl.tar.gz
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-aarch64) archive="githits-$(uname -m)-unknown-linux-musl.tar.gz"
          sha256sum -c "$archive.sha256" ;;
-  Darwin) archive=githits-aarch64-apple-darwin.tar.gz
+  Darwin-arm64) archive=githits-aarch64-apple-darwin.tar.gz
           shasum -a 256 -c "$archive.sha256" ;;
   *) false ;;
 esac &&
@@ -372,7 +372,29 @@ bin="$HOME/.local/githits-preview/githits"
 "$bin" pkg info npm:express
 ```
 
-The preview shares existing credentials and settings. Run `"$bin" login` if
+On Windows, run PowerShell from the download directory. Choose the native
+architecture even when running an emulated shell.
+
+```powershell
+$cpu = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+  "X64" { "x86_64" }
+  "Arm64" { "aarch64" }
+  default { throw "Unsupported architecture" }
+}
+$archive = "githits-$cpu-pc-windows-msvc.tar.gz"
+$expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch" }
+$dir = Join-Path $HOME "githits-preview"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+tar.exe -xzf $archive -C $dir
+if ($LASTEXITCODE) { throw "Extraction failed" }
+$bin = Join-Path $dir "githits.exe"
+& $bin --version
+& $bin pkg info npm:express
+```
+
+The preview shares existing credentials and settings. Run `"$bin" login`
+(`& $bin login` in PowerShell) if
 needed, including when a recovery message suggests npm login. Disable
 other GitHits servers for the test session and restart the agent after
 setup. For Claude Code, run this from the test project to keep the absolute

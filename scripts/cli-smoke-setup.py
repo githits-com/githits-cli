@@ -1764,12 +1764,24 @@ def main():
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     if sys.argv[2:] == ["--preview"]:
-        setup = run(native, ["mcp"], True, True)
-        assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
-        assert b"npx" not in setup and b"https://" not in setup
+        version = os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
+        assert subprocess.check_output([*native, "--version"], text=True).strip() == f"githits {version}"
+        if os.name == "nt":
+            # Windows arm64 can run x64 binaries under emulation. Check the PE machine field.
+            with open(native[0], "rb") as binary:
+                binary.seek(0x3C)
+                binary.seek(int.from_bytes(binary.read(4), "little"))
+                assert binary.read(4) == b"PE\0\0"
+                machine = int.from_bytes(binary.read(2), "little")
+                assert machine == {"x86_64-pc-windows-msvc": 0x8664,
+                                   "aarch64-pc-windows-msvc": 0xAA64}[os.environ["TARGET"]]
+        else:
+            setup = run(native, ["mcp"], True, True)
+            assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
+            assert b"npx" not in setup and b"https://" not in setup
         hello, _ = run(native, ["mcp"], False, False)
-        assert hello["serverInfo"]["version"] == os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
-        print("PASS preview terminal setup and stdio discovery")
+        assert hello["serverInfo"]["version"] == version
+        print("PASS preview identity and stdio discovery")
         return
     node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
     typescript = [node, str(Path("dist/cli.js").resolve(strict=True))]

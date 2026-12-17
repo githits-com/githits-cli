@@ -40,14 +40,9 @@ jobs:
           node --input-type=module >> "$GITHUB_OUTPUT" <<'NODE'
           import { targets } from "./src/cli/native-targets.mjs";
           import { readFileSync } from "node:fs";
-          const include = ["linux-x64", "darwin-arm64"].map(platform => {
-            const target = targets.find(t => platform === t.os + "-" + t.cpu);
-            if (!target) throw new Error("Missing target for " + platform);
-            return target;
-          });
           const { version } = JSON.parse(readFileSync("package.json", "utf8"));
           const run = process.env.GITHUB_RUN_NUMBER;
-          console.log("matrix=" + JSON.stringify({ include }));
+          console.log("matrix=" + JSON.stringify({ include: targets }));
           console.log("version=" + version + "+native." + run);
           console.log("tag=native-v" + version + "-pre." + run);
           NODE
@@ -56,11 +51,16 @@ jobs:
     permissions:
       contents: read
     needs: prepare
+    defaults:
+      run:
+        shell: bash
     strategy:
+      fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.triple }}
+      BINARY: ${{ matrix.executable }}
       GITHITS_NATIVE_PREVIEW_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Check out the selected commit
@@ -80,7 +80,8 @@ jobs:
           cargo test --locked --profile packaged -p githits --target "$TARGET" \
             --test cli_wire --test update_check_wire -- cancelling_a_stdio_tool \
             pkg_info_uses_the_public_api_override cached_required_update
-      - name: Set up Python for terminal smoke tests
+      - name: Set up Python for POSIX terminal smoke tests
+        if: runner.os != 'Windows'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -88,7 +89,6 @@ jobs:
         with:
           bun-version: "1.4.4"
       - name: Package and verify extracted executable and notices
-        shell: bash
         run: |
           archive="githits-$TARGET.tar.gz"
           dir="target/$TARGET/packaged"
@@ -98,29 +98,35 @@ jobs:
             await writeNotices(process.argv[1], targets.find(t => t.triple === process.env.TARGET));
           ' "$dir"
           notices=(THIRD-PARTY-NOTICES.txt COPYRIGHT-library.html)
-          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$dir" githits "${notices[@]}"
-          shasum -a 256 "$archive" > "$archive.sha256"
-          shasum -a 256 -c "$archive.sha256"
+          exe="${BINARY##*/}"
+          export COPYFILE_DISABLE=1
+          tar -czf "$archive" -C "$dir" "$exe" "${notices[@]}"
+          before=$(tar -czf - -C "$dir" "$exe" | wc -c)
+          echo "Archive bytes without notices: $before"
+          echo "Archive bytes with notices: $(wc -c < "$archive")"
+          checksum=(sha256sum)
+          if [[ "$RUNNER_OS" == macOS ]]; then checksum=(shasum -a 256); fi
+          "${checksum[@]}" "$archive" > "$archive.sha256"
+          "${checksum[@]}" -c "$archive.sha256"
           mkdir "$RUNNER_TEMP/extracted"
           tar -xzf "$archive" -C "$RUNNER_TEMP/extracted"
           for file in "${notices[@]}"; do
             test -s "$RUNNER_TEMP/extracted/$file"
             cmp "$dir/$file" "$RUNNER_TEMP/extracted/$file"
           done
-          bin="$RUNNER_TEMP/extracted/githits"
+          bin="$RUNNER_TEMP/extracted/$exe"
           if [[ "$RUNNER_OS" == Linux ]]; then
             readelf -ld "$bin" > "$RUNNER_TEMP/elf"
             if grep -E 'INTERP|NEEDED' "$RUNNER_TEMP/elf"; then
               echo 'Expected a static musl executable' >&2
               exit 1
             fi
-          else
+          elif [[ "$RUNNER_OS" == macOS ]]; then
             lipo "$bin" -verify_arch arm64
             codesign --verify --strict "$bin"
             codesign -dv "$bin" 2>&1 | grep -Fx 'Signature=adhoc'
           fi
-          test "$("$bin" --version)" = "githits $GITHITS_NATIVE_PREVIEW_VERSION"
-          python3 scripts/cli-smoke-setup.py "$bin" --preview
+          python scripts/cli-smoke-setup.py "$bin" --preview
       - name: Upload verified archive and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
