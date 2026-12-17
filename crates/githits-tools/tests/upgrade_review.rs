@@ -100,10 +100,13 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     });
     npm["security"]["introduced"] = json!([advisory]);
     npm["security"]["introduced"][0]["assessment_reasons"] = json!([]);
+    npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
-        "assessment_status":"unknown","affected_count":0,"unknown_count":1,
-        "non_affecting_count":0,"all_count":1,"advisories":[]
+        "assessment_status":"unknown","affected_count":1,"unknown_count":1,
+        "non_affecting_count":0,"all_count":2,"advisories":[
+            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],"assessment_reasons":["reviewed_fix_disagreement"]}
+        ]
     });
     npm["security"]["transitive"] = json!({
         "current_affected":0,"target_affected":3,"introduced_packages":["npm:工具箱"],
@@ -295,7 +298,18 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
                 verbose: true,
             });
             let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),2,"{text}");
+            let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+            for version in ["1.0.0", "2.0.0"] {
+                assert_eq!(
+                    words.matches(&format!("{version}: {sentence}")).count(),
+                    2,
+                    "{text}"
+                );
+            }
+            assert!(
+                words.contains("FIXED-1: 1.0.0: GitHub's reviewed advisory"),
+                "{words}"
+            );
             assert!(!words.contains("future_reason"));
         }
         let text = outcome.text(UpgradeReviewTextOptions {

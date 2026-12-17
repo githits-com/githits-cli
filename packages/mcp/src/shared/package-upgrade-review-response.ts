@@ -1459,7 +1459,7 @@ function formatVulnerabilitySection(
     lines,
     "Added direct advisories",
     security.added,
-    security.target?.advisories,
+    security.target,
     limit,
     width,
     useColors,
@@ -1470,7 +1470,7 @@ function formatVulnerabilitySection(
     lines,
     "Fixed direct advisories",
     security.removed,
-    security.current?.advisories,
+    security.current,
     limit,
     width,
     useColors,
@@ -1481,7 +1481,7 @@ function formatVulnerabilitySection(
     lines,
     "Current direct advisories without a verified fix",
     security.notAddressed,
-    security.target?.advisories,
+    security.target,
     limit,
     width,
     useColors,
@@ -1502,7 +1502,7 @@ function appendAdvisoryLines(
   lines: string[],
   label: string,
   advisories: UpgradeAdvisorySummary[],
-  assessed: UpgradeAdvisorySummary[] | undefined,
+  assessed: VersionVulnerabilitySummary | undefined,
   limit: number,
   width: number,
   useColors: boolean,
@@ -1513,7 +1513,7 @@ function appendAdvisoryLines(
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   // Diff rows can lack the concrete version's assessment.
   const notices = new Map(
-    assessed?.flatMap((row) => {
+    assessed?.advisories.flatMap((row) => {
       const notice = reviewedFixNotice(row.assessmentReasons);
       return row.id && notice ? [[row.id, notice] as const] : [];
     }),
@@ -1526,6 +1526,7 @@ function appendAdvisoryLines(
     const prefix = `    - ${formatAdvisoryPrefix(advisory)}${sources}`;
     const prose = formatAdvisoryProse(
       advisory,
+      assessed?.version,
       advisory.id && notices.get(advisory.id),
     );
     if (prose) {
@@ -1550,6 +1551,7 @@ function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
 
 function formatAdvisoryProse(
   advisory: UpgradeAdvisorySummary,
+  version?: string,
   versionNotice?: string,
 ): string {
   const parts: string[] = [];
@@ -1561,7 +1563,7 @@ function formatAdvisoryProse(
   if (uncertainty !== undefined && advisory.assessmentStatus !== "NOT_ASSESSED")
     parts.push(safeRiskText(uncertainty));
   const notice = reviewedFixNotice(advisory.assessmentReasons) ?? versionNotice;
-  if (notice) parts.push(notice);
+  if (notice) parts.push(version ? `${version}: ${notice}` : notice);
   const reasons = assessmentExplanations(advisory.assessmentReasons);
   if (reasons.length) parts.push(reasons.join("; "));
   if (advisory.summary) parts.push(advisory.summary);

@@ -1766,6 +1766,10 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
 
 it("explains reviewed fixes on affected upgrade advisories", () => {
   const row = structuredClone(formatterReview());
+  row.security.removed = [{ id: "FIXED-1", fixedIn: ["4.4.0"] }];
+  row.security.current!.advisories = [
+    { id: "FIXED-1", assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] },
+  ];
   row.security.target!.advisories = [structuredClone(row.security.added[0]!)];
   row.security.target!.advisories[0]!.assessmentReasons = [
     "REVIEWED_FIX_DISAGREEMENT",
@@ -1781,7 +1785,9 @@ it("explains reviewed fixes on affected upgrade advisories", () => {
         text.split(
           "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
         ),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
+      expect(text).toContain("FIXED-1: 4.3.6: GitHub's reviewed advisory");
+      expect(text).toContain("4.4.3: GitHub's reviewed advisory");
       expect(text).not.toContain("FUTURE_REASON");
     }
 });

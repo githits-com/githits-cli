@@ -1105,17 +1105,23 @@ impl Text {
             let notice = crate::vulnerabilities::reviewed_fix_notice(reasons)
                 .or_else(|| notices.get(advisory.id.as_deref()?).copied());
             if notice.is_some() || !reasons.is_empty() {
-                let mut parts: Vec<_> = notice.into_iter().collect();
+                let mut parts = Vec::new();
+                if let Some(notice) = notice {
+                    parts.push(match version {
+                        Some(summary) => format!("{}: {notice}", summary.version),
+                        None => notice.to_owned(),
+                    });
+                }
                 let explanation = reasons
                     .iter()
                     .filter_map(|r| crate::vulnerabilities::assessment_reason(r))
                     .collect::<Vec<_>>()
                     .join("; ");
                 if !explanation.is_empty() {
-                    parts.push(&explanation);
+                    parts.push(explanation);
                 }
                 if !prose.is_empty() {
-                    parts.push(&prose);
+                    parts.push(prose);
                 }
                 prose = parts.join(" | ");
             }
