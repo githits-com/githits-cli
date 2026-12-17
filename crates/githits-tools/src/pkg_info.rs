@@ -19,13 +19,12 @@ pub(crate) const REGISTRIES: &[&str] = &[
     "pub",
 ];
 
-const COMPACT_GROUPS: &[DataGroup] = &[
+const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::Package,
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
-    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
 ];
 
@@ -152,9 +151,20 @@ impl Target {
         format: Format,
         verbose: bool,
     ) -> Result<PackageResult, ToolError> {
-        let mut groups = COMPACT_GROUPS.to_vec();
-        if self.version.is_some() && (verbose || format == Format::Json) {
-            groups.push(DataGroup::ChangelogBody);
+        let mut groups = BASE_GROUPS.to_vec();
+        let detailed = verbose || format == Format::Json;
+        if detailed || self.version.is_some() {
+            groups.push(DataGroup::LicenseInfo);
+        }
+        if detailed {
+            groups.push(DataGroup::RecentAdvisories);
+            groups.push(if self.version.is_some() {
+                DataGroup::ChangelogBody
+            } else {
+                DataGroup::RecentChangelogBodies
+            });
+        } else {
+            groups.push(DataGroup::AdvisoryHistory);
         }
         let report = api
             .package_info(PackageRequest {

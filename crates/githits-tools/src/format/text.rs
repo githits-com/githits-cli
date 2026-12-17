@@ -64,7 +64,7 @@ pub(super) fn format_package_text(
     let compact_selected_batch =
         position.is_some() && release.requested_version.is_some() && !result.verbose;
     if !compact_selected_batch
-        && let Some(license) = release.license.as_deref().filter(|value| !value.is_empty())
+        && let Some(license) = super::overview::license(release).filter(|value| !value.is_empty())
     {
         header.push_str(&format!(" | {}", sanitize(license)));
     }
@@ -106,6 +106,16 @@ pub(super) fn format_package_text(
             latest
         };
         fields.push(("Registry latest", latest.into()));
+    }
+    if release.requested_version.is_some()
+        && (compact_selected_batch || super::overview::license(release).is_none())
+        && let Some(value) = release
+            .license_info
+            .as_ref()
+            .and_then(|info| info.display_value.as_deref())
+            .filter(|v| !v.is_empty())
+    {
+        fields.push(("License context", sanitize(value)));
     }
     let mut popularity = Vec::new();
     if let Some(github) = &package.github_repository {
@@ -182,7 +192,7 @@ pub(super) fn format_package_text(
         .into_iter()
         .map(|(label, value)| {
             let value = match label {
-                "Requested" | "Registry latest" | "Vulnerabilities" => value
+                "Requested" | "Registry latest" | "License context" | "Vulnerabilities" => value
                     .lines()
                     .map(|line| wrap(line, value_width, true))
                     .collect::<Vec<_>>()
@@ -216,6 +226,9 @@ pub(super) fn format_package_text(
         sections.extend(notice);
     }
     if result.verbose {
+        if let Some(info) = &release.license_info {
+            sections.push(super::overview::license_text(info, width));
+        }
         if let Some(github) = &package.github_repository {
             let mut fields = Vec::new();
             if let Some(language) = github.language.as_deref().filter(|value| !value.is_empty()) {
@@ -243,6 +256,9 @@ pub(super) fn format_package_text(
                 sections.push(lines.join("\n"));
             }
         }
+        sections.extend(super::overview::history_text(report, |title| {
+            color(title, "1;36")
+        }));
         if let Some(notes) = release
             .changelog
             .as_ref()

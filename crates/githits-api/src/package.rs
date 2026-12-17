@@ -26,6 +26,9 @@ pub enum DataGroup {
     GithubRepository,
     Security,
     AdvisoryHistory,
+    RecentAdvisories,
+    LicenseInfo,
+    RecentChangelogBodies,
     ChangelogMetadata,
     ChangelogBody,
     RecentChangelogs,
@@ -41,6 +44,9 @@ impl DataGroup {
             Self::Downloads => "package.downloads",
             Self::GithubRepository => "package.github_repository",
             Self::Security => "security",
+            Self::LicenseInfo => "selected_version.license_info",
+            Self::RecentAdvisories => "advisory_history.recent",
+            Self::RecentChangelogBodies => "selected_version.recent_changelogs.body",
             Self::AdvisoryHistory => "advisory_history",
             Self::ChangelogMetadata => "selected_version.changelog",
             Self::ChangelogBody => "selected_version.changelog.body",
@@ -62,6 +68,7 @@ pub struct PackageInfo {
 /// Active package advisories across releases, distinct from release-level checks.
 #[derive(Debug, Deserialize)]
 pub struct PackageAdvisoryHistory {
+    pub recent: Option<Vec<PackageAdvisory>>,
     pub total: u64,
 }
 
@@ -104,6 +111,7 @@ pub struct SelectedVersion {
     pub is_latest: bool,
     pub published_at: Option<String>,
     pub license: Option<String>,
+    pub license_info: Option<LicenseInfo>,
     pub changelog: Option<Changelog>,
     pub recent_changelogs: Option<Vec<ChangelogEntry>>,
     pub lifecycle: Option<Lifecycle>,
@@ -201,4 +209,46 @@ pub struct Security {
     pub assessment_status: String,
     pub unknown_vulnerability_count: u64,
     pub package_vulnerability_count: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PackageAdvisory {
+    pub osv_id: Option<String>,
+    pub summary: Option<String>,
+    pub published_at: Option<String>,
+    pub severity_score: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseInfo {
+    pub identified_expression: Option<String>,
+    pub release_value: Option<String>,
+    pub display_value: Option<String>,
+    pub kind: String,
+    pub scope: Option<String>,
+    pub status: String,
+    pub limitations: Vec<LicenseLimitation>,
+    pub explanation: String,
+    pub policy_evidence: Option<LicensePolicyEvidence>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseLimitation {
+    pub code: String,
+    pub source: String,
+    pub message: String,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct LicensePolicyEvidence {
+    pub basis: String,
+    pub terms: Vec<String>,
+    pub references: Vec<LicenseReference>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+pub struct LicenseReference {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }

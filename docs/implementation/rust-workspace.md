@@ -402,9 +402,16 @@ returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, security counts, `advisory_history` and `selected_version.lifecycle`. For JSON or verbose text with an
-explicit version, it also requests the selected-release changelog body to
-derive a short summary. Optional public API data is omitted from JSON when
+metadata, security counts, advisory history and `selected_version.lifecycle`.
+Compact text requests only the history total. Explicit versions also request
+`selected_version.license_info` to distinguish a release license from display
+context. JSON and verbose text always request that evidence, including
+limitations, plus `advisory_history.recent`. JSON retains the public explanation
+and qualified policy terms when available. Publisher observations, repository
+inspection and archive members are unavailable from this selector.
+Default lookups in these detailed modes request `selected_version.recent_changelogs.body`
+for up to three summaries. Explicit versions request only the selected-release
+changelog body. Optional public API data is omitted from JSON when
 unavailable. Only `advisory_history.total` counts active OSV advisories across
 releases. The release assessment's `security.package_vulnerability_count` includes
 shipped code and all verdicts, so it cannot substitute for package history.

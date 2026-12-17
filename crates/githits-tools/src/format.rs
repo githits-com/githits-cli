@@ -1,4 +1,5 @@
 pub(crate) mod lifecycle;
+mod overview;
 pub(crate) mod source;
 mod text;
 
@@ -99,7 +100,8 @@ pub fn format_json(result: &PackageResult) -> Value {
     let package = &report.package;
     let release = &report.selected_version;
     let explicit = release.requested_version.is_some();
-    let vulnerabilities = report.security.as_ref().map(|security| {
+    let recent = overview::advisories(report);
+    let mut vulnerabilities = report.security.as_ref().map(|security| {
         let affects_key = if explicit {
             "affectsSelectedVersion"
         } else {
@@ -112,10 +114,17 @@ pub fn format_json(result: &PackageResult) -> Value {
             "unknownVulnerabilityCount": security.unknown_vulnerability_count,
         })
     });
-    let advisory_history = report
-        .advisory_history
-        .as_ref()
-        .map(|history| json!({"total": history.total}));
+    if !explicit
+        && !recent.is_empty()
+        && let Some(data) = &mut vulnerabilities
+    {
+        data["recent"] = json!(recent);
+    }
+    let advisory_history = report.advisory_history.as_ref().map(|history| {
+        without_nulls(
+            json!({"total": history.total, "recent": (!recent.is_empty()).then_some(recent)}),
+        )
+    });
     let downloads = package.downloads.as_ref().and_then(|data| {
         nonempty_object(json!({
             "lastMonth": data.last_month,
@@ -155,7 +164,9 @@ pub fn format_json(result: &PackageResult) -> Value {
         "latestVersionPublishedAt": date(package.latest_version_published_at.as_deref()),
         "versionCount": package.version_count,
         "description": package.description,
-        "license": release.license,
+        "license": overview::license(release),
+        "licenseInfo": release.license_info.as_ref().map(overview::license_json),
+        "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
         "publishedAt": date(release.published_at.as_deref()),
