@@ -577,7 +577,8 @@ impl GrepApi for ApiClient {
             return serde_json::from_slice(&response.bytes)
                 .map_err(|_| ApiError::MalformedResponse.into());
         }
-        let problem = response.public_problem(|problem: &mut GrepProblem| &mut problem.common)?;
+        let problem =
+            response.public_problem(|problem: &mut GrepProblem| &mut problem.repository.common)?;
         Err(Box::new(problem).into())
     }
 }

@@ -1,4 +1,4 @@
-use crate::{ApiError, PublicProblem};
+use crate::{ApiError, RepositoryProblem};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use thiserror::Error;
@@ -217,10 +217,10 @@ pub enum GrepError {
 
 /// A public search failure with the source diagnostic and preparation evidence.
 #[derive(Debug, Deserialize, Error)]
-#[error("{common}")]
+#[error("{repository}")]
 pub struct GrepProblem {
     #[serde(flatten)]
-    pub common: PublicProblem,
+    pub repository: RepositoryProblem,
     #[serde(default)]
     pub target_issues: Vec<GrepPreparationIssue>,
 }

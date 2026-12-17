@@ -16,6 +16,7 @@ mod parser_error;
 mod prompt;
 mod proxy;
 mod read;
+mod ref_retry;
 mod research;
 mod resolve;
 mod search;

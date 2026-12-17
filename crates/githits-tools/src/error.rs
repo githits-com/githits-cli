@@ -122,8 +122,23 @@ impl ToolError {
         // can be complete shell invocations or MCP arguments and must stay intact.
         let host_recovery = recovery.is_some();
         let recovery = recovery.or_else(|| self.details.as_ref()?.get("action")?.as_str());
-        let mut lines = if let Some((package, requested, suggestions)) = self.version_details() {
-            let mut lines = vec![format!("Version not found: {package}@{requested}.")];
+        let lookup = self
+            .version_details()
+            .map(|(package, requested, suggestions)| {
+                (
+                    format!("Version not found: {package}@{requested}."),
+                    suggestions,
+                )
+            })
+            .or_else(|| {
+                let (repo, requested, suggestions) = self.ref_details()?;
+                Some((
+                    format!("Repository {repo} has no ref {requested}."),
+                    suggestions,
+                ))
+            });
+        let mut lines = if let Some((message, suggestions)) = lookup {
+            let mut lines = vec![message];
             if suggestions.len() > 1 || recovery.is_none() {
                 let shown = suggestions.len().min(5);
                 let mut summary = suggestions[..shown].join(", ");
@@ -183,6 +198,42 @@ impl ToolError {
             text.push_str("\n\nTry again.");
         }
         text
+    }
+
+    /// The caller can replay only an operand that identifies the failed repository and ref.
+    pub fn corrected_ref_target(&self, operand: &str) -> Option<String> {
+        let (repo, requested, suggestions) = self.ref_details()?;
+        let operand = operand.trim();
+        let (base, fragment) = operand.split_at(operand.find('#').unwrap_or(operand.len()));
+        let parsed = crate::repository_target::parse_repository_target(base)?.ok()?;
+        if parsed.url != repo || parsed.git_ref.as_deref() != Some(requested) {
+            return None;
+        }
+        Some(format!(
+            "{}{}{fragment}",
+            base.strip_suffix(requested)?,
+            suggestions[0]
+        ))
+    }
+
+    fn ref_details(&self) -> Option<(&str, &str, Vec<&str>)> {
+        if self.code != "REF_NOT_FOUND" {
+            return None;
+        }
+        let d = self.details.as_ref()?;
+        let repo = d["repoUrl"].as_str()?;
+        let requested = d["requestedRef"].as_str()?;
+        let refs = ["suggestedRefs", "availableRefs"]
+            .into_iter()
+            .filter_map(|key| d[key].as_array())
+            .find(|items| !items.is_empty())?;
+        let names = refs
+            .iter()
+            .filter_map(|entry| entry["ref"].as_str())
+            .filter(|name| !name.is_empty() && !name.contains('\0'))
+            .collect::<Vec<_>>();
+        (!names.is_empty() && !repo.is_empty() && !requested.is_empty())
+            .then_some((repo, requested, names))
     }
 
     fn version_details(&self) -> Option<(&str, &str, Vec<&str>)> {

@@ -100,11 +100,11 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | Surface | Evidence still needed |
 | --- | --- |
 | `pkg info` | Move ordered multi-target requests to `POST /v1/packages/batch` with partial results per facet. Check license provenance, skipped releases, registry repository, advisory history, recent changes and security coverage gaps. Select `version_recovery` for registry latest and compare a mixed batch containing an unavailable version. |
-| `grep` | Check logical target resolutions, path warnings, indexing estimates and typed missing-ref recovery. |
+| `grep` | Check logical target resolutions, path warnings and indexing estimates. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
 | `search` and `search_status` | Check missing-version alternatives across discovery, including code resolution failure with usable hosted docs. Compare partial results against the same retained search reference. |
-| `code diff` | Verify release correspondence per side, partial error identity and support for Pub, Launchpad, kernel.org and Googlesource targets. |
+| `code diff` | Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` | Compare registry coverage, assessment and publication provenance, per-artifact evidence, full source reports and dependency metadata against the [native finding fields](../implementation/rust-workspace.md#embedding). |
 | `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
 | `resolve_target` | Verify distinct producer replay locators and Pub filter support. |

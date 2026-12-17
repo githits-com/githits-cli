@@ -638,6 +638,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
     match output {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "grep", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -699,6 +700,7 @@ async fn call_read(mut arguments: Value) -> CallToolResult {
     match crate::read::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "read", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -731,6 +733,7 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
     match crate::list::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "list", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -888,6 +891,7 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
             SearchTextOptions::default(),
         ))]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, name, &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
