@@ -266,7 +266,7 @@ compact docs read(target, ...)        -> Query.read(target, ...)
 code selector read(target, selector, optional path) -> Query.read(...)
 compact symbol read(target#symbol, optional path) -> Query.read(...)
 docs selector read(target, selector)  -> Query.read(...)
-githits code read ...                 -> legacy fetchCodeContext
+githits code read ...                 -> legacy fetchCodeContext (TypeScript only)
 githits docs read ...                 -> legacy getDocPage (TypeScript only)
 githits read --repo-url ...           -> legacy fetchCodeContext
 githits read --repo-url ... --selector <name> -> Query.read(...)
@@ -280,8 +280,9 @@ observable compatibility cohort; backend analytics distinguish canonical
 `read` from legacy `code_read`/`docs_read`. Top-level `githits read --repo-url ...`
 without selector also stays on `fetchCodeContext`: its structured repository URL
 plus git-ref input is an independent compatibility interface. Selector reads
-use `Query.read`. Native cutover retires `githits docs read`. No removal date
-is set here for the other compatibility paths.
+use `Query.read`. Native cutover retires both `githits docs read` and
+`githits code read`. Read files with `githits read <target> <path>`.
+The top-level `--repo-url` form remains available.
 
 The root `githits` 0.22.1 release carries CLI and local stdio MCP fragment
 reads. Published `@githits/mcp` 0.22.0 introduced the MCP implementation.

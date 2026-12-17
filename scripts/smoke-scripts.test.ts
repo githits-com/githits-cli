@@ -421,12 +421,12 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
       {},
       { bundledUpgradeGuidance: { status: "CHECKS_IN_PROGRESS" } },
     ),
-  ).toEqual({ known: ["bundledUpgradeGuidance"], unexpected: [] });
+  ).toEqual({ known: [], unexpected: ["bundledUpgradeGuidance"] });
   const artifact = "  SQLite 3.51.0 (Linux x64)";
   const candidate = `${artifact}\n    Upgrade: example 2 bundles SQLite 3.55.1,\n    fixes 2 of 3`;
   expect(compareVulnerabilityText(artifact, candidate)).toEqual({
-    known: ["bundled upgrade guidance"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(artifact, `${candidate}\n    Advisories: CVE-new`)
@@ -455,8 +455,8 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ).toEqual(["terminal text"]);
   const withoutGuidance = `${artifact}\n  zlib 1.0 (Linux x64)\nUse --verbose for bundled advisory evidence.`;
   expect(compareVulnerabilityText(withoutGuidance, withGuidance)).toEqual({
-    known: ["bundled upgrade guidance"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   expect(
     compareVulnerabilityText(
@@ -472,7 +472,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ])
     expect(
       compareVulnerabilityText(artifact, `${artifact}\n  ${note}`),
-    ).toEqual({ known: ["bundled upgrade guidance"], unexpected: [] });
+    ).toEqual({ known: [], unexpected: ["terminal text"] });
   const nativeText = "package\n\n  high  GHSA-example  [affects this version]";
   const tsText =
     "package\n\n  high  GHSA-example [1]  [affects this version]\n\nAdvisory sources\n  [1] a source\n\nFull advisory report: use details=true for selected package advisories.";
@@ -701,59 +701,77 @@ it("normalizes refreshing package info fields while preserving gaps and source d
   expect(parseMcpSmokeArgs(["--case", "pkg_info"]).caseName).toBe("pkg_info");
 });
 
-it("reports each absent public API JSON field at its batch position", () => {
-  const actual = {
+it("compares available package evidence and reports missing observations by position", () => {
+  const info = {
+    licenseInfo: { releaseValue: "MIT" },
+    recentChanges: [{ version: "1" }],
+    advisoryHistory: { recent: [{ id: "A" }] },
+  };
+  const actual = { results: [{ info }, { info }] };
+  const expected = {
     results: [
+      { info },
       {
-        target: "npm:a",
-        info: { license: "MIT", downloads: { lastMonth: 10 } },
-      },
-      {
-        target: "npm:a",
-        info: { license: "MIT", downloads: { lastMonth: 11 } },
+        info: {
+          ...info,
+          licenseInfo: {
+            releaseValue: "MIT",
+            publisherEvidence: { observations: [] },
+          },
+        },
       },
     ],
   };
-  const expected = structuredClone(actual);
-  const gaps = { licenseInfo: { releaseValue: "MIT" } };
-  Object.assign(expected.results[0]?.info ?? {}, gaps);
-  Object.assign(expected.results[1]?.info ?? {}, gaps);
   expect(comparePkgInfoJson(actual, expected)).toEqual({
-    known: ["results.0.info.licenseInfo", "results.1.info.licenseInfo"],
+    known: ["results.1.info.licenseInfo.publisherEvidence"],
     unexpected: [],
   });
-  Object.assign(actual.results[0]?.info ?? {}, gaps);
-  expect(comparePkgInfoJson(actual, expected)).toEqual({
-    known: ["results.1.info.licenseInfo"],
-    unexpected: [],
-  });
-  Object.assign(actual.results[1]?.info ?? {}, {
-    licenseInfo: { releaseValue: "ISC" },
-  });
-  expect(comparePkgInfoJson(actual, expected)).toEqual({
-    known: [],
-    unexpected: ["results.1.info.licenseInfo.releaseValue"],
+  expect(
+    comparePkgInfoJson({ results: [{ info: {} }] }, { results: [{ info }] })
+      .unexpected,
+  ).toEqual([
+    "results.0.info.licenseInfo",
+    "results.0.info.recentChanges",
+    "results.0.info.advisoryHistory",
+  ]);
+  expect(
+    comparePkgInfoJson(
+      {
+        results: [
+          {
+            info: {
+              ...info,
+              licenseInfo: { releaseValue: "ISC", explanation: "Declared" },
+            },
+          },
+        ],
+      },
+      { results: [{ info }] },
+    ),
+  ).toEqual({
+    known: ["results.0.info.licenseInfo.explanation"],
+    unexpected: ["results.0.info.licenseInfo.releaseValue"],
   });
 });
 
-it("reports TypeScript-only text lines and sections while detecting changed rendered gaps", () => {
+it("requires recent changes and license context while reporting unsupported publisher rows", () => {
   const expected =
-    "title\n\nRepository  repo (20 stars)\nPackage registry  registry\nDownloads  100 / month\n\nRecent changes\n  1.0.0";
-  const native = "title\n\nRepository  repo (25 stars)\nDownloads  101 / month";
+    "License context  MIT\nPackage registry  registry\n\nLicense evidence\n  Publisher license (RELEASE): MIT\n\nRecent changes\n  1.0.0";
+  const native =
+    "License context  MIT\n\nLicense evidence\n\nRecent changes\n  1.0.0";
   expect(comparePkgInfoText(native, expected)).toEqual({
-    known: ["Package registry", "Recent changes"],
+    known: ["Package registry", "publisher observations"],
     unexpected: [],
   });
-  expect(
-    comparePkgInfoText(`${native}\n\nRecent changes\n  1.0.0`, expected),
-  ).toEqual({
-    known: ["Package registry"],
-    unexpected: [],
-  });
-  expect(
-    comparePkgInfoText(`${native}\n\nRecent changes\n  2.0.0`, expected)
-      .unexpected,
-  ).toEqual(["terminal text"]);
+  for (const changed of [
+    native.replace("1.0.0", "2.0.0"),
+    native.split("Recent changes")[0]!,
+    native.replace("License context  MIT\n", ""),
+  ]) {
+    expect(comparePkgInfoText(changed, expected).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
 });
 
 describe("CLI search smoke contract", () => {
@@ -2159,4 +2177,30 @@ it("checks related REST locators independently of GraphQL publisher links", () =
     compareVulnerabilityJson(related("https://example.org/wrong"), reference)
       .unexpected,
   ).toEqual(["related.advisories.0.advisoryUrl"]);
+});
+
+it("accepts only removal of the repeated empty site heading before search hits", () => {
+  const sources =
+    "Found 1 result.\n\nSources:\n  - site:docs.example.com (144 pages, partial)";
+  const hit = "\n\n[1] https://docs.example.com/guide";
+  const label = "\n\n- https://docs.example.com";
+  const bare = sources.replace(" (144 pages, partial)", "");
+  expect(compareSearchText(bare + hit, bare + label + hit).unexpected).toEqual(
+    [],
+  );
+  const native = sources + hit;
+  const baseline = sources + label + hit;
+  expect(compareSearchText(native, baseline)).toEqual({
+    known: ["duplicate site URL without details"],
+    unexpected: [],
+  });
+  for (const other of [
+    sources + label + "\n  indexing" + hit,
+    sources + label + ".org" + hit,
+    baseline + " changed",
+  ]) {
+    expect(compareSearchText(native, other).unexpected).toEqual([
+      "search text",
+    ]);
+  }
 });

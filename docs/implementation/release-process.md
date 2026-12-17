@@ -30,6 +30,9 @@ Each fragment contains:
 3. User impact, compatibility, migration, or operational action, identifying
    the affected artifact when the scope is not obvious.
 
+The bullet is the final public release note. A pull request that makes another
+pending fragment wrong corrects it. `changes/README.md` has the writing rules.
+
 Keep `none` explicit for unaffected artifacts; that is the signal that an
 independent package release is not required. When another public package is
 added, add it to `changes/README.md`, fragment validation, and every new
@@ -187,6 +190,11 @@ merge commit as `SHA` and the workflow run URL on that PR. Wait for the
 against the release notes and pending fragments again. If intervening work
 changed the release, reconcile it through a PR and verify the resulting SHA
 before asking to tag it. Never substitute the newest green commit.
+
+The release merge also starts `Agent Evals`. Read its summary and the Braintrust
+comparison with the previous release before asking to tag. Report failed
+workloads and material changes in tool choice, cost or duration with the tagging
+request. The evaluation is advisory and does not judge answer quality.
 
 Obtain explicit tagging approval naming the SHA and applicable packages.
 Use the full 40-character merge SHA. Fetch first and stop if fetching fails.

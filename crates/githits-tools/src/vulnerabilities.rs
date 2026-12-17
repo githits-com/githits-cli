@@ -1,6 +1,7 @@
 mod batch;
 pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
+pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
 mod text;
 
@@ -62,6 +63,7 @@ pub struct VulnerabilityOutcome {
     bundled: Vec<VulnerabilityBundledGroup>,
     bundled_advisories: HashMap<String, VulnerabilityAdvisory>,
     upgrade_paths: Vec<String>,
+    guidance: Option<githits_api::VulnerabilityUpgradeGuidance>,
 }
 
 pub fn supports_registry(registry: &str) -> bool {
@@ -138,6 +140,9 @@ impl VulnerabilityQuery {
             Related,
             VulnerabilityGroup::Lifecycle,
         ];
+        if self.json_output || matches!(self.scope, None | Some(Affected | All)) {
+            fields.push(VulnerabilityGroup::UpgradeGuidance);
+        }
         if self.include_transitive {
             fields.extend([
                 VulnerabilityGroup::TransitiveAdvisories,
@@ -251,6 +256,7 @@ impl VulnerabilityQuery {
             transitive: vulnerabilities.transitive,
             bundled,
             bundled_advisories,
+            guidance: vulnerabilities.upgrade_guidance,
             upgrade_paths: vulnerabilities.upgrade_paths.unwrap_or_default(),
         })
     }

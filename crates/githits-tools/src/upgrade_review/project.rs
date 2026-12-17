@@ -248,7 +248,11 @@ fn project_advisory(advisory: &UpgradeAdvisory) -> Value {
     }
     optional(&mut result, "id", advisory.id.as_deref());
     optional(&mut result, "summary", advisory.summary.as_deref());
-    optional(&mut result, "severity", advisory.severity);
+    optional(
+        &mut result,
+        "severity",
+        advisory.severity.map(crate::format::json_score),
+    );
     optional(
         &mut result,
         "severityLabel",
@@ -312,7 +316,11 @@ fn project_transitive_package(package: &UpgradeTransitivePackage) -> Value {
             .map(|p| publication_json(Some(&p.finding_id), &p.publication))
             .collect();
     }
-    optional(&mut result, "maxSeverityScore", package.max_severity_score);
+    optional(
+        &mut result,
+        "maxSeverityScore",
+        package.max_severity_score.map(crate::format::json_score),
+    );
     optional(
         &mut result,
         "maxSeverityLabel",
@@ -486,7 +494,11 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
             .map(|a| {
                 let mut example = json!({});
                 optional(&mut example, "id", a.id.as_ref());
-                optional(&mut example, "severity", a.severity);
+                optional(
+                    &mut example,
+                    "severity",
+                    a.severity.map(crate::format::json_score),
+                );
                 optional(
                     &mut example,
                     "severityLabel",

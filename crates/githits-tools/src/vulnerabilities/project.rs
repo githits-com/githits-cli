@@ -6,6 +6,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+// Keep unknown wire values intact while matching established JSON spellings.
+fn guidance_status(value: &str, known: &[&str]) -> Value {
+    if known.contains(&value) {
+        json!(value.to_ascii_uppercase())
+    } else {
+        json!(value)
+    }
+}
+
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
     pub fn json(&self) -> Value {
@@ -193,6 +202,45 @@ impl VulnerabilityOutcome {
                 }
                 projected
             }).collect());
+        }
+        if let Some(guidance) = &self.guidance {
+            let mut projected = json!(guidance);
+            projected["status"] = guidance_status(
+                &guidance.status,
+                &[
+                    "verified_replacement_available",
+                    "checks_in_progress",
+                    "no_fixed_upstream_release",
+                    "no_newer_stable_release",
+                    "no_verified_replacement",
+                ],
+            );
+            for (index, candidate) in guidance.candidates.iter().enumerate() {
+                let row = &mut projected["candidates"][index];
+                row["status"] = guidance_status(
+                    &candidate.status,
+                    &[
+                        "verified",
+                        "partial",
+                        "still_affected",
+                        "incompatible_platform",
+                        "conditional_platform",
+                        "checks_in_progress",
+                        "unverified",
+                    ],
+                );
+                row["packageCheck"] = guidance_status(
+                    &candidate.package_check,
+                    &[
+                        "affected",
+                        "non_affecting",
+                        "unknown",
+                        "unsupported",
+                        "not_assessed",
+                    ],
+                );
+            }
+            result["bundledUpgradeGuidance"] = projected;
         }
         if !self.upgrade_paths.is_empty() {
             result["upgradePathsStatus"] = json!("candidates_only");
@@ -420,7 +468,7 @@ pub(super) fn severity_counts(rows: &[VulnerabilityAdvisory]) -> [usize; 6] {
     counts
 }
 
-pub(super) fn severity_band(score: Option<f64>) -> Option<&'static str> {
+pub(crate) fn severity_band(score: Option<f64>) -> Option<&'static str> {
     [
         None,
         Some("low"),
@@ -442,7 +490,7 @@ pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
     });
 }
 
-fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
+pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
     let (base, pre) = version
         .split_once('-')
         .map_or((version, None), |(base, pre)| (base, Some(pre)));

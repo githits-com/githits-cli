@@ -227,13 +227,21 @@ pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
             "model": label.model,
             "formulation": label.formulation,
         });
-        optional(&mut classification, "tierConfidence", label.tier_confidence);
+        optional(
+            &mut classification,
+            "tierConfidence",
+            label.tier_confidence.map(crate::format::json_score),
+        );
         optional(
             &mut classification,
             "kind",
             label.kind.as_deref().map(str::to_ascii_lowercase),
         );
-        optional(&mut classification, "kindConfidence", label.kind_confidence);
+        optional(
+            &mut classification,
+            "kindConfidence",
+            label.kind_confidence.map(crate::format::json_score),
+        );
         result["classification"] = classification;
     } else {
         result["classificationStatus"] = json!("unclassified");

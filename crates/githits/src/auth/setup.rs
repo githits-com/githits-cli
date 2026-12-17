@@ -102,6 +102,7 @@ fn classify(
         Ok(StagedStatus::Authenticated) => Ok(Check::Done(Outcome::AlreadySignedIn)),
         Ok(StagedStatus::Unsaved(mode)) => Ok(Check::Done(Outcome::Unsaved(mode.save_failure()))),
         Err(error) if error.code == "INVALID_ARGUMENT" => Err(error),
+        Err(error) if error.code == "RATE_LIMITED" => recover(error),
         Err(error)
             if !matches!(
                 error.code,
@@ -111,7 +112,6 @@ fn classify(
                     | "BACKEND_ERROR"
                     | "TIMEOUT"
                     | "PROTOCOL_ERROR"
-                    | "RATE_LIMITED"
             ) =>
         {
             if let Some(outcome) = keychain_problem(&store, &error.message, false) {
@@ -269,6 +269,16 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn refresh_throttle_does_not_offer_browser_login() {
+        let (_home, store) = session_fixture();
+        let error = Failure::rate_limited("Too many requests.", Some(17));
+        let Ok(Check::Done(Outcome::Failed(error))) = classify(Err(error), store) else {
+            panic!("expected sign-in guidance");
+        };
+        assert_eq!(error.details.unwrap()["retryAfterSeconds"], 17);
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub(super) fn format_package_text(
     let compact_selected_batch =
         position.is_some() && release.requested_version.is_some() && !result.verbose;
     if !compact_selected_batch
-        && let Some(license) = release.license.as_deref().filter(|value| !value.is_empty())
+        && let Some(license) = super::overview::license(release).filter(|value| !value.is_empty())
     {
         header.push_str(&format!(" | {}", sanitize(license)));
     }
@@ -106,6 +106,16 @@ pub(super) fn format_package_text(
             latest
         };
         fields.push(("Registry latest", latest.into()));
+    }
+    if release.requested_version.is_some()
+        && (compact_selected_batch || super::overview::license(release).is_none())
+        && let Some(value) = release
+            .license_info
+            .as_ref()
+            .and_then(|info| info.display_value.as_deref())
+            .filter(|v| !v.is_empty())
+    {
+        fields.push(("License context", sanitize(value)));
     }
     let mut popularity = Vec::new();
     if let Some(github) = &package.github_repository {
@@ -182,7 +192,7 @@ pub(super) fn format_package_text(
         .into_iter()
         .map(|(label, value)| {
             let value = match label {
-                "Requested" | "Registry latest" | "Vulnerabilities" => value
+                "Requested" | "Registry latest" | "License context" | "Vulnerabilities" => value
                     .lines()
                     .map(|line| wrap(line, value_width, true))
                     .collect::<Vec<_>>()
@@ -215,7 +225,48 @@ pub(super) fn format_package_text(
     if !has_support {
         sections.extend(notice);
     }
+    let mut throttled = Vec::new();
+    let mut retryable = false;
+    let mut retry_guidance = false;
+    for failure in &report.facet_errors {
+        retryable |= failure.retryable == Some(true);
+        let label = match failure.facet.as_str() {
+            "package.github_repository" => "GitHub metadata",
+            "selected_version.registry_repository" => "Registry provenance",
+            "security" => "Selected-release vulnerability assessment",
+            "advisory_history" => "Native advisory history",
+            "selected_version.changelog" => "Selected-release changelog",
+            "selected_version.recent_changelogs" => "Recent changelogs",
+            other => other,
+        };
+        if failure.code == "RATE_LIMITED" {
+            throttled.push(label);
+        } else {
+            retry_guidance |= crate::has_retry_guidance(&failure.detail);
+            sections.push(wrap(
+                &format!("{label} ({}): {}", failure.code, failure.detail),
+                width,
+                false,
+            ));
+        }
+    }
+    if !throttled.is_empty() {
+        sections.push(wrap(
+            &format!(
+                "{} temporarily unavailable (RATE_LIMITED).",
+                throttled.join(", ")
+            ),
+            width,
+            false,
+        ));
+    }
+    if retryable && !retry_guidance {
+        sections.push("Try again.".into());
+    }
     if result.verbose {
+        if let Some(info) = &release.license_info {
+            sections.push(super::overview::license_text(info, width));
+        }
         if let Some(github) = &package.github_repository {
             let mut fields = Vec::new();
             if let Some(language) = github.language.as_deref().filter(|value| !value.is_empty()) {
@@ -243,6 +294,9 @@ pub(super) fn format_package_text(
                 sections.push(lines.join("\n"));
             }
         }
+        sections.extend(super::overview::history_text(report, |title| {
+            color(title, "1;36")
+        }));
         if let Some(notes) = release
             .changelog
             .as_ref()

@@ -226,6 +226,13 @@ export function formatAgentEvalCiReport(
           : []),
         ...formatToolCalls(suite.artifact),
         ...formatWarnings(suite, assessment),
+        ...(suite.artifact?.cells.flatMap((cell) =>
+          cell.startupError
+            ? [
+                `- ${cell.id} Codex startup: <code>${cell.startupError.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</code>`,
+              ]
+            : [],
+        ) ?? []),
         "",
       ];
     }),

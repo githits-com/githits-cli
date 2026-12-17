@@ -1,7 +1,7 @@
 use crate::{DataGroup, PackageApi, PackageInfo, PackageRequest, ToolError};
 use serde::Deserialize;
 
-pub const MAX_PKG_INFO_TARGETS: usize = 30;
+pub use githits_api::MAX_PKG_INFO_TARGETS;
 
 pub(crate) const REGISTRIES: &[&str] = &[
     "npm",
@@ -19,13 +19,12 @@ pub(crate) const REGISTRIES: &[&str] = &[
     "pub",
 ];
 
-const COMPACT_GROUPS: &[DataGroup] = &[
+const BASE_GROUPS: &[DataGroup] = &[
     DataGroup::Package,
     DataGroup::SelectedVersion,
     DataGroup::Downloads,
     DataGroup::GithubRepository,
     DataGroup::Security,
-    DataGroup::AdvisoryHistory,
     DataGroup::Lifecycle,
 ];
 
@@ -152,20 +151,72 @@ impl Target {
         format: Format,
         verbose: bool,
     ) -> Result<PackageResult, ToolError> {
-        let mut groups = COMPACT_GROUPS.to_vec();
-        if self.version.is_some() && (verbose || format == Format::Json) {
-            groups.push(DataGroup::ChangelogBody);
-        }
+        let groups = self.info_groups(format, verbose);
         let report = api
-            .package_info(PackageRequest {
-                registry: self.registry,
-                name: &self.name,
-                version: self.version.as_deref(),
-                groups: &groups,
-            })
+            .package_info(self.info_request(&groups))
             .await
-            .map_err(|error| ToolError::from_api(error, self))?;
+            .map_err(|error| ToolError::from_package_report(error, self))?;
         Ok(PackageResult { report, verbose })
+    }
+
+    fn info_request<'a>(&'a self, groups: &'a [DataGroup]) -> PackageRequest<'a> {
+        PackageRequest {
+            registry: self.registry,
+            name: &self.name,
+            version: self.version.as_deref(),
+            groups,
+        }
+    }
+
+    fn info_groups(&self, format: Format, verbose: bool) -> Vec<DataGroup> {
+        let mut groups = BASE_GROUPS.to_vec();
+        let detailed = verbose || format == Format::Json;
+        groups.push(DataGroup::LicenseInfo);
+        if detailed {
+            groups.push(DataGroup::RecentAdvisories);
+            groups.push(if self.version.is_some() {
+                DataGroup::ChangelogBody
+            } else {
+                DataGroup::RecentChangelogBodies
+            });
+        } else {
+            groups.push(DataGroup::AdvisoryHistory);
+        }
+        if self.version.is_some() {
+            groups.push(DataGroup::VersionRecovery);
+        }
+        groups
+    }
+
+    /// Keep each target's selection and lookup error tied to its input position.
+    pub async fn run_info_batch(
+        targets: &[Self],
+        api: &impl crate::PackageBatchApi,
+        format: Format,
+        verbose: bool,
+    ) -> Result<Vec<Result<PackageResult, ToolError>>, ToolError> {
+        let groups = targets
+            .iter()
+            .map(|t| t.info_groups(format, verbose))
+            .collect::<Vec<_>>();
+        let requests = targets
+            .iter()
+            .zip(&groups)
+            .map(|(target, groups)| target.info_request(groups))
+            .collect::<Vec<_>>();
+        let results = api
+            .package_info_batch(&requests)
+            .await
+            .map_err(ToolError::from_batch_api)?;
+        Ok(results
+            .into_iter()
+            .zip(targets)
+            .map(|(result, target)| {
+                result
+                    .map(|report| PackageResult { report, verbose })
+                    .map_err(|e| ToolError::from_package_report(e, target))
+            })
+            .collect())
     }
 }
 
@@ -223,6 +274,16 @@ pub(crate) fn normalise_report_version(
 pub struct PackageResult {
     pub(crate) report: PackageInfo,
     pub(crate) verbose: bool,
+}
+
+impl PackageResult {
+    /// A throttled facet leaves the package usable but signals a partial CLI result.
+    pub fn throttled(&self) -> bool {
+        self.report
+            .facet_errors
+            .iter()
+            .any(|e| e.code == "RATE_LIMITED")
+    }
 }
 
 #[cfg(test)]

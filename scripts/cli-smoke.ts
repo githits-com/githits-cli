@@ -1225,12 +1225,12 @@ const PKG_INFO_PARITY_FIXTURES = JSON_PARITY_FIXTURES.filter(
 );
 
 const PUBLIC_API_PKG_INFO_GAPS = new Set([
-  "licenseInfo",
+  "licenseInfo.publisherEvidence",
+  "licenseInfo.repositoryInspectionAttempt",
+  "licenseInfo.repositoryEvidence",
+  "licenseInfo.publishedArtifacts",
   "registryLatestDifference",
   "registryRepository",
-  "recentChanges",
-  "advisoryHistory.recent",
-  "vulnerabilities.recent",
   "vulnerabilities.assessmentComplete",
   "vulnerabilities.assessmentReasons",
   "vulnerabilities.coverageGaps",
@@ -1323,14 +1323,34 @@ export function comparePkgInfoJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(
-    normalizePkgInfoComparisonJson(actual),
+  const native = normalizePkgInfoComparisonJson(actual);
+  const items = asComparisonRecord(native)?.results;
+  const extras: string[] = [];
+  if (Array.isArray(items)) {
+    for (const [index, item] of items.entries()) {
+      const license = asComparisonRecord(
+        asComparisonRecord(asComparisonRecord(item)?.info)?.licenseInfo,
+      );
+      if (
+        license &&
+        typeof license.explanation === "string" &&
+        license.explanation.trim()
+      ) {
+        extras.push(`results.${index}.info.licenseInfo.explanation`);
+        delete license.explanation;
+      }
+    }
+  }
+  const diff = compareJsonFields(
+    native,
     normalizePkgInfoComparisonJson(expected),
     (path) => {
       const field = /^results\.\d+\.info\.(.+)$/.exec(path)?.[1];
       return field !== undefined && PUBLIC_API_PKG_INFO_GAPS.has(field);
     },
   );
+  diff.known.push(...extras);
+  return diff;
 }
 
 const PUBLIC_API_GREP_GAPS = new Set([
@@ -1397,46 +1417,26 @@ export function comparePkgInfoText(
   expected: string,
 ): PackageComparison {
   const diff: PackageComparison = { known: [], unexpected: [] };
-  function compareParts(
-    left: string[],
-    right: string[],
-    gapLabel: RegExp,
-    compare: (actual: string, expected: string) => boolean,
-  ): boolean {
-    let index = 0;
-    for (const part of right) {
-      const native = left[index];
-      if (native !== part) {
-        const gap = gapLabel.exec(part)?.[1];
-        if (gap && (!native || gapLabel.exec(native)?.[1] !== gap)) {
-          diff.known.push(gap);
-          continue;
-        }
-        if (native === undefined || !compare(native, part)) return false;
-      }
-      index++;
-    }
-    return index === left.length;
-  }
   const baseline = normalizePkgInfoComparisonText(
     withoutCorpusRows(actual, expected, diff.known),
   );
-  const native = normalizePkgInfoComparisonText(actual);
-  if (
-    !compareParts(
-      native.split("\n\n"),
-      baseline.split("\n\n"),
-      /^(Native advisory history \(all versions\)|Recent changes)\n/,
-      (left, right) =>
-        compareParts(
-          left.split("\n"),
-          right.split("\n"),
-          /^(Package registry|License context) +/,
-          () => false,
-        ),
-    )
-  )
-    diff.unexpected.push("terminal text");
+  const native = normalizePkgInfoComparisonText(actual).split("\n");
+  let index = 0;
+  for (const line of baseline.split("\n")) {
+    if (native[index] === line) {
+      index++;
+      continue;
+    }
+    const gap = /^(Package registry) +|^ {2}Publisher [^ ]+ \([^)]+\):/.exec(
+      line,
+    );
+    if (!gap) {
+      diff.unexpected.push("terminal text");
+      return diff;
+    }
+    diff.known.push(gap[1] ?? "publisher observations");
+  }
+  if (index !== native.length) diff.unexpected.push("terminal text");
   return diff;
 }
 
@@ -2122,7 +2122,26 @@ export function compareSearchText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  return { known: [], unexpected: actual === expected ? [] : ["search text"] };
+  // The reference can repeat a site URL as an empty group immediately
+  // before the first hit. Only accept its omission for a named source.
+  if (actual === expected) return { known: [], unexpected: [] };
+  const [header] = expected.split("\n\n[1] ", 1);
+  const duplicate = header?.match(/\n\n- https:\/\/([a-z0-9.-]+)$/);
+  if (
+    duplicate &&
+    header?.includes("\nSources:\n") &&
+    header
+      .split("\n")
+      .some(
+        (line) =>
+          line === `  - site:${duplicate[1]}` ||
+          line.startsWith(`  - site:${duplicate[1]} (`),
+      ) &&
+    actual === expected.replace(`${duplicate[0]}\n\n[1] `, "\n\n[1] ")
+  ) {
+    return { known: ["duplicate site URL without details"], unexpected: [] };
+  }
+  return { known: [], unexpected: ["search text"] };
 }
 
 function searchHelpChoices(help: string, option: string): string {
@@ -3829,7 +3848,7 @@ export function compareVulnerabilityJson(
     }
   }
   return compareJsonFields(actual, reference, (path) =>
-    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
+    /^(?:related\.advisories\.\d+\.(?:sourcePublisher|sourceId)|summary\.(?:corpusChecks|assessmentComplete|latestAdvisoryModifiedAt|samplePublishers|nonAffectingExamples)|registryRepository|sourceDetails|bundledSourceDetails|bundledUpgradeGuidance\.(?:candidates\.\d+\.components\.\d+\.installedVersions|(?:candidates\.\d+\.)?coverageGaps\.\d+\.divergedFixBoundary)|advisories\.\d+\.(?:advisoryPublications|sourcePublisher|sourceId|relationship|assessmentComplete|evidence|verifiedSourceFix)|bundledAdvisoryGroups\.\d+\.(?:artifactDigest|advisories\.\d+\.(?:advisoryPublications|matches)))$/.test(
       path,
     ),
   );
@@ -3870,26 +3889,6 @@ export function compareVulnerabilityText(
     known.push("direct report details action");
     expected = expected.replace(/^Details: (?:--details|details=true)\n/m, "");
   }
-  const guidance =
-    /\n {2}(?:Upstream .+ releases(?: \(checked [^\n]+\))?(?:\n {4}[^\n]+)+|Incomplete check: [^\n]+(?:\n {2}[^\n]+)*)/g;
-  const packageChecks = [
-    "GitHits still needs to recheck the files shipped in this package version.",
-    "GitHits could not check which newer versions of this package are available.",
-    "GitHits has not finished checking newer package releases for these fixes.",
-    "Upstream fix unknown for some advisories.",
-  ];
-  const original = expected;
-  for (const note of packageChecks) {
-    if (!actual.includes(note)) expected = expected.replace(`\n  ${note}`, "");
-  }
-  if (!actual.match(guidance)) expected = expected.replace(guidance, "");
-  // Only TypeScript has package comparisons. Keep component and advisory rows strict.
-  if (!actual.includes("\n    Upgrade: "))
-    expected = expected.replace(
-      /\n {4}Upgrade: [^\n]+(?:\n {4}fixes \d+ of \d+[^\n]*)?/g,
-      "",
-    );
-  if (expected !== original) known.push("bundled upgrade guidance");
   const inlinePublication =
     /^ {4}[A-Z_]+(?: [^\s]+)?(?: +|\n +)https?:\/\/\S+\n/gm;
   if (!actual.match(inlinePublication) && expected.match(inlinePublication)) {
@@ -4527,7 +4526,7 @@ async function runVulnerabilityCliSubset(
                 `${context}: missing bundled member paths`,
               );
             }
-            if (options.target.kind !== "native") {
+            {
               const guidance = observed.bundledUpgradeGuidance;
               assertRecord(guidance, context);
               assert(
@@ -5453,6 +5452,12 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
     );
 
     const codeHelp = await runCliWithEnv(["code", "--help"], env);
+    if (cliLaunchTarget.kind === "native") {
+      assert(
+        !/^\s+(files|grep|read)\b/m.test(codeHelp.stdout),
+        "native code help must omit retired commands",
+      );
+    }
     assert(
       codeHelp.exitCode === 0 && codeHelp.stdout.includes("diff"),
       "stable code help should expose diff",
@@ -5719,11 +5724,19 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       ],
       ["read", SMOKE_PACKAGE_SPEC, "--selector", "main"],
       ["read", "https://docs.example.test/guide#section"],
-      ["code", "read", SMOKE_PACKAGE_SPEC, "package.json"],
-      ["code", "read", SMOKE_PACKAGE_SPEC, "src/example:12", "--literal-path"],
       ...(cliLaunchTarget.kind === "native"
         ? []
-        : [["docs", "read", "docs-id"]]),
+        : [
+            ["code", "read", SMOKE_PACKAGE_SPEC, "package.json"],
+            [
+              "code",
+              "read",
+              SMOKE_PACKAGE_SPEC,
+              "src/example:12",
+              "--literal-path",
+            ],
+            ["docs", "read", "docs-id"],
+          ]),
     ]) {
       const read = await runCliWithEnv([...args, "--json"], env);
       assert(
@@ -5764,11 +5777,14 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         grepHelp.stdout.includes("--path-prefix lib/"),
       "grep help must expose defaults, context caps and file/directory selectors",
     );
-    const legacyGrepHelp = await runCliWithEnv(["code", "grep", "--help"], env);
-    for (const [name, result] of [
-      ["grep", grepHelp],
-      ["code grep", legacyGrepHelp],
-    ] as const) {
+    const grepHelpCases: [string, CommandResult][] = [["grep", grepHelp]];
+    if (cliLaunchTarget.kind !== "native") {
+      grepHelpCases.push([
+        "code grep",
+        await runCliWithEnv(["code", "grep", "--help"], env),
+      ]);
+    }
+    for (const [name, result] of grepHelpCases) {
       const prose = result.stdout.replace(/\s+/g, " ");
       assert(
         result.exitCode === 0 &&
@@ -5803,7 +5819,7 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
       }
     }
     for (const group of cliLaunchTarget.kind === "native"
-      ? ["code"]
+      ? []
       : ["code", "docs"]) {
       const help = await runCliWithEnv([group, "read", "--help"], env);
       assert(
@@ -6241,6 +6257,175 @@ async function assertPkgInfoCli(
   assert(
     !("install" in pkgInfoJson) && !("usage" in pkgInfoJson),
     "pkg info json should not include quickstart fields",
+  );
+}
+
+async function assertLegacyCode(
+  runCli: (args: string[]) => Promise<CommandResult>,
+  unifiedCodeReadJson: Record<string, unknown>,
+): Promise<void> {
+  const codeFilesText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "files",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--limit",
+      "1",
+    ]),
+    "code files terminal",
+  );
+  assert(
+    codeFilesText.includes("package.json"),
+    "code files terminal missing package.json",
+  );
+
+  const codeFilesJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "files",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--limit",
+      "1",
+      "--json",
+    ]),
+    "code files json",
+  );
+  assertRecord(codeFilesJson, "code files json");
+  assert(
+    Array.isArray(codeFilesJson.files),
+    "code files json missing files array",
+  );
+
+  const codeReadText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "read",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--lines",
+      "1-5",
+    ]),
+    "code read terminal",
+  );
+  assert(
+    codeReadText.includes('"name"'),
+    "code read terminal missing file content",
+  );
+
+  const codeReadJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "read",
+      SMOKE_PACKAGE_SPEC,
+      "package.json",
+      "--lines",
+      "1-5",
+      "--json",
+    ]),
+    "code read json",
+  );
+  assertRecord(codeReadJson, "code read json");
+  assert(codeReadJson.path === "package.json", "code read json path mismatch");
+  assert(
+    typeof codeReadJson.content === "string",
+    "code read json missing content",
+  );
+
+  assert(
+    unifiedCodeReadJson.path === codeReadJson.path &&
+      unifiedCodeReadJson.content === codeReadJson.content &&
+      unifiedCodeReadJson.registry === codeReadJson.registry &&
+      unifiedCodeReadJson.name === codeReadJson.name,
+    "unified read exact file changed legacy content or target identity",
+  );
+
+  const codeReadInvalid = await runCli([
+    "code",
+    "read",
+    SMOKE_PACKAGE_SPEC,
+    "lib/",
+    "--json",
+  ]);
+  const codeReadInvalidEnvelope = assertCleanErrorEnvelope(
+    codeReadInvalid.stderr,
+    "code read invalid json",
+  );
+  assert(
+    codeReadInvalid.exitCode !== 0 &&
+      codeReadInvalidEnvelope.code === "INVALID_ARGUMENT" &&
+      codeReadInvalidEnvelope.error.includes("githits list") &&
+      codeReadInvalidEnvelope.error.includes("githits read") &&
+      !codeReadInvalidEnvelope.error.includes("code_files"),
+    "code read invalid json missing CLI-native recovery",
+  );
+
+  const codeGrepText = assertTerminalOutput(
+    await runCli([
+      "code",
+      "grep",
+      SMOKE_PACKAGE_SPEC,
+      "express",
+      "package.json",
+      "--limit",
+      "1",
+    ]),
+    "code grep terminal",
+  );
+  assert(
+    codeGrepText.includes("package.json"),
+    "code grep terminal missing package.json",
+  );
+
+  const codeGrepJson = assertJsonOutput(
+    await runCli([
+      "code",
+      "grep",
+      SMOKE_PACKAGE_SPEC,
+      "express",
+      "package.json",
+      "--limit",
+      "1",
+      "--after-context",
+      "12",
+      "--json",
+    ]),
+    "code grep json",
+  );
+  assertRecord(codeGrepJson, "code grep json");
+  assert(
+    "matches" in codeGrepJson || "totalMatches" in codeGrepJson,
+    "code grep json missing matches",
+  );
+  assertRecord(
+    codeGrepJson.contextClamping,
+    "legacy code grep context clamping",
+  );
+  assert(
+    codeGrepJson.contextClamping.requestedAfter === 12 &&
+      codeGrepJson.contextClamping.effectiveAfter === 10,
+    "legacy code grep context clamping changed",
+  );
+
+  const codeGrepInvalid = await runCli([
+    "code",
+    "grep",
+    SMOKE_PACKAGE_SPEC,
+    " ",
+    "--json",
+  ]);
+  const codeGrepInvalidEnvelope = assertCleanErrorEnvelope(
+    codeGrepInvalid.stderr,
+    "code grep invalid json",
+  );
+  assert(
+    codeGrepInvalid.exitCode !== 0 &&
+      codeGrepInvalidEnvelope.code === "INVALID_ARGUMENT" &&
+      codeGrepInvalidEnvelope.error.includes("<pattern>") &&
+      codeGrepInvalidEnvelope.error.includes("githits list") &&
+      !codeGrepInvalidEnvelope.error.includes("code_files"),
+    "code grep invalid json missing CLI-native recovery",
   );
 }
 
@@ -7459,79 +7644,6 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
-  if (cliLaunchTarget.kind !== "native") {
-    await assertLegacyDocs(runCli);
-  }
-
-  const codeFilesText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "files",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--limit",
-      "1",
-    ]),
-    "code files terminal",
-  );
-  assert(
-    codeFilesText.includes("package.json"),
-    "code files terminal missing package.json",
-  );
-
-  const codeFilesJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "files",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--limit",
-      "1",
-      "--json",
-    ]),
-    "code files json",
-  );
-  assertRecord(codeFilesJson, "code files json");
-  assert(
-    Array.isArray(codeFilesJson.files),
-    "code files json missing files array",
-  );
-
-  const codeReadText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "read",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--lines",
-      "1-5",
-    ]),
-    "code read terminal",
-  );
-  assert(
-    codeReadText.includes('"name"'),
-    "code read terminal missing file content",
-  );
-
-  const codeReadJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "read",
-      SMOKE_PACKAGE_SPEC,
-      "package.json",
-      "--lines",
-      "1-5",
-      "--json",
-    ]),
-    "code read json",
-  );
-  assertRecord(codeReadJson, "code read json");
-  assert(codeReadJson.path === "package.json", "code read json path mismatch");
-  assert(
-    typeof codeReadJson.content === "string",
-    "code read json missing content",
-  );
-
   const unifiedCodeReadJson = assertJsonOutput(
     await runCli([
       "read",
@@ -7545,99 +7657,18 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assertRecord(unifiedCodeReadJson, "unified read exact file json");
   assert(
-    unifiedCodeReadJson.path === codeReadJson.path &&
-      unifiedCodeReadJson.content === codeReadJson.content &&
-      unifiedCodeReadJson.registry === codeReadJson.registry &&
-      unifiedCodeReadJson.name === codeReadJson.name,
-    "unified read exact file changed legacy content or target identity",
+    unifiedCodeReadJson.path === "package.json" &&
+      typeof unifiedCodeReadJson.content === "string" &&
+      unifiedCodeReadJson.content.includes('"name"') &&
+      unifiedCodeReadJson.registry === "npm" &&
+      unifiedCodeReadJson.name === "express",
+    "unified read exact file lost content or target identity",
   );
 
-  const codeReadInvalid = await runCli([
-    "code",
-    "read",
-    SMOKE_PACKAGE_SPEC,
-    "lib/",
-    "--json",
-  ]);
-  const codeReadInvalidEnvelope = assertCleanErrorEnvelope(
-    codeReadInvalid.stderr,
-    "code read invalid json",
-  );
-  assert(
-    codeReadInvalid.exitCode !== 0 &&
-      codeReadInvalidEnvelope.code === "INVALID_ARGUMENT" &&
-      codeReadInvalidEnvelope.error.includes("githits list") &&
-      codeReadInvalidEnvelope.error.includes("githits read") &&
-      !codeReadInvalidEnvelope.error.includes("code_files"),
-    "code read invalid json missing CLI-native recovery",
-  );
-
-  const codeGrepText = assertTerminalOutput(
-    await runCli([
-      "code",
-      "grep",
-      SMOKE_PACKAGE_SPEC,
-      "express",
-      "package.json",
-      "--limit",
-      "1",
-    ]),
-    "code grep terminal",
-  );
-  assert(
-    codeGrepText.includes("package.json"),
-    "code grep terminal missing package.json",
-  );
-
-  const codeGrepJson = assertJsonOutput(
-    await runCli([
-      "code",
-      "grep",
-      SMOKE_PACKAGE_SPEC,
-      "express",
-      "package.json",
-      "--limit",
-      "1",
-      "--after-context",
-      "12",
-      "--json",
-    ]),
-    "code grep json",
-  );
-  assertRecord(codeGrepJson, "code grep json");
-  assert(
-    "matches" in codeGrepJson || "totalMatches" in codeGrepJson,
-    "code grep json missing matches",
-  );
-  assertRecord(
-    codeGrepJson.contextClamping,
-    "legacy code grep context clamping",
-  );
-  assert(
-    codeGrepJson.contextClamping.requestedAfter === 12 &&
-      codeGrepJson.contextClamping.effectiveAfter === 10,
-    "legacy code grep context clamping changed",
-  );
-
-  const codeGrepInvalid = await runCli([
-    "code",
-    "grep",
-    SMOKE_PACKAGE_SPEC,
-    " ",
-    "--json",
-  ]);
-  const codeGrepInvalidEnvelope = assertCleanErrorEnvelope(
-    codeGrepInvalid.stderr,
-    "code grep invalid json",
-  );
-  assert(
-    codeGrepInvalid.exitCode !== 0 &&
-      codeGrepInvalidEnvelope.code === "INVALID_ARGUMENT" &&
-      codeGrepInvalidEnvelope.error.includes("<pattern>") &&
-      codeGrepInvalidEnvelope.error.includes("githits list") &&
-      !codeGrepInvalidEnvelope.error.includes("code_files"),
-    "code grep invalid json missing CLI-native recovery",
-  );
+  if (cliLaunchTarget.kind !== "native") {
+    await assertLegacyDocs(runCli);
+    await assertLegacyCode(runCli, unifiedCodeReadJson);
+  }
 
   const searchInvalidPrefix = await runCli([
     "search",

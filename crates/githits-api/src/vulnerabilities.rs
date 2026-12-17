@@ -33,6 +33,7 @@ pub enum VulnerabilityGroup {
     Advisories,
     Related,
     UpgradePaths,
+    UpgradeGuidance,
     Bundled,
     Transitive,
     TransitiveAdvisories,
@@ -47,6 +48,7 @@ impl VulnerabilityGroup {
             Self::Coverage => "vulnerabilities.coverage",
             Self::Advisories => "vulnerabilities.advisories",
             Self::Related => "vulnerabilities.related",
+            Self::UpgradeGuidance => "vulnerabilities.upgrade_guidance",
             Self::UpgradePaths => "vulnerabilities.upgrade_paths",
             Self::Transitive => "vulnerabilities.transitive",
             Self::TransitiveAdvisories => "vulnerabilities.transitive.advisories",
@@ -103,6 +105,7 @@ pub struct VulnerabilityEvidence {
     pub advisories: Option<VulnerabilityAdvisories>,
     pub related: Option<VulnerabilityAdvisories>,
     pub bundled: Option<VulnerabilityBundled>,
+    pub upgrade_guidance: Option<VulnerabilityUpgradeGuidance>,
     pub transitive: Option<VulnerabilityTransitive>,
     pub upgrade_paths: Option<Vec<String>>,
 }
@@ -286,6 +289,69 @@ pub struct VulnerabilityBundledComponentScoreGroup {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub score_type: Option<String>,
     pub advisory_ids: Vec<String>,
+}
+
+/// Package-level upgrade evidence, selected separately from verified paths.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeGuidance {
+    pub status: String,
+    pub coverage_gaps: Vec<VulnerabilityUpgradeGap>,
+    pub candidates: Vec<VulnerabilityUpgradeCandidate>,
+    pub upstream_releases: Vec<VulnerabilityUpstreamRelease>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeCandidate {
+    pub version: String,
+    pub status: String,
+    pub package_check: String,
+    pub artifact_path: Option<String>,
+    pub artifact_digest: Option<String>,
+    pub required_glibc_version: Option<String>,
+    pub components: Vec<VulnerabilityUpgradeComparison>,
+    pub coverage_gaps: Vec<VulnerabilityUpgradeGap>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeComparison {
+    pub component: String,
+    pub candidate_versions: Vec<String>,
+    pub cleared_advisory_count: u64,
+    pub remaining_advisory_ids: Vec<String>,
+    pub unresolved_advisory_ids: Vec<String>,
+    pub introduced_advisory_ids: Vec<String>,
+    pub unresolved_candidate_advisory_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpstreamRelease {
+    pub component: String,
+    pub advisory_ids: Vec<String>,
+    pub newest_release: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub fixed_release: Option<String>,
+    pub checked_at: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct VulnerabilityUpgradeGap {
+    pub check: String,
+    pub reason: String,
+    pub message: String,
+    pub next_step: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub retry_at: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub advisory_id: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub advisory_count: Option<u64>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub sample_advisory_ids: Option<Vec<String>>,
 }
 
 impl VulnerabilityApi for ApiClient {

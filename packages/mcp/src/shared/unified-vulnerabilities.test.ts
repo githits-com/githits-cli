@@ -383,6 +383,39 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("fixes 2 of 2 (package itself affected)");
     guidance.candidates = [candidate];
     security.upgradePaths = [];
+    const helpful = {
+      ...candidate,
+      status: "PARTIAL",
+      packageCheck: "NON_AFFECTING",
+      components: [
+        { ...component, clearedAdvisoryCount: 1, remainingAdvisoryIds: ["B"] },
+      ],
+    };
+    guidance.candidates = [helpful];
+    for (const verbose of [false, true]) {
+      expect(render(verbose)).toContain("--to '2'");
+      expect(render(verbose, "mcp")).toContain('target_version="2"');
+    }
+    const regular = security.vulnerabilities;
+    security.vulnerabilities = [];
+    expect(render()).toContain("--to '2'");
+    expect(render(false, "mcp")).toContain('target_version="2"');
+    security.vulnerabilities = regular;
+    for (const blocked of [
+      { packageCheck: "AFFECTED" },
+      { packageCheck: "UNKNOWN" },
+      { status: "UNVERIFIED" },
+      { requiredGlibcVersion: "2.30" },
+    ]) {
+      guidance.candidates = [{ ...helpful, ...blocked }];
+      expect(render()).toContain("--to TARGET");
+    }
+    guidance.candidates = [helpful, { ...helpful, version: "3" }];
+    expect(render()).toContain("--to TARGET");
+    security.upgradePaths = ["4"];
+    expect(render()).toContain("--to '4'");
+    security.upgradePaths = [];
+    guidance.candidates = [candidate];
     candidate.status = "CONDITIONAL_PLATFORM";
     candidate.requiredGlibcVersion = "2.28";
     expect(render()).toContain("fixes 2 of 2, requires glibc 2.28+");

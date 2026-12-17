@@ -1231,6 +1231,10 @@ MCP package; see [source diff](code-diff.md).
 
 ### `githits code files`
 
+The next three commands are TypeScript-only. Native keeps `code diff` and
+uses [list](unified-list.md), [read](unified-read.md) and
+[grep](unified-grep.md) for navigation.
+
 ```
 githits code files npm:express
 githits code files npm:express lib                      # scope by prefix
@@ -1348,7 +1352,7 @@ CLI command (src/commands/grep.ts)
 
 ```
 
-Compatibility commands keep their legacy service roots: `githits code read`
+TypeScript compatibility commands keep their legacy service roots: `githits code read`
 uses `fetchCodeContext`, `githits docs read` uses `getDocPage`, and
 `githits read --repo-url ...` uses `fetchCodeContext`. The structured repository
 URL plus git-ref form is retained there because a ref containing `#` cannot be

@@ -553,6 +553,7 @@ const suiteShardSchema = z.object({
   reportPath: z.string().nullable(),
 });
 const suiteCellSchema = z.object({
+  startupError: z.string().optional(),
   id: z.string().min(1),
   scenario: suiteScenarioSchema,
   profile: suiteProfileSchema,
@@ -879,6 +880,7 @@ function suiteCellId(
 
 type SuiteCellStatus = "success" | "failed" | "missing" | "unknown";
 interface SuiteCell {
+  startupError?: string;
   id: string;
   scenario: AgentEvalSuiteScenario;
   profile: AgentEvalSuiteProfile;
@@ -1104,6 +1106,7 @@ function buildSuiteCells(
         workloadId: workload.id,
         workloadPath: workload.path,
         status,
+        startupError: reportWorkload?.startupError,
         durationMs: record?.durationMs ?? null,
         record,
       };
@@ -1345,6 +1348,7 @@ function buildSuiteArtifact(
         workloadId,
         workloadPath,
         status,
+        startupError,
         durationMs,
       }) => ({
         id,
@@ -1359,6 +1363,7 @@ function buildSuiteArtifact(
         workloadId,
         workloadPath,
         status,
+        startupError,
         durationMs,
       }),
     ),

@@ -342,6 +342,20 @@ describe("agent eval CI report", () => {
     }
   });
 
+  it("escapes Codex startup diagnostics in failed workload summaries", () => {
+    const artifact = suiteArtifact();
+    const cell = artifact.cells[0]!;
+    cell.status = "failed";
+    cell.startupError = "exit 1: MCP failed </code><img src=x>";
+    const result = formatAgentEvalCiReport({
+      suites: [{ label: "discovery", artifact }],
+    });
+    expect(result.failed).toBe(true);
+    expect(result.markdown).toContain(
+      `${cell.id} Codex startup: <code>exit 1: MCP failed &lt;/code&gt;&lt;img src=x&gt;</code>`,
+    );
+  });
+
   it("renders ordered labeled scenarios and an optional run URL without comparison language", () => {
     const result = formatAgentEvalCiReport({
       suites: [

@@ -86,7 +86,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     });
     let package = json!({
         "id":"npm:indirect","registry":"npm","name":"indirect","versions":["3.0.0"],
-        "affected_count":1,"max_severity_score":7.5,"max_severity_label":"high",
+        "affected_count":1,"max_severity_score":8.0,"max_severity_label":"high",
         "advisory_ids":["FIXTURE-1","OTHER"],
         "advisory_publications":[
             {"finding_id":"OTHER","advisory_id":"THIRD","source":"custom","advisory_url":"https://example.org/advisory/1"},
@@ -202,6 +202,12 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     );
     let links =
         &supported["security"]["transitive"]["introducedPackageDetails"][0]["advisoryPublications"];
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetails"][0]["maxSeverityScore"]
+            .to_string(),
+        "8"
+    );
+    assert_eq!(supported["security"]["added"][0]["severity"], 7.5);
     assert_eq!(links[0]["advisoryId"], "OTHER");
     assert_eq!(links[2]["originalId"], "HIDDEN");
     assert_eq!(
@@ -295,6 +301,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(
             words.contains("Migration guide available at https://example.org/v2 (Moving to v2)")
         );
+        let detail = text
+            .rsplit("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
+            .next()
+            .unwrap();
+        assert!(
+            detail.find("Unknown evidence").unwrap()
+                < detail.find("Migration guide available").unwrap()
+        );
         assert!(words.contains(advisory_action));
         assert!(words.contains(changelog_action));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
@@ -312,7 +326,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(compact_words.contains("GitHits hasn't checked"));
         assert!(compact_words.contains("Migration guide available"));
         assert!(compact_words.contains("1 of 8 match important"));
-        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
+        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(8)\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
             text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
@@ -660,7 +674,7 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
         expected_severity: None,
     };
     for (position, tier) in ["must_act", "should_know"].iter().enumerate() {
-        let item = json!({"version":"2","position":position,"source_index":0,"source_position":position,
+        let item = json!({"version":"2","source":"changelog_file","url":"https://example.test/notes","position":position,"source_index":0,"source_position":position,
             "heading":"Storage","context":{"heading":"Connections","text":"Upgrade first","text_truncated":false},
             "text":quote,"text_truncated":true,"classification":{"tier":tier,"ambiguous":true,
                 "model":"fixture","formulation":"v1"}});
@@ -688,6 +702,20 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .join(" ")
             .contains("Storage Connections Upgrade first")
     );
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let nested = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 40,
+            verbose: true,
+            ..options
+        });
+        assert!(
+            nested.contains("\n    Changelog:\n    https://example.test/notes\n      Storage\n")
+                && nested.contains("\n      * "),
+            "{nested}"
+        );
+    }
+
     assert_eq!(text.matches(&quote).count(), 1);
     assert!(text.contains(&format!("{}...", "界".repeat(240))));
     assert!(text.contains("Excerpt; use verbose"));
@@ -702,6 +730,22 @@ async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
             .count(),
         2
     );
+    let mut narrow = row.clone();
+    narrow["changelog_statements"]["items"][0]["classification"] =
+        json!({"tier":"no_impact","ambiguous":false,"model":"fixture","formulation":"v1"});
+    narrow["changelog_statements"]["items"][0]["text"] = json!("Authentication changed.");
+    let narrow = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&narrow))
+        .await
+        .unwrap();
+    let smallest = narrow.text(UpgradeReviewTextOptions {
+        width: 20,
+        verbose: true,
+        ..options
+    });
+    assert!(smallest.contains("    * Authentication\n"), "{smallest}");
     let mut long = row.clone();
     long["risk_coverage"]["items_should_know_confident"] = json!(6);
     let block = &mut long["changelog_statements"];

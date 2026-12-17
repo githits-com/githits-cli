@@ -2,8 +2,11 @@
 
 `githits grep <pattern> <targets...>` and MCP `grep` search ordered package,
 repository, and `site:<host[/path]>` operands through `Query.grep`. The stable
-MCP catalog exposes `grep` in place of `code_grep`. Legacy `githits code grep`
-keeps its single-target repository-file behavior and controls.
+MCP catalog exposes `grep` in place of `code_grep`. Only TypeScript
+supports the legacy `githits code grep`. At native cutover put the pattern
+first and use `-Fi` for the old case-insensitive literal matching. Move a
+trailing directory prefix to `--path-prefix`. Check the result for matches
+because a successful search exits zero even with no hits.
 
 ```sh
 githits grep 'router' npm:express --path lib/express.js
