@@ -2,6 +2,8 @@
 
 Use Arm64 Node on Apple silicon and 64-bit Node on 64-bit Windows.
 On Intel Macs and 32-bit Windows, run `npx -y githits@0.47.0`.
+For a global install, use `npm i -g githits@0.47.0` and set
+`GITHITS_DISABLE_UPDATE_CHECK=1` to hide prompts to install `@latest`.
 FreeBSD, 32-bit ARM Linux and RISC-V Linux also lack a native build.
 
 **Local MCP on an older platform** — After each `init`, replace `githits@latest`
