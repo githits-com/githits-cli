@@ -86,7 +86,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     });
     let package = json!({
         "id":"npm:indirect","registry":"npm","name":"indirect","versions":["3.0.0"],
-        "affected_count":1,"max_severity_score":8.0,"max_severity_label":"high",
+        "affected_count":2,"max_severity_score":8.0,"max_severity_label":"high",
         "advisory_ids":["FIXTURE-1","OTHER"],
         "advisory_publications":[
             {"finding_id":"OTHER","advisory_id":"THIRD","source":"custom","advisory_url":"https://example.org/advisory/1"},
@@ -326,7 +326,14 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         assert!(compact_words.contains("GitHits hasn't checked"));
         assert!(compact_words.contains("Migration guide available"));
         assert!(compact_words.contains("1 of 8 match important"));
-        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(8)\n"));
+        assert!(text.contains("    - npm:indirect@3.0.0 | 2 affected, highest 8 high\n"));
+        let narrow = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 40,
+            color: false,
+            verbose: true,
+        });
+        assert!(narrow.contains("    - npm:indirect@3.0.0\n      2 affected, highest 8 high\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
             text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")

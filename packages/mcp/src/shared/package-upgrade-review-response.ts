@@ -1631,12 +1631,14 @@ function formatTransitivePackageLines(
   width: number,
   publicationLinks: AdvisoryPublicationLinks,
 ): string[] {
-  const severity = pkg.maxSeverityLabel
-    ? ` ${pkg.maxSeverityLabel}${typeof pkg.maxSeverityScore === "number" ? `(${pkg.maxSeverityScore})` : ""}`
-    : "";
-  const lines = [
-    `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")} affected=${pkg.affectedCount}${severity}`,
-  ];
+  const highest = [pkg.maxSeverityScore, pkg.maxSeverityLabel]
+    .filter((value) => value != null && value !== "")
+    .join(" ");
+  const heading = `    - ${pkg.registry}:${pkg.name}@${pkg.versions.join("|")}`;
+  const facts = `${pkg.affectedCount} affected${highest ? `, highest ${highest}` : ""}`;
+  const row = `${heading} | ${facts}`;
+  const lines = [row.length <= width ? row : heading];
+  if (row.length > width) appendWrappedText(lines, "      ", facts, width);
   const ids = [
     ...new Set([
       ...pkg.advisoryIds,
