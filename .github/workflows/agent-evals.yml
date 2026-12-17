@@ -1,8 +1,6 @@
 name: Agent Evals
 
 on:
-  schedule:
-    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -16,8 +14,10 @@ on:
       candidate_sha:
         description: Full candidate commit SHA for CLI comparison
         type: string
+  # Only release preparation changes CHANGELOG.md, so this runs once per release.
   push:
     branches: [main]
+    paths: [CHANGELOG.md]
   pull_request:
     branches: [main]
     types: [labeled]

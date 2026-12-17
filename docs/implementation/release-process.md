@@ -188,6 +188,11 @@ against the release notes and pending fragments again. If intervening work
 changed the release, reconcile it through a PR and verify the resulting SHA
 before asking to tag it. Never substitute the newest green commit.
 
+The release merge also starts `Agent Evals`. Read its summary and the Braintrust
+comparison with the previous release before asking to tag. Report failed
+workloads and material changes in tool choice, cost or duration with the tagging
+request. The evaluation is advisory and does not judge answer quality.
+
 Obtain explicit tagging approval naming the SHA and applicable packages.
 Use the full 40-character merge SHA. Fetch first and stop if fetching fails.
 Check for existing tags before creating any. The read-only preparation command
