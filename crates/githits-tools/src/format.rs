@@ -113,7 +113,7 @@ pub fn format_json(result: &PackageResult) -> Value {
     let mut vulnerabilities = report
         .security
         .as_ref()
-        .map(|security| overview::assessment_json(security, explicit));
+        .map(|security| overview::assessment_json(security, release));
     if !explicit
         && !recent.is_empty()
         && let Some(data) = &mut vulnerabilities

@@ -434,7 +434,11 @@ gap's check, reason, message, next step and optional retry time.
 `selected_version.registry_repository` identifies the package registry
 separately from the source repository. Default lookups select
 `selected_version.registry_latest_difference` to explain a skipped release
-without choosing a different version in the client.
+without choosing a different version in the client. A skipped latest release,
+an explicit selection or an assessment marked non-latest uses
+`vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
+`vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
+history unchanged.
 All modes request `selected_version.license_info` to distinguish a default
 display label from a release license. Compact text requests only the history
 total. JSON and verbose text also request `advisory_history.recent`. JSON

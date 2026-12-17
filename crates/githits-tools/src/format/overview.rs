@@ -3,8 +3,17 @@ use crate::vulnerabilities::severity_band;
 use githits_api::{LicenseInfo, PackageInfo, SelectedVersion};
 use serde_json::{Value, json};
 
-pub(super) fn assessment_json(security: &githits_api::Security, explicit: bool) -> Value {
-    let affects_key = if explicit {
+pub(super) fn assesses_selected_version(release: &SelectedVersion) -> bool {
+    release.requested_version.is_some()
+        || release.registry_latest_difference.is_some()
+        || !release.is_latest
+}
+
+pub(super) fn assessment_json(
+    security: &githits_api::Security,
+    release: &SelectedVersion,
+) -> Value {
+    let affects_key = if assesses_selected_version(release) {
         "affectsSelectedVersion"
     } else {
         "affectsLatest"

@@ -861,6 +861,10 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
         ),
     ] {
         let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+        fixture["security"] = json!({
+            "selected_version_affected":false,"affected_vulnerability_count":0,
+            "assessment_status":"non_affecting","unknown_vulnerability_count":0
+        });
         fixture["selected_version"]["registry_latest_difference"] =
             json!({"version":latest,"reason":reason});
         let wire = fixture.to_string();
@@ -889,8 +893,10 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
                 .contains(explanation),
             "{text}"
         );
-        assert!(text.contains("Selected: unavailable"));
+        assert!(text.contains("Selected: none affected"));
         let info = format_json(&report);
+        assert!(info["vulnerabilities"].get("affectsLatest").is_none());
+        assert_eq!(info["vulnerabilities"]["affectsSelectedVersion"], false);
         assert_eq!(
             info["registryLatestDifference"],
             json!({"version":latest,"reason":reason.to_ascii_uppercase()})

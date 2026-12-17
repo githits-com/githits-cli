@@ -213,10 +213,7 @@ pub(super) fn format_package_text(
             fields.push(("Downloads", value));
         }
     }
-    let label = if release.requested_version.is_some()
-        || release.registry_latest_difference.is_some()
-        || !release.is_latest
-    {
+    let label = if super::overview::assesses_selected_version(release) {
         "Selected"
     } else {
         "Latest"
