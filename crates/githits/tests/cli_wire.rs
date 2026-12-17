@@ -5985,7 +5985,7 @@ fn advisory_evidence_keeps_withdrawals_partial_displays_and_raw_ranges_distinct(
 #[test]
 fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
     use serde_json::json;
-    for mcp in [false, true] {
+    for (mcp, missing) in [(false, false), (true, false), (false, true), (true, true)] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -6011,6 +6011,14 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
             assert!(read_request(&mut second).starts_with(
                 "GET /v1/vulnerabilities/GHSA-x?fields=advisory.source_metadata&limit=1 "
             ));
+            if missing {
+                respond(
+                    &mut second,
+                    "404 Not Found",
+                    r#"{"code":"NOT_FOUND","detail":"missing"}"#,
+                );
+                return;
+            }
             respond(
                 &mut second,
                 "429 Too Many Requests\r\nRetry-After: 7",
@@ -6035,11 +6043,18 @@ fn source_throttling_keeps_the_assessment_and_retry_delay_on_both_hosts() {
                 .args(["pkg", "vulns", "npm:fixture", "--details", "--json"])
                 .output()
                 .unwrap();
-            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(output.status.code(), Some(i32::from(!missing)));
             serde_json::from_slice(&output.stdout).unwrap()
         };
         server.join().unwrap();
         assert_eq!(report["advisories"][0]["id"], "GHSA-x");
+        if missing {
+            assert_eq!(
+                report["sourceDetails"][0],
+                json!({"advisoryId":"GHSA-x","source":null})
+            );
+            continue;
+        }
         let error = &report["sourceDetails"][0]["error"];
         assert_eq!(error["code"], "RATE_LIMITED");
         assert_eq!(error["retryAfterSeconds"], 7);

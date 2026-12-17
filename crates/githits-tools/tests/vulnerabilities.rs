@@ -1833,3 +1833,90 @@ async fn source_failures_are_distinct_from_missing_records_and_protocol_errors()
     );
     assert!(result.source_failed());
 }
+
+#[tokio::test]
+async fn source_misses_and_dropped_connections_preserve_assessment_and_coverage() {
+    let mut regular = page(&[row("GHSA-x")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    regular["vulnerabilities"]["summary"]["coverage_gaps"] = json!([{"check":"release","reason":"unavailable","advisory_id":"GHSA-x","message":"Tags unavailable.","next_step":"Retry.","retry_at":null}]);
+    for response in [
+        Ok(
+            json!({"requested_id":"GHSA-x","advisory":null,"affected_packages":null,"diagnostics":[{"section":"advisory","code":"NOT_FOUND","message":"missing","retryable":false,"candidate_ids":null,"candidate_ids_truncated":null,"path":null}]}),
+        ),
+        Err(ApiError::Connect),
+        Err(ApiError::Network),
+    ] {
+        let failed = response.is_err();
+        let fixture = Fixture::new([Ok(regular.clone()), response]);
+        let mut args = input("npm:fixture@2", Format::Json);
+        args.details = Some(true);
+        let report = args.prepare().unwrap().run(&fixture).await.unwrap();
+        assert_eq!(report.source_failed(), failed);
+        let data = report.json();
+        assert_eq!(
+            data["summary"]["coverageGaps"][0]["message"],
+            "Tags unavailable."
+        );
+        let source = &data["sourceDetails"][0];
+        assert!(source["source"].is_null());
+        if failed {
+            assert_eq!(source["error"]["retryable"], true);
+        } else {
+            assert!(source.get("error").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn source_reads_overlap_within_four_and_keep_report_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    struct Concurrent {
+        assessment: Fixture,
+        active: AtomicUsize,
+        peak: AtomicUsize,
+    }
+    impl VulnerabilityApi for Concurrent {
+        async fn package_vulnerabilities(
+            &self,
+            request: VulnerabilityRequest<'_>,
+        ) -> Result<VulnerabilityReport, ApiError> {
+            self.assessment.package_vulnerabilities(request).await
+        }
+    }
+    impl AdvisoryApi for Concurrent {
+        async fn advisory(
+            &self,
+            request: AdvisoryRequest<'_>,
+        ) -> Result<AdvisoryReport, AdvisoryError> {
+            let current = self.active.fetch_add(1, SeqCst) + 1;
+            self.peak.fetch_max(current, SeqCst);
+            tokio::task::yield_now().await;
+            if request.id() == "A" {
+                tokio::task::yield_now().await;
+            }
+            self.active.fetch_sub(1, SeqCst);
+            Ok(serde_json::from_value(json!({"requested_id":request.id(),"advisory":null,"affected_packages":null,"diagnostics":[]})).unwrap())
+        }
+    }
+    let ids = ["A", "B", "C", "D", "E"];
+    let mut regular = page(&ids.map(row), 5, None, false);
+    summary(&mut regular, 5, &[]);
+    let api = Concurrent {
+        assessment: Fixture::new([Ok(regular)]),
+        active: AtomicUsize::new(0),
+        peak: AtomicUsize::new(0),
+    };
+    let mut args = input("npm:fixture@2", Format::Json);
+    args.details = Some(true);
+    let result = args.prepare().unwrap().run(&api).await.unwrap().json();
+    assert_eq!(api.peak.load(SeqCst), 4);
+    assert_eq!(
+        result["sourceDetails"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["advisoryId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ids
+    );
+}

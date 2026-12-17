@@ -27,6 +27,9 @@ struct SourceError {
 type SourceResult = Result<Option<SourceAdvisory>, SourceError>;
 
 fn unavailable(code: &str, retryable: bool, retry_after_seconds: Option<u64>) -> SourceResult {
+    if code == "NOT_FOUND" {
+        return Ok(None);
+    }
     Err(SourceError {
         code: code.into(),
         message: format!("Current OSV source unavailable ({code})."),
@@ -52,6 +55,9 @@ fn source_result(
             } else {
                 Ok(None)
             }
+        }
+        Err(AdvisoryError::Transport(ApiError::Connect | ApiError::Network)) => {
+            unavailable("UPSTREAM_ERROR", true, None)
         }
         Err(AdvisoryError::Transport(ApiError::Timeout)) => unavailable("TIMEOUT", true, None),
         Err(AdvisoryError::Transport(e)) => return Err(fatal(e)),
@@ -130,18 +136,43 @@ impl Sources {
                 ));
             }
         }
-        for (id, _) in sources
+        let mut seen = std::collections::HashSet::new();
+        let requests = sources
             .direct
             .iter()
             .chain(&sources.bundled)
             .chain(&sources.related)
-        {
-            if sources.reports.contains_key(id) {
-                continue;
+            .filter(|(id, _)| seen.insert(id.as_str()))
+            .map(|(id, _)| AdvisoryRequest::source(id).map_err(|_| super::malformed()))
+            .collect::<Result<Vec<_>, _>>()?;
+        // A short group bounds in-flight reads. All futures live inside the
+        // request, so a fatal response cancels the rest on return.
+        let mut requests = requests.into_iter();
+        while !requests.as_slice().is_empty() {
+            let mut pending = requests
+                .by_ref()
+                .take(4)
+                .map(|request| {
+                    let id = request.id();
+                    let lookup = api.advisory(request);
+                    (id, Box::pin(lookup))
+                })
+                .collect::<Vec<_>>();
+            while !pending.is_empty() {
+                let (index, response) = std::future::poll_fn(|cx| {
+                    for (i, (_, lookup)) in pending.iter_mut().enumerate() {
+                        if let std::task::Poll::Ready(result) = lookup.as_mut().poll(cx) {
+                            return std::task::Poll::Ready((i, result));
+                        }
+                    }
+                    std::task::Poll::Pending
+                })
+                .await;
+                let (id, _) = pending.remove(index);
+                sources
+                    .reports
+                    .insert(id.to_owned(), source_result(id, response)?);
             }
-            let request = AdvisoryRequest::source(id).map_err(|_| super::malformed())?;
-            let report = source_result(id, api.advisory(request).await)?;
-            sources.reports.insert(id.clone(), report);
         }
         Ok(sources)
     }

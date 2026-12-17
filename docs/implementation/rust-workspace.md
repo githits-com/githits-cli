@@ -270,6 +270,8 @@ not for the whole finding.
 CLI `--details` and MCP `details=true` additionally request
 `GET /v1/vulnerabilities/{id}` once per distinct selected direct, bundled
 or Related ID with `advisory.source_metadata` and the minimum package page.
+The client reads up to four IDs concurrently and checks each group for fatal
+errors before starting the next. Missing OSV records are null results.
 The current OSV record is independent of the assessed release. Missing
 records and source diagnostics remain visible alongside successful reports.
 A source failure makes the CLI exit 1 after writing the assessment. MCP keeps

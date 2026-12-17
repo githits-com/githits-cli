@@ -51,7 +51,7 @@ impl VulnerabilityOutcome {
             summary["assessmentComplete"] = json!(complete);
         }
         if !counts.coverage_gaps.is_empty() {
-            if self.query.verbose {
+            if !compact {
                 summary["coverageGaps"] = json!(counts.coverage_gaps);
             } else {
                 let mut steps = Vec::new();
