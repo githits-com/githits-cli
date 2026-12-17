@@ -16,6 +16,10 @@ pub(crate) enum CredentialNotice<'a> {
 pub(crate) struct WaitNotice(Arc<dyn Fn(CredentialNotice<'_>) + Send + Sync>);
 
 impl WaitNotice {
+    pub(in crate::auth) fn waiting(&self) {
+        (self.0)(CredentialNotice::Waiting);
+    }
+
     pub(crate) fn new(notify: impl Fn(CredentialNotice<'_>) + Send + Sync + 'static) -> Self {
         Self(Arc::new(notify))
     }
@@ -26,12 +30,12 @@ impl WaitNotice {
 pub(in crate::auth) fn report_unsaved_sign_in(reason: &str, stderr: bool) {
     use std::io::Write;
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
-    let continuation = if notice.is_some() {
-        " This session continues."
-    } else if !crate::interrupt::interrupted() {
-        " This command continues."
-    } else {
+    let continuation = if crate::interrupt::interrupted() {
         ""
+    } else if notice.is_some() {
+        " This session continues."
+    } else {
+        " This command continues."
     };
     let intro = format!(
         "Could not save your refreshed GitHits sign-in: {reason}.{continuation} Once credential storage is writable, sign in again:"

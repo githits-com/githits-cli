@@ -412,12 +412,15 @@ through the save. Before the runtime stops, the host waits for that work to
 finish, including after a sibling error or stdio EOF. It does not wait for
 discarded public API responses.
 
-During a sent refresh, the first Ctrl-C stops the command and explains that
-GitHits is finishing the refresh. The token exchange has a 120-second deadline.
-A system keychain write has no deadline and can wait for approval. A second
-Ctrl-C exits immediately and can leave the sign-in unusable. The host then
-uses the normal interrupt exit (SIGINT on Unix, STATUS_CONTROL_C_EXIT on
-Windows). This applies to every command and stdio. Outside the exchange,
+Once GitHits starts the token POST (including connection setup), Ctrl-C stops
+the command and explains that GitHits is finishing the refresh and save. The
+exchange has a 120-second deadline. A system keychain write can wait for
+approval indefinitely, so there is no fixed upper bound on the total wait.
+On a terminal a second Ctrl-C exits immediately and can leave the sign-in
+unusable. With piped input the npm launcher can duplicate a group signal,
+so repeated SIGINT waits for the save. SIGTERM and SIGKILL still stop the
+process on Unix. The normal interrupt exit is SIGINT on Unix and
+STATUS_CONTROL_C_EXIT on Windows. This applies to every command and stdio. Outside the exchange,
 Research and setup keep their own interruption handling.
 
 ### Interactive automatic sign-in

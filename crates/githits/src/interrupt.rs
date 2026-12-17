@@ -1,46 +1,16 @@
-//! A sent OAuth exchange is the only reason to delay a normal interrupt.
-//! Install the listener just before the first exchange. Keep the platform's
-//! normal exit semantics, including Unix pipelines and shell loops.
+//! Protect the refresh POST and save, leaving each host's other signal
+//! handling alone. Nothing here runs while discovering the token endpoint.
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
-#[cfg(unix)]
-use tokio::signal::unix::Signal;
-#[cfg(windows)]
-use tokio::signal::windows::CtrlC as Signal;
-use tokio::sync::oneshot;
+use tokio::sync::Notify;
 
-// Hand the host its one listener synchronously before sending the first POST.
-// Installing Tokio's listener sooner would alter ordinary prompt and pipe exits.
-static STARTED: Mutex<Option<oneshot::Sender<Signal>>> = Mutex::new(None);
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static CANCEL: Notify = Notify::const_new();
 
-static IMMEDIATE: LazyLock<Arc<AtomicBool>> = LazyLock::new(|| Arc::new(AtomicBool::new(true)));
-
-pub(crate) struct Exchange;
-
-impl Exchange {
-    pub(crate) fn begin() -> Self {
-        IMMEDIATE.store(false, Ordering::SeqCst);
-        if let Some(host) = STARTED.lock().unwrap().take() {
-            #[cfg(unix)]
-            let listener =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt());
-            #[cfg(windows)]
-            let listener = tokio::signal::windows::ctrl_c();
-            if let Ok(listener) = listener {
-                let _ = host.send(listener);
-            }
-        }
-        Self
-    }
-}
-
-impl Drop for Exchange {
-    fn drop(&mut self) {
-        IMMEDIATE.store(true, Ordering::SeqCst);
-    }
-}
+#[cfg(unix)]
+static IMMEDIATE: std::sync::LazyLock<std::sync::Arc<AtomicBool>> =
+    std::sync::LazyLock::new(|| std::sync::Arc::new(AtomicBool::new(true)));
 
 pub(crate) fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
@@ -55,49 +25,62 @@ fn terminate() -> ! {
     std::process::exit(130)
 }
 
-pub(crate) async fn run(command: impl Future<Output = ExitCode>, own_handler: bool) -> ExitCode {
-    let (sender, receiver) = oneshot::channel();
-    *STARTED.lock().unwrap() = Some(sender);
-    let shutdown = async {
-        let Ok(mut listener) = receiver.await else {
-            return std::future::pending().await;
-        };
-        #[cfg(unix)]
-        if !own_handler {
-            // Tokio never uninstalls its handler. Restore immediate interrupts
-            // outside the exchange, even during a blocking pipe write.
-            let _ = signal_hook::flag::register_conditional_default(
-                signal_hook::consts::SIGINT,
-                IMMEDIATE.clone(),
-            );
-        }
-        while listener.recv().await.is_some() {
-            if !IMMEDIATE.load(Ordering::SeqCst) {
-                return listener;
-            }
-            if !own_handler {
-                terminate();
-            }
-        }
-        std::future::pending().await
-    };
-    let mut listener = tokio::select! {
-        biased;
-        listener = shutdown => listener,
-        result = async {
-            let status = command.await;
-            crate::auth::finish_rotation().await;
-            status
-        } => return result,
-    };
-    INTERRUPTED.store(true, Ordering::SeqCst);
-    IMMEDIATE.store(true, Ordering::SeqCst);
-    eprintln!(
-        "Finishing your sign-in refresh. Press Ctrl-C again to exit now. You may need to sign in again."
-    );
+/// Runs in the detached exchange task. Poll the listener before handing the
+/// request to HTTP. After that point the issuer may consume the credential.
+pub(crate) async fn protect<T>(exchange: impl Future<Output = T>) -> T {
+    #[cfg(unix)]
+    IMMEDIATE.store(false, Ordering::SeqCst);
+    tokio::pin!(exchange);
     tokio::select! {
-        () = crate::auth::finish_rotation() => {},
-        _ = listener.recv() => {},
+        biased;
+        Ok(()) = tokio::signal::ctrl_c() => {
+            INTERRUPTED.store(true, Ordering::SeqCst);
+            CANCEL.notify_one();
+            let terminal = std::io::stdin().is_terminal();
+            let message = if terminal {
+                "Waiting for GitHits to finish refreshing and saving your sign-in. Press Ctrl-C again to exit now. You may need to sign in again."
+            } else {
+                "Waiting for GitHits to finish refreshing and saving your sign-in."
+            };
+            let _ = writeln!(std::io::stderr(), "{message}");
+            // With piped stdin the npm launcher forwards SIGINT, which may
+            // also have reached the child directly from its process group.
+            #[cfg(unix)]
+            IMMEDIATE.store(terminal, Ordering::SeqCst);
+            loop {
+                tokio::select! {
+                    Ok(()) = tokio::signal::ctrl_c() => if terminal { terminate() },
+                    result = &mut exchange => return result,
+                }
+            }
+        }
+        result = &mut exchange => {
+            #[cfg(unix)]
+            IMMEDIATE.store(true, Ordering::SeqCst);
+            result
+        }
     }
-    terminate()
+}
+
+pub(crate) async fn run(command: impl Future<Output = ExitCode>, _own_handler: bool) -> ExitCode {
+    // Unix Tokio keeps its handler after the listener drops. Preserve default
+    // SIGINT outside rotation, including during a synchronous pipe write.
+    // Research and init already own signal handling outside the exchange.
+    #[cfg(unix)]
+    if !_own_handler {
+        let _ = signal_hook::flag::register_conditional_default(
+            signal_hook::consts::SIGINT,
+            IMMEDIATE.clone(),
+        );
+    }
+    let status = tokio::select! {
+        biased;
+        () = CANCEL.notified() => ExitCode::from(130),
+        result = command => result,
+    };
+    crate::auth::finish_rotation().await;
+    if interrupted() {
+        terminate();
+    }
+    status
 }

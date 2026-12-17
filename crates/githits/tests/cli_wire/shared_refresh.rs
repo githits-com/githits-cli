@@ -108,6 +108,8 @@ fn held_rotation(interrupt: bool) {
     respond(&mut first, "401 Unauthorized", REJECTION);
     let mut exchange = fixture.exchange();
     if interrupt {
+        // A disconnected diagnostic stream must not abort the pending save.
+        drop(child.stderr.take());
         #[cfg(unix)]
         nix::sys::signal::kill(
             nix::unistd::Pid::from_raw(child.id() as i32),
@@ -443,6 +445,12 @@ fn stdio_survivor_reports_save_failure_when_owner_cancels() {
         expired["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
+            .contains(&fixture.url)
+    );
+    assert!(
+        expired["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
             .contains("githits login --force")
     );
     drop(input);
@@ -509,19 +517,33 @@ fn cli_interrupt_protects_serial_commands_and_a_second_interrupt_forces_exit() {
             &fixture.url,
             Some("2025-01-02T00:00:00Z"),
         );
-        let mut child = fixture.command().args(args).spawn().unwrap();
+        let terminal = nix::pty::openpty(None, None).unwrap();
+        let stdin = if args[0] == "auth" {
+            Stdio::from(terminal.slave)
+        } else {
+            Stdio::piped()
+        };
+        let mut child = fixture.command().stdin(stdin).args(args).spawn().unwrap();
         let mut exchange = fixture.exchange();
         interrupt(&child);
         let mut line = String::new();
         BufReader::new(child.stderr.take().unwrap())
             .read_line(&mut line)
             .unwrap();
-        assert!(line.contains("Press Ctrl-C again"));
+        assert!(line.contains("refreshing and saving your sign-in"));
+        assert_eq!(line.contains("Press Ctrl-C again"), args[0] == "auth");
         assert!(child.try_wait().unwrap().is_none());
+        interrupt(&child);
         if args[0] == "auth" {
-            interrupt(&child);
             expect_sigint(child);
         } else {
+            // The same group signal may also be forwarded by the launcher.
+            exchange
+                .set_read_timeout(Some(Duration::from_millis(150)))
+                .unwrap();
+            assert!(
+                matches!(exchange.peek(&mut [0]), Err(e) if matches!(e.kind(),ErrorKind::WouldBlock | ErrorKind::TimedOut))
+            );
             respond(&mut exchange, "200 OK", ROTATED);
             expect_sigint(child);
             fixture.check_saved();

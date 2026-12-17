@@ -9,7 +9,7 @@ use githits_tools::BearerToken;
 use std::sync::Arc;
 use std::time::Instant;
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 /// Terminal setup reports a failed save together with its other setup steps.
 /// Ordinary requests must warn even if the caller stops awaiting the exchange.
@@ -79,6 +79,27 @@ impl Refreshed {
 // through settlement, even when the caller drops its future.
 static ROTATION: Mutex<Option<Completed>> = Mutex::const_new(None);
 
+// Only the keychain watcher can tell whether a save needs user input.
+// Forward that notice to other tools waiting for this same rotation, even
+// when the initiating request has already closed its notification channel.
+static WAITING: std::sync::LazyLock<watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| watch::channel(false).0);
+
+async fn join_rotation() -> MutexGuard<'static, Option<Completed>> {
+    let Some(notice) = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten() else {
+        return ROTATION.lock().await;
+    };
+    let mut waiting = WAITING.subscribe();
+    let lock = ROTATION.lock();
+    tokio::pin!(lock);
+    tokio::select! {
+        biased;
+        guard = &mut lock => return guard,
+        _ = waiting.wait_for(|active| *active) => notice.waiting(),
+    }
+    lock.await
+}
+
 type Outcome = Result<Option<Refreshed>, Failure>;
 
 struct Completed {
@@ -108,7 +129,14 @@ impl Completed {
 }
 
 pub(crate) async fn finish_rotation() {
-    drop(ROTATION.lock().await);
+    let rotation = ROTATION.lock().await;
+    // Interrupted setup cannot display its usual summary.
+    if crate::interrupt::interrupted()
+        && let Some(last) = rotation.as_ref()
+        && last.unsaved().is_some()
+    {
+        report_unsaved(last.mode);
+    }
 }
 
 pub(super) async fn refresh(
@@ -121,7 +149,7 @@ pub(super) async fn refresh(
         save: Err(mode), ..
     }) = &outcome
     {
-        notify_waiter(*mode);
+        emit_unsaved_warning(*mode);
     }
     Ok(outcome)
 }
@@ -129,7 +157,7 @@ pub(super) async fn refresh(
 async fn rotate(store: Arc<LocalAuth>, when: RefreshWhen, warning: SaveWarning) -> Outcome {
     // Queue local waiters here rather than blocking a thread per waiter
     // on the cross-process lock while the first exchange is in progress.
-    let mut rotation = ROTATION.lock().await;
+    let mut rotation = join_rotation().await;
     let scope = store.scope.clone();
     let mode = store.mode;
     let writer = store.clone();
@@ -194,24 +222,39 @@ async fn rotate(store: Arc<LocalAuth>, when: RefreshWhen, warning: SaveWarning) 
     // Once the exchange begins it may consume the refresh token. Complete
     // reconciliation even if an individual MCP request stops waiting.
     let notice = KEYCHAIN_WAIT_NOTICE.try_with(Clone::clone).ok().flatten();
-    let exchange = request.is_ok().then(crate::interrupt::Exchange::begin);
+    let notice = notice.map(|owner| {
+        super::WaitNotice::new(move |event| {
+            if matches!(event, super::CredentialNotice::Waiting) {
+                WAITING.send_replace(true);
+                owner.waiting();
+            }
+        })
+    });
+    let sending = request.is_ok();
     tokio::spawn(KEYCHAIN_WAIT_NOTICE.scope(notice, async move {
-        let _exchange = exchange;
-        let response = match request {
-            Ok(request) => oauth::refresh(request).await,
-            Err(error) => Err(error),
+        let exchange = async move {
+            let response = match request {
+                Ok(request) => oauth::refresh(request).await,
+                Err(error) => Err(error),
+            };
+            let previous = before.clone();
+            let outcome = blocking(move || settle(transaction, before, response, warning)).await;
+            WAITING.send_replace(false);
+            *rotation = Some(Completed {
+                scope,
+                mode,
+                previous,
+                rejected: matches!(when, RefreshWhen::Rejected(..)),
+                finished: Instant::now(),
+                outcome: outcome.clone(),
+            });
+            outcome
         };
-        let previous = before.clone();
-        let outcome = blocking(move || settle(transaction, before, response, warning)).await;
-        *rotation = Some(Completed {
-            scope,
-            mode,
-            previous,
-            rejected: matches!(when, RefreshWhen::Rejected(..)),
-            finished: Instant::now(),
-            outcome: outcome.clone(),
-        });
-        outcome
+        if sending {
+            crate::interrupt::protect(exchange).await
+        } else {
+            exchange.await
+        }
     }))
     .await
     .map_err(|_| {
@@ -286,13 +329,6 @@ fn report_unsaved(mode: StorageMode) {
 
 // Deliver MCP logging through a still-live waiter. The initiating call may
 // have closed its notification channel before the exchange settled.
-fn notify_waiter(mode: StorageMode) {
-    static NOTIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !NOTIFIED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        emit_unsaved_warning(mode);
-    }
-}
-
 pub(super) fn emit_unsaved_warning(mode: StorageMode) {
     super::keychain::read::report_unsaved_sign_in(mode.save_failure(), false);
 }
@@ -315,14 +351,15 @@ fn usable_bearer_at(
 }
 
 pub(super) async fn resolve(store: Arc<LocalAuth>) -> Result<Option<super::Credential>, Failure> {
-    let Some((tokens, refresh)) = resolve_session(store, SaveWarning::Immediate).await? else {
+    let Some((tokens, refresh)) = resolve_session(store.clone(), SaveWarning::Immediate).await?
+    else {
         return Ok(None);
     };
     Ok(Some(super::Credential {
         bearer: usable_bearer(&tokens)?.ok_or_else(|| {
             if matches!(refresh, super::RefreshSource::Unsaved(_)) {
                 Failure {
-                    details: Some(serde_json::json!({"authSource": "local", "action": "Once credential storage is writable, sign in again:\n  githits login --force"})),
+                    details: Some(serde_json::json!({"authSource": "local", "action": format!("{}Once credential storage is writable, sign in again:\n  githits login --force",crate::auth_environment_reminder(&store.scope))})),
                     ..Failure::new("REAUTH_REQUIRED", "GitHits could not save your refreshed sign-in and it has expired.", false)
                 }
             } else {
@@ -343,29 +380,30 @@ pub(super) async fn resolve_session(
     let started = Instant::now();
     // A keychain save can outlast the file lock timeout. Join the local
     // exchange first, then check for an intervening sign-in or logout.
-    drop(ROTATION.lock().await);
+    drop(join_rotation().await);
     let reader = store.clone();
     let Some(loaded) = blocking(move || reader.load_tokens()).await? else {
         return Ok(None);
     };
-    if let Some(last) = ROTATION
-        .lock()
+    if let Some(last) = join_rotation()
         .await
         .as_ref()
         .filter(|last| last.matches(&store, &loaded))
     {
         if let Some(fresh) = last.unsaved() {
-            notify_waiter(store.mode);
+            emit_unsaved_warning(store.mode);
             return Ok(Some((
                 fresh.tokens.clone(),
                 RefreshSource::Unsaved(store.mode),
             )));
         }
-        if last.rejected
-            && started <= last.finished
-            && let Err(error) = &last.outcome
-        {
-            return Err(error.clone());
+        // A forced exchange can finish between the storage read and this
+        // check. Use its result even when the old bearer looks unexpired.
+        if last.rejected && started <= last.finished {
+            return Ok(last
+                .outcome
+                .clone()?
+                .map(|fresh| (fresh.tokens, RefreshSource::Local(store, Instant::now()))));
         }
     }
     let (tokens, source) = if proactive_due(&loaded, OffsetDateTime::now_utc()) {
@@ -464,6 +502,26 @@ mod tests {
         assert!(store.load_tokens().unwrap() == Some(saved));
     }
 
+    #[tokio::test]
+    async fn another_tool_sees_a_pending_keychain_prompt() {
+        let owner = ROTATION.lock().await;
+        WAITING.send_replace(true);
+        let (send, received) = tokio::sync::oneshot::channel();
+        let send = std::sync::Mutex::new(Some(send));
+        let notice = super::super::WaitNotice::new(move |_| {
+            send.lock().unwrap().take().unwrap().send(()).unwrap();
+        });
+        let waiter = KEYCHAIN_WAIT_NOTICE.scope(Some(notice), join_rotation());
+        tokio::pin!(waiter);
+        tokio::select! {
+            _ = &mut waiter => panic!("rotation has not finished"),
+            result = received => result.unwrap(),
+        }
+        WAITING.send_replace(false);
+        drop(owner);
+        drop(waiter.await);
+    }
+
     #[test]
     fn successful_exchange_returns_the_new_tokens_and_reports_a_failed_save() {
         let (_home, store, faults) = session_fixture_with_keychain_faults();
@@ -486,8 +544,7 @@ mod tests {
                     renewed(),
                     SaveWarning::Immediate,
                 );
-                notify_waiter(StorageMode::Keychain);
-                notify_waiter(StorageMode::Keychain);
+                emit_unsaved_warning(StorageMode::Keychain);
                 result
             })
             .unwrap()
