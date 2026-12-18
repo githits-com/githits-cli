@@ -732,10 +732,6 @@ function compactText(
       if (!v) continue;
       const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
       if (v.coverageIncomplete) line(`${label} coverage incomplete`, "  ");
-      if (v.deprecated)
-        line(
-          `${side} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
-        );
       const uncertain = formatAssessmentUncertainty(
         v.assessmentStatus,
         v.affectedCount > 0 ||
@@ -752,6 +748,11 @@ function compactText(
       if (v.unknownVulnerabilityCount)
         lines.push(
           `    Try: ${vulnerabilityFollowUp(target, options.surface, true)}`,
+        );
+      if (v.deprecated)
+        line(
+          `${label} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
+          "  ",
         );
     }
     if (s.targetExamples?.length) {
@@ -2233,7 +2234,9 @@ function formatBatchTriage(
         width,
         "    ",
       );
-      lines.push(`    ${formatChangelogRetry(retry, options.surface)}`);
+      lines.push(
+        `    For the target release, retry later with ${formatChangelogRetry(retry, options.surface)}`,
+      );
     }
     for (const detail of options.verbose ? [] : (review.unknownDetails ?? [])) {
       appendWrappedText(

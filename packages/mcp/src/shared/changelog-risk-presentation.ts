@@ -141,7 +141,8 @@ export function formatChangelogAnalysisNotice(
       : "";
   return [
     safeRiskText(`${notes}${notice.message}`),
-    notice.retry && formatChangelogRetry(notice.retry, surface),
+    notice.retry &&
+      `Please retry later with ${formatChangelogRetry(notice.retry, surface)}`,
   ];
 }
 
@@ -153,7 +154,7 @@ export function formatChangelogRetry(
     surface === "mcp"
       ? `${retry.mcp.tool} ${JSON.stringify(retry.mcp.arguments)}`
       : retry.cli;
-  return `Please retry later with ${sanitizeTerminalText(command)}`;
+  return sanitizeTerminalText(command);
 }
 
 export function safeRiskText(value: string): string {

@@ -1078,6 +1078,18 @@ describe("complete upgrade statement presentation", () => {
     expect(text).toContain("Context truncated");
     expect(text).not.toContain("UNSELECTED FULL CONTEXT");
   });
+  it("labels the compact batch retry as a target-release action", () => {
+    const row = statementReview([]);
+    row.name = "@an-organization/a-package-with-a-long-descriptive-name";
+    row.changelog.riskCoverage.versionsNotAssessed = 2;
+    const batch = formatterResponse([row, formatterReview()]);
+    const text = formatPackageUpgradeReviewTerminal(batch, {
+      surface: "mcp",
+    });
+    expect(text.split("\n")).toContain(
+      `    For the target release, retry later with pkg_changelog {"target":"npm:${row.name}@${row.targetVersion}"}`,
+    );
+  });
   it.each(["focused", "actionable", "important", "all"] as const)(
     "always discloses effective selection %s even with no items",
     (selection) => {

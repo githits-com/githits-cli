@@ -975,6 +975,8 @@ describe("complete statement CLI/MCP parity", () => {
       Object.assign(row.security.current!, {
         unknownVulnerabilityCount: 18,
         allCount: 51,
+        deprecated: true,
+        deprecationReason: "No longer maintained",
       });
       row.unknownDetails = [
         {
@@ -1009,10 +1011,14 @@ describe("complete statement CLI/MCP parity", () => {
         );
         for (const text of [cli, mcp]) {
           expect(text).not.toContain("vulnerability_checks_incomplete");
-          if (!verbose)
+          if (!verbose) {
             expect(text).toContain(
               "  Current coverage incomplete\n    18 of 51 advisories not evaluable.\n    Try:",
             );
+            expect(text).toMatch(
+              / {4}Try: .*\n {2}Current deprecated: No longer maintained/,
+            );
+          }
         }
       }
     },
