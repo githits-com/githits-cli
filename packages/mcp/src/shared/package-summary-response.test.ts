@@ -1475,9 +1475,19 @@ it("shows range disagreements for zero affected advisories in text and JSON", ()
           expect(output.replace(/\s+/g, " ")).toContain(
             "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123, GHSA-3g3m-2fjr-6pw4.",
           );
-          expect(output.split("\n")).toContain(
-            "githits vulns -- CVE-2026-0123 GHSA-3g3m-2fjr-6pw4",
-          );
+          const followUp =
+            surface === "cli"
+              ? "githits vulns --verbose --json -- 'CVE-2026-0123' 'GHSA-3g3m-2fjr-6pw4'"
+              : "https://www.cve.org/CVERecord?id=CVE-2026-0123";
+          expect(output.split("\n").includes(followUp)).toBe(verbose);
+          if (surface === "mcp") {
+            expect(
+              output.includes(
+                "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+              ),
+            ).toBe(verbose);
+            expect(output).not.toContain("githits vulns");
+          }
         } else expect(output).not.toContain("Sources disagree");
       }
     }

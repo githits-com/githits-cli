@@ -1,5 +1,20 @@
 import type { AdvisoryPublication } from "@githits/core-internal";
+import { shellQuoteExact } from "./shell-quote.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+
+/** Locate the public record when the assessment supplies only an advisory ID. */
+export function advisoryRecordUrl(id: string): string {
+  const encoded = encodeURIComponent(id);
+  if (id.startsWith("CVE-"))
+    return `https://www.cve.org/CVERecord?id=${encoded}`;
+  if (id.startsWith("GHSA-")) return `https://github.com/advisories/${encoded}`;
+  return `https://osv.dev/vulnerability/${encoded}`;
+}
+
+/** Request the original advisory declarations, including Git range events. */
+export function advisoryReportCommand(ids: readonly string[]): string {
+  return `githits vulns --verbose --json -- ${ids.map(shellQuoteExact).join(" ")}`;
+}
 
 /** Collects references from rendered findings so each publication URL is printed once. */
 export class AdvisoryPublicationLinks {

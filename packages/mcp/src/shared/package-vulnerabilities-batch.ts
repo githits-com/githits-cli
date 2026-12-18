@@ -215,7 +215,11 @@ function assessmentLines(
   output.splice(
     summaryEnd,
     0,
-    ...versionCommitDisagreementLines(a.versionCommitDisagreementIds, width),
+    ...versionCommitDisagreementLines(a.versionCommitDisagreementIds, {
+      surface,
+      width,
+      verbose,
+    }),
   );
   if (disagreement && !a.findings.some(matches)) {
     output.splice(

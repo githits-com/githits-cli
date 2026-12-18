@@ -81,9 +81,12 @@ it("shows range disagreements on zero-result reports, including filtered reports
           expect(output.replace(/\s+/g, " ")).toContain(
             "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123.",
           );
-          expect(output.split("\n")).toContain(
-            "githits vulns -- CVE-2026-0123",
-          );
+          const followUp =
+            surface === "cli"
+              ? "githits vulns --verbose --json -- 'CVE-2026-0123'"
+              : "https://www.cve.org/CVERecord?id=CVE-2026-0123";
+          expect(output.split("\n").includes(followUp)).toBe(!compactJson);
+          if (surface === "mcp") expect(output).not.toContain("githits vulns");
         } else expect(output).not.toContain("Sources disagree");
       }
     }

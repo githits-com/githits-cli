@@ -620,10 +620,11 @@ function formatAdvisoryCoverage(
   );
   if (notice) lines.push(reviewedFixPointer(lean, surface, width));
   lines.push(
-    ...versionCommitDisagreementLines(
-      assessment.versionCommitDisagreementIds,
+    ...versionCommitDisagreementLines(assessment.versionCommitDisagreementIds, {
+      surface,
       width,
-    ),
+      verbose,
+    }),
   );
   if (
     !verbose &&

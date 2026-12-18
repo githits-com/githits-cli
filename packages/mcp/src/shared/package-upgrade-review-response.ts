@@ -724,11 +724,10 @@ function compactText(
       const version = side === "current" ? r.currentVersion : r.targetVersion;
       const target = `${id}@${version}`;
       lines.push(
-        ...versionCommitDisagreementLines(
-          v.versionCommitDisagreementIds,
-          width - 2,
+        ...versionCommitDisagreementLines(v.versionCommitDisagreementIds, {
+          width: width - 2,
           version,
-        ).map((notice) => `  ${notice}`),
+        }).map((notice) => `  ${notice}`),
       );
       if (v.coverageIncomplete)
         line(
@@ -1592,11 +1591,12 @@ function formatVulnerabilitySection(
   ] as const) {
     if (!summary) continue;
     lines.push(
-      ...versionCommitDisagreementLines(
-        summary.versionCommitDisagreementIds,
-        width - 2,
-        summary.version,
-      ).map((notice) => `  ${notice}`),
+      ...versionCommitDisagreementLines(summary.versionCommitDisagreementIds, {
+        surface: options.surface,
+        width: width - 2,
+        version: summary.version,
+        verbose: options.verbose,
+      }).map((notice) => `  ${notice}`),
     );
     const unknown = summary.unknownVulnerabilityCount ?? 0;
     const uncertainty = formatAssessmentUncertainty(
@@ -2206,8 +2206,10 @@ function formatBatchTriage(
         lines.push(
           ...versionCommitDisagreementLines(
             summary.versionCommitDisagreementIds,
-            width - 4,
-            summary.version,
+            {
+              width: width - 4,
+              version: summary.version,
+            },
           ).map((notice) => `    ${notice}`),
         );
       }

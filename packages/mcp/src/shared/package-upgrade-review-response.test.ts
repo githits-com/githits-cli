@@ -1871,20 +1871,36 @@ it("preserves version and commit disagreements independently on both upgrade sid
           terminalWidth: 48,
           json: false,
         });
-        for (const [version, ids] of [
-          ["4.3.6", currentIds],
-          ["4.4.3", targetIds],
+        for (const [version, ids, url] of [
+          [
+            "4.3.6",
+            currentIds,
+            "https://www.cve.org/CVERecord?id=CVE-2026-0123",
+          ],
+          [
+            "4.4.3",
+            targetIds,
+            "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+          ],
         ] as const) {
           const text = output.replace(/\s+/g, " ");
           if (ids?.length) {
             expect(text).toContain(
               `Sources disagree on ${version}: advisory version ranges exclude it, but commit ranges include its commit. Check: ${ids[0]}.`,
             );
-            expect(output.split("\n").map((line) => line.trim())).toContain(
-              `githits vulns -- ${ids[0]}`,
-            );
+            const followUp =
+              surface === "cli"
+                ? `githits vulns --verbose --json -- '${ids[0]}'`
+                : url;
+            expect(
+              output
+                .split("\n")
+                .map((line) => line.trim())
+                .includes(followUp),
+            ).toBe(verbose);
           } else expect(text).not.toContain(`Sources disagree on ${version}`);
         }
+        if (surface === "mcp") expect(output).not.toContain("githits vulns");
         const json = JSON.parse(
           await renderUpgradeReview(service, request, { surface, json: true }),
         );

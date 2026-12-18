@@ -303,7 +303,7 @@ try {
       text.replace(/\s+/g, " "),
       /Sources disagree on this release: .*Check: CVE-2026-0123\./,
     );
-    assert.match(text, /^githits vulns -- CVE-2026-0123$/m);
+    assert.doesNotMatch(text, /githits vulns|www\.cve\.org\/CVERecord/);
   }
   for (const output of [mixedText.stdout, mixedMcpText]) {
     assert.match(output, /Version not found/);

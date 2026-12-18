@@ -54,6 +54,8 @@ import {
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
+  advisoryRecordUrl,
+  advisoryReportCommand,
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
@@ -1018,14 +1020,6 @@ function buildAdvisory(
   return lean;
 }
 
-export function advisoryRecordUrl(id: string): string {
-  const encoded = encodeURIComponent(id);
-  if (id.startsWith("CVE-"))
-    return `https://www.cve.org/CVERecord?id=${encoded}`;
-  if (id.startsWith("GHSA-")) return `https://github.com/advisories/${encoded}`;
-  return `https://osv.dev/vulnerability/${encoded}`;
-}
-
 /** Project the public matches for this group. Its archive and component identity apply to every match. */
 function buildBundledAdvisory(
   group: BundledAdvisoryGroup,
@@ -1256,7 +1250,7 @@ export function formatPackageVulnerabilitiesTerminal(
                   !payload.advisories?.some(
                     (a) => a.id === directId && a.advisoryPublications?.length,
                   )
-                    ? `Full advisory report: ${advisoryReportCommand(directId)}`
+                    ? `Full advisory report: ${advisoryReportCommand([directId])}`
                     : undefined,
                   `Full reports: add --details for ${fullReportScope}.`,
                 ]
@@ -1271,7 +1265,7 @@ export function formatPackageVulnerabilitiesTerminal(
       ? wrapTerminalProse(
           surface === "mcp"
             ? `${payload.sourceDetails?.length ? "Source results cover selected direct advisories. " : ""}For dependency advisory reports, call pkg_vulns on the dependency registry:name@resolvedVersion with details=true.`
-            : `${payload.sourceDetails?.length ? "Source results cover selected direct advisories. " : ""}${dependencyId ? `Full dependency advisory report: ${advisoryReportCommand(dependencyId)}` : ""}`,
+            : `${payload.sourceDetails?.length ? "Source results cover selected direct advisories. " : ""}${dependencyId ? `Full dependency advisory report: ${advisoryReportCommand([dependencyId])}` : ""}`,
           width,
         ).join("\n")
       : undefined;
@@ -1384,7 +1378,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const assessmentNotice = [
     ...versionCommitDisagreementLines(
       payload.summary.versionCommitDisagreementIds,
-      width,
+      { surface, width, verbose },
     ),
     ...assessmentNotices.flatMap((line) => wrapTerminalProse(line, width)),
   ].join("\n");
@@ -2398,11 +2392,6 @@ function sourceReportDisplay(
     })
     .sort((a, b) => a.position - b.position || a.index - b.index)
     .map((row) => row.display);
-}
-
-/** Quote source IDs as shell arguments and keep options outside the positional separator. */
-function advisoryReportCommand(id: string): string {
-  return `githits vulns --verbose --json -- ${shellQuoteExact(id)}`;
 }
 
 function formatHeader(
