@@ -103,9 +103,9 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | Surface | Evidence still needed |
 | --- | --- |
 | `pkg info` | Check detailed license observations, single-lookup coverage gaps and advisory corpus checks. |
-| `grep` | Check logical target resolutions, path warnings and indexing estimates. |
+| `grep` | Verify selected resolution, path and timing groups after deployment, including continuation. Check timing on preparation errors separately. |
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
-| `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
+| `list` | Verify structured preparation failures against a pending target after deployment. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
 | `code diff` | Check whether errors after resolving both commits retain their identities. Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` batch | `POST /v1/packages/vulnerabilities/batch` omits `results[].assessment.findings[].summary` and `fixed_in_versions`. Show the title and source-reported fixes in text and JSON when supplied. Verified package upgrades are a separate result. |

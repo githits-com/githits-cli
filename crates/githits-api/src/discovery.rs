@@ -51,6 +51,14 @@ pub struct RepositoryProblem {
     #[serde(default, deserialize_with = "optional_field")]
     pub suggested_refs: Option<Vec<SourceAlternative>>,
     pub indexing_ref: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub package: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub hint: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub available_versions: Option<Vec<SourceAlternative>>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub indexing_estimate: Option<IndexingDuration>,
     pub commit_sha: Option<String>,
     pub reason: Option<String>,
     pub exclusion_reason: Option<String>,

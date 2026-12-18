@@ -1,4 +1,4 @@
-use super::{DEFAULT_WAIT_MS, error::preparation_reason, evidence};
+use super::{error::preparation_reason, evidence};
 use crate::format::{repository_name, sanitize, shell_control, shell_quote};
 use githits_api::{GrepHit, GrepResponse, GrepSlice, GrepTargetStatus};
 use serde_json::json;
@@ -148,16 +148,40 @@ pub(super) fn render(
         }
     }
 
+    let mut notes = HashSet::new();
+    for entry in result.target_resolutions.iter().flatten() {
+        let searched = result.targets.iter().any(|scope| {
+            scope.kind == "repository"
+                && scope.requested_input_indices.contains(&entry.input_index)
+                && (matches!(scope.readiness.as_str(), "current" | "stale")
+                    || matched.contains(&scope.target_index))
+        });
+        if let Some(note) = correspondence(&entry.target_resolution, searched)
+            && notes.insert(note.clone())
+        {
+            page.prose(note);
+        }
+    }
+
+    let estimates = result.indexing_estimates.as_deref().unwrap_or_default();
     for (heading, is_pending) in [("Preparing:", true), ("Not searched:", false)] {
-        let mut omitted = result
+        let omitted: Vec<_> = result
             .unavailable_targets
             .iter()
             .filter(|target| pending(&target.details) == is_pending)
-            .peekable();
-        if omitted.peek().is_some() {
+            .collect();
+        if !omitted.is_empty() || (is_pending && !estimates.is_empty()) {
             page.lines.extend([String::new(), heading.into()]);
         }
+        let attached = if is_pending {
+            append_estimates(&mut page, estimates, &omitted)
+        } else {
+            HashSet::new()
+        };
         for item in omitted {
+            if attached.contains(&item.input_index) {
+                continue;
+            }
             let details = &item.details;
             let name = &item.target;
             let message = details
@@ -246,6 +270,13 @@ pub(super) fn render(
         page.prose(note);
     }
 
+    let warnings = warnings(result);
+    if !warnings.is_empty() {
+        page.lines.push(String::new());
+    }
+    for warning in warnings {
+        page.lines.push(format!("Warning: {warning}"));
+    }
     for (index, group) in groups.iter().enumerate() {
         let first = evidence(group[0]);
         let path = first
@@ -356,14 +387,24 @@ pub(super) fn render(
                     options.color,
                 ));
             }
-            let note = if result
-                .unavailable_targets
-                .iter()
-                .any(|item| pending(&item.details))
+        } else if !estimates.is_empty() {
+            push_prose(
+                &mut follow,
+                "To check for newer results, repeat this grep.",
+                footer_width,
+            );
+        }
+        if !retries.is_empty() || !estimates.is_empty() {
+            let note = if !estimates.is_empty()
+                || result
+                    .unavailable_targets
+                    .iter()
+                    .any(|item| pending(&item.details))
             {
+                let ms = crate::indexing::wait(estimates, None);
                 let wait = match options.syntax {
-                    GrepSyntax::Cli => format!("--wait {DEFAULT_WAIT_MS}"),
-                    GrepSyntax::Mcp => format!("wait_timeout_ms={DEFAULT_WAIT_MS}"),
+                    GrepSyntax::Cli => format!("--wait {ms}"),
+                    GrepSyntax::Mcp => format!("wait_timeout_ms={ms}"),
                 };
                 format!("Use {wait}; omit {cursor}.")
             } else {
@@ -857,4 +898,164 @@ fn locator(value: &str, syntax: GrepSyntax) -> String {
         GrepSyntax::Cli => shell_quote(value),
         GrepSyntax::Mcp => quote_json(value),
     }
+}
+
+pub(super) fn warnings(result: &GrepResponse) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for warning in result.path_warnings.iter().flatten() {
+        let mut message = format!(
+            "Path is prefixed with package path {}.",
+            quote_json(&warning.repository_subpath)
+        );
+        if let Some(suggestion) = warning
+            .suggestions
+            .iter()
+            .find(|s| s.target == warning.target)
+        {
+            write!(message, " Did you mean {}?", quote_json(&suggestion.path)).unwrap();
+        }
+        if !warnings.contains(&message) {
+            warnings.push(message);
+        }
+    }
+    warnings
+}
+
+fn correspondence(
+    resolution: &githits_api::ListTargetResolution,
+    searched: bool,
+) -> Option<String> {
+    let identity = resolution
+        .served
+        .as_ref()
+        .or(resolution.resolved_requested.as_ref())?;
+    let package = [
+        &resolution.served,
+        &resolution.resolved_requested,
+        &resolution.requested,
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|source| {
+        let registry = source.registry.as_deref()?;
+        let name = source.package_name.as_deref()?;
+        if registry.eq_ignore_ascii_case("maven") {
+            name.rsplit(':').next()
+        } else {
+            Some(name)
+        }
+    });
+    let target = match (package, &identity.version) {
+        (Some(name), Some(version)) => format!("{name}@{version}"),
+        (Some(name), None) => name.to_owned(),
+        _ => "the requested package".to_owned(),
+    };
+    let notice = match identity.release_correspondence.as_deref()? {
+        "tag_inferred" => format!("version tag, match to {target} unconfirmed"),
+        "unverified" => format!("match to {target} unconfirmed"),
+        "declared_revision_unavailable" => {
+            format!("listed revision for {target} unavailable; another revision selected")
+        }
+        _ => return None,
+    };
+    let role = if resolution.served.is_some() && searched {
+        "Source"
+    } else {
+        "Selected source"
+    };
+    let commit = identity.commit_sha.as_deref().map(|sha| {
+        if sha.len() >= 12 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            &sha[..7]
+        } else {
+            sha
+        }
+    });
+    let revision = identity.git_ref.as_deref().or(commit);
+    let locator = match (&identity.repo_url, revision) {
+        (Some(url), Some(reference)) => format!("{}@{reference}", repository_name(url)),
+        (Some(url), None) => repository_name(url),
+        (None, Some(reference)) => reference.to_owned(),
+        _ => return Some(sanitize(&format!("{role}: {notice}"))),
+    };
+    let detail = match (identity.git_ref.as_ref(), commit) {
+        (Some(_), Some(sha)) if identity.git_ref != identity.commit_sha => {
+            format!("commit {sha}, ")
+        }
+        _ => String::new(),
+    };
+    Some(sanitize(&format!("{role}: {locator} ({detail}{notice})")))
+}
+
+// Keep per-input recovery advice under the work it belongs to. A single
+// repository commit can be shared by multiple logical package inputs.
+fn append_estimates(
+    page: &mut Page,
+    estimates: &[githits_api::IndexingWorkEstimate],
+    omitted: &[&githits_api::GrepUnavailableTarget],
+) -> HashSet<u64> {
+    let mut attached = HashSet::new();
+    for entry in estimates {
+        let repository = entry.kind == "repository";
+        let concrete = entry
+            .repo_url
+            .as_deref()
+            .zip(entry.commit_sha.as_deref())
+            .filter(|_| repository);
+        let name = concrete.map_or_else(
+            || entry.targets.join(", "),
+            |(url, sha)| repository_label(url, Some(sha)),
+        );
+        let state = if repository {
+            "indexing"
+        } else {
+            "preparing documentation"
+        };
+        let timing =
+            crate::indexing::timing(entry.estimate.as_ref(), entry.unavailable_reason.as_deref());
+        page.prose(format!("  - {} ({state}, {timing})", sanitize(&name)));
+        let inputs: Vec<_> = omitted
+            .iter()
+            .copied()
+            .filter(|item| {
+                entry.targets.contains(&item.target)
+                    && repository == (item.details.reason == "repository_indexing")
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        for item in &inputs {
+            attached.insert(item.input_index);
+            let target = &item.target;
+            if !seen.insert(target) {
+                continue;
+            }
+            let suggestions: Vec<_> = inputs
+                .iter()
+                .filter(|i| i.target == *target)
+                .flat_map(|i| i.details.suggested_site_targets.iter().flatten())
+                .collect();
+            if inputs.len() > 1
+                || entry.targets.len() > 1
+                || concrete.is_some()
+                || !suggestions.is_empty()
+            {
+                page.prose(format!("    Requested: {target}"));
+            }
+            for site in suggestions {
+                page.prose(format!("      Search hosted documentation instead: {site}"));
+            }
+        }
+        if concrete.is_some() {
+            let rest = entry
+                .targets
+                .iter()
+                .filter(|target| !seen.contains(target))
+                .cloned()
+                .collect::<Vec<_>>();
+            if !rest.is_empty() {
+                page.prose(format!("    Requested: {}", rest.join(", ")));
+            }
+        }
+    }
+
+    attached
 }
