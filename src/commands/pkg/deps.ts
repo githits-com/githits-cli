@@ -74,6 +74,7 @@ export async function pkgDepsAction(
       ...params,
       includeTransitiveDetails: includeTransitiveOutput,
       includeGroups: showGroups || needsGroupsForTextHint,
+      includeJsonFields: options.json === true,
     });
 
     if (options.json) {

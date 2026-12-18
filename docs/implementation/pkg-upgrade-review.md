@@ -191,6 +191,11 @@ ordinary GraphQL field selection. There is no page limit or continuation.
 `changelogLimit: 20` bounds ordinary entries only. `changelog.riskCoverage`
 and review-level `migrationGuides` are independent of evidence selection.
 
+Go changelog entries use the same release markers and reason codes as standalone
+changelog ranges. Detailed reviews use ordinary and sampled entries. Compact
+single-package reviews show tagged releases and attribution gaps from their
+bounded entry list. Compact batch reviews use aggregate evidence.
+
 | Host view | Selected changelog evidence |
 | --- | --- |
 | Compact batches | Selected totals and release coverage, no item or entry arrays |

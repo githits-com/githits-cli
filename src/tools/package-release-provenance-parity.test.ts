@@ -1,6 +1,11 @@
 import { expect, it, spyOn } from "bun:test";
-import type { PackageReleaseProvenance } from "@githits/core-internal";
+import type {
+  ChangelogEntryDetail,
+  DependencyLimitation,
+  PackageReleaseProvenance,
+} from "@githits/core-internal";
 import { pkgChangelogAction } from "../commands/pkg/changelog.js";
+import { pkgDepsAction } from "../commands/pkg/deps.js";
 import { pkgInfoAction } from "../commands/pkg/info.js";
 import { pkgUpgradeReviewAction } from "../commands/pkg/upgrade-review.js";
 import { pkgVulnsAction } from "../commands/pkg/vulns.js";
@@ -125,6 +130,287 @@ async function captureCli(action: () => Promise<void>): Promise<string> {
     log.mockRestore();
   }
 }
+
+const limitations: DependencyLimitation[] = [
+  {
+    code: "REPLACEMENT_NOT_APPLIED",
+    source: "GO_MOD",
+    message: "wire replacement detail",
+    modulePaths: [
+      "example.org/one",
+      "example.org/two",
+      "example.org/three",
+      "example.org/four",
+      "example.org/five",
+    ],
+    modulePathsTruncated: true,
+  },
+  {
+    code: "EXCLUSION_NOT_APPLIED",
+    source: "GO_MOD",
+    message: "wire exclusion detail",
+    modulePaths: ["example.org/blocked"],
+    modulePathsTruncated: false,
+  },
+  {
+    code: "INCOMPLETE_REQUIREMENTS",
+    source: "GO_MOD",
+    message: "wire requirement detail",
+    modulePaths: [],
+    modulePathsTruncated: false,
+  },
+];
+
+it.each([tag, registry, undefined])(
+  "shows Go dependency root and go.mod limitations for %j",
+  async (releaseProvenance) => {
+    const service = createMockPackageIntelligenceService({
+      packageDependencies: async () => ({
+        package: { name, version, registry: "GO" },
+        releaseProvenance,
+        limitations,
+      }),
+    });
+    const mcp = createParityMcpTool("pkg_deps", {
+      packageIntelligenceService: service,
+    });
+    const cli = (json: boolean) =>
+      captureCli(() =>
+        pkgDepsAction(
+          target,
+          { json },
+          {
+            packageIntelligenceService: service,
+            codeNavigationUrl: "https://example.test",
+            hasValidToken: true,
+            mcpUrl: "https://mcp.example.test",
+          },
+        ),
+      );
+    for (const json of [false, true]) {
+      const result = await mcp.handler(
+        { target, format: json ? "json" : "text" },
+        {},
+      );
+      expect(result.isError).not.toBe(true);
+      for (const output of [await cli(json), result.content[0]?.text ?? ""]) {
+        if (json) {
+          const payload = JSON.parse(output);
+          expect(payload.limitations).toEqual(limitations);
+          expect(payload.releaseProvenance).toEqual(
+            releaseProvenance === registry
+              ? { kind: "REGISTRY" }
+              : releaseProvenance,
+          );
+        } else {
+          const text = output.replace(/\s+/g, " ");
+          expect(
+            text.includes(
+              "Source: repository tag 1.31.4 at github:istio/istio@a079f649.",
+            ),
+          ).toBe(releaseProvenance === tag);
+          expect(text).toContain(
+            "replacements can change the code built. Check replacements for example.org/one, example.org/two, example.org/three, example.org/four, example.org/five and more.",
+          );
+          expect(text).toContain(
+            "exclusions can block versions in the graph. Check exclusions for example.org/blocked before pinning versions.",
+          );
+          expect(text).toContain(
+            "Malformed go.mod requirements were skipped. Check go.mod for missing dependencies.",
+          );
+          for (const { message } of limitations)
+            expect(text).not.toContain(message!);
+        }
+      }
+    }
+  },
+);
+
+const changelogEntries: ChangelogEntryDetail[] = [
+  { version, releaseProvenance: tag },
+  {
+    version: "1.31.3-rc.3",
+    releaseProvenanceUnavailableReason: "TAG_UNAVAILABLE",
+  },
+  {
+    version: "1.31.3-rc.2",
+    releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG",
+  },
+  {
+    version: "1.31.3-rc.1",
+    releaseProvenance: registry,
+    projectTagUnavailableReason: "TAG_UNAVAILABLE",
+  },
+  {
+    version: "1.31.3-beta.3",
+    releaseProvenance: registry,
+    projectTagUnavailableReason: "PUBLICATION_UNVERIFIED",
+  },
+  {
+    version: "1.31.3-beta.2",
+    releaseProvenance: registry,
+    projectTagUnavailableReason: "DIFFERENT_CHECKOUT",
+  },
+  { version: "1.31.3-beta.1", releaseProvenance: registry },
+  { version: "1.31.3-beta.0" },
+];
+
+it.each(["range", "upgrade", "detailed upgrade"] as const)(
+  "shows per-release Go evidence in %s",
+  async (placement) => {
+    const range = `go:${name}@1.31.2..${version}`;
+    const detailed = placement === "detailed upgrade";
+    const review = structuredClone(defaultPackageUpgradeReviewResponse);
+    const row = review.reviews[0]!;
+    row.registry = "GO";
+    row.name = name;
+    row.currentVersion = "1.31.2";
+    row.targetVersion = version;
+    row.versionDelta = "PATCH";
+    row.currentReleaseProvenance = registry;
+    row.targetReleaseProvenance = tag;
+    row.changelog.entries = detailed
+      ? changelogEntries.slice(0, 3)
+      : changelogEntries;
+    row.changelog.sampledEntries = detailed ? changelogEntries.slice(3) : [];
+    row.changelog.riskCoverage.versionsWithoutNotes = changelogEntries.length;
+    row.changelog.statements = {
+      totalCount: 0,
+      matchingCount: 0,
+      items: [],
+      coverage: changelogEntries.map(({ version }) => ({
+        version: version!,
+        status: "WITHOUT_NOTES",
+        statementsTotal: 0,
+        statementsAssessed: 0,
+        statementsNotAssessed: 0,
+        statementsNoImpact: 0,
+        statementsUnclassified: 0,
+      })),
+    };
+    const service = createMockPackageIntelligenceService({
+      packageChangelog: async () => ({ entries: changelogEntries }),
+      packageUpgradeReview: async () => review,
+    });
+    const deps = {
+      packageIntelligenceService: service,
+      codeNavigationUrl: "https://example.test",
+      hasValidToken: true,
+      mcpUrl: "https://mcp.example.test",
+    };
+    const mcp = createParityMcpTool(
+      placement === "range" ? "pkg_changelog" : "pkg_upgrade_review",
+      deps,
+    );
+    const args =
+      placement === "range"
+        ? { target: range, omit_bodies: true }
+        : {
+            registry: "go",
+            package_name: name,
+            current_version: "1.31.2",
+            target_version: version,
+            verbose: detailed,
+          };
+    for (const json of [false, true]) {
+      const cli = await captureCli(() =>
+        placement === "range"
+          ? pkgChangelogAction(range, { json, body: false }, deps)
+          : pkgUpgradeReviewAction(range, { json, verbose: detailed }, deps),
+      );
+      const result = await mcp.handler(
+        { ...args, format: json ? "json" : "text" },
+        {},
+      );
+      expect(result.isError).not.toBe(true);
+      for (const output of [cli, result.content[0]?.text ?? ""]) {
+        if (json) {
+          const payload = JSON.parse(output);
+          const changelog = payload.reviews?.[0]?.changelog;
+          const entries =
+            placement === "range"
+              ? payload.entries.items
+              : [...changelog.entries, ...(changelog.sampledEntries ?? [])];
+          expect(entries).toEqual(
+            placement === "upgrade"
+              ? [
+                  { version, releaseProvenance: tag },
+                  {
+                    version: "1.31.3-rc.3",
+                    releaseProvenanceUnavailableReason: "TAG_UNAVAILABLE",
+                  },
+                  {
+                    version: "1.31.3-rc.2",
+                    releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG",
+                  },
+                  {
+                    version: "1.31.3-rc.1",
+                    projectTagUnavailableReason: "TAG_UNAVAILABLE",
+                  },
+                  {
+                    version: "1.31.3-beta.3",
+                    projectTagUnavailableReason: "PUBLICATION_UNVERIFIED",
+                  },
+                  {
+                    version: "1.31.3-beta.2",
+                    projectTagUnavailableReason: "DIFFERENT_CHECKOUT",
+                  },
+                ]
+              : [
+                  { version, releaseProvenance: tag },
+                  {
+                    version: "1.31.3-rc.3",
+                    releaseProvenanceUnavailableReason: "TAG_UNAVAILABLE",
+                  },
+                  {
+                    version: "1.31.3-rc.2",
+                    releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG",
+                  },
+                  {
+                    version: "1.31.3-rc.1",
+                    projectTagUnavailableReason: "TAG_UNAVAILABLE",
+                  },
+                  {
+                    version: "1.31.3-beta.3",
+                    projectTagUnavailableReason: "PUBLICATION_UNVERIFIED",
+                  },
+                  {
+                    version: "1.31.3-beta.2",
+                    projectTagUnavailableReason: "DIFFERENT_CHECKOUT",
+                  },
+                  { version: "1.31.3-beta.1" },
+                  { version: "1.31.3-beta.0" },
+                ],
+          );
+        } else {
+          const text = output.replace(/\s+/g, " ");
+          expect(text).toContain(
+            `${version} | repository tag ${version} at a079f649`,
+          );
+          expect(text).toContain(
+            "1.31.3-rc.3 | tag could not be verified (retry)",
+          );
+          expect(text).toContain(
+            "1.31.3-rc.2 | ambiguous tag (competing v-prefixed spelling)",
+          );
+          expect(text).toContain(
+            "1.31.3-rc.1 | project tag could not be verified (retry)",
+          );
+          expect(text).toContain(
+            "1.31.3-beta.3 | published checkout could not be verified",
+          );
+          expect(text).toContain(
+            "1.31.3-beta.2 | project tag uses a different checkout",
+          );
+          expect(text).not.toMatch(/1\.31\.3-beta\.[01] \|/);
+          expect(
+            text.match(/Go publishes no module version/g) ?? [],
+          ).toHaveLength(placement === "range" ? 0 : 1);
+        }
+      }
+    }
+  },
+);
 
 const cases = [
   ["info", "pkg_info", { target }, ["releaseProvenance"]],

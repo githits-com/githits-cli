@@ -75,6 +75,9 @@ import {
   supportSelection,
 } from "./package-lifecycle.js";
 import {
+  type ChangelogReleaseEvidence,
+  changelogReleaseEvidenceFields,
+  changelogReleaseEvidenceSchema,
   PACKAGE_RELEASE_PROVENANCE_FIELDS,
   type PackageReleaseProvenance,
   packageReleaseProvenanceSchema,
@@ -507,6 +510,8 @@ export interface PackageDependenciesParams {
   includeGroups?: boolean;
   /** Include transitive dependency issue analysis. */
   includeDependencyIssues?: boolean;
+  /** Skip limitation source and message when rendering human-readable output. */
+  includeJsonFields?: boolean;
   /**
    * Optional transitive-traversal depth (1–10). Omit for the backend's full
    * graph default. Normal direct-only CLI/MCP calls send depth 1 explicitly;
@@ -633,7 +638,7 @@ export interface PackageUpgradeSecurity {
   transitive?: PackageUpgradeTransitiveSecurity;
 }
 
-export interface PackageUpgradeChangelogEntry {
+export interface PackageUpgradeChangelogEntry extends ChangelogReleaseEvidence {
   detailSource?: string;
   version?: string;
   publishedAt?: string;
@@ -1037,8 +1042,12 @@ export interface DependencyGroupsInfo {
   groups: DependencyGroup[];
 }
 
+export type DependencyLimitation = z.infer<typeof dependencyLimitationSchema>;
+
 export interface DependencyReport {
   package: PackageVersionIdentity;
+  releaseProvenance?: PackageReleaseProvenance;
+  limitations?: DependencyLimitation[];
   dependencies?: DependencyBundle;
   dependencyGroups?: DependencyGroupsInfo;
 }
@@ -1089,7 +1098,7 @@ export interface ChangelogPackageInfo {
 }
 
 /** Full changelog entry as observed on the wire. */
-export interface ChangelogEntryDetail {
+export interface ChangelogEntryDetail extends ChangelogReleaseEvidence {
   version?: string;
   normalizedVersion?: string;
   body?: string;
@@ -1518,6 +1527,7 @@ const changelogEntrySchema = z.object({
 });
 
 const changelogEntryDetailSchema = changelogEntrySchema.extend({
+  ...changelogReleaseEvidenceSchema.shape,
   normalizedVersion: z.string().nullable().optional(),
   htmlUrl: z.string().nullable().optional(),
 });
@@ -2305,8 +2315,22 @@ const dependencyGroupsInfoSchema = z
   .nullable()
   .optional();
 
+const dependencyLimitationSchema = z.object({
+  code: z.enum([
+    "REPLACEMENT_NOT_APPLIED",
+    "EXCLUSION_NOT_APPLIED",
+    "INCOMPLETE_REQUIREMENTS",
+  ]),
+  source: z.literal("GO_MOD").optional(),
+  message: z.string().optional(),
+  modulePaths: z.array(z.string()).max(5),
+  modulePathsTruncated: z.boolean(),
+});
+
 const dependencyReportResponseSchema = z.object({
   package: packageVersionIdentitySchema.nullable().optional(),
+  releaseProvenance: packageReleaseProvenanceSchema.nullish(),
+  limitations: z.array(dependencyLimitationSchema).optional(),
   dependencies: dependencyBundleSchema,
   dependencyGroups: dependencyGroupsInfoSchema,
 });
@@ -2321,7 +2345,8 @@ const dependenciesGraphQLResponseSchema = z.object({
   errors: z.array(graphQLErrorSchema).optional(),
 });
 
-const PACKAGE_DEPENDENCIES_QUERY = `
+function packageDependenciesQuery(params: PackageDependenciesParams): string {
+  return `
 query PackageDependencies(
   $registry: Registry!
   $name: String!
@@ -2342,6 +2367,14 @@ query PackageDependencies(
     maxDepth: $maxDepth
     lifecycle: $lifecycle
   ) {
+    ${
+      params.registry === "GO"
+        ? `
+    releaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
+    limitations { code modulePaths modulePathsTruncated ${params.includeJsonFields === false ? "" : "source message"} }
+    `
+        : ""
+    }
     package {
       name
       registry
@@ -2462,6 +2495,7 @@ query PackageDependencies(
     }
   }
 }`;
+}
 
 const PACKAGE_UPGRADE_DEPENDENCY_PROBE_QUERY = `
 query PackageUpgradeDependencyProbe(
@@ -2757,6 +2791,7 @@ const packageUpgradeSecuritySchema = z.object({
 });
 
 const packageUpgradeChangelogEntrySchema = z.object({
+  ...changelogReleaseEvidenceSchema.shape,
   detailSource: z.string().nullable(),
   version: z.string().nullable().optional(),
   publishedAt: z.string().nullable().optional(),
@@ -3044,6 +3079,7 @@ const summaryGraphQL = z.object({
 export function packageUpgradeSummaryQuery(
   single: boolean,
   includeTargetReasons = false,
+  provenanceView?: "text" | "json",
 ): string {
   const lifecycle = lifecycleFields("json");
   const version =
@@ -3074,7 +3110,7 @@ export function packageUpgradeSummaryQuery(
  statements: evidence(selection:$selection) { totalCount matchingCount ${changelogEvidenceFields(false, true, single)} }
  riskCoverage { versionsClassified versionsNotAssessed versionsWithoutNotes versionsUnparseable unitsNoImpact
  itemsMustActConfident itemsMustActAmbiguous itemsShouldKnowConfident itemsShouldKnowAmbiguous itemsUnclassified }
- ${single ? "fallback entries {version publishedAt htmlUrl}" : ""}
+ ${single ? `fallback entries {version publishedAt htmlUrl ${provenanceView ? changelogReleaseEvidenceFields(provenanceView === "json") : ""}}` : ""}
  }
  compatibility {peerDependencyChanges notes}
  dependencyChanges {direct {added {name} removed {name} changed {name}}}
@@ -3189,6 +3225,11 @@ export function packageUpgradeReviewQuery(
   params: PackageUpgradeReviewParams,
 ): string {
   const view = params.changelogView ?? "text";
+  const releaseEvidence = params.packages.some(
+    ({ registry }) => registry === "GO",
+  )
+    ? changelogReleaseEvidenceFields(view === "json")
+    : "";
   const statements =
     view === "triage"
       ? ""
@@ -3312,8 +3353,8 @@ query PackageUpgradeReview(
         ${
           view === "triage"
             ? ""
-            : `entries { detailSource version publishedAt htmlUrl ${view === "json" ? "body bodyPreview headline" : ""} }
-        sampledEntries { detailSource version publishedAt htmlUrl ${view === "json" ? "body bodyPreview headline" : ""} }`
+            : `entries { detailSource version publishedAt htmlUrl ${releaseEvidence} ${view === "json" ? "body bodyPreview headline" : ""} }
+        sampledEntries { detailSource version publishedAt htmlUrl ${releaseEvidence} ${view === "json" ? "body bodyPreview headline" : ""} }`
         }
         totalEntries
         totalEntriesWithBodies
@@ -3591,7 +3632,12 @@ function packageChangelogQuery(
   const statementView = (params.view ?? "statements") === "statements";
   const json = params.includeJsonFields === true;
   const firstPage = offset === 0;
-  const entry = `${params.version === undefined ? "version" : ""} ${json ? "normalizedVersion" : ""} htmlUrl publishedAt ${params.view === "verbatim" ? "body" : ""}`;
+  const timeline = params.version === undefined;
+  const releaseEvidence =
+    timeline && params.registry === "GO"
+      ? changelogReleaseEvidenceFields(json)
+      : "";
+  const entry = `${timeline ? "version" : ""} ${json ? "normalizedVersion" : ""} htmlUrl publishedAt ${params.view === "verbatim" ? "body" : ""} ${releaseEvidence}`;
   const statements = statementView
     ? `statements(first: 100, offset: $offset, tiers: $tiers) {
       totalCount matchingCount remainingCount nextOffset hasMore
@@ -4732,6 +4778,11 @@ export class PackageIntelligenceServiceImpl
       packageUpgradeSummaryQuery(
         params.packages.length === 1,
         params.includeTargetReasons,
+        params.packages[0]?.registry === "GO"
+          ? params.changelogView === "json"
+            ? "json"
+            : "text"
+          : undefined,
       ),
       options,
     );
@@ -4996,7 +5047,7 @@ export class PackageIntelligenceServiceImpl
       response = await postPkgseerGraphql({
         endpointUrl: this.endpointUrl,
         token,
-        query: PACKAGE_DEPENDENCIES_QUERY,
+        query: packageDependenciesQuery(params),
         variables: {
           registry: params.registry,
           name: params.packageName,
@@ -5215,6 +5266,10 @@ export class PackageIntelligenceServiceImpl
 
     return {
       package: identity,
+      ...(data.releaseProvenance
+        ? { releaseProvenance: data.releaseProvenance }
+        : {}),
+      ...(data.limitations ? { limitations: data.limitations } : {}),
       dependencies,
       dependencyGroups,
     };
@@ -5559,6 +5614,18 @@ export class PackageIntelligenceServiceImpl
       report: {
         source: normaliseChangelogSource(changelog.source),
         entries: (changelog.entries ?? []).map((entry) => ({
+          ...(entry.releaseProvenance
+            ? { releaseProvenance: entry.releaseProvenance }
+            : {}),
+          ...(entry.releaseProvenanceUnavailableReason
+            ? {
+                releaseProvenanceUnavailableReason:
+                  entry.releaseProvenanceUnavailableReason,
+              }
+            : {}),
+          ...(entry.projectTagUnavailableReason
+            ? { projectTagUnavailableReason: entry.projectTagUnavailableReason }
+            : {}),
           version: entry.version ?? undefined,
           normalizedVersion: entry.normalizedVersion ?? undefined,
           htmlUrl: entry.htmlUrl ?? undefined,
@@ -5970,8 +6037,13 @@ export function createPackageIntelligenceGraphQLError(
       );
 
     case "UNSUPPORTED_REGISTRY":
-    case "VALIDATION_ERROR":
       return new PackageIntelligenceValidationError(message);
+    case "VALIDATION_ERROR":
+      return new PackageIntelligenceValidationError(
+        extensions?.reason === "stale_cursor"
+          ? "Invalid pagination cursor. Restart without the cursor."
+          : message,
+      );
 
     case "DOCUMENTATION_SECTION_UNRESOLVED":
       return new PackageIntelligenceDocumentationSectionUnresolvedError(

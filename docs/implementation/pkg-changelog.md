@@ -37,6 +37,14 @@ uses a 1-50 entry limit (default 10); ranges return all selected entries. Exact
 uses the backend-selected release, including prereleases, without inventing a
 previous version. Statement joins use raw `entry.version`, not normalizedVersion.
 
+The backend chooses which releases belong to a Go range, including project
+tags where applicable. A tag-only entry shows its tag and short commit. A release
+can also carry an explanation of why its tag could not be verified or why project
+tag notes could not be attributed to a published module. JSON keeps the full
+tag identity and reason codes where present. Exact selected-release provenance
+belongs to the report envelope. If the service rejects a stale release cursor,
+the validation message tells the caller to restart without it.
+
 | CLI / MCP | View |
 | --- | --- |
 | Default | All parsed statements, including NO_IMPACT, oversize and unassessed |

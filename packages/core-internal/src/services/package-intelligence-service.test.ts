@@ -3965,6 +3965,79 @@ describe("PackageIntelligenceServiceImpl — packageDependencies", () => {
     expect(report.dependencyGroups?.groups[0]?.name).toBe("runtime");
   });
 
+  it.each(["json", "text", "published", "npm"] as const)(
+    "selects dependency release evidence for %s",
+    async (view) => {
+      const releaseProvenance =
+        view === "json" || view === "text"
+          ? {
+              kind: "REPOSITORY_TAG" as const,
+              gitRef: "refs/tags/v1.0.0-rc.1",
+              repoUrl: "https://github.com/example/project",
+              commitSha: "0123456789abcdef",
+            }
+          : null;
+      const limitations = releaseProvenance
+        ? [
+            {
+              code: "REPLACEMENT_NOT_APPLIED" as const,
+              modulePaths: ["example.org/replaced"],
+              modulePathsTruncated: false,
+              ...(view === "json"
+                ? { source: "GO_MOD" as const, message: "wire detail" }
+                : {}),
+            },
+          ]
+        : [];
+      const registry = view === "npm" ? "NPM" : "GO";
+      const fetchFn = mock((_url: string, init?: RequestInit) => {
+        const { query } = JSON.parse(String(init?.body));
+        if (registry === "GO") {
+          expect(query).toContain(
+            "releaseProvenance { kind repoUrl gitRef commitSha }",
+          );
+          expect(query).toMatch(
+            view === "text"
+              ? /limitations \{ code modulePaths modulePathsTruncated\s*\}/
+              : /limitations \{ code modulePaths modulePathsTruncated source message \}/,
+          );
+        } else {
+          expect(query).not.toMatch(/releaseProvenance|limitations/);
+        }
+        return Promise.resolve(
+          jsonResponse({
+            data: {
+              packageDependencies: {
+                package: {
+                  name: "example/project",
+                  version: "v1.0.0",
+                  registry,
+                },
+                ...(registry === "GO"
+                  ? { releaseProvenance, limitations }
+                  : {}),
+              },
+            },
+          }),
+        );
+      });
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(fetchFn),
+      );
+      const result = await service.packageDependencies({
+        registry,
+        packageName: "example/project",
+        includeJsonFields: view !== "text",
+      });
+      expect(result.releaseProvenance).toEqual(releaseProvenance ?? undefined);
+      expect(result.limitations).toEqual(
+        registry === "GO" ? limitations : undefined,
+      );
+    },
+  );
+
   it("sends lifecycle + includeTransitive + maxDepth variables on the wire", async () => {
     let capturedBody: string | undefined;
     const fetchFn = mock((_url: string, init?: RequestInit) => {
