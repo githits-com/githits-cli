@@ -963,16 +963,14 @@ function formatHeaderBlock(
 
 function formatDependencyLimitation(limitation: DependencyLimitation): string {
   const paths = limitation.modulePaths.map(sanitizeTerminalText).join(", ");
-  const modules = paths
-    ? ` for ${paths}${limitation.modulePathsTruncated ? " and more" : ""}`
-    : "";
+  const modules = `${paths}${limitation.modulePathsTruncated ? " and more" : ""}`;
   switch (limitation.code) {
     case "REPLACEMENT_NOT_APPLIED":
-      return `When this is the main module, go.mod replacements can change the code used. Check replacements${modules}.`;
+      return `go.mod ${paths ? `replaces ${modules}` : "specifies replacements"}. When this is the main module, Go builds the replacements instead; check them before relying on this list.`;
     case "EXCLUSION_NOT_APPLIED":
-      return `When this is the main module, go.mod exclusions can block listed versions. Check exclusions${modules} before pinning.`;
+      return `go.mod excludes some versions${paths ? ` of ${modules}` : ""}. When this is the main module, Go cannot select them; check before pinning.`;
     case "INCOMPLETE_REQUIREMENTS":
-      return "Malformed go.mod requirements were skipped. Check go.mod for missing dependencies.";
+      return "Some go.mod requirements were malformed and skipped, so this dependency list may be incomplete.";
   }
 }
 

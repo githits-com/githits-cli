@@ -38,7 +38,8 @@ uses the backend-selected release, including prereleases, without inventing a
 previous version. Statement joins use raw `entry.version`, not normalizedVersion.
 
 The backend chooses which releases belong to a Go range, including project
-tags where applicable. A tag-only entry shows its tag and short commit. A release
+tags where applicable. A tag-only entry shows its tag and short commit. A
+range with tag-only entries explains their publication status once. A release
 can also carry an explanation of why its tag could not be verified or why project
 tag notes could not be attributed to a published module. JSON keeps the full
 tag identity and reason codes where present. Exact selected-release provenance

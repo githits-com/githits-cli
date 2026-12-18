@@ -411,6 +411,17 @@ export function formatPackageChangelogTerminal(
     }
     lines.push(...formatChangelogVersionStatements(items, options));
   }
+  if (
+    envelope.mode === "range" &&
+    envelope.entries.items.some(
+      (entry) => entry.releaseProvenance?.kind === "REPOSITORY_TAG",
+    )
+  ) {
+    lines.push("");
+    prose(
+      "Releases marked repository tag have no published Go module version.",
+    );
+  }
   return `${lines.join("\n")}\n`;
 }
 

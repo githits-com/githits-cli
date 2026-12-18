@@ -210,13 +210,13 @@ it.each([tag, registry, undefined])(
             ),
           ).toBe(releaseProvenance === tag);
           expect(text).toContain(
-            "When this is the main module, go.mod replacements can change the code used. Check replacements for example.org/one, example.org/two, example.org/three, example.org/four, example.org/five and more.",
+            "go.mod replaces example.org/one, example.org/two, example.org/three, example.org/four, example.org/five and more. When this is the main module, Go builds the replacements instead; check them before relying on this list.",
           );
           expect(text).toContain(
-            "When this is the main module, go.mod exclusions can block listed versions. Check exclusions for example.org/blocked before pinning.",
+            "go.mod excludes some versions of example.org/blocked. When this is the main module, Go cannot select them; check before pinning.",
           );
           expect(text).toContain(
-            "Malformed go.mod requirements were skipped. Check go.mod for missing dependencies.",
+            "Some go.mod requirements were malformed and skipped, so this dependency list may be incomplete.",
           );
           for (const { message } of limitations)
             expect(text).not.toContain(message!);
@@ -391,18 +391,26 @@ it.each(["range", "upgrade", "detailed upgrade"] as const)(
             "1.31.3-rc.3 | tag could not be verified (retry)",
           );
           expect(text).toContain(
-            "1.31.3-rc.2 | ambiguous tag (competing v-prefixed spelling)",
+            "1.31.3-rc.2 | ambiguous tag (1.31.3-rc.2 and v1.31.3-rc.2 both exist)",
           );
           expect(text).toContain(
-            "1.31.3-rc.1 | project tag notes omitted (tag unverified, retry)",
+            "1.31.3-rc.1 | project tag notes not used: tag could not be verified (retry)",
           );
           expect(text).toContain(
-            "1.31.3-beta.3 | project tag notes omitted (published checkout unverified)",
+            "1.31.3-beta.3 | project tag notes not used: published module could not be matched to the tag",
           );
           expect(text).toContain(
-            "1.31.3-beta.2 | project tag notes omitted (different checkout)",
+            "1.31.3-beta.2 | project tag notes not used: tag and published module point to different repositories or commits",
           );
           expect(text).not.toMatch(/1\.31\.3-beta\.[01] \|/);
+          const footer =
+            "Releases marked repository tag have no published Go module version.";
+          if (placement === "range") {
+            expect(text.trimEnd().endsWith(footer)).toBe(true);
+            expect(text.split(footer)).toHaveLength(2);
+          } else {
+            expect(text).not.toContain(footer);
+          }
           expect(
             text.match(/Go publishes no module version/g) ?? [],
           ).toHaveLength(placement === "range" ? 0 : 1);

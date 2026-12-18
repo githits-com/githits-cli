@@ -54,7 +54,7 @@ export function projectChangelogReleaseEvidence(
 }
 
 export function formatChangelogReleaseEvidence(
-  entry: ChangelogReleaseEvidence | undefined,
+  entry: (ChangelogReleaseEvidence & { version: string | null }) | undefined,
 ): string | undefined {
   const provenance = entry?.releaseProvenance;
   if (provenance?.kind === "REPOSITORY_TAG") {
@@ -63,18 +63,27 @@ export function formatChangelogReleaseEvidence(
       `repository tag ${tag} at ${provenance.commitSha.slice(0, 8)}`,
     );
   }
+  const tagUnverified = "tag could not be verified (retry)";
+  const notesNotUsed = "project tag notes not used";
   switch (entry?.releaseProvenanceUnavailableReason) {
     case "TAG_UNAVAILABLE":
-      return "tag could not be verified (retry)";
-    case "AMBIGUOUS_TAG":
-      return "ambiguous tag (competing v-prefixed spelling)";
+      return tagUnverified;
+    case "AMBIGUOUS_TAG": {
+      const version = sanitizeTerminalText(entry.version ?? "").replace(
+        /^v/,
+        "",
+      );
+      return version
+        ? `ambiguous tag (${version} and v${version} both exist)`
+        : "ambiguous tag";
+    }
   }
   switch (entry?.projectTagUnavailableReason) {
     case "TAG_UNAVAILABLE":
-      return "project tag notes omitted (tag unverified, retry)";
+      return `${notesNotUsed}: ${tagUnverified}`;
     case "PUBLICATION_UNVERIFIED":
-      return "project tag notes omitted (published checkout unverified)";
+      return `${notesNotUsed}: published module could not be matched to the tag`;
     case "DIFFERENT_CHECKOUT":
-      return "project tag notes omitted (different checkout)";
+      return `${notesNotUsed}: tag and published module point to different repositories or commits`;
   }
 }
