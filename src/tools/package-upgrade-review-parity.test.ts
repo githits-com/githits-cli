@@ -70,6 +70,7 @@ async function cliText(
   spec: string | undefined,
   options: Parameters<typeof pkgUpgradeReviewAction>[1] = {},
   deps: PkgUpgradeReviewCommandDependencies = cliDeps(),
+  width = 80,
 ): Promise<string> {
   const originalStdoutWrite = process.stdout.write;
   const stdoutColumnsDescriptor = Object.getOwnPropertyDescriptor(
@@ -87,7 +88,7 @@ async function cliText(
   let stdout = "";
   try {
     Object.defineProperty(process.stdout, "columns", {
-      value: 80,
+      value: width,
       configurable: true,
     });
     Object.defineProperty(process.stdout, "isTTY", {
@@ -292,7 +293,7 @@ describe("package_upgrade_review parity", () => {
         );
         expect(text.includes("Known no-impact note")).toBe(changes === "all");
         expect(text).toContain(
-          "1.20.3 Upstream release notes aren't available to this request and GitHits commit analysis is running. Please retry later with",
+          "1.20.3 Upstream release notes aren't available to this request and GitHits commit analysis is queued or running. Please retry later with",
         );
         expect(text).not.toMatch(/release notes.*\bpending\b/i);
       }
@@ -962,6 +963,60 @@ describe("complete statement CLI/MCP parity", () => {
       expect(text).not.toContain("vulnerability_checks_incomplete");
     },
   );
+  it.each([64, 72])(
+    "keeps compact and detailed upgrade follow-ups on single CLI lines at %s columns and in MCP",
+    async (width) => {
+      const { service, response } = evidenceService();
+      const row = response.reviews[0]!;
+      row.name = "@an-organization/a-package-with-a-long-descriptive-name";
+      const target = `npm:${row.name}@${row.currentVersion}`;
+      const spec = `${target}..${row.targetVersion}`;
+      const pendingTarget = `npm:${row.name}@${row.changelog.statements!.coverage[0]!.version}`;
+      Object.assign(row.security.current!, {
+        unknownVulnerabilityCount: 18,
+        allCount: 51,
+      });
+      row.unknownDetails = [
+        {
+          section: "CURRENT_VULNERABILITIES",
+          code: "vulnerability_checks_incomplete",
+          message: "Some advisory checks are incomplete.",
+        },
+      ];
+      row.changelog.statements!.coverage[0]!.generation = {
+        status: "PENDING",
+        reason: "generating",
+      };
+      const deps = cliDeps({ packageIntelligenceService: service });
+      for (const verbose of [false, true]) {
+        const cli = await cliText(spec, { verbose }, deps, width);
+        const mcp = await mcpText(
+          { ...args, package_name: row.name, verbose },
+          service,
+        );
+        const indent = verbose ? "    " : "  ";
+        expect(cli.split("\n")).toContain(
+          `    Try: githits pkg vulns ${target} --scope unknown`,
+        );
+        expect(mcp.split("\n")).toContain(
+          `    Try: pkg_vulns target="${target}" advisory_scope="unknown"`,
+        );
+        expect(cli.split("\n")).toContain(
+          `${indent}Please retry later with githits pkg changelog ${pendingTarget}`,
+        );
+        expect(mcp.split("\n")).toContain(
+          `${indent}Please retry later with pkg_changelog {"target":"${pendingTarget}"}`,
+        );
+        for (const text of [cli, mcp]) {
+          expect(text).not.toContain("vulnerability_checks_incomplete");
+          if (!verbose)
+            expect(text).toContain(
+              "  Current coverage incomplete\n    18 of 51 advisories not evaluable.\n    Try:",
+            );
+        }
+      }
+    },
+  );
   it("labels the maximum severity separately from the affected count on both hosts", async () => {
     const { service, response } = evidenceService();
     const empty = { entries: [], totalCount: 0, truncated: false };
@@ -1127,7 +1182,10 @@ describe("complete statement CLI/MCP parity", () => {
     ]);
     const text = await mcpText(args, service);
     expect(text).toContain("Missing advisory evidence");
-    expect(text.match(/no_step/g)).toHaveLength(1);
+    expect(
+      text.replace(/\s+/g, " ").match(/no dated release pair to compare/g),
+    ).toHaveLength(1);
+    expect(text).not.toContain("no_step");
     expect(text).toContain("427 releases");
   });
   it("preserves generated statement and coverage evidence across CLI and MCP", async () => {

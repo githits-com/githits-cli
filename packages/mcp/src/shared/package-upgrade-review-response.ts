@@ -49,6 +49,7 @@ import {
 } from "./package-vulnerabilities-request.js";
 import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
+import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth } from "./terminal-width.js";
 import {
@@ -595,6 +596,11 @@ function incompleteCoverage(
   );
 }
 
+function coverageGapText(detail: PackageUpgradeUnknownEvidence): string {
+  const section = detail.section.toLowerCase().replaceAll("_", " ");
+  return safeRiskText(`${section}: ${detail.message}`);
+}
+
 interface FilteredSecurity {
   current?: {
     affectedCount: number;
@@ -712,17 +718,14 @@ function compactText(
       width,
     );
     appendBundledComponents(lines, s.bundledComponents, width);
-    for (const side of ["current", "target"] as const) {
+    for (const [side, label] of [
+      ["current", "Current"],
+      ["target", "Target"],
+    ] as const) {
       const v = s[side];
       if (!v) continue;
       const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
-      if (v.coverageIncomplete)
-        line(
-          side === "current"
-            ? "Current coverage incomplete"
-            : "Target coverage incomplete",
-          "  ",
-        );
+      if (v.coverageIncomplete) line(`${label} coverage incomplete`, "  ");
       if (v.deprecated)
         line(
           `${side} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
@@ -732,11 +735,18 @@ function compactText(
         v.affectedCount > 0 ||
           (!!options.minSeverity && v.assessmentStatus === "AFFECTED"),
       );
-      if (v.unknownVulnerabilityCount)
+      const explanation = v.unknownVulnerabilityCount
+        ? `${unevaluableAdvisoryCount(v.unknownVulnerabilityCount, v.allCount)}.`
+        : uncertain;
+      if (explanation)
         line(
-          `${side}: ${v.unknownVulnerabilityCount} of ${v.allCount} advisories not evaluable. ${options.surface === "mcp" ? `pkg_vulns target="${target}" advisory_scope="unknown"` : `pkg vulns ${target} --scope unknown`}`,
+          v.coverageIncomplete ? explanation : `${label}: ${explanation}`,
+          v.coverageIncomplete ? "    " : "  ",
         );
-      else if (uncertain) line(`${side}: ${uncertain}`);
+      if (v.unknownVulnerabilityCount)
+        lines.push(
+          `    Try: ${vulnerabilityFollowUp(target, options.surface, true)}`,
+        );
     }
     if (s.targetExamples?.length) {
       lines.push("  Open on target:");
@@ -789,11 +799,8 @@ function compactText(
     );
     if (r.unknownDetails?.length || r.unknowns?.length)
       lines.push("", "Coverage gaps");
-    for (const u of r.unknownDetails ?? [])
-      line(
-        `${u.section.toLowerCase().replaceAll("_", " ")}: ${u.message}`,
-        "  ",
-      );
+    for (const detail of r.unknownDetails ?? [])
+      line(coverageGapText(detail), "  ");
     for (const message of r.unknowns ?? []) line(message, "  ");
     lines.push(...formatMigrationGuides(r, options, ""));
     for (const peer of compat?.peerDependencyChanges ?? [])
@@ -838,12 +845,16 @@ function compactText(
     if (c.fallback === "package_versions")
       line("Using package-version metadata for the release list.");
     for (const notice of c.analysis ?? []) {
-      const messages = formatChangelogAnalysisNotice(notice, options.surface);
+      const [message, retry] = formatChangelogAnalysisNotice(
+        notice,
+        options.surface,
+      );
       const label =
         notice.count > 1
           ? `${notice.count} releases (${notice.version} ... ${notice.lastVersion}):`
           : notice.version;
-      line(`${label} ${messages.join(" ")}`);
+      line(`${label} ${message}`);
+      if (retry) lines.push(`  ${retry}`);
     }
     let lastUrl: string | undefined;
     for (const item of e?.changeExamples ?? []) {
@@ -874,8 +885,8 @@ function compactText(
   const single = reviews.length === 1 ? reviews[0] : undefined;
   if (single?.security.target?.affectedCount) {
     const target = `${single.registry}:${single.name}@${single.targetVersion}`;
-    line(
-      `Target advisories: ${options.surface === "mcp" ? `pkg_vulns target=${JSON.stringify(target)}` : `githits pkg vulns ${target}`}`,
+    lines.push(
+      `Target advisories: ${vulnerabilityFollowUp(target, options.surface)}`,
     );
   }
   line(
@@ -1276,7 +1287,7 @@ export function formatPackageUpgradeReviewTerminal(
         appendWrappedText(
           unknownLines,
           "  - ",
-          safeRiskText(`${detail.section} (${detail.code}): ${detail.message}`),
+          coverageGapText(detail),
           width,
           "    ",
         );
@@ -1546,6 +1557,21 @@ function appendBundledComponents(
   }
 }
 
+function unevaluableAdvisoryCount(unknown: number, total: number): string {
+  return `${unknown} of ${total} ${total === 1 ? "advisory" : "advisories"} not evaluable`;
+}
+
+function vulnerabilityFollowUp(
+  target: string,
+  surface: FormatPackageUpgradeReviewTerminalOptions["surface"],
+  unknown = false,
+): string {
+  const safeTarget = sanitizeTerminalText(target);
+  return surface === "mcp"
+    ? `pkg_vulns target=${JSON.stringify(safeTarget)}${unknown ? ' advisory_scope="unknown"' : ""}`
+    : `githits pkg vulns ${quoteCliArg(safeTarget)}${unknown ? " --scope unknown" : ""}`;
+}
+
 function formatVulnerabilitySection(
   review: UpgradeReview,
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -1581,17 +1607,10 @@ function formatVulnerabilitySection(
         (!!options.minSeverity && summary.assessmentStatus === "AFFECTED"),
     );
     if (unknown === 0 && uncertainty === undefined) continue;
-    const target = `${review.registry}:${review.name}@${summary.version}`;
     const explanation =
       unknown > 0
-        ? `${unknown} of ${summary.allCount} ${summary.allCount === 1 ? "advisory" : "advisories"} not evaluable`
+        ? unevaluableAdvisoryCount(unknown, summary.allCount)
         : uncertainty;
-    const action =
-      unknown > 0
-        ? options.surface === "mcp"
-          ? `pkg_vulns target="${target}" advisory_scope="unknown"`
-          : `pkg vulns ${target} --scope unknown`
-        : undefined;
     appendWrappedText(
       lines,
       `  ${label}: `,
@@ -1601,7 +1620,6 @@ function formatVulnerabilitySection(
           unknown > 0 && summary.assessmentStatus !== "UNKNOWN"
             ? uncertainty
             : undefined,
-          action,
         ]
           .filter(Boolean)
           .join("; "),
@@ -1609,6 +1627,12 @@ function formatVulnerabilitySection(
       width,
       "    ",
     );
+    if (unknown > 0) {
+      const target = `${review.registry}:${review.name}@${summary.version}`;
+      lines.push(
+        `    Try: ${vulnerabilityFollowUp(target, options.surface, true)}`,
+      );
+    }
   }
   lines.push(
     ...formatTransitiveVulnerabilitySummary(security.transitive, options),
@@ -1991,13 +2015,15 @@ function formatChangesSection(
       ).map((line) => highlight(line, options.useColors === true)),
     );
     const noUpstreamNotes = release.status === "without_notes";
-    for (const notice of notices ?? [])
-      for (const line of formatChangelogAnalysisNotice(
+    for (const notice of notices ?? []) {
+      const [message, retry] = formatChangelogAnalysisNotice(
         notice,
         options.surface,
         noUpstreamNotes,
-      ))
-        appendWrappedText(lines, "    ", line, width, "    ");
+      );
+      appendWrappedText(lines, "    ", message, width, "    ");
+      if (retry) lines.push(`    ${retry}`);
+    }
     lines.push(
       ...formatChangelogGeneration(
         { ...release, statementsTotal: release.statementsTotal ?? 0 },
@@ -2197,18 +2223,17 @@ function formatBatchTriage(
       appendWrappedText(
         lines,
         "    ",
-        safeRiskText(
-          `${INCOMPLETE_CHANGELOG_ANALYSIS} For the target release, please retry later with ${formatChangelogRetry(retry, options.surface)}`,
-        ),
+        INCOMPLETE_CHANGELOG_ANALYSIS,
         width,
         "    ",
       );
+      lines.push(`    ${formatChangelogRetry(retry, options.surface)}`);
     }
     for (const detail of options.verbose ? [] : (review.unknownDetails ?? [])) {
       appendWrappedText(
         lines,
         "    Unknown: ",
-        safeRiskText(`${detail.section} (${detail.code}): ${detail.message}`),
+        coverageGapText(detail),
         width,
         "      ",
       );

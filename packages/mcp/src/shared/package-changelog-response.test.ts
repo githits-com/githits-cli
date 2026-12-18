@@ -468,18 +468,71 @@ describe("complete statement evidence view", () => {
     expect(text).not.toContain("Server notice");
   });
   it.each([
-    ["PENDING", "generating", "GitHits commit analysis is running."],
-    ["PENDING", "budget", "GitHits didn't finish checking the commits."],
+    ["PENDING", "generating", "GitHits commit analysis is queued or running."],
+    ["PENDING", "budget", "GitHits commit analysis hasn't been queued."],
+    ["PENDING", "future_reason", "GitHits didn't finish checking the commits."],
+    ["NOT_GENERATED", "no_repository", "no linked source repository"],
+    ["NOT_GENERATED", "unsupported_host", "unsupported source repository"],
+    ["NOT_GENERATED", "no_step", "no dated release pair to compare"],
     [
       "NOT_GENERATED",
-      "no_repository",
-      "Commit-based changelog analysis was unavailable",
+      "version_not_found",
+      "release not found in the repository, rechecked on request after a day",
+    ],
+    [
+      "NOT_GENERATED",
+      "repository_mismatch",
+      "linked repository doesn't match the release source, rechecked on request after a day",
     ],
     [
       "NOT_GENERATED",
       "failed",
-      "Commit-based changelog analysis was unavailable",
+      "analysis failed and can be retried after six hours",
     ],
+    ["NOT_GENERATED", "no_change", "both releases point to the same commit"],
+    ["NOT_GENERATED", "tree_truncated", "repository file list was incomplete"],
+    [
+      "NOT_GENERATED",
+      "no_authority",
+      "no unique source directory could be verified for the package",
+    ],
+    [
+      "NOT_GENERATED",
+      "directory_unverified",
+      "couldn't verify the package's source directory",
+    ],
+    [
+      "NOT_GENERATED",
+      "directory_names_other",
+      "the source directory belongs to another package",
+    ],
+    [
+      "NOT_GENERATED",
+      "cargo_directory_unverified",
+      "the crate archive didn't confirm the source directory",
+    ],
+    [
+      "NOT_GENERATED",
+      "manifest_scope_unverified",
+      "the package manifest didn't confirm the source directory",
+    ],
+    [
+      "NOT_GENERATED",
+      "directories_differ",
+      "the releases use different source directories",
+    ],
+    [
+      "NOT_GENERATED",
+      "no_scoped_changes",
+      "no changes found in the package's source",
+    ],
+    [
+      "NOT_GENERATED",
+      "diff_incomplete",
+      "the commit comparison was incomplete",
+    ],
+    ["NOT_GENERATED", "future_reason", ""],
+    ["NOT_GENERATED", "constructor", ""],
   ] as const)("explains generation %s: %s", (status, reason, message) => {
     const report = evidence();
     report.entries = report.entries.slice(0, 1);
@@ -492,8 +545,12 @@ describe("complete statement evidence view", () => {
     const text = formatPackageChangelogTerminal(payload(report), {
       useColors: false,
     }).replace(/\s+/g, " ");
-    expect(text).toContain(message);
-    if (status === "NOT_GENERATED") expect(text).toContain(`(${reason})`);
+    expect(text).toContain(
+      status === "NOT_GENERATED"
+        ? `Commit-based changelog analysis was unavailable${message ? ` (${message})` : ""}.`
+        : message,
+    );
+    expect(text).not.toContain(reason === "failed" ? "(failed)" : reason);
     expect(payload(report).statements?.coverage[0]?.generation?.reason).toBe(
       reason,
     );
@@ -515,6 +572,35 @@ describe("complete statement evidence view", () => {
     );
     expect(unparseable).not.toContain("No statements match this filter");
   });
+  it.each([
+    ["cli", 64],
+    ["cli", 72],
+    ["mcp", undefined],
+  ] as const)(
+    "keeps the %s changelog retry on one line at width %s",
+    (surface, terminalWidth) => {
+      const report = evidence();
+      Object.assign(report.statements!.coverage[0]!, {
+        statementsNotAssessed: 0,
+        generation: { status: "PENDING", reason: "generating" },
+      });
+      const name = "@an-organization/a-package-with-a-long-descriptive-name";
+      const target = `npm:${name}@5.2.1`;
+      const retry =
+        surface === "cli"
+          ? `githits pkg changelog ${target}`
+          : `pkg_changelog {"target":"${target}"}`;
+      const text = formatPackageChangelogTerminal(
+        buildPackageChangelogSuccessPayload(report, {
+          ...baseOptions,
+          name,
+          view: "statements",
+        }),
+        { useColors: false, surface, terminalWidth },
+      );
+      expect(text.split("\n")).toContain(`  Please retry later with ${retry}`);
+    },
+  );
   it("renders all parsed units once, source URLs nearby, without raw-note duplication", () => {
     const text = formatPackageChangelogTerminal(payload(), {
       useColors: false,

@@ -3008,13 +3008,11 @@ it("cites the primary project publication once and keeps extensive proof in verb
     });
     expect(text).toContain(url);
     expect(text).toContain("CVE-example");
-    expect(text).toContain(
+    expect(text.split("\n")).toContain(
       surface === "cli"
         ? "githits pkg upgrade-review 'npm:clean@1.0.0' --to '2'"
-        : 'pkg_upgrade_review registry="npm" package_name="clean"',
+        : 'pkg_upgrade_review registry="npm" package_name="clean" current_version="1.0.0" target_version="2"',
     );
-    if (surface === "mcp")
-      expect(text).toContain('current_version="1.0.0" target_version="2"');
     expect(text).not.toContain("Candidate fix version");
     expect(text).not.toContain("<0.5");
   }
