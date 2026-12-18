@@ -2121,6 +2121,13 @@ function smokeJsonResponse(
         summary: {},
         reviews: [
           {
+            security: {
+              current: { affectedCount: 0 },
+              target: {
+                affectedCount: 0,
+                versionCommitDisagreementIds: ["CVE-2026-0123"],
+              },
+            },
             changelog: {
               statements: {
                 selection: "focused",
