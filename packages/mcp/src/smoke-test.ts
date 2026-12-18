@@ -111,6 +111,94 @@ function assertRecord(
   );
 }
 
+/** Validate optional containment evidence on any visible finding. */
+export function assertContainedChangeFindings(rows: unknown): void {
+  if (rows === undefined) return;
+  assert(Array.isArray(rows), "expected advisory findings");
+  const isSha = (value: unknown): boolean =>
+    typeof value === "string" && /^(?:[\da-f]{40}|[\da-f]{64})$/i.test(value);
+  for (const row of rows) {
+    assertRecord(row, "advisory finding");
+    for (const field of [
+      "containedChanges",
+      "currentContainedChanges",
+      "targetContainedChanges",
+    ]) {
+      const changes = row[field];
+      if (changes === undefined) continue;
+      assertRecord(changes, field);
+      assert(Object.keys(changes).length > 0, `${field}: empty evidence`);
+      if (changes.inspectedCommitSha !== undefined)
+        assert(
+          isSha(changes.inspectedCommitSha),
+          `${field}: invalid inspected commit`,
+        );
+      if (changes.items !== undefined) {
+        assert(
+          Array.isArray(changes.items) && changes.items.length > 0,
+          `${field}: empty items`,
+        );
+        for (const item of changes.items) {
+          assertRecord(item, `${field} item`);
+          assert(
+            isSha(item.linkedCommitSha) && isSha(item.containedCommitSha),
+            `${field}: invalid item revisions`,
+          );
+          for (const key of [
+            "kind",
+            "sourcePublisher",
+            "sourceId",
+            "sourceUrl",
+            "referenceUrl",
+            "referenceRole",
+            "commitUrl",
+          ])
+            assert(typeof item[key] === "string", `${field}: missing ${key}`);
+          assert(
+            item.backportUrl === undefined ||
+              typeof item.backportUrl === "string",
+            `${field}: invalid backportUrl`,
+          );
+        }
+      }
+      if (changes.openChecks !== undefined) {
+        assert(
+          Array.isArray(changes.openChecks) && changes.openChecks.length > 0,
+          `${field}: empty checks`,
+        );
+        for (const check of changes.openChecks) {
+          assertRecord(check, `${field} check`);
+          for (const key of ["sourcePublisher", "sourceId", "code"])
+            assert(
+              typeof check[key] === "string",
+              `${field}: missing check ${key}`,
+            );
+          assert(
+            check.linkedCommitSha === undefined || isSha(check.linkedCommitSha),
+            `${field}: invalid check revision`,
+          );
+          for (const key of ["referenceUrl", "retryAt"])
+            assert(
+              check[key] === undefined || typeof check[key] === "string",
+              `${field}: invalid check ${key}`,
+            );
+        }
+      }
+    }
+  }
+}
+
+/** Review JSON nests observations on the version sides and detailed deltas. */
+export function assertUpgradeContainedChangeFindings(security: unknown): void {
+  assertRecord(security, "upgrade review security");
+  for (const side of [security.current, security.target]) {
+    if (side && typeof side === "object" && "advisories" in side)
+      assertContainedChangeFindings(side.advisories);
+  }
+  for (const section of ["added", "removed", "notAddressed"])
+    assertContainedChangeFindings(security[section]);
+}
+
 function assertTransitiveVulnerabilityText(
   text: string,
   context: string,
@@ -1441,6 +1529,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
+    assertContainedChangeFindings(row.assessment.findings);
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -1465,6 +1554,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns json",
   );
   assertRecord(vulnsJson, "pkg_vulns json");
+  assertContainedChangeFindings(vulnsJson.advisories);
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
@@ -1503,6 +1593,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertContainedChangeFindings(verboseVulns.advisories);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -1874,6 +1965,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   const compactRow = compactUpgrade.reviews[0];
   assertRecord(compactRow, "compact review");
+  assertUpgradeContainedChangeFindings(compactRow.security);
   assertRecord(compactRow.changelog, "compact changes");
   const compactStatements = compactRow.changelog.statements;
   assertRecord(compactStatements, "compact statements");
@@ -1906,6 +1998,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg_upgrade_review json missing first review");
+  assertUpgradeContainedChangeFindings(firstUpgradeReview.security);
   assertRecord(firstUpgradeReview.changelog, "pkg_upgrade_review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

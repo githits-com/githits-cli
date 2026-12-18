@@ -54,6 +54,11 @@ import {
   isGraphQLSchemaMismatchError,
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
+import {
+  type AdvisoryContainedChanges,
+  advisoryContainedChangesSchema,
+  containedChangesSelection,
+} from "./contained-changes.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
   AuthenticationError,
@@ -350,6 +355,7 @@ export interface PackageVersionIdentity {
 }
 
 export interface VulnerabilityDetail {
+  containedChanges?: AdvisoryContainedChanges | null;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -549,6 +555,8 @@ export interface PackageUpgradeReviewParams {
 }
 
 export interface PackageUpgradeAdvisorySummary {
+  currentContainedChanges?: AdvisoryContainedChanges | null;
+  targetContainedChanges?: AdvisoryContainedChanges | null;
   advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
@@ -752,9 +760,18 @@ export interface PackageUpgradeSummaryResponse {
           PackageUpgradeVersionVulnerabilitySummary,
           "advisories" | "nonAffectingCount"
         > & { advisories: Omit<PackageUpgradeAdvisorySummary, "aliases">[] };
-        added: { id?: string }[];
-        removed: { id?: string }[];
-        notAddressed: { id?: string }[];
+        added: Pick<
+          PackageUpgradeAdvisorySummary,
+          "id" | "targetContainedChanges"
+        >[];
+        removed: Pick<
+          PackageUpgradeAdvisorySummary,
+          "id" | "currentContainedChanges"
+        >[];
+        notAddressed: Pick<
+          PackageUpgradeAdvisorySummary,
+          "id" | "currentContainedChanges" | "targetContainedChanges"
+        >[];
         bundledComponents?: PackageUpgradeBundledComponent[];
         transitive?: Pick<
           PackageUpgradeTransitiveSecurity,
@@ -2654,6 +2671,8 @@ query PackageUpgradeDependencyProbe(
 // --------------------------------------------------------------------
 
 const packageUpgradeAdvisorySchema = z.object({
+  currentContainedChanges: advisoryContainedChangesSchema,
+  targetContainedChanges: advisoryContainedChangesSchema,
   advisoryPublications: advisoryPublicationsSchema,
   assessmentStatus: z.string().nullable().optional(),
   assessmentReasons: z.array(z.string()).nullable().optional(),
@@ -2970,7 +2989,14 @@ const summaryVersion = packageUpgradeVersionVulnerabilitySummarySchema
 const summaryPage = packageUpgradeTransitivePackagePageSchema.omit({
   entries: true,
 });
-const deltaRows = z.array(packageUpgradeAdvisorySchema.pick({ id: true }));
+const currentDeltaRow = packageUpgradeAdvisorySchema.pick({
+  id: true,
+  currentContainedChanges: true,
+});
+const targetDeltaRow = packageUpgradeAdvisorySchema.pick({
+  id: true,
+  targetContainedChanges: true,
+});
 const dependencyRows = z.array(z.object({ name: z.string() }));
 const summaryEvidence = changelogEvidenceSchema.partial({ items: true });
 const summaryReview = packageUpgradeReviewSchema.extend({
@@ -2983,9 +3009,9 @@ const summaryReview = packageUpgradeReviewSchema.extend({
         ),
       })
       .nullish(),
-    added: deltaRows,
-    removed: deltaRows,
-    notAddressed: deltaRows,
+    added: z.array(targetDeltaRow),
+    removed: z.array(currentDeltaRow),
+    notAddressed: z.array(currentDeltaRow.extend(targetDeltaRow.shape)),
     bundledComponents,
     transitive: z
       .object({
@@ -3031,6 +3057,15 @@ export function packageUpgradeSummaryQuery(
   includeTargetReasons = false,
 ): string {
   const lifecycle = lifecycleFields("json");
+  const changesView = includeTargetReasons ? "compact" : "json";
+  const currentChanges = containedChangesSelection(
+    "currentContainedChanges",
+    changesView,
+  );
+  const targetChanges = containedChangesSelection(
+    "targetContainedChanges",
+    changesView,
+  );
   const version =
     "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
   return `query PackageUpgradeReview($packages:[PackageUpgradeReviewPackageInput!]!, $selection:UpgradeEvidenceSelection!,
@@ -3044,7 +3079,7 @@ export function packageUpgradeSummaryQuery(
  security {
  current { ${version} }
  target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
- added { id } removed { id } notAddressed { id }
+ added { id ${targetChanges} } removed { id ${currentChanges} } notAddressed { id ${currentChanges} ${targetChanges} }
  ${bundledComponentFields}
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected
@@ -3172,6 +3207,16 @@ export function packageUpgradeReviewQuery(
   params: PackageUpgradeReviewParams,
 ): string {
   const view = params.changelogView ?? "text";
+  const changesView =
+    view === "json" ? "json" : params.verbose ? "verbose" : "compact";
+  const currentChanges = containedChangesSelection(
+    "currentContainedChanges",
+    changesView,
+  );
+  const targetChanges = containedChangesSelection(
+    "targetContainedChanges",
+    changesView,
+  );
   const statements =
     view === "triage"
       ? ""
@@ -3227,6 +3272,7 @@ query PackageUpgradeReview(
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
+            ${view === "json" ? currentChanges : ""}
           }
         }
         target {
@@ -3242,19 +3288,23 @@ query PackageUpgradeReview(
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
+            ${view === "json" ? targetChanges : ""}
             ${view === "triage" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
           }
         }
         added {
           ...PackageUpgradeAdvisoryFields
+          ${targetChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         removed {
           ...PackageUpgradeAdvisoryFields
+          ${currentChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         notAddressed {
           ...PackageUpgradeAdvisoryFields
+          ${currentChanges} ${targetChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         ${bundledComponentFields}

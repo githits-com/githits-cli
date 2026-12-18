@@ -6,6 +6,77 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 
+it("renders and serializes contained changes on the matching batch finding", async () => {
+  const sha = "b".repeat(40);
+  const url = "https://example.test/commit/b";
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 1,
+          upgradePaths: [],
+          findings: [
+            {
+              osvId: "GHSA-batch",
+              sourceUrl: "https://example.test/advisory",
+              severityScore: null,
+              severityType: null,
+              isMalicious: false,
+              assessmentStatus: "unknown",
+              assessmentComplete: false,
+              advisoryPublications: [],
+              containedChanges: {
+                inspectedCommitSha: null,
+                items: [
+                  {
+                    kind: "MERGED_PULL",
+                    referenceRole: "RELATED",
+                    sourceId: "GHSA-batch",
+                    linkedCommitSha: sha,
+                    containedCommitSha: sha,
+                    commitUrl: url,
+                  },
+                ],
+                openChecks: [],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const pins = ["npm:demo@1"];
+  const options = { surface: "mcp" as const };
+  const compact = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(pins, {}),
+    options,
+  );
+  expect(compact.output).toContain("GHSA-batch | unknown");
+  expect(compact.output).toContain("pull request merge bbbbbbbb");
+  expect(compact.output).not.toContain(url);
+  const verbose = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(pins, { verbose: true }),
+    options,
+  );
+  expect(verbose.output).toContain(url);
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(pins, { json: true }),
+    options,
+  );
+  const finding = JSON.parse(json.output).results[0].assessment.findings[0];
+  expect(finding.containedChanges.items[0].containedCommitSha).toBe(sha);
+  expect(Object.keys(finding.containedChanges)).toEqual(["items"]);
+});
+
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [

@@ -789,6 +789,60 @@ describe("upgrade assessment evidence", () => {
 });
 
 describe("assessment projection breadth", () => {
+  it("selects side-bound containment in compact and detailed upgrade queries", () => {
+    const params: PackageUpgradeReviewParams = {
+      packages: [identity],
+      includeTransitiveSecurity: true,
+      includeDependencyIssues: true,
+      changelogLimit: 20,
+    };
+    const selectSecurity = (query: string): string =>
+      query.split("security {")[1]!.split("changelog {")[0]!;
+    for (const [query, view, sideCount] of [
+      [packageUpgradeSummaryQuery(true, true), "compact", 2],
+      [packageUpgradeSummaryQuery(false, false), "json", 2],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "text",
+          verbose: true,
+        }),
+        "verbose",
+        2,
+      ],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "json",
+          verbose: true,
+        }),
+        "json",
+        3,
+      ],
+    ] as const) {
+      const querySecurity = selectSecurity(query);
+      expect(querySecurity.match(/currentContainedChanges\s*\{/g)).toHaveLength(
+        sideCount,
+      );
+      expect(querySecurity.match(/targetContainedChanges\s*\{/g)).toHaveLength(
+        sideCount,
+      );
+      const added = querySecurity
+        .split(/\badded\s*\{/)[1]!
+        .split(/\bremoved\s*\{/)[0]!;
+      const removed = querySecurity
+        .split(/\bremoved\s*\{/)[1]!
+        .split(/\bnotAddressed\s*\{/)[0]!;
+      expect(added).toContain("targetContainedChanges");
+      expect(added).not.toContain("currentContainedChanges");
+      expect(removed).toContain("currentContainedChanges");
+      expect(removed).not.toContain("targetContainedChanges");
+      expect(querySecurity.includes("commitUrl")).toBe(view !== "compact");
+      expect(querySecurity.includes("inspectedCommitSha")).toBe(
+        view === "json",
+      );
+    }
+  });
   it("requests only target reasons for compact upgrade text and none for compact JSON", () => {
     for (const single of [true, false]) {
       const query = packageUpgradeSummaryQuery(single, true);
@@ -906,7 +960,9 @@ describe("summary wire projection", () => {
       expect(request.query).not.toMatch(
         /\b(?:fullText|commits|body|model|sampledEntries|aliases|unchanged|introducedPackages)\b/,
       );
-      expect(request.query.includes("items {")).toBe(size === 1);
+      expect(request.query.split("changelog {")[1]!.includes("items {")).toBe(
+        size === 1,
+      );
       expect(request.query.includes("entries {")).toBe(size === 1);
       expect(result.reviews).toHaveLength(size);
       expect(result.reviews[0]?.changelog.statements?.matchingCount).toBe(2);

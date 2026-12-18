@@ -57,6 +57,10 @@ import {
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
+import {
+  compactContainedChanges,
+  containedChangeLines,
+} from "./contained-changes.js";
 import { toIsoDate } from "./format-date.js";
 import {
   formatPackageSourceDetails,
@@ -102,6 +106,7 @@ export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
   fixEvidence?: "source_reported" | "not_reported";
+  containedChanges?: NonNullable<VulnerabilityDetail["containedChanges"]>;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -226,6 +231,7 @@ export interface LeanBundledAdvisoryMatch {
 
 export interface LeanBundledAdvisory {
   id: string;
+  containedChanges?: LeanAdvisory["containedChanges"];
   severityScore?: number | null;
   severityType?: string | null;
   severityBand?: string;
@@ -892,7 +898,8 @@ function buildAdvisory(
   advisory: VulnerabilityDetail,
   compact = false,
 ): LeanAdvisory {
-  const lean: LeanAdvisory = {};
+  const containedChanges = compactContainedChanges(advisory.containedChanges);
+  const lean: LeanAdvisory = containedChanges ? { containedChanges } : {};
   if (
     advisory.relationship !== "RELATED" &&
     (advisory.assessmentStatus === "AFFECTED" ||
@@ -1032,6 +1039,7 @@ function buildBundledAdvisory(
     aliases,
     summary,
     advisoryPublications,
+    containedChanges,
     publishedAt,
     modifiedAt,
     withdrawnAt,
@@ -1070,6 +1078,7 @@ function buildBundledAdvisory(
   }
   return {
     id,
+    ...(containedChanges ? { containedChanges } : {}),
     aliases,
     summary,
     advisoryPublications,
@@ -2080,6 +2089,11 @@ function formatBundledArtifacts(
         ? ` | ${wording(advisory.severityBand)}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
         : "";
       lines.push(`    ${sanitizeIdentity(id)}${reference}${score}${summary}`);
+      for (const detail of containedChangeLines(
+        advisory.containedChanges,
+        true,
+      ))
+        lines.push(`      ${detail}`);
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -2995,6 +3009,21 @@ function formatAdvisoryLines(
         ? "none reported (upper bound only)"
         : "none reported",
     );
+  }
+  if (
+    verbose ||
+    advisory.assessmentStatus === "UNKNOWN" ||
+    advisory.assessmentStatus === "AFFECTED" ||
+    (advisory.assessmentStatus === undefined &&
+      advisory.affectsInspectedVersion === true)
+  ) {
+    for (const line of containedChangeLines(advisory.containedChanges, verbose))
+      lines.push(
+        ...wrapTerminalProse(
+          `    ${line}`,
+          normaliseTerminalWidth(terminalWidth),
+        ),
+      );
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {

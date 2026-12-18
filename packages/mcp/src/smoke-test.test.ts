@@ -2111,6 +2111,24 @@ function smokeJsonResponse(
           view: "summary",
           reviews: [
             {
+              security: {
+                current: {
+                  advisories: [
+                    {
+                      id: "GHSA-fixture",
+                      containedChanges: {
+                        openChecks: [
+                          {
+                            sourcePublisher: "GITHUB",
+                            sourceId: "GHSA-fixture",
+                            code: "BACKPORT_PENDING",
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
               changelog: {
                 statements: { matchingCount: 1, changeExamples: [{}] },
               },
@@ -2121,6 +2139,7 @@ function smokeJsonResponse(
         summary: {},
         reviews: [
           {
+            security: {},
             changelog: {
               statements: {
                 selection: "focused",

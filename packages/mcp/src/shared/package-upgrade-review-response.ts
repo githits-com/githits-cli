@@ -1,4 +1,5 @@
 import type {
+  AdvisoryContainedChanges,
   AdvisoryPublication,
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
   ChangelogStatement,
@@ -24,6 +25,10 @@ import {
   UPSTREAM_NOTES_UNAVAILABLE,
 } from "./changelog-risk-presentation.js";
 import { colorize, colors, highlight } from "./colors.js";
+import {
+  compactContainedChanges,
+  containedChangeLines,
+} from "./contained-changes.js";
 import {
   formatChangelogGeneration,
   formatChangelogVersionStatements,
@@ -72,6 +77,8 @@ export type VersionDelta =
   | "unknown";
 
 export interface UpgradeAdvisorySummary {
+  currentContainedChanges?: AdvisoryContainedChanges | null;
+  targetContainedChanges?: AdvisoryContainedChanges | null;
   advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
@@ -303,6 +310,37 @@ export async function renderUpgradeReview(
 
 type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
 
+interface SideObservation {
+  id?: string;
+  containedChanges: AdvisoryContainedChanges;
+}
+
+/** Use the delta rows so evidence stays bound to its side on shared advisories. */
+function sideObservations(
+  security: Pick<WireReview["security"], "added" | "removed" | "notAddressed">,
+  side: "current" | "target",
+): SideObservation[] {
+  const rows =
+    side === "current"
+      ? [...security.removed, ...security.notAddressed]
+      : [...security.added, ...security.notAddressed];
+  return rows.flatMap(
+    (
+      row: Pick<
+        UpgradeAdvisorySummary,
+        "id" | "currentContainedChanges" | "targetContainedChanges"
+      >,
+    ) => {
+      const containedChanges = compactContainedChanges(
+        side === "current"
+          ? row.currentContainedChanges
+          : row.targetContainedChanges,
+      );
+      return containedChanges ? [{ id: row.id, containedChanges }] : [];
+    },
+  );
+}
+
 /** Group by explanation, preserving distinct source reasons in JSON. */
 function summaryNotices(
   notices: ChangelogAnalysisNotice[] | undefined,
@@ -374,6 +412,7 @@ function summarizeReview(
       allCount,
     } = v;
     const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
+    const advisories = sideObservations(s, side);
     return {
       affectedCount,
       coverageIncomplete: incomplete(
@@ -384,6 +423,7 @@ function summarizeReview(
       unknownVulnerabilityCount,
       assessmentStatus,
       allCount,
+      advisories: advisories.length ? advisories : undefined,
       ...(legacy
         ? { deprecated: true, deprecationReason: v.deprecationReason }
         : {}),
@@ -754,7 +794,10 @@ function compactText(
           `${label} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
           "  ",
         );
+      if (side === "current")
+        appendSideObservations(lines, label, v.advisories ?? [], width);
     }
+    const targetObservations = s.target?.advisories ?? [];
     if (s.targetExamples?.length) {
       lines.push("  Open on target:");
       for (const a of s.targetExamples) {
@@ -777,10 +820,27 @@ function compactText(
         );
         if (a.summary) line(a.summary, "      ");
         if (a.notice) line(a.notice, "      ");
+        if (a.id) {
+          const observation = targetObservations.find((row) => row.id === a.id);
+          for (const detail of containedChangeLines(
+            observation?.containedChanges,
+            false,
+          ))
+            line(detail, "      ");
+        }
       }
       if (s.targetExamplesOmitted)
         line(`+${s.targetExamplesOmitted} more confirmed`, "    ");
     }
+    appendSideObservations(
+      lines,
+      "Target",
+      targetObservations.filter(
+        ({ id }) =>
+          !id || !s.targetExamples?.some((example) => example.id === id),
+      ),
+      width,
+    );
     const t = s.transitive;
     if (t)
       appendWrappedText(
@@ -1038,6 +1098,12 @@ function normaliseBackendAdvisory(
   advisory: BackendPackageUpgradeReviewResponse["reviews"][number]["security"]["added"][number],
 ): UpgradeAdvisorySummary {
   return {
+    currentContainedChanges: compactContainedChanges(
+      advisory.currentContainedChanges,
+    ),
+    targetContainedChanges: compactContainedChanges(
+      advisory.targetContainedChanges,
+    ),
     // Every upgrade list contains advisories affected on a comparison side.
     assessmentStatus: isAssessmentStatusImplied(advisory.assessmentStatus, true)
       ? undefined
@@ -1644,13 +1710,12 @@ function formatVulnerabilitySection(
   lines.push(
     ...formatTransitiveVulnerabilitySummary(security.transitive, options),
   );
-  const limit = options.verbose ? Number.POSITIVE_INFINITY : 2;
   appendAdvisoryLines(
     lines,
     "Added direct advisories",
     security.added,
     security.target,
-    limit,
+    options.verbose === true,
     width,
     useColors,
     true,
@@ -1661,7 +1726,7 @@ function formatVulnerabilitySection(
     "Fixed direct advisories",
     security.removed,
     security.current,
-    limit,
+    options.verbose === true,
     width,
     useColors,
     false,
@@ -1672,7 +1737,7 @@ function formatVulnerabilitySection(
     "Current direct advisories without a verified fix",
     security.notAddressed,
     security.target,
-    limit,
+    options.verbose === true,
     width,
     useColors,
     true,
@@ -1693,13 +1758,14 @@ function appendAdvisoryLines(
   label: string,
   advisories: UpgradeAdvisorySummary[],
   assessed: VersionVulnerabilitySummary | undefined,
-  limit: number,
+  verbose: boolean,
   width: number,
   useColors: boolean,
   attention: boolean,
   publicationLinks: AdvisoryPublicationLinks,
 ): void {
   if (advisories.length === 0) return;
+  const limit = verbose ? advisories.length : 2;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   // Diff rows can lack the concrete version's assessment.
   const notices = new Map(
@@ -1723,6 +1789,16 @@ function appendAdvisoryLines(
       appendWrappedText(lines, `${prefix}: `, prose, width, "      ");
     } else {
       lines.push(prefix);
+    }
+    for (const [side, changes] of [
+      ["Current", advisory.currentContainedChanges],
+      ["Target", advisory.targetContainedChanges],
+    ] as const) {
+      const details = containedChangeLines(changes, verbose);
+      if (!details.length) continue;
+      lines.push(`      ${side}:`);
+      for (const detail of details)
+        lines.push(...wrapTerminalProse(`        ${detail}`, width));
     }
   }
   const remaining = advisories.length - limit;
@@ -2221,6 +2297,16 @@ function formatBatchTriage(
         width,
         publicationLinks,
       );
+      for (const [side, label] of [
+        ["current", "Current"],
+        ["target", "Target"],
+      ] as const)
+        appendSideObservations(
+          lines,
+          label,
+          sideObservations(review.security, side),
+          width,
+        );
       lines.push(...formatMigrationGuides(review, options, "    "));
     }
     if (!options.verbose && c.riskCoverage.versionsNotAssessed > 0) {
@@ -2291,6 +2377,21 @@ function appendCompactTargetAdvisories(
     width,
     "      ",
   );
+}
+
+function appendSideObservations(
+  lines: string[],
+  side: "Current" | "Target",
+  observations: SideObservation[],
+  width: number,
+): void {
+  for (const { id, containedChanges } of observations) {
+    const details = containedChangeLines(containedChanges, false);
+    if (!details.length) continue;
+    lines.push(`  ${side} ${safeRiskText(id ?? "advisory")}:`);
+    for (const detail of details)
+      lines.push(...wrapTerminalProse(`    ${detail}`, width));
+  }
 }
 
 function advisorySortScore(advisory: UpgradeAdvisorySummary): number {

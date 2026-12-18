@@ -405,6 +405,14 @@ advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
+Contained advisory changes belong to the release on which they were observed.
+Compact reviews surface the direct delta evidence under the current or target
+side. In compact JSON, each side's `advisories` list contains its advisory IDs
+and nonempty `containedChanges`. Verbose JSON preserves `currentContainedChanges`
+and `targetContainedChanges` on the corresponding version and delta rows.
+Shared advisories can carry observations for both releases. These observations
+leave the comparison's affectedness and fix assessment independent.
+
 Verbose review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's

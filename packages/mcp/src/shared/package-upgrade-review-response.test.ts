@@ -1850,6 +1850,126 @@ it("uses target advisory reasons only for compact upgrade text", async () => {
   );
 });
 
+it("shows shared, added and removed evidence on the corresponding upgrade side", async () => {
+  const backend = structuredClone(backendResponse);
+  const row = backend.reviews[0]!;
+  const sha = "c".repeat(40);
+  const url = "https://example.test/commit/c";
+  const target = {
+    inspectedCommitSha: sha,
+    items: [
+      {
+        kind: "LINKED_COMMIT",
+        referenceRole: "PATCH",
+        sourceId: "GHSA-shared",
+        linkedCommitSha: sha,
+        containedCommitSha: sha,
+        commitUrl: url,
+      },
+    ],
+    openChecks: [],
+  };
+  const current = {
+    inspectedCommitSha: null,
+    openChecks: [{ code: "ANCESTRY_PENDING", retryAt: "2026-12-19T10:00:00Z" }],
+  };
+  const empty = { inspectedCommitSha: null, items: [], openChecks: [] };
+  row.security.notAddressed = [
+    {
+      id: "GHSA-shared",
+      aliases: [],
+      fixedIn: [],
+      currentContainedChanges: current,
+      targetContainedChanges: target,
+    },
+  ];
+  row.security.added = [
+    {
+      id: "GHSA-added",
+      aliases: [],
+      fixedIn: [],
+      targetContainedChanges: target,
+    },
+  ];
+  row.security.removed = [
+    {
+      id: "GHSA-removed",
+      aliases: [],
+      fixedIn: [],
+      currentContainedChanges: current,
+      targetContainedChanges: null,
+    },
+    {
+      id: "GHSA-empty",
+      aliases: [],
+      fixedIn: [],
+      currentContainedChanges: empty,
+    },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    const text = await renderUpgradeReview(service, request, {
+      json: false,
+      terminalWidth: 60,
+    });
+    expect(text.match(/still being checked/g)).toHaveLength(2);
+    expect(text.match(/linked change:/g)).toHaveLength(2);
+    expect(text.includes(url)).toBe(verbose);
+    if (verbose) {
+      expect(text).toMatch(
+        /GHSA-shared[\s\S]*Current:\s+Linked change still being checked[\s\S]*Target:\s+Release contains a linked change/,
+      );
+      expect(text).toContain("GHSA-empty\n  Current direct advisories");
+    } else {
+      expect(text).toMatch(
+        /Current GHSA-removed:\s+Linked change still being checked/,
+      );
+      expect(text).toMatch(
+        /Current GHSA-shared:\s+Linked change still being checked/,
+      );
+      expect(text).toMatch(
+        /Target GHSA-added:\s+Release contains a linked change/,
+      );
+      expect(text).toMatch(
+        /Target GHSA-shared:\s+Release contains a linked change/,
+      );
+      expect(text).not.toContain("GHSA-empty");
+    }
+    const json = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    const security = json.reviews[0].security;
+    if (verbose) {
+      expect(
+        security.notAddressed[0].targetContainedChanges.items[0]
+          .containedCommitSha,
+      ).toBe(sha);
+      expect(security.notAddressed[0].currentContainedChanges).toEqual({
+        openChecks: current.openChecks,
+      });
+      expect(security.removed[1]).not.toHaveProperty("currentContainedChanges");
+    } else {
+      expect(
+        security.target.advisories[1].containedChanges.items[0]
+          .containedCommitSha,
+      ).toBe(sha);
+      expect(security.current.advisories[1]).toEqual({
+        id: "GHSA-shared",
+        containedChanges: { openChecks: current.openChecks },
+      });
+    }
+  }
+});
+
 it("distinguishes known target findings from fixes that could not be checked", async () => {
   const backend = structuredClone(backendResponse);
   const component = {
