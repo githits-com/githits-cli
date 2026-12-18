@@ -55,7 +55,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo nextest run --locked --workspace
+        run: cargo nextest run --locked --workspace --profile ci
 
       - name: Check dependencies
         run: cargo deny --locked check
@@ -114,7 +114,7 @@ jobs:
         run: |
           bun run build
           python3 scripts/cli-smoke-setup.py target/release/githits
-          cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored
+          cargo nextest run --locked --workspace --bin githits --profile ci-hosts --no-fail-fast compare_init_hosts -- --ignored
 
       - name: Test file-mode logout with locked Linux keychain credentials
         run: /usr/bin/python3 scripts/cli-smoke-linux-logout.py target/release/githits dist/cli.js
@@ -124,6 +124,15 @@ jobs:
 
       - name: Test TypeScript and native automatic sign-in in POSIX PTYs
         run: python3 scripts/cli-smoke-auto-login.py target/release/githits
+
+      - name: Retain JUnit reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-rust
+          path: junit-*.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   ci:
     name: Build & Checks
@@ -218,7 +227,7 @@ jobs:
         # The required checks match on the os names.
         include:
           - os: ubuntu-latest
-            runner: ubuntu-latest
+            runner: avrea-ubuntu-24.04-8-vcpu-16gb
           - os: windows-latest
             runner: avrea-windows-2025-8-vcpu
 
@@ -256,7 +265,7 @@ jobs:
           http_proxy: ""
           https_proxy: ""
           no_proxy: ""
-        run: bun test
+        run: bun test --reporter=junit --reporter-outfile=junit-bun.xml
 
       - name: Check Codex eval MCP startup
         if: runner.os == 'Linux'
@@ -283,6 +292,12 @@ jobs:
           shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Install nextest on Windows
+        if: runner.os == 'Windows'
+        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
+        with:
+          tool: cargo-nextest@0.9.151
+
       - name: Build Windows release CLI
         if: runner.os == 'Windows'
         run: |
@@ -303,7 +318,7 @@ jobs:
         run: |
           bun run build
           python scripts/cli-smoke-setup.py target/release/githits.exe
-          cargo test --locked --workspace --bin githits compare_init_hosts -- --ignored
+          cargo nextest run --locked --workspace --bin githits --profile ci-hosts --no-fail-fast compare_init_hosts -- --ignored
 
       - name: Test TypeScript and native session attribution on Windows
         if: runner.os == 'Windows'
@@ -313,7 +328,16 @@ jobs:
       - name: Run all native CLI unit tests on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 2
-        run: cargo test --locked --workspace --bin githits
+        run: cargo nextest run --locked --workspace --bin githits --profile ci --no-fail-fast
+
+      - name: Retain JUnit reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.os }}
+          path: junit-*.xml
+          if-no-files-found: warn
+          retention-days: 7
 
   compat:
     name: Compat / ${{ matrix.runtime }}
