@@ -5,6 +5,7 @@ export * from "./services/agentic-ask-service.js";
 export * from "./services/client-update-required-error.js";
 export * from "./services/code-navigation-service.js";
 export * from "./services/config.js";
+export type { AdvisoryContainedChanges } from "./services/contained-changes.js";
 export * from "./services/execute-with-token-refresh.js";
 export * from "./services/githits-service.js";
 export { KeychainReadTimeoutError } from "./services/githits-service-errors.js";

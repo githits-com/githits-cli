@@ -789,6 +789,115 @@ describe("upgrade assessment evidence", () => {
 });
 
 describe("assessment projection breadth", () => {
+  it("preserves upgrade rows when one selected containment read fails", async () => {
+    const row = review(evidence(1));
+    Reflect.set(row.security, "notAddressed", [
+      {
+        id: "GHSA-shared",
+        aliases: [],
+        fixedIn: [],
+        currentContainedChanges: null,
+        targetContainedChanges: {
+          items: [],
+          openChecks: [{ code: "BACKPORT_PENDING" }],
+        },
+      },
+    ]);
+    const body = initial([row]);
+    const error = {
+      path: [
+        "packageUpgradeReview",
+        "reviews",
+        0,
+        "security",
+        "notAddressed",
+        0,
+        "currentContainedChanges",
+      ],
+      message: "Supporting advisory data is temporarily unavailable.",
+      extensions: { code: "UPSTREAM_ERROR", retryable: true },
+    };
+    for (const mode of ["run", "compact"] as const) {
+      const { [mode]: call } = setup([{ ...body, errors: [error] }]);
+      const result = await call();
+      expect(result.reviews[0]!.security.notAddressed[0]).toMatchObject({
+        id: "GHSA-shared",
+        targetContainedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+      });
+    }
+  });
+  it("selects side-bound containment in compact and detailed upgrade queries", () => {
+    const params: PackageUpgradeReviewParams = {
+      packages: [identity],
+      includeTransitiveSecurity: true,
+      includeDependencyIssues: true,
+      changelogLimit: 20,
+    };
+    const selectSecurity = (query: string): string =>
+      query.split("security {")[1]!.split("changelog {")[0]!;
+    for (const [query, view, sideCount] of [
+      [packageUpgradeSummaryQuery(true, true), "compact", 2],
+      [packageUpgradeSummaryQuery(false, false), "compact-json", 2],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "text",
+          verbose: true,
+        }),
+        "verbose",
+        2,
+      ],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "json",
+          verbose: true,
+        }),
+        "json",
+        3,
+      ],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "text",
+          containedChangesView: "compact-json",
+        }),
+        "compact-json",
+        2,
+      ],
+    ] as const) {
+      const querySecurity = selectSecurity(query);
+      expect(querySecurity.match(/currentContainedChanges\s*\{/g)).toHaveLength(
+        sideCount,
+      );
+      expect(querySecurity.match(/targetContainedChanges\s*\{/g)).toHaveLength(
+        sideCount,
+      );
+      const added = querySecurity
+        .split(/\badded\s*\{/)[1]!
+        .split(/\bremoved\s*\{/)[0]!;
+      const removed = querySecurity
+        .split(/\bremoved\s*\{/)[1]!
+        .split(/\bnotAddressed\s*\{/)[0]!;
+      expect(added).toContain("targetContainedChanges");
+      expect(
+        added +
+          (query
+            .split("fragment PackageUpgradeAdvisoryFields")[1]
+            ?.split("fragment ")[0] ?? ""),
+      ).toContain("aliases");
+      expect(added).not.toContain("currentContainedChanges");
+      expect(removed).toContain("currentContainedChanges");
+      expect(removed).not.toContain("targetContainedChanges");
+      expect(querySecurity.includes("commitUrl")).toBe(view !== "compact");
+      expect(querySecurity.includes("inspectedCommitSha")).toBe(
+        view === "json",
+      );
+      expect(querySecurity.includes("sourceUrl")).toBe(
+        view === "verbose" || view === "json",
+      );
+    }
+  });
   it("requests only target reasons for compact upgrade text and none for compact JSON", () => {
     for (const single of [true, false]) {
       const query = packageUpgradeSummaryQuery(single, true);
@@ -904,9 +1013,11 @@ describe("summary wire projection", () => {
         /(?:added|removed|notAddressed)\s*\{[^}]*\bsummary\b/,
       );
       expect(request.query).not.toMatch(
-        /\b(?:fullText|commits|body|model|sampledEntries|aliases|unchanged|introducedPackages)\b/,
+        /\b(?:fullText|commits|body|model|sampledEntries|unchanged|introducedPackages)\b/,
       );
-      expect(request.query.includes("items {")).toBe(size === 1);
+      expect(request.query.split("changelog {")[1]!.includes("items {")).toBe(
+        size === 1,
+      );
       expect(request.query.includes("entries {")).toBe(size === 1);
       expect(result.reviews).toHaveLength(size);
       expect(result.reviews[0]?.changelog.statements?.matchingCount).toBe(2);

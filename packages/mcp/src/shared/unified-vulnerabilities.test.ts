@@ -592,6 +592,7 @@ describe("ordinary package and Related output", () => {
       vulnerabilities: [
         {
           ...regular,
+          containedChanges: { openChecks: [{ code: "ANCESTRY_PENDING" }] },
           evidence: [
             {
               ...regular.evidence![0]!,
@@ -635,9 +636,19 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("Go standard library 1.23.5:");
     expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
+    expect(text).not.toContain("Linked change still being checked");
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
       terminalWidth: 40,
+    });
+    expect(verbose).toContain("\n      Linked change still being checked.\n");
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(report)
+        .bundledAdvisoryGroups?.[0],
+    ).toMatchObject({
+      advisories: [
+        { containedChanges: { openChecks: [{ code: "ANCESTRY_PENDING" }] } },
+      ],
     });
     expect(verbose).toContain(
       "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",

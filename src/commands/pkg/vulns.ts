@@ -82,6 +82,11 @@ export async function pkgVulnsAction(
     const params = {
       ...builtParams,
       bundledGuidanceView: options.json ? ("json" as const) : ("text" as const),
+      ...(options.json &&
+        options.details &&
+        !options.verbose && {
+          containedChangesView: "compact-json" as const,
+        }),
       includeVulnerabilityEvidence:
         options.verbose === true ||
         (options.json === true && options.details === true),

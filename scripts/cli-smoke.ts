@@ -5,7 +5,9 @@ import {
   shellQuoteExact,
 } from "@githits/mcp/internal";
 import {
+  assertContainedChangeFindings,
   assertSinglePackageOverview,
+  assertUpgradeContainedChangeFindings,
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
@@ -6902,6 +6904,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
+    assertContainedChangeFindings(row.assessment.findings);
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -6923,6 +6926,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns json",
   );
   assertRecord(vulnsJson, "pkg vulns json");
+  assertContainedChangeFindings(vulnsJson.advisories);
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
@@ -6960,6 +6964,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertContainedChangeFindings(verboseVulns.advisories, true);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -7246,6 +7251,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   const compactRow = compactUpgrade.reviews[0];
   assertRecord(compactRow, "compact review");
+  assertUpgradeContainedChangeFindings(compactRow.security);
   assertRecord(compactRow.changelog, "compact changes");
   const compactStatements = compactRow.changelog.statements;
   assertRecord(compactStatements, "compact statements");
@@ -7279,6 +7285,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg upgrade-review json missing first review");
+  assertUpgradeContainedChangeFindings(firstUpgradeReview.security, true);
   assertRecord(firstUpgradeReview.changelog, "pkg upgrade-review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

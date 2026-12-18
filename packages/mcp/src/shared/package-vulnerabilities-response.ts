@@ -57,6 +57,12 @@ import {
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
+import {
+  compactContainedChanges,
+  containedChangeLines,
+  normaliseContainedChanges,
+  type ProjectedContainedChanges,
+} from "./contained-changes.js";
 import { toIsoDate } from "./format-date.js";
 import {
   formatPackageSourceDetails,
@@ -102,6 +108,7 @@ export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
   fixEvidence?: "source_reported" | "not_reported";
+  containedChanges?: ProjectedContainedChanges;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -226,6 +233,7 @@ export interface LeanBundledAdvisoryMatch {
 
 export interface LeanBundledAdvisory {
   id: string;
+  containedChanges?: LeanAdvisory["containedChanges"];
   severityScore?: number | null;
   severityType?: string | null;
   severityBand?: string;
@@ -297,6 +305,8 @@ export interface LeanVulnerabilityReport {
 
 export interface BuildVulnerabilitiesPayloadOptions {
   verbose?: boolean;
+  /** Preserve link evidence for the text formatter. */
+  containedChangesView?: "full";
   /** Canonical requested version sent to the backend. */
   requestedVersion?: string;
   /** Caller-supplied filters, echoed from shared request parsing. */
@@ -318,6 +328,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   const pkg = report.package;
   const security = report.security;
   const { compactJson = false } = options;
+  const compactChanges =
+    !options.verbose && options.containedChangesView !== "full";
 
   // Backend findings are already canonical; preserve their metadata and verdicts.
   const advisories = security?.vulnerabilities ?? [];
@@ -353,7 +365,12 @@ export function buildPackageVulnerabilitiesSuccessPayload(
         const { componentAdvisories, ...projected } = group;
         const advisories = componentAdvisories.map(
           ({ advisoryId, ...severity }) => ({
-            ...buildBundledAdvisory(group, advisoryId, byId.get(advisoryId)),
+            ...buildBundledAdvisory(
+              group,
+              advisoryId,
+              byId.get(advisoryId),
+              compactChanges,
+            ),
             ...severity,
           }),
         );
@@ -368,7 +385,7 @@ export function buildPackageVulnerabilitiesSuccessPayload(
     payload.related = {
       totalCount: report.related.totalCount,
       advisories: report.related.vulnerabilities.map((row) =>
-        buildAdvisory(row, compactJson),
+        buildAdvisory(row, compactJson, compactChanges),
       ),
       ...(!compactJson && report.related.sourceDetails
         ? { sourceDetails: report.related.sourceDetails }
@@ -399,7 +416,9 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   }
 
   const sortedAdvisories = sortAdvisories(
-    advisories.map((advisory) => buildAdvisory(advisory, compactJson)),
+    advisories.map((advisory) =>
+      buildAdvisory(advisory, compactJson, compactChanges),
+    ),
   );
   if (sortedAdvisories.length > 0) {
     payload.advisories = sortedAdvisories;
@@ -891,8 +910,15 @@ export function vulnSeverityLabel(
 function buildAdvisory(
   advisory: VulnerabilityDetail,
   compact = false,
+  compactChanges = false,
 ): LeanAdvisory {
-  const lean: LeanAdvisory = {};
+  const containedChanges = compactChanges
+    ? compactContainedChanges(advisory.containedChanges, {
+        id: advisory.osvId,
+        aliases: advisory.aliases,
+      })
+    : normaliseContainedChanges(advisory.containedChanges);
+  const lean: LeanAdvisory = containedChanges ? { containedChanges } : {};
   if (
     advisory.relationship !== "RELATED" &&
     (advisory.assessmentStatus === "AFFECTED" ||
@@ -1026,16 +1052,18 @@ function buildBundledAdvisory(
   group: BundledAdvisoryGroup,
   id: string,
   advisory: VulnerabilityDetail | undefined,
+  compactChanges: boolean,
 ): LeanBundledAdvisory {
   if (!advisory) return { id };
   const {
     aliases,
     summary,
     advisoryPublications,
+    containedChanges,
     publishedAt,
     modifiedAt,
     withdrawnAt,
-  } = buildAdvisory(advisory);
+  } = buildAdvisory(advisory, false, compactChanges);
   const matches: LeanBundledAdvisoryMatch[] = [];
   for (const evidence of advisory.evidence ?? []) {
     const artifact = evidence.bundledArtifact;
@@ -1070,6 +1098,7 @@ function buildBundledAdvisory(
   }
   return {
     id,
+    ...(containedChanges ? { containedChanges } : {}),
     aliases,
     summary,
     advisoryPublications,
@@ -1182,6 +1211,7 @@ export function formatPackageVulnerabilitiesTerminal(
   options: FormatVulnerabilitiesTerminalOptions = {},
 ): string {
   const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+    containedChangesView: "full",
     requestedVersion: options.requestedVersion,
     filter: options.filter,
   });
@@ -2080,6 +2110,12 @@ function formatBundledArtifacts(
         ? ` | ${wording(advisory.severityBand)}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
         : "";
       lines.push(`    ${sanitizeIdentity(id)}${reference}${score}${summary}`);
+      for (const detail of containedChangeLines(
+        advisory.containedChanges,
+        true,
+        advisory,
+      ))
+        lines.push(`      ${detail}`);
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -2995,6 +3031,25 @@ function formatAdvisoryLines(
         ? "none reported (upper bound only)"
         : "none reported",
     );
+  }
+  if (
+    verbose ||
+    advisory.assessmentStatus === "UNKNOWN" ||
+    advisory.assessmentStatus === "AFFECTED" ||
+    (advisory.assessmentStatus === undefined &&
+      advisory.affectsInspectedVersion === true)
+  ) {
+    for (const line of containedChangeLines(
+      advisory.containedChanges,
+      verbose,
+      advisory,
+    ))
+      lines.push(
+        ...wrapTerminalProse(
+          `    ${line}`,
+          normaliseTerminalWidth(terminalWidth),
+        ),
+      );
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {

@@ -2937,6 +2937,85 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
   expect(withFix).not.toContain("Upgrade targets unverified");
 });
 
+it("keeps contained changes beside affected and unknown package findings", () => {
+  const report = zeroVulnsFixture();
+  const sha = "1".repeat(40);
+  const containedChanges = {
+    items: [
+      {
+        kind: "LINKED_COMMIT",
+        sourceId: "GHSA-linked",
+        referenceRole: "RELATED",
+        linkedCommitSha: sha,
+        containedCommitSha: sha,
+        commitUrl: "https://example.test/commit/1",
+      },
+    ],
+    openChecks: [],
+  };
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 1,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-affected",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        containedChanges,
+      },
+      {
+        osvId: "GHSA-unknown",
+        assessmentStatus: "UNKNOWN",
+        containedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+      },
+      {
+        osvId: "GHSA-nonaffected",
+        assessmentStatus: "NON_AFFECTING",
+        affectsInspectedVersion: false,
+        containedChanges,
+      },
+      {
+        osvId: "GHSA-empty",
+        assessmentStatus: "UNKNOWN",
+        containedChanges: null,
+      },
+    ],
+  };
+  const text = formatPackageVulnerabilitiesTerminal(report);
+  expect(text.match(/Release contains a linked change/g)).toHaveLength(1);
+  expect(text).toContain("still being checked");
+  expect(text).toContain("none reported");
+  expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
+  expect(
+    formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
+  ).toContain(containedChanges.items[0]!.commitUrl);
+  const payload = JSON.parse(
+    JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
+  );
+  expect(payload.advisories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: "GHSA-affected",
+        fixEvidence: "not_reported",
+        containedChanges: {
+          items: [
+            {
+              kind: "LINKED_COMMIT",
+              referenceRole: "RELATED",
+              containedCommitSha: sha,
+              commitUrl: containedChanges.items[0]!.commitUrl,
+              sourceId: "GHSA-linked",
+            },
+          ],
+        },
+      }),
+    ]),
+  );
+  expect(
+    payload.advisories.find((row: { id: string }) => row.id === "GHSA-empty"),
+  ).not.toHaveProperty("containedChanges");
+});
+
 it("does not turn a missing security object into a negative assessment", () => {
   expect(
     formatPackageVulnerabilitiesTerminal({

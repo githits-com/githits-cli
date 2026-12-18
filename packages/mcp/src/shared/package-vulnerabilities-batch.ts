@@ -8,6 +8,11 @@ import {
 } from "@githits/core-internal";
 import { formatCompactCoverageGaps } from "./advisory-coverage.js";
 import { primaryPublication } from "./advisory-publication-links.js";
+import {
+  compactContainedChanges,
+  containedChangeLines,
+  normaliseContainedChanges,
+} from "./contained-changes.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
@@ -177,6 +182,20 @@ function assessmentLines(
         ? `Source-reported fixes: ${f.fixedInVersions.join(", ")}`
         : "Fix not reported",
     );
+    const listedAdvisoryUrls = verbose
+      ? new Set([f.sourceUrl, ...f.advisoryPublications.map(({ url }) => url)])
+      : undefined;
+    lines.push(
+      ...containedChangeLines(
+        f.containedChanges,
+        verbose,
+        {
+          id: f.osvId,
+          aliases: f.aliases,
+        },
+        { listedAdvisoryUrls },
+      ),
+    );
     if (verbose && f.aliases?.length)
       lines.push(`Aliases: ${f.aliases.join(", ")}`);
     if (!verbose) {
@@ -302,11 +321,23 @@ export async function renderVulnerabilityBatch(
     }
     const { assessment } = item;
     if (json) {
-      const { lifecycle: raw, ...facts } = assessment;
+      const { lifecycle: raw, findings, ...facts } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
       return {
         target,
-        assessment: lifecycle ? { ...facts, lifecycle } : facts,
+        assessment: {
+          ...facts,
+          lifecycle,
+          findings: findings.map(({ containedChanges, ...finding }) => ({
+            ...finding,
+            containedChanges: verbose
+              ? normaliseContainedChanges(containedChanges)
+              : compactContainedChanges(containedChanges, {
+                  id: finding.osvId,
+                  aliases: finding.aliases,
+                }),
+          })),
+        },
       };
     }
     if (complete(assessment)) checked++;
