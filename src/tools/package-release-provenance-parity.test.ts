@@ -230,6 +230,8 @@ for (const [placement, tool, args, fields] of cases) {
             if (!provenance || placement === "range") {
               expect(row).not.toHaveProperty(field);
             } else if (provenance === registry) {
+              expect(row[field]).toEqual({ kind: "REGISTRY" });
+            } else if (field === "currentReleaseProvenance") {
               expect(row[field]).toEqual(currentTag);
             } else {
               expect(row[field]).toEqual(tag);
