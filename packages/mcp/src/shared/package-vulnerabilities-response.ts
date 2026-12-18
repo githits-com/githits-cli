@@ -1359,7 +1359,7 @@ export function formatPackageVulnerabilitiesTerminal(
       : []),
     ...(gapCount && !verbose
       ? [
-          ...formatCompactCoverageGaps(gaps),
+          ...formatCompactCoverageGaps(gaps, payload.releaseProvenance),
           ...(bundledBlock
             ? []
             : [

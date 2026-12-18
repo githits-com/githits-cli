@@ -632,7 +632,10 @@ function formatAdvisoryCoverage(
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
   ) {
-    for (const line of formatCompactCoverageGaps(assessment.coverageGaps))
+    for (const line of formatCompactCoverageGaps(
+      assessment.coverageGaps,
+      lean.releaseProvenance,
+    ))
       lines.push(wrapText(line, width));
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(

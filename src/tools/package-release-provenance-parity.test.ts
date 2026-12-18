@@ -30,6 +30,12 @@ const registry = {
   gitRef: null,
   commitSha: null,
 } as const;
+const releaseGap = {
+  check: "release_metadata",
+  reason: "repository_tag",
+  message: `GitHits checked repository tag 1.31.4 (${tag.commitSha}). Go has no module publication for this release.`,
+  nextStep: "Repository vulnerability coverage is incomplete. Retry the check.",
+};
 
 function fixtures(
   releaseProvenance: PackageReleaseProvenance | null,
@@ -38,17 +44,28 @@ function fixtures(
     : releaseProvenance,
 ) {
   const pkg = { name, registry: "GO", version };
+  const coverageGaps = releaseProvenance === registry ? [] : [releaseGap];
   const summary = {
     package: pkg,
     requestedVersion: version,
     releaseProvenance,
+    security: { vulnerabilityCount: 0, coverageGaps },
   };
   const review = defaultPackageUpgradeReviewResponse.reviews[0]!;
   return createMockPackageIntelligenceService({
     packageSummary: async () => summary,
     packageSummaryBatch: async ({ targets }) =>
       targets.map(() => ({ info: summary })),
-    packageVulnerabilities: async () => ({ package: pkg, releaseProvenance }),
+    packageVulnerabilities: async () => ({
+      package: pkg,
+      releaseProvenance,
+      security: {
+        affectedVulnerabilityCount: 0,
+        nonAffectingVulnerabilityCount: 0,
+        allVulnerabilityCount: 0,
+        coverageGaps,
+      },
+    }),
     packageVulnerabilitiesBatch: async ({ targets }) =>
       targets.map(() => ({
         releaseProvenance,
@@ -57,7 +74,7 @@ function fixtures(
           assessmentStatus: "not_assessed",
           assessmentComplete: false,
           assessmentReasons: [],
-          coverageGaps: [],
+          coverageGaps,
           affectedVulnerabilityCount: 0,
           unknownVulnerabilityCount: 0,
           upgradePaths: [],
@@ -192,8 +209,18 @@ for (const [placement, tool, args, fields] of cases) {
         const hasTag = provenance === tag && placement !== "range";
         for (const rendered of [cliText, mcpText.content[0]?.text ?? ""]) {
           const text = rendered.replace(/\s+/g, " ");
+          if (
+            placement === "info" ||
+            placement === "vulns" ||
+            placement === "batch"
+          ) {
+            if (provenance !== registry)
+              expect(text).toContain(releaseGap.nextStep);
+            if (provenance === null) expect(text).toContain(releaseGap.message);
+            else expect(text).not.toContain(releaseGap.message);
+          }
           if (!hasTag) {
-            expect(text).not.toContain("repository tag");
+            expect(text).not.toContain("Source: repository tag");
             expect(text).not.toContain("Go publishes no module version");
             continue;
           }

@@ -4,6 +4,7 @@ import {
   toPkgseerRegistry,
   VULNERABILITY_BATCH_LIMIT,
   type VulnerabilityBatchAssessment,
+  type VulnerabilityBatchItem,
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
 import { formatCompactCoverageGaps } from "./advisory-coverage.js";
@@ -104,7 +105,10 @@ function complete(a: VulnerabilityBatchAssessment): boolean {
 }
 
 function assessmentLines(
-  a: VulnerabilityBatchAssessment,
+  {
+    assessment: a,
+    releaseProvenance,
+  }: Exclude<VulnerabilityBatchItem, { error: Error }>,
   target: VulnerabilityBatchParams["targets"][number],
   surface: "cli" | "mcp",
   verbose: boolean,
@@ -165,7 +169,8 @@ function assessmentLines(
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
       if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
     }
-  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  } else
+    lines.push(...formatCompactCoverageGaps(a.coverageGaps, releaseProvenance));
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
@@ -326,7 +331,7 @@ export async function renderVulnerabilityBatch(
       heading,
       ...(provenance ? wrapTerminalProse(provenance, options.width) : []),
       ...assessmentLines(
-        assessment,
+        item,
         request,
         options.surface,
         verbose,
