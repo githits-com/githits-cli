@@ -1,6 +1,7 @@
 import type {
   AdvisoryPublication,
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
+  ChangelogReleaseEvidence,
   ChangelogStatement,
   PackageIntelligenceService,
   PackageReleaseProvenance,
@@ -39,7 +40,9 @@ import {
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import {
+  formatChangelogReleaseEvidence,
   formatReleaseTagSource,
+  projectChangelogReleaseEvidence,
   projectReleaseProvenance,
 } from "./package-release-provenance.js";
 import type {
@@ -142,7 +145,7 @@ export interface UpgradeTransitiveVulnerablePackage {
   advisoryIds: string[];
 }
 
-export interface UpgradeChangelogEntry {
+export interface UpgradeChangelogEntry extends ChangelogReleaseEvidence {
   detailSource?: string;
   version: string | null;
   publishedAt?: string;
@@ -275,13 +278,24 @@ export async function renderUpgradeReview(
   }
   const params = upgradeParams(packages, options);
   const args = serviceRequestArgs(signal);
+  const changelogView =
+    output.json && packages.length === 1 && packages[0]?.registry === "GO"
+      ? "json"
+      : params.changelogView;
   const response: PackageUpgradeSummaryResponse = service.packageUpgradeSummary
     ? await service.packageUpgradeSummary(
-        { ...params, includeTargetReasons: !output.json },
+        {
+          ...params,
+          includeTargetReasons: !output.json,
+          changelogView,
+        },
         ...args,
       )
     : await service.packageUpgradeReview(
-        { ...params, changelogView: "text" },
+        {
+          ...params,
+          changelogView: changelogView === "json" ? "json" : "text",
+        },
         ...args,
       );
   const reviews = response.reviews.map((row) =>
@@ -482,6 +496,14 @@ function summarizeReview(
           };
         },
       );
+  const releaseEntries = single
+    ? c.entries?.flatMap((entry) => {
+        const evidence = projectChangelogReleaseEvidence(entry);
+        return Object.keys(evidence).length
+          ? [{ version: entry.version ?? null, ...evidence }]
+          : [];
+      })
+    : undefined;
   const peers = compat?.peerDependencyChanges;
   const issues = row.dependencyIssues;
   const registryName = registry.toLowerCase();
@@ -521,6 +543,7 @@ function summarizeReview(
     changelog: {
       riskCoverage: c.riskCoverage,
       fallback: lowerEnum(c.fallback),
+      ...(releaseEntries?.length ? { entries: releaseEntries } : {}),
       analysis:
         e &&
         summaryNotices(
@@ -696,6 +719,7 @@ function projectReviewReleaseProvenance(
 function reviewReleaseLines(
   review: ReviewReleaseProvenance,
   width: number,
+  includeNote: boolean,
   indent = "  ",
 ): string[] {
   const current = formatReleaseTagSource(review.currentReleaseProvenance);
@@ -710,9 +734,29 @@ function reviewReleaseLines(
   const lines: string[] = [];
   if (current) lines.push(`Current: ${current}`);
   if (target) lines.push(`Target: ${target}`);
-  lines.push(`Go publishes no module version for ${releases}.`);
+  if (includeNote)
+    lines.push(`Go publishes no module version for ${releases}.`);
   return lines.flatMap((line) =>
     wrapTerminalProse(`${indent}${line}`, width, indent),
+  );
+}
+
+function batchReleaseNote(
+  reviews: ReviewReleaseProvenance[],
+  width: number,
+): string[] {
+  if (
+    reviews.length < 2 ||
+    !reviews.some(
+      (review) =>
+        review.currentReleaseProvenance?.kind === "REPOSITORY_TAG" ||
+        review.targetReleaseProvenance?.kind === "REPOSITORY_TAG",
+    )
+  )
+    return [];
+  return wrapTerminalProse(
+    "Go publishes no module version for releases marked as repository tags.",
+    width,
   );
 }
 
@@ -744,7 +788,7 @@ function compactText(
     line(
       `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
     );
-    lines.push(...reviewReleaseLines(r, width));
+    lines.push(...reviewReleaseLines(r, width, reviews.length === 1));
     appendSeverityFilter(lines, r, options);
     appendWrappedText(
       lines,
@@ -883,6 +927,10 @@ function compactText(
     );
     if (c.fallback === "package_versions")
       line("Using package-version metadata for the release list.");
+    for (const entry of c.entries ?? [])
+      line(
+        `${entry.version ?? "(unversioned)"} | ${formatChangelogReleaseEvidence(entry)}`,
+      );
     for (const notice of c.analysis ?? []) {
       const messages = formatChangelogAnalysisNotice(notice, options.surface);
       const label =
@@ -916,6 +964,7 @@ function compactText(
     }
     if (e?.omittedCount) line(`+${e.omittedCount} more matching changes`);
   }
+  appendSection(lines, batchReleaseNote(reviews, width));
   appendSection(lines, links.format(width));
   const single = reviews.length === 1 ? reviews[0] : undefined;
   if (single?.security.target?.affectedCount) {
@@ -1242,6 +1291,7 @@ function normaliseBackendChangelogEntry(
   return {
     detailSource: lowerEnum(entry.detailSource),
     version: entry.version ?? null,
+    ...projectChangelogReleaseEvidence(entry),
     publishedAt: entry.publishedAt,
     htmlUrl: entry.htmlUrl,
     body: entry.body,
@@ -1281,6 +1331,7 @@ export function formatPackageUpgradeReviewTerminal(
       aggregateSummary(response),
       width,
     );
+    lines.push(...batchReleaseNote(response.reviews, width));
   }
   const reviews =
     response.reviews.length > 1
@@ -1313,7 +1364,7 @@ export function formatPackageUpgradeReviewTerminal(
         useColors,
       ),
     );
-    lines.push(...reviewReleaseLines(review, width));
+    lines.push(...reviewReleaseLines(review, width, reviews.length === 1));
     appendSection(lines, formatReviewLifecycle(review, width, options));
     if (review.unknownDetails?.length) {
       const unknownLines = [
@@ -1924,6 +1975,26 @@ function formatChangesSection(
   const width = normaliseTerminalWidth(options.terminalWidth);
   const statements = changelog.statements;
   const coverage = changelog.riskCoverage;
+  const entries = new Map(
+    [...(changelog.sampledEntries ?? []), ...(changelog.entries ?? [])].map(
+      (entry) => [entry.version, entry],
+    ),
+  );
+  const unlistedEvidence: string[] = [];
+  for (const [version, entry] of entries) {
+    const evidence = formatChangelogReleaseEvidence(entry);
+    if (
+      evidence &&
+      !statements?.coverage.some((release) => release.version === version)
+    )
+      appendWrappedText(
+        unlistedEvidence,
+        "  ",
+        sanitizeTerminalText(`${version ?? "(unversioned)"} | ${evidence}`),
+        width,
+        "  ",
+      );
+  }
   const lines = [
     sectionTitle("Changelog statements", options.useColors === true),
   ];
@@ -1941,7 +2012,7 @@ function formatChangesSection(
     width,
     "    ",
   );
-  if (!statements) return lines;
+  if (!statements) return [...lines, ...unlistedEvidence];
   appendWrappedText(
     lines,
     "  ",
@@ -2007,13 +2078,10 @@ function formatChangesSection(
       "  ",
     );
   }
-  const entries = [
-    ...(changelog.entries ?? []),
-    ...(changelog.sampledEntries ?? []),
-  ];
   for (const release of statements.coverage) {
     const items = visible.filter((item) => item.version === release.version);
-    const metadata = entries.find((entry) => entry.version === release.version);
+    const metadata = entries.get(release.version);
+    const releaseEvidence = formatChangelogReleaseEvidence(metadata);
     const notices = changelog.analysis?.filter(
       (notice) => notice.version === release.version,
     );
@@ -2025,6 +2093,7 @@ function formatChangesSection(
       !items.length &&
       (release.statementsTotal ?? 0) > 0 &&
       (!release.generation || hiddenByPreview) &&
+      !releaseEvidence &&
       !notices?.length
     )
       continue;
@@ -2032,7 +2101,7 @@ function formatChangesSection(
     lines.push(
       ...wrapTerminalProse(
         sanitizeTerminalText(
-          `  ${release.version ?? "(unversioned)"}${metadata?.publishedAt ? ` (${metadata.publishedAt.slice(0, 10)})` : ""}`,
+          `  ${release.version ?? "(unversioned)"}${metadata?.publishedAt ? ` (${metadata.publishedAt.slice(0, 10)})` : ""}${releaseEvidence ? ` | ${releaseEvidence}` : ""}`,
         ),
         width,
         "  ",
@@ -2091,7 +2160,7 @@ function formatChangesSection(
         "    ",
       );
   }
-  return lines;
+  return [...lines, ...unlistedEvidence];
 }
 
 function formatRiskTierCount(
@@ -2225,7 +2294,7 @@ function formatBatchTriage(
       `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
     if (!options.verbose) {
-      lines.push(...reviewReleaseLines(review, width, "    "));
+      lines.push(...reviewReleaseLines(review, width, false, "    "));
       lines.push(
         ...formatReviewLifecycle(review, width - 4, options, true).map(
           (line) => `    ${line}`,

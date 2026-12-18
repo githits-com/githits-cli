@@ -85,6 +85,7 @@ function setup(
   pages: unknown[],
   params: Partial<PackageChangelogParams> = {},
   cancel?: CancelAt,
+  firstEntries?: unknown[],
 ) {
   const requests: { query: string; variables: Record<string, unknown> }[] = [];
   const fetchFn = mock(
@@ -99,7 +100,7 @@ function setup(
         index === 0
           ? {
               source: "releases",
-              entries: [
+              entries: firstEntries ?? [
                 {
                   version: "1.0.0",
                   body: "raw notes",
@@ -155,6 +156,106 @@ function setup(
       ),
   };
 }
+
+it.each([true, false])(
+  "selects Go range provenance only on the entry page (JSON %s)",
+  async (json) => {
+    const releaseProvenance = {
+      kind: "REPOSITORY_TAG",
+      gitRef: "refs/tags/v1.0.0-rc.1",
+      commitSha: "0123456789abcdef",
+      ...(json ? { repoUrl: "https://github.com/example/project" } : {}),
+    };
+    const releases = ["v1.0.0-rc.1", "v1.0.0-rc.2", "1.0.0"];
+    const releaseCoverage = [
+      ...releases.slice(0, 2).map((version) => ({
+        ...coverage(0)[0]!,
+        status: "WITHOUT_NOTES",
+        version,
+      })),
+      ...coverage(101),
+    ];
+    const run = setup(
+      [
+        page(
+          Array.from({ length: 100 }, (_, i) => statement(i, true, json)),
+          101,
+          0,
+          releaseCoverage,
+        ),
+        page([statement(100, true, json)], 101, 100, releaseCoverage),
+      ],
+      { registry: "GO", fromVersion: "v1.0.0-rc.1", includeJsonFields: json },
+      undefined,
+      [
+        {
+          version: "v1.0.0-rc.1",
+          releaseProvenance,
+          projectTagUnavailableReason: null,
+        },
+        {
+          version: "v1.0.0-rc.2",
+          releaseProvenance: null,
+          releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG",
+        },
+        {
+          version: "1.0.0",
+          releaseProvenance: { kind: "REGISTRY" },
+          projectTagUnavailableReason: "DIFFERENT_CHECKOUT",
+          releaseProvenanceUnavailableReason: null,
+        },
+      ],
+    );
+    const result = await run.call();
+    expect(result.entries).toMatchObject([
+      { releaseProvenance },
+      { releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG" },
+      { projectTagUnavailableReason: "DIFFERENT_CHECKOUT" },
+    ]);
+    expect(result.entries[0]).not.toHaveProperty("projectTagUnavailableReason");
+    expect(result.entries[1]).not.toHaveProperty("releaseProvenance");
+    expect(result.entries[2]).not.toHaveProperty(
+      "releaseProvenanceUnavailableReason",
+    );
+    expect(run.requests[0]?.query).toMatch(
+      json
+        ? /releaseProvenance \{ kind gitRef commitSha repoUrl \}/
+        : /releaseProvenance \{ kind gitRef commitSha\s*\}/,
+    );
+    expect(run.requests[0]?.query).toContain(
+      "releaseProvenanceUnavailableReason projectTagUnavailableReason",
+    );
+    for (const { query } of run.requests)
+      expect(query).not.toMatch(/pageInfo|pageBasis/);
+    expect(run.requests[1]?.query).not.toMatch(
+      /entries|releaseProvenance|projectTagUnavailableReason/,
+    );
+  },
+);
+
+it("preserves the service's restart guidance for stale release cursors", async () => {
+  const message =
+    "The after cursor is invalid for this query. Start a new page without the after cursor.";
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test",
+    createMockTokenProvider(),
+    (async () =>
+      Response.json({
+        errors: [
+          {
+            message,
+            extensions: { code: "VALIDATION_ERROR", reason: "stale_cursor" },
+          },
+        ],
+      })) as unknown as typeof fetch,
+  );
+  await expect(
+    service.packageChangelog({
+      registry: "GO",
+      packageName: "example/project",
+    }),
+  ).rejects.toThrow(message);
+});
 
 describe("changelog view projections", () => {
   for (const version of [undefined, "1.0.0"]) {

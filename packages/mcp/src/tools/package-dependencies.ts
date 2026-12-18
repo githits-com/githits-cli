@@ -125,6 +125,7 @@ export function createPackageDependenciesTool(
             ...params,
             includeTransitiveDetails: includeTransitiveOutput,
             includeGroups: showGroups || textFormat,
+            includeJsonFields: !textFormat,
           },
           ...serviceRequestArgs(context?.signal),
         );

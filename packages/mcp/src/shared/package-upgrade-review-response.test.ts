@@ -253,6 +253,46 @@ function formatterResponse(
 }
 
 describe("package upgrade review response", () => {
+  it("leads compact batch text with the upgrades and explains repository tags once", async () => {
+    const backend = structuredClone(backendResponse);
+    const base = backend.reviews[0]!;
+    const tag = {
+      kind: "REPOSITORY_TAG",
+      repoUrl: "https://github.com/example/project",
+      gitRef: "refs/tags/1.1.0",
+      commitSha: "0123456789abcdef",
+    } as const;
+    const packages = ["example.com/first", "example.com/second"].map(
+      (name) => ({
+        registry: "go",
+        packageName: name,
+        currentVersion: "1.0.0",
+        targetVersion: "1.1.0",
+      }),
+    );
+    backend.reviews = packages.map((pkg) => ({
+      ...base,
+      registry: "GO",
+      name: pkg.packageName,
+      currentVersion: pkg.currentVersion,
+      targetVersion: pkg.targetVersion,
+      targetReleaseProvenance: tag,
+    }));
+    const service = createMockPackageIntelligenceService({
+      packageUpgradeReview: async () => backend,
+    });
+    const output = await renderUpgradeReview(
+      service,
+      buildPackageUpgradeReviewRequest({ packages }),
+      { json: false },
+    );
+    expect(output.split("\n")[0]).toContain("go:example.com/first");
+    const note = "Go publishes no module version";
+    expect(output.split(note)).toHaveLength(2);
+    expect(output.indexOf(note)).toBeGreaterThan(
+      output.indexOf("go:example.com/second"),
+    );
+  });
   it("shows two confirmed target advisories and one attributed link per finding in compact text", () => {
     const review = formatterReview();
     const url = "https://example.com/security/target-original";

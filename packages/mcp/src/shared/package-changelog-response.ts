@@ -18,6 +18,7 @@
  */
 
 import type {
+  ChangelogReleaseEvidence,
   ChangelogReport,
   ChangelogStatement,
   ChangelogStatements,
@@ -36,14 +37,16 @@ import type {
   ExplicitFilterField,
 } from "./package-changelog-request.js";
 import {
+  formatChangelogReleaseEvidence,
   formatReleaseProvenance,
+  projectChangelogReleaseEvidence,
   projectReleaseProvenance,
 } from "./package-release-provenance.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 
 export type ChangelogMode = "latest" | "exact" | "range";
 
-export interface LeanChangelogEntry {
+export interface LeanChangelogEntry extends ChangelogReleaseEvidence {
   /** Present with a possibly-null value — the primary index key. */
   version: string | null;
   /** Backend-normalised version for sorting. Stripped when null. */
@@ -117,6 +120,7 @@ export function buildPackageChangelogSuccessPayload(
   const items = report.entries.map((entry) => {
     const lean: LeanChangelogEntry = {
       version: entry.version ?? null,
+      ...projectChangelogReleaseEvidence(entry),
     };
     if (entry.normalizedVersion != null) {
       lean.normalizedVersion = entry.normalizedVersion;
@@ -349,11 +353,12 @@ export function formatPackageChangelogTerminal(
   if (!envelope.entries.items.length)
     lines.push("", "No releases in this selection.");
   for (const entry of envelope.entries.items) {
+    const releaseEvidence = formatChangelogReleaseEvidence(entry);
     lines.push("");
     lines.push(
       ...wrapTerminalProse(
         sanitizeTerminalText(
-          `${entry.version ?? "(unversioned)"}${entry.publishedAt ? ` (${formatDate(entry.publishedAt)})` : ""}`,
+          `${entry.version ?? "(unversioned)"}${entry.publishedAt ? ` (${formatDate(entry.publishedAt)})` : ""}${releaseEvidence ? ` | ${releaseEvidence}` : ""}`,
         ),
         width,
       ).map((line) => highlight(line, options.useColors)),
@@ -405,6 +410,17 @@ export function formatPackageChangelogTerminal(
       continue;
     }
     lines.push(...formatChangelogVersionStatements(items, options));
+  }
+  if (
+    envelope.mode === "range" &&
+    envelope.entries.items.some(
+      (entry) => entry.releaseProvenance?.kind === "REPOSITORY_TAG",
+    )
+  ) {
+    lines.push("");
+    prose(
+      "Releases marked repository tag have no published Go module version.",
+    );
   }
   return `${lines.join("\n")}\n`;
 }

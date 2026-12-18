@@ -52,6 +52,7 @@ import type {
   DependencyGroup,
   DependencyIssueConflict,
   DependencyIssuesSummary,
+  DependencyLimitation,
   DependencyReport,
   EnvironmentMarker,
   RegistryRepository,
@@ -62,6 +63,11 @@ import type {
   DependencyLifecycle,
   DependencyLifecycleInput,
 } from "./package-dependencies-request.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 
 export interface LeanDirectDependency {
@@ -235,6 +241,8 @@ export interface LeanDependencyReport {
   registry: string;
   name: string;
   version: string;
+  releaseProvenance?: DependencyReport["releaseProvenance"];
+  limitations?: DependencyLimitation[];
   registryRepository?: RegistryRepository;
   requestedVersion?: string;
   runtime?: LeanRuntimeBlock;
@@ -283,6 +291,9 @@ export function buildPackageDependenciesSuccessPayload(
     name: pkg.name,
     version: pkg.version,
   };
+  const provenance = projectReleaseProvenance(report.releaseProvenance);
+  if (provenance) payload.releaseProvenance = provenance;
+  if (report.limitations) payload.limitations = report.limitations;
   if (pkg.registryRepository)
     payload.registryRepository = pkg.registryRepository;
 
@@ -889,7 +900,9 @@ export function formatPackageDependenciesTerminal(
 
   const blocks: string[] = [];
 
-  blocks.push(formatHeaderBlock(payload, useColors, showGroups, options));
+  blocks.push(
+    formatHeaderBlock(payload, useColors, showGroups, options, terminalWidth),
+  );
 
   if (includeTransitive) {
     blocks.push(formatTransitiveDepsList(payload, includeImporters, useColors));
@@ -929,6 +942,7 @@ function formatHeaderBlock(
   useColors: boolean,
   showGroups: boolean,
   options: FormatDependenciesTerminalOptions,
+  width: number,
 ): string {
   const name = colorize(payload.name, "bold", useColors);
   const lines: string[] = [
@@ -937,8 +951,27 @@ function formatHeaderBlock(
   if (payload.requestedVersion) {
     lines.push(dim(`(requested ${payload.requestedVersion})`, useColors));
   }
+  const provenance = formatReleaseProvenance(payload.releaseProvenance);
+  if (provenance) lines.push(...wrapTerminalProse(provenance, width));
   lines.push(formatSummaryRow(payload, useColors, showGroups, options));
+  for (const limitation of payload.limitations ?? [])
+    lines.push(
+      ...wrapTerminalProse(formatDependencyLimitation(limitation), width, "  "),
+    );
   return lines.join("\n");
+}
+
+function formatDependencyLimitation(limitation: DependencyLimitation): string {
+  const paths = limitation.modulePaths.map(sanitizeTerminalText).join(", ");
+  const modules = `${paths}${limitation.modulePathsTruncated ? " and more" : ""}`;
+  switch (limitation.code) {
+    case "REPLACEMENT_NOT_APPLIED":
+      return `go.mod ${paths ? `replaces ${modules}` : "specifies replacements"}. When this is the main module, Go builds the replacements instead; check them before relying on this list.`;
+    case "EXCLUSION_NOT_APPLIED":
+      return `go.mod excludes some versions${paths ? ` of ${modules}` : ""}. When this is the main module, Go cannot select them; check before pinning.`;
+    case "INCOMPLETE_REQUIREMENTS":
+      return "Some go.mod requirements were malformed and skipped, so this dependency list may be incomplete.";
+  }
 }
 
 /**

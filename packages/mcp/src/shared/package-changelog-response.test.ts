@@ -39,6 +39,52 @@ const baseOptions = {
   view: "verbatim" as const,
 };
 
+it.each([
+  ["range", true, true],
+  ["range", false, false],
+  ["latest", true, false],
+] as const)(
+  "renders a release source footer for %s with tag entries=%s",
+  (mode, taggedEntries, showFooter) => {
+    const tag = {
+      kind: "REPOSITORY_TAG",
+      gitRef: "refs/tags/2.0.0",
+      commitSha: "0123456789abcdef",
+    } as const;
+    const envelope = buildPackageChangelogSuccessPayload(
+      {
+        entries: [
+          ...(taggedEntries
+            ? [
+                { version: "2.0.0", releaseProvenance: tag },
+                {
+                  version: "1.9.0",
+                  releaseProvenance: { ...tag, gitRef: "refs/tags/1.9.0" },
+                },
+              ]
+            : []),
+          {
+            version: "v1.8.0-rc.2",
+            releaseProvenanceUnavailableReason: "AMBIGUOUS_TAG",
+          },
+        ],
+      },
+      { ...baseOptions, registry: "go", name: "example.com/mod", mode },
+    );
+    const terminal = formatPackageChangelogTerminal(envelope, {
+      useColors: false,
+      terminalWidth: 100,
+    });
+    expect(terminal).toContain(
+      "v1.8.0-rc.2 | ambiguous tag (1.8.0-rc.2 and v1.8.0-rc.2 both exist)",
+    );
+    const footer =
+      "Releases marked repository tag have no published Go module version.";
+    expect(terminal.split(footer)).toHaveLength(showFooter ? 2 : 1);
+    if (showFooter) expect(terminal.trimEnd().endsWith(footer)).toBe(true);
+  },
+);
+
 describe("buildPackageChangelogSuccessPayload — envelope shape", () => {
   it("emits the data-first envelope with entries.count computed client-side", () => {
     const envelope = buildPackageChangelogSuccessPayload(

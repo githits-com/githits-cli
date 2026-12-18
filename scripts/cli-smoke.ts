@@ -6829,6 +6829,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assertRecord(depsJson, "pkg deps json");
   assertRecord(depsJson.runtime, "pkg deps json runtime");
+  assert(
+    !("releaseProvenance" in depsJson) && !("limitations" in depsJson),
+    "pkg deps npm JSON returned Go release evidence",
+  );
 
   const depsIssuesText = assertTerminalOutput(
     await runCli(["pkg", "deps", "npm:express", "--issues"]),
@@ -7184,9 +7188,14 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     Array.isArray(changelogJson.entries.items) &&
       changelogJson.entries.items.every(
         (entry: unknown) =>
-          typeof entry === "object" && entry !== null && !("body" in entry),
+          typeof entry === "object" &&
+          entry !== null &&
+          !("body" in entry) &&
+          !("releaseProvenance" in entry) &&
+          !("releaseProvenanceUnavailableReason" in entry) &&
+          !("projectTagUnavailableReason" in entry),
       ),
-    "pkg changelog default JSON over-fetched raw bodies",
+    "pkg changelog npm JSON returned note bodies or Go entry evidence",
   );
 
   const changelogExact = assertJsonOutput(
@@ -7264,6 +7273,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   const compactRow = compactUpgrade.reviews[0];
   assertRecord(compactRow, "compact review");
   assertRecord(compactRow.changelog, "compact changes");
+  assert(
+    !("entries" in compactRow.changelog),
+    "compact npm review returned entry metadata",
+  );
   const compactStatements = compactRow.changelog.statements;
   assertRecord(compactStatements, "compact statements");
   assert(

@@ -789,6 +789,84 @@ describe("upgrade assessment evidence", () => {
 });
 
 describe("assessment projection breadth", () => {
+  it.each(["text", "json", "triage"] as const)(
+    "selects Go changelog entry evidence for %s",
+    async (changelogView) => {
+      const go = {
+        ...identity,
+        registry: "GO",
+        name: "example.com/mod",
+      } as const;
+      const releaseProvenance = {
+        kind: "REPOSITORY_TAG" as const,
+        gitRef: "refs/tags/v1.0.0",
+        commitSha: "0123456789abcdef",
+        ...(changelogView === "json"
+          ? { repoUrl: "https://github.com/example/project" }
+          : {}),
+      };
+      const body = initial([{ ...review(evidence(1)), ...go }]);
+      Object.assign(body.data.packageUpgradeReview.reviews[0]!.changelog, {
+        entries: [
+          {
+            version: go.targetVersion,
+            detailSource: null,
+            releaseProvenance,
+            projectTagUnavailableReason: null,
+          },
+        ],
+        sampledEntries: [
+          {
+            version: go.currentVersion,
+            detailSource: null,
+            releaseProvenance: null,
+            releaseProvenanceUnavailableReason: "TAG_UNAVAILABLE",
+          },
+        ],
+      });
+      const params = { packages: [go], changelogView };
+      const { run, requests } = setup([body], params);
+      const result = await run();
+      expect(
+        requests[0]?.query.match(/releaseProvenanceUnavailableReason/g) ?? [],
+      ).toHaveLength(changelogView === "triage" ? 0 : 2);
+      expect(
+        requests[0]?.query.match(
+          /releaseProvenance \{ kind gitRef commitSha repoUrl \}/g,
+        ) ?? [],
+      ).toHaveLength(changelogView === "json" ? 2 : 0);
+      expect(result.reviews[0]?.changelog.entries?.[0]).toEqual({
+        version: go.targetVersion,
+        releaseProvenance,
+      });
+      expect(result.reviews[0]?.changelog.sampledEntries?.[0]).toEqual({
+        version: go.currentVersion,
+        releaseProvenanceUnavailableReason: "TAG_UNAVAILABLE",
+      });
+
+      if (changelogView !== "triage") {
+        const summaryRun = setup([body], params);
+        const compact = await summaryRun.compact();
+        const query = summaryRun.requests[0]?.query ?? "";
+        expect(query.match(/releaseProvenanceUnavailableReason/g)).toHaveLength(
+          1,
+        );
+        expect(query).not.toContain("sampledEntries");
+        expect(query).toMatch(
+          changelogView === "json"
+            ? /releaseProvenance \{ kind gitRef commitSha repoUrl \}/
+            : /releaseProvenance \{ kind gitRef commitSha\s*\}/,
+        );
+        expect(
+          compact.reviews[0]?.changelog.entries?.[0]?.releaseProvenance,
+        ).toEqual(releaseProvenance);
+      }
+
+      expect(packageUpgradeSummaryQuery(false, false, "json")).not.toContain(
+        "releaseProvenanceUnavailableReason",
+      );
+    },
+  );
   it("requests only target reasons for compact upgrade text and none for compact JSON", () => {
     for (const single of [true, false]) {
       const query = packageUpgradeSummaryQuery(single, true);

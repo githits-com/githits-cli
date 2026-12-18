@@ -1302,6 +1302,31 @@ describe("formatPackageDependenciesTerminal — dependency issues", () => {
 });
 
 describe("formatPackageDependenciesTerminal — runtime view", () => {
+  it("explains Go replacements and exclusions when no module paths are available", () => {
+    const report: DependencyReport = {
+      package: { name: "example.com/mod", registry: "GO", version: "v1.0.0" },
+      limitations: [
+        {
+          code: "REPLACEMENT_NOT_APPLIED",
+          modulePaths: [],
+          modulePathsTruncated: false,
+        },
+        {
+          code: "EXCLUSION_NOT_APPLIED",
+          modulePaths: [],
+          modulePathsTruncated: false,
+        },
+      ],
+    };
+    const text = formatPackageDependenciesTerminal(report).replace(/\s+/g, " ");
+    expect(text).toContain(
+      "go.mod specifies replacements. When this is the main module, Go builds the replacements instead; check them before relying on this list.",
+    );
+    expect(text).toContain(
+      "go.mod excludes some versions. When this is the main module, Go cannot select them; check before pinning.",
+    );
+  });
+
   it("renders summary row + direct deps list + hidden-groups mention by name", () => {
     const output = formatPackageDependenciesTerminal(defaultDependencyReport, {
       useColors: false,
