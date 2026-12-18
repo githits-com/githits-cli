@@ -100,7 +100,7 @@ Update checks remain best effort.
 
 The native Rust CLI uses the platform trust store for HTTPS, including local
 MCP tool calls, the public API, account settings, OAuth, and the npm update
-check. Certificates and server hostnames are verified. The published
+check. Certificates and server hostnames are verified. The previous
 TypeScript CLI uses Node's TLS settings.
 
 On Linux, if the system supplies no usable roots and no PEM override is
