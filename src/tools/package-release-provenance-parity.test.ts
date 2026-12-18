@@ -28,7 +28,11 @@ const registry = {
 
 function fixtures(releaseProvenance: PackageReleaseProvenance | null) {
   const pkg = { name, registry: "GO", version };
-  const summary = { package: pkg, releaseProvenance };
+  const summary = {
+    package: pkg,
+    requestedVersion: version,
+    releaseProvenance,
+  };
   const review = defaultPackageUpgradeReviewResponse.reviews[0]!;
   return createMockPackageIntelligenceService({
     packageSummary: async () => summary,
@@ -63,6 +67,7 @@ function fixtures(releaseProvenance: PackageReleaseProvenance | null) {
           name,
           currentVersion: "1.31.3",
           targetVersion: version,
+          versionDelta: "PATCH",
           currentReleaseProvenance:
             releaseProvenance === tag
               ? {

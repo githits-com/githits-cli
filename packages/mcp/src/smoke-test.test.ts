@@ -278,7 +278,11 @@ describe("runMcpSmoke", () => {
     const calls: string[] = [];
     const caller = createCaller(async (name, args) => {
       calls.push(name);
-      return smokeResponse(name, args);
+      const response = smokeResponse(name, args);
+      if (args.target !== "npm:express@4.21.2") return response;
+      const payload = JSON.parse(resultText(response, "partial package info"));
+      delete payload.results[0].info.releaseProvenance;
+      return jsonResult(payload);
     });
     const { tools } = await caller.listTools();
     caller.listTools = async () => ({

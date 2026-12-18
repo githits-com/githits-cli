@@ -130,7 +130,7 @@ Examples: githits pkg info npm:express
 
 Use a positional spec or up to ${PACKAGE_SUMMARY_MAX_TARGETS} repeatable --package entries.
 
-Use an exact published version or a numeric prefix for the newest stable match.
+Use an exact version or a numeric prefix for the newest stable match.
 Omit the version for the default selected release and any skipped registry latest.`;
 
 export function registerPkgInfoCommand(pkgCommand: Command): Command {

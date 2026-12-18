@@ -503,7 +503,9 @@ export function formatPackageSummaryTerminal(
     : identity;
   const provenance = formatReleaseProvenance(lean.releaseProvenance);
   sections.push(
-    provenance ? `${headline}\n${wrapText(provenance, width)}` : headline,
+    provenance
+      ? `${headline}\n${wrapTerminalProse(provenance, width).join("\n")}`
+      : headline,
   );
 
   const difference = formatRegistryLatestDifference(lean);

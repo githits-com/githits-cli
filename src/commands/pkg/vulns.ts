@@ -208,7 +208,7 @@ vcpkg advisory coverage is partial. Compare upstream ranges and advisory
 excerpts with local build settings and patches. A Git match alone cannot
 establish build exposure. Zig is unsupported.
 Omit @<version> to check the latest release.
-Version: exact published version, or numeric prefix (5, 1.43) selecting the newest eligible stable match; no ranges.
+Version: exact version, or numeric prefix (5, 1.43) selecting the newest eligible stable match; no ranges.
 Example: githits pkg vulns npm:lodash@4.17.20 --severity high
 vcpkg port revision: githits pkg vulns 'vcpkg:openssl@3.6.1#2'
 

@@ -1039,10 +1039,11 @@ async function runPkgInfoSmoke(
       typeof selectedInfo.latestVersion === "string",
     "pkg_info selected release must distinguish the request, release, and registry latest",
   );
-  assertRegistryReleaseProvenance(
-    selectedInfo.releaseProvenance,
-    "pkg_info selected release",
-  );
+  if (!subset || selectedInfo.releaseProvenance !== undefined)
+    assertRegistryReleaseProvenance(
+      selectedInfo.releaseProvenance,
+      "pkg_info selected release",
+    );
   assertRecord(selectedInfo.selectedChangelog, "pkg_info selected changelog");
   assertRecord(
     selectedInfo.selectedChangelog.entry,
