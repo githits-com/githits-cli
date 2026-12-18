@@ -77,6 +77,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "current_version":"1.0.0","target_version":"v2.0.0"});
     let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
+    npm["latest_version"] = json!("3.0.0");
     let advisory = json!({
         "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
@@ -281,7 +282,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     assert_eq!(item["context"]["fullText"], "Before upgrading");
     assert_eq!(log["analysis"][0]["version"], "1.5");
     assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
-    assert!(supported.get("latestVersion").is_none());
+    assert_eq!(supported["latestVersion"], "3.0.0");
+    assert!(reviews[1].get("latestVersion").is_none());
     for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
@@ -402,6 +404,7 @@ fn risk(confident: u32, uncertain: u32) -> Value {
 #[tokio::test]
 async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["latest_version"] = json!("3.0.0");
     confirmed["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
     let empty = json!({"entries":[],"total_count":0,"truncated":false});
     confirmed["security"]["transitive"] = json!({
@@ -420,6 +423,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     confirmed["security"]["unchanged"] =
         json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
+    partial["latest_version"] = Value::Null;
     partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
     partial["security"]["target"] = json!({
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
@@ -496,6 +500,8 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert_eq!(payload["reviews"][0]["latestVersion"], "3.0.0");
+    assert!(payload["reviews"][1].get("latestVersion").is_none());
     assert_eq!(
         payload["reviews"][0]["security"]["targetExamples"][0]["summary"],
         format!("{}...", "🐛".repeat(137))

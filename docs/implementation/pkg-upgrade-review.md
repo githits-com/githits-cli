@@ -279,9 +279,9 @@ MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
-gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Native REST lacks those two fields. No claim about commit analysis
-can be inferred from missing evidence.
+gaps and retry targets. Both JSON views include `reviews[].latestVersion` when
+the registry reports it. GraphQL also supplies generation notices. Native REST
+lacks those notices. Missing evidence cannot establish whether commit analysis ran.
 
 ## Verbose JSON migration
 
