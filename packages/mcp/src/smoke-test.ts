@@ -654,6 +654,18 @@ function searchFormatterLines(lines: string[]): string[] {
   });
 }
 
+/** Published release provenance states the kind only. */
+export function assertRegistryReleaseProvenance(
+  value: unknown,
+  context: string,
+): void {
+  assertRecord(value, context);
+  assert(
+    value.kind === "REGISTRY" && Object.keys(value).length === 1,
+    `${context}: expected registry release provenance without repository fields`,
+  );
+}
+
 /** Assert the one-result package overview contract used by both smoke clients. */
 export function assertSinglePackageOverview(
   payload: unknown,
@@ -1027,6 +1039,11 @@ async function runPkgInfoSmoke(
       typeof selectedInfo.latestVersion === "string",
     "pkg_info selected release must distinguish the request, release, and registry latest",
   );
+  if (!subset || selectedInfo.releaseProvenance !== undefined)
+    assertRegistryReleaseProvenance(
+      selectedInfo.releaseProvenance,
+      "pkg_info selected release",
+    );
   assertRecord(selectedInfo.selectedChangelog, "pkg_info selected changelog");
   assertRecord(
     selectedInfo.selectedChangelog.entry,
@@ -1439,6 +1456,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
+    assertRegistryReleaseProvenance(
+      row.releaseProvenance,
+      "pkg_vulns batch result",
+    );
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     for (const finding of row.assessment.findings) {
@@ -1469,6 +1490,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertRegistryReleaseProvenance(
+    vulnsJson.releaseProvenance,
+    "pkg_vulns selected release",
   );
   const django = assertJsonResult(
     await callTool(caller, "pkg_vulns", {
@@ -1774,6 +1799,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     !("statements" in timelineChangelog),
     "pkg_changelog timeline-only classified notes",
   );
+  assert(
+    !("releaseProvenance" in timelineChangelog),
+    "pkg_changelog timeline-only returned a single release identity",
+  );
 
   const changelogExact = assertJsonResult(
     await callTool(caller, "pkg_changelog", {
@@ -1783,6 +1812,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_changelog exact json",
   );
   assertRecord(changelogExact, "pkg_changelog exact json");
+  assertRegistryReleaseProvenance(
+    changelogExact.releaseProvenance,
+    "pkg_changelog exact release",
+  );
   assert(changelogExact.mode === "exact", "pkg_changelog exact json mode");
   const exactEntries = changelogExact.entries as
     | { items?: Array<{ hasChangelog?: unknown; version?: unknown }> }
@@ -1906,6 +1939,14 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg_upgrade_review json missing first review");
+  assertRegistryReleaseProvenance(
+    firstUpgradeReview.currentReleaseProvenance,
+    "pkg_upgrade_review current release",
+  );
+  assertRegistryReleaseProvenance(
+    firstUpgradeReview.targetReleaseProvenance,
+    "pkg_upgrade_review target release",
+  );
   assertRecord(firstUpgradeReview.changelog, "pkg_upgrade_review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

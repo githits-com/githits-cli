@@ -1,4 +1,7 @@
-import type { VulnerabilityCoverageGap } from "@githits/core-internal";
+import type {
+  PackageReleaseProvenance,
+  VulnerabilityCoverageGap,
+} from "@githits/core-internal";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
 type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
@@ -72,13 +75,22 @@ const COMPACT_GAP_WORDING = new Map<string, GapWording>([
 
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
+  releaseProvenance?: PackageReleaseProvenance | null,
 ): string[] {
   const byAdvisory = new Map<string, GapGuidance[]>();
   const reportWide = new Set<string>();
   let advisoryChecks = 0;
   for (const gap of gaps) {
     if (!gap.advisoryId) {
-      reportWide.add(formatGapGuidance([gap]));
+      // The release header already identifies the tag and explains the missing module.
+      const repeatsReleaseSource =
+        releaseProvenance?.kind === "REPOSITORY_TAG" &&
+        gap.reason === "repository_tag";
+      reportWide.add(
+        formatGapGuidance([
+          repeatsReleaseSource ? { ...gap, message: "" } : gap,
+        ]),
+      );
       continue;
     }
     advisoryChecks += 1;

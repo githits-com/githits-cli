@@ -75,6 +75,11 @@ import {
   supportSelection,
 } from "./package-lifecycle.js";
 import {
+  PACKAGE_RELEASE_PROVENANCE_FIELDS,
+  type PackageReleaseProvenance,
+  packageReleaseProvenanceSchema,
+} from "./package-release-provenance.js";
+import {
   type BundledUpgradeGuidance,
   fetchPackageVulnerabilityReport,
   type VulnerabilityEvidence,
@@ -290,6 +295,7 @@ export interface PackageSummaryChangelog {
 }
 
 export interface PackageSummary {
+  releaseProvenance?: PackageReleaseProvenance | null;
   package: PackageIdentity;
   /** Caller-supplied selector, distinct from the resolved package version. */
   requestedVersion?: string;
@@ -441,6 +447,7 @@ export interface VulnerabilitySecurityDetails {
 }
 
 export interface VulnerabilityReport {
+  releaseProvenance?: PackageReleaseProvenance | null;
   lifecycle?: ReportLifecycle;
   paginationComplete?: false;
   related?: {
@@ -714,6 +721,8 @@ export interface PackageUpgradeMigrationGuide {
 }
 
 export interface PackageUpgradeReview {
+  currentReleaseProvenance?: PackageReleaseProvenance | null;
+  targetReleaseProvenance?: PackageReleaseProvenance | null;
   lifecycle?: {
     current?: ReportLifecycle | null;
     target?: ReportLifecycle | null;
@@ -1165,6 +1174,7 @@ export interface ChangelogStatements {
 }
 
 export interface ChangelogReport {
+  releaseProvenance?: PackageReleaseProvenance | null;
   statements?: ChangelogStatements;
   /** Optional legacy addressing echo; hosts already know the request identity. */
   package?: ChangelogPackageInfo;
@@ -1618,6 +1628,7 @@ function licenseEvidenceFields(
 }
 
 const packageInfoOverviewSchema = z.object({
+  releaseProvenance: packageReleaseProvenanceSchema.nullish(),
   package: packageInfoIdentitySchema,
   advisoryHistory: z
     .object({
@@ -1693,6 +1704,7 @@ query PackageInfoOverview(
   $includeVerboseFields: Boolean!
 ) {
   packageInfo(registry: $registry, name: $name, version: $version) {
+    releaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
     package {
       name registry description homepage repositoryUrl
       latestVersion ${explicitSelection ? "" : "@include(if: $includeVerboseFields)"}
@@ -1783,6 +1795,7 @@ const packageInfoBatchQuery = (params: PackageSummaryBatchParams): string => `
 query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!) {
   packageInfoBatch(targets: $targets) {
     info {
+      releaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
       package {
         name
         description
@@ -2903,6 +2916,8 @@ const packageUpgradeDependencyIssuesSchema = z
   .optional();
 
 const packageUpgradeReviewSchema = z.object({
+  currentReleaseProvenance: packageReleaseProvenanceSchema.nullish(),
+  targetReleaseProvenance: packageReleaseProvenanceSchema.nullish(),
   lifecycle: z
     .object({
       current: reportLifecycleSchema.nullish(),
@@ -3039,6 +3054,8 @@ export function packageUpgradeSummaryQuery(
  summary { total withUnknowns withAddedAdvisories withDirectDependencyChanges withTransitiveVulnerabilityAdditions }
  reviews {
  registry name currentVersion targetVersion latestVersion versionDelta
+ currentReleaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
+ targetReleaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
  lifecycle { current { ${lifecycle} } target { ${lifecycle} } }
  migrationGuides { url label }
  security {
@@ -3211,6 +3228,8 @@ query PackageUpgradeReview(
       targetVersion
       latestVersion
       versionDelta
+      currentReleaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
+      targetReleaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS}
       lifecycle { current { ${lifecycle} } target { ${lifecycle} } }
       migrationGuides { url label }
       security {
@@ -3395,6 +3414,7 @@ const changelogReportResponseSchema = z.object({
   statements: changelogStatementPageSchema.optional(),
 });
 const exactChangelogDetailSchema = z.object({
+  releaseProvenance: packageReleaseProvenanceSchema.nullish(),
   detailSource: z.string().nullable().optional(),
   hasChangelog: z.boolean().optional(),
   entry: changelogEntryDetailSchema.nullable().optional(),
@@ -3587,7 +3607,7 @@ function packageChangelogQuery(
   ) {
     packageInfo(registry: $registry, name: $name, version: $version) { selectedVersion {
       ${firstPage ? "resolvedVersion" : ""}
-      changelog { ${firstPage ? `${json ? "detailSource" : ""} ${json || !statementView ? "hasChangelog" : ""} entry { ${entry} }` : ""} ${statements} }
+      changelog { ${firstPage ? `releaseProvenance ${PACKAGE_RELEASE_PROVENANCE_FIELDS} ${json ? "detailSource" : ""} ${json || !statementView ? "hasChangelog" : ""} entry { ${entry} }` : ""} ${statements} }
     } }
   }`;
   return `query PackageChangelog(
@@ -4024,7 +4044,12 @@ export class PackageIntelligenceServiceImpl
       data: z
         .object({
           packageVulnerabilitiesBatch: z
-            .array(z.object({ assessment: assessment.nullable() }))
+            .array(
+              z.object({
+                assessment: assessment.nullable(),
+                releaseProvenance: packageReleaseProvenanceSchema.nullish(),
+              }),
+            )
             .nullish(),
         })
         .nullish(),
@@ -4064,8 +4089,12 @@ export class PackageIntelligenceServiceImpl
             throw malformedPackageBatch();
           failures.set(index, mapped);
         }
-        return rows.map(({ assessment }, i) => {
-          if (assessment) return { assessment };
+        return rows.map(({ assessment, releaseProvenance }, i) => {
+          if (assessment)
+            return {
+              assessment,
+              ...(releaseProvenance ? { releaseProvenance } : {}),
+            };
           const error = failures.get(i);
           if (!error) throw malformedPackageBatch();
           return { error };
@@ -4283,6 +4312,9 @@ export class PackageIntelligenceServiceImpl
       `${explicit ? "Selected-release changelog" : "Recent changelogs"} temporarily unavailable (RATE_LIMITED).`,
     );
     return {
+      ...(data.releaseProvenance
+        ? { releaseProvenance: data.releaseProvenance }
+        : {}),
       package: {
         ...(stripNullProperties(data.package) as Omit<
           PackageIdentity,
@@ -5493,6 +5525,9 @@ export class PackageIntelligenceServiceImpl
       return {
         statements: c.statements,
         report: {
+          ...(c.releaseProvenance
+            ? { releaseProvenance: c.releaseProvenance }
+            : {}),
           source: normaliseChangelogSource(c.detailSource),
           entries:
             offset === 0

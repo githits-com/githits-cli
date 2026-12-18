@@ -4,6 +4,7 @@ import {
   toPkgseerRegistry,
   VULNERABILITY_BATCH_LIMIT,
   type VulnerabilityBatchAssessment,
+  type VulnerabilityBatchItem,
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
 import { formatCompactCoverageGaps } from "./advisory-coverage.js";
@@ -15,6 +16,10 @@ import {
   buildLifecyclePayload,
   formatVulnerabilityLifecycle,
 } from "./package-lifecycle-response.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
@@ -100,7 +105,10 @@ function complete(a: VulnerabilityBatchAssessment): boolean {
 }
 
 function assessmentLines(
-  a: VulnerabilityBatchAssessment,
+  {
+    assessment: a,
+    releaseProvenance,
+  }: Exclude<VulnerabilityBatchItem, { error: Error }>,
   target: VulnerabilityBatchParams["targets"][number],
   surface: "cli" | "mcp",
   verbose: boolean,
@@ -161,7 +169,8 @@ function assessmentLines(
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
       if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
     }
-  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  } else
+    lines.push(...formatCompactCoverageGaps(a.coverageGaps, releaseProvenance));
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
@@ -304,17 +313,26 @@ export async function renderVulnerabilityBatch(
     if (json) {
       const { lifecycle: raw, ...facts } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
+      const releaseProvenance = projectReleaseProvenance(
+        item.releaseProvenance,
+      );
       return {
         target,
+        ...(releaseProvenance ? { releaseProvenance } : {}),
         assessment: lifecycle ? { ...facts, lifecycle } : facts,
       };
     }
     if (complete(assessment)) checked++;
+    const request = params.targets[
+      i
+    ] as VulnerabilityBatchParams["targets"][number];
+    const provenance = formatReleaseProvenance(item.releaseProvenance);
     return [
       heading,
+      ...(provenance ? wrapTerminalProse(provenance, options.width) : []),
       ...assessmentLines(
-        assessment,
-        params.targets[i] as VulnerabilityBatchParams["targets"][number],
+        item,
+        request,
         options.surface,
         verbose,
         options.width ?? 80,

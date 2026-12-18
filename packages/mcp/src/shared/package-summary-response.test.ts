@@ -289,6 +289,20 @@ describe("severityLabel — CVSS banding boundaries", () => {
 });
 
 describe("formatPackageSummaryTerminal", () => {
+  it("keeps repository tag coordinates intact at narrow widths", () => {
+    const summary = happyFixture();
+    summary.releaseProvenance = {
+      kind: "REPOSITORY_TAG",
+      repoUrl: "https://github.com/example/a-long-repository-name",
+      gitRef: "refs/tags/an-exact-release-with-a-long-qualified-tag",
+      commitSha: "a079f649cbcb984cd8d9330699e165b89ff1f6a1",
+    };
+    const text = formatPackageSummaryTerminal(summary, { terminalWidth: 24 });
+    expect(text).toContain("an-exact-release-with-a-long-qualified-tag");
+    expect(text).not.toContain("refs/tags/");
+    expect(text).toContain("github:example/a-long-repository-name@a079f649");
+  });
+
   it("strips terminal controls from unwrapped text while preserving the JSON values", () => {
     const fixture = happyFixture();
     fixture.package.homepage = `https://expressjs.com/${ESC}[31m`;
