@@ -305,6 +305,8 @@ export interface LeanVulnerabilityReport {
 
 export interface BuildVulnerabilitiesPayloadOptions {
   verbose?: boolean;
+  /** Preserve link evidence for the text formatter. */
+  containedChangesView?: "full";
   /** Canonical requested version sent to the backend. */
   requestedVersion?: string;
   /** Caller-supplied filters, echoed from shared request parsing. */
@@ -326,7 +328,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   const pkg = report.package;
   const security = report.security;
   const { compactJson = false } = options;
-  const compactChanges = compactJson || options.verbose === false;
+  const compactChanges =
+    !options.verbose && options.containedChangesView !== "full";
 
   // Backend findings are already canonical; preserve their metadata and verdicts.
   const advisories = security?.vulnerabilities ?? [];
@@ -1208,6 +1211,7 @@ export function formatPackageVulnerabilitiesTerminal(
   options: FormatVulnerabilitiesTerminalOptions = {},
 ): string {
   const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+    containedChangesView: "full",
     requestedVersion: options.requestedVersion,
     filter: options.filter,
   });

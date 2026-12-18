@@ -2990,9 +2990,7 @@ it("keeps contained changes beside affected and unknown package findings", () =>
     formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
   ).toContain(containedChanges.items[0]!.commitUrl);
   const payload = JSON.parse(
-    JSON.stringify(
-      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true }),
-    ),
+    JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
   );
   expect(payload.advisories).toEqual(
     expect.arrayContaining([

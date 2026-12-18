@@ -9,6 +9,7 @@ import {
 it("renders and serializes contained changes on the matching batch finding", async () => {
   const sha = "b".repeat(40);
   const url = "https://example.test/commit/b";
+  const advisoryUrl = "https://example.test/advisory";
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
       {
@@ -24,7 +25,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
           findings: [
             {
               osvId: "GHSA-batch",
-              sourceUrl: "https://example.test/advisory",
+              sourceUrl: advisoryUrl,
               severityScore: null,
               severityType: null,
               isMalicious: false,
@@ -35,6 +36,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
                 inspectedCommitSha: null,
                 items: [
                   {
+                    sourceUrl: advisoryUrl,
                     kind: "MERGED_PULL",
                     referenceRole: "RELATED",
                     sourceId: "GHSA-batch",
@@ -67,6 +69,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
     options,
   );
   expect(verbose.output).toContain(url);
+  expect(verbose.output.split(advisoryUrl)).toHaveLength(2);
   const json = await renderVulnerabilityBatch(
     service,
     prepareVulnerabilityBatch(pins, { json: true }),

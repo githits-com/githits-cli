@@ -862,7 +862,7 @@ function compactText(
             observation?.containedChanges,
             false,
             observation,
-            "Target",
+            { side: "Target" },
           ))
             line(detail, "      ");
         }
@@ -1832,7 +1832,9 @@ function appendAdvisoryLines(
       ["Current", advisory.currentContainedChanges],
       ["Target", advisory.targetContainedChanges],
     ] as const) {
-      const details = containedChangeLines(changes, verbose, advisory, side);
+      const details = containedChangeLines(changes, verbose, advisory, {
+        side,
+      });
       for (const detail of details)
         lines.push(...wrapTerminalProse(`      ${detail}`, width));
     }
@@ -2428,7 +2430,7 @@ function appendSideObservations(
       observation.containedChanges,
       false,
       observation,
-      side,
+      { side, nameFinding: true },
     );
     for (const detail of details)
       lines.push(

@@ -16,6 +16,12 @@ interface Finding {
   aliases?: readonly string[];
 }
 
+interface TextContext {
+  side?: "Current" | "Target";
+  nameFinding?: true;
+  listedAdvisoryUrls?: ReadonlySet<string>;
+}
+
 function distinctSource(
   sourceId: string | undefined,
   finding: Finding,
@@ -185,12 +191,13 @@ export function containedChangeLines(
   changes: ProjectedContainedChanges | null | undefined,
   verbose: boolean,
   finding: Finding = {},
-  side?: "Current" | "Target",
+  { side, nameFinding, listedAdvisoryUrls }: TextContext = {},
 ): string[] {
   const lines: string[] = [];
   const items = changes?.items ?? [];
   const id = finding.id ?? finding.aliases?.[0];
-  const attribution = side && id ? ` for ${sanitizeTerminalText(id)}` : "";
+  const attribution =
+    nameFinding && id ? ` for ${sanitizeTerminalText(id)}` : "";
   const release = side ?? "Release";
   const singleItem = (item: CompactItem): string =>
     `${release} contains a linked change${attribution}: ${itemText(item, finding)}.`;
@@ -202,7 +209,12 @@ export function containedChangeLines(
         ["Commit", item.commitUrl],
         ["Reference", item.referenceUrl],
         ["Backport", item.backportUrl],
-        ["Advisory", item.sourceUrl],
+        [
+          "Advisory",
+          item.sourceUrl && !listedAdvisoryUrls?.has(item.sourceUrl)
+            ? item.sourceUrl
+            : undefined,
+        ],
       ] as const) {
         if (url && isPublicationUrl(url) && !links.has(url))
           links.set(url, label);

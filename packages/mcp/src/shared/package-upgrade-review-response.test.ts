@@ -1885,7 +1885,7 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
   ];
   row.security.target!.advisories = [
     { id: "GHSA-top-1", severity: 10, aliases: [], fixedIn: [] },
-    { id: "GHSA-top-2", severity: 9, aliases: [], fixedIn: [] },
+    { id: "GHSA-added", severity: 9, aliases: [], fixedIn: [] },
     { id: "GHSA-shared", aliases: [], fixedIn: [] },
   ];
   row.security.added = [
@@ -1933,11 +1933,11 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
     });
     const prose = text.replace(/\s+/g, " ");
     expect(prose.match(/still being checked/g)).toHaveLength(2);
-    expect(prose.match(/contains a linked change for/g)).toHaveLength(2);
+    expect(prose.match(/contains a linked change/g)).toHaveLength(2);
     expect(text.includes(url)).toBe(verbose);
     if (verbose) {
       expect(prose).toMatch(
-        /GHSA-shared[\s\S]*Current: linked change for GHSA-shared still being checked[\s\S]*Target contains a linked change for/,
+        /GHSA-shared Current: linked change still being checked[\s\S]*Target contains a linked change:/,
       );
       expect(text).toContain("GHSA-empty\n  Current direct advisories");
     } else {
@@ -1947,9 +1947,7 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       expect(prose).toContain(
         "Current: linked change for GHSA-shared still being checked",
       );
-      expect(prose).toContain(
-        "Target contains a linked change for GHSA-added:",
-      );
+      expect(prose).toContain("GHSA-added Target contains a linked change:");
       expect(prose).toContain(
         "Target contains a linked change for GHSA-shared:",
       );

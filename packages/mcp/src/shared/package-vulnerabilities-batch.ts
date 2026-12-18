@@ -182,11 +182,19 @@ function assessmentLines(
         ? `Source-reported fixes: ${f.fixedInVersions.join(", ")}`
         : "Fix not reported",
     );
+    const listedAdvisoryUrls = verbose
+      ? new Set([f.sourceUrl, ...f.advisoryPublications.map(({ url }) => url)])
+      : undefined;
     lines.push(
-      ...containedChangeLines(f.containedChanges, verbose, {
-        id: f.osvId,
-        aliases: f.aliases,
-      }),
+      ...containedChangeLines(
+        f.containedChanges,
+        verbose,
+        {
+          id: f.osvId,
+          aliases: f.aliases,
+        },
+        { listedAdvisoryUrls },
+      ),
     );
     if (verbose && f.aliases?.length)
       lines.push(`Aliases: ${f.aliases.join(", ")}`);

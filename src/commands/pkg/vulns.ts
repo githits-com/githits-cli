@@ -114,7 +114,7 @@ export async function pkgVulnsAction(
 
     if (options.json) {
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
-        verbose: options.verbose === true,
+        verbose: options.verbose,
         requestedVersion: params.version,
         filter,
         compactJson,
