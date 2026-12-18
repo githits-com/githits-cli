@@ -107,6 +107,7 @@ function setup(
                 },
               ],
               detailSource: "RELEASES",
+              releaseProvenance: { kind: "REGISTRY" },
               hasChangelog: true,
               entry: {
                 body: "raw notes",
@@ -171,6 +172,14 @@ describe("changelog view projections", () => {
             const result = await run.call();
             const wire = run.requests[0]!;
             expect(run.fetchFn).toHaveBeenCalledTimes(1);
+            expect(
+              wire.query.match(
+                /releaseProvenance \{ kind repoUrl gitRef commitSha \}/g,
+              ) ?? [],
+            ).toHaveLength(version ? 1 : 0);
+            expect(result.releaseProvenance).toEqual(
+              version ? { kind: "REGISTRY" } : undefined,
+            );
             expect(wire.query).not.toContain("riskItems");
             expect(wire.query).not.toContain("riskCoverage");
             expect(wire.query).not.toMatch(/package\s*\{/);
@@ -397,6 +406,7 @@ describe("complete changelog pagination", () => {
         "entries",
         "entry {",
         "detailSource",
+        "releaseProvenance",
         "hasChangelog",
         "resolvedVersion",
         "publishedAt",

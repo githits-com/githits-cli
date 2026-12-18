@@ -49,6 +49,10 @@ import {
   formatSecuritySupport,
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import { SUPPORTED_VULN_REGISTRY_ARGS } from "./pkgseer-capabilities.js";
 import { renderReadTarget } from "./read-target-text.js";
 import { shellQuoteExact } from "./shell-quote.js";
@@ -134,6 +138,7 @@ export interface LeanSelectedChangelog {
 }
 
 export interface LeanPackageSummary {
+  releaseProvenance?: NonNullable<PackageSummary["releaseProvenance"]>;
   registry: string;
   name: string;
   requestedVersion?: string;
@@ -180,6 +185,11 @@ export function buildPackageSummarySuccessPayload(
     name: pkg.name,
   };
 
+  assignIfDefined(
+    payload,
+    "releaseProvenance",
+    projectReleaseProvenance(summary.releaseProvenance),
+  );
   assignIfDefined(payload, "requestedVersion", summary.requestedVersion);
   assignIfDefined(payload, "version", pkg.version);
   assignIfDefined(payload, "latestVersion", pkg.latestVersion);
@@ -488,10 +498,12 @@ export function formatPackageSummaryTerminal(
   const identity = lean.version
     ? `${styledName} @ ${sanitizeTerminalText(lean.version)}`
     : `${styledName} (no selected version)`;
+  const headline = lean.license
+    ? `${identity} | ${sanitizeTerminalText(lean.license)}`
+    : identity;
+  const provenance = formatReleaseProvenance(lean.releaseProvenance);
   sections.push(
-    lean.license
-      ? `${identity} | ${sanitizeTerminalText(lean.license)}`
-      : identity,
+    provenance ? `${headline}\n${wrapText(provenance, width)}` : headline,
   );
 
   const difference = formatRegistryLatestDifference(lean);

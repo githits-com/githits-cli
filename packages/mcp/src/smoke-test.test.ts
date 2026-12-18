@@ -1965,6 +1965,7 @@ function smokeJsonResponse(
               info: {
                 registry: "npm",
                 name: "express",
+                releaseProvenance: { kind: "REGISTRY" },
                 requestedVersion: "4.21.2",
                 version: "4.21.2",
                 latestVersion: "5.3.0",
@@ -2032,6 +2033,7 @@ function smokeJsonResponse(
         return jsonResult({
           results: args.targets.map((target) => ({
             target,
+            releaseProvenance: { kind: "REGISTRY" },
             assessment: { assessmentComplete: true, findings: [] },
           })),
         });
@@ -2079,6 +2081,7 @@ function smokeJsonResponse(
         });
       }
       return jsonResult({
+        releaseProvenance: { kind: "REGISTRY" },
         related: args.verbose ? { totalCount: 0, advisories: [] } : undefined,
         summary: {
           unknownVulnerabilityCount: 0,
@@ -2094,6 +2097,7 @@ function smokeJsonResponse(
       if (args.omit_bodies === true) return jsonResult({ entries: {} });
       if (args.target === "npm:express@5.2.1") {
         return jsonResult({
+          releaseProvenance: { kind: "REGISTRY" },
           mode: "exact",
           statements: { items: [], coverage: [] },
           entries: {
@@ -2121,6 +2125,8 @@ function smokeJsonResponse(
         summary: {},
         reviews: [
           {
+            currentReleaseProvenance: { kind: "REGISTRY" },
+            targetReleaseProvenance: { kind: "REGISTRY" },
             changelog: {
               statements: {
                 selection: "focused",

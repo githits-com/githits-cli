@@ -34,3 +34,17 @@ presenting a prefix as an exact published version.
 
 Hosted MCP receives this guidance after its server adopts a released
 `@githits/mcp` package and deploys it.
+
+## Go release provenance
+
+Package overview, direct vulnerability checks (including batch items), upgrade
+review, and exact-version changelog use the backend's selected release identity.
+The two sides of an upgrade have independent provenance. The client requests
+identity on the first report page where it can be used. Changelog ranges have
+no single selected release and carry no provenance.
+
+A repository tag proves the source for the root Go module at a commit. Text
+shows the exact tag ref and the same compact repository and commit display used
+by source tools. JSON preserves the full commit and qualified ref. Published
+releases have `{"kind":"REGISTRY"}` in JSON. Unknown provenance is omitted, and
+the advisory verdict and coverage continue to come from their own evidence.

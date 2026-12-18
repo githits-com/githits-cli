@@ -15,6 +15,10 @@ import {
   buildLifecyclePayload,
   formatVulnerabilityLifecycle,
 } from "./package-lifecycle-response.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
@@ -304,17 +308,29 @@ export async function renderVulnerabilityBatch(
     if (json) {
       const { lifecycle: raw, ...facts } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
+      const releaseProvenance = projectReleaseProvenance(
+        item.releaseProvenance,
+      );
       return {
         target,
+        ...(releaseProvenance ? { releaseProvenance } : {}),
         assessment: lifecycle ? { ...facts, lifecycle } : facts,
       };
     }
     if (complete(assessment)) checked++;
+    const request = params.targets[
+      i
+    ] as VulnerabilityBatchParams["targets"][number];
+    const provenance = formatReleaseProvenance(
+      item.releaseProvenance,
+      `${request.registry.toLowerCase()}:${request.name}`,
+    );
     return [
       heading,
+      ...(provenance ? wrapTerminalProse(provenance, options.width) : []),
       ...assessmentLines(
         assessment,
-        params.targets[i] as VulnerabilityBatchParams["targets"][number],
+        request,
         options.surface,
         verbose,
         options.width ?? 80,

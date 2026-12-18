@@ -792,6 +792,14 @@ describe("assessment projection breadth", () => {
   it("requests only target reasons for compact upgrade text and none for compact JSON", () => {
     for (const single of [true, false]) {
       const query = packageUpgradeSummaryQuery(single, true);
+      for (const text of [true, false]) {
+        const selection = packageUpgradeSummaryQuery(single, text);
+        expect(
+          selection.match(
+            /(?:current|target)ReleaseProvenance \{ kind repoUrl gitRef commitSha \}/g,
+          ),
+        ).toHaveLength(2);
+      }
       expect(query.match(/assessmentReasons/g)).toHaveLength(1);
       expect(query).toMatch(
         /target \{[^}]*advisories \{[^}]*assessmentReasons/,
@@ -809,6 +817,17 @@ describe("assessment projection breadth", () => {
       changelogLimit: 20,
       changelogView: "triage",
     };
+    for (const changelogView of ["triage", "text", "json"] as const) {
+      const selection = packageUpgradeReviewQuery({ ...params, changelogView });
+      expect(
+        selection.match(
+          /(?:current|target)ReleaseProvenance \{ kind repoUrl gitRef commitSha \}/g,
+        ),
+      ).toHaveLength(2);
+      expect(selection.indexOf("targetReleaseProvenance")).toBeLessThan(
+        selection.indexOf("security {"),
+      );
+    }
     const query = packageUpgradeReviewQuery(params);
     expect(query).toMatch(/unknownDetails\s*\{\s*section code message\s*\}/);
     expect(query).not.toContain("retryable");
@@ -872,7 +891,12 @@ it.each(["json", "triage", "text"] as const)(
 describe("summary wire projection", () => {
   for (const size of [1, 30]) {
     it(`requests only the needed evidence at ${size} positions`, async () => {
-      const row = review(evidence(2));
+      const currentReleaseProvenance = { kind: "REGISTRY" } as const;
+      const row = {
+        ...review(evidence(2)),
+        currentReleaseProvenance,
+        targetReleaseProvenance: null,
+      };
       if (size > 1) Reflect.deleteProperty(row.changelog.statements, "items");
       const { compact, requests } = setup([initial(Array(size).fill(row))], {
         packages: Array(size).fill(identity),
@@ -909,6 +933,10 @@ describe("summary wire projection", () => {
       expect(request.query.includes("items {")).toBe(size === 1);
       expect(request.query.includes("entries {")).toBe(size === 1);
       expect(result.reviews).toHaveLength(size);
+      expect(result.reviews[0]?.currentReleaseProvenance).toEqual(
+        currentReleaseProvenance,
+      );
+      expect(result.reviews[0]).not.toHaveProperty("targetReleaseProvenance");
       expect(result.reviews[0]?.changelog.statements?.matchingCount).toBe(2);
       expect(result.reviews[0]?.changelog.statements?.items?.length).toBe(
         size === 1 ? 2 : undefined,

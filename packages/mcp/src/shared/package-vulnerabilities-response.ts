@@ -67,6 +67,10 @@ import {
   formatVulnerabilityLifecycle,
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import type {
   AdvisoryScopeLabel,
   PackageVulnerabilitiesFilterEcho,
@@ -265,6 +269,7 @@ export interface LeanBundledAdvisoryGroup extends BundledGroupIdentity {
 }
 
 export interface LeanVulnerabilityReport {
+  releaseProvenance?: NonNullable<VulnerabilityReport["releaseProvenance"]>;
   lifecycle?: LeanPackageLifecycle;
   paginationComplete?: false;
   related?: {
@@ -335,6 +340,8 @@ export function buildPackageVulnerabilitiesSuccessPayload(
       pkg.version,
     ),
   };
+  const provenance = projectReleaseProvenance(report.releaseProvenance);
+  if (provenance) payload.releaseProvenance = provenance;
   if (security?.upstreamAdvisories !== undefined)
     payload.upstreamAdvisories = security.upstreamAdvisories;
   const lifecycle = buildLifecyclePayload(report.lifecycle, options.verbose);
@@ -1391,6 +1398,8 @@ export function formatPackageVulnerabilitiesTerminal(
         useColors,
       )
     : undefined;
+  const provenance = formatReleaseProvenance(payload.releaseProvenance);
+  const releaseLines = provenance ? wrapTerminalProse(provenance, width) : [];
   const filterLines = formatFilterLines(payload.filter);
   const filteredZero =
     !!payload.filter?.minSeverity &&
@@ -1439,7 +1448,7 @@ export function formatPackageVulnerabilitiesTerminal(
   if (payload.summary.total === 0) {
     const lines = [headerLine];
     if (requestedLine) lines.push(requestedLine);
-    lines.push(...filterLines);
+    lines.push(...releaseLines, ...filterLines);
     if (filteredZero) {
       const affected = payload.summary.affected === true;
       const upstreamMatches = !!payload.upstreamAdvisories?.entries.length;
@@ -1535,7 +1544,7 @@ export function formatPackageVulnerabilitiesTerminal(
   const blocks: string[] = [];
   const headerBlock: string[] = [headerLine];
   if (requestedLine) headerBlock.push(requestedLine);
-  headerBlock.push(...filterLines);
+  headerBlock.push(...releaseLines, ...filterLines);
   headerBlock.push(formatSummaryLine(payload, useColors, width));
   const selectedAdvisoryCount = payload.advisories?.length ?? 0;
   const selectedCountLine = formatSelectedAdvisoryCountLine(
