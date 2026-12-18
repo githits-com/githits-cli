@@ -254,7 +254,7 @@ it("distinguishes missing commit analysis from missing classification notices", 
   ).toEqual(["reviews.0.changelog.analysis"]);
 });
 
-it("keeps resolver replay gaps and numeric transport precision explicit", () => {
+it("requires exact resolver addresses and isolates secondary identity and numeric precision", () => {
   expect(parseCliSmokeArgs(["--case", "resolve_target"]).caseName).toBe(
     "resolve_target",
   );
@@ -281,38 +281,37 @@ it("keeps resolver replay gaps and numeric transport precision explicit", () => 
     ],
   };
   const comparison = compareResolveTargetJson(actual, expected);
-  expect(comparison.locators.get(replay)).toBe(canonical);
-  expect(comparison.known).toHaveLength(4);
-  expect(comparison.unexpected).toEqual([]);
-  expect(compareResolveTargetJson(expected, expected).known).toEqual([]);
-  const edited = structuredClone(actual);
-  if (!edited.candidates[0]) throw new Error("missing resolver fixture");
-  edited.candidates[0].stars = 10;
-  edited.candidates[0].score = 0.91;
-  expect(compareResolveTargetJson(edited, expected).unexpected).toEqual([
-    "candidates.0.score",
-    "candidates.0.stars",
+  expect(comparison.unexpected).toEqual([
+    "best",
+    "protectedMatches.0",
+    "candidates.0.target",
+    "candidates.0.canonicalKey",
   ]);
+  expect(comparison.known).toEqual(["candidates.0.score (wire rounding)"]);
+  expect(compareResolveTargetJson(expected, expected)).toEqual({
+    known: [],
+    unexpected: [],
+  });
+  const matching = {
+    ...expected,
+    candidates: [
+      { target: replay, score: 0.91, repositoryUrl: replay, stars: 10 },
+    ],
+  };
+  expect(compareResolveTargetJson(matching, expected)).toEqual({
+    known: ["candidates.0.canonicalKey"],
+    unexpected: ["candidates.0.score", "candidates.0.stars"],
+  });
   const referenceText = `Targets:\n  1. ${replay} [exact] · repository · repo ${replay}\n`;
-  const actualText = `Targets:\n  1. ${canonical} [exact] · repository · repo ${replay}\n`;
   expect(
-    compareResolveTargetText(actualText, referenceText, comparison.locators)
-      .unexpected,
+    compareResolveTargetText(
+      referenceText.replace(replay, canonical),
+      referenceText,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareResolveTargetText(referenceText, referenceText).unexpected,
   ).toEqual([]);
-  expect(
-    compareResolveTargetText(
-      actualText.trimEnd(),
-      referenceText,
-      comparison.locators,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
-  expect(
-    compareResolveTargetText(
-      actualText.replace(`repo ${replay}`, `repo ${canonical}`),
-      referenceText,
-      comparison.locators,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
 });
 
 it("keeps unavailable changelog generation separate from release evidence", () => {

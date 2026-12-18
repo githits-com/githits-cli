@@ -429,11 +429,12 @@ use its shared JSON projection. Text requests select details and availability;
 verbose text and JSON also select ranking. JSON uses lowercase registry names
 and writes whole ranking values as integers within the JavaScript safe integer
 range. Fractional scores retain the supplied value. The result preserves public
-canonical identities and source-owned ambiguity, confidence, and malicious-content
+replay addresses and source-owned ambiguity, confidence, and malicious-content
 decisions. Use `next_target()` for direct continuation, which requires a
 nonambiguous exact or high best match with an allowed malicious-content decision
-and a target accepted by native search. Distinct replay locators and Pub filter
-admission remain public API gaps.
+and a target accepted by native search. The Pub registry filter uses the same
+request as other package registries. A separate canonical key cannot be
+reconstructed from a replay URL.
 
 The native CLI command is `resolve` and the stdio tool is `resolve_target`.
 They share candidate grouping, evidence and safety gates. The formatter uses
