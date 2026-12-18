@@ -6037,13 +6037,8 @@ export function createPackageIntelligenceGraphQLError(
       );
 
     case "UNSUPPORTED_REGISTRY":
-      return new PackageIntelligenceValidationError(message);
     case "VALIDATION_ERROR":
-      return new PackageIntelligenceValidationError(
-        extensions?.reason === "stale_cursor"
-          ? "Invalid pagination cursor. Rerun the original request to restart without the cursor."
-          : message,
-      );
+      return new PackageIntelligenceValidationError(message);
 
     case "DOCUMENTATION_SECTION_UNRESOLVED":
       return new PackageIntelligenceDocumentationSectionUnresolvedError(

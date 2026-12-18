@@ -42,8 +42,7 @@ tags where applicable. A tag-only entry shows its tag and short commit. A releas
 can also carry an explanation of why its tag could not be verified or why project
 tag notes could not be attributed to a published module. JSON keeps the full
 tag identity and reason codes where present. Exact selected-release provenance
-belongs to the report envelope. If the service rejects a stale release cursor,
-the validation message tells the caller to restart without it.
+belongs to the report envelope.
 
 | CLI / MCP | View |
 | --- | --- |

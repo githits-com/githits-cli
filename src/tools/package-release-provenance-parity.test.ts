@@ -210,10 +210,10 @@ it.each([tag, registry, undefined])(
             ),
           ).toBe(releaseProvenance === tag);
           expect(text).toContain(
-            "replacements can change the code built. Check replacements for example.org/one, example.org/two, example.org/three, example.org/four, example.org/five and more.",
+            "When this is the main module, go.mod replacements can change the code used. Check replacements for example.org/one, example.org/two, example.org/three, example.org/four, example.org/five and more.",
           );
           expect(text).toContain(
-            "exclusions can block versions in the graph. Check exclusions for example.org/blocked before pinning versions.",
+            "When this is the main module, go.mod exclusions can block listed versions. Check exclusions for example.org/blocked before pinning.",
           );
           expect(text).toContain(
             "Malformed go.mod requirements were skipped. Check go.mod for missing dependencies.",
@@ -394,13 +394,13 @@ it.each(["range", "upgrade", "detailed upgrade"] as const)(
             "1.31.3-rc.2 | ambiguous tag (competing v-prefixed spelling)",
           );
           expect(text).toContain(
-            "1.31.3-rc.1 | project tag could not be verified (retry)",
+            "1.31.3-rc.1 | project tag notes omitted (tag unverified, retry)",
           );
           expect(text).toContain(
-            "1.31.3-beta.3 | published checkout could not be verified",
+            "1.31.3-beta.3 | project tag notes omitted (published checkout unverified)",
           );
           expect(text).toContain(
-            "1.31.3-beta.2 | project tag uses a different checkout",
+            "1.31.3-beta.2 | project tag notes omitted (different checkout)",
           );
           expect(text).not.toMatch(/1\.31\.3-beta\.[01] \|/);
           expect(

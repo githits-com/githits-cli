@@ -233,7 +233,9 @@ it.each([true, false])(
   },
 );
 
-it("tells callers how to recover from a stale release cursor", async () => {
+it("preserves the service's restart guidance for stale release cursors", async () => {
+  const message =
+    "The after cursor is invalid for this query. Start a new page without the after cursor.";
   const service = new PackageIntelligenceServiceImpl(
     "https://example.test",
     createMockTokenProvider(),
@@ -241,7 +243,7 @@ it("tells callers how to recover from a stale release cursor", async () => {
       Response.json({
         errors: [
           {
-            message: "Invalid continuation",
+            message,
             extensions: { code: "VALIDATION_ERROR", reason: "stale_cursor" },
           },
         ],
@@ -252,9 +254,7 @@ it("tells callers how to recover from a stale release cursor", async () => {
       registry: "GO",
       packageName: "example/project",
     }),
-  ).rejects.toThrow(
-    "Invalid pagination cursor. Rerun the original request to restart without the cursor.",
-  );
+  ).rejects.toThrow(message);
 });
 
 describe("changelog view projections", () => {

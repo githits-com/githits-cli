@@ -1005,8 +1005,9 @@ Analyses dependencies for a package on npm, PyPI, Hex, Crates, NuGet, Maven, Zig
 
 **Go dependency evidence.** A repository-tag root shows the tag, repository and
 commit. The report flags replacements or exclusions the declared graph did not
-apply and malformed requirements it skipped. Text describes their effects and
-what to check. JSON preserves `releaseProvenance` and the codes, paths, truncation
+apply and malformed requirements it skipped. Text explains what to check when
+building the inspected module as the main module. JSON preserves
+`releaseProvenance` and the codes, paths, truncation
 flags and original messages in `limitations`.
 
 **Lifecycle filter.** `-l, --lifecycle <phases>` accepts a comma-separated list of canonical lowercase tokens (`runtime`, `development`, `build`, `peer`, `optional`). Uppercase and whitespace are tolerated. The filter only affects `dependencyGroups`; `direct[]` and `transitive[]` are returned regardless. Unknown tokens are rejected with `INVALID_ARGUMENT` and the canonical list.

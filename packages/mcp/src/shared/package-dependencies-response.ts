@@ -968,9 +968,9 @@ function formatDependencyLimitation(limitation: DependencyLimitation): string {
     : "";
   switch (limitation.code) {
     case "REPLACEMENT_NOT_APPLIED":
-      return `go.mod replacements can change the code built. Check replacements${modules}.`;
+      return `When this is the main module, go.mod replacements can change the code used. Check replacements${modules}.`;
     case "EXCLUSION_NOT_APPLIED":
-      return `go.mod exclusions can block versions in the graph. Check exclusions${modules} before pinning versions.`;
+      return `When this is the main module, go.mod exclusions can block listed versions. Check exclusions${modules} before pinning.`;
     case "INCOMPLETE_REQUIREMENTS":
       return "Malformed go.mod requirements were skipped. Check go.mod for missing dependencies.";
   }

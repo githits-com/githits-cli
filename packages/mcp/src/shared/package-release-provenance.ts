@@ -71,10 +71,10 @@ export function formatChangelogReleaseEvidence(
   }
   switch (entry?.projectTagUnavailableReason) {
     case "TAG_UNAVAILABLE":
-      return "project tag could not be verified (retry)";
+      return "project tag notes omitted (tag unverified, retry)";
     case "PUBLICATION_UNVERIFIED":
-      return "published checkout could not be verified";
+      return "project tag notes omitted (published checkout unverified)";
     case "DIFFERENT_CHECKOUT":
-      return "project tag uses a different checkout";
+      return "project tag notes omitted (different checkout)";
   }
 }
