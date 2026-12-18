@@ -937,10 +937,10 @@ When a new tool lands with both MCP and CLI surfaces:
 `pkg_upgrade_review` and `githits pkg upgrade-review` use the same pure
 human-readable formatter. The CLI supplies `process.stdout.columns` and ANSI
 enablement; MCP supplies no ANSI and uses the formatter's 80-column default.
-The two surfaces use host-specific expansion and retry syntax. Text keeps
-copyable commands on their own lines even when they exceed the display width. Check compact
-and verbose views independently. Compare ordered summary JSON including
-effective checks, filtered counts, uncertainty and bounded examples. Compare
+The two surfaces use host-specific expansion and retry syntax. TypeScript text
+keeps copyable commands on their own lines even when they exceed the display
+width. Check compact and verbose views independently. Compare ordered summary
+JSON including effective checks, filtered counts, uncertainty and bounded examples. Compare
 detailed evidence with `--verbose --json` and `verbose: true, format: "json"`.
 See the [migration guide](pkg-upgrade-review.md#compact-json-for-triage).
 

@@ -56,7 +56,7 @@ const GENERATION_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
 
 const PENDING_GENERATION_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["generating", "GitHits commit analysis is queued or running."],
-  ["budget", "GitHits commit analysis hasn't been queued."],
+  ["budget", "GitHits couldn't queue or confirm commit analysis."],
 ]);
 
 interface ChangelogRetry {
@@ -71,6 +71,7 @@ export interface ChangelogAnalysisNotice {
     | "commit_analysis_incomplete"
     | "commit_analysis_unavailable";
   message: string;
+  reason?: string;
   retry?: ChangelogRetry;
 }
 
@@ -109,6 +110,7 @@ export function buildChangelogAnalysisNotices(
       notices.push({
         version,
         kind: "commit_analysis_incomplete",
+        reason: generation.reason ?? undefined,
         message:
           PENDING_GENERATION_MESSAGES.get(generation.reason ?? "") ??
           "GitHits didn't finish checking the commits.",
@@ -120,6 +122,7 @@ export function buildChangelogAnalysisNotices(
       notices.push({
         version,
         kind: "commit_analysis_unavailable",
+        reason: generation.reason ?? undefined,
         message: `Commit-based changelog analysis was unavailable${reason ? ` (${reason})` : ""}.`,
       });
     }

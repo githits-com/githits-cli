@@ -1175,6 +1175,7 @@ describe("complete statement CLI/MCP parity", () => {
       }),
       expect.objectContaining({
         kind: "commit_analysis_unavailable",
+        reason: "no_step",
         count: 427,
         version: "427",
         lastVersion: "1",
@@ -1187,6 +1188,30 @@ describe("complete statement CLI/MCP parity", () => {
     ).toHaveLength(1);
     expect(text).not.toContain("no_step");
     expect(text).toContain("427 releases");
+  });
+  it("keeps distinct unknown generation reasons in compact JSON without leaking them into text", async () => {
+    const { service, response } = evidenceService();
+    const coverage = response.reviews[0]!.changelog.statements!.coverage;
+    coverage.splice(
+      0,
+      1,
+      ...["future_reason_a", "future_reason_b"].map((reason, index) => ({
+        ...coverage[0]!,
+        version: index === 0 ? "5.0.0" : "4.21.2",
+        generation: { status: "NOT_GENERATED" as const, reason },
+      })),
+    );
+    const spec = "npm:express@4.18.0..5.0.0";
+    const deps = cliDeps({ packageIntelligenceService: service });
+    const { json } = await mcpJson(args, service);
+    expect(await cliJson(spec, {}, deps)).toEqual(json);
+    expect(json).toHaveProperty("reviews.0.changelog.analysis", [
+      expect.objectContaining({ reason: "future_reason_a", count: 1 }),
+      expect.objectContaining({ reason: "future_reason_b", count: 1 }),
+    ]);
+    const text = await mcpText(args, service);
+    expect(text).not.toContain("future_reason_");
+    expect(text).toContain("2 releases (5.0.0 ... 4.21.2)");
   });
   it("preserves generated statement and coverage evidence across CLI and MCP", async () => {
     const { service, response } = evidenceService();

@@ -469,7 +469,7 @@ describe("complete statement evidence view", () => {
   });
   it.each([
     ["PENDING", "generating", "GitHits commit analysis is queued or running."],
-    ["PENDING", "budget", "GitHits commit analysis hasn't been queued."],
+    ["PENDING", "budget", "GitHits couldn't queue or confirm commit analysis."],
     ["PENDING", "future_reason", "GitHits didn't finish checking the commits."],
     ["NOT_GENERATED", "no_repository", "no linked source repository"],
     ["NOT_GENERATED", "unsupported_host", "unsupported source repository"],

@@ -303,10 +303,11 @@ export async function renderUpgradeReview(
 
 type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
 
-/** Group by the producer's explanation. Keep a single actionable retry per group. */
+/** Group by explanation, preserving distinct source reasons in JSON. */
 function summaryNotices(
   notices: ChangelogAnalysisNotice[] | undefined,
   target: string,
+  preserveReasons: boolean,
 ) {
   if (!notices?.length) return undefined;
   const groups = new Map<
@@ -314,7 +315,11 @@ function summaryNotices(
     ChangelogAnalysisNotice & { count: number; lastVersion: string }
   >();
   for (const notice of notices) {
-    const key = `${notice.kind}:${notice.message}`;
+    const key = JSON.stringify([
+      notice.kind,
+      notice.message,
+      preserveReasons ? notice.reason : undefined,
+    ]);
     const group = groups.get(key);
     if (!group)
       groups.set(key, { ...notice, count: 1, lastVersion: notice.version });
@@ -516,6 +521,7 @@ function summarizeReview(
         summaryNotices(
           buildChangelogAnalysisNotices(e.coverage, `${registryName}:${name}`),
           targetVersion,
+          !text,
         ),
       statements: e && {
         selection,
