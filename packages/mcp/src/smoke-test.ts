@@ -1,3 +1,5 @@
+import { assertDisagreementIds } from "./smoke-advisory-assertions.js";
+
 export interface McpSmokeToolResult {
   content?: unknown;
   isError?: boolean;
@@ -672,6 +674,13 @@ export function assertSinglePackageOverview(
     `${context}: expected the requested package target`,
   );
   assertRecord(item.info, context);
+  if (item.info.vulnerabilities !== undefined) {
+    assertRecord(item.info.vulnerabilities, context);
+    assertDisagreementIds(
+      item.info.vulnerabilities.versionCommitDisagreementIds,
+      context,
+    );
+  }
   return item.info;
 }
 
@@ -1440,6 +1449,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
+    assertDisagreementIds(
+      row.assessment.versionCommitDisagreementIds,
+      "batch assessment",
+    );
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
@@ -1466,6 +1479,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   assertRecord(vulnsJson, "pkg_vulns json");
   assertRecord(vulnsJson.summary, "vulnerability summary");
+  assertDisagreementIds(
+    vulnsJson.summary.versionCommitDisagreementIds,
+    "vulnerability summary",
+  );
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
@@ -1906,6 +1923,16 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg_upgrade_review json missing first review");
+  assertRecord(firstUpgradeReview.security, "pkg_upgrade_review security");
+  for (const side of ["current", "target"] as const) {
+    const assessment = firstUpgradeReview.security[side];
+    if (assessment === undefined) continue;
+    assertRecord(assessment, `pkg_upgrade_review ${side}`);
+    assertDisagreementIds(
+      assessment.versionCommitDisagreementIds,
+      `pkg_upgrade_review ${side}`,
+    );
+  }
   assertRecord(firstUpgradeReview.changelog, "pkg_upgrade_review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

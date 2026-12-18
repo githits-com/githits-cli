@@ -26,6 +26,7 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  versionCommitDisagreementLines,
 } from "./vulnerability-assessment.js";
 
 interface Batch {
@@ -211,6 +212,15 @@ function assessmentLines(
   const output = lines.map((line) =>
     wrapTerminalProse(sanitizeTerminalText(line), width).join("\n"),
   );
+  output.splice(
+    summaryEnd,
+    0,
+    ...versionCommitDisagreementLines(a.versionCommitDisagreementIds, {
+      surface,
+      width,
+      verbose,
+    }),
+  );
   if (disagreement && !a.findings.some(matches)) {
     output.splice(
       summaryEnd,
@@ -302,11 +312,21 @@ export async function renderVulnerabilityBatch(
     }
     const { assessment } = item;
     if (json) {
-      const { lifecycle: raw, ...facts } = assessment;
+      const {
+        lifecycle: raw,
+        versionCommitDisagreementIds,
+        ...facts
+      } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
       return {
         target,
-        assessment: lifecycle ? { ...facts, lifecycle } : facts,
+        assessment: {
+          ...facts,
+          ...(lifecycle ? { lifecycle } : {}),
+          ...(versionCommitDisagreementIds?.length
+            ? { versionCommitDisagreementIds }
+            : {}),
+        },
       };
     }
     if (complete(assessment)) checked++;

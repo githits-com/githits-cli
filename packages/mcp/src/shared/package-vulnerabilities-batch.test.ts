@@ -282,6 +282,61 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
     }
 });
 
+it("attaches version and commit disagreements to the matching batch position only", async () => {
+  const ids = ["CVE-2026-0123"];
+  const assessment = {
+    version: "1.0.0",
+    assessmentStatus: "non_affecting",
+    assessmentComplete: true,
+    assessmentReasons: [],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    findings: [],
+    upgradePaths: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      { assessment: { ...assessment, versionCommitDisagreementIds: [] } },
+      { assessment: { ...assessment, versionCommitDisagreementIds: ids } },
+      { assessment },
+    ],
+  });
+  const targets = ["npm:glob@1.0.0", "npm:axios@1.0.0", "npm:express@1.0.0"];
+  for (const verbose of [false, true]) {
+    for (const surface of ["cli", "mcp"] as const) {
+      const { output } = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(targets, { verbose }),
+        { surface, width: 48 },
+      );
+      const [first, second, third] = output.split(/\[\d+\] npm:/).slice(1);
+      expect(first).not.toContain("Sources disagree");
+      expect(second?.replace(/\s+/g, " ")).toContain(
+        "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123.",
+      );
+      const followUp =
+        surface === "cli"
+          ? "githits vulns --verbose --json -- 'CVE-2026-0123'"
+          : "https://www.cve.org/CVERecord?id=CVE-2026-0123";
+      expect(second?.split("\n").includes(followUp)).toBe(verbose);
+      if (surface === "mcp") expect(output).not.toContain("githits vulns");
+      expect(third).not.toContain("Sources disagree");
+      const json = await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(targets, { verbose, json: true }),
+        { surface },
+      );
+      expect(
+        JSON.parse(json.output).results.map(
+          (row: { assessment: { versionCommitDisagreementIds?: string[] } }) =>
+            row.assessment.versionCommitDisagreementIds,
+        ),
+      ).toEqual([undefined, ids, undefined]);
+    }
+  }
+});
+
 it("ties each reviewed fix to an affected exact match only with the package reason", async () => {
   const finding = {
     osvId: "GHSA-right",

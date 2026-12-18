@@ -69,6 +69,7 @@ import {
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
+  versionCommitDisagreementLines,
 } from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
@@ -110,6 +111,7 @@ export interface LeanVulnerabilities {
   assessmentStatus?: string;
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  versionCommitDisagreementIds?: string[];
   corpusChecks?: CorpusEvidence;
   coverageGaps?: VulnerabilityCoverageGap[];
   unknownVulnerabilityCount?: number;
@@ -352,6 +354,9 @@ function buildVulnerabilities(
       : {}),
     ...(security.assessmentReasons !== undefined
       ? { assessmentReasons: security.assessmentReasons }
+      : {}),
+    ...(security.versionCommitDisagreementIds?.length
+      ? { versionCommitDisagreementIds: security.versionCommitDisagreementIds }
       : {}),
     ...(security.corpusChecks?.length
       ? { corpusChecks: corpusEvidence(security.corpusChecks, compact) }
@@ -614,6 +619,13 @@ function formatAdvisoryCoverage(
     assessment.coverageGaps,
   );
   if (notice) lines.push(reviewedFixPointer(lean, surface, width));
+  lines.push(
+    ...versionCommitDisagreementLines(assessment.versionCommitDisagreementIds, {
+      surface,
+      width,
+      verbose,
+    }),
+  );
   if (
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)

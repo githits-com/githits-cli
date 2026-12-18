@@ -9,6 +9,7 @@ import {
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
 import exampleDisplayContract from "../packages/core-internal/src/services/fixtures/example-display-contract.json";
+import { assertDisagreementIds } from "../packages/mcp/src/smoke-advisory-assertions.js";
 import { runAuthLifecycleSmoke } from "./cli-smoke-auth.ts";
 import { runLoginSmoke } from "./cli-smoke-login.ts";
 import { readMcpContract, withMcpClient } from "./mcp-call.ts";
@@ -2771,6 +2772,19 @@ async function runUpgradeReviewCliSubset(
           actual.summary.total === identities.length,
           `${context}: incorrect review count`,
         );
+        for (const row of actual.reviews) {
+          assertRecord(row, context);
+          assertRecord(row.security, context);
+          for (const side of ["current", "target"] as const) {
+            const assessment = row.security[side];
+            if (assessment === undefined) continue;
+            assertRecord(assessment, context);
+            assertDisagreementIds(
+              assessment.versionCommitDisagreementIds,
+              `${context} ${side}`,
+            );
+          }
+        }
         if (!mcp.verbose) {
           assert(actual.view === "summary", context);
           for (const row of actual.reviews) {
@@ -4457,6 +4471,10 @@ async function runVulnerabilityCliSubset(
         } else if (format === "json") {
           assertRecord(observed, context);
           assertRecord(observed.summary, context);
+          assertDisagreementIds(
+            observed.summary.versionCommitDisagreementIds,
+            context,
+          );
           if (sample.spec === bundled) {
             assert(
               observed.summary.regularAffectedVulnerabilityCount === 0,
@@ -4546,6 +4564,7 @@ async function runVulnerabilityCliSubset(
       `${context}: missing ordered batch results`,
     );
     for (const { assessment } of report.results.slice(0, 2)) {
+      assertDisagreementIds(assessment.versionCommitDisagreementIds, context);
       if (
         assessment.coverageGaps.some(
           (gap: { advisoryId?: string }) => gap.advisoryId,
@@ -6901,6 +6920,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
+    assertDisagreementIds(
+      row.assessment.versionCommitDisagreementIds,
+      "batch assessment",
+    );
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
@@ -6924,6 +6947,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   assertRecord(vulnsJson, "pkg vulns json");
   assertRecord(vulnsJson.summary, "vulnerability summary");
+  assertDisagreementIds(
+    vulnsJson.summary.versionCommitDisagreementIds,
+    "vulnerability summary",
+  );
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
@@ -7279,6 +7306,16 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg upgrade-review json missing first review");
+  assertRecord(firstUpgradeReview.security, "pkg upgrade-review security");
+  for (const side of ["current", "target"] as const) {
+    const assessment = firstUpgradeReview.security[side];
+    if (assessment === undefined) continue;
+    assertRecord(assessment, `pkg upgrade-review ${side}`);
+    assertDisagreementIds(
+      assessment.versionCommitDisagreementIds,
+      `pkg upgrade-review ${side}`,
+    );
+  }
   assertRecord(firstUpgradeReview.changelog, "pkg upgrade-review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

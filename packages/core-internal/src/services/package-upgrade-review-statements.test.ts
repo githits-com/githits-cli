@@ -799,6 +799,16 @@ describe("assessment projection breadth", () => {
       expect(packageUpgradeSummaryQuery(single, false)).not.toContain(
         "assessmentReasons",
       );
+      for (const targetReasons of [false, true]) {
+        const query = packageUpgradeSummaryQuery(single, targetReasons);
+        expect(query.match(/\bversionCommitDisagreementIds\b/g)).toHaveLength(
+          2,
+        );
+        for (const side of ["current", "target"])
+          expect(query).toMatch(
+            new RegExp(`${side} \\{[^{}]*versionCommitDisagreementIds`),
+          );
+      }
     }
   });
   it("keeps generic detail messages in compact text but omits unused retryability and advisory assessment fields", () => {
@@ -823,6 +833,14 @@ describe("assessment projection breadth", () => {
     expect(
       packageUpgradeReviewQuery({ ...params, changelogView: "json" }),
     ).toContain("retryable");
+    for (const changelogView of ["triage", "text", "json"] as const) {
+      const query = packageUpgradeReviewQuery({ ...params, changelogView });
+      expect(query.match(/\bversionCommitDisagreementIds\b/g)).toHaveLength(2);
+      for (const side of ["current", "target"])
+        expect(query).toMatch(
+          new RegExp(`${side} \\{[^{}]*versionCommitDisagreementIds`),
+        );
+    }
   });
 });
 
@@ -870,6 +888,73 @@ it.each(["json", "triage", "text"] as const)(
 );
 
 describe("summary wire projection", () => {
+  for (const compact of [false, true]) {
+    it(`retains each side's range evidence and tolerates older schemas (compact=${compact})`, async () => {
+      const row = review(evidence(1));
+      const summary = {
+        affectedCount: 0,
+        unknownVulnerabilityCount: 0,
+        nonAffectingCount: 1,
+        allCount: 1,
+        advisories: [],
+      };
+      Object.assign(row.security, {
+        current: {
+          ...summary,
+          version: identity.currentVersion,
+          versionCommitDisagreementIds: [],
+        },
+        target: {
+          ...summary,
+          version: identity.targetVersion,
+          versionCommitDisagreementIds: ["CVE-2026-0123"],
+        },
+      });
+      const ready = setup([initial([row])]);
+      const result = await (compact ? ready.compact() : ready.run());
+      expect(
+        result.reviews[0]?.security.current?.versionCommitDisagreementIds,
+      ).toEqual([]);
+      expect(
+        result.reviews[0]?.security.target?.versionCommitDisagreementIds,
+      ).toEqual(["CVE-2026-0123"]);
+
+      for (const side of ["current", "target"] as const)
+        Reflect.deleteProperty(
+          row.security[side]!,
+          "versionCommitDisagreementIds",
+        );
+      const older = setup([
+        {
+          errors: [
+            {
+              message:
+                'Cannot query field "versionCommitDisagreementIds" on type "UpgradeSide".',
+            },
+            {
+              message:
+                'Cannot query field "versionCommitDisagreementIds" on type "UpgradeSide".',
+            },
+          ],
+        },
+        initial([row]),
+      ]);
+      const legacy = await (compact ? older.compact() : older.run());
+      expect(
+        legacy.reviews[0]?.security.current?.versionCommitDisagreementIds,
+      ).toBeUndefined();
+      expect(
+        legacy.reviews[0]?.security.target?.versionCommitDisagreementIds,
+      ).toBeUndefined();
+      expect(older.requests).toHaveLength(2);
+      expect(older.requests[1]?.query).toBe(
+        older.requests[0]?.query.replaceAll("versionCommitDisagreementIds", ""),
+      );
+      expect(older.requests[1]?.variables).toEqual(
+        older.requests[0]?.variables,
+      );
+    });
+  }
   for (const size of [1, 30]) {
     it(`requests only the needed evidence at ${size} positions`, async () => {
       const row = review(evidence(2));

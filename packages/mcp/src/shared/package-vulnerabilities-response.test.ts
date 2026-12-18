@@ -45,6 +45,54 @@ function zeroVulnsFixture(): VulnerabilityReport {
   };
 }
 
+it("shows range disagreements on zero-result reports, including filtered reports", () => {
+  const ids = ["CVE-2026-0123"];
+  for (const versionCommitDisagreementIds of [ids, [], undefined]) {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentStatus: "NON_AFFECTING",
+      assessmentComplete: true,
+      unknownVulnerabilityCount: 0,
+      nonAffectingVulnerabilityCount: 1,
+      allVulnerabilityCount: 1,
+      ...(versionCommitDisagreementIds === undefined
+        ? {}
+        : { versionCommitDisagreementIds }),
+    });
+    const filter = { minSeverity: "high" } as const;
+    for (const compactJson of [true, false]) {
+      const { summary } = buildPackageVulnerabilitiesSuccessPayload(report, {
+        compactJson,
+        filter,
+      });
+      expect(summary.total).toBe(0);
+      expect(summary.unknownVulnerabilityCount).toBe(0);
+      expect(summary.versionCommitDisagreementIds).toEqual(
+        versionCommitDisagreementIds?.length ? ids : undefined,
+      );
+      for (const surface of ["cli", "mcp"] as const) {
+        const output = formatPackageVulnerabilitiesTerminal(report, {
+          surface,
+          verbose: !compactJson,
+          filter,
+          terminalWidth: 48,
+        });
+        if (versionCommitDisagreementIds?.length) {
+          expect(output.replace(/\s+/g, " ")).toContain(
+            "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123.",
+          );
+          const followUp =
+            surface === "cli"
+              ? "githits vulns --verbose --json -- 'CVE-2026-0123'"
+              : "https://www.cve.org/CVERecord?id=CVE-2026-0123";
+          expect(output.split("\n").includes(followUp)).toBe(!compactJson);
+          if (surface === "mcp") expect(output).not.toContain("githits vulns");
+        } else expect(output).not.toContain("Sources disagree");
+      }
+    }
+  }
+});
+
 function transitiveVulnerabilityFixture(): VulnerabilityReport {
   return {
     package: { name: "express", registry: "NPM", version: "5.2.1" },

@@ -1442,3 +1442,54 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
       );
     }
 });
+
+it("shows range disagreements for zero affected advisories in text and JSON", () => {
+  const ids = ["CVE-2026-0123", "GHSA-3g3m-2fjr-6pw4"];
+  for (const versionCommitDisagreementIds of [ids, [], undefined]) {
+    const fixture = happyFixture();
+    fixture.security = {
+      vulnerabilityCount: 0,
+      unknownVulnerabilityCount: 0,
+      hasCurrentVulnerabilities: false,
+      assessmentStatus: "NON_AFFECTING",
+      assessmentComplete: true,
+      ...(versionCommitDisagreementIds === undefined
+        ? {}
+        : { versionCommitDisagreementIds }),
+    };
+    for (const verbose of [false, true]) {
+      const { vulnerabilities } = buildPackageSummarySuccessPayload(fixture, {
+        verbose,
+      });
+      expect(vulnerabilities?.total).toBe(0);
+      expect(vulnerabilities?.versionCommitDisagreementIds).toEqual(
+        versionCommitDisagreementIds?.length ? ids : undefined,
+      );
+      for (const surface of ["cli", "mcp"] as const) {
+        const output = formatPackageSummaryTerminal(fixture, {
+          surface,
+          verbose,
+          terminalWidth: 48,
+        });
+        if (versionCommitDisagreementIds?.length) {
+          expect(output.replace(/\s+/g, " ")).toContain(
+            "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123, GHSA-3g3m-2fjr-6pw4.",
+          );
+          const followUp =
+            surface === "cli"
+              ? "githits vulns --verbose --json -- 'CVE-2026-0123' 'GHSA-3g3m-2fjr-6pw4'"
+              : "https://www.cve.org/CVERecord?id=CVE-2026-0123";
+          expect(output.split("\n").includes(followUp)).toBe(verbose);
+          if (surface === "mcp") {
+            expect(
+              output.includes(
+                "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4",
+              ),
+            ).toBe(verbose);
+            expect(output).not.toContain("githits vulns");
+          }
+        } else expect(output).not.toContain("Sources disagree");
+      }
+    }
+  }
+});
