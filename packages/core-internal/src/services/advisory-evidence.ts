@@ -13,9 +13,9 @@ export const PROJECT_FIELDS =
 export const COMPACT_CORPUS_FIELDS =
   "corpusChecks { corpus state acquisitionStatus }";
 export const VERSION_COMMIT_DISAGREEMENT_FIELD = "versionCommitDisagreementIds";
-export const versionCommitDisagreementIdsSchema = z
-  .array(z.string())
-  .optional();
+export const versionCommitDisagreementIdsSchema: z.ZodType<
+  string[] | undefined
+> = z.array(z.string()).optional();
 
 export interface CorpusCheck {
   corpus: string;
