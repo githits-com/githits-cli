@@ -415,6 +415,12 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(parsed.query).toContain(
       "corpusChecks { corpus state acquisitionStatus lastSuccessAt lastFullSuccessAt }",
     );
+    expect(
+      parsed.query.match(/\bversionCommitDisagreementIds\b/g),
+    ).toHaveLength(1);
+    expect(parsed.query).toMatch(
+      /security \{[^{}]*versionCommitDisagreementIds/,
+    );
     expect(parsed.query).toContain("identifiedExpression");
     expect(parsed.query).not.toContain("publishedArtifacts");
     expect(parsed.query).not.toContain("packageSummary");
@@ -463,6 +469,12 @@ describe("PackageIntelligenceServiceImpl", () => {
       /identifiedExpression|publisherEvidence|publishedArtifacts/,
     );
     expect(parsed.variables.includeVerboseFields).toBe(false);
+    expect(
+      parsed.query.match(/\bversionCommitDisagreementIds\b/g),
+    ).toHaveLength(1);
+    expect(parsed.query).toMatch(
+      /security \{[^{}]*versionCommitDisagreementIds/,
+    );
     expect(parsed.query).toContain(
       "versionCount @include(if: $includeVerboseFields)",
     );
@@ -4586,6 +4598,8 @@ describe("packageSummaryBatch", () => {
       expect(query).toContain(
         "query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFields: Boolean!)",
       );
+      expect(query.match(/\bversionCommitDisagreementIds\b/g)).toHaveLength(1);
+      expect(query).toMatch(/security \{[^{}]*versionCommitDisagreementIds/);
       expect(query).toContain(
         !includeVerboseFields || compactJson
           ? "corpusChecks { corpus state acquisitionStatus }"
@@ -4613,10 +4627,11 @@ describe("packageSummaryBatch", () => {
       expect(query.includes("authority")).toBe(includeVerboseFields);
       // Static field counts are a growth alarm, not the server's weighted cost.
       // Count this operation's selections, excluding arguments, directives,
-      // fragment type conditions and aliases.
+      // fragment type conditions, aliases and the zero-cost disagreement field.
       const fields = query
         .slice(query.indexOf("{"))
         .replace(/@include|\([^)]*\)|\.\.\. on \w+|\w+:/g, "")
+        .replace(/\bversionCommitDisagreementIds\b/g, "")
         .match(/\w+/g);
       expect(
         fields?.length,
@@ -4893,6 +4908,64 @@ describe("packageSummaryBatch", () => {
 
 describe("advisory schema rollout", () => {
   const ENDPOINT = "https://example.com";
+  it("replays one operation without both rejected advisory fields on an older schema", async () => {
+    const queries: string[] = [];
+    const fetchFn = asFetchFn(async (_url: string, init?: RequestInit) => {
+      queries.push(JSON.parse(String(init?.body)).query);
+      return queries.length === 1
+        ? jsonResponse(
+            {
+              errors: ["corpusChecks", "versionCommitDisagreementIds"].map(
+                (field) => ({
+                  message: `Cannot query field "${field}" on type "PackageInfoSecurity".`,
+                }),
+              ),
+            },
+            400,
+          )
+        : jsonResponse(HAPPY_BODY);
+    });
+    const service = new PackageIntelligenceServiceImpl(
+      ENDPOINT,
+      createMockTokenProvider(),
+      fetchFn,
+    );
+    const result = await service.packageSummary({
+      registry: "NPM",
+      packageName: "express",
+    });
+    expect(result.security).toBeDefined();
+    expect(result.security?.versionCommitDisagreementIds).toBeUndefined();
+    expect(queries).toHaveLength(2);
+    expect(queries[1]).toBe(
+      queries[0]?.replace(
+        /corpusChecks \{[^}]+\}|versionCommitDisagreementIds/g,
+        "",
+      ),
+    );
+  });
+
+  it.each([[[]], [["CVE-2026-0123"]]])(
+    "keeps the package assessment field as supplied (%j)",
+    async (versionCommitDisagreementIds) => {
+      const body = structuredClone(HAPPY_BODY);
+      Object.assign(body.data.packageInfo.security, {
+        versionCommitDisagreementIds,
+      });
+      const service = new PackageIntelligenceServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(async () => jsonResponse(body)),
+      );
+      const result = await service.packageSummary({
+        registry: "NPM",
+        packageName: "express",
+      });
+      expect(result.security?.versionCommitDisagreementIds).toEqual(
+        versionCommitDisagreementIds,
+      );
+    },
+  );
   it.each(["overview", "vulnerabilities"])(
     "replays only the rejected %s selection",
     async (mode) => {

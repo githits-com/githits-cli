@@ -89,6 +89,7 @@ import {
   noSeverityMatch,
   reviewedFixNotice,
   severityFilterHint,
+  versionCommitDisagreementLines,
 } from "./vulnerability-assessment.js";
 
 export type VulnSeverityLabel = "critical" | "high" | "medium" | "low";
@@ -202,6 +203,7 @@ export interface LeanVulnerabilitySummary {
   feedFreshness?: "unknown";
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
+  versionCommitDisagreementIds?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
   coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
@@ -571,6 +573,9 @@ function buildSummary(
       summary.corpusChecks = corpusEvidence(security.corpusChecks, compact);
     if (!compact || security.assessmentReasons?.length)
       summary.assessmentReasons = security.assessmentReasons;
+    if (security.versionCommitDisagreementIds?.length)
+      summary.versionCommitDisagreementIds =
+        security.versionCommitDisagreementIds;
     if (security.coverageGaps?.length)
       summary.coverageGaps = security.coverageGaps;
     if (security.coverageNextSteps?.length)
@@ -1337,7 +1342,7 @@ export function formatPackageVulnerabilitiesTerminal(
   );
   const gaps = payload.summary.coverageGaps ?? [];
   const gapCount = gaps.length;
-  const assessmentNotice = [
+  const assessmentNotices = [
     ...notices,
     ...(report.paginationComplete === false
       ? [
@@ -1375,9 +1380,14 @@ export function formatPackageVulnerabilitiesTerminal(
           ),
         ]
       : []),
-  ]
-    .flatMap((line) => wrapTerminalProse(line, width))
-    .join("\n");
+  ];
+  const assessmentNotice = [
+    ...versionCommitDisagreementLines(
+      payload.summary.versionCommitDisagreementIds,
+      width,
+    ),
+    ...assessmentNotices.flatMap((line) => wrapTerminalProse(line, width)),
+  ].join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,
     width,

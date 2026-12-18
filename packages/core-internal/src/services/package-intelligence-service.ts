@@ -42,6 +42,8 @@ import {
   type CorpusCheck,
   corpusChecksSchema,
   postAdvisoryQuery,
+  VERSION_COMMIT_DISAGREEMENT_FIELD,
+  versionCommitDisagreementIdsSchema,
 } from "./advisory-evidence.js";
 import {
   ADVISORY_PUBLICATIONS_FIELDS,
@@ -263,6 +265,7 @@ export interface VulnerabilityOverview {
 }
 
 export interface PackageSecurityOverview {
+  versionCommitDisagreementIds?: string[];
   /** Combined confirmed findings for the matched selected release. */
   vulnerabilityCount?: number;
   /** Native package-wide history, independently optional. */
@@ -425,6 +428,7 @@ export interface VulnerabilitySecurityDetails {
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
   coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
+  versionCommitDisagreementIds?: string[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
@@ -562,6 +566,7 @@ export interface PackageUpgradeAdvisorySummary {
 }
 
 export interface PackageUpgradeVersionVulnerabilitySummary {
+  versionCommitDisagreementIds?: string[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
   version: string;
@@ -1495,6 +1500,7 @@ const packageInfoSecuritySchema = z.object({
   assessmentStatus: z.string(),
   assessmentComplete: z.boolean(),
   assessmentReasons: z.array(z.string()),
+  versionCommitDisagreementIds: versionCommitDisagreementIdsSchema,
   corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
@@ -1742,7 +1748,7 @@ query PackageInfoOverview(
       }
     }
     security {
-      selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
+      selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons ${VERSION_COMMIT_DISAGREEMENT_FIELD}
       ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
@@ -1851,6 +1857,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentStatus
         assessmentComplete
         assessmentReasons
+        ${VERSION_COMMIT_DISAGREEMENT_FIELD}
         ${overviewCorpusFields(params)}
         ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
@@ -2668,6 +2675,7 @@ const packageUpgradeAdvisorySchema = z.object({
 
 const packageUpgradeVersionVulnerabilitySummarySchema = z
   .object({
+    versionCommitDisagreementIds: versionCommitDisagreementIdsSchema,
     unknownVulnerabilityCount: z
       .number()
       .int()
@@ -3031,8 +3039,7 @@ export function packageUpgradeSummaryQuery(
   includeTargetReasons = false,
 ): string {
   const lifecycle = lifecycleFields("json");
-  const version =
-    "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
+  const version = `version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount ${VERSION_COMMIT_DISAGREEMENT_FIELD}`;
   return `query PackageUpgradeReview($packages:[PackageUpgradeReviewPackageInput!]!, $selection:UpgradeEvidenceSelection!,
  $includeTransitiveSecurity:Boolean!, $includeDependencyIssues:Boolean!, $minSeverity:Float, $changelogLimit:Int!) {
  packageUpgradeReview(packages:$packages,includeTransitiveSecurity:$includeTransitiveSecurity,minSeverity:$minSeverity,changelogLimit:$changelogLimit){
@@ -3224,6 +3231,7 @@ query PackageUpgradeReview(
           unknownVulnerabilityCount
           assessmentStatus
           allCount
+          ${VERSION_COMMIT_DISAGREEMENT_FIELD}
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
@@ -3239,6 +3247,7 @@ query PackageUpgradeReview(
           unknownVulnerabilityCount
           assessmentStatus
           allCount
+          ${VERSION_COMMIT_DISAGREEMENT_FIELD}
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
@@ -4322,6 +4331,8 @@ export class PackageIntelligenceServiceImpl
                     assessmentStatus: assessment.assessmentStatus,
                     assessmentComplete: assessment.assessmentComplete,
                     assessmentReasons: assessment.assessmentReasons,
+                    versionCommitDisagreementIds:
+                      assessment.versionCommitDisagreementIds,
                     corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
                     unknownVulnerabilityCount:
@@ -4742,7 +4753,7 @@ export class PackageIntelligenceServiceImpl
     const selection = params.changesSelection ?? "all";
     let response: PkgseerGraphqlResponse;
     try {
-      response = await postPkgseerGraphql({
+      response = await postAdvisoryQuery({
         endpointUrl: this.endpointUrl,
         token,
         query,

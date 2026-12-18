@@ -1442,3 +1442,44 @@ it("explains a source disagreement without declaring incomplete coverage", () =>
       );
     }
 });
+
+it("shows range disagreements for zero affected advisories in text and JSON", () => {
+  const ids = ["CVE-2026-0123", "GHSA-3g3m-2fjr-6pw4"];
+  for (const versionCommitDisagreementIds of [ids, [], undefined]) {
+    const fixture = happyFixture();
+    fixture.security = {
+      vulnerabilityCount: 0,
+      unknownVulnerabilityCount: 0,
+      hasCurrentVulnerabilities: false,
+      assessmentStatus: "NON_AFFECTING",
+      assessmentComplete: true,
+      ...(versionCommitDisagreementIds === undefined
+        ? {}
+        : { versionCommitDisagreementIds }),
+    };
+    for (const verbose of [false, true]) {
+      const { vulnerabilities } = buildPackageSummarySuccessPayload(fixture, {
+        verbose,
+      });
+      expect(vulnerabilities?.total).toBe(0);
+      expect(vulnerabilities?.versionCommitDisagreementIds).toEqual(
+        versionCommitDisagreementIds?.length ? ids : undefined,
+      );
+      for (const surface of ["cli", "mcp"] as const) {
+        const output = formatPackageSummaryTerminal(fixture, {
+          surface,
+          verbose,
+          terminalWidth: 48,
+        });
+        if (versionCommitDisagreementIds?.length) {
+          expect(output.replace(/\s+/g, " ")).toContain(
+            "Sources disagree on this release: advisory version ranges exclude it, but commit ranges include its commit. Check: CVE-2026-0123, GHSA-3g3m-2fjr-6pw4.",
+          );
+          expect(output.split("\n")).toContain(
+            "githits vulns -- CVE-2026-0123 GHSA-3g3m-2fjr-6pw4",
+          );
+        } else expect(output).not.toContain("Sources disagree");
+      }
+    }
+  }
+});

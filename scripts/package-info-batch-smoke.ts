@@ -109,6 +109,7 @@ function fixtureInfo(target: Target, detailed: boolean): object {
             assessmentStatus: "UNKNOWN",
             assessmentComplete: false,
             assessmentReasons: ["MISSING_RANGES", "SOURCE_INCOMPLETE"],
+            versionCommitDisagreementIds: ["CVE-2026-0123"],
             affectedVulnerabilityCount: 0,
             unknownVulnerabilityCount: 1,
             coverageGaps: [
@@ -267,6 +268,10 @@ try {
   assert.deepEqual(results[1].details.availablePackageVersions, ["4.21.2"]);
   assert.equal(results[2].info.requestedVersion, "2.32");
   assert.equal(results[2].info.version, "2.32.5");
+  assert.deepEqual(
+    results[2].info.vulnerabilities.versionCommitDisagreementIds,
+    ["CVE-2026-0123"],
+  );
   assert.equal(
     results[2].info.vulnerabilities.coverageGaps[0].reason,
     "missing_ranges",
@@ -293,6 +298,13 @@ try {
 
   const mixedText = await oneRequest(false, () => cli(asOptions(targets), 1));
   const mixedMcpText = await oneRequest(false, () => mcp({ targets }));
+  for (const text of [mixedText.stdout, mixedMcpText]) {
+    assert.match(
+      text.replace(/\s+/g, " "),
+      /Sources disagree on this release: .*Check: CVE-2026-0123\./,
+    );
+    assert.match(text, /^githits vulns -- CVE-2026-0123$/m);
+  }
   for (const output of [mixedText.stdout, mixedMcpText]) {
     assert.match(output, /Version not found/);
     assert.match(output, /^\[3\] pypi:requests @ 2\.32\.5/m);

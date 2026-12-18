@@ -1831,6 +1831,76 @@ it("uses target advisory reasons only for compact upgrade text", async () => {
   );
 });
 
+it("preserves version and commit disagreements independently on both upgrade sides", async () => {
+  const cve = ["CVE-2026-0123"];
+  const ghsa = ["GHSA-3g3m-2fjr-6pw4"];
+  for (const [currentIds, targetIds] of [
+    [cve, ghsa],
+    [[], undefined],
+    [undefined, []],
+  ] as const) {
+    const backend = structuredClone(backendResponse);
+    const { security } = backend.reviews[0]!;
+    for (const [side, ids] of [
+      ["current", currentIds],
+      ["target", targetIds],
+    ] as const) {
+      Object.assign(security[side]!, {
+        affectedCount: 0,
+        unknownVulnerabilityCount: 0,
+        assessmentStatus: "NON_AFFECTING",
+        advisories: [],
+        ...(ids === undefined ? {} : { versionCommitDisagreementIds: ids }),
+      });
+    }
+    const service = createMockPackageIntelligenceService({
+      packageUpgradeReview: async () => backend,
+      packageUpgradeSummary: async () => backend,
+    });
+    for (const verbose of [false, true]) {
+      const request = buildPackageUpgradeReviewRequest({
+        registry: "npm",
+        packageName: "zod",
+        currentVersion: "4.3.6",
+        targetVersion: "4.4.3",
+        verbose,
+      });
+      for (const surface of ["cli", "mcp"] as const) {
+        const output = await renderUpgradeReview(service, request, {
+          surface,
+          terminalWidth: 48,
+          json: false,
+        });
+        for (const [version, ids] of [
+          ["4.3.6", currentIds],
+          ["4.4.3", targetIds],
+        ] as const) {
+          const text = output.replace(/\s+/g, " ");
+          if (ids?.length) {
+            expect(text).toContain(
+              `Sources disagree on ${version}: advisory version ranges exclude it, but commit ranges include its commit. Check: ${ids[0]}.`,
+            );
+            expect(output.split("\n").map((line) => line.trim())).toContain(
+              `githits vulns -- ${ids[0]}`,
+            );
+          } else expect(text).not.toContain(`Sources disagree on ${version}`);
+        }
+        const json = JSON.parse(
+          await renderUpgradeReview(service, request, { surface, json: true }),
+        );
+        expect(
+          json.reviews[0].security.current.versionCommitDisagreementIds,
+        ).toEqual(currentIds?.length ? cve : undefined);
+        expect(
+          json.reviews[0].security.target.versionCommitDisagreementIds,
+        ).toEqual(targetIds?.length ? ghsa : undefined);
+        expect(json.reviews[0].security.current.affectedCount).toBe(0);
+        expect(json.reviews[0].security.target.affectedCount).toBe(0);
+      }
+    }
+  }
+});
+
 it("distinguishes known target findings from fixes that could not be checked", async () => {
   const backend = structuredClone(backendResponse);
   const component = {

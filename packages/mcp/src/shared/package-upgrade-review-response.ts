@@ -59,6 +59,7 @@ import {
   noSeverityMatch,
   reviewedFixNotice,
   severityFilterHint,
+  versionCommitDisagreementLines,
 } from "./vulnerability-assessment.js";
 
 export type VersionDelta =
@@ -86,6 +87,7 @@ export interface UpgradeAdvisorySummary {
 export interface VersionVulnerabilitySummary {
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;
+  versionCommitDisagreementIds?: string[];
   version: string;
   publishedAt?: string;
   deprecated?: boolean;
@@ -366,6 +368,7 @@ function summarizeReview(
       unknownVulnerabilityCount,
       assessmentStatus,
       allCount,
+      versionCommitDisagreementIds,
     } = v;
     const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
     return {
@@ -378,6 +381,9 @@ function summarizeReview(
       unknownVulnerabilityCount,
       assessmentStatus,
       allCount,
+      ...(versionCommitDisagreementIds?.length
+        ? { versionCommitDisagreementIds }
+        : {}),
       ...(legacy
         ? { deprecated: true, deprecationReason: v.deprecationReason }
         : {}),
@@ -715,7 +721,15 @@ function compactText(
     for (const side of ["current", "target"] as const) {
       const v = s[side];
       if (!v) continue;
-      const target = `${id}@${side === "current" ? r.currentVersion : r.targetVersion}`;
+      const version = side === "current" ? r.currentVersion : r.targetVersion;
+      const target = `${id}@${version}`;
+      lines.push(
+        ...versionCommitDisagreementLines(
+          v.versionCommitDisagreementIds,
+          width - 2,
+          version,
+        ).map((notice) => `  ${notice}`),
+      );
       if (v.coverageIncomplete)
         line(
           side === "current"
@@ -1010,6 +1024,9 @@ function normaliseBackendVersionVulnerabilitySummary(
     affectedCount: summary.affectedCount,
     unknownVulnerabilityCount: summary.unknownVulnerabilityCount,
     assessmentStatus: summary.assessmentStatus,
+    ...(summary.versionCommitDisagreementIds?.length
+      ? { versionCommitDisagreementIds: summary.versionCommitDisagreementIds }
+      : {}),
     nonAffectingCount: summary.nonAffectingCount,
     allCount: summary.allCount,
     advisories: summary.advisories.map(normaliseBackendAdvisory),
@@ -1574,6 +1591,13 @@ function formatVulnerabilitySection(
     ["Target", security.target],
   ] as const) {
     if (!summary) continue;
+    lines.push(
+      ...versionCommitDisagreementLines(
+        summary.versionCommitDisagreementIds,
+        width - 2,
+        summary.version,
+      ).map((notice) => `  ${notice}`),
+    );
     const unknown = summary.unknownVulnerabilityCount ?? 0;
     const uncertainty = formatAssessmentUncertainty(
       summary.assessmentStatus,
@@ -2177,6 +2201,16 @@ function formatBatchTriage(
       `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
     if (!options.verbose) {
+      for (const [, summary] of assessments) {
+        if (!summary) continue;
+        lines.push(
+          ...versionCommitDisagreementLines(
+            summary.versionCommitDisagreementIds,
+            width - 4,
+            summary.version,
+          ).map((notice) => `    ${notice}`),
+        );
+      }
       lines.push(
         ...formatReviewLifecycle(review, width - 4, options, true).map(
           (line) => `    ${line}`,

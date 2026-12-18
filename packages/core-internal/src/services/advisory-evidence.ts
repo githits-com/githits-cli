@@ -12,6 +12,10 @@ export const PROJECT_FIELDS =
 
 export const COMPACT_CORPUS_FIELDS =
   "corpusChecks { corpus state acquisitionStatus }";
+export const VERSION_COMMIT_DISAGREEMENT_FIELD = "versionCommitDisagreementIds";
+export const versionCommitDisagreementIdsSchema = z
+  .array(z.string())
+  .optional();
 
 export interface CorpusCheck {
   corpus: string;
@@ -49,19 +53,23 @@ export async function postAdvisoryQuery(
   if (response.status !== 200 && response.status !== 400) return response;
   const result = validationFailure.safeParse(response.parsedBody);
   if (!result.success) return response;
-  for (const fields of [CORPUS_FIELDS, COMPACT_CORPUS_FIELDS, PROJECT_FIELDS]) {
-    const field = fields.split(" ")[0];
-    if (
-      request.query.includes(fields) &&
-      result.data.errors.every(({ message }) =>
-        message.startsWith(`Cannot query field "${field}" on type "`),
-      )
-    ) {
-      return postPkgseerGraphql({
-        ...request,
-        query: request.query.replaceAll(fields, ""),
-      });
-    }
+  const selections = [
+    CORPUS_FIELDS,
+    COMPACT_CORPUS_FIELDS,
+    PROJECT_FIELDS,
+    VERSION_COMMIT_DISAGREEMENT_FIELD,
+  ];
+  let query = request.query;
+  for (const { message } of result.data.errors) {
+    const selection = selections.find(
+      (fields) =>
+        request.query.includes(fields) &&
+        message.startsWith(
+          `Cannot query field "${fields.split(" ")[0]}" on type "`,
+        ),
+    );
+    if (!selection) return response;
+    query = query.replaceAll(selection, "");
   }
-  return response;
+  return postPkgseerGraphql({ ...request, query });
 }
