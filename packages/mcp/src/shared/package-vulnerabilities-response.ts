@@ -1588,7 +1588,7 @@ export function formatPackageVulnerabilitiesTerminal(
       inlineDetails
         ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
         : undefined,
-      upgradeReviewAction(payload, surface, width, bundledBlock?.reviewTarget),
+      upgradeReviewAction(payload, surface, bundledBlock?.reviewTarget),
     ].filter(Boolean);
     if (actions.length) blocks.push(actions.join("\n"));
   }
@@ -3670,7 +3670,6 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 function upgradeReviewAction(
   payload: LeanVulnerabilityReport,
   surface: VulnerabilitiesTextSurface,
-  width: number,
   reviewTarget?: string,
 ): string | undefined {
   const { registry, name, version, upgradePaths } = payload;
@@ -3682,11 +3681,9 @@ function upgradeReviewAction(
       : undefined;
   if (surface === "cli")
     return `githits pkg upgrade-review ${shellQuoteExact(`${registry}:${name}@${version}`)} --to ${target === undefined ? "TARGET" : shellQuoteExact(target)}`;
-  return wrapTerminalProse(
+  return sanitizeTerminalText(
     `pkg_upgrade_review registry=${JSON.stringify(registry)} package_name=${JSON.stringify(name)} current_version=${JSON.stringify(version)} target_version=${JSON.stringify(target ?? "TARGET")}`,
-    width,
-    "  ",
-  ).join("\n");
+  );
 }
 
 function formatUpgradeFooter(paths: string[] | undefined): string | undefined {

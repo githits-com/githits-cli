@@ -923,6 +923,9 @@ When a new tool lands with both MCP and CLI surfaces:
 - **`filter.*` echo tracks explicit fields only.** Backend-default values never round-trip as caller intent. Exact mode echoes `filter.version`.
 - **`entries: { count, items }` shape.** Mirrors `runtime: {count, items}` from `pkg_deps`.
 - **Empty selections succeed.** `source: null` plus no entries is a successful empty timeline, not `NOT_FOUND`.
+- **Commit analysis notices.** Changelog and upgrade review share plain-language
+  explanations for known generation reasons. JSON coverage retains generation
+  codes, including new codes the formatter has yet to learn.
 - **`--verbose` / `--no-body` / `--json` interaction.** Default
   terminal output truncates each entry's body at 10 lines.
   `--verbose` lifts the cap (terminal-only). `--no-body` mirrors
@@ -934,9 +937,10 @@ When a new tool lands with both MCP and CLI surfaces:
 `pkg_upgrade_review` and `githits pkg upgrade-review` use the same pure
 human-readable formatter. The CLI supplies `process.stdout.columns` and ANSI
 enablement; MCP supplies no ANSI and uses the formatter's 80-column default.
-The two surfaces use host-specific expansion and retry syntax. Check compact
-and verbose views independently. Compare ordered summary JSON including
-effective checks, filtered counts, uncertainty and bounded examples. Compare
+The two surfaces use host-specific expansion and retry syntax. TypeScript text
+keeps copyable commands on their own lines even when they exceed the display
+width. Check compact and verbose views independently. Compare ordered summary
+JSON including effective checks, filtered counts, uncertainty and bounded examples. Compare
 detailed evidence with `--verbose --json` and `verbose: true, format: "json"`.
 See the [migration guide](pkg-upgrade-review.md#compact-json-for-triage).
 

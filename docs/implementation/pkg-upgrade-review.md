@@ -162,7 +162,8 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
   `riskCoverage` and analysis notices remain separate. Summary notices group
-  equal kinds and messages. `count`, `version` and `lastVersion` describe the
+  equal kinds and messages. TypeScript JSON also groups by generation reason.
+  `count`, `version` and `lastVersion` describe the
   affected releases in source order. A retry addresses the target when affected
   or the first affected release otherwise. Verbose preserves each notice.
 - `dependencyChanges.direct` counts added, changed and removed dependencies.
@@ -280,8 +281,10 @@ ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
 gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Native REST lacks those two fields. No claim about commit analysis
-can be inferred from missing evidence.
+version. Compact TypeScript JSON carries the original generation reason in
+`changelog.analysis[].reason` and keeps distinct reason codes in separate
+groups. Native REST lacks generation notices and latest version. No claim
+about commit analysis can be inferred from missing evidence.
 
 ## Verbose JSON migration
 
@@ -458,8 +461,9 @@ core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
 backend section, arbitrary code, message and optional retryability. Compact text
-shows readable section labels under Coverage gaps.
-Verbose text preserves section, code and message, including future codes and version suggestions.
+shows readable section labels under Coverage gaps. Verbose TypeScript text
+shows the same readable labels and preserves the message and version
+suggestions. The structured details in JSON retain the original codes.
 Retryability is selected for summaries and verbose JSON. Compact batch queries
 omit assessment details except for target reasons used in text.
 

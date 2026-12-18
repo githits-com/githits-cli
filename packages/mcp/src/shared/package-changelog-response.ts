@@ -367,12 +367,13 @@ export function formatPackageChangelogTerminal(
       coverage?.status === "without_notes" || entry.hasChangelog === false;
     for (const notice of envelope.analysis ?? []) {
       if (notice.version !== entry.version) continue;
-      for (const line of formatChangelogAnalysisNotice(
+      const [message, retry] = formatChangelogAnalysisNotice(
         notice,
         options.surface,
         noUpstreamNotes,
-      ))
-        prose(line, "  ");
+      );
+      prose(message, "  ");
+      if (retry) lines.push(`  ${retry}`);
     }
     lines.push(...formatChangelogGeneration(coverage, options));
     if (!items.length) {

@@ -800,7 +800,14 @@ describe("package upgrade review response", () => {
       ]),
       { terminalWidth: 30 },
     );
-    expect(long).toContain("    its bullet while");
+    const gap = long.split("Unknown evidence\n")[1]!.split("\n\n")[0]!;
+    const [first, ...continuation] = gap.split("\n");
+    expect(first).toStartWith("  - security: ");
+    expect(continuation.length).toBeGreaterThan(0);
+    expect(continuation.every((line) => line.startsWith("    "))).toBe(true);
+    expect(gap.replace(/\s+/g, " ")).toContain(
+      "wrap beneath its bullet while preserving the backend wording.",
+    );
     expect(long).toContain("GHSA-new");
     expect(long).toContain("npm:left-pad@1.0.0");
     expect(long).toContain("https://example.com/releases/4.4.3");
@@ -1071,6 +1078,18 @@ describe("complete upgrade statement presentation", () => {
     expect(text).toContain("Context truncated");
     expect(text).not.toContain("UNSELECTED FULL CONTEXT");
   });
+  it("labels the compact batch retry as a target-release action", () => {
+    const row = statementReview([]);
+    row.name = "@an-organization/a-package-with-a-long-descriptive-name";
+    row.changelog.riskCoverage.versionsNotAssessed = 2;
+    const batch = formatterResponse([row, formatterReview()]);
+    const text = formatPackageUpgradeReviewTerminal(batch, {
+      surface: "mcp",
+    });
+    expect(text.split("\n")).toContain(
+      `    For the target release, retry later with pkg_changelog {"target":"npm:${row.name}@${row.targetVersion}"}`,
+    );
+  });
   it.each(["focused", "actionable", "important", "all"] as const)(
     "always discloses effective selection %s even with no items",
     (selection) => {
@@ -1298,7 +1317,7 @@ describe("upgrade unknown vulnerability evidence", () => {
       );
       expect(text).toContain("Advisory has no affected ranges");
       expect(text).not.toContain("FUTURE_REASON");
-      expect(text).toContain("future_code");
+      expect(text).not.toContain("future_code");
       expect(text.split(message)).toHaveLength(2);
     }
   });
