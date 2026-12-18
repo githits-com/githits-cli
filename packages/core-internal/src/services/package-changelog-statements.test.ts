@@ -252,7 +252,9 @@ it("tells callers how to recover from a stale release cursor", async () => {
       registry: "GO",
       packageName: "example/project",
     }),
-  ).rejects.toThrow("Invalid pagination cursor. Restart without the cursor.");
+  ).rejects.toThrow(
+    "Invalid pagination cursor. Rerun the original request to restart without the cursor.",
+  );
 });
 
 describe("changelog view projections", () => {

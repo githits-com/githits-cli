@@ -765,7 +765,7 @@ function compactText(
   options: FormatPackageUpgradeReviewTerminalOptions,
 ): string {
   const width = normaliseTerminalWidth(options.terminalWidth);
-  const lines = batchReleaseNote(reviews, width);
+  const lines: string[] = [];
   const links = new AdvisoryPublicationLinks();
   const line = (value: string, indent: string = ""): void =>
     appendWrappedText(lines, indent, safeRiskText(value), width, indent + "  ");
@@ -964,6 +964,7 @@ function compactText(
     }
     if (e?.omittedCount) line(`+${e.omittedCount} more matching changes`);
   }
+  appendSection(lines, batchReleaseNote(reviews, width));
   appendSection(lines, links.format(width));
   const single = reviews.length === 1 ? reviews[0] : undefined;
   if (single?.security.target?.affectedCount) {

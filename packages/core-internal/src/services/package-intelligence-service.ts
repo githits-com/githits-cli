@@ -6041,7 +6041,7 @@ export function createPackageIntelligenceGraphQLError(
     case "VALIDATION_ERROR":
       return new PackageIntelligenceValidationError(
         extensions?.reason === "stale_cursor"
-          ? "Invalid pagination cursor. Restart without the cursor."
+          ? "Invalid pagination cursor. Rerun the original request to restart without the cursor."
           : message,
       );
 
