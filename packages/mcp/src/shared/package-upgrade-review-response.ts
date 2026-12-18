@@ -279,7 +279,11 @@ export async function renderUpgradeReview(
         ...args,
       )
     : await service.packageUpgradeReview(
-        { ...params, changelogView: "text" },
+        {
+          ...params,
+          changelogView: "text",
+          ...(output.json && { containedChangesView: "json" }),
+        },
         ...args,
       );
   const reviews = response.reviews.map((row) =>
@@ -402,6 +406,7 @@ function summarizeReview(
   const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
   const incomplete = (section: string): true | undefined =>
     incompleteCoverage(unknownDetails, section);
+  const targetObservations = sideObservations(s, "target");
   const assessment = (side: "current" | "target") => {
     const v = s[side];
     if (!v) return undefined;
@@ -412,7 +417,8 @@ function summarizeReview(
       allCount,
     } = v;
     const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
-    const advisories = sideObservations(s, side);
+    const advisories =
+      side === "target" ? targetObservations : sideObservations(s, side);
     return {
       affectedCount,
       coverageIncomplete: incomplete(
@@ -464,6 +470,22 @@ function summarizeReview(
         };
       },
     );
+  const supplementalTargets = text
+    ? new Set(
+        targetObservations
+          .filter(
+            ({ id, containedChanges }) =>
+              id &&
+              (containedChanges.items?.length ||
+                containedChanges.openChecks?.length) &&
+              !examples?.some((example) => example.id === id),
+          )
+          .map(({ id }) => id),
+      )
+    : undefined;
+  const displayedTargets =
+    (examples?.length ?? 0) +
+    (targets?.filter(({ id }) => supplementalTargets?.has(id)).length ?? 0);
   const t = s.transitive;
   const d = row.dependencyChanges?.direct;
   const e = c.statements;
@@ -539,7 +561,7 @@ function summarizeReview(
       notAddressedCount: s.notAddressed.length,
       targetExamples: examples?.length ? examples : undefined,
       targetExamplesOmitted: targets
-        ? Math.max(0, targets.length - 2)
+        ? targets.length - displayedTargets
         : undefined,
       transitive: t && {
         coverageIncomplete: incomplete("TRANSITIVE_SECURITY"),

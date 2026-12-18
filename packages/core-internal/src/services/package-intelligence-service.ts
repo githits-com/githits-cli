@@ -58,6 +58,7 @@ import {
   type AdvisoryContainedChanges,
   advisoryContainedChangesSchema,
   containedChangesSelection,
+  isUnavailableContainedChange,
 } from "./contained-changes.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
@@ -541,6 +542,8 @@ export interface PackageUpgradeReviewPackageParams {
 
 export interface PackageUpgradeReviewParams {
   verbose?: boolean;
+  /** Evidence projection for a compact JSON review using the detailed provider. */
+  containedChangesView?: "json";
   /** Host projection; compact batch text skips statement retrieval entirely. */
   changelogView?: "text" | "json" | "triage";
   /** CLI and MCP always supply the effective selection. */
@@ -3208,7 +3211,8 @@ export function packageUpgradeReviewQuery(
 ): string {
   const view = params.changelogView ?? "text";
   const changesView =
-    view === "json" ? "json" : params.verbose ? "verbose" : "compact";
+    params.containedChangesView ??
+    (view === "json" ? "json" : params.verbose ? "verbose" : "compact");
   const currentChanges = containedChangesSelection(
     "currentContainedChanges",
     changesView,
@@ -4095,6 +4099,14 @@ export class PackageIntelligenceServiceImpl
           throw malformedPackageBatch();
         const failures = new Map<number, Error>();
         for (const error of errors) {
+          if (
+            isUnavailableContainedChange(
+              error,
+              "packageVulnerabilitiesBatch",
+              rows,
+            )
+          )
+            continue;
           const mapped = this.createGraphQLError([error]);
           const [root, index, field] = error.path ?? [];
           if (
@@ -4754,13 +4766,21 @@ export class PackageIntelligenceServiceImpl
       options,
     );
     const parsed = summaryGraphQL.safeParse(response.parsedBody);
-    if (parsed.success && parsed.data.errors?.length)
-      throw this.createGraphQLError(parsed.data.errors);
-    if (!parsed.success || !parsed.data.data?.packageUpgradeReview)
+    if (!parsed.success)
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed upgrade summary response.",
       );
-    return parseUpgradeSummary(parsed.data.data.packageUpgradeReview, params);
+    const data = parsed.data.data?.packageUpgradeReview;
+    const errors = parsed.data.errors?.filter(
+      (error) =>
+        !isUnavailableContainedChange(error, "packageUpgradeReview", data),
+    );
+    if (errors?.length) throw this.createGraphQLError(errors);
+    if (!data)
+      throw new MalformedPackageIntelligenceResponseError(
+        "Malformed upgrade summary response.",
+      );
+    return parseUpgradeSummary(data, params);
   }
   private async fetchUpgradeReview(
     params: PackageUpgradeReviewParams,
@@ -4844,11 +4864,12 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
-    if (parsed.data.errors && parsed.data.errors.length > 0) {
-      throw this.createGraphQLError(parsed.data.errors);
-    }
-
     const data = parsed.data.data?.packageUpgradeReview;
+    const errors = parsed.data.errors?.filter(
+      (error) =>
+        !isUnavailableContainedChange(error, "packageUpgradeReview", data),
+    );
+    if (errors?.length) throw this.createGraphQLError(errors);
     if (!data) {
       throw new MalformedPackageIntelligenceResponseError(
         "Empty response from the package-intelligence service.",

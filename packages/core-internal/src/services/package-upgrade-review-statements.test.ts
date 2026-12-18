@@ -789,6 +789,43 @@ describe("upgrade assessment evidence", () => {
 });
 
 describe("assessment projection breadth", () => {
+  it("preserves upgrade rows when one selected containment read fails", async () => {
+    const row = review(evidence(1));
+    Reflect.set(row.security, "notAddressed", [
+      {
+        id: "GHSA-shared",
+        aliases: [],
+        fixedIn: [],
+        currentContainedChanges: null,
+        targetContainedChanges: {
+          items: [],
+          openChecks: [{ code: "BACKPORT_PENDING" }],
+        },
+      },
+    ]);
+    const body = initial([row]);
+    const error = {
+      path: [
+        "packageUpgradeReview",
+        "reviews",
+        0,
+        "security",
+        "notAddressed",
+        0,
+        "currentContainedChanges",
+      ],
+      message: "Supporting advisory data is temporarily unavailable.",
+      extensions: { code: "UPSTREAM_ERROR", retryable: true },
+    };
+    for (const mode of ["run", "compact"] as const) {
+      const { [mode]: call } = setup([{ ...body, errors: [error] }]);
+      const result = await call();
+      expect(result.reviews[0]!.security.notAddressed[0]).toMatchObject({
+        id: "GHSA-shared",
+        targetContainedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+      });
+    }
+  });
   it("selects side-bound containment in compact and detailed upgrade queries", () => {
     const params: PackageUpgradeReviewParams = {
       packages: [identity],
@@ -818,6 +855,15 @@ describe("assessment projection breadth", () => {
         }),
         "json",
         3,
+      ],
+      [
+        packageUpgradeReviewQuery({
+          ...params,
+          changelogView: "text",
+          containedChangesView: "json",
+        }),
+        "json",
+        2,
       ],
     ] as const) {
       const querySecurity = selectSecurity(query);

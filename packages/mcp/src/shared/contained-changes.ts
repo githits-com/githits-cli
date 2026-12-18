@@ -135,7 +135,20 @@ export function containedChangeLines(
       lines.push(`Release contains ${count}${example} ${itemText(first)}`);
     }
   }
-  if (changes?.openChecks?.length)
+  if (changes?.openChecks?.length) {
     lines.push(openCheckText(changes.openChecks));
+    if (verbose) {
+      const references = new Set<string>();
+      for (const { sourceId, referenceUrl } of changes.openChecks) {
+        if (referenceUrl && isPublicationUrl(referenceUrl)) {
+          const advisory = sourceId
+            ? ` (${sanitizeTerminalText(sourceId)})`
+            : "";
+          references.add(`Open check reference${advisory}: ${referenceUrl}`);
+        }
+      }
+      lines.push(...references);
+    }
+  }
   return lines;
 }

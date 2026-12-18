@@ -641,7 +641,7 @@ describe("ordinary package and Related output", () => {
       verbose: true,
       terminalWidth: 40,
     });
-    expect(verbose).toContain("Linked change still being checked");
+    expect(verbose).toContain("\n      Linked change still being checked.\n");
     expect(
       buildPackageVulnerabilitiesSuccessPayload(report)
         .bundledAdvisoryGroups?.[0],

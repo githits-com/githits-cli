@@ -104,6 +104,19 @@ it("groups mixed checks in one note and honors scheduled retries even for manual
   ]);
 });
 
+it("keeps the original and link for an open check in verbose text", () => {
+  const check = {
+    code: "LINKED_CHANGE_UNREADABLE",
+    sourceId: "GHSA-manual",
+    referenceUrl: "https://example.test/pull/42",
+  };
+  expect(containedChangeLines({ openChecks: [check, check] }, true)).toEqual([
+    "Linked change not verified. Check the linked pull request.",
+    "Open check reference (GHSA-manual): https://example.test/pull/42",
+  ]);
+  expect(containedChangeLines({ openChecks: [check] }, false)).toHaveLength(1);
+});
+
 it("keeps exact SHAs and omits nullable fields and empty lists in JSON", () => {
   const cases: Array<AdvisoryContainedChanges | null> = [
     null,

@@ -1,6 +1,36 @@
 import { z } from "zod";
+import type { PackageIntelligenceGraphQLResponseError } from "./package-intelligence-service.js";
 
-const itemSchema = z.object({
+interface ContainedChangeItem {
+  kind: string;
+  sourcePublisher?: string;
+  sourceId: string;
+  sourceUrl?: string;
+  referenceUrl?: string;
+  referenceRole: string;
+  linkedCommitSha: string;
+  containedCommitSha: string;
+  commitUrl?: string;
+  backportUrl?: string | null;
+}
+
+interface ContainedChangeCheck {
+  sourcePublisher?: string;
+  sourceId?: string;
+  referenceUrl?: string | null;
+  linkedCommitSha?: string | null;
+  code: string;
+  retryAt?: string | null;
+}
+
+/** A finding's release-bound observations in the requested projection. */
+export interface AdvisoryContainedChanges {
+  inspectedCommitSha?: string | null;
+  items?: ContainedChangeItem[];
+  openChecks?: ContainedChangeCheck[];
+}
+
+const itemSchema: z.ZodType<ContainedChangeItem> = z.object({
   kind: z.string(),
   sourcePublisher: z.string().optional(),
   sourceId: z.string(),
@@ -13,7 +43,7 @@ const itemSchema = z.object({
   backportUrl: z.string().nullish(),
 });
 
-const checkSchema = z.object({
+const checkSchema: z.ZodType<ContainedChangeCheck> = z.object({
   sourcePublisher: z.string().optional(),
   sourceId: z.string().optional(),
   referenceUrl: z.string().nullish(),
@@ -22,17 +52,15 @@ const checkSchema = z.object({
   retryAt: z.string().nullish(),
 });
 
-export const advisoryContainedChangesSchema = z
+export const advisoryContainedChangesSchema: z.ZodType<
+  AdvisoryContainedChanges | null | undefined
+> = z
   .object({
     inspectedCommitSha: z.string().nullish(),
     items: z.array(itemSchema).optional(),
     openChecks: z.array(checkSchema).optional(),
   })
   .nullish();
-
-export type AdvisoryContainedChanges = NonNullable<
-  z.infer<typeof advisoryContainedChangesSchema>
->;
 
 /** Select only the fields used by the text or JSON projection. */
 export function containedChangesSelection(
@@ -52,7 +80,34 @@ export function containedChangesSelection(
     }
     openChecks {
       code retryAt
-      ${view === "json" ? "sourcePublisher sourceId referenceUrl linkedCommitSha" : ""}
+      ${detailed ? "sourceId referenceUrl" : ""}
+      ${view === "json" ? "sourcePublisher linkedCommitSha" : ""}
     }
   }`;
+}
+
+/** An operational read failure on a nullable observation leaves its finding intact. */
+export function isUnavailableContainedChange(
+  error: PackageIntelligenceGraphQLResponseError,
+  root: string,
+  data: unknown,
+): boolean {
+  const { path, extensions } = error;
+  if (
+    extensions?.code !== "UPSTREAM_ERROR" ||
+    extensions.retryable !== true ||
+    path?.[0] !== root ||
+    ![
+      "containedChanges",
+      "currentContainedChanges",
+      "targetContainedChanges",
+    ].includes(String(path.at(-1)))
+  )
+    return false;
+  for (const key of path.slice(1)) {
+    if (data === null || typeof data !== "object" || !Object.hasOwn(data, key))
+      return false;
+    data = Reflect.get(data, key);
+  }
+  return data === null;
 }

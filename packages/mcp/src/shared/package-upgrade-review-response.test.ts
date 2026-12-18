@@ -1883,6 +1883,11 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       targetContainedChanges: target,
     },
   ];
+  row.security.target!.advisories = [
+    { id: "GHSA-top-1", severity: 10, aliases: [], fixedIn: [] },
+    { id: "GHSA-top-2", severity: 9, aliases: [], fixedIn: [] },
+    { id: "GHSA-shared", aliases: [], fixedIn: [] },
+  ];
   row.security.added = [
     {
       id: "GHSA-added",
@@ -1906,8 +1911,13 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       currentContainedChanges: empty,
     },
   ];
+  const packageUpgradeReview = mock(
+    async (
+      _params: import("@githits/core-internal").PackageUpgradeReviewParams,
+    ) => backend,
+  );
   const service = createMockPackageIntelligenceService({
-    packageUpgradeReview: async () => backend,
+    packageUpgradeReview,
   });
   for (const verbose of [false, true]) {
     const request = buildPackageUpgradeReviewRequest({
@@ -1943,6 +1953,7 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
         /Target GHSA-shared:\s+Release contains a linked change/,
       );
       expect(text).not.toContain("GHSA-empty");
+      expect(text).not.toContain("+1 more confirmed");
     }
     const json = JSON.parse(
       await renderUpgradeReview(service, request, { json: true }),
@@ -1958,6 +1969,10 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       });
       expect(security.removed[1]).not.toHaveProperty("currentContainedChanges");
     } else {
+      expect(packageUpgradeReview.mock.calls.at(-1)?.[0]).toMatchObject({
+        changelogView: "text",
+        containedChangesView: "json",
+      });
       expect(
         security.target.advisories[1].containedChanges.items[0]
           .containedCommitSha,
