@@ -321,10 +321,7 @@ export async function renderVulnerabilityBatch(
     const request = params.targets[
       i
     ] as VulnerabilityBatchParams["targets"][number];
-    const provenance = formatReleaseProvenance(
-      item.releaseProvenance,
-      `${request.registry.toLowerCase()}:${request.name}`,
-    );
+    const provenance = formatReleaseProvenance(item.releaseProvenance);
     return [
       heading,
       ...(provenance ? wrapTerminalProse(provenance, options.width) : []),

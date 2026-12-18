@@ -39,7 +39,7 @@ import {
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import {
-  formatReleaseProvenance,
+  formatReleaseTagSource,
   projectReleaseProvenance,
 } from "./package-release-provenance.js";
 import type {
@@ -698,11 +698,21 @@ function reviewReleaseLines(
   width: number,
   indent = "  ",
 ): string[] {
-  return [
-    formatReleaseProvenance(review.currentReleaseProvenance, "Current"),
-    formatReleaseProvenance(review.targetReleaseProvenance, "Target"),
-  ].flatMap((line) =>
-    line ? wrapTerminalProse(`${indent}${line}`, width, indent) : [],
+  const current = formatReleaseTagSource(review.currentReleaseProvenance);
+  const target = formatReleaseTagSource(review.targetReleaseProvenance);
+  if (!current && !target) return [];
+  const releases =
+    current && target
+      ? "either release"
+      : current
+        ? "the current release"
+        : "the target release";
+  const lines: string[] = [];
+  if (current) lines.push(`Current: ${current}`);
+  if (target) lines.push(`Target: ${target}`);
+  lines.push(`Go publishes no module version for ${releases}.`);
+  return lines.flatMap((line) =>
+    wrapTerminalProse(`${indent}${line}`, width, indent),
   );
 }
 

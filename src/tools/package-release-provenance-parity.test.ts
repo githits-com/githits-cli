@@ -31,7 +31,12 @@ const registry = {
   commitSha: null,
 } as const;
 
-function fixtures(releaseProvenance: PackageReleaseProvenance | null) {
+function fixtures(
+  releaseProvenance: PackageReleaseProvenance | null,
+  currentReleaseProvenance = releaseProvenance === tag
+    ? currentTag
+    : releaseProvenance,
+) {
   const pkg = { name, registry: "GO", version };
   const summary = {
     package: pkg,
@@ -73,8 +78,7 @@ function fixtures(releaseProvenance: PackageReleaseProvenance | null) {
           currentVersion: "1.31.3",
           targetVersion: version,
           versionDelta: "PATCH",
-          currentReleaseProvenance:
-            releaseProvenance === tag ? currentTag : releaseProvenance,
+          currentReleaseProvenance,
           targetReleaseProvenance: releaseProvenance,
           security: {
             ...review.security,
@@ -189,25 +193,26 @@ for (const [placement, tool, args, fields] of cases) {
         for (const rendered of [cliText, mcpText.content[0]?.text ?? ""]) {
           const text = rendered.replace(/\s+/g, " ");
           if (!hasTag) {
-            expect(text).not.toContain("Based on repository tag");
+            expect(text).not.toContain("repository tag");
+            expect(text).not.toContain("Go publishes no module version");
             continue;
           }
-          const prefix =
-            placement === "batch"
-              ? `go:${name}: `
-              : placement === "upgrade"
-                ? "Target: "
-                : "";
-          expect(text).toContain(
-            `${prefix}Based on repository tag refs/tags/1.31.4 at github:istio/istio@a079f649. Go publishes no module version for it.`,
-          );
-          if (placement === "upgrade")
+          expect(text).not.toContain("refs/tags/");
+          if (placement === "upgrade") {
             expect(text).toContain(
-              "Current: Based on repository tag refs/tags/1.31.3 at github:istio/istio@08b466bf.",
+              "Current: repository tag 1.31.3 at github:istio/istio@08b466bf Target: repository tag 1.31.4 at github:istio/istio@a079f649 Go publishes no module version for either release.",
             );
-          expect(text.match(/Based on repository tag/g)).toHaveLength(
-            placement === "batch" || placement === "upgrade" ? 2 : 1,
+          } else {
+            expect(rendered).toContain(
+              "Source: repository tag 1.31.4 at github:istio/istio@a079f649.\nGo publishes no module version for this release.",
+            );
+          }
+          expect(text.match(/Go publishes no module version/g)).toHaveLength(
+            placement === "batch" ? 2 : 1,
           );
+          if (placement === "batch") {
+            expect(rendered).not.toContain(`go:${name}: `);
+          }
         }
         const cliJson = JSON.parse(await runCli(true));
         const mcpJson = await mcp.handler(
@@ -242,3 +247,43 @@ for (const [placement, tool, args, fields] of cases) {
     );
   }
 }
+
+it.each([
+  [
+    "current",
+    currentTag,
+    registry,
+    "Current: repository tag 1.31.3 at github:istio/istio@08b466bf",
+    "Target: repository tag",
+  ],
+  [
+    "target",
+    registry,
+    tag,
+    "Target: repository tag 1.31.4 at github:istio/istio@a079f649",
+    "Current: repository tag",
+  ],
+] as const)(
+  "names the %s release when only one upgrade side came from a tag",
+  async (side, current, target, source, absentSource) => {
+    const mcp = createParityMcpTool("pkg_upgrade_review", {
+      packageIntelligenceService: fixtures(target, current),
+    });
+    const result = await mcp.handler(
+      {
+        registry: "go",
+        package_name: name,
+        current_version: "1.31.3",
+        target_version: version,
+        format: "text",
+      },
+      {},
+    );
+    expect(result.isError).not.toBe(true);
+    const text = result.content[0]?.text ?? "";
+    expect(text).toContain(
+      `${source}\n  Go publishes no module version for the ${side} release.`,
+    );
+    expect(text).not.toContain(absentSource);
+  },
+);

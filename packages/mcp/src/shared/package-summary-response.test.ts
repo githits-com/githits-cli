@@ -298,7 +298,8 @@ describe("formatPackageSummaryTerminal", () => {
       commitSha: "a079f649cbcb984cd8d9330699e165b89ff1f6a1",
     };
     const text = formatPackageSummaryTerminal(summary, { terminalWidth: 24 });
-    expect(text).toContain(summary.releaseProvenance.gitRef);
+    expect(text).toContain("an-exact-release-with-a-long-qualified-tag");
+    expect(text).not.toContain("refs/tags/");
     expect(text).toContain("github:example/a-long-repository-name@a079f649");
   });
 

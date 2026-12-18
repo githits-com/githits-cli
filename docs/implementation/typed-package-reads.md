@@ -45,10 +45,12 @@ identity on the first report page where it can be used. Changelog ranges have
 no single selected release and carry no provenance.
 
 A repository tag proves the source for the root Go module at a commit. Text
-shows the exact tag ref and the same compact repository and commit display used
-by source tools. JSON preserves the full commit and qualified ref. Published
-releases have `{"kind":"REGISTRY"}` in JSON. Unknown provenance is omitted, and
-the advisory verdict and coverage continue to come from their own evidence.
+shows the tag name and uses the same compact repository and commit display as
+source tools. The batch header names the package. Upgrade reviews label each
+tag-based side and state once which releases Go does not publish as module
+versions. JSON preserves the full commit and qualified ref. Published releases
+have `{"kind":"REGISTRY"}` in JSON. Unknown provenance is omitted, and the
+advisory verdict and coverage continue to come from their own evidence.
 
 Production must support the provenance fields before clients using them ship.
 Development smoke verifies the contract in development. Confirm production
