@@ -11,6 +11,7 @@ import { primaryPublication } from "./advisory-publication-links.js";
 import {
   compactContainedChanges,
   containedChangeLines,
+  normaliseContainedChanges,
 } from "./contained-changes.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -181,7 +182,12 @@ function assessmentLines(
         ? `Source-reported fixes: ${f.fixedInVersions.join(", ")}`
         : "Fix not reported",
     );
-    lines.push(...containedChangeLines(f.containedChanges, verbose));
+    lines.push(
+      ...containedChangeLines(f.containedChanges, verbose, {
+        id: f.osvId,
+        aliases: f.aliases,
+      }),
+    );
     if (verbose && f.aliases?.length)
       lines.push(`Aliases: ${f.aliases.join(", ")}`);
     if (!verbose) {
@@ -316,7 +322,12 @@ export async function renderVulnerabilityBatch(
           lifecycle,
           findings: findings.map(({ containedChanges, ...finding }) => ({
             ...finding,
-            containedChanges: compactContainedChanges(containedChanges),
+            containedChanges: verbose
+              ? normaliseContainedChanges(containedChanges)
+              : compactContainedChanges(containedChanges, {
+                  id: finding.osvId,
+                  aliases: finding.aliases,
+                }),
           })),
         },
       };

@@ -406,9 +406,10 @@ advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
 Contained advisory changes belong to the release on which they were observed.
-Compact reviews surface the direct delta evidence under the current or target
-side. In compact JSON, each side's `advisories` list contains its advisory IDs
-and nonempty `containedChanges`. Verbose JSON preserves `currentContainedChanges`
+Review text names the current or target release on each direct delta observation.
+In compact JSON, each side's `advisories` list contains its advisory IDs and
+the compact `containedChanges` projection used by vulnerability reports.
+Verbose JSON preserves `currentContainedChanges`
 and `targetContainedChanges` on the corresponding version and delta rows.
 Shared advisories can carry observations for both releases. These observations
 leave the comparison's affectedness and fix assessment independent.

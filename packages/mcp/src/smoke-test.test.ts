@@ -2119,8 +2119,6 @@ function smokeJsonResponse(
                       containedChanges: {
                         openChecks: [
                           {
-                            sourcePublisher: "GITHUB",
-                            sourceId: "GHSA-fixture",
                             code: "BACKPORT_PENDING",
                           },
                         ],

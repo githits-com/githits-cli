@@ -1340,12 +1340,17 @@ it.each([undefined, false, true])(
     await cliJson("npm:express", { details, verbose: true }, deps);
     await mcpJson({ target: "npm:express", details }, call);
     expect(call).toHaveBeenCalledTimes(2);
-    for (const [params] of call.mock.calls as unknown as Array<
+    const calls = call.mock.calls as unknown as Array<
       [Record<string, unknown>]
-    >)
+    >;
+    for (const [params] of calls)
       expect(params.includeSourceDetails).toBe(
         details === true ? true : undefined,
       );
+    expect(calls[0]?.[0].containedChangesView).toBeUndefined();
+    expect(calls[1]?.[0].containedChangesView).toBe(
+      details ? "compact-json" : undefined,
+    );
   },
 );
 

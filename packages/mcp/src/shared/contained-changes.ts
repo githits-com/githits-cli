@@ -3,9 +3,31 @@ import { isPublicationUrl } from "./advisory-publication-links.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
 type Item = NonNullable<AdvisoryContainedChanges["items"]>[number];
+type CompactItem = Omit<Item, "sourceId" | "linkedCommitSha"> &
+  Partial<Pick<Item, "sourceId" | "linkedCommitSha">>;
+
+export interface ProjectedContainedChanges
+  extends Omit<AdvisoryContainedChanges, "items"> {
+  items?: CompactItem[];
+}
+
+interface Finding {
+  id?: string;
+  aliases?: readonly string[];
+}
+
+function distinctSource(
+  sourceId: string | undefined,
+  finding: Finding,
+): string | undefined {
+  return sourceId === finding.id ||
+    (sourceId && finding.aliases?.includes(sourceId))
+    ? undefined
+    : sourceId;
+}
 
 /** Preserve exact source evidence in JSON and omit absent fields. */
-export function compactContainedChanges(
+export function normaliseContainedChanges(
   changes: AdvisoryContainedChanges | null | undefined,
 ): AdvisoryContainedChanges | undefined {
   if (!changes) return undefined;
@@ -31,17 +53,59 @@ export function compactContainedChanges(
   };
 }
 
-function itemText(item: Item): string {
+/** Keep release commit links and omit locators already available on the finding. */
+export function compactContainedChanges(
+  changes: AdvisoryContainedChanges | null | undefined,
+  finding: Finding,
+): ProjectedContainedChanges | undefined {
+  if (!changes?.items?.length && !changes?.openChecks?.length) return undefined;
+  return {
+    items: changes.items?.length
+      ? changes.items.map((item) => ({
+          kind: item.kind,
+          referenceRole: item.referenceRole,
+          containedCommitSha: item.containedCommitSha,
+          commitUrl: item.commitUrl,
+          linkedCommitSha:
+            item.linkedCommitSha === item.containedCommitSha
+              ? undefined
+              : item.linkedCommitSha,
+          backportUrl: item.backportUrl ?? undefined,
+          sourceId: distinctSource(item.sourceId, finding),
+        }))
+      : undefined,
+    openChecks: changes.openChecks?.length
+      ? changes.openChecks.map((check) => ({
+          code: check.code,
+          retryAt: check.retryAt ?? undefined,
+          sourceId: distinctSource(check.sourceId, finding),
+        }))
+      : undefined,
+  };
+}
+
+function itemText(item: CompactItem, finding: Finding): string {
   const contained = item.containedCommitSha.slice(0, 8);
-  const linked = item.linkedCommitSha.slice(0, 8);
+  const linked = item.linkedCommitSha?.slice(0, 8) ?? contained;
   const change =
     item.kind === "CHERRY_PICK"
       ? `cherry-pick ${contained} of ${linked}`
       : item.kind === "MERGED_PULL"
         ? `pull request merge ${contained}`
         : `commit ${contained}`;
-  const role = item.referenceRole === "PATCH" ? ", marked as patch" : "";
-  return sanitizeTerminalText(`${change} (${item.sourceId}${role})`);
+  const source = distinctSource(item.sourceId, finding);
+  const detail =
+    item.referenceRole === "PATCH"
+      ? [
+          source && [item.sourcePublisher, source].filter(Boolean).join(" "),
+          "marked as patch",
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : source
+        ? `linked by ${source}`
+        : "";
+  return sanitizeTerminalText(detail ? `${change} (${detail})` : change);
 }
 
 const pendingChecks = new Set([
@@ -72,6 +136,7 @@ const manualActions = new Map([
 
 function openCheckText(
   checks: NonNullable<AdvisoryContainedChanges["openChecks"]>,
+  subject: string,
 ): string {
   let pending = false;
   let requestSeparate = false;
@@ -95,8 +160,8 @@ function openCheckText(
     }
   }
   const pendingText = retryAt
-    ? `Linked change still being checked. Read again after ${sanitizeTerminalText(retryAt)}.`
-    : "Linked change still being checked. Read again after the check finishes.";
+    ? `${subject} still being checked. Read again after ${sanitizeTerminalText(retryAt)}.`
+    : `${subject} still being checked. Read again after the check finishes.`;
   const manualActionsText = [
     actions.size ? `Check ${[...actions].join(" and ")}.` : undefined,
     requestSeparate
@@ -108,7 +173,7 @@ function openCheckText(
   return [
     pending ? pendingText : undefined,
     manualActionsText
-      ? `Linked change not verified. ${manualActionsText}`
+      ? `${subject} not verified. ${manualActionsText}`
       : undefined,
   ]
     .filter(Boolean)
@@ -117,14 +182,21 @@ function openCheckText(
 
 /** Render evidence beside the finding without changing its assessment. */
 export function containedChangeLines(
-  changes: AdvisoryContainedChanges | null | undefined,
+  changes: ProjectedContainedChanges | null | undefined,
   verbose: boolean,
+  finding: Finding = {},
+  side?: "Current" | "Target",
 ): string[] {
   const lines: string[] = [];
   const items = changes?.items ?? [];
+  const id = finding.id ?? finding.aliases?.[0];
+  const attribution = side && id ? ` for ${sanitizeTerminalText(id)}` : "";
+  const release = side ?? "Release";
+  const singleItem = (item: CompactItem): string =>
+    `${release} contains a linked change${attribution}: ${itemText(item, finding)}.`;
   if (verbose) {
     for (const item of items) {
-      lines.push(`Release contains a linked change: ${itemText(item)}`);
+      lines.push(singleItem(item));
       const links = new Map<string, string>();
       for (const [label, url] of [
         ["Commit", item.commitUrl],
@@ -139,22 +211,26 @@ export function containedChangeLines(
     }
   } else {
     const [first] = items;
-    if (first) {
-      const count =
-        items.length > 1 ? `${items.length} linked changes` : "a linked change";
-      const example = items.length > 1 ? " including" : ":";
-      lines.push(`Release contains ${count}${example} ${itemText(first)}`);
-    }
+    if (items.length > 1) {
+      const patches = items.filter(
+        ({ referenceRole }) => referenceRole === "PATCH",
+      ).length;
+      lines.push(
+        `${release} contains ${items.length} linked changes${attribution}${patches ? `, ${patches} marked as patch` : ""}.`,
+      );
+    } else if (first) lines.push(singleItem(first));
   }
   if (changes?.openChecks?.length) {
-    lines.push(openCheckText(changes.openChecks));
+    const subject = side
+      ? `${side}: linked change${attribution}`
+      : "Linked change";
+    lines.push(openCheckText(changes.openChecks, subject));
     if (verbose) {
       const references = new Set<string>();
       for (const { sourceId, referenceUrl } of changes.openChecks) {
         if (referenceUrl && isPublicationUrl(referenceUrl)) {
-          const advisory = sourceId
-            ? ` (${sanitizeTerminalText(sourceId)})`
-            : "";
+          const source = distinctSource(sourceId, finding);
+          const advisory = source ? ` (${sanitizeTerminalText(source)})` : "";
           references.add(`Open check reference${advisory}: ${referenceUrl}`);
         }
       }

@@ -1931,26 +1931,27 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       json: false,
       terminalWidth: 60,
     });
-    expect(text.match(/still being checked/g)).toHaveLength(2);
-    expect(text.match(/linked change:/g)).toHaveLength(2);
+    const prose = text.replace(/\s+/g, " ");
+    expect(prose.match(/still being checked/g)).toHaveLength(2);
+    expect(prose.match(/contains a linked change for/g)).toHaveLength(2);
     expect(text.includes(url)).toBe(verbose);
     if (verbose) {
-      expect(text).toMatch(
-        /GHSA-shared[\s\S]*Current:\s+Linked change still being checked[\s\S]*Target:\s+Release contains a linked change/,
+      expect(prose).toMatch(
+        /GHSA-shared[\s\S]*Current: linked change for GHSA-shared still being checked[\s\S]*Target contains a linked change for/,
       );
       expect(text).toContain("GHSA-empty\n  Current direct advisories");
     } else {
-      expect(text).toMatch(
-        /Current GHSA-removed:\s+Linked change still being checked/,
+      expect(prose).toContain(
+        "Current: linked change for GHSA-removed still being checked",
       );
-      expect(text).toMatch(
-        /Current GHSA-shared:\s+Linked change still being checked/,
+      expect(prose).toContain(
+        "Current: linked change for GHSA-shared still being checked",
       );
-      expect(text).toMatch(
-        /Target GHSA-added:\s+Release contains a linked change/,
+      expect(prose).toContain(
+        "Target contains a linked change for GHSA-added:",
       );
-      expect(text).toMatch(
-        /Target GHSA-shared:\s+Release contains a linked change/,
+      expect(prose).toContain(
+        "Target contains a linked change for GHSA-shared:",
       );
       expect(text).not.toContain("GHSA-empty");
       expect(text).not.toContain("+1 more confirmed");
@@ -1971,12 +1972,18 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
     } else {
       expect(packageUpgradeReview.mock.calls.at(-1)?.[0]).toMatchObject({
         changelogView: "text",
-        containedChangesView: "json",
+        containedChangesView: "compact-json",
       });
-      expect(
-        security.target.advisories[1].containedChanges.items[0]
-          .containedCommitSha,
-      ).toBe(sha);
+      expect(security.target.advisories[1].containedChanges).toEqual({
+        items: [
+          {
+            kind: "LINKED_COMMIT",
+            referenceRole: "PATCH",
+            containedCommitSha: sha,
+            commitUrl: url,
+          },
+        ],
+      });
       expect(security.current.advisories[1]).toEqual({
         id: "GHSA-shared",
         containedChanges: { openChecks: current.openChecks },
@@ -2001,7 +2008,7 @@ it("keeps containment nested in its package row in compact upgrade triage", () =
     terminalWidth: 100,
   });
   expect(text).toMatch(
-    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target GHSA-triage:\n {6}Linked change still being checked[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
+    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target: linked change for GHSA-triage still being checked[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
   );
 });
 

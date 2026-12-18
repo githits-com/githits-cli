@@ -6964,7 +6964,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
-  assertContainedChangeFindings(verboseVulns.advisories);
+  assertContainedChangeFindings(verboseVulns.advisories, true);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -7285,7 +7285,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg upgrade-review json missing first review");
-  assertUpgradeContainedChangeFindings(firstUpgradeReview.security);
+  assertUpgradeContainedChangeFindings(firstUpgradeReview.security, true);
   assertRecord(firstUpgradeReview.changelog, "pkg upgrade-review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

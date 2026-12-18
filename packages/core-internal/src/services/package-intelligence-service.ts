@@ -313,6 +313,8 @@ export interface PackageSummary {
 }
 
 export interface PackageVulnerabilitiesParams {
+  /** Compact containment while fetching full source reports. */
+  containedChangesView?: "compact-json";
   /** Select upstream evidence for the single-report host projection. */
   bundledGuidanceView?: "text" | "json";
   /** Opt in to full current OSV explanations on bounded direct advisory pages. */
@@ -543,7 +545,7 @@ export interface PackageUpgradeReviewPackageParams {
 export interface PackageUpgradeReviewParams {
   verbose?: boolean;
   /** Evidence projection for a compact JSON review using the detailed provider. */
-  containedChangesView?: "json";
+  containedChangesView?: "compact-json";
   /** Host projection; compact batch text skips statement retrieval entirely. */
   changelogView?: "text" | "json" | "triage";
   /** CLI and MCP always supply the effective selection. */
@@ -746,6 +748,10 @@ export interface PackageUpgradeReview {
   unknownDetails?: PackageUpgradeUnknownEvidence[];
 }
 
+type PackageUpgradeSummaryAdvisory<
+  Side extends "currentContainedChanges" | "targetContainedChanges",
+> = Pick<PackageUpgradeAdvisorySummary, "id" | Side> & { aliases?: string[] };
+
 /** Reduced aggregate. Omitted collections were not fetched, never inferred empty. */
 export interface PackageUpgradeSummaryResponse {
   summary: PackageUpgradeReviewResponse["summary"];
@@ -763,17 +769,10 @@ export interface PackageUpgradeSummaryResponse {
           PackageUpgradeVersionVulnerabilitySummary,
           "advisories" | "nonAffectingCount"
         > & { advisories: Omit<PackageUpgradeAdvisorySummary, "aliases">[] };
-        added: Pick<
-          PackageUpgradeAdvisorySummary,
-          "id" | "targetContainedChanges"
-        >[];
-        removed: Pick<
-          PackageUpgradeAdvisorySummary,
-          "id" | "currentContainedChanges"
-        >[];
-        notAddressed: Pick<
-          PackageUpgradeAdvisorySummary,
-          "id" | "currentContainedChanges" | "targetContainedChanges"
+        added: PackageUpgradeSummaryAdvisory<"targetContainedChanges">[];
+        removed: PackageUpgradeSummaryAdvisory<"currentContainedChanges">[];
+        notAddressed: PackageUpgradeSummaryAdvisory<
+          "currentContainedChanges" | "targetContainedChanges"
         >[];
         bundledComponents?: PackageUpgradeBundledComponent[];
         transitive?: Pick<
@@ -2992,14 +2991,20 @@ const summaryVersion = packageUpgradeVersionVulnerabilitySummarySchema
 const summaryPage = packageUpgradeTransitivePackagePageSchema.omit({
   entries: true,
 });
-const currentDeltaRow = packageUpgradeAdvisorySchema.pick({
-  id: true,
-  currentContainedChanges: true,
-});
-const targetDeltaRow = packageUpgradeAdvisorySchema.pick({
-  id: true,
-  targetContainedChanges: true,
-});
+const currentDeltaRow = packageUpgradeAdvisorySchema
+  .pick({
+    id: true,
+    aliases: true,
+    currentContainedChanges: true,
+  })
+  .partial({ aliases: true });
+const targetDeltaRow = packageUpgradeAdvisorySchema
+  .pick({
+    id: true,
+    aliases: true,
+    targetContainedChanges: true,
+  })
+  .partial({ aliases: true });
 const dependencyRows = z.array(z.object({ name: z.string() }));
 const summaryEvidence = changelogEvidenceSchema.partial({ items: true });
 const summaryReview = packageUpgradeReviewSchema.extend({
@@ -3060,7 +3065,7 @@ export function packageUpgradeSummaryQuery(
   includeTargetReasons = false,
 ): string {
   const lifecycle = lifecycleFields("json");
-  const changesView = includeTargetReasons ? "compact" : "json";
+  const changesView = includeTargetReasons ? "compact" : "compact-json";
   const currentChanges = containedChangesSelection(
     "currentContainedChanges",
     changesView,
@@ -3082,7 +3087,7 @@ export function packageUpgradeSummaryQuery(
  security {
  current { ${version} }
  target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
- added { id ${targetChanges} } removed { id ${currentChanges} } notAddressed { id ${currentChanges} ${targetChanges} }
+ added { id aliases ${targetChanges} } removed { id aliases ${currentChanges} } notAddressed { id aliases ${currentChanges} ${targetChanges} }
  ${bundledComponentFields}
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected

@@ -837,7 +837,7 @@ describe("assessment projection breadth", () => {
       query.split("security {")[1]!.split("changelog {")[0]!;
     for (const [query, view, sideCount] of [
       [packageUpgradeSummaryQuery(true, true), "compact", 2],
-      [packageUpgradeSummaryQuery(false, false), "json", 2],
+      [packageUpgradeSummaryQuery(false, false), "compact-json", 2],
       [
         packageUpgradeReviewQuery({
           ...params,
@@ -860,9 +860,9 @@ describe("assessment projection breadth", () => {
         packageUpgradeReviewQuery({
           ...params,
           changelogView: "text",
-          containedChangesView: "json",
+          containedChangesView: "compact-json",
         }),
-        "json",
+        "compact-json",
         2,
       ],
     ] as const) {
@@ -880,12 +880,21 @@ describe("assessment projection breadth", () => {
         .split(/\bremoved\s*\{/)[1]!
         .split(/\bnotAddressed\s*\{/)[0]!;
       expect(added).toContain("targetContainedChanges");
+      expect(
+        added +
+          (query
+            .split("fragment PackageUpgradeAdvisoryFields")[1]
+            ?.split("fragment ")[0] ?? ""),
+      ).toContain("aliases");
       expect(added).not.toContain("currentContainedChanges");
       expect(removed).toContain("currentContainedChanges");
       expect(removed).not.toContain("targetContainedChanges");
       expect(querySecurity.includes("commitUrl")).toBe(view !== "compact");
       expect(querySecurity.includes("inspectedCommitSha")).toBe(
         view === "json",
+      );
+      expect(querySecurity.includes("sourceUrl")).toBe(
+        view === "verbose" || view === "json",
       );
     }
   });
@@ -1004,7 +1013,7 @@ describe("summary wire projection", () => {
         /(?:added|removed|notAddressed)\s*\{[^}]*\bsummary\b/,
       );
       expect(request.query).not.toMatch(
-        /\b(?:fullText|commits|body|model|sampledEntries|aliases|unchanged|introducedPackages)\b/,
+        /\b(?:fullText|commits|body|model|sampledEntries|unchanged|introducedPackages)\b/,
       );
       expect(request.query.split("changelog {")[1]!.includes("items {")).toBe(
         size === 1,

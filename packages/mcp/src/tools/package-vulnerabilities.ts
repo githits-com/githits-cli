@@ -167,6 +167,11 @@ export function createPackageVulnerabilitiesTool(
           bundledGuidanceView: isTextFormat(args.format)
             ? ("text" as const)
             : ("json" as const),
+          ...(args.format === "json" &&
+            args.details &&
+            !args.verbose && {
+              containedChangesView: "compact-json" as const,
+            }),
           includeVulnerabilityEvidence:
             args.verbose === true ||
             (args.format === "json" && args.details === true),
@@ -195,7 +200,7 @@ export function createPackageVulnerabilitiesTool(
           );
         }
         const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
-          verbose: args.verbose,
+          verbose: args.verbose === true,
           requestedVersion: params.version,
           filter,
           compactJson,

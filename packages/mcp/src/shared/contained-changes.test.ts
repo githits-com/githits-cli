@@ -3,6 +3,7 @@ import type { AdvisoryContainedChanges } from "@githits/core-internal";
 import {
   compactContainedChanges,
   containedChangeLines,
+  normaliseContainedChanges,
 } from "./contained-changes.js";
 
 const linked = "a".repeat(40);
@@ -39,11 +40,13 @@ it("keeps compact observations to one line and expands every item and link in ve
     ],
   };
   expect(containedChangeLines(changes, false)).toEqual([
-    "Release contains 3 linked changes including cherry-pick bbbbbbbb of aaaaaaaa (GHSA-fixture, marked as patch)",
+    "Release contains 3 linked changes, 1 marked as patch.",
   ]);
-  const verbose = containedChangeLines(changes, true).join("\n");
-  expect(verbose).toContain("commit aaaaaaaa (GHSA-fixture)");
-  expect(verbose).toContain("pull request merge aaaaaaaa (GHSA-fixture)");
+  const verbose = containedChangeLines(changes, true, {
+    id: "GHSA-fixture",
+  }).join("\n");
+  expect(verbose).toContain("commit aaaaaaaa.");
+  expect(verbose).toContain("pull request merge aaaaaaaa.");
   expect(verbose.match(/marked as patch/g)).toHaveLength(1);
   for (const url of [
     item.sourceUrl,
@@ -53,6 +56,25 @@ it("keeps compact observations to one line and expands every item and link in ve
   ]) {
     expect(verbose).toContain(url);
   }
+});
+
+it("keeps distinct sources and suppresses matching IDs and aliases in text", () => {
+  const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
+  const text = (sourceId: string, referenceRole: string): string =>
+    containedChangeLines(
+      { items: [{ ...item, sourceId, sourcePublisher: "OSV", referenceRole }] },
+      false,
+      finding,
+    )[0]!;
+  expect(text("GHSA-fixture", "PATCH")).toEndWith(
+    "of aaaaaaaa (marked as patch).",
+  );
+  expect(text("CVE-same", "PATCH")).toEndWith("of aaaaaaaa (marked as patch).");
+  expect(text("CVE-same", "RELATED")).toEndWith("of aaaaaaaa.");
+  expect(text("PYSEC-other", "PATCH")).toEndWith(
+    "(OSV PYSEC-other, marked as patch).",
+  );
+  expect(text("PYSEC-other", "RELATED")).toEndWith("(linked by PYSEC-other).");
 });
 
 it.each([
@@ -132,10 +154,10 @@ it("keeps exact SHAs and omits nullable fields and empty lists in JSON", () => {
     { inspectedCommitSha: null, items: [], openChecks: [] },
   ];
   for (const changes of cases) {
-    expect(compactContainedChanges(changes)).toBeUndefined();
+    expect(normaliseContainedChanges(changes)).toBeUndefined();
     expect(containedChangeLines(changes, false)).toEqual([]);
   }
-  const changes = compactContainedChanges({
+  const changes = normaliseContainedChanges({
     inspectedCommitSha: linked,
     items: [{ ...item, backportUrl: null }],
     openChecks: [],
@@ -148,7 +170,7 @@ it("keeps exact SHAs and omits nullable fields and empty lists in JSON", () => {
   expect(
     JSON.parse(
       JSON.stringify(
-        compactContainedChanges({
+        normaliseContainedChanges({
           openChecks: [
             {
               code: "CHECK_NOT_REQUESTED",
@@ -161,4 +183,65 @@ it("keeps exact SHAs and omits nullable fields and empty lists in JSON", () => {
       ),
     ),
   ).toEqual({ openChecks: [{ code: "CHECK_NOT_REQUESTED" }] });
+});
+
+it("keeps commit and backport links, differing SHAs and distinct sources only in compact JSON", () => {
+  const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
+  const compact = compactContainedChanges(
+    {
+      inspectedCommitSha: linked,
+      items: [
+        item,
+        {
+          ...item,
+          containedCommitSha: linked,
+          sourceId: "CVE-same",
+          backportUrl: null,
+        },
+        { ...item, sourceId: "PYSEC-other" },
+      ],
+      openChecks: [
+        {
+          code: "BACKPORT_PENDING",
+          sourceId: "CVE-same",
+          sourcePublisher: "GITHUB",
+          linkedCommitSha: linked,
+          referenceUrl: item.referenceUrl,
+          retryAt: "2026-12-19T14:00:00Z",
+        },
+        { code: "RELEASE_COMMIT_UNKNOWN", sourceId: "PYSEC-other" },
+      ],
+    },
+    finding,
+  );
+  const projected = {
+    kind: item.kind,
+    referenceRole: item.referenceRole,
+    containedCommitSha: contained,
+    commitUrl: item.commitUrl,
+    linkedCommitSha: linked,
+    backportUrl: item.backportUrl,
+  };
+  expect(JSON.parse(JSON.stringify(compact))).toEqual({
+    items: [
+      projected,
+      {
+        kind: item.kind,
+        referenceRole: item.referenceRole,
+        containedCommitSha: linked,
+        commitUrl: item.commitUrl,
+      },
+      { ...projected, sourceId: "PYSEC-other" },
+    ],
+    openChecks: [
+      { code: "BACKPORT_PENDING", retryAt: "2026-12-19T14:00:00Z" },
+      { code: "RELEASE_COMMIT_UNKNOWN", sourceId: "PYSEC-other" },
+    ],
+  });
+  expect(
+    compactContainedChanges(
+      { inspectedCommitSha: linked, items: [], openChecks: [] },
+      finding,
+    ),
+  ).toBeUndefined();
 });

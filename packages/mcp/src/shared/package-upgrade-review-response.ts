@@ -28,6 +28,8 @@ import { colorize, colors, highlight } from "./colors.js";
 import {
   compactContainedChanges,
   containedChangeLines,
+  normaliseContainedChanges,
+  type ProjectedContainedChanges,
 } from "./contained-changes.js";
 import {
   formatChangelogGeneration,
@@ -282,7 +284,7 @@ export async function renderUpgradeReview(
         {
           ...params,
           changelogView: "text",
-          ...(output.json && { containedChangesView: "json" }),
+          ...(output.json && { containedChangesView: "compact-json" }),
         },
         ...args,
       );
@@ -316,13 +318,15 @@ type WireReview = PackageUpgradeSummaryResponse["reviews"][number];
 
 interface SideObservation {
   id?: string;
-  containedChanges: AdvisoryContainedChanges;
+  aliases?: string[];
+  containedChanges: ProjectedContainedChanges;
 }
 
 /** Use the delta rows so evidence stays bound to its side on shared advisories. */
 function sideObservations(
   security: Pick<WireReview["security"], "added" | "removed" | "notAddressed">,
   side: "current" | "target",
+  text = true,
 ): SideObservation[] {
   const rows =
     side === "current"
@@ -332,15 +336,25 @@ function sideObservations(
     (
       row: Pick<
         UpgradeAdvisorySummary,
-        "id" | "currentContainedChanges" | "targetContainedChanges"
+        "id" | "aliases" | "currentContainedChanges" | "targetContainedChanges"
       >,
     ) => {
-      const containedChanges = compactContainedChanges(
+      const changes =
         side === "current"
           ? row.currentContainedChanges
-          : row.targetContainedChanges,
-      );
-      return containedChanges ? [{ id: row.id, containedChanges }] : [];
+          : row.targetContainedChanges;
+      const containedChanges = text
+        ? normaliseContainedChanges(changes)
+        : compactContainedChanges(changes, row);
+      return containedChanges
+        ? [
+            {
+              id: row.id,
+              aliases: text ? row.aliases : undefined,
+              containedChanges,
+            },
+          ]
+        : [];
     },
   );
 }
@@ -406,7 +420,7 @@ function summarizeReview(
   const lifecycle = projectLifecycle(row.lifecycle, false).lifecycle;
   const incomplete = (section: string): true | undefined =>
     incompleteCoverage(unknownDetails, section);
-  const targetObservations = sideObservations(s, "target");
+  const targetObservations = sideObservations(s, "target", text);
   const assessment = (side: "current" | "target") => {
     const v = s[side];
     if (!v) return undefined;
@@ -418,7 +432,7 @@ function summarizeReview(
     } = v;
     const legacy = v.deprecated && !hasRegistryNotice({ lifecycle }, side);
     const advisories =
-      side === "target" ? targetObservations : sideObservations(s, side);
+      side === "target" ? targetObservations : sideObservations(s, side, text);
     return {
       affectedCount,
       coverageIncomplete: incomplete(
@@ -847,6 +861,8 @@ function compactText(
           for (const detail of containedChangeLines(
             observation?.containedChanges,
             false,
+            observation,
+            "Target",
           ))
             line(detail, "      ");
         }
@@ -1120,10 +1136,10 @@ function normaliseBackendAdvisory(
   advisory: BackendPackageUpgradeReviewResponse["reviews"][number]["security"]["added"][number],
 ): UpgradeAdvisorySummary {
   return {
-    currentContainedChanges: compactContainedChanges(
+    currentContainedChanges: normaliseContainedChanges(
       advisory.currentContainedChanges,
     ),
-    targetContainedChanges: compactContainedChanges(
+    targetContainedChanges: normaliseContainedChanges(
       advisory.targetContainedChanges,
     ),
     // Every upgrade list contains advisories affected on a comparison side.
@@ -1816,11 +1832,9 @@ function appendAdvisoryLines(
       ["Current", advisory.currentContainedChanges],
       ["Target", advisory.targetContainedChanges],
     ] as const) {
-      const details = containedChangeLines(changes, verbose);
-      if (!details.length) continue;
-      lines.push(`      ${side}:`);
+      const details = containedChangeLines(changes, verbose, advisory, side);
       for (const detail of details)
-        lines.push(...wrapTerminalProse(`        ${detail}`, width));
+        lines.push(...wrapTerminalProse(`      ${detail}`, width));
     }
   }
   const remaining = advisories.length - limit;
@@ -2409,12 +2423,17 @@ function appendSideObservations(
   width: number,
   indent: string = "  ",
 ): void {
-  for (const { id, containedChanges } of observations) {
-    const details = containedChangeLines(containedChanges, false);
-    if (!details.length) continue;
-    lines.push(`${indent}${side} ${safeRiskText(id ?? "advisory")}:`);
+  for (const observation of observations) {
+    const details = containedChangeLines(
+      observation.containedChanges,
+      false,
+      observation,
+      side,
+    );
     for (const detail of details)
-      lines.push(...wrapTerminalProse(`${indent}  ${detail}`, width));
+      lines.push(
+        ...wrapTerminalProse(`${indent}${detail}`, width, `${indent}  `),
+      );
   }
 }
 

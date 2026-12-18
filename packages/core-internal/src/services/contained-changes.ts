@@ -68,19 +68,22 @@ export function containedChangesSelection(
     | "containedChanges"
     | "currentContainedChanges"
     | "targetContainedChanges",
-  view: "compact" | "verbose" | "json",
+  view: "compact" | "verbose" | "compact-json" | "json",
 ): string {
-  const detailed = view !== "compact";
+  const detailed = view === "verbose" || view === "json";
+  const links = detailed || view === "compact-json";
   return `${field} {
     ${view === "json" ? "inspectedCommitSha" : ""}
     items {
       kind sourceId referenceRole linkedCommitSha containedCommitSha
-      ${detailed ? "sourceUrl referenceUrl commitUrl backportUrl" : ""}
-      ${view === "json" ? "sourcePublisher" : ""}
+      ${links ? "commitUrl backportUrl" : ""}
+      ${detailed ? "sourceUrl referenceUrl" : ""}
+      ${view !== "compact-json" ? "sourcePublisher" : ""}
     }
     openChecks {
       code retryAt
-      ${detailed ? "sourceId referenceUrl" : ""}
+      ${view !== "compact" ? "sourceId" : ""}
+      ${detailed ? "referenceUrl" : ""}
       ${view === "json" ? "sourcePublisher linkedCommitSha" : ""}
     }
   }`;

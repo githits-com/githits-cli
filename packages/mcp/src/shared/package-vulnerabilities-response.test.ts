@@ -2999,7 +2999,17 @@ it("keeps contained changes beside affected and unknown package findings", () =>
       expect.objectContaining({
         id: "GHSA-affected",
         fixEvidence: "not_reported",
-        containedChanges: { items: containedChanges.items },
+        containedChanges: {
+          items: [
+            {
+              kind: "LINKED_COMMIT",
+              referenceRole: "RELATED",
+              containedCommitSha: sha,
+              commitUrl: containedChanges.items[0]!.commitUrl,
+              sourceId: "GHSA-linked",
+            },
+          ],
+        },
       }),
     ]),
   );
