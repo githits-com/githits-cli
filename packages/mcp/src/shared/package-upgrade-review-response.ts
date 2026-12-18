@@ -2328,6 +2328,7 @@ function formatBatchTriage(
           label,
           sideObservations(review.security, side),
           width,
+          "    ",
         );
       lines.push(...formatMigrationGuides(review, options, "    "));
     }
@@ -2406,13 +2407,14 @@ function appendSideObservations(
   side: "Current" | "Target",
   observations: SideObservation[],
   width: number,
+  indent: string = "  ",
 ): void {
   for (const { id, containedChanges } of observations) {
     const details = containedChangeLines(containedChanges, false);
     if (!details.length) continue;
-    lines.push(`  ${side} ${safeRiskText(id ?? "advisory")}:`);
+    lines.push(`${indent}${side} ${safeRiskText(id ?? "advisory")}:`);
     for (const detail of details)
-      lines.push(...wrapTerminalProse(`    ${detail}`, width));
+      lines.push(...wrapTerminalProse(`${indent}  ${detail}`, width));
   }
 }
 

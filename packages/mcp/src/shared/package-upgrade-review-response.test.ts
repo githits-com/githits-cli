@@ -1985,6 +1985,26 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
   }
 });
 
+it("keeps containment nested in its package row in compact upgrade triage", () => {
+  const first = formatterReview();
+  first.security.notAddressed = [
+    {
+      id: "GHSA-triage",
+      targetContainedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+    },
+  ];
+  const response = formatterResponse([
+    first,
+    formatterReview({ name: "other" }),
+  ]);
+  const text = formatPackageUpgradeReviewTerminal(response, {
+    terminalWidth: 100,
+  });
+  expect(text).toMatch(
+    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target GHSA-triage:\n {6}Linked change still being checked[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
+  );
+});
+
 it("distinguishes known target findings from fixes that could not be checked", async () => {
   const backend = structuredClone(backendResponse);
   const component = {

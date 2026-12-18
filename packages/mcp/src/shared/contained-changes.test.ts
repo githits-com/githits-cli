@@ -70,7 +70,6 @@ it.each([
   ["RELEASE_COMMIT_UNKNOWN", "the commit behind the public release"],
   ["REPOSITORY_CHANGED", "the repository address"],
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
-  ["CHECK_NOT_REQUESTED", "the release separately to start verification"],
   [
     "MERGE_UNVERIFIED",
     "the pull request's access, merge status and destination",
@@ -87,6 +86,15 @@ it.each([
 ])("shows the action for %s", (code, action) => {
   expect(containedChangeLines({ openChecks: [{ code }] }, false)).toEqual([
     `Linked change not verified. Check ${action}.`,
+  ]);
+});
+
+it("asks for a separate release request when no check was started", () => {
+  const changes = {
+    openChecks: [{ code: "CHECK_NOT_REQUESTED" }, { code: "FIRST_RELEASE" }],
+  };
+  expect(containedChangeLines(changes, false)).toEqual([
+    "Linked change not verified. Check the release history. Request this release separately to start verification.",
   ]);
 });
 

@@ -55,7 +55,6 @@ const manualActions = new Map([
   ["RELEASE_COMMIT_UNKNOWN", "the commit behind the public release"],
   ["REPOSITORY_CHANGED", "the repository address"],
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
-  ["CHECK_NOT_REQUESTED", "the release separately to start verification"],
   [
     "MERGE_UNVERIFIED",
     "the pull request's access, merge status and destination",
@@ -75,6 +74,7 @@ function openCheckText(
   checks: NonNullable<AdvisoryContainedChanges["openChecks"]>,
 ): string {
   let pending = false;
+  let requestSeparate = false;
   let retryAt: string | undefined;
   const actions = new Set<string>();
   for (const check of checks) {
@@ -85,6 +85,8 @@ function openCheckText(
         (!retryAt || Date.parse(check.retryAt) > Date.parse(retryAt))
       )
         retryAt = check.retryAt;
+    } else if (check.code === "CHECK_NOT_REQUESTED") {
+      requestSeparate = true;
     } else {
       actions.add(
         manualActions.get(check.code) ??
@@ -95,10 +97,19 @@ function openCheckText(
   const pendingText = retryAt
     ? `Linked change still being checked. Read again after ${sanitizeTerminalText(retryAt)}.`
     : "Linked change still being checked. Read again after the check finishes.";
-  const manualText = `Linked change not verified. Check ${[...actions].join(" and ")}.`;
+  const manualActionsText = [
+    actions.size ? `Check ${[...actions].join(" and ")}.` : undefined,
+    requestSeparate
+      ? "Request this release separately to start verification."
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return [
     pending ? pendingText : undefined,
-    actions.size ? manualText : undefined,
+    manualActionsText
+      ? `Linked change not verified. ${manualActionsText}`
+      : undefined,
   ]
     .filter(Boolean)
     .join(" ");
