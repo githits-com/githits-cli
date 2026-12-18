@@ -186,8 +186,13 @@ a request and uses the same indexing deadline as list.
 
 The `DependencyApi` boundary reads one package release through
 `GET /v1/packages/{registry}/{name}/dependencies`. A request can select direct
-items, declaration groups, graph, importers, and issues independently. The
-lifecycle filter applies to declaration groups. Traversal depth applies to
+items, declaration groups, graph, importers, and issues independently. Maven
+JSON also selects `package.registry_repository` for the root release and emits
+`registryRepository` when available. Text and other registries omit this selector.
+Dependency targets use the full package registry list, including NuGet,
+Maven, Packagist and Pub. Graph nodes and importers can use additional
+namespaces such as `flutter_sdk`, which is not an addressable package registry.
+The lifecycle filter applies to declaration groups. Traversal depth applies to
 graph-derived evidence. Interpret graph indices against the returned node array
 and preserve unavailable evidence separately from empty evidence.
 
@@ -420,8 +425,8 @@ every returned publication in verbose mode. See the [compact JSON contract](pkg-
 The native review lacks latest-version metadata and per-advisory assessment
 status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
-matches do not stand in for statements or the sampled release set. Pub is
-unavailable for upgrade review.
+matches do not stand in for statements or the sampled release set. Pub uses
+the same upgrade review fields and version validation as other registries.
 
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and

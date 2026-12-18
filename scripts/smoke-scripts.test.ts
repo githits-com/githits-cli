@@ -686,6 +686,12 @@ it("reports only absent code diff correspondence and partial error identity as g
   });
 });
 
+it("requires the dependency registry repository when supplied", () => {
+  expect(
+    compareDependencyJson({}, { registryRepository: { id: "maven:central" } }),
+  ).toEqual({ known: [], unexpected: ["registryRepository"] });
+});
+
 it("requires typed dependency alternatives and retry actions", () => {
   expect(parseCliSmokeArgs(["--case", "pkg_deps"]).caseName).toBe("pkg_deps");
   const expected = {

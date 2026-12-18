@@ -122,6 +122,9 @@ fn canonical_lifecycles(
 impl DependencyQuery {
     pub async fn run(self, api: &impl DependencyApi) -> Result<DependencyOutcome, ToolError> {
         let mut groups = vec![DependencyGroup::Direct];
+        if self.format == Format::Json && self.target.registry == "maven" {
+            groups.push(DependencyGroup::RegistryRepository);
+        }
         let hidden_groups = self.format == Format::Text && self.lifecycles.is_empty();
         if self.show_groups() || hidden_groups {
             groups.push(DependencyGroup::Groups);

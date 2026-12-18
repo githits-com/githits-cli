@@ -664,6 +664,51 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
 }
 
 #[tokio::test]
+async fn pub_uses_the_standard_upgrade_review_selection() {
+    let mut row = review("pub", "http", "1.2.0", "1.2.1");
+    row["version_delta"] = json!("patch");
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    let report = input(
+        json!({"registry":"pub","package_name":"http","current_version":"1.2.0",
+        "target_version":"1.2.1","skip_transitive_security":true}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    assert_eq!(report.json()["reviews"][0]["registry"], "pub");
+    for syntax in [UpgradeReviewSyntax::Mcp, UpgradeReviewSyntax::Cli] {
+        assert!(
+            report
+                .text(UpgradeReviewTextOptions {
+                    syntax,
+                    width: 80,
+                    color: false,
+                    verbose: false
+                })
+                .contains("pub:http 1.2.0 -> 1.2.1 (patch)")
+        );
+    }
+}
+
+#[tokio::test]
 async fn text_mode_omits_bodies_and_respects_optional_groups() {
     let mut row = review("crates", "sample", "1", "2");
     let notice = json!({"findings":[{"kind":"yanked","scope":"release","source":"registry","reason_codes":[],"reason":"Publisher warning"}],
@@ -980,7 +1025,7 @@ fn rejects_invalid_addressing_before_request() {
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
-            "Package upgrade review is unavailable for the pub registry.",
+            "Invalid target_version 'v1.2.0': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '1.2.0').",
         ),
     ] {
         let Err(error) = input(value).prepare() else {
