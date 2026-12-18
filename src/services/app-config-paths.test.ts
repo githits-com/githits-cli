@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { win32 } from "node:path";
 import {
   getAppConfigDir,
+  getAppConfigDirForEnv,
   getAuthConfigPath,
   getAuthFileStorageDir,
   getAuthLockDir,
@@ -83,6 +84,28 @@ describe("app config paths", () => {
         });
       },
     );
+  });
+
+  it.each(["", "   "])(
+    "treats XDG_CONFIG_HOME=%j as unset on linux and macOS",
+    (value) => {
+      for (const platform of ["linux", "darwin"] as const) {
+        expect(
+          getAppConfigDirForEnv(
+            createMockFileSystemService(),
+            { XDG_CONFIG_HOME: value },
+            platform,
+          ),
+        ).toBe("/home/test/.config/githits");
+      }
+    },
+  );
+
+  it.each(["", "   "])("treats APPDATA=%j as unset on Windows", (value) => {
+    const fs = createPlatformMockFileSystemService("win32");
+    expect(
+      getAppConfigDirForEnv(fs, { APPDATA: value }, "win32", "C:\\Users\\test"),
+    ).toBe(win32.join("C:\\Users\\test", "AppData", "Roaming", "githits"));
   });
 
   it("keeps legacy auth storage under ~/.githits", () => {
