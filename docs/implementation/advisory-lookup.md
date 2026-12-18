@@ -7,6 +7,55 @@ authentication and backend decoding. Root CLI owns admission, page drains,
 PkgSeer owns package identity, alias relationships, grouping and range derivation.
 The CLI never evaluates version ranges, guesses parent modules or joins other APIs.
 
+## Package publisher claims
+
+Affected package groups own optional `publisherClaims` beside existing source
+evidence. The backend determines package identity and attaches each original;
+the CLI does not infer a package association from advisory-wide publications.
+Private core owns the GraphQL selection and decoder; the native API crate owns
+the corresponding REST decoder. The existing CLI report owns projection and
+text. Both paths reuse publication version-rule types.
+
+GraphQL selects `publisherClaims { entries { originalId sourcePublisher url
+affected { provider packageName product defaultStatus versionRules { version
+versionType status lessThan lessThanOrEqual changes { at status } } } }
+truncated }` on initial and continuation reads in both compact and verbose modes.
+These are consumed by default text and JSON, unlike advisory-wide original
+detail, which remains verbose-only. Native accepts REST `publisher_claims` with
+snake_case detail and lowercase publisher values, mapping known publishers to
+the same uppercase CLI vocabulary as GraphQL.
+
+Every package's optional `publisherClaims` JSON field contains ordered `entries`
+and `truncated`. Entries retain `originalId`, `sourcePublisher`, `url` and nullable
+`affected`. Claim detail retains the complete selected raw shape, including null
+properties, empty version-rule/status-change arrays, original product spelling,
+custom version schemes, inclusive/exclusive upper bounds and ordered changes.
+This applies equally to `--json` and `--verbose --json`. A null detail preserves
+the original's provenance when it cannot be reopened; an empty entries list
+means no claims were returned, subject to affected-packages diagnostics. An
+absent container means the server did not supply the additive field. Backend
+claim truncation is independent of package pagination and is always retained.
+It can mean omitted originals or unavailable original detail, so text describes
+both possibilities without asserting that additional claim links were omitted.
+
+Default text shows publisher attribution, original version strings, declared
+status and bounds (the lower `version` is inclusive when an upper bound is
+supplied). It previews three claims and three rules per claim. Status-change
+sequences longer than ten are omitted whole in compact text. `--verbose` shows
+every returned claim, rule and change; JSON is never previewed. Publication links
+already shown above the package are not repeated. Original prose identical to
+the full OSV explanation is displayed once. Claims are statements, not an
+assessment of any installed release; `githits pkg vulns` retains that ownership.
+
+The TypeScript pre-execution compatibility read removes this exact shared
+selection only when an older schema rejects `publisherClaims` before executing.
+It does not replay resolver errors or partial data. Native accepts an older REST
+response without the field. Current single-page reads still take one request,
+using five groups per GraphQL page. Both continuation loops retain new pathless
+affected-packages diagnostics (including failed original-detail reads), while
+keeping initial source observations authoritative and rebasing package locators.
+Native live qualification requires the REST gateway's additive claim deployment.
+
 ## Canonical publisher outcome
 
 Initial direct GraphQL reads select `vulnerabilityLookup.advisoryResult`.
@@ -266,7 +315,7 @@ outcomes. The migration above describes changes from the released format.
   action and updateCommand becomes `action`. `notAttempted: true` identifies reads
   stopped after an earlier access failure. Supporting display failures use a
   zero-based `packageIndex` into `packages`; raw backend paths are not emitted.
-- Null/empty optional metadata, duplicate summaries, pagination cursors, page
+- Apart from raw package publisher claims, null/empty optional metadata, duplicate summaries, pagination cursors, page
   counters and duplicate error envelopes are omitted. Absence of a malicious
   marker means no true source marker was returned; it is not a safety claim.
 

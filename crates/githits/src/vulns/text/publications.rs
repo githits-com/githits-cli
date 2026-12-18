@@ -2,7 +2,7 @@ use super::{Text, rows, s, strings};
 use serde_json::Value;
 
 const PREVIEW: usize = 3;
-fn publisher(p: &Value) -> &str {
+pub(super) fn publisher(p: &Value) -> &str {
     match s(&p["sourcePublisher"]) {
         "CVE_LIST" => "CVE List",
         "GITHUB_PROJECT" => "GitHub",
@@ -122,7 +122,9 @@ impl Text {
         if a.is_null() {
             return;
         }
-        if let Some(text) = a["explanation"].as_str() {
+        if let Some(text) = a["explanation"].as_str()
+            && r["advisory"]["explanation"] != text
+        {
             self.add("");
             self.add("Advisory text:");
             self.markdown(text);
