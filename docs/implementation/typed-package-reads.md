@@ -49,3 +49,7 @@ shows the exact tag ref and the same compact repository and commit display used
 by source tools. JSON preserves the full commit and qualified ref. Published
 releases have `{"kind":"REGISTRY"}` in JSON. Unknown provenance is omitted, and
 the advisory verdict and coverage continue to come from their own evidence.
+
+Production must support the provenance fields before clients using them ship.
+Development smoke verifies the contract in development. Confirm production
+schema support separately before merging the client change.

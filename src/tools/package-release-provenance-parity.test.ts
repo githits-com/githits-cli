@@ -19,6 +19,11 @@ const tag = {
   gitRef: "refs/tags/1.31.4",
   commitSha: "a079f649cbcb984cd8d9330699e165b89ff1f6a1",
 } as const;
+const currentTag = {
+  ...tag,
+  gitRef: "refs/tags/1.31.3",
+  commitSha: "08b466bfed3c12027e54dd915aa995947e768c6c",
+} as const;
 const registry = {
   kind: "REGISTRY",
   repoUrl: null,
@@ -69,13 +74,7 @@ function fixtures(releaseProvenance: PackageReleaseProvenance | null) {
           targetVersion: version,
           versionDelta: "PATCH",
           currentReleaseProvenance:
-            releaseProvenance === tag
-              ? {
-                  ...tag,
-                  gitRef: "refs/tags/1.31.3",
-                  commitSha: "08b466bfed3c12027e54dd915aa995947e768c6c1",
-                }
-              : releaseProvenance,
+            releaseProvenance === tag ? currentTag : releaseProvenance,
           targetReleaseProvenance: releaseProvenance,
           security: {
             ...review.security,
@@ -231,13 +230,7 @@ for (const [placement, tool, args, fields] of cases) {
             if (!provenance || placement === "range") {
               expect(row).not.toHaveProperty(field);
             } else if (provenance === registry) {
-              expect(row[field]).toEqual({ kind: "REGISTRY" });
-            } else if (field === "currentReleaseProvenance") {
-              expect(row[field]).toEqual({
-                ...tag,
-                gitRef: "refs/tags/1.31.3",
-                commitSha: "08b466bfed3c12027e54dd915aa995947e768c6c1",
-              });
+              expect(row[field]).toEqual(currentTag);
             } else {
               expect(row[field]).toEqual(tag);
             }
