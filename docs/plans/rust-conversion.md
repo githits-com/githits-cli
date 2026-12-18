@@ -107,10 +107,10 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
-| `code diff` | Check whether errors after resolving both commits retain their identities. Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
+| `code diff` | Check whether errors after resolving both commits retain their identities. Verify release correspondence per side and support for Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` batch | `POST /v1/packages/vulnerabilities/batch` omits `results[].assessment.findings[].summary` and `fixed_in_versions`. Show the title and source-reported fixes in text and JSON when supplied. Verified package upgrades are a separate result. |
 | `pkg vulns` | Match [pagination churn handling](../implementation/package-vulnerability-assessments.md) across all advisory streams. Native returns a retryable error on changed pages. TypeScript restarts once and reports incomplete results from the latest attempt if churn persists. Restore the CLI report command for direct advisories without publication links and for Related-only reports. Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges, higher fixes and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
-| `pkg changelog` | Check exact statement selection, commits, generation state and standalone Pub timelines. Replace body comparison when the API supplies a body hash or exact selection. |
+| `pkg changelog` | Verify deployed exact selection, citations, generation evidence and Pub timelines. |
 | `resolve_target` | The resolve response lacks a distinct replay locator and rejects the Pub filter. Compare fractional ranking scores when both producers supply the same precision. |
 | `get_example` | Verify explanation support, language suggestions and live progress. Keep explicit `--explain` rejection before generation until supported. |
 
@@ -138,10 +138,10 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
-**Upgrade review.** Close the latest version, sampled changelog entries,
-advisory assessment and Pub admission gaps. The aggregate response does not
-expose `latestVersion` or `changelog.sampledEntries`. Do not substitute the
-target version or a prefix of the full entry list. Preserve direct and transitive original publication links
+**Upgrade review.** Close the latest version, sampled changelog entries
+and advisory assessment gaps. Use the aggregate's `latest_version` for
+`latestVersion`. The aggregate does not expose `changelog.sampledEntries`.
+Do not substitute a prefix of the full entry list. Preserve direct and transitive original publication links
 in detailed text and JSON and the [shared lifecycle formatter](../implementation/rust-workspace.md#embedding)
 for package info, vulnerability reports and upgrade reviews. Public aggregate
 selectors supply range evidence, risk counts, stable text ranking and

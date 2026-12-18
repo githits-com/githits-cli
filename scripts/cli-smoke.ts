@@ -2494,32 +2494,15 @@ function reportToolComparison(context: string, diff: PackageComparison): void {
 }
 
 const UPGRADE_REVIEW_JSON_GAPS =
-  /^reviews\.\d+\.(?:latestVersion|changelog\.(?:sampledEntries|statements\.(?:items\.\d+\.(?:commits|commitsOmitted)|coverage\.\d+\.generation))|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
+  /^reviews\.\d+\.(?:latestVersion|changelog\.sampledEntries|security\.(?:(?:added|removed|notAddressed|fixed|introduced|unchanged)\.\d+|(?:current|target)\.advisories\.\d+|transitive\.(?:introduced|fixed|stillAffected)PackageDetails\.\d+)\.(?:assessmentStatus|assessmentReasons))$/;
 
 export function compareUpgradeReviewJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  return compareJsonFields(actual, expected, (path) => {
-    if (UPGRADE_REVIEW_JSON_GAPS.test(path)) return true;
-    const analysis = /^reviews\.(\d+)\.changelog\.analysis$/.exec(path);
-    const reviews = asComparisonRecord(expected)?.reviews;
-    if (!analysis || !Array.isArray(reviews)) return false;
-    const changelog = asComparisonRecord(
-      reviews[Number(analysis[1])],
-    )?.changelog;
-    const notices = asComparisonRecord(changelog)?.analysis;
-    return (
-      Array.isArray(notices) &&
-      notices.every((notice) => {
-        const kind = asComparisonRecord(notice)?.kind;
-        return (
-          kind === "commit_analysis_incomplete" ||
-          kind === "commit_analysis_unavailable"
-        );
-      })
-    );
-  });
+  return compareJsonFields(actual, expected, (path) =>
+    UPGRADE_REVIEW_JSON_GAPS.test(path),
+  );
 }
 
 export function compareUpgradeReviewText(
@@ -2530,15 +2513,6 @@ export function compareUpgradeReviewText(
     return { known: [], unexpected: [] };
   actual = `${actual.trimEnd()}\n`;
   expected = `${expected.trimEnd()}\n`;
-  const known = new Set<string>();
-  // The aggregate omits commit-generation evidence.
-  expected = expected.replace(
-    /^(?: {4}|[^\s]+ |\d+ releases \(\S+ \.\.\. \S+\): )Commit-based changelog analysis\s+was\s+unavailable\s+\([a-z_]+\)\.\n/gm,
-    () => {
-      known.add("commit-based changelog generation");
-      return "";
-    },
-  );
   const comparable = (value: string): string => {
     // Fold only the sections where native text wraps rows or quotes differently.
     // Keep order, wording, counts, guides, quoted content and other sections intact.
@@ -2578,7 +2552,7 @@ export function compareUpgradeReviewText(
     return normalized.trimEnd();
   };
   return {
-    known: [...known],
+    known: [],
     unexpected:
       comparable(actual) === comparable(expected) ? [] : ["terminal text"],
   };
@@ -2673,6 +2647,12 @@ async function runUpgradeReviewCliSubset(
     mcp: Record<string, unknown>;
     identities: string[];
   }[] = [
+    {
+      label: "Pub upgrade",
+      cli: ["pub:http@1.5.0..1.6.0"],
+      mcp: { ...pair("http", "1.5.0", "1.6.0"), registry: "pub" },
+      identities: ["http"],
+    },
     {
       label: "separate target",
       cli: minor,
@@ -2920,23 +2900,6 @@ async function runUpgradeReviewCliSubset(
     }
   }
 
-  if (options.target.kind === "native") {
-    const pub = ["pub:http@1.1.0..1.2.0", "--no-transitive-security", "--json"];
-    assertJsonErrorCode(
-      await runCliWithEnv([...cliPrefix, ...pub], env, options.target),
-      "upgrade review Pub admission",
-      "INVALID_ARGUMENT",
-    );
-    if (options.compare) {
-      assertJsonOutput(
-        await runCliWithEnv([...cliPrefix, ...pub], env, options.compare),
-        "TypeScript upgrade review Pub admission",
-      );
-      console.log(
-        "Known public API differences for upgrade review registry admission: pub",
-      );
-    }
-  }
   console.log("CLI upgrade review live smoke passed");
 }
 
@@ -3789,13 +3752,7 @@ export function compareDependencyJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const record = asComparisonRecord(actual);
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) =>
-      path === "registryRepository" && record?.registryRepository === undefined,
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 export function compareCodeDiffJson(
@@ -3916,73 +3873,15 @@ export function compareChangelogJson(
   actual: unknown,
   expected: unknown,
 ): PackageComparison {
-  const report = asComparisonRecord(expected);
-  const entries = asComparisonRecord(report?.entries)?.items;
-  const entry =
-    Array.isArray(entries) && entries.length === 1
-      ? asComparisonRecord(entries[0])
-      : undefined;
-  const statements = asComparisonRecord(report?.statements);
-  const coverage = statements?.coverage;
-  const release =
-    Array.isArray(coverage) && coverage.length === 1
-      ? asComparisonRecord(coverage[0])
-      : undefined;
-  const emptyGeneration =
-    report?.mode === "exact" &&
-    entry?.hasChangelog === false &&
-    release?.version === entry.version &&
-    release?.status === "without_notes" &&
-    statements?.count === 0 &&
-    statements.totalCount === 0 &&
-    statements.matchingCount === 0 &&
-    Array.isArray(statements.items) &&
-    statements.items.length === 0;
-  const analysis = report?.analysis;
-  const onlyCommitAnalysis =
-    Array.isArray(analysis) &&
-    analysis.every((item) => {
-      const notice = asComparisonRecord(item);
-      return (
-        notice?.version === entry?.version &&
-        (notice?.kind === "commit_analysis_incomplete" ||
-          notice?.kind === "commit_analysis_unavailable")
-      );
-    });
-  return compareJsonFields(
-    actual,
-    expected,
-    (path) =>
-      /^(?:statements\.items\.\d+\.(?:commits|commitsOmitted)|statements\.coverage\.\d+\.generation)$/.test(
-        path,
-      ) ||
-      (emptyGeneration &&
-        (path === "statements" || (path === "analysis" && onlyCommitAnalysis))),
-  );
+  return compareJsonFields(actual, expected, () => false);
 }
 
 export function compareChangelogText(
   actual: string,
   expected: string,
 ): PackageComparison {
-  const known: string[] = [];
-  const noNotes = "Upstream release notes aren't available to this request.";
-  if (actual.includes(noNotes) && expected.includes(noNotes)) {
-    const summary =
-      /\n\nChangelog statements\n {2}0 statements of 0 parsed \| versions: 0 classified \| 0 not assessed \| 1 without\n {2}notes in this response \| 0 without parsed statements\n {2}Missing or unparseable notes are not evidence of no risk\./;
-    if (!actual.includes("Changelog statements\n") && summary.test(expected)) {
-      expected = expected.replace(summary, "");
-      known.push("empty statement coverage");
-    }
-    const notice =
-      /\n {2}Commit-based changelog analysis was unavailable \([a-z_]+\)\./;
-    if (!notice.test(actual) && notice.test(expected)) {
-      expected = expected.replace(notice, "");
-      known.push("commit-based changelog generation");
-    }
-  }
   return {
-    known,
+    known: [],
     unexpected:
       actual.trimEnd() === expected.trimEnd() ? [] : ["terminal text"],
   };
@@ -4061,6 +3960,30 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
       view: "statements",
       cli: [],
       mcp: { from_version: "4.19.2", to_version: "4.20.0" },
+    },
+    {
+      label: "generated release",
+      target: "npm:lodash@4.17.21",
+      mode: "exact",
+      view: "statements",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "Pub exact",
+      target: "pub:http@1.2.1",
+      mode: "exact",
+      view: "statements",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "Pub timeline",
+      target: "pub:http",
+      mode: "latest",
+      view: "timeline",
+      cli: ["--limit", "2", "--no-body"],
+      mcp: { limit: 2, omit_bodies: true },
     },
     {
       label: "exact GitHub release",
@@ -4161,6 +4084,18 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
               actual.statements.items.length > 0,
             `${context}: missing statements`,
           );
+          if (label === "generated release") {
+            const coverage = actual.statements.coverage;
+            assert(
+              Array.isArray(coverage) &&
+                coverage[0]?.generation?.status === "generated" &&
+                actual.statements.items.some(
+                  (item) =>
+                    Array.isArray(item.commits) && item.commits.length === 1,
+                ),
+              `${context}: missing commit evidence`,
+            );
+          }
         } else if (view !== "no notes") {
           assert(
             actual.statements === undefined,
@@ -4174,6 +4109,14 @@ async function runChangelogCliSubset(options: CliSmokeOptions): Promise<void> {
           `${context}: invalid body selection`,
         );
         if (view === "no notes") {
+          assertRecord(actual.statements, context);
+          const coverage = actual.statements.coverage;
+          assert(
+            Array.isArray(coverage) &&
+              coverage.length === 1 &&
+              coverage[0].version === items[0].version,
+            `${context}: missing exact release coverage`,
+          );
           assert(
             items[0].hasChangelog === false,
             `${context}: missing upstream note status`,
@@ -4914,6 +4857,25 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
 
   const cases = [
     { label: "runtime", spec: SMOKE_PACKAGE_SPEC, cli: [], mcp: {} },
+    {
+      label: "NuGet",
+      spec: "nuget:newtonsoft.json@13.0.3",
+      cli: [],
+      mcp: {},
+    },
+    {
+      label: "Packagist",
+      spec: "packagist:monolog/monolog@3.8.1",
+      cli: [],
+      mcp: {},
+    },
+    { label: "Pub", spec: "pub:http@1.2.1", cli: [], mcp: {} },
+    {
+      label: "Maven repository",
+      spec: "maven:junit:junit@4.13.2",
+      cli: [],
+      mcp: {},
+    },
     { label: "hidden groups", spec: "npm:react-dom@19.2.0", cli: [], mcp: {} },
     {
       label: "concrete lifecycle filter",
@@ -5022,43 +4984,42 @@ async function runDependencyCliSubset(options: CliSmokeOptions): Promise<void> {
     }
     const details = asComparisonRecord(observed.details);
     const suggestions = details?.availablePackageVersions;
-    if (Array.isArray(suggestions) && suggestions.length > 0) {
-      const version = suggestions[0];
-      assert(
-        typeof version === "string" && typeof details?.package === "string",
-        `${context}: invalid typed version suggestion`,
-      );
-      const retryTarget = `${details.package}@${version}`;
-      const retryArgs = ["pkg", "deps", retryTarget, "--depth", "2", "--json"];
-      const expectedAction =
-        surface === "CLI"
-          ? `Try: githits ${retryArgs.join(" ")}`
-          : `Retry pkg_deps with target=${JSON.stringify(retryTarget)}.`;
-      assert(
-        details.action === expectedAction,
-        `${context}: wrong replay action`,
-      );
-      const retried =
-        surface === "CLI"
-          ? assertJsonOutput(
-              await runCliWithEnv(retryArgs, env, target),
-              context,
-            )
-          : JSON.parse(
-              await runMcpOutput(
-                "pkg_deps",
-                { target: retryTarget, format: "json", max_depth: 2 },
-                env,
-                target,
-              ),
-            );
-      assertRecord(retried, context);
-      assert(
-        retried.version === version,
-        `${context}: replay resolved the wrong release`,
-      );
-      console.log(`Replayed dependency version recovery ${surface}`);
-    }
+    assert(
+      Array.isArray(suggestions) && suggestions.length > 0,
+      `${context}: missing typed version suggestions`,
+    );
+    const version = suggestions[0];
+    assert(
+      typeof version === "string" && typeof details?.package === "string",
+      `${context}: invalid typed version suggestion`,
+    );
+    const retryTarget = `${details.package}@${version}`;
+    const retryArgs = ["pkg", "deps", retryTarget, "--depth", "2", "--json"];
+    const expectedAction =
+      surface === "CLI"
+        ? `Try: githits ${retryArgs.join(" ")}`
+        : `Retry pkg_deps with target=${JSON.stringify(retryTarget)}.`;
+    assert(
+      details.action === expectedAction,
+      `${context}: wrong replay action`,
+    );
+    const retried =
+      surface === "CLI"
+        ? assertJsonOutput(await runCliWithEnv(retryArgs, env, target), context)
+        : JSON.parse(
+            await runMcpOutput(
+              "pkg_deps",
+              { target: retryTarget, format: "json", max_depth: 2 },
+              env,
+              target,
+            ),
+          );
+    assertRecord(retried, context);
+    assert(
+      retried.version === version,
+      `${context}: replay resolved the wrong release`,
+    );
+    console.log(`Replayed dependency version recovery ${surface}`);
   }
   console.log("CLI dependency live smoke passed");
 }

@@ -1317,6 +1317,57 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn pub_upgrade_review_replays_the_same_default_request_on_both_hosts() {
+    let response = json!({"total":1,"reviews":[{
+        "registry":"pub","name":"http","current_version":"1.5.0","target_version":"1.6.0",
+        "version_delta":"minor","unknown_details":[],"migration_guides":[],
+        "changelog_statements":{"total_count":0,"matching_count":0,"coverage":[],"items":[]},
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,
+            "versions_without_notes":0,"versions_unparseable":0,"items_no_impact":0,
+            "items_must_act_confident":0,"items_must_act_ambiguous":0,
+            "items_should_know_confident":0,"items_should_know_ambiguous":0,"items_unclassified":0}
+    }]});
+    for mcp in [false, true] {
+        let (url, server) = api_fixture_server("200 OK", response.to_string());
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        let text = if mcp {
+            let reply = call_mcp_tool(
+                &mut command,
+                "pkg_upgrade_review",
+                json!({
+                    "registry":"pub","package_name":"http","current_version":"1.5.0","target_version":"1.6.0"
+                }),
+            );
+            assert_ne!(reply["isError"], true);
+            reply["content"][0]["text"].as_str().unwrap().to_owned()
+        } else {
+            let output = command
+                .args(["pkg", "upgrade-review", "pub:http@1.5.0..1.6.0"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert!(text.contains("pub:http 1.5.0 -> 1.6.0 (minor)"), "{text}");
+        let request = server.join().unwrap();
+        let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+        let route = headers.lines().next().unwrap();
+        assert!(route.starts_with("POST /v1/package-upgrade-reviews?"));
+        assert!(route.contains("security.transitive"));
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap()["packages"],
+            json!([{
+                "registry":"pub","name":"http","current_version":"1.5.0","target_version":"1.6.0"
+            }])
+        );
+    }
+}
+
+#[test]
 fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
     let expected: Value = serde_json::from_str(include_str!(
         "../../githits-api/tests/fixtures/unsupported-zig-vulnerability.json"

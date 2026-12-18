@@ -265,7 +265,7 @@ pub(crate) fn normalise_report_version(
     if registry == "go" && version.starts_with(|ch: char| ch.is_ascii_digit()) {
         return Ok(format!("v{version}"));
     }
-    if registry != "swift"
+    if !matches!(registry, "swift" | "packagist")
         && let Some(numeric) = version.strip_prefix(['v', 'V'])
         && numeric.starts_with(|ch: char| ch.is_ascii_digit())
         && !(registry == "go" && version.starts_with('v'))
@@ -298,11 +298,13 @@ mod report_target_tests {
     use super::*;
 
     #[test]
-    fn report_versions_match_go_and_swift_registry_conventions() {
+    fn report_versions_follow_registry_tag_conventions() {
         for (spec, version) in [
             ("go:golang.org/x/text@0.14.0", "v0.14.0"),
             ("go:golang.org/x/text@v0.14.0", "v0.14.0"),
             ("swift:github.com/apple/swift-log@v1.6.1", "v1.6.1"),
+            ("packagist:vendor/lib@v1.2.3", "v1.2.3"),
+            ("packagist:vendor/lib@V1.2.3", "V1.2.3"),
         ] {
             let target = Target::parse_report(spec).unwrap();
             assert_eq!(target.version.as_deref(), Some(version));

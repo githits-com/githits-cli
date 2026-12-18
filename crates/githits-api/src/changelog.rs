@@ -14,6 +14,7 @@ pub trait ChangelogApi: Send + Sync {
 pub struct ChangelogRequest<'a> {
     pub registry: &'a str,
     pub name: &'a str,
+    pub version: Option<&'a str>,
     pub from_version: Option<&'a str>,
     pub to_version: Option<&'a str>,
     pub limit: Option<u8>,
@@ -71,6 +72,7 @@ impl ChangelogTier {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangelogTimelineMode {
+    Exact,
     Latest,
     Range,
 }
@@ -107,6 +109,8 @@ pub struct ChangelogStatementPage {
 #[derive(Debug, Deserialize)]
 pub struct ChangelogStatement {
     pub version: String,
+    pub commits: Option<Vec<String>>,
+    pub commits_omitted: Option<u32>,
     pub position: u32,
     pub source_index: u32,
     pub source_position: u32,
@@ -150,8 +154,16 @@ pub struct ChangelogStatementClassification {
     pub formulation: String,
 }
 
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ChangelogGeneration {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 pub struct ChangelogStatementCoverage {
+    pub generation: Option<ChangelogGeneration>,
     pub version: String,
     pub statements_total: u32,
     pub status: Option<String>,
@@ -164,6 +176,8 @@ pub struct ChangelogStatementCoverage {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct ChangelogVersionCoverage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<ChangelogGeneration>,
     pub version: String,
     pub status: String,
     pub statements_total: u32,
@@ -182,6 +196,7 @@ impl ChangelogApi for ApiClient {
         struct Parameters<'a> {
             registry: &'a str,
             name: &'a str,
+            version: Option<&'a str>,
             from_version: Option<&'a str>,
             to_version: Option<&'a str>,
             limit: Option<u8>,
@@ -193,6 +208,7 @@ impl ChangelogApi for ApiClient {
         let parameters = Parameters {
             registry: request.registry,
             name: request.name,
+            version: request.version,
             from_version: request.from_version,
             to_version: request.to_version,
             limit: request.limit,

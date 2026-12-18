@@ -299,6 +299,33 @@ async fn preserves_recovery_facts_and_chooses_only_a_typed_alternative_on_the_fa
     }
 }
 
+#[tokio::test]
+async fn pub_diff_preserves_the_registry_on_both_hosts() {
+    let mut response = evidence();
+    response["package"]["registry"] = json!("pub");
+    response["package"]["name"] = json!("collection");
+    let source = Source::new(response);
+    for query in [
+        CodeDiffQuery::prepare_cli(
+            Some("pub:collection"),
+            None,
+            "1..2",
+            CodeDiffOptions::default(),
+        )
+        .unwrap(),
+        mcp(json!({"target":"pub:collection","from":"1","to":"2"}))
+            .prepare()
+            .unwrap(),
+    ] {
+        let result = query.run(&source).await.unwrap().json();
+        assert_eq!(result["target"]["registry"], "pub");
+    }
+    for (_, request) in source.requests.lock().unwrap().iter() {
+        assert_eq!(request["registry"], "pub");
+        assert_eq!(request["name"], "collection");
+    }
+}
+
 #[test]
 fn validates_cli_and_mcp_coordinates_before_a_request() {
     for (target, url, range, expected) in [
@@ -327,12 +354,6 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
             None,
             " ..2",
             "endpoints must not be empty",
-        ),
-        (
-            Some("pub:path"),
-            None,
-            "1..2",
-            "does not support the pub registry",
         ),
         (
             Some("launchpad:launchpad"),
@@ -406,7 +427,8 @@ fn invalid_target_guidance_lists_only_public_admissions() {
             .err()
             .unwrap();
     assert!(error.message.contains("github:expressjs/express"));
-    assert!(!error.message.contains("launchpad") && !error.message.contains(", pub"));
+    assert!(!error.message.contains("launchpad"));
+    assert!(error.message.contains(", pub"));
 }
 
 #[test]
