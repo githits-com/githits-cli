@@ -1344,7 +1344,6 @@ export function formatPackageVulnerabilitiesTerminal(
     gapCount && !verbose
       ? compactBundledScopeGaps(
           gaps,
-          payload.bundledAdvisoryGroups ?? [],
           surface === "mcp" ? "verbose=true" : "--verbose",
         )
       : undefined;

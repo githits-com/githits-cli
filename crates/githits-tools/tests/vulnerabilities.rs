@@ -747,7 +747,7 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
     data["summary"]["coverage_gaps"] = json!([
         primary,
         grouped("libxml2", 2, "The advisory does not give a usable range of commits."),
-        grouped("SQLite", 3, "GitHits could not establish an affected version range from the source."),
+        grouped("SQLite", 3, "GitHits could not establish an affected version range from the source. The upstream repository was archived."),
         retry,
         {"check":"shipped_components","reason":"diverged_git_fix_boundary","advisory_id":"CVE-package",
             "retry_at":null,"message":"Fix status uncertain.","next_step":"Check patch history."},
@@ -775,8 +775,8 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
         };
         let text = report.text(options);
         let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(prose.contains(&format!("libxml2 2.14.6: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: {flag}")));
-        assert!(prose.contains(&format!("SQLite: at least 3 advisories unresolved in bundled code (no affected range). Details: {flag}")));
+        assert!(prose.contains(&format!("libxml2: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: {flag}")));
+        assert!(prose.contains(&format!("SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check the publisher's affected releases for this component version. Details: {flag}")));
         assert!(!text.contains("99 unresolved"));
         assert!(prose.contains("Repository evidence is pending."));
         assert!(prose.contains("retry after 2026-12-10 00:15 UTC"));
@@ -784,6 +784,7 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
         assert!(prose.contains("1 unresolved advisory check"));
         assert!(prose.contains("CVE-package: Fix status uncertain."));
         assert!(text.contains("Potentially affected bundled components"));
+        assert!(prose.contains("libxml2 2.14.6: 1 advisory"));
         let verbose = report.text(VulnerabilityTextOptions {
             verbose: true,
             ..options

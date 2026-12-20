@@ -4499,7 +4499,7 @@ async function runVulnerabilityCliSubset(
         if (sample.spec === unresolved && typeof observed === "string") {
           const prose = observed.replace(/\s+/g, " ");
           assert(
-            /libxml2 2\.14\.6: at least \d+ advisories unresolved in bundled code/.test(
+            /libxml2: at least \d+ advisories unresolved in bundled code/.test(
               prose,
             ) &&
               !/\d+ unresolved libxml2 advisories/.test(prose) &&

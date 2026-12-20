@@ -34,31 +34,40 @@ pub(super) fn review_target<'a>(choices: &[Decision<'a>]) -> Option<&'a str> {
 
 const SCOPE_REASONS: [(&str, &str); 3] = [
     (
-        "The advisory does not give a usable range of commits.",
+        "The advisory does not give a usable range of commits",
         "no usable commit range",
     ),
     (
-        "GitHits could not establish an affected version range from the source.",
+        "GitHits could not establish an affected version range from the source",
         "no affected range",
     ),
     (
-        "GitHits cannot check the repository named in the advisory.",
+        "GitHits cannot check the repository named in the advisory",
         "repository not checkable",
     ),
 ];
+const SCOPE_RECOVERY: &str = "Check the publisher's affected releases for this component version.";
 
-pub(super) fn compact_scope_gaps<'a>(
-    gaps: &'a [VulnerabilityCoverageGap],
-    components: &[Group],
+pub(super) fn compact_scope_gaps(
+    gaps: &[VulnerabilityCoverageGap],
     syntax: VulnerabilitySyntax,
-) -> (Vec<String>, Vec<&'a VulnerabilityCoverageGap>) {
-    let mut groups = BTreeMap::<&str, (u64, Vec<&str>)>::new();
+) -> (Vec<String>, Vec<&VulnerabilityCoverageGap>) {
+    let mut groups = BTreeMap::<&str, (u64, BTreeSet<&str>)>::new();
     let mut remaining = Vec::new();
     for gap in gaps {
-        if let Some((component, count)) = grouped_scope_gap(gap) {
-            let (largest, messages) = groups.entry(component).or_default();
+        if let Some((component, count, detail)) = grouped_scope_gap(gap) {
+            let (largest, grouped_causes) = groups.entry(component).or_default();
             *largest = (*largest).max(count);
-            messages.push(&gap.message);
+            let mut causes: BTreeSet<_> = detail
+                .split(". ")
+                .map(|sentence| sentence.trim().strip_suffix('.').unwrap_or(sentence.trim()))
+                .collect();
+            causes.remove("");
+            causes.remove("GitHits could not tell whether the bundled code is affected");
+            if causes.contains(SCOPE_REASONS[1].0) {
+                causes.remove("Git history alone cannot clear this release");
+            }
+            grouped_causes.extend(causes);
         } else {
             remaining.push(gap);
         }
@@ -69,52 +78,47 @@ pub(super) fn compact_scope_gaps<'a>(
     };
     let lines = groups
         .into_iter()
-        .map(|(component, (count, messages))| {
-            let versions = components
-                .iter()
-                .filter(|row| row.component == component)
-                .map(|row| row.component_version.as_str())
-                .collect::<BTreeSet<_>>();
-            let name = match versions.first() {
-                Some(version) if versions.len() == 1 => sanitize(&format!("{component} {version}")),
-                _ => sanitize(component),
-            };
-            let reasons = SCOPE_REASONS
-                .iter()
-                .filter_map(|(phrase, reason)| {
-                    messages.iter().any(|message| message.contains(phrase)).then_some(*reason)
-                })
-                .collect::<Vec<_>>();
+        .map(|(component, (count, mut causes))| {
+            let reasons = SCOPE_REASONS.iter().filter_map(|(phrase, reason)| {
+                causes.remove(phrase).then_some(*reason)
+            }).collect::<Vec<_>>();
             let explanation = if reasons.is_empty() {
                 String::new()
             } else {
                 format!(" ({})", reasons.join(", "))
             };
+            let remaining_causes = if causes.is_empty() {
+                String::new()
+            } else {
+                format!(" {}. {SCOPE_RECOVERY}", causes.into_iter().collect::<Vec<_>>().join(". "))
+            };
             let noun = plural(count, "advisory", "advisories");
-            format!("{name}: at least {count} {noun} unresolved in bundled code{explanation}. Details: {flag}")
+            sanitize(&format!("{component}: at least {count} {noun} unresolved in bundled code{explanation}.{remaining_causes} Details: {flag}"))
         })
         .collect();
     (lines, remaining)
 }
 
-fn grouped_scope_gap(gap: &VulnerabilityCoverageGap) -> Option<(&str, u64)> {
+fn grouped_scope_gap(gap: &VulnerabilityCoverageGap) -> Option<(&str, u64, &str)> {
     let count = gap.advisory_count.filter(|count| *count > 0)?;
     if gap.check != "shipped_components"
         || gap.reason != "bundled_git_scope_unresolved"
         || gap.advisory_id.is_some()
         || gap.retry_at.is_some()
-        || gap.next_step != "Check the publisher's affected releases for this component version."
+        || gap.next_step != SCOPE_RECOVERY
     {
         return None;
     }
-    // The grouped gap message carries the component label. The structured
-    // advisory count describes only this group, and groups may share IDs.
+    // The grouped gap message carries the component and the detailed cause.
+    // The structured count describes only this group, and groups may share IDs.
     let (prefix, named) = gap.message.split_once(" unresolved ")?;
-    let (component, _) = named.split_once(" advisories (")?;
+    let (component, sample) = named.split_once(" advisories (")?;
+    let (_, detail) = sample.split_once("). ")?;
     (!prefix.is_empty()
         && prefix.bytes().all(|byte| byte.is_ascii_digit())
-        && !component.is_empty())
-    .then_some((component, count))
+        && !component.is_empty()
+        && !detail.is_empty())
+    .then_some((component, count, detail))
 }
 
 impl VulnerabilityOutcome {

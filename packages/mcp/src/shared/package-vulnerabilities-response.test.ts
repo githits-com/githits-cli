@@ -3161,7 +3161,7 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
     grouped(
       "SQLite",
       3,
-      "GitHits could not establish an affected version range from the source.",
+      "GitHits could not establish an affected version range from the source. The upstream repository was archived.",
     ),
     retry,
     { ...bundledGap("CVE-package"), reason: "diverged_git_fix_boundary" },
@@ -3182,10 +3182,10 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
       " ",
     );
     expect(text).toContain(
-      `libxml2 2.14.6: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: ${flag}`,
+      `libxml2: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: ${flag}`,
     );
     expect(text).toContain(
-      `SQLite: at least 3 advisories unresolved in bundled code (no affected range). Details: ${flag}`,
+      `SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check the publisher's affected releases for this component version. Details: ${flag}`,
     );
     expect(text).not.toContain("99 unresolved");
     expect(text).toContain("Repository evidence is pending.");
@@ -3194,6 +3194,7 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
     expect(text).toContain("1 unresolved advisory check");
     expect(text).toContain("CVE-package: Fix status uncertain.");
     expect(text).toContain("Potentially affected bundled components");
+    expect(text).toContain("libxml2 2.14.6: 1 advisory");
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       ...options,
       verbose: true,

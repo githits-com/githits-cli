@@ -489,11 +489,8 @@ impl VulnerabilityOutcome {
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let (bundled_lines, remaining) = bundled::compact_scope_gaps(
-                &self.summary.coverage_gaps,
-                &self.bundled,
-                options.syntax,
-            );
+            let (bundled_lines, remaining) =
+                bundled::compact_scope_gaps(&self.summary.coverage_gaps, options.syntax);
             let remaining_empty = remaining.is_empty();
             let mut summary = compact_coverage_gaps(remaining);
             summary.extend(bundled_lines);

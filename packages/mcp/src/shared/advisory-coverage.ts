@@ -113,63 +113,72 @@ export function formatCompactCoverageGaps(
 
 const BUNDLED_SCOPE_REASONS = [
   [
-    "The advisory does not give a usable range of commits.",
+    "The advisory does not give a usable range of commits",
     "no usable commit range",
   ],
   [
-    "GitHits could not establish an affected version range from the source.",
+    "GitHits could not establish an affected version range from the source",
     "no affected range",
   ],
   [
-    "GitHits cannot check the repository named in the advisory.",
+    "GitHits cannot check the repository named in the advisory",
     "repository not checkable",
   ],
 ] as const;
+const BUNDLED_SCOPE_RECOVERY =
+  "Check the publisher's affected releases for this component version.";
 
 /** Summarize permanent, named component groups. Group counts can share IDs. */
 export function compactBundledScopeGaps(
   gaps: readonly VulnerabilityCoverageGap[],
-  components: readonly { component: string; componentVersion: string }[],
   verboseFlag: string,
 ): { lines: string[]; remaining: VulnerabilityCoverageGap[] } {
-  const groups = new Map<string, { count: number; messages: string[] }>();
+  const groups = new Map<string, { count: number; causes: Set<string> }>();
   const remaining: VulnerabilityCoverageGap[] = [];
   for (const gap of gaps) {
-    const component =
+    const named =
       gap.check === "shipped_components" &&
       gap.reason === "bundled_git_scope_unresolved" &&
       !gap.advisoryId &&
       !gap.retryAt &&
-      gap.nextStep ===
-        "Check the publisher's affected releases for this component version."
-        ? /^\d+ unresolved (.+?) advisories \(/.exec(gap.message)?.[1]
-        : undefined;
-    if (!component || !gap.advisoryCount) {
+      gap.nextStep === BUNDLED_SCOPE_RECOVERY
+        ? /^\d+ unresolved (.+?) advisories \(.*?\)\. (.+)$/s.exec(gap.message)
+        : null;
+    const [, component, detail] = named ?? [];
+    if (!component || !detail || !gap.advisoryCount) {
       remaining.push(gap);
       continue;
     }
-    const group = groups.get(component) ?? { count: 0, messages: [] };
+    const group = groups.get(component) ?? {
+      count: 0,
+      causes: new Set<string>(),
+    };
     group.count = Math.max(group.count, gap.advisoryCount);
-    group.messages.push(gap.message);
+    const causes = new Set(
+      detail.split(". ").map((sentence) => sentence.trim().replace(/\.$/, "")),
+    );
+    causes.delete(
+      "GitHits could not tell whether the bundled code is affected",
+    );
+    if (causes.has(BUNDLED_SCOPE_REASONS[1][0]))
+      causes.delete("Git history alone cannot clear this release");
+    for (const cause of causes) if (cause) group.causes.add(cause);
     groups.set(component, group);
   }
   const lines = [...groups]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([component, { count, messages }]) => {
-      const versions = new Set(
-        components
-          .filter((row) => row.component === component)
-          .map((row) => row.componentVersion),
-      );
-      const name = sanitizeTerminalText(
-        versions.size === 1 ? `${component} ${[...versions][0]}` : component,
-      );
+    .map(([component, { count, causes }]) => {
       const reasons = BUNDLED_SCOPE_REASONS.filter(([phrase]) =>
-        messages.some((message) => message.includes(phrase)),
+        causes.delete(phrase),
       ).map(([, reason]) => reason);
       const explanation = reasons.length ? ` (${reasons.join(", ")})` : "";
+      const remainingCauses = causes.size
+        ? ` ${[...causes].sort().join(". ")}. ${BUNDLED_SCOPE_RECOVERY}`
+        : "";
       const noun = count === 1 ? "advisory" : "advisories";
-      return `${name}: at least ${count} ${noun} unresolved in bundled code${explanation}. Details: ${verboseFlag}`;
+      return sanitizeTerminalText(
+        `${component}: at least ${count} ${noun} unresolved in bundled code${explanation}.${remainingCauses} Details: ${verboseFlag}`,
+      );
     });
   return { lines, remaining };
 }
