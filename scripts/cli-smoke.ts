@@ -4315,7 +4315,28 @@ async function runVulnerabilityCliSubset(
   assertJsonOutput(probe, "vulnerability probe");
 
   const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
+  const unresolved = "pypi:lxml@6.2.1";
+  const assertBundledCoverage = (text: string, context: string) => {
+    const prose = text.replace(/\s+/g, " ");
+    assert(
+      /libxml2: at least \d+ advisories unresolved in bundled code/.test(
+        prose,
+      ) &&
+        !/\d+ unresolved libxml2 advisories/.test(prose) &&
+        !prose.includes(
+          "GitHits could not tell whether the bundled code is affected.",
+        ) &&
+        !prose.includes("Git history alone cannot clear this release."),
+      `${context}: expected one concise bundled-coverage summary`,
+    );
+  };
   const cases = [
+    {
+      label: "unresolved bundled coverage",
+      spec: unresolved,
+      cli: [],
+      mcp: {},
+    },
     { label: "bundled", spec: bundled, cli: [], mcp: {} },
     {
       label: "bundled expanded",
@@ -4489,6 +4510,13 @@ async function runVulnerabilityCliSubset(
             }
           }
         }
+        if (sample.spec === unresolved && typeof observed === "string") {
+          assertBundledCoverage(observed, context);
+          assert(
+            observed.includes("Potentially affected bundled components"),
+            `${context}: expected artifact assessment`,
+          );
+        }
         if (!options.compare) continue;
         const expected = await execute(options.compare);
         const diff =
@@ -4504,11 +4532,7 @@ async function runVulnerabilityCliSubset(
       }
     }
   }
-  const pins = [
-    "npm:express@4.17.1",
-    "pypi:lxml@5.3.0",
-    "npm:express@99.99.99",
-  ];
+  const pins = ["npm:express@4.17.1", unresolved, "npm:express@99.99.99"];
   for (const surface of ["CLI", "MCP"] as const) {
     const context = `vulnerability batch ${surface}`;
     const run = async (target: CliLaunchTarget, format: "text" | "json") => {
@@ -4531,6 +4555,9 @@ async function runVulnerabilityCliSubset(
       return result.stdout;
     };
     const text = await run(options.target, "text");
+    const bundledRow =
+      text.split(`[2] ${unresolved}`)[1]?.split("\n\n[3]")[0] ?? "";
+    assertBundledCoverage(bundledRow, context);
     assert(
       pins.every((pin, index) => text.includes(`[${index + 1}] ${pin}`)) &&
         text.includes("Version not found:"),

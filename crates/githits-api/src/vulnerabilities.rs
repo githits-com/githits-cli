@@ -192,6 +192,8 @@ pub struct VulnerabilitySummary {
 pub struct VulnerabilityCoverageGap {
     pub check: String,
     pub reason: String,
+    #[serde(skip_serializing)]
+    pub advisory_count: Option<u64>,
     pub message: String,
     pub next_step: String,
     #[serde(

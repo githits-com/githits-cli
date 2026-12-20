@@ -399,11 +399,8 @@ fn advisory_coverage(
             .iter()
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
-        lines.extend(
-            crate::vulnerabilities::compact_coverage_gaps(gaps)
-                .iter()
-                .map(|line| wrap(line, width, true)),
-        );
+        let (coverage, _) = crate::vulnerabilities::compact_report_coverage(gaps, syntax);
+        lines.extend(coverage.iter().map(|line| wrap(line, width, true)));
         return lines;
     }
     for gap in gaps {

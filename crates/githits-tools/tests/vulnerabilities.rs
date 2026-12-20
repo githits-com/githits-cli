@@ -721,6 +721,85 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
+async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[], 0, None, false);
+    summary(&mut regular, 0, &["CVE-confirmed"]);
+    let data = &mut regular["vulnerabilities"];
+    data["bundled"]["groups"][0]["component"] = json!("libxml2");
+    data["bundled"]["groups"][0]["component_version"] = json!("2.14.6");
+    let grouped = |component: &str, count: u64, detail: &str| {
+        json!({
+            "check":"shipped_components","reason":"bundled_git_scope_unresolved",
+            "advisory_id":null,"advisory_count":count,"retry_at":null,
+            "message":format!("99 unresolved {component} advisories (CVE-shared). GitHits could not tell whether the bundled code is affected. {detail}"),
+            "next_step":"Check the publisher's affected releases for this component version."
+        })
+    };
+    let primary = grouped(
+        "libxml2",
+        66,
+        "GitHits cannot check the repository named in the advisory.",
+    );
+    let mut retry = grouped("libxml2", 80, "Pending.");
+    retry["message"] = json!("Repository evidence is pending.");
+    retry["retry_at"] = json!("2026-12-10T00:15:00Z");
+    data["summary"]["coverage_gaps"] = json!([
+        primary,
+        grouped("libxml2", 2, "The advisory does not give a usable range of commits."),
+        grouped("SQLite", 3, "GitHits could not establish an affected version range from the source. Git history alone cannot clear this release. The upstream repository was archived. Check archive history."),
+        retry,
+        {"check":"shipped_components","reason":"diverged_git_fix_boundary","advisory_id":"CVE-package",
+            "retry_at":null,"message":"Fix status uncertain.","next_step":"Check patch history."},
+        {"check":"shipped_components","reason":"artifact_reader_refresh_pending","advisory_id":null,
+            "retry_at":null,"message":"The package archive is still being checked.","next_step":"Check again later."}
+    ]);
+    let mut args = input("npm:fixture@2.0.0", Format::Json);
+    args.verbose = Some(true);
+    let bundled = page(&[row("CVE-confirmed")], 1, None, true);
+    let report = args
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular), Ok(bundled)]))
+        .await
+        .unwrap();
+    for (syntax, flag) in [
+        (VulnerabilitySyntax::Cli, "--verbose"),
+        (VulnerabilitySyntax::Mcp, "verbose=true"),
+    ] {
+        let options = VulnerabilityTextOptions {
+            syntax,
+            verbose: false,
+            color: false,
+            width: 80,
+        };
+        let text = report.text(options);
+        let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(prose.contains(&format!("libxml2: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: {flag}")));
+        assert!(prose.contains(&format!("SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check archive history. Check the publisher's affected releases for this component version. Details: {flag}")));
+        assert!(!text.contains("99 unresolved"));
+        assert!(prose.contains("Repository evidence is pending."));
+        assert!(prose.contains("retry after 2026-12-10 00:15 UTC"));
+        assert!(prose.contains("The package archive is still being checked."));
+        assert!(prose.contains("1 unresolved advisory check"));
+        assert!(prose.contains("CVE-package: Fix status uncertain."));
+        assert!(text.contains("Potentially affected bundled components"));
+        assert!(prose.contains("libxml2 2.14.6: 1 advisory"));
+        let verbose = report.text(VulnerabilityTextOptions {
+            verbose: true,
+            ..options
+        });
+        let verbose = verbose.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(verbose.contains(primary["message"].as_str().unwrap()));
+        assert!(!verbose.contains("advisories unresolved in bundled code"));
+    }
+    let report = report.json();
+    let unchanged = &report["summary"]["coverageGaps"][0];
+    assert_eq!(unchanged["message"], primary["message"]);
+    assert!(unchanged.get("advisoryCount").is_none());
+}
+
+#[tokio::test]
 async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";

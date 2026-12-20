@@ -1309,6 +1309,70 @@ it("reports a scheduled coverage check even without unresolved advisory rows", (
   ).toEqual([gap]);
 });
 
+it("summarizes each bundled component while preserving other gaps and verbose guidance", () => {
+  const fixture = happyFixture();
+  const nextStep =
+    "Check the publisher's affected releases for this component version.";
+  const coverageGaps = [
+    {
+      check: "shipped_components",
+      reason: "bundled_git_scope_unresolved",
+      advisoryCount: 2,
+      message:
+        "2 unresolved libxml2 advisories (CVE-A, CVE-B). GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+      nextStep,
+    },
+    {
+      check: "shipped_components",
+      reason: "bundled_git_scope_unresolved",
+      advisoryCount: 3,
+      message:
+        "3 unresolved libxml2 advisories (CVE-B, CVE-C, CVE-D). GitHits could not tell whether the bundled code is affected. GitHits cannot check the repository named in the advisory.",
+      nextStep,
+    },
+    {
+      check: "shipped_components",
+      reason: "artifact_missing",
+      message: "A wheel could not be inspected.",
+      nextStep: "Check the installed wheel.",
+    },
+    {
+      check: "repository_ancestry",
+      reason: "provider_retry_scheduled",
+      message: "The repository check has a scheduled retry.",
+      nextStep: "GitHits will retry automatically.",
+      retryAt: "2026-12-08T15:00:00Z",
+    },
+  ];
+  fixture.security = {
+    vulnerabilityCount: 1,
+    assessmentComplete: false,
+    coverageGaps,
+  };
+  for (const [surface, flag] of [
+    ["cli", "--verbose"],
+    ["mcp", "verbose=true"],
+  ] as const) {
+    const compact = formatPackageSummaryTerminal(fixture, {
+      surface,
+      terminalWidth: 50,
+    }).replace(/\s+/g, " ");
+    expect(compact.match(/unresolved in bundled code/g)).toHaveLength(1);
+    expect(compact).toContain(
+      `libxml2: at least 3 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: ${flag}`,
+    );
+    expect(compact).toContain("A wheel could not be inspected.");
+    expect(compact).toContain("retry after 2026-12-08 15:00 UTC");
+    expect(compact).not.toContain("CVE-A");
+    const verbose = formatPackageSummaryTerminal(fixture, {
+      surface,
+      verbose: true,
+    }).replace(/\s+/g, " ");
+    expect(verbose).toContain(coverageGaps[0]!.message);
+    expect(verbose).toContain(coverageGaps[1]!.message);
+  }
+});
+
 it("retains positives and groups repeated release limitations in overviews", () => {
   const fixture = happyFixture();
   const corpusChecks = [

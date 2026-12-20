@@ -4539,7 +4539,7 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 103],
+    [false, false, 104],
     [true, false, 148],
     [true, true, 136],
   ] as const)(
@@ -4632,7 +4632,7 @@ describe("packageSummaryBatch", () => {
       expect(query).toContain(
         includeVerboseFields
           ? "coverageGaps { check reason message nextStep retryAt }"
-          : "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          : "coverageGaps { check reason message nextStep retryAt advisoryId advisoryCount }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",

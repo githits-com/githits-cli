@@ -99,6 +99,7 @@ import {
   vulnerabilityBatchProjection,
 } from "./vulnerability-batch.js";
 import {
+  VULNERABILITY_COVERAGE_GAP_COMPACT_TEXT,
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
   type VulnerabilityCoverageGap,
@@ -1743,7 +1744,8 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)}
+      ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_COMPACT_TEXT : VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1852,7 +1854,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentComplete
         assessmentReasons
         ${overviewCorpusFields(params)}
-        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_COMPACT_TEXT : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }

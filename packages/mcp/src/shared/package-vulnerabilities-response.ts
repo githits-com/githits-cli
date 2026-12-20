@@ -49,6 +49,7 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
+  compactBundledScopeGaps,
   formatAdvisoryIds,
   formatCompactCoverageGaps,
 } from "./advisory-coverage.js";
@@ -572,7 +573,9 @@ function buildSummary(
     if (!compact || security.assessmentReasons?.length)
       summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
-      summary.coverageGaps = security.coverageGaps;
+      summary.coverageGaps = security.coverageGaps.map(
+        ({ advisoryCount: _advisoryCount, ...gap }) => gap,
+      );
     if (security.coverageNextSteps?.length)
       summary.coverageNextSteps = security.coverageNextSteps;
     if (security.coverageGapCounts?.length)
@@ -1335,8 +1338,15 @@ export function formatPackageVulnerabilitiesTerminal(
         reason !== "UNSUPPORTED_NATIVE_CORPUS",
     ),
   );
-  const gaps = payload.summary.coverageGaps ?? [];
+  const gaps = report.security?.coverageGaps ?? [];
   const gapCount = gaps.length;
+  const compactGaps =
+    gapCount && !verbose
+      ? compactBundledScopeGaps(
+          gaps,
+          surface === "mcp" ? "verbose=true" : "--verbose",
+        )
+      : undefined;
   const assessmentNotice = [
     ...notices,
     ...(report.paginationComplete === false
@@ -1350,10 +1360,11 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
-    ...(gapCount && !verbose
+    ...(compactGaps
       ? [
-          ...formatCompactCoverageGaps(gaps),
-          ...(bundledBlock
+          ...formatCompactCoverageGaps(compactGaps.remaining),
+          ...compactGaps.lines,
+          ...(bundledBlock || !compactGaps.remaining.length
             ? []
             : [
                 surface === "mcp"

@@ -143,6 +143,11 @@ describe("overview combined selected security", () => {
       );
       expect(query).toContain("recent @include(if: $includeVerboseFields)");
       expect(query).toContain(
+        verbose
+          ? "coverageGaps { check reason message nextStep retryAt advisoryId }"
+          : "coverageGaps { check reason message nextStep retryAt advisoryId advisoryCount }",
+      );
+      expect(query).toContain(
         "recentChangelogs(limit: 3) @include(if: $includeVerboseFields)",
       );
       expect(r.package.registryRepository?.id).toBe("npm");

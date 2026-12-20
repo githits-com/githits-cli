@@ -2,6 +2,7 @@ import type { VulnerabilityCoverageGap } from "@githits/core-internal";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
 type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
+type ScopedGap = GapGuidance & { check?: string };
 
 export const COMPACT_ADVISORY_ID_LIMIT = 3;
 export function formatAdvisoryIds(ids: readonly string[]): string {
@@ -109,6 +110,78 @@ export function formatCompactCoverageGaps(
     lines.push(`  ${label}: ${guidance}`);
   }
   return lines.concat([...reportWide].sort());
+}
+
+const BUNDLED_SCOPE_REASONS = [
+  [
+    "The advisory does not give a usable range of commits",
+    "no usable commit range",
+  ],
+  [
+    "GitHits could not establish an affected version range from the source",
+    "no affected range",
+  ],
+  [
+    "GitHits cannot check the repository named in the advisory",
+    "repository not checkable",
+  ],
+] as const;
+const BUNDLED_SCOPE_RECOVERY =
+  "Check the publisher's affected releases for this component version.";
+
+/** Summarize permanent, named component groups. Group counts can share IDs. */
+export function compactBundledScopeGaps(
+  gaps: readonly ScopedGap[],
+  verboseFlag: string,
+): { lines: string[]; remaining: ScopedGap[] } {
+  const groups = new Map<string, { count: number; causes: Set<string> }>();
+  const remaining: ScopedGap[] = [];
+  for (const gap of gaps) {
+    const named =
+      gap.check === "shipped_components" &&
+      gap.reason === "bundled_git_scope_unresolved" &&
+      !gap.advisoryId &&
+      !gap.retryAt &&
+      gap.nextStep === BUNDLED_SCOPE_RECOVERY
+        ? /^\d+ unresolved (.+?) advisories \(.*?\)\. (.+)$/s.exec(gap.message)
+        : null;
+    const [, component, detail] = named ?? [];
+    if (!component || !detail || !gap.advisoryCount) {
+      remaining.push(gap);
+      continue;
+    }
+    const group = groups.get(component) ?? {
+      count: 0,
+      causes: new Set<string>(),
+    };
+    group.count = Math.max(group.count, gap.advisoryCount);
+    const causes = new Set(
+      detail.split(". ").map((sentence) => sentence.trim().replace(/\.$/, "")),
+    );
+    causes.delete(
+      "GitHits could not tell whether the bundled code is affected",
+    );
+    if (causes.has(BUNDLED_SCOPE_REASONS[1][0]))
+      causes.delete("Git history alone cannot clear this release");
+    for (const cause of causes) if (cause) group.causes.add(cause);
+    groups.set(component, group);
+  }
+  const lines = [...groups]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([component, { count, causes }]) => {
+      const reasons = BUNDLED_SCOPE_REASONS.filter(([phrase]) =>
+        causes.delete(phrase),
+      ).map(([, reason]) => reason);
+      const explanation = reasons.length ? ` (${reasons.join(", ")})` : "";
+      const remainingCauses = causes.size
+        ? ` ${[...causes].join(". ")}. ${BUNDLED_SCOPE_RECOVERY}`
+        : "";
+      const noun = count === 1 ? "advisory" : "advisories";
+      return sanitizeTerminalText(
+        `${component}: at least ${count} ${noun} unresolved in bundled code${explanation}.${remainingCauses} Details: ${verboseFlag}`,
+      );
+    });
+  return { lines, remaining };
 }
 
 function compactGapMessage(gap: GapGuidance): string {

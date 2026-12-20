@@ -463,7 +463,8 @@ replacement so hosts can render their own command or tool action.
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
 metadata, advisory history and `selected_version.lifecycle`. All modes select
 `security.assessment` for counts, completion and reasons. Array lookups also
-select `security.coverage_gaps`, which only the batch route accepts. Both
+select `security.coverage_gaps`. Single lookups omit this selector for
+compatibility with the production REST endpoint. Both
 paths render supplied gaps with the same advisory guidance as the vulnerability
 report. When only reasons are available, an incomplete assessment explains
 them without inventing advisory IDs. The package summary JSON keeps each

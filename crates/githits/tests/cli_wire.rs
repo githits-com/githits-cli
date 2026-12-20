@@ -5258,6 +5258,21 @@ mod vulnerability_batch {
         unresolved["assessment"]["findings"][0]["advisory_publications"] = json!([
             {"original_id":"","source_publisher":"osv","url":"https://example.org/no-id"}
         ]);
+        let grouped_gap = |count, cause| {
+            json!({
+                "check":"shipped_components","reason":"bundled_git_scope_unresolved",
+                "message":format!("{count} unresolved libxml2 advisories (CVE-shared). GitHits could not tell whether the bundled code is affected. {cause}"),
+                "advisory_id":null,"advisory_count":count,"retry_at":null,
+                "next_step":"Check the publisher's affected releases for this component version."
+            })
+        };
+        unresolved["assessment"]["coverage_gaps"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                grouped_gap(66, "GitHits cannot check the repository named in the advisory."),
+                grouped_gap(2, "GitHits could not establish an affected version range from the source. Git history alone cannot clear this release."),
+            ]);
         let body = json!({"results":[affected,unresolved]});
         for mcp in [false, true] {
             for (verbose, json) in [(false, false), (true, false), (false, true)] {
@@ -5316,6 +5331,18 @@ mod vulnerability_batch {
                     assert!(!text.contains("SHIPPED_COMPONENTS_INCOMPLETE"));
                     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(!words.contains("FUTURE_REASON"));
+                    if verbose {
+                        assert!(words.contains("66 unresolved libxml2 advisories"));
+                        assert!(words.contains("Git history alone cannot clear this release."));
+                    } else {
+                        let flag = if mcp { "verbose=true" } else { "--verbose" };
+                        let after = words.split("[2]").nth(1).unwrap();
+                        assert!(after.contains(&format!("libxml2: at least 66 advisories unresolved in bundled code (no affected range, repository not checkable). Details: {flag}")));
+                        assert!(
+                            !after.contains("GitHistory") && !after.contains("Git history alone")
+                        );
+                    }
+
                     assert_eq!(
                         words.contains("A shipped-code check could not finish"),
                         verbose,

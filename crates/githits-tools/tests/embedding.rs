@@ -910,10 +910,30 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 #[tokio::test]
 async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed_output() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
-    let gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
+    let mut gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
         "check":"package_version_ranges","reason":"invalid_range","advisory_id":id,
         "message":format!("{id} — Invalid range."),"next_step":"Check the release.","retry_at":null
     })).collect();
+    let grouped = |count, ids, cause| {
+        json!({
+            "check":"shipped_components","reason":"bundled_git_scope_unresolved",
+            "message":format!("{count} unresolved libxml2 advisories ({ids}). GitHits could not tell whether the bundled code is affected. {cause}"),
+            "next_step":"Check the publisher's affected releases for this component version.",
+            "retry_at":null,"advisory_id":null,"advisory_count":count
+        })
+    };
+    gaps.extend([
+        grouped(
+            2,
+            "E, F",
+            "The advisory does not give a usable range of commits.",
+        ),
+        grouped(
+            3,
+            "F, G, H",
+            "GitHits cannot check the repository named in the advisory.",
+        ),
+    ]);
     fixture["security"] = json!({
         "selected_version_affected":true,"affected_vulnerability_count":39,
         "assessment_status":"affected","unknown_vulnerability_count":0,
@@ -943,21 +963,41 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         )
         .await
         .unwrap();
-    let text = format_pkg_info_batch(
-        &[("npm:tiny", Ok(compact))],
-        Format::Text,
-        TextOptions::default(),
-    );
+    let items = [("npm:tiny", Ok(compact))];
+    let text = format_pkg_info_batch(&items, Format::Text, TextOptions::default());
     assert!(
         text.contains(
             "4 unresolved advisory checks\n4 (A, B, C +1 more): Affected versions unclear."
         )
     );
+    const SUMMARY: &str = "libxml2: at least 3 advisories unresolved in bundled code (no usable commit range, repository not checkable).";
+    let normalized = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        normalized(&text).ends_with(&format!("{SUMMARY} See the verbose overview for details."))
+    );
+    assert!(!text.contains("E, F"));
+    for (syntax, flag) in [
+        (githits_tools::VulnerabilitySyntax::Cli, "--verbose"),
+        (githits_tools::VulnerabilitySyntax::Mcp, "verbose=true"),
+    ] {
+        let text = format_text(
+            items[0].1.as_ref().unwrap(),
+            TextOptions {
+                width: 50,
+                vulnerability_syntax: Some(syntax),
+                ..TextOptions::default()
+            },
+        );
+        assert!(normalized(&text).ends_with(&format!("{SUMMARY} Details: {flag}")));
+    }
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
+    assert!(verbose.contains("2 unresolved libxml2 advisories (E, F)"));
+    assert!(verbose.contains("3 unresolved libxml2 advisories (F, G, H)"));
     let data = format_json(&detailed);
     let gaps = data["vulnerabilities"]["coverageGaps"].as_array().unwrap();
-    assert_eq!(gaps.len(), 4);
+    assert_eq!(gaps.len(), 6);
+    assert!(gaps[4].get("advisoryCount").is_none());
     assert_eq!(
         gaps[3],
         json!({"check":"package_version_ranges","reason":"invalid_range","message":"D — Invalid range.","nextStep":"Check the release."})

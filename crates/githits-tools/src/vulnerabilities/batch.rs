@@ -243,9 +243,11 @@ impl VulnerabilityBatchOutcome<'_> {
                     }
                 }
             } else {
-                lines.extend(super::text::compact_coverage_gaps(
+                let (coverage, _) = super::text::compact_report_coverage(
                     &assessment.coverage_gaps,
-                ));
+                    Some(options.syntax),
+                );
+                lines.extend(coverage);
             }
             for f in &assessment.findings {
                 let score = f
