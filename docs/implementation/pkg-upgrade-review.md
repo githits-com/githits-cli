@@ -162,7 +162,7 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
   `riskCoverage` and analysis notices remain separate. Summary notices group
-  equal kinds and messages. TypeScript JSON also groups by generation reason.
+  equal kinds and messages. Compact JSON also groups by generation reason.
   `count`, `version` and `lastVersion` describe the
   affected releases in source order. A retry addresses the target when affected
   or the first affected release otherwise. Verbose preserves each notice.
@@ -280,11 +280,11 @@ MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
-gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Compact TypeScript JSON carries the original generation reason in
-`changelog.analysis[].reason` and keeps distinct reason codes in separate
-groups. Native REST lacks generation notices and latest version. No claim
-about commit analysis can be inferred from missing evidence.
+gaps, generation notices and retry targets. Both GraphQL and native REST
+supply generation evidence through statement coverage. Compact JSON carries
+the original generation reason in `changelog.analysis[].reason` and keeps
+distinct reason codes in separate groups. GraphQL also supplies the latest
+version. No claim about commit analysis can be inferred from missing evidence.
 
 ## Verbose JSON migration
 

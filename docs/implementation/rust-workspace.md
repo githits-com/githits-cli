@@ -355,18 +355,17 @@ and page progress. After a full first page it reads up to three subsequent
 pages concurrently and validates them in offset order. A short nonfinal page
 discards later reads and resumes serially from the returned offset. With no
 tier filter, counts reflect the collected labels,
-which may arrive between pages. Exact selections keep package-inspection
-metadata. A capped timeline supplies statements only when the release,
-normalized version, link and source match. The recent-release window
-corroborates the link. GitHub Releases also require equal original note bodies.
-One package inspection selects the original body for eligible exact statement
-requests because the note source is learned from that response. The capped
-timeline selects the body only for GitHub Releases. This keeps both source
-types at two initial reads and the returned statement view omits both bodies.
-An exact selection uses the unavailable-statements notice when the match
-cannot be established and the release has not explicitly reported an absence
-of notes. Request failures and inconsistent pages remain errors. The tool
-never infers commit references or generation coverage.
+which may arrive between pages. For an exact selection, package inspection
+resolves the version and supplies release metadata. It selects the original
+body only for verbatim output. For statement views outside Pub, the tool then
+requests `GET /v1/changelog` with the resolved `version` and uses the returned
+statement and generation evidence, including for releases without publisher
+notes. The response must be in exact mode and identify the same package and a
+single matching release. The output retains package-inspection metadata and
+the REST evidence supplies coverage and commit citations. Pub exact statement
+views use the unavailable-statements notice unless package inspection reports
+an explicit absence of notes. Request failures and inconsistent pages remain
+errors.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
