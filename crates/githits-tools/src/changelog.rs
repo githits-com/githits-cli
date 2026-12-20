@@ -6,7 +6,7 @@ pub use githits_api::ChangelogVersionCoverage;
 pub(crate) use project::{Notice, analysis_notices, incomplete_notice, project_statement};
 pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
-pub(crate) use text::{date_label, render_notice, render_statements};
+pub(crate) use text::{date_label, empty_release_message, render_notice, render_statements};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{
@@ -341,7 +341,7 @@ impl ChangelogQuery {
             .map_err(|error| ToolError::from_package_report(error, &self.target))?;
         let resolved_version = report.selected_version.resolved_version;
         let exact = report.selected_version.changelog;
-        let mut source = exact
+        let source = exact
             .as_ref()
             .and_then(|value| value.detail_source.clone())
             .and_then(clean_source);
@@ -366,8 +366,6 @@ impl ChangelogQuery {
             }
             statements =
                 Some(statements::collect(&self, api, request, &mut timeline, &candidates).await?);
-            source = timeline.source.and_then(clean_source);
-            entry = candidates.into_iter().next().expect("one exact release");
         }
 
         entry.version = Some(resolved_version);

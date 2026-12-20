@@ -194,11 +194,20 @@ async fn renders_statement_context_and_host_specific_recovery() {
 }
 
 #[tokio::test]
-async fn exact_statements_use_the_resolved_release_and_its_own_metadata() {
+async fn exact_statements_keep_package_metadata_and_commit_citations() {
     let mut item = statement(0);
     item["classification"]["tier_confidence"] = json!(1.0);
     item["classification"]["kind_confidence"] = json!(0.875);
-    let api = Fixture::new([Ok(package()), Ok(exact_timeline(vec![item], 1, 0, None))]);
+    item["source"] = json!("generated");
+    item["commits"] = json!(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    item["commits_omitted"] = json!(4);
+    let mut exact = exact_timeline(vec![item], 1, 0, None);
+    exact["source"] = json!("package_version");
+    exact["entries"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("html_url");
+    let api = Fixture::new([Ok(package()), Ok(exact)]);
     let response = input("npm:@fixture/example@2", Format::Json)
         .prepare()
         .unwrap()
@@ -210,8 +219,10 @@ async fn exact_statements_use_the_resolved_release_and_its_own_metadata() {
     assert_eq!(response["filter"], json!({"version":"2"}));
     assert_eq!(
         response["entries"]["items"][0]["publishedAt"],
-        "2025-03-01T12:34:56Z"
+        "2025-03-01T00:00:00Z"
     );
+    assert_eq!(response["source"], "changelog_file");
+    assert_eq!(response["entries"]["items"][0]["htmlUrl"], NOTES);
     assert_eq!(response["entries"]["items"][0]["hasChangelog"], true);
     assert_eq!(response["statements"]["count"], 1);
     let classification = &response["statements"]["items"][0]["classification"];
@@ -222,6 +233,11 @@ async fn exact_statements_use_the_resolved_release_and_its_own_metadata() {
         "should_know"
     );
     assert!(response["statements"]["items"][0].get("fullText").is_none());
+    assert_eq!(
+        response["statements"]["items"][0]["commits"],
+        json!(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"])
+    );
+    assert_eq!(response["statements"]["items"][0]["commitsOmitted"], 4);
     let calls = api.calls.lock().unwrap();
     assert!(matches!(&calls[..], [
         Call::Package {version: requested, groups: package_groups},
@@ -475,6 +491,35 @@ async fn exact_release_without_notes_explains_pending_analysis_and_keeps_retry_i
                 .any(|line| line == format!("  Please retry later with {retry}"))
         );
         assert!(!text.contains("budget"));
+    }
+}
+
+#[tokio::test]
+async fn empty_generated_changelog_explains_that_commit_analysis_finished() {
+    let mut wire = timeline(vec![], 0, 0, None);
+    wire["statements"]["coverage"][0]["status"] = json!("without_notes");
+    wire["statements"]["coverage"][0]["generation"] = json!({"status":"generated"});
+    let report = input("npm:@fixture/example", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(wire)]))
+        .await
+        .unwrap();
+    for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+        let text = report.text(ChangelogTextOptions {
+            syntax,
+            width: 40,
+            color: false,
+        });
+        let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            prose.contains("No actionable statements (generated from commits)."),
+            "{text}"
+        );
+        assert!(
+            !prose.contains("No statements match this filter."),
+            "{text}"
+        );
     }
 }
 

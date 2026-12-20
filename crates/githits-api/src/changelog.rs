@@ -119,6 +119,8 @@ pub struct ChangelogStatement {
     pub text_truncated: bool,
     pub full_text: Option<String>,
     pub context: Option<ChangelogStatementContext>,
+    pub commits: Option<Vec<String>>,
+    pub commits_omitted: Option<u32>,
     #[serde(default)]
     pub classification: ChangelogClassification,
 }

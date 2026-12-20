@@ -12,7 +12,7 @@ use githits_api::{
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, render_notice, render_statements};
+use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -797,11 +797,7 @@ impl Text {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
-                let message = match release.status.as_str() {
-                    "without_notes" => "Upstream release notes aren't available to this request.",
-                    "unparseable" => "Upstream notes contain no parsed statements.",
-                    _ => "No statements match this filter.",
-                };
+                let message = empty_release_message(release, release.status == "without_notes");
                 self.wrapped("    ", message, "    ", "");
             }
         }
@@ -1139,13 +1135,14 @@ impl Text {
                 "{} of {} {noun} not evaluable",
                 summary.unknown_count, summary.all_count
             );
-            if !self.options.verbose {
-                explanation.push('.');
-            } else if !summary.assessment_status.eq_ignore_ascii_case("unknown")
+            if !summary.assessment_status.eq_ignore_ascii_case("unknown")
                 && let Some(text) = uncertainty
             {
                 explanation.push_str("; ");
                 explanation.push_str(&text);
+            }
+            if !self.options.verbose {
+                explanation.push('.');
             }
             explanation
         } else if let Some(text) = uncertainty {

@@ -117,15 +117,7 @@ impl ChangelogOutcome {
             {
                 original_notes(&mut lines, body, self.query.body_preview_lines(), options);
             } else if let Some(coverage) = coverage {
-                let message = if coverage.statements_total > 0 {
-                    "No statements match this filter."
-                } else if upstream_missing {
-                    UPSTREAM_NOTES_UNAVAILABLE
-                } else if coverage.status == "unparseable" {
-                    "Upstream notes contain no parsed statements."
-                } else {
-                    "No statements match this filter."
-                };
+                let message = empty_release_message(coverage, upstream_missing);
                 prose(&mut lines, message, "  ", options.width);
             } else if upstream_missing {
                 prose(&mut lines, UPSTREAM_NOTES_UNAVAILABLE, "  ", options.width);
@@ -223,6 +215,27 @@ fn statement_summary(
             "  ",
             options.width,
         );
+    }
+}
+
+pub(crate) fn empty_release_message(
+    coverage: &super::ChangelogVersionCoverage,
+    upstream_missing: bool,
+) -> &'static str {
+    if coverage.statements_total > 0 {
+        "No statements match this filter."
+    } else if coverage
+        .generation
+        .as_ref()
+        .is_some_and(|generation| generation.status == "generated")
+    {
+        "No actionable statements (generated from commits)."
+    } else if upstream_missing {
+        UPSTREAM_NOTES_UNAVAILABLE
+    } else if coverage.status == "unparseable" {
+        "Upstream notes contain no parsed statements."
+    } else {
+        "No statements match this filter."
     }
 }
 

@@ -1327,6 +1327,7 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
         ("v1.8.0", "pending", "future_pending_a"),
         ("v1.7.0", "pending", "future_pending_b"),
         ("v1.6.0", "not_generated", "no_step"),
+        ("v1.5.0", "generated", ""),
     ]
     .map(|(version, status, reason)| {
         json!({
@@ -1342,13 +1343,17 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
         "unknown_details":[{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete",
             "message":"Some checks are still running."}],
         "changelog_statements":{"total_count":0,"matching_count":0,"coverage":coverage,"items":[]},
-        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,"versions_without_notes":5,
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,"versions_without_notes":6,
             "versions_unparseable":0,"items_no_impact":0,"items_must_act_confident":0,
             "items_must_act_ambiguous":0,"items_should_know_confident":0,
             "items_should_know_ambiguous":0,"items_unclassified":0},
         "migration_guides":[],
-        "security":{"target":{"version":"v2.0.0","assessment_status":"affected","affected_count":1,
-            "unknown_count":1,"non_affecting_count":0,"all_count":2,"advisories":[]}}
+        "security":{
+            "target":{"version":"v2.0.0","assessment_status":"affected","affected_count":1,
+                "unknown_count":1,"non_affecting_count":0,"all_count":2,"advisories":[]},
+            "current":{"version":"v1.0.0","assessment_status":"unsupported","affected_count":0,
+                "unknown_count":1,"non_affecting_count":0,"all_count":1,"advisories":[]}
+        }
     }]}).to_string();
     let fixture = || {
         let (url, server) = api_fixture_server("200 OK", body.clone());
@@ -1455,7 +1460,12 @@ fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
             let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(prose.contains("no dated release pair to compare"));
             assert!(prose.contains("target vulnerabilities: Some checks are still running."));
-            if !verbose {
+            assert!(prose.contains(
+                "1 of 1 advisory not evaluable; vulnerability data unavailable for this package assessment"
+            ));
+            if verbose {
+                assert!(prose.contains("No actionable statements (generated from commits)."));
+            } else {
                 assert!(
                     text.contains(
                         "Target coverage incomplete\n    1 of 2 advisories not evaluable."

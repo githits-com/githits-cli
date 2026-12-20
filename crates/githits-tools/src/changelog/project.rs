@@ -275,6 +275,18 @@ pub(crate) fn project_statement(item: &ChangelogStatement) -> Value {
     optional(&mut result, "url", item.url.as_deref());
     optional(
         &mut result,
+        "commits",
+        item.commits
+            .as_deref()
+            .filter(|commits| !commits.is_empty()),
+    );
+    optional(
+        &mut result,
+        "commitsOmitted",
+        item.commits_omitted.filter(|count| *count > 0),
+    );
+    optional(
+        &mut result,
         "fullText",
         item.full_text
             .as_deref()
