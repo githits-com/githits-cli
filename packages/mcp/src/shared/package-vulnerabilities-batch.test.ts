@@ -66,7 +66,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
   expect(compact.output).toContain("GHSA-batch | unknown");
   expect(compact.output).toContain("pull request merge bbbbbbbb");
   expect(compact.output.replace(/\s+/g, " ")).toContain(
-    `${advisoryUrl} Linked changes not verified for 1 advisory: check the release history. Details: verbose=true`,
+    `${advisoryUrl} Linked change not verified for 1 advisory: check the release history. Details: verbose=true`,
   );
   expect(compact.output).not.toContain(url);
   const verbose = await renderVulnerabilityBatch(

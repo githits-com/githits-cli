@@ -2993,10 +2993,10 @@ it("keeps contained changes beside affected and unknown package findings", () =>
   expect(text.match(/Release contains a linked change/g)).toHaveLength(1);
   expect(text).toContain("GHSA-empty");
   expect(
-    text.indexOf("Linked-change checks pending for 1 advisory"),
+    text.indexOf("Linked-change check pending for 1 advisory"),
   ).toBeGreaterThan(text.indexOf("GHSA-empty"));
   expect(text.replace(/\s+/g, " ")).toMatch(
-    /Linked-change checks pending for 1 advisory.*Release source unavailable/i,
+    /Linked-change check pending for 1 advisory.*Release source unavailable/i,
   );
   expect(text).toContain("none reported");
   expect(text).not.toContain(containedChanges.items[0]!.commitUrl);

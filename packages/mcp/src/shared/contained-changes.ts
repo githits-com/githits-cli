@@ -221,28 +221,31 @@ export function compactOpenCheckLines(
   }
   const advisories = (count: number): string =>
     `${count} ${count === 1 ? "advisory" : "advisories"}`;
-  const prefix = side ? `${side}: ` : "";
+  const linked = side ? `${side}: linked` : "Linked";
   const details = `Details: ${surface === "mcp" ? "verbose=true" : "--verbose"}`;
   const lines: string[] = [];
   if (pending.size) {
-    const followUp = retryAt
-      ? `Read again after ${sanitizeTerminalText(retryAt)}.`
-      : "Read again after the checks finish.";
+    const checks = pending.size === 1 ? "check" : "checks";
+    const completion =
+      pending.size === 1 ? "the check finishes" : "the checks finish";
+    const followUp = retryAt ? sanitizeTerminalText(retryAt) : completion;
     lines.push(
-      `${prefix}Linked-change checks pending for ${advisories(pending.size)}. ${followUp}`,
+      `${linked}-change ${checks} pending for ${advisories(pending.size)}; read again after ${followUp}.`,
     );
   }
   const actions = [...manual.entries()].sort((a, b) => b[1].size - a[1].size);
-  for (const [action, affected] of actions.slice(0, 2))
+  for (const [action, affected] of actions.slice(0, 2)) {
+    const changes = affected.size === 1 ? "change" : "changes";
     lines.push(
-      `${prefix}Linked changes not verified for ${advisories(affected.size)}: ${action}. ${details}`,
+      `${linked} ${changes} not verified for ${advisories(affected.size)}${side ? ";" : ":"} ${action}. ${details}`,
     );
+  }
   const omitted = actions
     .slice(2)
     .reduce((sum, [, affected]) => sum + affected.size, 0);
   if (omitted > 0)
     lines.push(
-      `${prefix}+${omitted} other ${omitted === 1 ? "check" : "checks"}. ${details}`,
+      `${side ? `${side}: ` : ""}+${omitted} other ${omitted === 1 ? "check" : "checks"}. ${details}`,
     );
   return lines;
 }

@@ -852,7 +852,7 @@ function compactText(
     appendCompactObservationSummary(
       lines,
       observations,
-      s.targetExamples ?? [],
+      { current: [], target: s.targetExamples ?? [] },
       options.surface ?? "cli",
       width,
     );
@@ -1772,7 +1772,7 @@ function formatVulnerabilitySection(
         current: sideObservations(security, "current"),
         target: sideObservations(security, "target"),
       },
-      [...added, ...removed, ...remaining],
+      { current: [...removed, ...remaining], target: added },
       options.surface ?? "cli",
       width,
     );
@@ -2333,7 +2333,7 @@ function formatBatchTriage(
       appendCompactObservationSummary(
         lines,
         observations,
-        displayed,
+        { current: [], target: displayed },
         options.surface ?? "cli",
         width,
         "    ",
@@ -2449,18 +2449,24 @@ function visibleObservationLines(
 function appendCompactObservationSummary(
   lines: string[],
   observations: ReviewObservations,
-  displayed: readonly { id?: string }[],
+  preview: Record<keyof ReviewObservations, readonly { id?: string }[]>,
   surface: "cli" | "mcp",
   width: number,
   indent = "  ",
 ): void {
-  const shown = new Set(displayed.map(({ id }) => id));
+  const shown = new Set(
+    [...preview.current, ...preview.target].map(({ id }) => id),
+  );
   for (const [key, side] of observationSides) {
     const rows = observations[key];
     const hidden = hiddenContainedChangeLine(
       rows.filter(({ id }) => !id || !shown.has(id)),
       side,
-      displayed.length > 0,
+      preview[key].length > 0 ||
+        rows.some(
+          ({ id, containedChanges }) =>
+            id && shown.has(id) && containedChanges.items?.length,
+        ),
     );
     if (hidden) appendWrappedText(lines, indent, hidden, width, `${indent}  `);
     for (const detail of compactOpenCheckLines(rows, surface, side))
