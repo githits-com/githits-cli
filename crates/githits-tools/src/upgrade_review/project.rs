@@ -589,38 +589,49 @@ fn summary_security(review: &UpgradeReview, s: &UpgradeSecurity) -> Value {
     value
 }
 
-// REST supplies only classification gaps. Preserve the target retry when present.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ClassificationGap<'a> {
+pub(super) struct AnalysisGroup<'a> {
     #[serde(flatten)]
     pub notice: crate::changelog::Notice<'a>,
     pub count: usize,
     pub last_version: &'a str,
 }
-pub(super) fn classification_gap(review: &UpgradeReview) -> Option<ClassificationGap<'_>> {
-    let coverage = &review.changelog_statements.as_ref()?.coverage;
-    let mut gaps = coverage
-        .iter()
-        .filter(|v| v.status == "not_assessed" || v.statements_not_assessed > 0);
-    let first = &gaps.next()?.version;
-    let mut last_version = first;
-    let mut retry = first;
-    let mut count = 1;
-    for gap in gaps {
-        count += 1;
-        last_version = &gap.version;
-        if gap.version == review.target_version {
-            retry = &gap.version;
+pub(super) fn grouped_analysis<'a>(
+    review: &UpgradeReview,
+    coverage: &'a [crate::ChangelogVersionCoverage],
+    preserve_reasons: bool,
+) -> Vec<AnalysisGroup<'a>> {
+    let mut positions = std::collections::HashMap::new();
+    let mut groups: Vec<AnalysisGroup<'_>> = Vec::new();
+    for mut notice in crate::changelog::analysis_notices(coverage, &review.registry, &review.name) {
+        let version = notice.version;
+        // Text groups by displayed explanation. JSON also distinguishes raw reasons.
+        let reason = if preserve_reasons {
+            notice.reason
+        } else {
+            None
+        };
+        let key = (notice.kind, notice.message.clone(), reason);
+        let next = groups.len();
+        let position = *positions.entry(key).or_insert(next);
+        if position == next {
+            groups.push(AnalysisGroup {
+                notice,
+                count: 1,
+                last_version: version,
+            });
+        } else {
+            let group = &mut groups[position];
+            group.count += 1;
+            group.last_version = version;
+            if version == review.target_version {
+                notice.version = group.notice.version;
+                group.notice = notice;
+            }
         }
     }
-    let mut notice = crate::changelog::incomplete_notice(&review.registry, &review.name, retry);
-    notice.version = first;
-    Some(ClassificationGap {
-        notice,
-        count,
-        last_version,
-    })
+    groups
 }
 
 fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
@@ -662,8 +673,9 @@ fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
     let c = &mut value["changelog"];
     *c = json!({"riskCoverage":r.risk_coverage});
     if let Some(b) = &r.changelog_statements {
-        if let Some(gap) = classification_gap(r) {
-            c["analysis"] = json!([gap]);
+        let analysis = grouped_analysis(r, &b.coverage, true);
+        if !analysis.is_empty() {
+            c["analysis"] = json!(analysis);
         }
         let e = &mut c["statements"];
         *e = json!({"selection":selection,"totalCount":b.total_count,"matchingCount":b.matching_count});

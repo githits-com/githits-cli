@@ -299,7 +299,7 @@ impl VulnerabilityOutcome {
                         shell_quote(&format!("{}:{}@{version}", package.registry, package.name)),
                         target.map_or_else(|| "TARGET".into(), shell_quote),
                     ),
-                    VulnerabilitySyntax::Mcp => wrap_words(
+                    VulnerabilitySyntax::Mcp => sanitize(
                         &format!(
                             "pkg_upgrade_review registry={} package_name={} current_version={} target_version={}",
                             serde_json::json!(package.registry),
@@ -307,9 +307,6 @@ impl VulnerabilityOutcome {
                             serde_json::json!(version),
                             serde_json::json!(target.unwrap_or("TARGET")),
                         ),
-                        options.width,
-                        "",
-                        "  ",
                     ),
                 });
             }

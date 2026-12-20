@@ -285,8 +285,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
-            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.5",
+            "githits pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "githits pkg changelog npm:@fixture/example@1.5",
         ),
         (
             UpgradeReviewSyntax::Mcp,
@@ -352,8 +352,16 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             detail.find("Unknown evidence").unwrap()
                 < detail.find("Migration guide available").unwrap()
         );
-        assert!(words.contains(advisory_action));
-        assert!(words.contains(changelog_action));
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Try: {advisory_action}"))
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Please retry later with {changelog_action}"))
+        );
+        assert!(words.contains("current vulnerabilities: Some checks are still running."));
+        assert!(!text.contains("vulnerability_checks_incomplete"));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
         assert!(!words.contains("Use verbose for full per-package quotes and evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
@@ -490,7 +498,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     assert!(text.contains("Target coverage incomplete"));
     assert!(text.contains("Check CVE-2022-24999."));
     assert!(!text.contains("vulnerability_checks_incomplete"));
-    assert!(words.contains("Target: assessment incomplete"));
+    assert!(text.contains("Target coverage incomplete\n    assessment incomplete"));
     assert!(words.contains(
         "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));

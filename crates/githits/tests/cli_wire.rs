@@ -1317,6 +1317,166 @@ fn call_mcp_tool(command: &mut Command, name: &str, arguments: Value) -> Value {
 }
 
 #[test]
+fn upgrade_review_generation_reasons_and_follow_ups_match_across_cli_and_mcp() {
+    let name = "example.org/packages/a-package-with-a-long-name-for-command-wrapping";
+    let target = format!("go:{name}@v2.0.0");
+    let spec = format!("go:{name}@v1.0.0..v2.0.0");
+    let coverage: Vec<_> = [
+        ("v2.0.0", "pending", "generating"),
+        ("v1.9.0", "pending", "generating"),
+        ("v1.8.0", "pending", "future_pending_a"),
+        ("v1.7.0", "pending", "future_pending_b"),
+        ("v1.6.0", "not_generated", "no_step"),
+    ]
+    .map(|(version, status, reason)| {
+        json!({
+            "version": version, "status": "without_notes", "statements_total": 0,
+            "statements_assessed": 0, "statements_not_assessed": 0, "statements_no_impact": 0,
+            "statements_unclassified": 0, "generation": {"status": status, "reason": reason}
+        })
+    })
+    .into();
+    let body = json!({"total":1,"reviews":[{
+        "registry":"go","name":name,"current_version":"v1.0.0",
+        "target_version":"v2.0.0","version_delta":"major",
+        "unknown_details":[{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete",
+            "message":"Some checks are still running."}],
+        "changelog_statements":{"total_count":0,"matching_count":0,"coverage":coverage,"items":[]},
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,"versions_without_notes":5,
+            "versions_unparseable":0,"items_no_impact":0,"items_must_act_confident":0,
+            "items_must_act_ambiguous":0,"items_should_know_confident":0,
+            "items_should_know_ambiguous":0,"items_unclassified":0},
+        "migration_guides":[],
+        "security":{"target":{"version":"v2.0.0","assessment_status":"affected","affected_count":1,
+            "unknown_count":1,"non_affecting_count":0,"all_count":2,"advisories":[]}}
+    }]}).to_string();
+    let fixture = || {
+        let (url, server) = api_fixture_server("200 OK", body.clone());
+        let mut command = without_npm_update_check();
+        command
+            .env("GITHITS_ENV", "prod")
+            .env("GITHITS_PUBLIC_API_URL", url)
+            .env("GITHITS_API_TOKEN", "local-cli-wire-fixture");
+        (command, server)
+    };
+    for (verbose, json_format) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (mut command, server) = fixture();
+        let output = command
+            .args(["pkg", "upgrade-review", &spec])
+            .args(verbose.then_some("--verbose"))
+            .args(json_format.then_some("--json"))
+            .output()
+            .unwrap();
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .starts_with("POST /v1/package-upgrade-reviews?")
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let cli = String::from_utf8(output.stdout).unwrap();
+        let (mut command, server) = fixture();
+        let mcp_result = call_mcp_tool(
+            &mut command,
+            "pkg_upgrade_review",
+            json!({
+                "registry":"go","package_name":name,"current_version":"v1.0.0",
+                "target_version":"v2.0.0","verbose":verbose,"format":if json_format {"json"} else {"text"}
+            }),
+        );
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .starts_with("POST /v1/package-upgrade-reviews?")
+        );
+        assert_ne!(mcp_result["isError"], true, "{mcp_result}");
+        let mcp = mcp_result["content"][0]["text"].as_str().unwrap();
+        if json_format {
+            let cli: Value = serde_json::from_str(&cli).unwrap();
+            assert_eq!(cli, serde_json::from_str::<Value>(mcp).unwrap());
+            let notices = cli["reviews"][0]["changelog"]["analysis"]
+                .as_array()
+                .unwrap();
+            let reasons: Vec<_> = notices
+                .iter()
+                .map(|row| row["reason"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                reasons,
+                if verbose {
+                    vec![
+                        "generating",
+                        "generating",
+                        "future_pending_a",
+                        "future_pending_b",
+                        "no_step",
+                    ]
+                } else {
+                    assert_eq!(notices[0]["count"], 2);
+                    vec![
+                        "generating",
+                        "future_pending_a",
+                        "future_pending_b",
+                        "no_step",
+                    ]
+                }
+            );
+            assert_eq!(
+                cli["reviews"][0]["unknownDetails"][0]["code"],
+                "vulnerability_checks_incomplete"
+            );
+            continue;
+        }
+        let cli_retry = format!("githits pkg changelog {target}");
+        let mcp_retry = format!("pkg_changelog {}", json!({"target":target}));
+        let cli_advisories = format!("githits pkg vulns {target}");
+        let mcp_advisories = format!("pkg_vulns target={}", json!(target));
+        for (text, retry, advisories, scope) in [
+            (&*cli, cli_retry, cli_advisories, "--scope unknown"),
+            (mcp, mcp_retry, mcp_advisories, "advisory_scope=\"unknown\""),
+        ] {
+            assert!(!text.contains("no_step") && !text.contains("future_pending"));
+            assert!(!text.contains("vulnerability_checks_incomplete"));
+            assert!(
+                text.lines()
+                    .any(|line| line.trim_start() == format!("Please retry later with {retry}")),
+                "{text}"
+            );
+            assert!(
+                text.lines()
+                    .any(|line| line == format!("    Try: {advisories} {scope}")),
+                "{text}"
+            );
+            let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(prose.contains("no dated release pair to compare"));
+            assert!(prose.contains("target vulnerabilities: Some checks are still running."));
+            if !verbose {
+                assert!(
+                    text.contains(
+                        "Target coverage incomplete\n    1 of 2 advisories not evaluable."
+                    )
+                );
+                assert_eq!(
+                    prose
+                        .matches("GitHits didn't finish checking the commits.")
+                        .count(),
+                    1
+                );
+                assert!(
+                    text.lines()
+                        .any(|line| line == format!("Target advisories: {advisories}"))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn zig_vulnerability_report_is_rejected_by_cli_and_mcp() {
     let expected: Value = serde_json::from_str(include_str!(
         "../../githits-api/tests/fixtures/unsupported-zig-vulnerability.json"

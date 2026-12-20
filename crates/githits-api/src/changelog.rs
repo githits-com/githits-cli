@@ -14,6 +14,7 @@ pub trait ChangelogApi: Send + Sync {
 pub struct ChangelogRequest<'a> {
     pub registry: &'a str,
     pub name: &'a str,
+    pub version: Option<&'a str>,
     pub from_version: Option<&'a str>,
     pub to_version: Option<&'a str>,
     pub limit: Option<u8>,
@@ -73,6 +74,7 @@ impl ChangelogTier {
 pub enum ChangelogTimelineMode {
     Latest,
     Range,
+    Exact,
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,6 +155,7 @@ pub struct ChangelogStatementClassification {
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 pub struct ChangelogStatementCoverage {
     pub version: String,
+    pub generation: Option<ChangelogStatementGeneration>,
     pub statements_total: u32,
     pub status: Option<String>,
     pub statements_assessed: Option<u32>,
@@ -165,12 +168,21 @@ pub struct ChangelogStatementCoverage {
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct ChangelogVersionCoverage {
     pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generation: Option<ChangelogStatementGeneration>,
     pub status: String,
     pub statements_total: u32,
     pub statements_assessed: u32,
     pub statements_not_assessed: u32,
     pub statements_no_impact: u32,
     pub statements_unclassified: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ChangelogStatementGeneration {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl ChangelogApi for ApiClient {
@@ -182,6 +194,7 @@ impl ChangelogApi for ApiClient {
         struct Parameters<'a> {
             registry: &'a str,
             name: &'a str,
+            version: Option<&'a str>,
             from_version: Option<&'a str>,
             to_version: Option<&'a str>,
             limit: Option<u8>,
@@ -193,6 +206,7 @@ impl ChangelogApi for ApiClient {
         let parameters = Parameters {
             registry: request.registry,
             name: request.name,
+            version: request.version,
             from_version: request.from_version,
             to_version: request.to_version,
             limit: request.limit,

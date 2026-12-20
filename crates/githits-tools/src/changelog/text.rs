@@ -231,14 +231,9 @@ pub(crate) fn render_notice(
     notice: &super::project::Notice<'_>,
     options: ChangelogTextOptions,
 ) {
-    prose(lines, notice.message, "  ", options.width);
+    prose(lines, &notice.message, "  ", options.width);
     if let Some(command) = notice.retry_command(options.syntax) {
-        prose(
-            lines,
-            &format!("Please retry later with {command}"),
-            "  ",
-            options.width,
-        );
+        lines.push(format!("  Please retry later with {command}"));
     }
 }
 

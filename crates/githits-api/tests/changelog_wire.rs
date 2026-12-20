@@ -3,7 +3,7 @@ mod common;
 use common::{LOCAL_TOKEN, server};
 use githits_api::{
     ApiClient, ApiError, BearerToken, ChangelogApi, ChangelogGroup, ChangelogRequest,
-    ChangelogTier, DataGroup, PackageApi, PackageRequest, Url,
+    ChangelogTier, ChangelogTimelineMode, DataGroup, PackageApi, PackageRequest, Url,
 };
 
 #[tokio::test]
@@ -27,6 +27,7 @@ async fn encodes_changelog_bounds_and_statement_selection_in_one_request() {
         .package_changelog(ChangelogRequest {
             registry: "npm",
             name: "@fixture/example",
+            version: None,
             from_version: Some("1.0.0+build"),
             to_version: Some("2.0.0"),
             limit: None,
@@ -64,6 +65,42 @@ async fn encodes_changelog_bounds_and_statement_selection_in_one_request() {
         assert_eq!(parameters.get(key).map(|value| value.as_ref()), Some(value));
     }
     assert_eq!(parameters.len(), 7);
+}
+
+#[tokio::test]
+async fn exact_changelog_reads_generation_evidence_for_a_release_without_notes() {
+    let (url, capture) = server(
+        200,
+        r#"{"mode":"exact","source":"package_version","package":{"registry":"npm","name":"@fixture/example","to_version":"2.0.0"},"entries":[{"version":"2.0.0"}],"statements":{"total_count":0,"matching_count":0,"remaining_count":0,"has_more":false,"items":[],"coverage":[{"version":"2.0.0","status":"without_notes","statements_total":0,"generation":{"status":"pending","reason":"budget"}}]}}"#,
+    )
+    .await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let result = client
+        .package_changelog(ChangelogRequest {
+            registry: "npm",
+            name: "@fixture/example",
+            version: Some("2.0.0"),
+            from_version: None,
+            to_version: None,
+            limit: None,
+            fields: &[ChangelogGroup::Statements],
+            statements_offset: None,
+            statements_tiers: &[],
+        })
+        .await
+        .unwrap();
+    assert_eq!(result.mode, ChangelogTimelineMode::Exact);
+    let statements = result.statements.unwrap();
+    let generation = statements.coverage[0].generation.as_ref().unwrap();
+    assert_eq!(generation.status, "pending");
+    assert_eq!(generation.reason.as_deref(), Some("budget"));
+    let captured = capture.await.unwrap();
+    assert!(
+        captured.starts_with(
+            "GET /v1/changelog?registry=npm&name=%40fixture%2Fexample&version=2.0.0&fields=statements "
+        ),
+        "{captured}"
+    );
 }
 
 #[tokio::test]
