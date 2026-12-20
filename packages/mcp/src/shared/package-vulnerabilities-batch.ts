@@ -6,7 +6,10 @@ import {
   type VulnerabilityBatchAssessment,
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  compactBundledScopeGaps,
+  formatCompactCoverageGaps,
+} from "./advisory-coverage.js";
 import { primaryPublication } from "./advisory-publication-links.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -161,7 +164,13 @@ function assessmentLines(
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
       if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
     }
-  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  } else {
+    const { lines: bundled, remaining } = compactBundledScopeGaps(
+      a.coverageGaps,
+      surface === "mcp" ? "verbose=true" : "--verbose",
+    );
+    lines.push(...formatCompactCoverageGaps(remaining), ...bundled);
+  }
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
@@ -302,7 +311,13 @@ export async function renderVulnerabilityBatch(
     }
     const { assessment } = item;
     if (json) {
-      const { lifecycle: raw, ...facts } = assessment;
+      const { lifecycle: raw, ...rest } = assessment;
+      const facts = {
+        ...rest,
+        coverageGaps: rest.coverageGaps.map(
+          ({ advisoryCount: _advisoryCount, ...gap }) => gap,
+        ),
+      };
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
       return {
         target,

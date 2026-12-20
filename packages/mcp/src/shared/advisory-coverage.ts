@@ -2,6 +2,7 @@ import type { VulnerabilityCoverageGap } from "@githits/core-internal";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
 type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
+type ScopedGap = GapGuidance & { check?: string };
 
 export const COMPACT_ADVISORY_ID_LIMIT = 3;
 export function formatAdvisoryIds(ids: readonly string[]): string {
@@ -130,11 +131,11 @@ const BUNDLED_SCOPE_RECOVERY =
 
 /** Summarize permanent, named component groups. Group counts can share IDs. */
 export function compactBundledScopeGaps(
-  gaps: readonly VulnerabilityCoverageGap[],
+  gaps: readonly ScopedGap[],
   verboseFlag: string,
-): { lines: string[]; remaining: VulnerabilityCoverageGap[] } {
+): { lines: string[]; remaining: ScopedGap[] } {
   const groups = new Map<string, { count: number; causes: Set<string> }>();
-  const remaining: VulnerabilityCoverageGap[] = [];
+  const remaining: ScopedGap[] = [];
   for (const gap of gaps) {
     const named =
       gap.check === "shipped_components" &&
@@ -173,7 +174,7 @@ export function compactBundledScopeGaps(
       ).map(([, reason]) => reason);
       const explanation = reasons.length ? ` (${reasons.join(", ")})` : "";
       const remainingCauses = causes.size
-        ? ` ${[...causes].sort().join(". ")}. ${BUNDLED_SCOPE_RECOVERY}`
+        ? ` ${[...causes].join(". ")}. ${BUNDLED_SCOPE_RECOVERY}`
         : "";
       const noun = count === 1 ? "advisory" : "advisories";
       return sanitizeTerminalText(

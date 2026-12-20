@@ -489,11 +489,8 @@ impl VulnerabilityOutcome {
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let (bundled_lines, remaining) =
-                bundled::compact_scope_gaps(&self.summary.coverage_gaps, options.syntax);
-            let remaining_empty = remaining.is_empty();
-            let mut summary = compact_coverage_gaps(remaining);
-            summary.extend(bundled_lines);
+            let (mut summary, remaining_empty) =
+                compact_report_coverage(&self.summary.coverage_gaps, options.syntax);
             if !remaining_empty
                 && (self.bundled.is_empty()
                     || matches!(
@@ -1525,6 +1522,17 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
+pub(super) fn compact_report_coverage(
+    gaps: &[VulnerabilityCoverageGap],
+    syntax: VulnerabilitySyntax,
+) -> (Vec<String>, bool) {
+    let (bundled_lines, remaining) = bundled::compact_scope_gaps(gaps, syntax);
+    let remaining_empty = remaining.is_empty();
+    let mut lines = compact_coverage_gaps(remaining);
+    lines.extend(bundled_lines);
+    (lines, remaining_empty)
+}
+
 pub(crate) fn compact_coverage_gaps<'a>(
     gaps: impl IntoIterator<Item = &'a VulnerabilityCoverageGap>,
 ) -> Vec<String> {
@@ -1755,14 +1763,19 @@ mod tests {
 
     #[test]
     fn compact_bundled_git_checks_group_only_matching_ids() {
-        let gaps = [("A", "A"), ("B", "B"), ("C", "D")].map(|(id, embedded)| VulnerabilityCoverageGap {
-            check: "shipped_components".into(),
-            reason: "bundled_git_scope_unresolved".into(),
+        let gaps = [("A", "A"), ("B", "B"), ("C", "D")].map(|(id, embedded)| {
+            let cause = "The advisory does not give a usable range of commits.";
+            VulnerabilityCoverageGap {
+                check: "shipped_components".into(),
+                reason: "bundled_git_scope_unresolved".into(),
                 advisory_count: None,
-            message: format!("GitHits could not tell whether {embedded} affects the bundled code. The advisory does not give a usable range of commits."),
-            next_step: "Check affected releases.".into(),
-            retry_at: None,
-            advisory_id: Some(id.into()),
+                message: format!(
+                    "GitHits could not tell whether {embedded} affects the bundled code. {cause}"
+                ),
+                next_step: "Check affected releases.".into(),
+                retry_at: None,
+                advisory_id: Some(id.into()),
+            }
         });
         let lines = compact_coverage_gaps(&gaps);
         assert!(lines.contains(&"  A, B: Bundled code match unresolved. The advisory does not give a usable range of commits. Check affected releases.".to_string()));

@@ -732,7 +732,7 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
         json!({
             "check":"shipped_components","reason":"bundled_git_scope_unresolved",
             "advisory_id":null,"advisory_count":count,"retry_at":null,
-            "message":format!("99 unresolved {component} advisories (CVE-shared). {detail}"),
+            "message":format!("99 unresolved {component} advisories (CVE-shared). GitHits could not tell whether the bundled code is affected. {detail}"),
             "next_step":"Check the publisher's affected releases for this component version."
         })
     };
@@ -747,7 +747,7 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
     data["summary"]["coverage_gaps"] = json!([
         primary,
         grouped("libxml2", 2, "The advisory does not give a usable range of commits."),
-        grouped("SQLite", 3, "GitHits could not establish an affected version range from the source. The upstream repository was archived."),
+        grouped("SQLite", 3, "GitHits could not establish an affected version range from the source. Git history alone cannot clear this release. The upstream repository was archived. Check archive history."),
         retry,
         {"check":"shipped_components","reason":"diverged_git_fix_boundary","advisory_id":"CVE-package",
             "retry_at":null,"message":"Fix status uncertain.","next_step":"Check patch history."},
@@ -776,7 +776,7 @@ async fn compact_bundled_scope_gaps_keep_the_largest_group_and_visible_recovery(
         let text = report.text(options);
         let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(prose.contains(&format!("libxml2: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: {flag}")));
-        assert!(prose.contains(&format!("SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check the publisher's affected releases for this component version. Details: {flag}")));
+        assert!(prose.contains(&format!("SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check archive history. Check the publisher's affected releases for this component version. Details: {flag}")));
         assert!(!text.contains("99 unresolved"));
         assert!(prose.contains("Repository evidence is pending."));
         assert!(prose.contains("retry after 2026-12-10 00:15 UTC"));

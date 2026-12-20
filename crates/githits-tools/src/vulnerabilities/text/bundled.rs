@@ -2,7 +2,7 @@
 use super::super::project::{bundled_scores, version_key};
 use super::{
     VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions, format_advisory_ids,
-    plural, prose, sanitize, wrap_indented,
+    plural, prose, push_unique, sanitize, wrap_indented,
 };
 use githits_api::{
     VulnerabilityBundledComponentScoreGroup as Score, VulnerabilityBundledGroup as Group,
@@ -52,22 +52,27 @@ pub(super) fn compact_scope_gaps(
     gaps: &[VulnerabilityCoverageGap],
     syntax: VulnerabilitySyntax,
 ) -> (Vec<String>, Vec<&VulnerabilityCoverageGap>) {
-    let mut groups = BTreeMap::<&str, (u64, BTreeSet<&str>)>::new();
+    let mut groups = BTreeMap::<&str, (u64, Vec<&str>)>::new();
     let mut remaining = Vec::new();
     for gap in gaps {
         if let Some((component, count, detail)) = grouped_scope_gap(gap) {
             let (largest, grouped_causes) = groups.entry(component).or_default();
             *largest = (*largest).max(count);
-            let mut causes: BTreeSet<_> = detail
+            let mut causes: Vec<_> = detail
                 .split(". ")
-                .map(|sentence| sentence.trim().strip_suffix('.').unwrap_or(sentence.trim()))
+                .map(str::trim)
+                .map(|sentence| sentence.strip_suffix('.').unwrap_or(sentence))
                 .collect();
-            causes.remove("");
-            causes.remove("GitHits could not tell whether the bundled code is affected");
-            if causes.contains(SCOPE_REASONS[1].0) {
-                causes.remove("Git history alone cannot clear this release");
+            let no_affected_range = causes.contains(&SCOPE_REASONS[1].0);
+            causes.retain(|cause| {
+                !cause.is_empty()
+                    && *cause != "GitHits could not tell whether the bundled code is affected"
+                    && !(no_affected_range
+                        && *cause == "Git history alone cannot clear this release")
+            });
+            for cause in causes {
+                push_unique(grouped_causes, cause);
             }
-            grouped_causes.extend(causes);
         } else {
             remaining.push(gap);
         }
@@ -79,9 +84,11 @@ pub(super) fn compact_scope_gaps(
     let lines = groups
         .into_iter()
         .map(|(component, (count, mut causes))| {
-            let reasons = SCOPE_REASONS.iter().filter_map(|(phrase, reason)| {
-                causes.remove(phrase).then_some(*reason)
-            }).collect::<Vec<_>>();
+            let reasons = SCOPE_REASONS
+                .iter()
+                .filter_map(|(phrase, reason)| causes.contains(phrase).then_some(*reason))
+                .collect::<Vec<_>>();
+            causes.retain(|cause| !SCOPE_REASONS.iter().any(|(phrase, _)| phrase == cause));
             let explanation = if reasons.is_empty() {
                 String::new()
             } else {
@@ -90,10 +97,14 @@ pub(super) fn compact_scope_gaps(
             let remaining_causes = if causes.is_empty() {
                 String::new()
             } else {
-                format!(" {}. {SCOPE_RECOVERY}", causes.into_iter().collect::<Vec<_>>().join(". "))
+                format!(" {}. {SCOPE_RECOVERY}", causes.join(". "))
             };
             let noun = plural(count, "advisory", "advisories");
-            sanitize(&format!("{component}: at least {count} {noun} unresolved in bundled code{explanation}.{remaining_causes} Details: {flag}"))
+            let summary =
+                format!("{component}: at least {count} {noun} unresolved in bundled code");
+            sanitize(&format!(
+                "{summary}{explanation}.{remaining_causes} Details: {flag}"
+            ))
         })
         .collect();
     (lines, remaining)

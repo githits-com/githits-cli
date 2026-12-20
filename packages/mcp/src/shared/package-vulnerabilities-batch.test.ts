@@ -340,3 +340,75 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       expect(text).not.toContain("See which");
     }
 });
+
+it("summarizes overlapping bundled coverage in each compact batch report", async () => {
+  const recovery =
+    "Check the publisher's affected releases for this component version.";
+  const gap = (advisoryCount: number, cause: string) => ({
+    check: "shipped_components",
+    reason: "bundled_git_scope_unresolved",
+    advisoryCount,
+    message: `${advisoryCount} unresolved libxml2 advisories (CVE-shared). GitHits could not tell whether the bundled code is affected. ${cause}`,
+    nextStep: recovery,
+  });
+  const range = gap(
+    2,
+    "GitHits could not establish an affected version range from the source. Git history alone cannot clear this release.",
+  );
+  const assessment = {
+    version: "6.2.1",
+    assessmentStatus: "non_affecting",
+    assessmentComplete: false,
+    assessmentReasons: [],
+    coverageGaps: [
+      gap(66, "GitHits cannot check the repository named in the advisory."),
+      range,
+    ],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    findings: [],
+    upgradePaths: [],
+  };
+  const clean = {
+    ...assessment,
+    version: "6.0.0",
+    assessmentComplete: true,
+    coverageGaps: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      { assessment },
+      { assessment: clean },
+    ],
+  });
+  const targets = ["pypi:lxml@6.2.1", "pypi:lxml@6.0.0"];
+  for (const [surface, flag] of [
+    ["cli", "--verbose"],
+    ["mcp", "verbose=true"],
+  ] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(targets, {}),
+      { surface },
+    );
+    const text = output.replace(/\s+/g, " ");
+    expect(text).toContain(
+      `libxml2: at least 66 advisories unresolved in bundled code (no affected range, repository not checkable). Details: ${flag}`,
+    );
+    expect(text.split("[2]")[1]).not.toContain("unresolved in bundled code");
+    const { output: verbose } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(targets, { verbose: true }),
+      { surface },
+    );
+    expect(verbose.replace(/\s+/g, " ")).toContain(range.message);
+    const { output: json } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(targets, { json: true }),
+      { surface },
+    );
+    expect(
+      JSON.parse(json).results[0].assessment.coverageGaps[0],
+    ).not.toHaveProperty("advisoryCount");
+  }
+});

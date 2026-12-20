@@ -3137,7 +3137,7 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
     check: "shipped_components",
     reason: "bundled_git_scope_unresolved",
     advisoryCount,
-    message: `99 unresolved ${component} advisories (CVE-shared). ${detail}`,
+    message: `99 unresolved ${component} advisories (CVE-shared). GitHits could not tell whether the bundled code is affected. ${detail}`,
     nextStep:
       "Check the publisher's affected releases for this component version.",
   });
@@ -3161,7 +3161,7 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
     grouped(
       "SQLite",
       3,
-      "GitHits could not establish an affected version range from the source. The upstream repository was archived.",
+      "GitHits could not establish an affected version range from the source. Git history alone cannot clear this release. The upstream repository was archived. Check archive history.",
     ),
     retry,
     { ...bundledGap("CVE-package"), reason: "diverged_git_fix_boundary" },
@@ -3185,7 +3185,7 @@ it("summarizes overlapping shipped-component groups only in compact text", () =>
       `libxml2: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: ${flag}`,
     );
     expect(text).toContain(
-      `SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check the publisher's affected releases for this component version. Details: ${flag}`,
+      `SQLite: at least 3 advisories unresolved in bundled code (no affected range). The upstream repository was archived. Check archive history. Check the publisher's affected releases for this component version. Details: ${flag}`,
     );
     expect(text).not.toContain("99 unresolved");
     expect(text).toContain("Repository evidence is pending.");
