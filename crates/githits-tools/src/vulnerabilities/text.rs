@@ -490,7 +490,7 @@ impl VulnerabilityOutcome {
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
             let (mut summary, remaining_empty) =
-                compact_report_coverage(&self.summary.coverage_gaps, options.syntax);
+                compact_report_coverage(&self.summary.coverage_gaps, Some(options.syntax));
             if !remaining_empty
                 && (self.bundled.is_empty()
                     || matches!(
@@ -1522,9 +1522,9 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
-pub(super) fn compact_report_coverage(
+pub(crate) fn compact_report_coverage(
     gaps: &[VulnerabilityCoverageGap],
-    syntax: VulnerabilitySyntax,
+    syntax: Option<VulnerabilitySyntax>,
 ) -> (Vec<String>, bool) {
     let (bundled_lines, remaining) = bundled::compact_scope_gaps(gaps, syntax);
     let remaining_empty = remaining.is_empty();
@@ -1533,7 +1533,7 @@ pub(super) fn compact_report_coverage(
     (lines, remaining_empty)
 }
 
-pub(crate) fn compact_coverage_gaps<'a>(
+fn compact_coverage_gaps<'a>(
     gaps: impl IntoIterator<Item = &'a VulnerabilityCoverageGap>,
 ) -> Vec<String> {
     let mut by_advisory = BTreeMap::<&str, Vec<&VulnerabilityCoverageGap>>::new();

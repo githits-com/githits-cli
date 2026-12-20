@@ -50,7 +50,7 @@ const SCOPE_RECOVERY: &str = "Check the publisher's affected releases for this c
 
 pub(super) fn compact_scope_gaps(
     gaps: &[VulnerabilityCoverageGap],
-    syntax: VulnerabilitySyntax,
+    syntax: Option<VulnerabilitySyntax>,
 ) -> (Vec<String>, Vec<&VulnerabilityCoverageGap>) {
     let mut groups = BTreeMap::<&str, (u64, Vec<&str>)>::new();
     let mut remaining = Vec::new();
@@ -77,9 +77,10 @@ pub(super) fn compact_scope_gaps(
             remaining.push(gap);
         }
     }
-    let flag = match syntax {
-        VulnerabilitySyntax::Cli => "--verbose",
-        VulnerabilitySyntax::Mcp => "verbose=true",
+    let details = match syntax {
+        Some(VulnerabilitySyntax::Cli) => " Details: --verbose",
+        Some(VulnerabilitySyntax::Mcp) => " Details: verbose=true",
+        None => "",
     };
     let lines = groups
         .into_iter()
@@ -103,7 +104,7 @@ pub(super) fn compact_scope_gaps(
             let summary =
                 format!("{component}: at least {count} {noun} unresolved in bundled code");
             sanitize(&format!(
-                "{summary}{explanation}.{remaining_causes} Details: {flag}"
+                "{summary}{explanation}.{remaining_causes}{details}"
             ))
         })
         .collect();

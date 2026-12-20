@@ -37,7 +37,10 @@ import {
   corpusEvidence,
   formatCorpusChecks,
 } from "./advisory-corpus.js";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  compactBundledScopeGaps,
+  formatCompactCoverageGaps,
+} from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
@@ -618,7 +621,11 @@ function formatAdvisoryCoverage(
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
   ) {
-    for (const line of formatCompactCoverageGaps(assessment.coverageGaps))
+    const { lines: bundled, remaining } = compactBundledScopeGaps(
+      assessment.coverageGaps,
+      surface === "cli" ? "--verbose" : "verbose=true",
+    );
+    for (const line of [...formatCompactCoverageGaps(remaining), ...bundled])
       lines.push(wrapText(line, width));
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
