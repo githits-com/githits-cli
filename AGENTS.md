@@ -153,7 +153,7 @@ and embedding.
 
 ## Workspace Boundaries
 
-- Root `src/**` is still the published `githits` CLI implementation until the CLI package move completes. It owns Commander commands, local auth storage, browser login, init/setup flows, local stdio MCP startup, plugin/assistant packaging assets, and the diagnostics implementation/lifecycle (environment, process, and output destinations).
+- `crates/` owns the native CLI and local stdio MCP server. The npm package starts them through `src/cli/native-launcher.mjs` and `src/cli/native-targets.mjs`. Keep the previous TypeScript CLI in `src/` reproducible for rollback until its removal.
 - `packages/core-internal` is private source. It owns transport-neutral service clients, service interfaces, shared request/header primitives, the host-supplied `ServiceDiagnostics` contract, neutral service errors, PKCE helpers, and `TokenProvider`. It must not discover diagnostics environment settings or own diagnostics process/output destinations. Never publish or leak `@githits/core-internal` into public artifacts.
 - `packages/mcp` is the public `@githits/mcp` package. Its public tool/server API is `packages/mcp/src/index.ts`: transport-neutral MCP server creation, tool registration, descriptors, instructions, request-scoped service provider types, and MCP service types. Its public runtime/client API is `packages/mcp/src/client.ts`, exported as `@githits/mcp/client`, for remote MCP servers that need concrete service implementations, token/header/config helpers, and optional injected `ServiceDiagnostics`.
 - The production hosted server at `https://mcp.githits.com` lives in the separate `remote-mcp` repository and consumes the published `@githits/mcp` package as the canonical implementation of tool registration, descriptors, `quick_start`, and tool logic. `remote-mcp` owns HTTP transport, request-scoped service composition, auth/session handling, deployment, and observability; do not duplicate package-owned MCP behavior there. A change in this repository reaches hosted clients only after `@githits/mcp` is released, `remote-mcp` updates that dependency, and the hosted server is deployed.
@@ -243,8 +243,10 @@ fix: handle expired tokens in auth status
 ## Project Structure
 
 ```
+crates/               # native CLI, local MCP server, shared tools and API client
 src/
-  cli.ts              # root CLI entry point for published githits package
+  cli/                # native npm launcher, targets and TypeScript CLI helpers
+  cli.ts              # previous TypeScript CLI entry point
   container.ts        # root CLI dependency injection
   auth/               # OAuth PKCE utilities
   commands/           # CLI commands and local stdio MCP command

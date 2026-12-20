@@ -46,6 +46,12 @@ our [public API documentation](https://docs.githits.com/api/overview).
 
 ## Quick Start
 
+The CLI runs on Apple silicon Macs and on Linux and Windows (x64 or Arm64).
+On Intel Macs and 32-bit Windows, use `npx -y githits@0.47.0 init`. For local MCP,
+replace `githits@latest` with `githits@0.47.0` in your AI tool after each setup.
+[Moving to the native CLI](https://github.com/githits-com/githits-cli/blob/main/docs/native-cli.md) covers command replacements,
+scripts and network settings.
+
 ```sh
 npx githits@latest init
 ```
@@ -160,9 +166,9 @@ npx githits@latest search "debounce" --in npm:lodash --source symbol
 Read and grep dependency source without cloning:
 
 ```sh
-npx githits@latest code files npm:express lib
-npx githits@latest code read npm:express lib/router/index.js --lines 120-200
-npx githits@latest grep 'router\.use' npm:express --path-prefix lib/
+npx githits@latest list -R npm:express lib/
+npx githits@latest read npm:express lib/application.js --lines 120-160
+npx githits@latest grep -Fi Router npm:express --path-prefix lib/
 ```
 
 Inspect package health and upgrade evidence:
@@ -520,7 +526,9 @@ githits search           Explore repository code, dependencies, docs, and symbol
 githits search-status    Check the status of a previous indexed search
 githits list             Browse package files, repository files, or a documentation website
 githits read             Read a source file, symbol, or documentation page
-githits code             List, read, grep, or diff source
+githits grep             Find text or regular expressions in source and docs
+githits code diff        Compare source between two versions or refs
+githits vulns            Look up advisories by ID
 githits pkg              Inspect package metadata, vulnerabilities, deps, and changelogs
 githits auth             Manage authentication
 githits auth status      Show authentication status
@@ -538,7 +546,7 @@ CI, auth storage, and local diagnostics:
 | `GITHITS_API_TOKEN` | API token for authentication | unset |
 | `GITHITS_AUTH_STORAGE` | Override OAuth storage mode: `keychain` or `file` | `keychain` |
 | `GITHITS_DISABLE_UPDATE_CHECK` | Disable npm latest-version update notices | unset |
-| `GITHITS_TELEMETRY` | Emit local timing diagnostics to stderr | unset |
+| `GITHITS_DEBUG` | Set to `http-request` for request timing on stderr | unset |
 
 Full reference: https://docs.githits.com/cli/environment-variables
 
@@ -546,11 +554,11 @@ Full reference: https://docs.githits.com/cli/environment-variables
 
 This repository contains the GitHits CLI and reusable MCP package:
 
-- `src/` - CLI commands, local auth, setup flows, and local MCP stdio startup
+- `crates/` - native CLI, local MCP server, shared tools and public API client
+- `src/` - previous TypeScript CLI
 - `packages/mcp/` - public `@githits/mcp` package for transport-neutral MCP
   server APIs, tool registration, instructions, and smoke-test helpers
-- `packages/core-internal/` - shared workspace implementation used by the CLI
-  and MCP package
+- `packages/core-internal/` - shared TypeScript service clients
 - `docs/` - implementation notes and contributor guidelines
 - `scripts/` - package validation, smoke tests, and development utilities
 
@@ -563,6 +571,7 @@ Requirements:
 
 - Node.js `^20.18.1 || >=22.13.0`
 - Bun
+- Rust (see `rust-toolchain.toml`)
 - Python 3.11 or later for the dependency-upgrade scorer tests (`python` on
   Windows, `python3` elsewhere)
 
@@ -570,7 +579,8 @@ Common commands:
 
 ```sh
 bun install
-bun run dev --help
+cargo build --locked --workspace --release
+./target/release/githits --help
 bun test
 bun run typecheck
 bun run build

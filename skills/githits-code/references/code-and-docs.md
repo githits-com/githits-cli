@@ -1,6 +1,6 @@
 # GitHits Code And Docs CLI Reference
 
-Package target syntax requires an explicit registry: `registry:name@version`, for example `npm:express@5.2.1`; omit `@version` for the latest release. `cargo:` is accepted as an alias for `crates:`. Package targets scope to the package subpath, including within monorepos. Swift package targets use `swift:github.com/<owner>/<repo>` and Zig package targets use `zig:gh/<owner>/<repo>`. Use public repository targets for full repositories or sibling packages. Repository compact targets use `github:org/repo@ref`, `codeberg:owner/repo@ref`, `gitlab:group/subgroup/project@ref`, `github.com/org/repo@ref`, or `https://github.com/org/repo@ref`; omit `@ref` for the backend default branch. Exact standalone documentation sites use `site:<host[/path]>`. Replay the returned `target` unchanged; `canonicalKey` identifies a candidate and may not be a usable address. `code` commands also support `--repo-url <url>` with optional `--git-ref <ref>`.
+Package target syntax requires an explicit registry: `registry:name@version`, for example `npm:express@5.2.1`; omit `@version` for the latest release. `cargo:` is accepted as an alias for `crates:`. Package targets scope to the package subpath, including within monorepos. Swift package targets use `swift:github.com/<owner>/<repo>` and Zig package targets use `zig:gh/<owner>/<repo>`. Use public repository targets for full repositories or sibling packages. Repository compact targets use `github:org/repo@ref`, `codeberg:owner/repo@ref`, `gitlab:group/subgroup/project@ref`, `github.com/org/repo@ref`, or `https://github.com/org/repo@ref`; omit `@ref` for the backend default branch. Exact standalone documentation sites use `site:<host[/path]>`. Replay the returned `target` unchanged; `canonicalKey` identifies a candidate and may not be a usable address.
 
 ## Launchpad Git
 
@@ -24,7 +24,7 @@ look up or guess owners. Reuse returned targets, commit refs, paths and read act
 
 ```bash
 githits list lp:beautifulsoup
-githits search func_file_conv --in lp:ubuntu/+source/hello --source code
+githits list lp:ubuntu/+source/hello build-aux/
 ```
 
 Raw-diff availability belongs to the backend. Unequal Launchpad comparisons
@@ -105,7 +105,7 @@ If a missing or ambiguous site returns suggested site targets, retry one of thos
 
 ## List
 
-`githits list <target> [paths...]` browses one package source tree, repository snapshot, or explicit `site:<host[/path]>` inventory. Package/repository inventories include local documentation files; hosted documentation requires a site target. Quote glob selectors so the shell does not expand them. Add `--recursive` to traverse matched directories.
+`githits list <target> [paths...]` browses one package source tree, repository snapshot, or explicit `site:<host[/path]>` inventory. Package/repository inventories include local documentation files; hosted documentation requires a site target. Quote glob selectors so the shell does not expand them. Use `githits list -R npm:express lib/ --silent` to print one page of paths under a directory. For a complete inventory use `--json` and pass each `nextCursor` to `--after` until empty.
 
 Useful flags: repeatable `--file-type`, `--language`, `--intent`, `--limit` (1-500), `--after`, `--wait` (milliseconds, 0-210000; default 30000), `--silent`, `--json`. Text lists paths with direct read guidance; `--silent` emits paths only. JSON retains read/browse actions, lifecycle metadata, and `nextCursor`. Continue by replaying the same selection with the returned opaque cursor. Prefer exact emitted read actions to reconstructed locators.
 
@@ -128,15 +128,9 @@ githits read site:reference.langchain.com/python/langchain agents/_subagent_tran
 githits list site:reference.langchain.com/python/langchain/agents factory/
 ```
 
-## Legacy Code Files
-
-`githits code files <spec> [path-prefix]` retains its existing behavior for compatibility; prefer `githits list` for new CLI inventory calls.
-
-Useful filters: `--path`, repeatable `--glob`, repeatable `--ext`, repeatable `--file-type`, repeatable `--language`, repeatable `--file-intent`, repeatable `--exclude-intent`, `--exclude-docs`, `--exclude-tests`, `--hidden`, `--limit`, `--wait`, `--verbose`, `--json`.
-
 ## Code Read
 
-`githits read <target> <path>` reads one exact target-relative file. Use `--lines 10-80`, `--start`, or `--end` for focused windows. You can also append a range to the path, as in `src/index.js:10-80`. For filenames with a numeric colon suffix, use `--literal-path` and pass line bounds separately. `githits code read` remains a compatibility alias.
+`githits read <target> <path>` reads one exact target-relative file. Use `--lines 10-80`, `--start`, or `--end` for focused windows. You can also append a range to the path, as in `src/index.js:10-80`. For filenames with a numeric colon suffix, use `--literal-path` and pass line bounds separately.
 
 `githits read '<target>#<symbol>'` or `githits read <target> --selector <name>` reads a known indexed code symbol; add an exact `<path>` to narrow resolution to one file. Use `--selector` for HTTPS repository symbols; a URL fragment without a selector or path selects docs. The backend decides whether a compact repository fragment identifies a code symbol or a documentation heading. Ambiguous, missing, or unsupported snapshots return recovery guidance. For repository addressing, prefer a compact repository target; `githits read --repo-url <url> [--git-ref <ref>] <path>` remains a compatibility path.
 
@@ -158,15 +152,13 @@ context. Counts describe the returned page. Continue only when needed with
 preparation wait in milliseconds (0-210000; default 30000). Cursor
 continuation never waits; explicit `--wait 0` skips first-page preparation.
 
+For a case-insensitive literal search under a directory, use
+`githits grep -Fi Router npm:express --path-prefix lib/`. Package targets can
+also return hosted docs. A successful search exits 0 even with no matches.
+In scripts, check `hits` in `--json` output.
+
 When no matches are found, change the pattern, broaden the file scope, or use
 `search` for topic discovery; do not repeat the same call.
-
-### Legacy code grep
-
-`githits code grep` searches one package/repository's files with its own
-options; it does not include hosted docs.
-
-`githits code grep <spec> <pattern> [path-prefix]` runs deterministic text grep. Use `--regex` for RE2 regex, `--case-sensitive`, `-C`, `-A`, `-B`, `--path`, repeatable `--glob`, repeatable `--ext`, `--exclude-docs`, `--exclude-tests`, `--limit`, `--per-file-limit`, `--cursor`, `--symbol-field`, `--wait`, `--verbose`, `--json`.
 
 ## Docs
 
@@ -187,10 +179,8 @@ MCP tool with its own schema and documented capabilities.
 - `githits research` maps to MCP `research`; `--thread` maps to `thread_id` and `--source-format url` to `source_format:"url"`.
 - `githits search` maps to MCP `search`.
 - `githits search-status` maps to MCP `search_status`.
-- `githits code files` is a legacy CLI browser; use MCP `list` for package or repository inventories.
 - `githits list` maps to MCP `list` with the same target, path selection, and opaque cursor.
 - `githits grep` maps to MCP `grep` with the same ordered targets and matching controls.
-- `githits code grep` has no exact MCP alias; use MCP `grep` with its own schema and mixed-source capabilities.
 - `githits read <target> <path>` maps to MCP `read` with `target` and `path`.
 - `githits read <target> --selector <name>` maps to MCP `read` with `target` and `selector`, optionally with `path` for code.
 - `githits read '<target>#<symbol>'` maps to MCP `read` with the fragment in `target`, optionally with `path` for code.

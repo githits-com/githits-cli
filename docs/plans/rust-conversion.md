@@ -107,6 +107,7 @@ back every shared descriptor claim with output or revise the shared descriptor.
 | `read` | Check symbol suggestions and explanations, release correspondence, continuation actions and structured indexing ref and timing on preparation failures. |
 | `list` | Compare preparation failures for duration, package, versions and hint alongside the indexing ref. Never infer missing facts from prose. |
 | `search` and `search_status` | Check missing-version alternatives across discovery. Completed searches can lose available refs on the same retained search reference. Verify restoration on both hosts. |
+| Launchpad | Confirm `search func_file_conv --in lp:ubuntu/+source/hello --source code`, `grep -F func_file_conv lp:ubuntu/+source/hello` and `read lp:beautifulsoup AUTHORS --lines 1-5` accept the same repository targets as `list`. |
 | `code diff` | Check whether errors after resolving both commits retain their identities. Verify release correspondence per side and support for Pub, Launchpad, kernel.org and Googlesource targets. |
 | `pkg vulns` batch | `POST /v1/packages/vulnerabilities/batch` omits `results[].assessment.findings[].summary` and `fixed_in_versions`. Show the title and source-reported fixes in text and JSON when supplied. Verified package upgrades are a separate result. |
 | `pkg vulns` | Match [pagination churn handling](../implementation/package-vulnerability-assessments.md) across all advisory streams. Native returns a retryable error on changed pages. TypeScript restarts once and reports incomplete results from the latest attempt if churn persists. Restore the CLI report command for direct advisories without publication links and for Related-only reports. Compare registry coverage, finding-level relationship, Related completeness, check entry indices, source modification timestamps and digests, per-artifact matches, installed versions, diverged fix boundaries and dependency metadata (publication dates, affected ranges, higher fixes and non-affecting counts) against the [native finding fields](../implementation/rust-workspace.md#embedding). |
@@ -211,11 +212,11 @@ signing and timestamping on Windows. Use npm integrity and provenance on
 Linux. Obtain separate approvals for signing and publication.
 
 Once the gates pass, freeze TypeScript changes briefly, repeat the paired
-checks and switch the npm entry point in one release. Tell unsupported
-users, including Intel Mac users, the exact last TypeScript version to pin.
-Explain migration from `NODE_EXTRA_CA_CERTS` to [native TLS trust](../implementation/config.md#native-tls-trust)
-and the [proxy changes](../implementation/config.md#native-proxy-settings),
-including `ALL_PROXY` fallback and CIDR entries in `NO_PROXY`.
+checks and switch the npm entry point in one release. At the switch, verify
+the final published TypeScript release and its platform support. Set
+`lastTypeScriptVersion` in `src/cli/native-targets.mjs` to that exact version
+and update the README and [migration note](../native-cli.md) together.
+Run `bun test scripts/stage-native-npm.test.ts` to check the pins and launcher.
 
 Before the switch, revert faulty changes on main through normal review.
 After the switch, rollback requires publishing the previous TypeScript

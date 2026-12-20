@@ -77,7 +77,10 @@ independent of the MCP package.
 - The [Node launcher](../../src/cli/native-launcher.mjs) resolves relative
   to itself. Never download binaries in install hooks, search PATH for GitHits
   or fall back to TypeScript. Unsupported platforms, omitted optionals and
-  version mismatches must report the target and corrective action on stderr.
+  version mismatches report errors on stderr. Only recommend the pinned
+  TypeScript CLI for platforms where that release has a compatible build.
+  Keep the pin in `native-targets.mjs`, the README and the migration note
+  aligned. Leave stdout empty for MCP clients.
   Spawn without a shell. Preserve argv including empty strings, Unicode and
   shell punctuation, cwd, lifecycle environment, all streams and child status.
 

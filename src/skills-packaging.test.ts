@@ -430,9 +430,11 @@ describe("agent skills packaging", () => {
     );
 
     expect(reference).toContain("`githits list` maps to MCP `list`");
+    expect(reference).toContain("githits list -R npm:express lib/ --silent");
     expect(reference).toContain(
-      "use MCP `list` for package or repository inventories",
+      "githits grep -Fi Router npm:express --path-prefix lib/",
     );
+    expect(reference).not.toMatch(/githits code (?:files|read|grep)\b/);
     expect(reference).not.toContain("MCP retains `code_files` and `docs_list`");
     expect(reference).not.toContain("maps to MCP `docs_list`");
   });
