@@ -972,7 +972,9 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     const SUMMARY: &str = "libxml2: at least 3 advisories unresolved in bundled code (no usable commit range, repository not checkable).";
     let normalized = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(normalized(&text).ends_with(SUMMARY));
+    assert!(
+        normalized(&text).ends_with(&format!("{SUMMARY} See the verbose overview for details."))
+    );
     assert!(!text.contains("E, F"));
     for (syntax, flag) in [
         (githits_tools::VulnerabilitySyntax::Cli, "--verbose"),

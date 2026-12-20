@@ -80,7 +80,7 @@ pub(super) fn compact_scope_gaps(
     let details = match syntax {
         Some(VulnerabilitySyntax::Cli) => " Details: --verbose",
         Some(VulnerabilitySyntax::Mcp) => " Details: verbose=true",
-        None => "",
+        None => " See the verbose overview for details.",
     };
     let lines = groups
         .into_iter()
