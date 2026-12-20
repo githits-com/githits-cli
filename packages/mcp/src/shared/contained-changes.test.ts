@@ -208,6 +208,9 @@ it("uses the patch observation for a commit and keeps both records in JSON", () 
   expect(hiddenContainedChangeLine(hidden, "Target")).toBe(
     "Target contains linked patches for 4 more advisories.",
   );
+  expect(hiddenContainedChangeLine(hidden.slice(0, 1), "Current", false)).toBe(
+    "Current contains linked patches for 1 advisory (A).",
+  );
 });
 
 it("keeps the original and link for an open check in verbose text", () => {

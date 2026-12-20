@@ -2460,6 +2460,7 @@ function appendCompactObservationSummary(
     const hidden = hiddenContainedChangeLine(
       rows.filter(({ id }) => !id || !shown.has(id)),
       side,
+      displayed.length > 0,
     );
     if (hidden) appendWrappedText(lines, indent, hidden, width, `${indent}  `);
     for (const detail of compactOpenCheckLines(rows, surface, side))

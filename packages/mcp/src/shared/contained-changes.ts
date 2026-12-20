@@ -251,6 +251,7 @@ export function compactOpenCheckLines(
 export function hiddenContainedChangeLine(
   findings: readonly FindingChanges[],
   release = "Release",
+  hasPreview = true,
 ): string | undefined {
   const withItems = findings.filter(
     (row) => row.containedChanges?.items?.length,
@@ -264,7 +265,7 @@ export function hiddenContainedChangeLine(
     ids.length <= 3 && ids.every(Boolean)
       ? ` (${ids.map((id) => sanitizeTerminalText(id ?? "")).join(", ")})`
       : "";
-  return `${release} contains linked ${patches ? "patches" : "changes"} for ${ids.length} more ${ids.length === 1 ? "advisory" : "advisories"}${locators}.`;
+  return `${release} contains linked ${patches ? "patches" : "changes"} for ${ids.length}${hasPreview ? " more" : ""} ${ids.length === 1 ? "advisory" : "advisories"}${locators}.`;
 }
 
 /** Render evidence beside the finding without changing its assessment. */
