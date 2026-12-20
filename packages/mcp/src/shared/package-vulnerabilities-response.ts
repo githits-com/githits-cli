@@ -251,7 +251,15 @@ type BundledGroupIdentity = Omit<
 >;
 
 interface CompactBundledAdvisoryGroup
-  extends Omit<BundledGroupIdentity, "upstreamCommit"> {
+  extends Omit<
+    BundledGroupIdentity,
+    | "artifactPath"
+    | "artifactDigest"
+    | "memberPaths"
+    | "uncertaintyFlags"
+    | "upstreamCommit"
+  > {
+  uncertaintyFlags?: string[];
   upstreamCommit?: string;
   componentSeverity: {
     highestScore: number | null;
@@ -341,8 +349,16 @@ export function buildPackageVulnerabilitiesSuccessPayload(
   if (lifecycle) payload.lifecycle = lifecycle;
   if (!compactJson && report.sourceDetails !== undefined)
     payload.sourceDetails = report.sourceDetails;
-  if (security?.bundledUpgradeGuidance)
-    payload.bundledUpgradeGuidance = security.bundledUpgradeGuidance;
+  const guidance = security?.bundledUpgradeGuidance;
+  if (guidance)
+    payload.bundledUpgradeGuidance = compactJson
+      ? {
+          ...guidance,
+          candidates: guidance.candidates.map(
+            ({ artifactPath, artifactDigest, ...candidate }) => candidate,
+          ),
+        }
+      : guidance;
   if (security?.bundledAdvisoryGroups?.length) {
     const byId = new Map(
       report.bundled?.vulnerabilities.map((row) => [row.osvId, row]),
@@ -431,6 +447,10 @@ function compactBundledGroup(
   group: BundledAdvisoryGroup,
 ): CompactBundledAdvisoryGroup {
   const {
+    artifactPath,
+    artifactDigest,
+    memberPaths,
+    uncertaintyFlags,
     upstreamCommit,
     componentAdvisories,
     componentSeveritySummary,
@@ -467,6 +487,7 @@ function compactBundledGroup(
   for (const score of scores) score.advisoryIds.sort(compareString);
   return {
     ...identity,
+    ...(uncertaintyFlags.length ? { uncertaintyFlags } : {}),
     ...(upstreamCommit === null ? {} : { upstreamCommit }),
     componentSeverity: {
       highestScore: componentSeveritySummary.highestScore,

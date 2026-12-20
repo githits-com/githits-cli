@@ -460,7 +460,7 @@ describe("ordinary package and Related output", () => {
     expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
   });
 
-  it("omits paths from compact text and lists all paths in JSON", () => {
+  it("reserves bundled artifact locators for verbose JSON", () => {
     const report = fixture();
     const path =
       "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
@@ -469,6 +469,7 @@ describe("ordinary package and Related output", () => {
       componentVersion: "3.46.1",
       platform: "linux-x64",
       artifactPath: "/fixture.whl",
+      artifactDigest: "sha512:fixture",
       matchBasis: "VERIFIED_NATIVE_IDENTITY",
       upstreamCommit: null,
       uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
@@ -493,16 +494,58 @@ describe("ordinary package and Related output", () => {
     };
     const other = {
       ...group,
-      uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+      uncertaintyFlags: [],
       memberPaths: ["lib/one.so", "lib/two.so", "lib/three.so"],
     };
     report.security!.bundledAdvisoryGroups = [group, other];
+    const candidate = {
+      version: "2",
+      status: "VERIFIED",
+      requiredGlibcVersion: null,
+      packageCheck: "NON_AFFECTING",
+      components: [],
+    };
+    const candidateLocators = {
+      artifactPath: "/candidate.whl",
+      artifactDigest: "sha512:candidate",
+    };
+    report.security!.bundledUpgradeGuidance = {
+      candidates: [{ ...candidate, ...candidateLocators }],
+      status: "VERIFIED_REPLACEMENT_AVAILABLE",
+      coverageGaps: [],
+      upstreamReleases: [],
+    };
     const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
       compactJson: true,
     });
-    expect(
-      compact.bundledAdvisoryGroups?.map((row) => row.memberPaths),
-    ).toEqual([group.memberPaths, other.memberPaths]);
+    for (const row of compact.bundledAdvisoryGroups ?? []) {
+      expect(row).not.toHaveProperty("memberPaths");
+      expect(row).not.toHaveProperty("artifactPath");
+      expect(row).not.toHaveProperty("artifactDigest");
+    }
+    expect(compact.bundledAdvisoryGroups?.[0]).toHaveProperty(
+      "uncertaintyFlags",
+      group.uncertaintyFlags,
+    );
+    expect(compact.bundledAdvisoryGroups?.[1]).not.toHaveProperty(
+      "uncertaintyFlags",
+    );
+    expect(compact.bundledUpgradeGuidance?.candidates).toEqual([candidate]);
+    const verbose = buildPackageVulnerabilitiesSuccessPayload(report, {
+      verbose: true,
+    });
+    expect(verbose.bundledAdvisoryGroups).toMatchObject([
+      {
+        memberPaths: group.memberPaths,
+        artifactPath: group.artifactPath,
+        artifactDigest: group.artifactDigest,
+      },
+      { memberPaths: other.memberPaths, uncertaintyFlags: [] },
+    ]);
+    expect(verbose.bundledUpgradeGuidance?.candidates).toEqual([
+      { ...candidate, ...candidateLocators },
+    ]);
+    delete report.security!.bundledUpgradeGuidance;
     for (const surface of ["cli", "mcp"] as const) {
       const text = formatPackageVulnerabilitiesTerminal(report, {
         surface,
@@ -540,7 +583,9 @@ describe("ordinary package and Related output", () => {
     expect(merged).toContain("(Linux x64, macOS, windows)");
     expect(merged).not.toContain("File:");
     expect(merged.match(/No fix yet:/g)).toHaveLength(1);
-    report.security!.bundledAdvisoryGroups = [other];
+    report.security!.bundledAdvisoryGroups = [
+      { ...other, uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"] },
+    ];
     expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
       "Requires an optional feature",
     );

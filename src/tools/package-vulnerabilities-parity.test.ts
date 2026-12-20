@@ -1702,12 +1702,12 @@ describe("unified findings parity and exit status", () => {
             query.includes(
               "artifactPath matchBasis uncertaintyFlags upstreamCommit",
             ),
-          ).toBe(!compactGuidance);
+          ).toBe(!compactGroups);
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
           expect(query.includes(" memberPaths advisoryCount")).toBe(
-            !compactGuidance,
+            !compactGroups,
           );
           expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
@@ -1721,9 +1721,8 @@ describe("unified findings parity and exit status", () => {
               /evidence\(|registryRepository|sourceModifiedNs/,
             );
           }
-          expect(detailedSeverity).toBe(
-            !compactGroups || query.includes("artifactDigest"),
-          );
+          expect(query.includes("artifactDigest")).toBe(!compactGroups);
+          expect(detailedSeverity).toBe(!compactGuidance);
         }
         const entries = [
           {
@@ -1790,13 +1789,13 @@ describe("unified findings parity and exit status", () => {
                       bundledAdvisoryGroups: [
                         {
                           ...group,
-                          ...(compactGuidance
+                          ...(compactGroups
                             ? {
                                 memberPaths: undefined,
-                                matchBasis: undefined,
                                 artifactPath: undefined,
                               }
                             : {}),
+                          ...(compactGuidance ? { matchBasis: undefined } : {}),
                           componentAdvisories: [
                             {
                               advisoryId: evidence.sourceId,
@@ -2003,13 +2002,19 @@ describe("unified findings parity and exit status", () => {
           },
         ]);
       }
-      const { upstreamCommit: compactCommit, ...compactIdentity } = group;
+      const {
+        upstreamCommit: compactCommit,
+        artifactPath,
+        memberPaths,
+        uncertaintyFlags: compactFlags,
+        ...compactIdentity
+      } = group;
       expect(compact).toHaveProperty("bundledUpgradeGuidance", guidance);
       expect(compact).toHaveProperty("bundledAdvisoryGroups", [
         {
           ...compactIdentity,
           ...(compactCommit === null ? {} : { upstreamCommit: compactCommit }),
-          artifactDigest: groupDetails.artifactDigest,
+          ...(compactFlags.length ? { uncertaintyFlags: compactFlags } : {}),
           componentSeverity: {
             highestScore: 8.5,
             scores: [

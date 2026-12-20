@@ -169,17 +169,24 @@ impl VulnerabilityOutcome {
             result["bundledAdvisoryGroups"] = Value::Array(self.bundled.iter().map(|group| {
                 let mut projected = omit_nulls(json!({
                     "component":group.component,"componentVersion":group.component_version,
-                    "platform":group.platform,"artifactPath":group.artifact_path,
-                    "artifactDigest":group.artifact_digest,
+                    "platform":group.platform,
                     "matchBasis":group.match_basis.as_ref().map(|basis| basis.to_ascii_uppercase()),
-                    "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
-                    "memberPaths":group.member_paths,
                     "advisoryCount":group.advisory_count,
                 }));
+                if let Some(flags) = &group.uncertainty_flags
+                    && (!compact || !flags.is_empty())
+                {
+                    projected["uncertaintyFlags"] = json!(flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>());
+                }
                 if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
                 if !compact {
+                    projected["artifactPath"] = json!(group.artifact_path);
+                    if let Some(digest) = &group.artifact_digest {
+                        projected["artifactDigest"] = json!(digest);
+                    }
+                    projected["memberPaths"] = json!(group.member_paths);
                     let scores: HashMap<_, _> = bundled_scores(group).collect();
                     let mut severity_summary = json!({});
                     for (band, count) in bundled_severity_counts(group) {
@@ -230,6 +237,11 @@ impl VulnerabilityOutcome {
             );
             for (index, candidate) in guidance.candidates.iter().enumerate() {
                 let row = &mut projected["candidates"][index];
+                if compact {
+                    let fields = row.as_object_mut().unwrap();
+                    fields.remove("artifactPath");
+                    fields.remove("artifactDigest");
+                }
                 row["status"] = guidance_status(
                     &candidate.status,
                     &[

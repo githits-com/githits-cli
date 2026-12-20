@@ -1481,6 +1481,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             for mcp in [false, true] {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                 let url = format!("http://{}", listener.local_addr().unwrap());
+                let mut first = first.clone();
+                if as_json {
+                    first["vulnerabilities"]["upgrade_guidance"]["candidates"] = json!([{
+                        "version":"99.0.0","status":"partial","package_check":"affected",
+                        "artifact_path":"candidate.whl","artifact_digest":"sha512:candidate",
+                        "required_glibc_version":null,"components":[],"coverage_gaps":[],
+                    }]);
+                }
                 let first = first.to_string();
                 let combined = combined.to_string();
                 let request_prefix = format!("GET /v1/packages/pypi/{name}/vulnerabilities?");
@@ -1587,15 +1595,20 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     json!(["OSV-fixture"])
                 );
                 let group = &cli["bundledAdvisoryGroups"][0];
-                assert_eq!(group["memberPaths"], json!(["package/.libs/component.so"]));
                 assert_eq!(group["matchBasis"], basis.to_ascii_uppercase());
                 assert_eq!(
                     group["uncertaintyFlags"],
                     json!([flag.to_ascii_uppercase()])
                 );
                 assert_eq!(group["upstreamCommit"], commit);
-                assert_eq!(group["artifactDigest"], "sha256:fixture");
+                let candidate = &guidance["candidates"][0];
+                assert_eq!(candidate["version"], "99.0.0");
                 if verbose {
+                    assert_eq!(group["memberPaths"], json!(["package/.libs/component.so"]));
+                    assert_eq!(group["artifactPath"], artifact);
+                    assert_eq!(group["artifactDigest"], "sha256:fixture");
+                    assert_eq!(candidate["artifactPath"], "candidate.whl");
+                    assert_eq!(candidate["artifactDigest"], "sha512:candidate");
                     assert!(group.get("componentSeverity").is_none());
                     assert_eq!(
                         group["componentSeveritySummary"]["highestScore"],
@@ -1607,6 +1620,12 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         json!([{"id":"OSV-fixture","severityScore":score,"severityType":score_type,"severityBand":band.to_ascii_uppercase()}])
                     );
                 } else {
+                    for field in ["memberPaths", "artifactPath", "artifactDigest"] {
+                        assert!(group.get(field).is_none());
+                    }
+                    for field in ["artifactPath", "artifactDigest"] {
+                        assert!(candidate.get(field).is_none());
+                    }
                     assert!(group.get("advisories").is_none());
                     assert!(group.get("componentSeveritySummary").is_none());
                     assert_eq!(

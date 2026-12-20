@@ -721,7 +721,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
-async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
+async fn verbose_text_keeps_paths_whole_and_compact_json_omits_them() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
     let paths = json!([path, "package/bind\ting.so"]);
@@ -732,6 +732,7 @@ async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     data["summary"]["bundled_group_count"] = json!(2);
     let groups = data["bundled"]["groups"].as_array_mut().unwrap();
     groups[0]["member_paths"] = paths.clone();
+    groups[0]["uncertainty_flags"] = json!([]);
     let mut other = groups[0].clone();
     other["member_paths"] = more.clone();
     other["uncertainty_flags"] = json!(["optional_feature_applicability"]);
@@ -761,8 +762,17 @@ async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     )));
     assert!(verbose.contains("    File: lib/one.so\n    File: lib/two.so\n    File: lib/three.so"));
     let json = report.json();
-    assert_eq!(json["bundledAdvisoryGroups"][0]["memberPaths"], paths);
-    assert_eq!(json["bundledAdvisoryGroups"][1]["memberPaths"], more);
+    let groups = json["bundledAdvisoryGroups"].as_array().unwrap();
+    assert!(
+        groups
+            .iter()
+            .all(|group| group.get("memberPaths").is_none())
+    );
+    assert!(groups[0].get("uncertaintyFlags").is_none());
+    assert_eq!(
+        groups[1]["uncertaintyFlags"],
+        json!(["OPTIONAL_FEATURE_APPLICABILITY"])
+    );
 }
 
 #[tokio::test]
