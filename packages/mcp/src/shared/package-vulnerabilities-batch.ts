@@ -162,11 +162,22 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
+  const checkLines = verbose
+    ? []
+    : compactOpenCheckLines(
+        a.findings.map(({ osvId, containedChanges }) => ({
+          id: osvId,
+          containedChanges,
+        })),
+        surface,
+      );
   if (verbose) {
     for (const gap of a.coverageGaps) {
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
       if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
     }
+  } else if (!checkLines.length) {
+    lines.push(...formatCompactCoverageGaps(a.coverageGaps));
   }
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
@@ -226,17 +237,8 @@ function assessmentLines(
         lines.push(`${pub.sourcePublisher} ${pub.url}`);
       }
   }
-  if (!verbose)
-    lines.push(
-      ...compactOpenCheckLines(
-        a.findings.map(({ osvId, containedChanges }) => ({
-          id: osvId,
-          containedChanges,
-        })),
-        surface,
-      ),
-      ...formatCompactCoverageGaps(a.coverageGaps),
-    );
+  if (checkLines.length)
+    lines.push(...checkLines, ...formatCompactCoverageGaps(a.coverageGaps));
   if (a.upgradePaths.length)
     lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
   const output = lines.map((line) =>

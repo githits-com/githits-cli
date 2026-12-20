@@ -2955,6 +2955,14 @@ it("keeps contained changes beside affected and unknown package findings", () =>
   };
   report.security = {
     ...report.security!,
+    coverageGaps: [
+      {
+        check: "release_source",
+        reason: "source_unavailable",
+        message: "Release evidence unavailable",
+        nextStep: "Check the advisories.",
+      },
+    ],
     affectedVulnerabilityCount: 1,
     vulnerabilities: [
       {
@@ -2987,6 +2995,9 @@ it("keeps contained changes beside affected and unknown package findings", () =>
   expect(
     text.indexOf("Linked-change checks pending for 1 advisory"),
   ).toBeGreaterThan(text.indexOf("GHSA-empty"));
+  expect(text.replace(/\s+/g, " ")).toMatch(
+    /Linked-change checks pending for 1 advisory.*Release source unavailable/i,
+  );
   expect(text).toContain("none reported");
   expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
   expect(

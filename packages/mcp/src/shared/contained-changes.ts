@@ -224,16 +224,22 @@ export function compactOpenCheckLines(
   const prefix = side ? `${side}: ` : "";
   const details = `Details: ${surface === "mcp" ? "verbose=true" : "--verbose"}`;
   const lines: string[] = [];
-  if (pending.size)
+  if (pending.size) {
+    const followUp = retryAt
+      ? `Read again after ${sanitizeTerminalText(retryAt)}.`
+      : "Read again after the checks finish.";
     lines.push(
-      `${prefix}Linked-change checks pending for ${advisories(pending.size)}${retryAt ? `. Read again after ${sanitizeTerminalText(retryAt)}` : ""}.`,
+      `${prefix}Linked-change checks pending for ${advisories(pending.size)}. ${followUp}`,
     );
+  }
   const actions = [...manual.entries()].sort((a, b) => b[1].size - a[1].size);
   for (const [action, affected] of actions.slice(0, 2))
     lines.push(
       `${prefix}Linked changes not verified for ${advisories(affected.size)}: ${action}. ${details}`,
     );
-  const omitted = actions.length - 2;
+  const omitted = actions
+    .slice(2)
+    .reduce((sum, [, affected]) => sum + affected.size, 0);
   if (omitted > 0)
     lines.push(
       `${prefix}+${omitted} other ${omitted === 1 ? "check" : "checks"}. ${details}`,

@@ -1390,18 +1390,6 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
-    ...(gapCount && !verbose
-      ? [
-          ...formatCompactCoverageGaps(gaps),
-          ...(bundledBlock
-            ? []
-            : [
-                surface === "mcp"
-                  ? "Use verbose=true for complete evidence."
-                  : "Use --verbose for complete evidence.",
-              ]),
-        ]
-      : []),
     ...(gaps.length && verbose
       ? [
           "Advisory coverage gaps",
@@ -1417,6 +1405,27 @@ export function formatPackageVulnerabilitiesTerminal(
       : []),
   ]
     .flatMap((line) => wrapTerminalProse(line, width))
+    .join("\n");
+  const compactCoverageNotice =
+    gapCount && !verbose
+      ? [
+          ...formatCompactCoverageGaps(gaps),
+          ...(bundledBlock
+            ? []
+            : [
+                surface === "mcp"
+                  ? "Use verbose=true for complete evidence."
+                  : "Use --verbose for complete evidence.",
+              ]),
+        ]
+          .flatMap((line) => wrapTerminalProse(line, width))
+          .join("\n")
+      : "";
+  const earlyNotice = [
+    assessmentNotice,
+    checkLines.length ? "" : compactCoverageNotice,
+  ]
+    .filter(Boolean)
     .join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,
@@ -1508,8 +1517,7 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
     if (upstream) lines.push("", upstream);
-    if (assessmentNotice && !checkLines.length)
-      lines.push("", assessmentNotice);
+    if (earlyNotice) lines.push("", earlyNotice);
     const evidence: string[] = [];
     if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
@@ -1560,15 +1568,14 @@ export function formatPackageVulnerabilitiesTerminal(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
     if (evidence.length) {
-      if (assessmentNotice || (lifecycleNotice && !corpus.length))
-        lines.push("");
+      if (earlyNotice || (lifecycleNotice && !corpus.length)) lines.push("");
       lines.push(...evidence);
     }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
     if (checkLines.length) {
       lines.push("", ...checkLines);
-      if (assessmentNotice) lines.push("", assessmentNotice);
+      if (compactCoverageNotice) lines.push("", compactCoverageNotice);
     }
     if (transitiveBlock) lines.push("", transitiveBlock);
     if (publicationsBlock) lines.push("", publicationsBlock);
@@ -1601,14 +1608,14 @@ export function formatPackageVulnerabilitiesTerminal(
   headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
   if (upstream) blocks.push(upstream);
-  if (assessmentNotice && !checkLines.length) blocks.push(assessmentNotice);
+  if (earlyNotice) blocks.push(earlyNotice);
 
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock.text);
   if (checkLines.length) {
     if (relatedBlock) blocks.push(relatedBlock);
     blocks.push(checkLines.join("\n"));
-    if (assessmentNotice) blocks.push(assessmentNotice);
+    if (compactCoverageNotice) blocks.push(compactCoverageNotice);
   }
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);

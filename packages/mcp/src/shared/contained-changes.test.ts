@@ -155,6 +155,7 @@ it("groups open checks by advisory and action, with the earliest scheduled retry
       containedChanges: {
         openChecks: [
           { code: "FIRST_RELEASE" },
+          { code: "REPOSITORY_CHANGED" },
           { code: "BACKPORT_LIMIT_REACHED" },
           { code: "BACKPORT_PENDING" },
           { code: "SOURCE_CHANGED", retryAt: "2026-12-19T12:00:00Z" },
@@ -172,11 +173,19 @@ it("groups open checks by advisory and action, with the earliest scheduled retry
       },
     },
   ];
+  expect(
+    compactOpenCheckLines(
+      [{ containedChanges: { openChecks: [{ code: "MERGE_PENDING" }] } }],
+      "cli",
+    ),
+  ).toEqual([
+    "Linked-change checks pending for 1 advisory. Read again after the checks finish.",
+  ]);
   expect(compactOpenCheckLines(rows, "mcp", "Target")).toEqual([
     "Target: Linked-change checks pending for 2 advisories. Read again after 2026-12-19T12:00:00Z.",
     "Target: Linked changes not verified for 3 advisories: check the release history. Details: verbose=true",
     "Target: Linked changes not verified for 2 advisories: check the release history for a backport. Details: verbose=true",
-    "Target: +2 other checks. Details: verbose=true",
+    "Target: +3 other checks. Details: verbose=true",
   ]);
 });
 
