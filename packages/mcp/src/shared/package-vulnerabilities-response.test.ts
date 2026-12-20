@@ -3098,6 +3098,120 @@ function bundledGap(
   };
 }
 
+it("summarizes overlapping shipped-component groups only in compact text", () => {
+  const report = zeroVulnsFixture();
+  Object.assign(report.security!, {
+    affectedVulnerabilityCount: 1,
+    regularAffectedVulnerabilityCount: 0,
+    allVulnerabilityCount: 1,
+    currentVersionAffected: true,
+  });
+  report.security!.bundledAdvisoryGroups = [
+    {
+      component: "libxml2",
+      componentVersion: "2.14.6",
+      platform: "linux-x64",
+      advisoryCount: 1,
+      uncertaintyFlags: [],
+      artifactPath: "fixtures/libxml2.so",
+      matchBasis: "source_package_version",
+      memberPaths: ["lib/libxml2.so"],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+      componentAdvisories: [
+        { advisoryId: "CVE-confirmed", severityScore: null },
+      ],
+    },
+  ];
+  const grouped = (
+    component: string,
+    advisoryCount: number,
+    detail: string,
+  ): VulnerabilityCoverageGap => ({
+    check: "shipped_components",
+    reason: "bundled_git_scope_unresolved",
+    advisoryCount,
+    message: `99 unresolved ${component} advisories (CVE-shared). ${detail}`,
+    nextStep:
+      "Check the publisher's affected releases for this component version.",
+  });
+  const primary = grouped(
+    "libxml2",
+    66,
+    "GitHits cannot check the repository named in the advisory.",
+  );
+  const retry = {
+    ...grouped("libxml2", 80, "Still checking repository data."),
+    retryAt: "2026-12-10T00:15:00Z",
+    message: "Repository evidence is pending.",
+  };
+  report.security!.coverageGaps = [
+    primary,
+    grouped(
+      "libxml2",
+      2,
+      "The advisory does not give a usable range of commits.",
+    ),
+    grouped(
+      "SQLite",
+      3,
+      "GitHits could not establish an affected version range from the source.",
+    ),
+    retry,
+    { ...bundledGap("CVE-package"), reason: "diverged_git_fix_boundary" },
+    {
+      check: "shipped_components",
+      reason: "artifact_reader_refresh_pending",
+      message: "The package archive is still being checked.",
+      nextStep: "Check again later.",
+    },
+  ];
+  for (const [surface, flag] of [
+    ["cli", "--verbose"],
+    ["mcp", "verbose=true"],
+  ] as const) {
+    const options = { surface, terminalWidth: 80 };
+    const text = formatPackageVulnerabilitiesTerminal(report, options).replace(
+      /\s+/g,
+      " ",
+    );
+    expect(text).toContain(
+      `libxml2 2.14.6: at least 66 advisories unresolved in bundled code (no usable commit range, repository not checkable). Details: ${flag}`,
+    );
+    expect(text).toContain(
+      `SQLite: at least 3 advisories unresolved in bundled code (no affected range). Details: ${flag}`,
+    );
+    expect(text).not.toContain("99 unresolved");
+    expect(text).toContain("Repository evidence is pending.");
+    expect(text).toContain("retry after 2026-12-10 00:15 UTC");
+    expect(text).toContain("The package archive is still being checked.");
+    expect(text).toContain("1 unresolved advisory check");
+    expect(text).toContain("CVE-package: Fix status uncertain.");
+    expect(text).toContain("Potentially affected bundled components");
+    const verbose = formatPackageVulnerabilitiesTerminal(report, {
+      ...options,
+      verbose: true,
+    }).replace(/\s+/g, " ");
+    expect(verbose).toContain(primary.message);
+    expect(verbose).not.toContain("advisories unresolved in bundled code");
+  }
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report, { verbose: true }).summary
+      .coverageGaps?.[0],
+  ).toEqual({
+    check: primary.check,
+    reason: primary.reason,
+    message: primary.message,
+    nextStep: primary.nextStep,
+  });
+});
+
 it("groups current bundled Git explanations only for matching advisory IDs", () => {
   const report = zeroVulnsFixture();
   const cause = "The advisory does not give a usable range of commits.";

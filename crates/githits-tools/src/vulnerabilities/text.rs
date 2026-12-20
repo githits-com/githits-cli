@@ -489,12 +489,20 @@ impl VulnerabilityOutcome {
             ));
         }
         if !self.summary.coverage_gaps.is_empty() && !options.verbose {
-            let mut summary = compact_coverage_gaps(&self.summary.coverage_gaps);
-            if self.bundled.is_empty()
-                || matches!(
-                    self.query.scope,
-                    Some(VulnerabilityScope::Unknown | VulnerabilityScope::NonAffecting)
-                )
+            let (bundled_lines, remaining) = bundled::compact_scope_gaps(
+                &self.summary.coverage_gaps,
+                &self.bundled,
+                options.syntax,
+            );
+            let remaining_empty = remaining.is_empty();
+            let mut summary = compact_coverage_gaps(remaining);
+            summary.extend(bundled_lines);
+            if !remaining_empty
+                && (self.bundled.is_empty()
+                    || matches!(
+                        self.query.scope,
+                        Some(VulnerabilityScope::Unknown | VulnerabilityScope::NonAffecting)
+                    ))
             {
                 summary.push(match options.syntax {
                     VulnerabilitySyntax::Cli => "Use --verbose for complete evidence.".into(),
@@ -1520,7 +1528,9 @@ fn list(items: &[String]) -> String {
         .join(", ")
 }
 
-pub(crate) fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
+pub(crate) fn compact_coverage_gaps<'a>(
+    gaps: impl IntoIterator<Item = &'a VulnerabilityCoverageGap>,
+) -> Vec<String> {
     let mut by_advisory = BTreeMap::<&str, Vec<&VulnerabilityCoverageGap>>::new();
     let mut report_wide = BTreeSet::new();
     let mut advisory_checks = 0;
@@ -1751,6 +1761,7 @@ mod tests {
         let gaps = [("A", "A"), ("B", "B"), ("C", "D")].map(|(id, embedded)| VulnerabilityCoverageGap {
             check: "shipped_components".into(),
             reason: "bundled_git_scope_unresolved".into(),
+                advisory_count: None,
             message: format!("GitHits could not tell whether {embedded} affects the bundled code. The advisory does not give a usable range of commits."),
             next_step: "Check affected releases.".into(),
             retry_at: None,
@@ -1776,6 +1787,7 @@ mod tests {
             gaps.push(VulnerabilityCoverageGap {
                 check: "shipped_components".into(),
                 reason: "bundled_git_scope_unresolved".into(),
+                advisory_count: None,
                 message: format!("The retained repository assessment for {id} did not settle the shipped source ({causes})."),
                 next_step: "Inspect.".into(), retry_at: None, advisory_id: Some(id.into()),
             });
@@ -1796,6 +1808,7 @@ mod tests {
         .map(|retry_at| VulnerabilityCoverageGap {
             check: "shipped_components".into(),
             reason: "bundled_git_scope_unresolved".into(),
+            advisory_count: None,
             message: "Incomplete.".into(),
             next_step: "Retry.".into(),
             retry_at: Some(retry_at.into()),
@@ -1820,6 +1833,7 @@ mod tests {
                 .map(|index| VulnerabilityCoverageGap {
                     check: "shipped_components".into(),
                     reason: "diverged_git_fix_boundary".into(),
+                    advisory_count: None,
                     message: "The fix status is uncertain.".into(),
                     next_step: "Check affected releases or patch history.".into(),
                     retry_at: None,
@@ -1841,6 +1855,7 @@ mod tests {
             VulnerabilityCoverageGap {
                 check: "cve_list_package_claims".into(),
                 reason: "projection_incomplete".into(),
+                advisory_count: None,
                 message: "GitHits is still importing CVE List package claims.".into(),
                 next_step: "Retry when the import finishes.".into(),
                 retry_at: Some(retry_at.into()),
@@ -1857,6 +1872,7 @@ mod tests {
         let import = VulnerabilityCoverageGap {
             check: "cve_list_package_claims".into(),
             reason: "projection_incomplete".into(),
+            advisory_count: None,
             message: "GitHits is still importing CVE List package claims.".into(),
             next_step: "Retry when the import finishes.".into(),
             retry_at: None,

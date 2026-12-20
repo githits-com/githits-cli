@@ -111,6 +111,69 @@ export function formatCompactCoverageGaps(
   return lines.concat([...reportWide].sort());
 }
 
+const BUNDLED_SCOPE_REASONS = [
+  [
+    "The advisory does not give a usable range of commits.",
+    "no usable commit range",
+  ],
+  [
+    "GitHits could not establish an affected version range from the source.",
+    "no affected range",
+  ],
+  [
+    "GitHits cannot check the repository named in the advisory.",
+    "repository not checkable",
+  ],
+] as const;
+
+/** Summarize permanent, named component groups. Group counts can share IDs. */
+export function compactBundledScopeGaps(
+  gaps: readonly VulnerabilityCoverageGap[],
+  components: readonly { component: string; componentVersion: string }[],
+  verboseFlag: string,
+): { lines: string[]; remaining: VulnerabilityCoverageGap[] } {
+  const groups = new Map<string, { count: number; messages: string[] }>();
+  const remaining: VulnerabilityCoverageGap[] = [];
+  for (const gap of gaps) {
+    const component =
+      gap.check === "shipped_components" &&
+      gap.reason === "bundled_git_scope_unresolved" &&
+      !gap.advisoryId &&
+      !gap.retryAt &&
+      gap.nextStep ===
+        "Check the publisher's affected releases for this component version."
+        ? /^\d+ unresolved (.+?) advisories \(/.exec(gap.message)?.[1]
+        : undefined;
+    if (!component || !gap.advisoryCount) {
+      remaining.push(gap);
+      continue;
+    }
+    const group = groups.get(component) ?? { count: 0, messages: [] };
+    group.count = Math.max(group.count, gap.advisoryCount);
+    group.messages.push(gap.message);
+    groups.set(component, group);
+  }
+  const lines = [...groups]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([component, { count, messages }]) => {
+      const versions = new Set(
+        components
+          .filter((row) => row.component === component)
+          .map((row) => row.componentVersion),
+      );
+      const name = sanitizeTerminalText(
+        versions.size === 1 ? `${component} ${[...versions][0]}` : component,
+      );
+      const reasons = BUNDLED_SCOPE_REASONS.filter(([phrase]) =>
+        messages.some((message) => message.includes(phrase)),
+      ).map(([, reason]) => reason);
+      const explanation = reasons.length ? ` (${reasons.join(", ")})` : "";
+      const noun = count === 1 ? "advisory" : "advisories";
+      return `${name}: at least ${count} ${noun} unresolved in bundled code${explanation}. Details: ${verboseFlag}`;
+    });
+  return { lines, remaining };
+}
+
 function compactGapMessage(gap: GapGuidance): string {
   const { advisoryId, message } = gap;
   if (!advisoryId) return message;

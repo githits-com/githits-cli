@@ -1682,7 +1682,7 @@ describe("unified findings parity and exit status", () => {
           "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          "coverageGaps { check reason message nextStep retryAt advisoryId advisoryCount }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(

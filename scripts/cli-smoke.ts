@@ -4315,7 +4315,14 @@ async function runVulnerabilityCliSubset(
   assertJsonOutput(probe, "vulnerability probe");
 
   const bundled = "npm:@bufbuild/buf-linux-x64@1.49.0";
+  const unresolved = "pypi:lxml@6.2.1";
   const cases = [
+    {
+      label: "unresolved bundled coverage",
+      spec: unresolved,
+      cli: [],
+      mcp: {},
+    },
     { label: "bundled", spec: bundled, cli: [], mcp: {} },
     {
       label: "bundled expanded",
@@ -4488,6 +4495,17 @@ async function runVulnerabilityCliSubset(
               );
             }
           }
+        }
+        if (sample.spec === unresolved && typeof observed === "string") {
+          const prose = observed.replace(/\s+/g, " ");
+          assert(
+            /libxml2 2\.14\.6: at least \d+ advisories unresolved in bundled code/.test(
+              prose,
+            ) &&
+              !/\d+ unresolved libxml2 advisories/.test(prose) &&
+              prose.includes("Potentially affected bundled components"),
+            `${context}: expected one concise bundled-coverage summary alongside the artifact assessment`,
+          );
         }
         if (!options.compare) continue;
         const expected = await execute(options.compare);
