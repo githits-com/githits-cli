@@ -10,6 +10,7 @@ import { formatCompactCoverageGaps } from "./advisory-coverage.js";
 import { primaryPublication } from "./advisory-publication-links.js";
 import {
   compactContainedChanges,
+  compactOpenCheckLines,
   containedChangeLines,
   normaliseContainedChanges,
 } from "./contained-changes.js";
@@ -166,7 +167,7 @@ function assessmentLines(
       lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
       if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
     }
-  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  }
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
@@ -225,6 +226,17 @@ function assessmentLines(
         lines.push(`${pub.sourcePublisher} ${pub.url}`);
       }
   }
+  if (!verbose)
+    lines.push(
+      ...compactOpenCheckLines(
+        a.findings.map(({ osvId, containedChanges }) => ({
+          id: osvId,
+          containedChanges,
+        })),
+        surface,
+      ),
+      ...formatCompactCoverageGaps(a.coverageGaps),
+    );
   if (a.upgradePaths.length)
     lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
   const output = lines.map((line) =>

@@ -27,7 +27,9 @@ import {
 import { colorize, colors, highlight } from "./colors.js";
 import {
   compactContainedChanges,
+  compactOpenCheckLines,
   containedChangeLines,
+  hiddenContainedChangeLine,
   normaliseContainedChanges,
   type ProjectedContainedChanges,
 } from "./contained-changes.js";
@@ -484,22 +486,6 @@ function summarizeReview(
         };
       },
     );
-  const supplementalTargets = text
-    ? new Set(
-        targetObservations
-          .filter(
-            ({ id, containedChanges }) =>
-              id &&
-              (containedChanges.items?.length ||
-                containedChanges.openChecks?.length) &&
-              !examples?.some((example) => example.id === id),
-          )
-          .map(({ id }) => id),
-      )
-    : undefined;
-  const displayedTargets =
-    (examples?.length ?? 0) +
-    (targets?.filter(({ id }) => supplementalTargets?.has(id)).length ?? 0);
   const t = s.transitive;
   const d = row.dependencyChanges?.direct;
   const e = c.statements;
@@ -575,7 +561,7 @@ function summarizeReview(
       notAddressedCount: s.notAddressed.length,
       targetExamples: examples?.length ? examples : undefined,
       targetExamplesOmitted: targets
-        ? targets.length - displayedTargets
+        ? targets.length - (examples?.length ?? 0)
         : undefined,
       transitive: t && {
         coverageIncomplete: incomplete("TRANSITIVE_SECURITY"),
@@ -830,10 +816,11 @@ function compactText(
           `${label} deprecated${v.deprecationReason ? `: ${v.deprecationReason}` : ""}`,
           "  ",
         );
-      if (side === "current")
-        appendSideObservations(lines, label, v.advisories ?? [], width);
     }
-    const targetObservations = s.target?.advisories ?? [];
+    const observations = {
+      current: s.current?.advisories ?? [],
+      target: s.target?.advisories ?? [],
+    };
     if (s.targetExamples?.length) {
       lines.push("  Open on target:");
       for (const a of s.targetExamples) {
@@ -856,27 +843,17 @@ function compactText(
         );
         if (a.summary) line(a.summary, "      ");
         if (a.notice) line(a.notice, "      ");
-        if (a.id) {
-          const observation = targetObservations.find((row) => row.id === a.id);
-          for (const detail of containedChangeLines(
-            observation?.containedChanges,
-            false,
-            observation,
-            { side: "Target" },
-          ))
-            line(detail, "      ");
-        }
+        for (const detail of visibleObservationLines(observations, a.id))
+          line(detail, "      ");
       }
       if (s.targetExamplesOmitted)
         line(`+${s.targetExamplesOmitted} more confirmed`, "    ");
     }
-    appendSideObservations(
+    appendCompactObservationSummary(
       lines,
-      "Target",
-      targetObservations.filter(
-        ({ id }) =>
-          !id || !s.targetExamples?.some((example) => example.id === id),
-      ),
+      observations,
+      s.targetExamples ?? [],
+      options.surface ?? "cli",
       width,
     );
     const t = s.transitive;
@@ -1748,7 +1725,7 @@ function formatVulnerabilitySection(
   lines.push(
     ...formatTransitiveVulnerabilitySummary(security.transitive, options),
   );
-  appendAdvisoryLines(
+  const added = appendAdvisoryLines(
     lines,
     "Added direct advisories",
     security.added,
@@ -1759,7 +1736,7 @@ function formatVulnerabilitySection(
     true,
     publicationLinks,
   );
-  appendAdvisoryLines(
+  const removed = appendAdvisoryLines(
     lines,
     "Fixed direct advisories",
     security.removed,
@@ -1770,7 +1747,7 @@ function formatVulnerabilitySection(
     false,
     publicationLinks,
   );
-  appendAdvisoryLines(
+  const remaining = appendAdvisoryLines(
     lines,
     "Current direct advisories without a verified fix",
     security.notAddressed,
@@ -1788,6 +1765,17 @@ function formatVulnerabilitySection(
       publicationLinks,
     ),
   );
+  if (!options.verbose)
+    appendCompactObservationSummary(
+      lines,
+      {
+        current: sideObservations(security, "current"),
+        target: sideObservations(security, "target"),
+      },
+      [...added, ...removed, ...remaining],
+      options.surface ?? "cli",
+      width,
+    );
   return lines;
 }
 
@@ -1801,8 +1789,8 @@ function appendAdvisoryLines(
   useColors: boolean,
   attention: boolean,
   publicationLinks: AdvisoryPublicationLinks,
-): void {
-  if (advisories.length === 0) return;
+): UpgradeAdvisorySummary[] {
+  if (advisories.length === 0) return [];
   const limit = verbose ? advisories.length : 2;
   lines.push(attention ? attentionLine(`  ${label}`, useColors) : `  ${label}`);
   // Diff rows can lack the concrete version's assessment.
@@ -1812,7 +1800,8 @@ function appendAdvisoryLines(
       return row.id && notice ? [[row.id, notice] as const] : [];
     }),
   );
-  for (const advisory of advisories.slice(0, limit)) {
+  const displayed = advisories.slice(0, limit);
+  for (const advisory of displayed) {
     const sources = publicationLinks.references(
       advisory.id,
       advisory.advisoryPublications,
@@ -1842,6 +1831,7 @@ function appendAdvisoryLines(
   const remaining = advisories.length - limit;
   if (remaining > 0)
     lines.push(`    - ... +${remaining} more with verbose output`);
+  return displayed;
 }
 
 function formatAdvisoryPrefix(advisory: UpgradeAdvisorySummary): string {
@@ -2329,23 +2319,25 @@ function formatBatchTriage(
           (line) => `    ${line}`,
         ),
       );
-      appendCompactTargetAdvisories(
+      const observations = {
+        current: sideObservations(review.security, "current"),
+        target: sideObservations(review.security, "target"),
+      };
+      const displayed = appendCompactTargetAdvisories(
         lines,
         target?.advisories ?? [],
+        observations,
         width,
         publicationLinks,
       );
-      for (const [side, label] of [
-        ["current", "Current"],
-        ["target", "Target"],
-      ] as const)
-        appendSideObservations(
-          lines,
-          label,
-          sideObservations(review.security, side),
-          width,
-          "    ",
-        );
+      appendCompactObservationSummary(
+        lines,
+        observations,
+        displayed,
+        options.surface ?? "cli",
+        width,
+        "    ",
+      );
       lines.push(...formatMigrationGuides(review, options, "    "));
     }
     if (!options.verbose && c.riskCoverage.versionsNotAssessed > 0) {
@@ -2390,52 +2382,88 @@ function formatBatchTriage(
   return lines;
 }
 
+type ReviewObservations = Record<"current" | "target", SideObservation[]>;
+
+const observationSides = [
+  ["current", "Current"],
+  ["target", "Target"],
+] as const;
+
 function appendCompactTargetAdvisories(
   lines: string[],
   advisories: UpgradeAdvisorySummary[],
+  observations: ReviewObservations,
   width: number,
   publicationLinks: AdvisoryPublicationLinks,
-): void {
-  if (advisories.length === 0) return;
-  const preview = [...advisories]
-    .sort(compareAdvisories)
-    .slice(0, 2)
-    .map((advisory) => {
-      const source = publicationLinks.references(
-        advisory.id,
-        advisory.advisoryPublications,
-        1,
-      );
-      return safeRiskText(formatAdvisoryPrefix(advisory)) + source;
-    });
+): UpgradeAdvisorySummary[] {
+  if (advisories.length === 0) return [];
+  const displayed = [...advisories].sort(compareAdvisories).slice(0, 2);
+  const preview = displayed.map((advisory) => {
+    const source = publicationLinks.references(
+      advisory.id,
+      advisory.advisoryPublications,
+      1,
+    );
+    return safeRiskText(formatAdvisoryPrefix(advisory)) + source;
+  });
   const more = advisories.length - preview.length;
-  appendWrappedText(
-    lines,
-    "    Open on target: ",
-    `${preview.join(", ")}${more > 0 ? ` (+${more} more confirmed)` : ""}`,
-    width,
-    "      ",
+  const details = displayed.map((advisory) =>
+    visibleObservationLines(observations, advisory.id),
   );
+  if (details.some((rows) => rows.length)) {
+    lines.push("    Open on target:");
+    for (const [index, title] of preview.entries()) {
+      lines.push(...wrapTerminalProse(`      ${title}`, width));
+      for (const detail of details[index] ?? [])
+        appendWrappedText(lines, "        ", detail, width, "          ");
+    }
+    if (more) lines.push(`      +${more} more confirmed`);
+  } else {
+    appendWrappedText(
+      lines,
+      "    Open on target: ",
+      `${preview.join(", ")}${more > 0 ? ` (+${more} more confirmed)` : ""}`,
+      width,
+      "      ",
+    );
+  }
+  return displayed;
 }
 
-function appendSideObservations(
-  lines: string[],
-  side: "Current" | "Target",
-  observations: SideObservation[],
-  width: number,
-  indent: string = "  ",
-): void {
-  for (const observation of observations) {
-    const details = containedChangeLines(
-      observation.containedChanges,
+function visibleObservationLines(
+  observations: ReviewObservations,
+  id: string | undefined,
+): string[] {
+  if (!id) return [];
+  return observationSides.flatMap(([key, side]) => {
+    const observation = observations[key].find((row) => row.id === id);
+    return containedChangeLines(
+      observation?.containedChanges,
       false,
       observation,
-      { side, nameFinding: true },
+      { side },
     );
-    for (const detail of details)
-      lines.push(
-        ...wrapTerminalProse(`${indent}${detail}`, width, `${indent}  `),
-      );
+  });
+}
+
+function appendCompactObservationSummary(
+  lines: string[],
+  observations: ReviewObservations,
+  displayed: readonly { id?: string }[],
+  surface: "cli" | "mcp",
+  width: number,
+  indent = "  ",
+): void {
+  const shown = new Set(displayed.map(({ id }) => id));
+  for (const [key, side] of observationSides) {
+    const rows = observations[key];
+    const hidden = hiddenContainedChangeLine(
+      rows.filter(({ id }) => !id || !shown.has(id)),
+      side,
+    );
+    if (hidden) appendWrappedText(lines, indent, hidden, width, `${indent}  `);
+    for (const detail of compactOpenCheckLines(rows, surface, side))
+      appendWrappedText(lines, indent, detail, width, `${indent}  `);
   }
 }
 

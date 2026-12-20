@@ -407,6 +407,9 @@ Security page bounds are independent of statement selection.
 
 Contained advisory changes belong to the release on which they were observed.
 Review text names the current or target release on each direct delta observation.
+Compact text shows observations beneath displayed findings. It summarizes linked
+changes from other findings and groups open checks after the preview, separately
+for the current and target releases. Verbose text shows the per-finding details.
 In compact JSON, each side's `advisories` list contains its advisory IDs and
 the compact `containedChanges` projection used by vulnerability reports.
 Verbose JSON preserves `currentContainedChanges`

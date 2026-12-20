@@ -45,7 +45,10 @@ it("renders and serializes contained changes on the matching batch finding", asy
                     commitUrl: url,
                   },
                 ],
-                openChecks: [],
+                openChecks: [
+                  { code: "FIRST_RELEASE" },
+                  { code: "FIRST_RELEASE" },
+                ],
               },
             },
           ],
@@ -62,6 +65,9 @@ it("renders and serializes contained changes on the matching batch finding", asy
   );
   expect(compact.output).toContain("GHSA-batch | unknown");
   expect(compact.output).toContain("pull request merge bbbbbbbb");
+  expect(compact.output.replace(/\s+/g, " ")).toContain(
+    `${advisoryUrl} Linked changes not verified for 1 advisory: check the release history. Details: verbose=true`,
+  );
   expect(compact.output).not.toContain(url);
   const verbose = await renderVulnerabilityBatch(
     service,
@@ -77,7 +83,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
   );
   const finding = JSON.parse(json.output).results[0].assessment.findings[0];
   expect(finding.containedChanges.items[0].containedCommitSha).toBe(sha);
-  expect(Object.keys(finding.containedChanges)).toEqual(["items"]);
+  expect(finding.containedChanges.openChecks).toHaveLength(2);
 });
 
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {

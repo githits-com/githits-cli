@@ -18,8 +18,11 @@ interface Finding {
 
 interface TextContext {
   side?: "Current" | "Target";
-  nameFinding?: true;
   listedAdvisoryUrls?: ReadonlySet<string>;
+}
+
+interface FindingChanges extends Finding {
+  containedChanges?: ProjectedContainedChanges | null;
 }
 
 function distinctSource(
@@ -186,21 +189,90 @@ function openCheckText(
     .join(" ");
 }
 
+/** Count each advisory once per action, even when several sources report it. */
+export function compactOpenCheckLines(
+  findings: readonly FindingChanges[],
+  surface: "cli" | "mcp",
+  side?: TextContext["side"],
+): string[] {
+  const pending = new Set<string | FindingChanges>();
+  const manual = new Map<string, Set<string | FindingChanges>>();
+  let retryAt: string | undefined;
+  for (const finding of findings) {
+    const identity = finding.id ?? finding.aliases?.[0] ?? finding;
+    for (const check of finding.containedChanges?.openChecks ?? []) {
+      if (check.retryAt || pendingChecks.has(check.code)) {
+        pending.add(identity);
+        if (
+          check.retryAt &&
+          (!retryAt || Date.parse(check.retryAt) < Date.parse(retryAt))
+        )
+          retryAt = check.retryAt;
+      } else {
+        const action =
+          check.code === "CHECK_NOT_REQUESTED"
+            ? "request this release separately to start verification"
+            : `check ${manualActions.get(check.code) ?? "the linked change in the release history"}`;
+        const affected = manual.get(action) ?? new Set();
+        affected.add(identity);
+        manual.set(action, affected);
+      }
+    }
+  }
+  const advisories = (count: number): string =>
+    `${count} ${count === 1 ? "advisory" : "advisories"}`;
+  const prefix = side ? `${side}: ` : "";
+  const details = `Details: ${surface === "mcp" ? "verbose=true" : "--verbose"}`;
+  const lines: string[] = [];
+  if (pending.size)
+    lines.push(
+      `${prefix}Linked-change checks pending for ${advisories(pending.size)}${retryAt ? `. Read again after ${sanitizeTerminalText(retryAt)}` : ""}.`,
+    );
+  const actions = [...manual.entries()].sort((a, b) => b[1].size - a[1].size);
+  for (const [action, affected] of actions.slice(0, 2))
+    lines.push(
+      `${prefix}Linked changes not verified for ${advisories(affected.size)}: ${action}. ${details}`,
+    );
+  const omitted = actions.length - 2;
+  if (omitted > 0)
+    lines.push(
+      `${prefix}+${omitted} other ${omitted === 1 ? "check" : "checks"}. ${details}`,
+    );
+  return lines;
+}
+
+/** Summarize evidence for findings beyond a compact preview. */
+export function hiddenContainedChangeLine(
+  findings: readonly FindingChanges[],
+  release = "Release",
+): string | undefined {
+  const withItems = findings.filter(
+    (row) => row.containedChanges?.items?.length,
+  );
+  if (!withItems.length) return undefined;
+  const patches = withItems.every((row) =>
+    row.containedChanges?.items?.some((item) => item.referenceRole === "PATCH"),
+  );
+  const ids = withItems.map((row) => row.id ?? row.aliases?.[0]);
+  const locators =
+    ids.length <= 3 && ids.every(Boolean)
+      ? ` (${ids.map((id) => sanitizeTerminalText(id ?? "")).join(", ")})`
+      : "";
+  return `${release} contains linked ${patches ? "patches" : "changes"} for ${ids.length} more ${ids.length === 1 ? "advisory" : "advisories"}${locators}.`;
+}
+
 /** Render evidence beside the finding without changing its assessment. */
 export function containedChangeLines(
   changes: ProjectedContainedChanges | null | undefined,
   verbose: boolean,
   finding: Finding = {},
-  { side, nameFinding, listedAdvisoryUrls }: TextContext = {},
+  { side, listedAdvisoryUrls }: TextContext = {},
 ): string[] {
   const lines: string[] = [];
   const items = changes?.items ?? [];
-  const id = finding.id ?? finding.aliases?.[0];
-  const attribution =
-    nameFinding && id ? ` for ${sanitizeTerminalText(id)}` : "";
   const release = side ?? "Release";
   const singleItem = (item: CompactItem): string =>
-    `${release} contains a linked change${attribution}: ${itemText(item, finding)}.`;
+    `${release} contains a linked change: ${itemText(item, finding)}.`;
   if (verbose) {
     for (const item of items) {
       lines.push(singleItem(item));
@@ -222,32 +294,38 @@ export function containedChangeLines(
       for (const [url, label] of links) lines.push(`${label}: ${url}`);
     }
   } else {
-    const [first] = items;
-    if (items.length > 1) {
-      const patches = items.filter(
+    const byCommit = new Map<string, CompactItem>();
+    for (const item of items) {
+      const existing = byCommit.get(item.containedCommitSha);
+      if (
+        !existing ||
+        (existing.referenceRole !== "PATCH" && item.referenceRole === "PATCH")
+      )
+        byCommit.set(item.containedCommitSha, item);
+    }
+    const unique = [...byCommit.values()];
+    const [first] = unique;
+    if (unique.length > 1) {
+      const patches = unique.filter(
         ({ referenceRole }) => referenceRole === "PATCH",
       ).length;
       lines.push(
-        `${release} contains ${items.length} linked changes${attribution}${patches ? `, ${patches} marked as patch` : ""}.`,
+        `${release} contains ${unique.length} linked changes${patches ? `, ${patches} marked as patch` : ""}.`,
       );
     } else if (first) lines.push(singleItem(first));
   }
-  if (changes?.openChecks?.length) {
-    const subject = side
-      ? `${side}: linked change${attribution}`
-      : "Linked change";
+  if (verbose && changes?.openChecks?.length) {
+    const subject = side ? `${side}: linked change` : "Linked change";
     lines.push(openCheckText(changes.openChecks, subject));
-    if (verbose) {
-      const references = new Set<string>();
-      for (const { sourceId, referenceUrl } of changes.openChecks) {
-        if (referenceUrl && isPublicationUrl(referenceUrl)) {
-          const source = distinctSource(sourceId, finding);
-          const advisory = source ? ` (${sanitizeTerminalText(source)})` : "";
-          references.add(`Open check reference${advisory}: ${referenceUrl}`);
-        }
+    const references = new Set<string>();
+    for (const { sourceId, referenceUrl } of changes.openChecks) {
+      if (referenceUrl && isPublicationUrl(referenceUrl)) {
+        const source = distinctSource(sourceId, finding);
+        const advisory = source ? ` (${sanitizeTerminalText(source)})` : "";
+        references.add(`Open check reference${advisory}: ${referenceUrl}`);
       }
-      lines.push(...references);
     }
+    lines.push(...references);
   }
   return lines;
 }

@@ -2,7 +2,9 @@ import { expect, it } from "bun:test";
 import type { AdvisoryContainedChanges } from "@githits/core-internal";
 import {
   compactContainedChanges,
+  compactOpenCheckLines,
   containedChangeLines,
+  hiddenContainedChangeLine,
   normaliseContainedChanges,
 } from "./contained-changes.js";
 
@@ -40,7 +42,7 @@ it("keeps compact observations to one line and expands every item and link in ve
     ],
   };
   expect(containedChangeLines(changes, false)).toEqual([
-    "Release contains 3 linked changes, 1 marked as patch.",
+    "Release contains 2 linked changes, 1 marked as patch.",
   ]);
   const verbose = containedChangeLines(changes, true, {
     id: "GHSA-fixture",
@@ -83,7 +85,7 @@ it.each([
   "ANCESTRY_PENDING",
   "BACKPORT_PENDING",
 ])("groups %s with pending checks even without a retry time", (code) => {
-  expect(containedChangeLines({ openChecks: [{ code }] }, false)).toEqual([
+  expect(containedChangeLines({ openChecks: [{ code }] }, true)).toEqual([
     "Linked change still being checked. Read again after the check finishes.",
   ]);
 });
@@ -106,7 +108,7 @@ it.each([
   ["BACKPORT_LIMIT_REACHED", "the release history for a backport"],
   ["LIMIT_REACHED", "the linked change in the release history"],
 ])("shows the action for %s", (code, action) => {
-  expect(containedChangeLines({ openChecks: [{ code }] }, false)).toEqual([
+  expect(containedChangeLines({ openChecks: [{ code }] }, true)).toEqual([
     `Linked change not verified. Check ${action}.`,
   ]);
 });
@@ -115,7 +117,7 @@ it("asks for a separate release request when no check was started", () => {
   const changes = {
     openChecks: [{ code: "CHECK_NOT_REQUESTED" }, { code: "FIRST_RELEASE" }],
   };
-  expect(containedChangeLines(changes, false)).toEqual([
+  expect(containedChangeLines(changes, true)).toEqual([
     "Linked change not verified. Check the release history. Request this release separately to start verification.",
   ]);
 });
@@ -129,9 +131,74 @@ it("groups mixed checks in one note and honors scheduled retries even for manual
       { code: "FIRST_RELEASE" },
     ],
   };
-  expect(containedChangeLines(changes, false)).toEqual([
+  expect(containedChangeLines(changes, true)).toEqual([
     "Linked change still being checked. Read again after 2026-12-19T11:00:00Z. Linked change not verified. Check the release history.",
   ]);
+});
+
+it("groups open checks by advisory and action, with the earliest scheduled retry", () => {
+  const rows = [
+    {
+      id: "GHSA-first",
+      containedChanges: {
+        openChecks: [
+          { code: "HISTORY_TIMEOUT" },
+          { code: "BACKPORT_LIMIT_REACHED" },
+          { code: "FIRST_RELEASE" },
+          { code: "MERGE_UNVERIFIED", retryAt: "2026-12-19T13:00:00Z" },
+          { code: "MERGE_PENDING", retryAt: "2026-12-19T14:00:00Z" },
+        ],
+      },
+    },
+    {
+      id: "GHSA-second",
+      containedChanges: {
+        openChecks: [
+          { code: "FIRST_RELEASE" },
+          { code: "BACKPORT_LIMIT_REACHED" },
+          { code: "BACKPORT_PENDING" },
+          { code: "SOURCE_CHANGED", retryAt: "2026-12-19T12:00:00Z" },
+        ],
+      },
+    },
+    {
+      id: "GHSA-third",
+      containedChanges: {
+        openChecks: [
+          { code: "FIRST_RELEASE" },
+          { code: "CHECK_NOT_REQUESTED" },
+          { code: "REPOSITORY_CHANGED" },
+        ],
+      },
+    },
+  ];
+  expect(compactOpenCheckLines(rows, "mcp", "Target")).toEqual([
+    "Target: Linked-change checks pending for 2 advisories. Read again after 2026-12-19T12:00:00Z.",
+    "Target: Linked changes not verified for 3 advisories: check the release history. Details: verbose=true",
+    "Target: Linked changes not verified for 2 advisories: check the release history for a backport. Details: verbose=true",
+    "Target: +2 other checks. Details: verbose=true",
+  ]);
+});
+
+it("uses the patch observation for a commit and keeps both records in JSON", () => {
+  const changes = {
+    items: [{ ...item, referenceRole: "RELATED" }, item],
+  };
+  expect(containedChangeLines(changes, false, { id: "GHSA-fixture" })).toEqual([
+    "Release contains a linked change: cherry-pick bbbbbbbb of aaaaaaaa (marked as patch).",
+  ]);
+  expect(compactContainedChanges(changes, {})?.items).toHaveLength(2);
+  expect(normaliseContainedChanges(changes)?.items).toHaveLength(2);
+  const hidden = ["A", "B", "C", "D"].map((id) => ({
+    id,
+    containedChanges: changes,
+  }));
+  expect(hiddenContainedChangeLine(hidden.slice(0, 3), "Current")).toBe(
+    "Current contains linked patches for 3 more advisories (A, B, C).",
+  );
+  expect(hiddenContainedChangeLine(hidden, "Target")).toBe(
+    "Target contains linked patches for 4 more advisories.",
+  );
 });
 
 it("keeps the original and link for an open check in verbose text", () => {
@@ -144,7 +211,7 @@ it("keeps the original and link for an open check in verbose text", () => {
     "Linked change not verified. Check the linked pull request.",
     "Open check reference (GHSA-manual): https://example.test/pull/42",
   ]);
-  expect(containedChangeLines({ openChecks: [check] }, false)).toHaveLength(1);
+  expect(containedChangeLines({ openChecks: [check] }, false)).toEqual([]);
 });
 
 it("keeps exact SHAs and omits nullable fields and empty lists in JSON", () => {

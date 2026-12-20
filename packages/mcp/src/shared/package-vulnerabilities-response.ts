@@ -59,7 +59,9 @@ import {
 import { colorize, dim } from "./colors.js";
 import {
   compactContainedChanges,
+  compactOpenCheckLines,
   containedChangeLines,
+  hiddenContainedChangeLine,
   normaliseContainedChanges,
   type ProjectedContainedChanges,
 } from "./contained-changes.js";
@@ -1327,6 +1329,14 @@ export function formatPackageVulnerabilitiesTerminal(
         .join("\n")
     : undefined;
   const directRows = payload.advisories ?? [];
+  const checkLines = verbose
+    ? []
+    : compactOpenCheckLines(
+        [...directRows, ...(payload.related?.advisories ?? [])].filter(
+          showsCompactContainment,
+        ),
+        surface,
+      ).flatMap((line) => wrapTerminalProse(line, width));
   const visible = visibleAdvisories(directRows, verbose, surface);
   const notices: string[] = [];
   const hidden = directRows
@@ -1498,7 +1508,8 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
     if (upstream) lines.push("", upstream);
-    if (assessmentNotice) lines.push("", assessmentNotice);
+    if (assessmentNotice && !checkLines.length)
+      lines.push("", assessmentNotice);
     const evidence: string[] = [];
     if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
@@ -1555,6 +1566,10 @@ export function formatPackageVulnerabilitiesTerminal(
     }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
+    if (checkLines.length) {
+      lines.push("", ...checkLines);
+      if (assessmentNotice) lines.push("", assessmentNotice);
+    }
     if (transitiveBlock) lines.push("", transitiveBlock);
     if (publicationsBlock) lines.push("", publicationsBlock);
     if (sourceBlock) lines.push("", sourceBlock);
@@ -1586,10 +1601,15 @@ export function formatPackageVulnerabilitiesTerminal(
   headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
   if (upstream) blocks.push(upstream);
-  if (assessmentNotice) blocks.push(assessmentNotice);
+  if (assessmentNotice && !checkLines.length) blocks.push(assessmentNotice);
 
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock.text);
+  if (checkLines.length) {
+    if (relatedBlock) blocks.push(relatedBlock);
+    blocks.push(checkLines.join("\n"));
+    if (assessmentNotice) blocks.push(assessmentNotice);
+  }
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (
@@ -1622,7 +1642,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ].filter(Boolean);
     if (actions.length) blocks.push(actions.join("\n"));
   }
-  if (relatedBlock) blocks.push(relatedBlock);
+  if (relatedBlock && !checkLines.length) blocks.push(relatedBlock);
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
   if (sourceBlock) blocks.push(sourceBlock);
@@ -2808,8 +2828,29 @@ function formatAdvisoryList(
         normaliseTerminalWidth(terminalWidth),
       ).map((line) => dim(line, useColors)),
     );
+    const hiddenChanges = hiddenContainedChangeLine(
+      advisories
+        .slice(renderedAdvisories.length)
+        .filter(showsCompactContainment),
+    );
+    if (hiddenChanges)
+      lines.push(
+        ...wrapTerminalProse(
+          hiddenChanges,
+          normaliseTerminalWidth(terminalWidth),
+        ),
+      );
   }
   return lines.join("\n").trimEnd();
+}
+
+function showsCompactContainment(advisory: LeanAdvisory): boolean {
+  return (
+    advisory.assessmentStatus === "UNKNOWN" ||
+    advisory.assessmentStatus === "AFFECTED" ||
+    (advisory.assessmentStatus === undefined &&
+      advisory.affectsInspectedVersion === true)
+  );
 }
 
 function formatAdvisoryCapHint(
@@ -3032,13 +3073,7 @@ function formatAdvisoryLines(
         : "none reported",
     );
   }
-  if (
-    verbose ||
-    advisory.assessmentStatus === "UNKNOWN" ||
-    advisory.assessmentStatus === "AFFECTED" ||
-    (advisory.assessmentStatus === undefined &&
-      advisory.affectsInspectedVersion === true)
-  ) {
+  if (verbose || showsCompactContainment(advisory)) {
     for (const line of containedChangeLines(
       advisory.containedChanges,
       verbose,

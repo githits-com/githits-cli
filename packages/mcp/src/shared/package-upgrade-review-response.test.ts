@@ -1932,27 +1932,25 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       terminalWidth: 60,
     });
     const prose = text.replace(/\s+/g, " ");
-    expect(prose.match(/still being checked/g)).toHaveLength(2);
-    expect(prose.match(/contains a linked change/g)).toHaveLength(2);
     expect(text.includes(url)).toBe(verbose);
     if (verbose) {
+      expect(prose.match(/still being checked/g)).toHaveLength(2);
+      expect(prose.match(/contains a linked change/g)).toHaveLength(2);
       expect(prose).toMatch(
         /GHSA-shared Current: linked change still being checked[\s\S]*Target contains a linked change:/,
       );
       expect(text).toContain("GHSA-empty\n  Current direct advisories");
     } else {
-      expect(prose).toContain(
-        "Current: linked change for GHSA-removed still being checked",
-      );
-      expect(prose).toContain(
-        "Current: linked change for GHSA-shared still being checked",
-      );
+      expect(prose.match(/contains a linked change/g)).toHaveLength(1);
       expect(prose).toContain("GHSA-added Target contains a linked change:");
       expect(prose).toContain(
-        "Target contains a linked change for GHSA-shared:",
+        "+1 more confirmed Current: Linked-change checks pending for 2 advisories. Read again after 2026-12-19T10:00:00Z.",
       );
+      expect(prose).toContain(
+        "Target contains linked patches for 1 more advisory (GHSA-shared).",
+      );
+      expect(text).not.toContain("GHSA-removed");
       expect(text).not.toContain("GHSA-empty");
-      expect(text).not.toContain("+1 more confirmed");
     }
     const json = JSON.parse(
       await renderUpgradeReview(service, request, { json: true }),
@@ -2006,7 +2004,7 @@ it("keeps containment nested in its package row in compact upgrade triage", () =
     terminalWidth: 100,
   });
   expect(text).toMatch(
-    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target: linked change for GHSA-triage still being checked[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
+    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target: Linked-change checks pending for 1 advisory[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
   );
 });
 

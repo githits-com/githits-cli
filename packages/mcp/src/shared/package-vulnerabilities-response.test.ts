@@ -2983,7 +2983,10 @@ it("keeps contained changes beside affected and unknown package findings", () =>
   };
   const text = formatPackageVulnerabilitiesTerminal(report);
   expect(text.match(/Release contains a linked change/g)).toHaveLength(1);
-  expect(text).toContain("still being checked");
+  expect(text).toContain("GHSA-empty");
+  expect(
+    text.indexOf("Linked-change checks pending for 1 advisory"),
+  ).toBeGreaterThan(text.indexOf("GHSA-empty"));
   expect(text).toContain("none reported");
   expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
   expect(
