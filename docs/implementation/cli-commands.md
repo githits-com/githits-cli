@@ -809,9 +809,10 @@ evidence. Each entry retains `originalId`, `sourcePublisher`, `url` and nullable
 Null detail means the original detail is unavailable; an empty entries list means
 no claims were returned, subject to diagnostics. An absent field means the server
 did not supply it. Truncation can mean omitted originals or unavailable detail.
-Compact text previews claims and rules and omits long change sequences whole;
-`--verbose` shows all returned claims, rules and changes. JSON retains the complete
-returned claim detail in either mode.
+Compact text gives an attributed version summary such as
+`CVE List: affected >=0.2.0 <0.2.1` and points to `--verbose` for additional
+rules and status changes. Verbose text shows all returned claims, rules and
+changes. JSON retains the complete returned claim detail in either mode.
 
 `affectedRanges` and `sourceFixVersions` are independent source lists, not index-aligned; a range
 boundary is not necessarily a fix. `--json` emits actionable packages, shared `sources`, zero-based `sourceIndexes`,

@@ -60,7 +60,7 @@ describe("package publisher claims", () => {
         { width: 40 },
       ).replace(/\s+/g, " ");
       expect(text).toContain(`${publisher}: https://www.cve.org/`);
-      expect(text).toContain(`Publisher claim: ${publisher} CVE-2026-146661`);
+      expect(text).toContain(`${publisher}: affected >=0.2.0 <0.2.1`);
     },
   );
   it("keeps a repeated current continuation failure retryable after prior-page deduplication", async () => {
@@ -197,27 +197,44 @@ describe("package publisher claims", () => {
           );
           expect(pkg.evidence.length > 0).toBe(mixed);
           const text = formatVulns(results, { verbose, width: 40 });
+          const flat = text.replace(/\s+/g, " ");
           expect(text).toContain("pypi:chessimg2pos");
           if (name === "claimOnly" || name === "complex") {
-            expect(text.replace(/\s+/g, " ")).toContain(
-              "Publisher claim: CVE List CVE-2026-146661",
-            );
-            expect(text).toContain("from 0.2.0 (inclusive)");
-            expect(text).toContain("before 0.2.1 (exclusive)");
+            if (verbose) {
+              expect(flat).toContain(
+                "Publisher claim: CVE List CVE-2026-146661",
+              );
+              expect(text).toContain("from 0.2.0 (inclusive)");
+              expect(text).toContain("before 0.2.1 (exclusive)");
+              expect(text).toContain("Provider: VulnCheck");
+            } else {
+              expect(text).toContain("    CVE List: affected >=0.2.0 <0.2.1\n");
+              expect(text).not.toContain("Provider: VulnCheck");
+              expect(text).not.toContain("Default status:");
+              expect(text).not.toContain("scheme:");
+            }
             expect(text).not.toContain("Affected: unknown");
             expect(text).toContain(
               "https://www.cve.org/CVERecord?id=CVE-2026-146661",
             );
-          } else expect(text).not.toContain("Publisher claim:");
+          } else expect(flat).not.toContain("affected >=0.2.0 <0.2.1");
           if (name === "complex") {
-            expect(text).toContain("Original detail unavailable.");
-            expect(text.replace(/\s+/g, " ")).toContain(
+            expect(flat).toContain(
               "Source response omitted publisher claims or original details.",
             );
-            expect(text.replace(/\s+/g, " ")).toContain(
-              "through release-z (inclusive)",
-            );
-            expect(text).toContain("At release-d: affected");
+            expect(text).toContain("https://example.test/second");
+            if (verbose) {
+              expect(text).toContain("Original detail unavailable.");
+              expect(flat).toContain("through release-z (inclusive)");
+              expect(text).toContain("At release-d: affected");
+            } else {
+              expect(flat).toContain("(+2 rules, see --verbose)");
+              expect(flat).toContain(
+                "future_publisher CVE-2026-146661: claim detail unavailable",
+              );
+              expect(text).not.toContain("release-z");
+              expect(text).not.toContain("At release-d");
+            }
           }
         }
       },
@@ -277,6 +294,8 @@ describe("package publisher claims", () => {
     const page = lookup(groups.complex);
     const claims = page.affectedPackages!.entries[0]!.publisherClaims!;
     const claim = claims.entries[0]!;
+    claim.affected!.versionRules[0]!.lessThan = null;
+    claim.affected!.versionRules[0]!.lessThanOrEqual = "0.2.1";
     claim.affected!.versionRules[0]!.changes = Array.from(
       { length: 11 },
       (_, i) => ({ at: `change-${i}`, status: "affected" }),
@@ -287,6 +306,11 @@ describe("package publisher claims", () => {
         version: `tail-${i}`,
       })),
     );
+    claim.affected!.versionRules.unshift({
+      ...claim.affected!.versionRules[0]!,
+      version: "earlier",
+      status: "unaffected",
+    });
     claims.entries.push(
       ...Array.from({ length: 5 }, (_, i) => ({
         ...claim,
@@ -296,11 +320,13 @@ describe("package publisher claims", () => {
     const results = [
       { inputId: page.requestedId, status: "success" as const, lookup: page },
     ];
-    expect(formatVulns(results)).not.toContain("tail-4");
-    expect(formatVulns(results)).toContain(
-      "11 changes omitted as one sequence; use --verbose.",
+    const compact = formatVulns(results).replace(/\s+/g, " ");
+    expect(compact).not.toContain("tail-4");
+    expect(compact).not.toContain("earlier");
+    expect(compact).toContain(
+      "CVE List: initially affected >=0.2.0 <=0.2.1 (status changes, +8 rules, see --verbose)",
     );
-    expect(formatVulns(results)).not.toContain("At change-0");
+    expect(compact).not.toContain("At change-0");
     expect(formatVulns(results, { verbose: true })).toContain(
       "At change-10: affected",
     );

@@ -20,8 +20,8 @@ GraphQL selects `publisherClaims { entries { originalId sourcePublisher url
 affected { provider packageName product defaultStatus versionRules { version
 versionType status lessThan lessThanOrEqual changes { at status } } } }
 truncated }` on initial and continuation reads in both compact and verbose modes.
-These are consumed by default text and JSON, unlike advisory-wide original
-detail, which remains verbose-only. Native accepts REST `publisher_claims` with
+The claim selection supplies the single report used by text and JSON, including
+complete claim detail for default JSON. Native accepts REST `publisher_claims` with
 snake_case detail and lowercase publisher values, mapping known publishers to
 the same uppercase CLI vocabulary as GraphQL.
 
@@ -38,12 +38,15 @@ claim truncation is independent of package pagination and is always retained.
 It can mean omitted originals or unavailable original detail, so text describes
 both possibilities without asserting that additional claim links were omitted.
 
-Default text shows publisher attribution, original version strings, declared
-status and bounds (the lower `version` is inclusive when an upper bound is
-supplied). It previews three claims and three rules per claim. Status-change
-sequences longer than ten are omitted whole in compact text. `--verbose` shows
-every returned claim, rule and change; JSON is never previewed. Publication links
-already shown above the package are not repeated. Original prose identical to
+Default text shows up to three short publisher summaries per package, for
+example `CVE List: affected >=0.2.0 <0.2.1`. It shows the first affected rule,
+or the first rule when none declares `affected`, with original version strings
+and inclusive or exclusive bounds. A rule with status changes labels its
+initial status and points to `--verbose`. Extra rules and claims carry a count.
+`--verbose` shows every returned claim, rule and status change, including the
+available provider, original names, default status and version scheme. Both JSON
+modes retain the complete returned detail. Publication links already shown above
+the package are not repeated. Original prose identical to
 the full OSV explanation is displayed once. Claims are statements, not an
 assessment of any installed release; `githits pkg vulns` retains that ownership.
 

@@ -6510,25 +6510,45 @@ fn advisory_package_claims_preserve_shared_raw_fixture_in_both_modes() {
                         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
                         assert!(text.contains("pypi:chessimg2pos"));
                         if matches!(name.as_str(), "claimOnly" | "complex") {
-                            for expected in [
-                                "Publisher claim: CVE List CVE-2026-146661",
-                                "from 0.2.0 (inclusive)",
-                                "before 0.2.1 (exclusive)",
-                                "https://www.cve.org/CVERecord?id=CVE-2026-146661",
-                            ] {
+                            let expected: &[_] = if verbose {
+                                &[
+                                    "Publisher claim: CVE List CVE-2026-146661",
+                                    "from 0.2.0 (inclusive)",
+                                    "before 0.2.1 (exclusive)",
+                                    "Provider: VulnCheck",
+                                ]
+                            } else {
+                                assert!(!text.contains("Provider: VulnCheck"));
+                                assert!(!text.contains("Default status:"));
+                                assert!(!text.contains("scheme:"));
+                                &["CVE List CVE-2026-146661: affected >=0.2.0 <0.2.1"]
+                            };
+                            for &expected in expected {
                                 assert!(flat.contains(expected), "{expected}: {text}");
                             }
+                            assert!(
+                                text.contains("https://www.cve.org/CVERecord?id=CVE-2026-146661")
+                            );
                         } else {
                             assert!(!text.contains("Publisher claim:"));
+                            assert!(!flat.contains("affected >=0.2.0 <0.2.1"));
                         }
                         if name == "complex" {
-                            for expected in [
-                                "Original detail unavailable.",
-                                "Source response omitted publisher claims or original details.",
-                                "through release-z (inclusive)",
-                                "At release-d: affected",
-                            ] {
-                                assert!(flat.contains(expected), "{expected}: {text}");
+                            assert!(flat.contains(
+                                "Source response omitted publisher claims or original details."
+                            ));
+                            assert!(text.contains("https://example.test/second"));
+                            if verbose {
+                                assert!(text.contains("Original detail unavailable."));
+                                assert!(flat.contains("through release-z (inclusive)"));
+                                assert!(text.contains("At release-d: affected"));
+                            } else {
+                                assert!(flat.contains("(+2 rules, see --verbose)"));
+                                assert!(flat.contains(
+                                    "future_publisher CVE-2026-146661: claim detail unavailable"
+                                ));
+                                assert!(!text.contains("release-z"));
+                                assert!(!text.contains("At release-d"));
                             }
                         }
                     }
