@@ -66,6 +66,38 @@ const serverJson: PluginServerJson = {
   },
 };
 
+/** A minimal valid Claude plugin lock for the fixture version. */
+function fixturePluginLock(version: string): string {
+  return `${JSON.stringify(
+    {
+      name: "githits-claude-plugin",
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        "": {
+          name: "githits-claude-plugin",
+          dependencies: { githits: version },
+        },
+        "node_modules/githits": {
+          version,
+          resolved: `https://registry.npmjs.org/githits/-/githits-${version}.tgz`,
+          integrity:
+            "sha512-lOlQ7aSocOZWXUThS5DxbAo4HNaTBFKcgfa9QIrxPFFVFrhBfgBfwxCT+qSxPekkNkVt0lKJqyhnw6V2+pSESQ==",
+          dependencies: { zod: "^4.0.0" },
+        },
+        "node_modules/zod": {
+          version: "4.0.0",
+          resolved: "https://registry.npmjs.org/zod/-/zod-4.0.0.tgz",
+          integrity:
+            "sha512-lOlQ7aSocOZWXUThS5DxbAo4HNaTBFKcgfa9QIrxPFFVFrhBfgBfwxCT+qSxPekkNkVt0lKJqyhnw6V2+pSESQ==",
+        },
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
 const iconFixture =
   '<svg viewBox="0 0 1024 1024"><rect fill="url(#linear-gradient)" width="1024" height="1024"/></svg>\n';
 
@@ -285,6 +317,14 @@ describe("plugin asset generation", () => {
         "---\nname: internal-evals\ndescription: Internal skill.\nmetadata:\n  internal: true\n---\n",
       );
 
+      await writeFile(
+        join(root, "skills/githits-code/references/cli.md"),
+        "Run `npx -y githits@latest`.\n",
+      );
+      await mkdir(join(root, "plugins/claude"), { recursive: true });
+      const pluginLock = join(root, "plugins/claude/package-lock.json");
+      await writeFile(pluginLock, fixturePluginLock("1.2.3"));
+
       await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
         "crates/githits/Cargo.toml",
       );
@@ -306,7 +346,32 @@ describe("plugin asset generation", () => {
       await writeFile(lock, lockSource.replace(host, updated));
       await expect(
         generatePluginAssets({ root, check: true }),
-      ).resolves.toHaveLength(31);
+      ).resolves.toHaveLength(34);
+      expect(
+        await readFile(
+          join(root, "plugins/claude/skills/githits-code/references/cli.md"),
+          "utf8",
+        ),
+      ).toBe("Run `npx -y githits@1.2.3`.\n");
+      expect(
+        await readFile(
+          join(root, "skills/githits-code/references/cli.md"),
+          "utf8",
+        ),
+      ).toBe("Run `npx -y githits@latest`.\n");
+      expect(
+        JSON.parse(
+          await readFile(join(root, "plugins/claude/package.json"), "utf8"),
+        ).dependencies,
+      ).toEqual({ githits: "1.2.3" });
+      expect(
+        await readFile(join(root, "plugins/claude/README.md"), "utf8"),
+      ).toContain("githits 1.2.3 and its 1 locked");
+      await writeFile(pluginLock, fixturePluginLock("1.2.2"));
+      await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
+        "plugins/claude/package-lock.json must depend only on githits 1.2.3",
+      );
+      await writeFile(pluginLock, fixturePluginLock("1.2.3"));
       for (const path of [manifest, lock]) {
         const stale = (await readFile(path, "utf8")).replace(updated, host);
         await writeFile(path, stale);
@@ -361,10 +426,10 @@ describe("plugin asset generation", () => {
         await readFile(join(root, "skills/githits-mcp/SKILL.md"), "utf8"),
       );
 
-      const unwantedPath = join(root, "plugins/claude/package.json");
+      const unwantedPath = join(root, "plugins/claude/bun.lock");
       await writeFile(unwantedPath, "{}\n");
       await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
-        "Unexpected files in plugins/claude:\nplugins/claude/package.json",
+        "Unexpected files in plugins/claude:\nplugins/claude/bun.lock",
       );
       await rm(unwantedPath);
 

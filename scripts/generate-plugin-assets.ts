@@ -4,6 +4,14 @@ import { fileURLToPath } from "node:url";
 import semver from "semver";
 import { parse as parseYaml } from "yaml";
 import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
+import {
+  CLAUDE_PLUGIN_LOCK_PATH,
+  CLAUDE_PLUGIN_PACKAGE_PATH,
+  countLockedPackages,
+  pinClaudeSkillText,
+  renderClaudePluginPackageJson,
+  validateClaudePluginLock,
+} from "./claude-plugin-lock.js";
 
 export const CANONICAL_SKILL_NAMES = [
   "githits-code",
@@ -450,11 +458,25 @@ async function listPayloadFiles(
   return paths.sort();
 }
 
-/** Package Claude without the monorepo manifests that trigger dependency installs. */
+async function readClaudeLock(root: string): Promise<string | undefined> {
+  try {
+    return await readFile(join(root, CLAUDE_PLUGIN_LOCK_PATH), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Package Claude without the monorepo manifests. Its own manifest pins the
+ * GitHits CLI that the skill copies run; the lock is written separately.
+ */
 async function renderClaudePayload(
   root: string,
   assets: GeneratedPluginAsset[],
   skillNames: string[],
+  version: string,
+  lock: string | undefined,
 ): Promise<GeneratedPluginAsset[]> {
   const payload = assets
     .filter((asset) =>
@@ -469,11 +491,19 @@ async function renderClaudePayload(
     paths.push(...(await listPayloadFiles(root, `skills/${name}`)));
   }
   for (const path of paths) {
+    const content = await readFile(join(root, path), "utf8");
     payload.push({
       path: `${CLAUDE_PLUGIN_ROOT}/${path}`,
-      content: await readFile(join(root, path), "utf8"),
+      content: path.startsWith("skills/")
+        ? pinClaudeSkillText(content, version)
+        : content,
     });
   }
+  payload.push({
+    path: CLAUDE_PLUGIN_PACKAGE_PATH,
+    content: renderClaudePluginPackageJson(version),
+  });
+  const dependencies = lock ? countLockedPackages(lock) - 1 : 0;
   payload.push({
     path: `${CLAUDE_PLUGIN_ROOT}/README.md`,
     content: `# GitHits for Claude
@@ -491,9 +521,12 @@ GitHits when prompted. Research requests send public repository or package
 targets and search queries to GitHits; do not send private code or credentials.
 Some research tools consume credits and save results or research threads.
 
-The CLI skills require shell access and an installed GitHits CLI. The onboarding
-skill can guide CLI installation, sign-in, and coding-tool configuration when
-requested. Installing this plugin does not install the CLI or Node dependencies.
+The CLI skills require shell access and Node.js. They run the GitHits CLI pinned
+to version ${version} (\`npx -y githits@${version}\`). When Claude Code installs or
+updates this plugin, it installs githits ${version} and its ${dependencies} locked
+dependencies from the npm registry (registry.npmjs.org), with install scripts
+disabled. The onboarding skill configures other coding tools only after you
+approve the tools and changes it names.
 
 Documentation: https://docs.githits.com
 Privacy policy: https://githits.com/legal/privacy-policy/
@@ -755,18 +788,29 @@ export async function generatePluginAssets(
   const inputs = createPluginAssetInputs(packageJson, serverJson, skillNames);
   const assets = renderPluginAssets(inputs);
   const nativeChanges = await nativeVersionAssets(root, inputs.version);
-  const claudePayload = await renderClaudePayload(root, assets, skillNames);
+  const claudeLock = await readClaudeLock(root);
+  const claudePayload = await renderClaudePayload(
+    root,
+    assets,
+    skillNames,
+    inputs.version,
+    claudeLock,
+  );
   const antigravityPayload = await renderAntigravityPayload(
     root,
     inputs,
     skillNames,
   );
   assets.push(...claudePayload, ...antigravityPayload);
+  const lockProblems = claudeLock
+    ? validateClaudePluginLock(claudeLock, inputs.version)
+    : ["is missing"];
 
   // Reject obsolete or accidental additions, including package manifests and locks.
-  const expectedPayloadPaths = new Set(
-    [...claudePayload, ...antigravityPayload].map((asset) => asset.path),
-  );
+  const expectedPayloadPaths = new Set([
+    ...[...claudePayload, ...antigravityPayload].map((asset) => asset.path),
+    CLAUDE_PLUGIN_LOCK_PATH,
+  ]);
   for (const payloadRoot of PLUGIN_PAYLOAD_ROOTS) {
     let existingPayloadPaths: string[] = [];
     try {
@@ -818,6 +862,12 @@ export async function generatePluginAssets(
     throw new Error(
       `Generated plugin assets are stale:\n${stalePaths.map((path) => `- ${path}`).join("\n")}`,
     );
+  }
+  if (lockProblems.length > 0) {
+    // Release preparation bumps the version before the release lock exists.
+    const message = `${CLAUDE_PLUGIN_LOCK_PATH} ${lockProblems.join("; ")}. Run \`bun run scripts/generate-claude-plugin-lock.ts --source registry\` for a published version, or the Claude plugin lock workflow for a release.`;
+    if (options.check) throw new Error(message);
+    console.warn(message);
   }
 
   return assets;

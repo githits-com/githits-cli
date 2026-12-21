@@ -277,7 +277,8 @@ describe("package release boundaries", () => {
         file: "release.yml",
         job: "release",
         publish: "Publish to npm",
-        command: "bun run scripts/publish-npm.ts",
+        // The CLI publishes the tree it verified against the Claude plugin lock.
+        command: "bun run scripts/publish-npm.ts --ignore-scripts",
         downstream: ["Publish to MCP registry", "Create GitHub Release"],
       },
       {

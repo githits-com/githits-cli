@@ -117,7 +117,7 @@ Reuse a well-sourced answer. Open a citation only for a specific gap or conflict
 ## Invocation and recovery
 
 Use the installed `githits` binary. If it is unavailable, obtain authorization
-before using `npx -y githits@latest`, which downloads and executes the CLI.
+before using `npx -y githits@0.48.0`, which downloads and executes the CLI.
 For `REAUTH_REQUIRED`, relay the supplied URL and wait. Respect retry delays.
 After the user completes an authorized action, retry once. In automation,
 report authorization gaps instead of starting OAuth. Use the hosted tool
