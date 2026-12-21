@@ -822,6 +822,8 @@ describe("direct vulnerability batches", () => {
     unknownVulnerabilityCount: 0,
     nonAffectingVulnerabilityCount: 0,
     upgradePaths: [],
+    bundledAdvisoryGroups: [],
+    bundledUpgradeGuidance: null,
     findings: [],
   };
   it("rejects ambiguous targets, missing pins and scalar flags without any lookup", async () => {

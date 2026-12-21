@@ -6,7 +6,10 @@ import {
   type VulnerabilityBatchAssessment,
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  formatCompactCoverageGaps,
+  formatVerboseCoverageGaps,
+} from "./advisory-coverage.js";
 import { primaryPublication } from "./advisory-publication-links.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -16,7 +19,10 @@ import {
   formatVulnerabilityLifecycle,
 } from "./package-lifecycle-response.js";
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
-import { isPlaceholderSummary } from "./package-vulnerabilities-response.js";
+import {
+  batchBundledLines,
+  isPlaceholderSummary,
+} from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
@@ -113,18 +119,24 @@ function assessmentLines(
   if (a.version === null) lines.push("Inspected version unconfirmed.");
   else if (a.version !== requested)
     lines.push(`Inspected version: ${a.version}`);
-  const affected = `${a.affectedVulnerabilityCount} affected`;
+  const bundled = a.bundledAdvisoryGroups.length > 0;
+  const bundledOnly =
+    a.assessmentStatus === "affected" &&
+    bundled &&
+    !a.affectedVulnerabilityCount;
+  const affected = `${a.affectedVulnerabilityCount}${bundled ? " direct" : ""} affected`;
+  const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} unknown`;
+  const incomplete = !complete(a);
+  if (bundledOnly) lines.push("Affected through bundled code.");
   if (a.assessmentStatus === "unsupported")
     lines.push("Direct vulnerability assessment unsupported.");
   else if (a.assessmentStatus === "not_assessed")
     lines.push("Direct vulnerability assessment unavailable.");
-  else if (!complete(a))
-    lines.push(
-      `Assessment incomplete | ${affected}, ${a.unknownVulnerabilityCount} unknown`,
-    );
+  else if (incomplete)
+    lines.push(`Assessment incomplete | ${affected}, ${unknown}`);
   else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
     lines.push("No known direct vulnerabilities found.");
-  else lines.push(affected);
+  else if (!bundledOnly) lines.push(affected);
   const raw = a.lifecycle ?? undefined;
   const notice = formatVulnerabilityLifecycle(
     raw,
@@ -156,12 +168,10 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
-  if (verbose) {
-    for (const gap of a.coverageGaps) {
-      lines.push(`${gap.reason}: ${gap.message} ${gap.nextStep}`);
-      if (gap.retryAt) lines.push(`Scheduled retry: ${gap.retryAt}`);
-    }
-  } else lines.push(...formatCompactCoverageGaps(a.coverageGaps));
+  const gapLines = verbose
+    ? formatVerboseCoverageGaps
+    : formatCompactCoverageGaps;
+  lines.push(...gapLines(a.coverageGaps));
   for (const f of a.findings) {
     const facts = [f.osvId, f.assessmentStatus];
     if (f.severityScore !== null)
@@ -206,8 +216,16 @@ function assessmentLines(
         lines.push(`${pub.sourcePublisher} ${pub.url}`);
       }
   }
-  if (a.upgradePaths.length)
-    lines.push(`Verified upgrades: ${a.upgradePaths.join(", ")}`);
+  lines.push(...batchBundledLines(target.name, a, verbose));
+  const shownVerified = new Set(
+    a.bundledUpgradeGuidance?.candidates
+      .filter((candidate) => candidate.status === "verified")
+      .map((candidate) => candidate.version),
+  );
+  const upgrades = a.upgradePaths.filter(
+    (version) => !shownVerified.has(version),
+  );
+  if (upgrades.length) lines.push(`Verified upgrades: ${upgrades.join(", ")}`);
   const output = lines.map((line) =>
     wrapTerminalProse(sanitizeTerminalText(line), width).join("\n"),
   );
@@ -325,8 +343,8 @@ export async function renderVulnerabilityBatch(
   });
   const summary =
     failed === total
-      ? `Direct vulnerability checks incomplete: all ${total} lookups failed.`
-      : `Direct vulnerability checks: ${checked}/${total} complete, ${total - checked - failed} incomplete, ${failed} failed`;
+      ? `Vulnerability assessments incomplete: all ${total} lookups failed.`
+      : `Vulnerability assessments: ${checked}/${total} complete, ${total - checked - failed} incomplete, ${failed} failed`;
   const output = json
     ? JSON.stringify({ results })
     : [wrapTerminalProse(summary, options.width).join("\n"), ...results].join(

@@ -35,6 +35,7 @@ import type {
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
   UpstreamAdvisories,
+  VulnerabilityBatchAssessment,
   VulnerabilityCoverageGap,
   VulnerabilityCoverageGapCount,
   VulnerabilityDetail,
@@ -51,6 +52,7 @@ import {
 import {
   formatAdvisoryIds,
   formatCompactCoverageGaps,
+  formatVerboseCoverageGaps,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -1605,6 +1607,121 @@ type UpstreamRelease = NonNullable<
   LeanVulnerabilityReport["bundledUpgradeGuidance"]
 >["upstreamReleases"][number];
 
+const bundledComponentsHeading = "Potentially affected bundled components";
+const bundledUpgradeVerdicts = new Map([
+  ["verified", "verified"],
+  ["conditional_platform", "platform requirements apply"],
+  ["partial", "partial fix"],
+  ["still_affected", "still affected"],
+]);
+
+function bundledComponentHeader(identity: string, count: number): string {
+  return `  ${identity}: ${count} ${count === 1 ? "advisory" : "advisories"}`;
+}
+
+function bundledUpgradePlatform(glibc: string | null): string {
+  return glibc ? `requires glibc ${sanitizeIdentity(glibc)}+` : "";
+}
+
+function bundledUpgradeBlocker(status: string): string | undefined {
+  switch (status.toLowerCase()) {
+    case "incompatible_platform":
+      return "has no compatible build";
+    case "checks_in_progress":
+      return "checks in progress";
+    case "unverified":
+      return "unverified";
+    case "verified":
+    case "conditional_platform":
+    case "partial":
+    case "still_affected":
+      return undefined;
+    default:
+      return "verdict unknown";
+  }
+}
+
+/** Summarize overlapping artifact groups without counting an advisory twice per component. */
+export function batchBundledLines(
+  name: string,
+  assessment: VulnerabilityBatchAssessment,
+  verbose: boolean,
+): string[] {
+  const { bundledAdvisoryGroups, bundledUpgradeGuidance } = assessment;
+  if (!bundledAdvisoryGroups.length) return [];
+  const components = new Map<
+    string,
+    { versions: Set<string>; ids: Set<string>; highest: number | null }
+  >();
+  for (const group of bundledAdvisoryGroups) {
+    const component = components.get(group.component) ?? {
+      versions: new Set<string>(),
+      ids: new Set<string>(),
+      highest: null,
+    };
+    component.versions.add(group.componentVersion);
+    for (const id of group.advisoryIds) component.ids.add(id);
+    const score = group.componentSeveritySummary.highestScore;
+    if (
+      score !== null &&
+      (component.highest === null || score > component.highest)
+    )
+      component.highest = score;
+    components.set(group.component, component);
+  }
+  const lines = [bundledComponentsHeading];
+  for (const [component, { versions, ids, highest }] of components) {
+    const identity = `${sanitizeProse(component)} ${[...versions].map(sanitizeIdentity).join(", ")}`;
+    const band = vulnSeverityLabel(highest);
+    const severity =
+      highest === null
+        ? "severity unknown"
+        : `highest ${band ? `${band} ` : ""}${highest}`;
+    lines.push(`${bundledComponentHeader(identity, ids.size)} | ${severity}`);
+  }
+  if (!bundledUpgradeGuidance) return lines;
+  const gapLines = verbose
+    ? formatVerboseCoverageGaps
+    : formatCompactCoverageGaps;
+  const { status, candidates, coverageGaps } = bundledUpgradeGuidance;
+  if (!candidates.length) {
+    switch (status) {
+      case "no_newer_stable_release":
+        lines.push(
+          `  Upgrade: no newer stable ${sanitizeIdentity(name)} release`,
+        );
+        break;
+      case "checks_in_progress":
+        lines.push("  Upgrade: checks in progress");
+        break;
+      default:
+        lines.push("  Upgrade: no verified replacement");
+    }
+  }
+  lines.push(...gapLines(coverageGaps).map((line) => `  ${line}`));
+  for (const candidate of candidates) {
+    const fixed = candidate.components
+      .filter((component) => component.fixesComponent)
+      .map((component) => sanitizeProse(component.component));
+    const verdict =
+      bundledUpgradeVerdicts.get(candidate.status) ??
+      bundledUpgradeBlocker(candidate.status);
+    const fixes = fixed.length ? `fixes ${fixed.join(", ")} | ` : "";
+    const platform = bundledUpgradePlatform(candidate.requiredGlibcVersion);
+    const status =
+      candidate.status === "conditional_platform" && platform
+        ? platform
+        : [verdict, platform].filter(Boolean).join(", ");
+    lines.push(
+      `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${fixes}${status}`,
+    );
+    lines.push(
+      ...gapLines(candidate.coverageGaps).map((line) => `    ${line}`),
+    );
+  }
+  return lines;
+}
+
 /** Candidate comparisons count distinct advisories across overlapping artifact groups. */
 function upgradeLines(
   name: string,
@@ -1621,25 +1738,11 @@ function upgradeLines(
       (row) => row.component === component,
     );
     const glibc = candidate.requiredGlibcVersion;
-    const platform = glibc
-      ? `, requires glibc ${sanitizeIdentity(glibc)}+`
-      : "";
+    const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
     const prefix = `    Upgrade: ${target}`;
-    switch (candidate.status) {
-      case "INCOMPATIBLE_PLATFORM":
-        return `${prefix} has no compatible build`;
-      case "CHECKS_IN_PROGRESS":
-        return `${prefix} checks in progress${platform}`;
-      case "UNVERIFIED":
-        return `${prefix} unverified${platform}`;
-      case "VERIFIED":
-      case "CONDITIONAL_PLATFORM":
-      case "PARTIAL":
-      case "STILL_AFFECTED":
-        break;
-      default:
-        return `${prefix} verdict unknown${platform}`;
-    }
+    const blocker = bundledUpgradeBlocker(candidate.status);
+    if (blocker)
+      return `${prefix} ${blocker}${candidate.status === "INCOMPATIBLE_PLATFORM" ? "" : platform}`;
     const fixed = result?.clearedAdvisoryCount ?? 0;
     const unknown = result?.unresolvedAdvisoryIds.length ?? 0;
     const remaining = result?.remainingAdvisoryIds.length ?? 0;
@@ -1761,29 +1864,15 @@ function packageUpgrades(
   const ids = new Set([...installed.values()].flatMap((set) => [...set]));
   const choices = guidance.candidates.map((candidate) => {
     const prefix = `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)}`;
-    const platform = candidate.requiredGlibcVersion
-      ? `, requires glibc ${sanitizeIdentity(candidate.requiredGlibcVersion)}+`
-      : "";
+    const glibc = candidate.requiredGlibcVersion;
+    const platform = glibc ? `, ${bundledUpgradePlatform(glibc)}` : "";
     const blocked = (reason: string) => ({
       fixed: 0,
       verified: false,
       line: `${prefix} ${reason}${platform}`,
     });
-    switch (candidate.status) {
-      case "INCOMPATIBLE_PLATFORM":
-        return blocked("has no compatible build");
-      case "CHECKS_IN_PROGRESS":
-        return blocked("checks in progress");
-      case "UNVERIFIED":
-        return blocked("unverified");
-      case "VERIFIED":
-      case "PARTIAL":
-      case "CONDITIONAL_PLATFORM":
-      case "STILL_AFFECTED":
-        break;
-      default:
-        return blocked("verdict unknown");
-    }
+    const blocker = bundledUpgradeBlocker(candidate.status);
+    if (blocker) return blocked(blocker);
     const remaining = new Set<string>();
     const unresolved = new Set<string>();
     const added = new Set<string>();
@@ -1984,9 +2073,9 @@ function compactComponent(
     .map(([band, n]) => `${n} ${sanitizeIdentity(band)}`)
     .join(", ");
 
-  const header = `${sanitizeProse(first.component)} ${sanitizeIdentity(first.componentVersion)}${sharedPlatform ? "" : ` (${[...platforms].join(", ")})`}: ${ids.length} ${ids.length === 1 ? "advisory" : "advisories"}`;
+  const identity = `${sanitizeProse(first.component)} ${sanitizeIdentity(first.componentVersion)}${sharedPlatform ? "" : ` (${[...platforms].join(", ")})`}`;
   const lines = [
-    `  ${header}, ${distribution}${highest == null ? "" : ` (highest ${highest})`}`,
+    `${bundledComponentHeader(identity, ids.length)}, ${distribution}${highest == null ? "" : ` (highest ${highest})`}`,
   ];
   const upstream = showUpstream
     ? upstreamCounts(ids, releases, incomplete)
@@ -2180,7 +2269,7 @@ function formatBundledGroups(
   const noFix = new Set<string>();
   const packageDecision = packageUpgrades(payload.name, byComponent, guidance);
   if (!verbose) {
-    lines[0] = `Potentially affected bundled components${sharedPlatform ? ` (${[...platforms][0]})` : ""}`;
+    lines[0] = `${bundledComponentsHeading}${sharedPlatform ? ` (${[...platforms][0]})` : ""}`;
     lines.push(...packageDecision.lines);
     if (guidance && !guidance.candidates.length) {
       for (const [component, rows] of byComponent) {

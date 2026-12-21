@@ -1,7 +1,19 @@
 import type { VulnerabilityCoverageGap } from "@githits/core-internal";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
-type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
+type GapGuidance = Omit<
+  VulnerabilityCoverageGap,
+  "check" | "advisoryId" | "retryAt"
+> & { advisoryId?: string | null; retryAt?: string | null };
+
+export function formatVerboseCoverageGaps(
+  gaps: readonly GapGuidance[],
+): string[] {
+  return gaps.flatMap((gap) => [
+    `${gap.reason}: ${gap.message} ${gap.nextStep}`,
+    ...(gap.retryAt ? [`Scheduled retry: ${gap.retryAt}`] : []),
+  ]);
+}
 
 export const COMPACT_ADVISORY_ID_LIMIT = 3;
 export function formatAdvisoryIds(ids: readonly string[]): string {
