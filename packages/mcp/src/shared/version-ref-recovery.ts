@@ -126,6 +126,13 @@ function canonicalPackageOperand(value: string): string {
   return registry ? `${registry}${value.slice(colon)}` : value;
 }
 
+/** Trim registry and name separately, as the upgrade-review request does. */
+function trimPackageParts(value: string): string {
+  const colon = value.indexOf(":");
+  if (colon < 0) return value.trim();
+  return `${value.slice(0, colon).trim()}:${value.slice(colon + 1).trim()}`;
+}
+
 function replaceTarget(
   value: string,
   mapped: MappedError,
@@ -362,7 +369,7 @@ function mcpAction(
     if (
       tool === "pkg_upgrade_review" &&
       typeof row.target === "string" &&
-      canonicalPackageOperand(row.target.trim()).toLowerCase() ===
+      canonicalPackageOperand(trimPackageParts(row.target)).toLowerCase() ===
         d.package?.toLowerCase()
     ) {
       for (const key of ["from", "to"]) {

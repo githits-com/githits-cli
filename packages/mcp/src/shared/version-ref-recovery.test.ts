@@ -221,7 +221,7 @@ describe("native version/ref recovery", () => {
       withVersionRefRecovery(mapped, {
         syntax: "mcp",
         tool: "pkg_upgrade_review",
-        args: { target: " pypi:Django ", from: "5", to: " 99 " },
+        args: { target: " pypi: Django ", from: "5", to: " 99 " },
       }).details?.action,
     ).toBe('Retry pkg_upgrade_review with to="5.2".');
     expect(
