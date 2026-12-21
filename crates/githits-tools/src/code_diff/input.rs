@@ -130,11 +130,6 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
             "Repository target must identify a repository, not a package.",
         ));
     }
-    if package.registry == "pub" {
-        return Err(invalid(
-            "The public code diff API does not support the pub registry.",
-        ));
-    }
     Ok(Target::Package {
         registry: package.registry,
         name: package.name,
@@ -144,12 +139,7 @@ fn parse_target(spec: &str, source: Source) -> Result<Target, ToolError> {
 fn invalid_target() -> ToolError {
     invalid(format!(
         "Invalid Diff target. Expected an unversioned package target `<registry>:<name>` (for example `npm:express`; supported registries: {}) or an unversioned repository target (for example `github:expressjs/express`, `codeberg:owner/repo`, or `gitlab:group/subgroup/project`).",
-        REGISTRIES
-            .iter()
-            .copied()
-            .filter(|registry| *registry != "pub")
-            .collect::<Vec<_>>()
-            .join(", ")
+        REGISTRIES.join(", ")
     ))
 }
 

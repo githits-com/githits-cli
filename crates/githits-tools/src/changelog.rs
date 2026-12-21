@@ -6,7 +6,7 @@ pub use githits_api::ChangelogVersionCoverage;
 pub(crate) use project::{Notice, analysis_notices, incomplete_notice, project_statement};
 pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
-pub(crate) use text::{date_label, empty_release_message, render_notice, render_statements};
+pub(crate) use text::{date_label, render_generation, render_notice, render_statements};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{
@@ -14,9 +14,6 @@ use githits_api::{
     ChangelogTimeline, ChangelogTimelineMode, DataGroup,
 };
 use serde::Deserialize;
-
-const EXACT_STATEMENTS_UNAVAILABLE: &str =
-    "Exact-version statements aren't available from the public changelog API for this release.";
 
 #[derive(Debug, Deserialize)]
 pub struct ChangelogInput {
@@ -284,8 +281,6 @@ impl ChangelogQuery {
         self.body_preview_lines
     }
 
-    /// Resolve exact releases through package inspection, then request statement
-    /// evidence directly for the resolved release.
     pub async fn run(
         self,
         api: &(impl ChangelogApi + PackageApi),
@@ -323,19 +318,18 @@ impl ChangelogQuery {
         self,
         api: &(impl ChangelogApi + PackageApi),
     ) -> Result<ChangelogOutcome, ToolError> {
-        let select_statements =
-            self.view == ChangelogView::Statements && self.target.registry != "pub";
         let group = if self.view == ChangelogView::Verbatim {
             DataGroup::ChangelogBody
         } else {
             DataGroup::ChangelogMetadata
         };
+        let groups = [group, DataGroup::VersionRecovery];
         let report = api
             .package_info(PackageRequest {
                 registry: self.target.registry,
                 name: &self.target.name,
                 version: self.target.version.as_deref(),
-                groups: &[group, DataGroup::VersionRecovery],
+                groups: &groups,
             })
             .await
             .map_err(|error| ToolError::from_package_report(error, &self.target))?;
@@ -347,8 +341,7 @@ impl ChangelogQuery {
             .and_then(clean_source);
         let has_changelog = exact.as_ref().map(|value| value.has_changelog);
         let mut entry = exact.map_or_else(empty_entry, |value| value.entry);
-        let mut statements = None;
-        if select_statements {
+        let statements = if self.view == ChangelogView::Statements {
             let groups = self.timeline_groups();
             let request = ChangelogRequest {
                 version: Some(&resolved_version),
@@ -359,14 +352,15 @@ impl ChangelogQuery {
             if timeline.mode != ChangelogTimelineMode::Exact
                 || timeline.package.registry != report.package.registry
                 || timeline.package.name != report.package.name
-                || !matches!(candidates.as_slice(), [candidate]
-                    if candidate.version.as_deref() == Some(resolved_version.as_str()))
+                || timeline.package.to_version.as_ref() != Some(&resolved_version)
+                || !matches!(candidates.as_slice(), [candidate] if candidate.version.as_ref() == Some(&resolved_version))
             {
                 return Err(malformed());
             }
-            statements =
-                Some(statements::collect(&self, api, request, &mut timeline, &candidates).await?);
-        }
+            Some(statements::collect(&self, api, request, &mut timeline, &candidates).await?)
+        } else {
+            None
+        };
 
         entry.version = Some(resolved_version);
         Ok(ChangelogOutcome {

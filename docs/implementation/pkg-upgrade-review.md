@@ -283,8 +283,9 @@ Summary and verbose views retain available release-specific classification
 gaps, generation notices and retry targets. Both GraphQL and native REST
 supply generation evidence through statement coverage. Compact JSON carries
 the original generation reason in `changelog.analysis[].reason` and keeps
-distinct reason codes in separate groups. GraphQL also supplies the latest
-version. No claim about commit analysis can be inferred from missing evidence.
+distinct reason codes in separate groups. Both JSON views include
+`reviews[].latestVersion` when the registry reports it. Missing evidence cannot
+establish whether commit analysis ran.
 
 ## Verbose JSON migration
 

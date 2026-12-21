@@ -12,7 +12,7 @@ use githits_api::{
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
+use crate::changelog::{analysis_notices, render_generation, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -185,6 +185,15 @@ impl Text {
             if let Some(risk) = &r.risk_coverage {
                 self.risk_counts(risk, false);
             }
+            if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
+            {
+                self.wrapped(
+                    "",
+                    "Using package-version metadata for the release list.",
+                    "  ",
+                    "",
+                );
+            }
             for gap in super::project::grouped_analysis(r, &block.coverage, false) {
                 let label = if gap.count == 1 {
                     gap.notice.version.to_string()
@@ -198,15 +207,6 @@ impl Text {
                 if let Some(command) = gap.notice.retry_command(self.options.syntax) {
                     self.line(&format!("  Please retry later with {command}"), "");
                 }
-            }
-            if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
-            {
-                self.wrapped(
-                    "",
-                    "Using package-version metadata for the release list.",
-                    "  ",
-                    "",
-                );
             }
             if position.is_none()
                 && let Some(items) = &block.items
@@ -760,6 +760,7 @@ impl Text {
                 .peekable();
             if selected.peek().is_none()
                 && release.statements_total > 0
+                && release.generation.is_none()
                 && release_notices.peek().is_none()
             {
                 continue;
@@ -782,9 +783,11 @@ impl Text {
                 width: options.width - indent.len(),
                 ..options
             };
+            let missing = release.status == "without_notes";
             for notice in release_notices {
-                render_notice(&mut self.lines, notice, nested);
+                render_notice(&mut self.lines, notice, nested, missing);
             }
+            let explained = render_generation(&mut self.lines, release, missing, nested.width);
             if has_items {
                 render_statements(&mut self.lines, selected, nested, true);
             }
@@ -797,7 +800,14 @@ impl Text {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
-                let message = empty_release_message(release, release.status == "without_notes");
+                if explained {
+                    continue;
+                }
+                let message = match release.status.as_str() {
+                    "without_notes" => "Upstream release notes aren't available to this request.",
+                    "unparseable" => "Upstream notes contain no parsed statements.",
+                    _ => "No statements match this filter.",
+                };
                 self.wrapped("    ", message, "    ", "");
             }
         }

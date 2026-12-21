@@ -116,11 +116,7 @@ async fn exact_package_recovery_preserves_the_typed_latest_version() {
             registry: "npm",
             name: "@fixture/example",
             version: Some("9.0.0"),
-            groups: &[
-                DataGroup::ChangelogMetadata,
-                DataGroup::RecentChangelogs,
-                DataGroup::VersionRecovery,
-            ],
+            groups: &[DataGroup::ChangelogMetadata, DataGroup::VersionRecovery],
         })
         .await
         .unwrap_err();
@@ -146,10 +142,36 @@ async fn exact_package_recovery_preserves_the_typed_latest_version() {
         [
             (
                 "fields".into(),
-                "selected_version.changelog,selected_version.recent_changelogs,version_recovery"
-                    .into()
+                "selected_version.changelog,version_recovery".into()
             ),
             ("version".into(), "9.0.0".into()),
         ],
+    );
+}
+
+#[tokio::test]
+async fn exact_statement_page_sends_only_the_pinned_version_and_page_selection() {
+    let (url, capture) = server(200,r#"{"mode":"exact","package":{"registry":"npm","name":"example","to_version":"1.0.0+build"},"entries":[{"version":"1.0.0+build"}]}"#).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    client
+        .package_changelog(ChangelogRequest {
+            registry: "npm",
+            name: "example",
+            version: Some("1.0.0+build"),
+            from_version: None,
+            to_version: None,
+            limit: None,
+            fields: &[ChangelogGroup::Statements],
+            statements_offset: Some(100),
+            statements_tiers: &[],
+        })
+        .await
+        .unwrap();
+    let captured = capture.await.unwrap();
+    assert_eq!(
+        captured.split_whitespace().nth(1),
+        Some(
+            "/v1/changelog?registry=npm&name=example&version=1.0.0%2Bbuild&fields=statements&statements_offset=100"
+        )
     );
 }

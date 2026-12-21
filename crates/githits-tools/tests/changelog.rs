@@ -16,8 +16,9 @@ enum Call {
         groups: Vec<DataGroup>,
     },
     Timeline {
-        name: String,
+        registry: String,
         version: Option<String>,
+        name: String,
         from: Option<String>,
         to: Option<String>,
         limit: Option<u8>,
@@ -66,8 +67,9 @@ impl ChangelogApi for Fixture {
         request: ChangelogRequest<'_>,
     ) -> Result<ChangelogTimeline, ApiError> {
         self.calls.lock().unwrap().push(Call::Timeline {
-            name: request.name.to_owned(),
+            registry: request.registry.to_owned(),
             version: request.version.map(str::to_owned),
+            name: request.name.to_owned(),
             from: request.from_version.map(str::to_owned),
             to: request.to_version.map(str::to_owned),
             limit: request.limit,
@@ -203,6 +205,7 @@ async fn exact_statements_keep_package_metadata_and_commit_citations() {
     item["commits_omitted"] = json!(4);
     let mut exact = exact_timeline(vec![item], 1, 0, None);
     exact["source"] = json!("package_version");
+    exact["statements"]["coverage"][0]["generation"] = json!({"status":"generated"});
     exact["entries"][0]
         .as_object_mut()
         .unwrap()
@@ -225,6 +228,10 @@ async fn exact_statements_keep_package_metadata_and_commit_citations() {
     assert_eq!(response["entries"]["items"][0]["htmlUrl"], NOTES);
     assert_eq!(response["entries"]["items"][0]["hasChangelog"], true);
     assert_eq!(response["statements"]["count"], 1);
+    assert_eq!(
+        response["statements"]["coverage"][0]["generation"],
+        json!({"status":"generated"})
+    );
     let classification = &response["statements"]["items"][0]["classification"];
     assert_eq!(classification["tierConfidence"].to_string(), "1");
     assert_eq!(classification["kindConfidence"], 0.875);
@@ -245,7 +252,8 @@ async fn exact_statements_keep_package_metadata_and_commit_citations() {
     ] if requested.as_deref() == Some("2")
         && package_groups == &[DataGroup::ChangelogMetadata, DataGroup::VersionRecovery]
         && version.as_deref() == Some("2.0.0")
-        && groups.contains(&ChangelogGroup::StatementFullText)));
+        && groups.contains(&ChangelogGroup::StatementFullText)
+        && !groups.contains(&ChangelogGroup::EntryBodies)));
 }
 
 #[tokio::test]
@@ -282,17 +290,22 @@ async fn exact_statement_pages_keep_the_same_release_and_generation_evidence() {
 
 #[tokio::test]
 async fn exact_statements_reject_a_different_release() {
-    let mut wrong = exact_timeline(vec![statement(0)], 1, 0, None);
-    wrong["entries"][0]["version"] = json!("2.1.0");
-    let api = Fixture::new([Ok(package()), Ok(wrong)]);
-    assert!(
-        input("npm:@fixture/example@2.0.0", Format::Json)
+    for mismatch in ["entry", "package"] {
+        let mut wrong = exact_timeline(vec![statement(0)], 1, 0, None);
+        if mismatch == "entry" {
+            wrong["entries"][0]["version"] = json!("2.1.0");
+        } else {
+            wrong["package"]["to_version"] = json!("2.1.0");
+        }
+        let api = Fixture::new([Ok(package()), Ok(wrong)]);
+        let error = input("npm:@fixture/example@2.0.0", Format::Json)
             .prepare()
             .unwrap()
             .run(&api)
             .await
-            .is_err()
-    );
+            .unwrap_err();
+        assert_eq!(error.code, "PROTOCOL_ERROR");
+    }
 }
 
 #[tokio::test]
@@ -400,23 +413,50 @@ async fn distinguishes_changed_coverage_from_a_nonadvancing_page() {
 }
 
 #[tokio::test]
-async fn exact_pub_keeps_package_evidence_without_calling_the_unavailable_timeline() {
-    let mut exact = package();
-    exact["package"]["registry"] = json!("pub");
-    exact["package"]["name"] = json!("collection");
-    let api = Fixture::new([Ok(exact)]);
-    let json = input("pub:collection@2.0.0", Format::Json)
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap()
-        .json();
-    assert_eq!(json["registry"], "pub");
-    assert_eq!(json["entries"]["items"][0]["hasChangelog"], true);
-    assert_eq!(json["analysis"][0]["kind"], "exact_statements_unavailable");
-    assert!(matches!(&api.calls.lock().unwrap()[..],
-        [Call::Package {groups,..}] if !groups.contains(&DataGroup::RecentChangelogs)));
+async fn pub_uses_the_same_exact_and_timeline_statement_requests() {
+    for version in [Some("2.0.0"), None] {
+        let mut page = if version.is_some() {
+            exact_timeline(vec![statement(0)], 1, 0, None)
+        } else {
+            timeline(vec![statement(0)], 1, 0, None)
+        };
+        page["package"]["registry"] = json!("pub");
+        page["package"]["name"] = json!("collection");
+        let mut responses = Vec::new();
+        if version.is_some() {
+            let mut exact = package();
+            exact["package"] = json!({"registry":"pub","name":"collection"});
+            responses.push(Ok(exact));
+        }
+        responses.push(Ok(page));
+        let api = Fixture::new(responses);
+        let target = if version.is_some() {
+            "pub:collection@2.0.0"
+        } else {
+            "pub:collection"
+        };
+        let report = input(target, Format::Json)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let data = report.json();
+        assert_eq!(data["registry"], "pub");
+        assert_eq!(data["statements"]["count"], 1);
+        assert!(data.get("analysis").is_none());
+        assert!(
+            matches!(api.calls.lock().unwrap().last(),Some(Call::Timeline{registry,version:requested,groups,..}) if registry=="pub" && requested.as_deref()==version && groups.contains(&ChangelogGroup::Statements))
+        );
+        for syntax in [ChangelogSyntax::Cli, ChangelogSyntax::Mcp] {
+            let text = report.text(ChangelogTextOptions {
+                syntax,
+                width: 100,
+                color: false,
+            });
+            assert!(text.contains("Version change"), "{text}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -490,6 +530,7 @@ async fn exact_release_without_notes_explains_pending_analysis_and_keeps_retry_i
             text.lines()
                 .any(|line| line == format!("  Please retry later with {retry}"))
         );
+        assert_eq!(text.matches("Upstream release notes").count(), 1);
         assert!(!text.contains("budget"));
     }
 }

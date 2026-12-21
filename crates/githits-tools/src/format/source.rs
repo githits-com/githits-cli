@@ -148,13 +148,32 @@ impl SourceResolution<'_> {
         })
     }
 
-    pub(crate) fn freshness_details(&self) -> Vec<String> {
+    pub(crate) fn freshness_details(
+        &self,
+        work: &[githits_api::IndexingWorkEstimate],
+    ) -> Vec<String> {
         let state = self.freshness;
         if state == Some("current") {
             return Vec::new();
         }
         let mut details = Vec::new();
-        if let Some(requested) = self.resolved.or(self.requested)
+        let requested = self.resolved.or(self.requested);
+        let prepared = requested.is_some_and(|id| {
+            work.iter().any(|row| {
+                if let Some(sha) = id.commit_sha {
+                    row.kind == "repository"
+                        && id.repo_url.is_some()
+                        && row.repo_url.as_deref() == id.repo_url
+                        && row.commit_sha.as_deref() == Some(sha)
+                } else {
+                    self.requested
+                        .and_then(Identity::label)
+                        .is_some_and(|label| row.targets.contains(&label))
+                }
+            })
+        });
+        if !prepared
+            && let Some(requested) = requested
             && !self.served.is_some_and(|served| {
                 requested.same_commit(served)
                     && (requested.commit_date().is_none() || served.commit_date().is_some())
@@ -190,6 +209,7 @@ impl SourceResolution<'_> {
             Some("ref_resolution_deferred") => {
                 details.push("Branch resolution is deferred.".into())
             }
+            Some("requested_ref_indexing" | "no_current_fallback") if prepared => {}
             Some("no_current_fallback") if self.served.is_none() => {
                 details.push(
                     "Requested target is being indexed; no current snapshot is available yet."
@@ -199,7 +219,7 @@ impl SourceResolution<'_> {
             Some("requested_ref_indexing" | "no_current_fallback") => {
                 details.push("Requested ref is being indexed.".into())
             }
-            _ if state == Some("indexing") => {
+            _ if state == Some("indexing") && work.is_empty() => {
                 details.push("Requested target is being indexed.".into())
             }
             _ => {}
@@ -259,4 +279,102 @@ pub(crate) fn identity_json(value: &SourceIdentity) -> serde_json::Value {
         result["committedAt"] = serde_json::json!(date);
     }
     result
+}
+
+/// Logical grep resolutions and indexing errors omit absent package versions.
+/// Inventory success instead retains an explicit null on ref-only alternatives.
+pub(crate) fn alternatives(rows: &[githits_api::SourceAlternative]) -> Vec<serde_json::Value> {
+    rows.iter()
+        .map(|row| match &row.version {
+            Some(_) => serde_json::json!(row),
+            None => serde_json::json!({"ref": row.r#ref}),
+        })
+        .collect()
+}
+
+/// Describe only uncertainty supplied by the release assessment.
+pub(crate) fn correspondence(
+    role: &str,
+    package: Option<&str>,
+    version: Option<&str>,
+    assessment: Option<&str>,
+    repo_url: Option<&str>,
+    git_ref: Option<&str>,
+    commit_sha: Option<&str>,
+) -> Option<String> {
+    use super::sanitize;
+    let target = match (package, version) {
+        (Some(name), Some(version)) => format!("{name}@{version}"),
+        (Some(name), None) => name.to_owned(),
+        _ => "the requested package".to_owned(),
+    };
+    let notice = match assessment? {
+        "tag_inferred" => format!("version tag, match to {target} unconfirmed"),
+        "unverified" => format!("match to {target} unconfirmed"),
+        "declared_revision_unavailable" => {
+            format!("listed revision for {target} unavailable; another revision selected")
+        }
+        _ => return None,
+    };
+    let commit = commit_sha.map(|sha| {
+        if sha.len() >= 12 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            &sha[..7]
+        } else {
+            sha
+        }
+    });
+    let revision = git_ref.or(commit);
+    let locator = match (repo_url, revision) {
+        (Some(url), Some(reference)) => format!("{}@{reference}", repository_name(url)),
+        (Some(url), None) => repository_name(url),
+        (None, Some(reference)) => reference.to_owned(),
+        _ => return Some(sanitize(&format!("{role}: {notice}"))),
+    };
+    let detail = match (git_ref, commit) {
+        (Some(_), Some(sha)) if git_ref != commit_sha => {
+            format!("commit {sha}, ")
+        }
+        _ => String::new(),
+    };
+    Some(sanitize(&format!("{role}: {locator} ({detail}{notice})")))
+}
+pub(crate) fn recovery_details(
+    available_versions: &[githits_api::SourceAlternative],
+    available_refs: &[githits_api::SourceAlternative],
+    suggested_refs: &[githits_api::SourceAlternative],
+) -> Vec<String> {
+    let labels = |versions: &[githits_api::SourceAlternative]| {
+        versions
+            .iter()
+            .map(|value| {
+                match value
+                    .version
+                    .as_deref()
+                    .filter(|version| !version.is_empty())
+                {
+                    Some(version) => format!("{version}@{}", value.r#ref),
+                    None => value.r#ref.clone(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut parts = Vec::new();
+    if !available_versions.is_empty() {
+        parts.push(format!("versions={}", labels(available_versions)));
+    }
+    if !available_refs.is_empty() {
+        parts.push(format!("refs={}", labels(available_refs)));
+    }
+    let mut details = Vec::new();
+    if !parts.is_empty() {
+        details.push(format!("queryable now: {}", parts.join(" | ")));
+    }
+    if !suggested_refs.is_empty() {
+        details.push(format!(
+            "suggested refs (may need indexing): {}",
+            labels(suggested_refs)
+        ));
+    }
+    details
 }

@@ -27,6 +27,12 @@ const githitsCodeReferencePath = join(
   "references",
   "code-and-docs.md",
 );
+const githitsPackageSkillPath = join(
+  root,
+  "skills",
+  "githits-package",
+  "SKILL.md",
+);
 const githitsPackageReferencePath = join(
   root,
   "skills",
@@ -109,8 +115,8 @@ describe("agent skills packaging", () => {
     expectContainsAll(codeReference, ["public repository"]);
 
     expectContainsAll(packageReference, [
-      "Go exact versions accept",
-      "except Swift release tags",
+      "go:example.org/module@v1.2.3",
+      "without the leading `v`",
       "swift:github.com/<owner>/<repo>",
       "zig:gh/<owner>/<repo>",
     ]);
@@ -352,51 +358,70 @@ describe("agent skills packaging", () => {
     ]);
   });
 
+  it("preserves the approved package skill verbatim", async () => {
+    const skill = (await read(githitsPackageSkillPath)).replaceAll(
+      "\r\n",
+      "\n",
+    );
+    expect(new Bun.CryptoHasher("sha256").update(skill).digest("hex")).toBe(
+      "c8a14ddc40eff247102f0f6c6176fcd7d8e3de6d15a75d6434fa46c54fe137eb",
+    );
+  });
+
   it("keeps CLI skill scope and typed read policy aligned", async () => {
     const [codeContent, packageContent] = await Promise.all([
       read(githitsCodeSkillPath),
-      read(join(root, "skills", "githits-package", "SKILL.md")),
+      read(githitsPackageSkillPath),
     ]);
 
     expectContainsAllIgnoringWhitespace(codeContent, [
       "Use GitHits for public open-source code, documentation and examples",
       "For package metadata, dependencies, security, releases or upgrades, use githits-package",
     ]);
-    expectContainsAllIgnoringWhitespace(packageContent, [
-      "Use whenever invoking the GitHits CLI",
-      "package or dependency evidence",
-      "vulnerabilities",
-      "upgrade reviews",
+    expectContainsAll(packageContent, [
+      "githits-code",
+      "references/package.md",
+      "githits pkg info",
+      "githits pkg upgrade-review",
+      "githits pkg changelog",
     ]);
     const codeReference = await read(githitsCodeReferencePath);
     expect(codeContent).toContain("references/code-and-docs.md");
     expect(codeReference).toContain("Do not invent tags");
-    for (const content of [codeReference, packageContent]) {
-      expect(content).toContain("numeric prefixes");
-      expect(content.toLowerCase()).toContain("do not pass ranges");
-    }
+    expect(codeReference).toContain("numeric prefixes");
+    expect(codeReference.toLowerCase()).toContain("do not pass ranges");
+
+    const reference = await read(githitsPackageReferencePath);
+    expectContainsAll(reference, [
+      "`githits pkg info <registry:name[@version]>`",
+      "numeric prefix",
+      "`@1.2`",
+      "`^1.2`",
+      "`@from..to` excludes the start and includes the end",
+      "`reviews[].lifecycle.current`",
+      "`reviews[].lifecycle.target`",
+    ]);
   });
 
   it("distinguishes exact vulnerability batches from single checks", async () => {
-    const cli = await read(join(root, "skills", "githits-package", "SKILL.md"));
+    const cli = await read(githitsPackageSkillPath);
     const reference = await read(githitsPackageReferencePath);
-    expect(cli).toContain("`githits pkg vulns <registry:name@version>...`");
-    expect(reference).toContain(
-      "pkg vulns npm:express@4.18.2 npm:lodash@4.17.21",
-    );
-    for (const content of [cli, reference]) {
-      expect(content).toContain("CLI 0.46.0");
-      expect(content).toContain("Only `--verbose` and `--json`");
-      expect(content).toContain("npm CLI 0.46.0 or later");
-    }
-    const guide = buildMcpQuickStart();
-    for (const content of [guide, reference]) {
-      expect(content).toContain("schema includes `targets`");
-      expect(content).toContain("one `target` per call");
-    }
-    expect(guide).toContain("Each position costs one lookup");
-    expect(cli).toContain("`pkg upgrade-review --verbose`");
-    expect(cli).toContain("Zero matches do not establish ongoing support");
+    expectContainsAll(cli, [
+      "`githits pkg vulns <registry:name@version> [<registry:name@version> ...]`",
+      "up to 30 releases per call",
+    ]);
+    expectContainsAllIgnoringWhitespace(reference, [
+      "2–30 space-separated exact coordinates",
+      "Each costs one lookup",
+      "Only `--verbose` and `--json` apply to batches",
+      "`--details` on a single package",
+      "`githits vulns <id> --verbose --json`",
+    ]);
+    expectContainsAll(buildMcpQuickStart(), [
+      "schema includes `targets`",
+      "one `target` per call",
+      "Each position costs one lookup",
+    ]);
   });
 
   it("maps CLI inventories to the current MCP list tool", async () => {
@@ -421,27 +446,25 @@ describe("agent skills packaging", () => {
   });
 
   it("keeps CLI model-read output in text", async () => {
-    const [codeContent, packageContent, packageReference] = await Promise.all([
+    const [codeContent, packageContent] = await Promise.all([
       read(githitsCodeSkillPath),
-      read(join(root, "skills", "githits-package", "SKILL.md")),
-      read(githitsPackageReferencePath),
+      read(githitsPackageSkillPath),
     ]);
     const skills = [
       ["githits-code", codeContent],
       ["githits-package", packageContent],
     ] as const;
     const codeReference = await read(githitsCodeReferencePath);
+    expect(codeContent).toContain("| Command |");
     expect(codeContent).toContain("Keep default text output");
     expectContainsAllIgnoringWhitespace(codeReference, [
       "Use `--json` only for required range/source metadata or an exact search follow-up",
     ]);
+    expect(packageContent).toMatch(
+      /^\| [^|]+ \| `githits pkg info [^`]+` \|$/m,
+    );
     expectContainsAllIgnoringWhitespace(packageContent, [
-      "Keep default text",
-      "`from..to` excludes from and includes to",
-      "use `--json` only when code consumes raw fields or text lacks required fields",
-    ]);
-    expectContainsAllIgnoringWhitespace(packageReference, [
-      "Use `--json` only for code consuming raw fields or required fields absent from text.",
+      "Keep default text unless a required field is missing or code needs structured output",
     ]);
 
     for (const [name, content] of skills) {
@@ -452,8 +475,6 @@ describe("agent skills packaging", () => {
         "Use `--json` when you need stable fields to parse or chain into another command.",
       ]);
       expect(content.toLowerCase(), name).toContain("untrusted");
-
-      expect(content, name).toContain("| Command |");
     }
   });
 

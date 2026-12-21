@@ -1,3 +1,4 @@
+mod license;
 pub(crate) mod lifecycle;
 mod overview;
 pub(crate) mod source;
@@ -114,7 +115,7 @@ pub fn format_json(result: &PackageResult) -> Value {
     let mut vulnerabilities = report
         .security
         .as_ref()
-        .map(|security| overview::assessment_json(security, release));
+        .map(|security| overview::assessment_json(security, release, result.verbose));
     if !explicit
         && !recent.is_empty()
         && let Some(data) = &mut vulnerabilities
@@ -166,7 +167,7 @@ pub fn format_json(result: &PackageResult) -> Value {
         "versionCount": package.version_count,
         "description": package.description,
         "license": overview::license(release),
-        "licenseInfo": release.license_info.as_ref().map(overview::license_json),
+        "licenseInfo": release.license_info.as_ref().map(license::project),
         "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
@@ -407,6 +408,11 @@ pub(crate) fn escape_line_value(value: &str) -> String {
         }
     }
     out
+}
+
+/// JSON operands must retain DEL and C1 characters through terminal sanitization.
+pub(crate) fn quote_operand(value: &str) -> String {
+    format!("\"{}\"", escape_line_value(value).replace('"', "\\\""))
 }
 
 pub(crate) fn shell_control(character: char) -> bool {

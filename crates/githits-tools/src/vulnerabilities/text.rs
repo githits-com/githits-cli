@@ -140,7 +140,8 @@ impl VulnerabilityOutcome {
                     options.width,
                 ));
             }
-            if !filtered
+            if self.summary.source_checks.is_empty()
+                && !filtered
                 && scope == VulnerabilityScope::Affected
                 && package.version.is_some()
                 && self.summary.assessment_status != "unsupported"
@@ -198,14 +199,28 @@ impl VulnerabilityOutcome {
                 .advisories
                 .iter()
                 .any(|r| r.assessment_status == "affected");
-        let mut blocks = vec![lines.join("\n")];
-        blocks.extend(crate::format::lifecycle::release_sections(
+        let lifecycle = crate::format::lifecycle::release_sections(
             self.lifecycle.as_ref(),
             package.version.as_deref().unwrap_or_default(),
             options.width,
             options.verbose,
             false,
-        ));
+        );
+        let checks = super::source_checks::lines(
+            &self.summary.source_checks,
+            options.verbose,
+            options.width,
+            !self.summary.coverage_gaps.is_empty(),
+        );
+        if !lifecycle.is_empty() {
+            lines.push(String::new());
+            lines.push(lifecycle.join("\n\n"));
+            if !checks.is_empty() {
+                lines.push(String::new());
+            }
+        }
+        lines.extend(checks);
+        let mut blocks = vec![lines.join("\n")];
         let notice = self.assessment_notice(options);
         if !notice.is_empty() {
             blocks.push(notice);
@@ -285,9 +300,7 @@ impl VulnerabilityOutcome {
                     .into(),
                 );
             }
-            if let Some(version) = &package.version
-                && package.registry != "pub"
-            {
+            if let Some(version) = &package.version {
                 let target = match paths.as_slice() {
                     [only] => Some(*only),
                     [] => bundled_target,
@@ -891,7 +904,10 @@ impl VulnerabilityOutcome {
                 links.references(row.advisory_publications.iter().flatten(), usize::MAX)
             ));
             let indent = "            ";
-            if let Some(summary) = row.summary.as_deref().map(prose).filter(|s| !s.is_empty()) {
+            if let Some(summary) = super::visible_summary(row.summary.as_deref())
+                .map(prose)
+                .filter(|s| !s.is_empty())
+            {
                 if title.width() + 2 + summary.split_whitespace().next().unwrap_or("").width()
                     <= width
                 {
@@ -901,38 +917,37 @@ impl VulnerabilityOutcome {
             } else {
                 lines.push(title);
             }
-            let mut detail = |name: &str, value: &str| {
+            let detail = |name: &str, value: &str| {
                 let prefix = format!("{indent}{name:<15}");
-                lines.push(wrap_words(
-                    value,
-                    width,
-                    &prefix,
-                    &" ".repeat(prefix.len() + 1),
-                ));
+                wrap_words(value, width, &prefix, &" ".repeat(prefix.len() + 1))
             };
             let notice = reviewed_fix_notice(&row.assessment_reasons);
             if let Some(notice) = notice {
-                detail("reason", notice);
+                lines.push(detail("reason", notice));
             }
             if row.assessment_status == "affected" {
                 if !row.matched_affected_version_ranges.is_empty() {
-                    detail("matched", &list(&row.matched_affected_version_ranges));
+                    lines.push(dependency_list(
+                        "matched",
+                        &row.matched_affected_version_ranges,
+                        width,
+                    ));
                 }
-                detail(
+                lines.push(detail(
                     "nearest fix",
                     row.nearest_fixed_version
                         .as_deref()
                         .unwrap_or("no higher fixed version known"),
-                );
-                if options.verbose
-                    && let Some(fixes) = &row.fixed_in_versions
-                    && !fixes.is_empty()
-                    && !(fixes.len() == 1 && fixes.first() == row.nearest_fixed_version.as_ref())
-                {
-                    detail("reported fixes", &list(fixes));
+                ));
+                if options.verbose && row.higher_fixed_versions.len() > 1 {
+                    let others = row
+                        .higher_fixed_versions
+                        .iter()
+                        .filter(|version| Some(*version) != row.nearest_fixed_version.as_ref());
+                    lines.push(dependency_list("other fixes", others, width));
                 }
             } else if scope == VulnerabilityScope::Unknown && row.assessment_reasons.is_empty() {
-                detail("reason", "This finding could not be evaluated.");
+                lines.push(detail("reason", "This finding could not be evaluated."));
             } else {
                 let mut reasons = row
                     .assessment_reasons
@@ -944,17 +959,17 @@ impl VulnerabilityOutcome {
                     && notice.is_none()
                     && !row.assessment_reasons.is_empty()
                 {
-                    detail("reason", &format!("{INCOMPLETE_ASSESSMENT}."));
+                    lines.push(detail("reason", &format!("{INCOMPLETE_ASSESSMENT}.")));
                 }
                 for reason in reasons {
-                    detail("reason", reason);
+                    lines.push(detail("reason", reason));
                 }
             }
             if options.verbose
                 && let Some(ids) = &row.aliases
                 && !ids.is_empty()
             {
-                detail("aliases", &list(ids));
+                lines.push(dependency_list("aliases", ids, width));
             }
         }
         if page.truncated && self.query.compact_mcp {
@@ -1509,7 +1524,32 @@ pub(super) fn wrap_words(value: &str, width: usize, first: &str, continuation: &
     output.join("\n")
 }
 
-fn list(items: &[String]) -> String {
+/// Keep each version, range or alias intact when a dependency detail wraps.
+fn dependency_list<'a>(
+    label: &str,
+    values: impl IntoIterator<Item = &'a String>,
+    width: usize,
+) -> String {
+    let mut line = format!("            {label:<15} ");
+    let continuation = " ".repeat(line.len());
+    let mut rows = Vec::new();
+    for (index, value) in values.into_iter().enumerate() {
+        let value = sanitize(value);
+        if index > 0 {
+            if line.width() + 2 + value.width() > width {
+                rows.push(line);
+                line = continuation.clone();
+            } else {
+                line.push_str(", ");
+            }
+        }
+        line.push_str(&value);
+    }
+    rows.push(line);
+    rows.join("\n")
+}
+
+pub(super) fn list(items: &[String]) -> String {
     items
         .iter()
         .map(|value| sanitize(value))
@@ -1720,7 +1760,7 @@ fn join_gap_phrases(phrases: &[&str]) -> String {
     }
 }
 
-fn prose(value: &str) -> String {
+pub(super) fn prose(value: &str) -> String {
     sanitize(&value.split_whitespace().collect::<Vec<_>>().join(" "))
         .split_whitespace()
         .collect::<Vec<_>>()

@@ -72,9 +72,9 @@ impl ChangelogTier {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangelogTimelineMode {
+    Exact,
     Latest,
     Range,
-    Exact,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +109,8 @@ pub struct ChangelogStatementPage {
 #[derive(Debug, Deserialize)]
 pub struct ChangelogStatement {
     pub version: String,
+    pub commits: Option<Vec<String>>,
+    pub commits_omitted: Option<u32>,
     pub position: u32,
     pub source_index: u32,
     pub source_position: u32,
@@ -119,8 +121,6 @@ pub struct ChangelogStatement {
     pub text_truncated: bool,
     pub full_text: Option<String>,
     pub context: Option<ChangelogStatementContext>,
-    pub commits: Option<Vec<String>>,
-    pub commits_omitted: Option<u32>,
     #[serde(default)]
     pub classification: ChangelogClassification,
 }
@@ -154,10 +154,17 @@ pub struct ChangelogStatementClassification {
     pub formulation: String,
 }
 
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ChangelogGeneration {
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 pub struct ChangelogStatementCoverage {
+    pub generation: Option<ChangelogGeneration>,
     pub version: String,
-    pub generation: Option<ChangelogStatementGeneration>,
     pub statements_total: u32,
     pub status: Option<String>,
     pub statements_assessed: Option<u32>,
@@ -169,22 +176,15 @@ pub struct ChangelogStatementCoverage {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all(serialize = "camelCase"))]
 pub struct ChangelogVersionCoverage {
-    pub version: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub generation: Option<ChangelogStatementGeneration>,
+    pub generation: Option<ChangelogGeneration>,
+    pub version: String,
     pub status: String,
     pub statements_total: u32,
     pub statements_assessed: u32,
     pub statements_not_assessed: u32,
     pub statements_no_impact: u32,
     pub statements_unclassified: u32,
-}
-
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub struct ChangelogStatementGeneration {
-    pub status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
 }
 
 impl ChangelogApi for ApiClient {

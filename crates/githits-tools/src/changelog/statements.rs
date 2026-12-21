@@ -126,8 +126,8 @@ fn same_coverage(
     first.len() == current.len()
         && first.iter().zip(current).all(|(a, b)| {
             a.version == b.version
-                && a.statements_total == b.statements_total
                 && a.generation == b.generation
+                && a.statements_total == b.statements_total
                 && (a.statements_total != 0 || a.status == b.status)
         })
 }
@@ -279,8 +279,8 @@ fn finish(
         )
     };
     Ok(ChangelogVersionCoverage {
-        version: coverage.version,
         generation: coverage.generation,
+        version: coverage.version,
         status,
         statements_total: total,
         statements_assessed: assessed,

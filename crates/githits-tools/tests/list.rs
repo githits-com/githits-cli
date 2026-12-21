@@ -601,3 +601,39 @@ async fn preparation_suppresses_unrelated_dates_and_shows_only_supplied_timing()
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn list_indexing_uses_structured_duration_and_alternatives() {
+    let args = json!({"target":"npm:express","wait_timeout_ms":0});
+    let api = Inventory {
+        expected: args.clone(),
+        response: Err(serde_json::from_str(include_str!(
+            "../../githits-api/tests/fixtures/list-indexing.json"
+        ))
+        .unwrap()),
+    };
+    for (syntax, wait) in [
+        (ListSyntax::Mcp, "wait_timeout_ms=60000"),
+        (ListSyntax::Cli, "--wait 60000"),
+    ] {
+        let error = input(args.clone())
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, options(syntax, false))
+            .await
+            .unwrap_err();
+        let details = error.details.as_ref().unwrap();
+        assert_eq!(details["indexingEstimate"]["sampleCount"], 6);
+        assert_eq!(details["package"], "npm:express");
+        assert!(details.get("indexingRef").is_none());
+        let text = format_list_error(&error, "npm:express", 100);
+        for expected in [
+            "estimated total: 7-42s, elapsed: 4s",
+            "Indexed alternatives: versions/refs 5.2.1",
+            "Choose an indexed package version for immediate results.",
+            wait,
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+    }
+}

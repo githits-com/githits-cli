@@ -16,6 +16,8 @@ pub(super) struct Payload<'a> {
     name: &'a str,
     version: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    registry_repository: Option<&'a githits_api::RegistryRepository>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     requested_version: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<Runtime<'a>>,
@@ -254,7 +256,7 @@ struct IssueConflict<'a> {
 
 impl DependencyOutcome {
     pub(super) fn project(&self, include_hidden_groups: bool) -> Payload<'_> {
-        let package = &self.report.package;
+        let package = &self.report.package.identity;
         let evidence = &self.report.dependencies;
         let query = &self.query;
         let version = package.version.as_deref();
@@ -262,6 +264,7 @@ impl DependencyOutcome {
             registry: package.registry.to_ascii_lowercase(),
             name: &package.name,
             version,
+            registry_repository: self.report.package.registry_repository.as_ref(),
             requested_version: query
                 .target
                 .version
