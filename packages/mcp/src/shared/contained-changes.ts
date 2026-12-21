@@ -126,8 +126,12 @@ const pendingChecks = new Set([
 
 const manualActions = new Map([
   ["RELEASE_COMMIT_UNKNOWN", "the commit behind the public release"],
-  ["REPOSITORY_CHANGED", "the repository address"],
+  ["REPOSITORY_CHANGED", "the repository address and owner"],
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
+  [
+    "PULL_NOT_MERGED",
+    "for a replacement of the linked pull request, which closed without merging",
+  ],
   [
     "MERGE_UNVERIFIED",
     "the pull request's access, merge status and destination",
@@ -284,22 +288,36 @@ export function containedChangeLines(
   const singleItem = (item: CompactItem): string =>
     `${release} contains a linked change: ${itemText(item, finding)}.`;
   if (verbose) {
+    // Sources that link the same change share one entry; a patch marking wins.
+    const sameChange = new Map<string, CompactItem[]>();
     for (const item of items) {
-      lines.push(singleItem(item));
+      const key = `${item.kind}:${item.containedCommitSha}`;
+      sameChange.set(key, [...(sameChange.get(key) ?? []), item]);
+    }
+    for (const group of sameChange.values()) {
+      const [first] = group;
+      if (!first) continue;
+      lines.push(
+        singleItem(
+          group.find(({ referenceRole }) => referenceRole === "PATCH") ?? first,
+        ),
+      );
       const links = new Map<string, string>();
-      for (const [label, url] of [
-        ["Commit", item.commitUrl],
-        ["Reference", item.referenceUrl],
-        ["Backport", item.backportUrl],
-        [
-          "Advisory",
-          item.sourceUrl && !listedAdvisoryUrls?.has(item.sourceUrl)
-            ? item.sourceUrl
-            : undefined,
-        ],
-      ] as const) {
-        if (url && isPublicationUrl(url) && !links.has(url))
-          links.set(url, label);
+      for (const item of group) {
+        for (const [label, url] of [
+          ["Commit", item.commitUrl],
+          ["Reference", item.referenceUrl],
+          ["Backport", item.backportUrl],
+          [
+            "Advisory",
+            item.sourceUrl && !listedAdvisoryUrls?.has(item.sourceUrl)
+              ? item.sourceUrl
+              : undefined,
+          ],
+        ] as const) {
+          if (url && isPublicationUrl(url) && !links.has(url))
+            links.set(url, label);
+        }
       }
       for (const [url, label] of links) lines.push(`${label}: ${url}`);
     }

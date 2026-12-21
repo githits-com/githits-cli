@@ -60,6 +60,33 @@ it("keeps compact observations to one line and expands every item and link in ve
   }
 });
 
+it("shows one verbose entry when several sources link the same change", () => {
+  const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
+  const related = {
+    ...item,
+    kind: "LINKED_COMMIT",
+    referenceRole: "RELATED",
+    linkedCommitSha: contained,
+    sourceUrl: "https://example.test/advisory-related",
+  };
+  const patch = {
+    ...related,
+    sourceId: "CVE-same",
+    referenceRole: "PATCH",
+    sourceUrl: "https://example.test/advisory-patch",
+  };
+  expect(
+    containedChangeLines({ items: [related, patch] }, true, finding),
+  ).toEqual([
+    "Release contains a linked change: commit bbbbbbbb (marked as patch).",
+    `Commit: ${item.commitUrl}`,
+    `Reference: ${item.referenceUrl}`,
+    `Backport: ${item.backportUrl}`,
+    "Advisory: https://example.test/advisory-related",
+    "Advisory: https://example.test/advisory-patch",
+  ]);
+});
+
 it("keeps distinct sources and suppresses matching IDs and aliases in text", () => {
   const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
   const text = (sourceId: string, referenceRole: string): string =>
@@ -92,8 +119,12 @@ it.each([
 
 it.each([
   ["RELEASE_COMMIT_UNKNOWN", "the commit behind the public release"],
-  ["REPOSITORY_CHANGED", "the repository address"],
+  ["REPOSITORY_CHANGED", "the repository address and owner"],
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
+  [
+    "PULL_NOT_MERGED",
+    "for a replacement of the linked pull request, which closed without merging",
+  ],
   [
     "MERGE_UNVERIFIED",
     "the pull request's access, merge status and destination",
