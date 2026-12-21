@@ -197,12 +197,6 @@ Commit the downloaded file unchanged; never generate it on Windows or from a
 CRLF checkout. The lock commit itself changes only `plugins/claude`, which is
 not packed, so it does not invalidate the lock.
 
-`workflow_dispatch` needs the workflow file on the default branch, so the
-dispatch works only once `.github/workflows/claude-plugin-lock.yml` is on
-`main`. When it is not, lock a release after publication instead:
-`bun run scripts/generate-claude-plugin-lock.ts --source registry` locks the
-published version, which needs no Linux pack.
-
 The Claude marketplace file on `main` installs the plugin from `main`. Between
 the release merge and npm publication, the lock names a version npm does not
 have yet: the plugin still loads, but installing its CLI dependency fails until
