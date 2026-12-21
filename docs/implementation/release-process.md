@@ -157,7 +157,7 @@ For each artifact being released:
 5. Delete every consumed fragment. Leave fragments unrelated to the artifacts
    being released untouched, and never partially consume a cross-artifact
    fragment. Make release-branch skill updates, such as `githits-onboarding`,
-   now.
+   now, then run `bun run plugins:generate` and commit the generated copies.
 6. For a root `githits` release, lock the Claude plugin's pinned CLI after
    every other change to packed files. See
    [Claude plugin lock](#claude-plugin-lock). An `@githits/mcp`-only release
@@ -197,10 +197,17 @@ Commit the downloaded file unchanged; never generate it on Windows or from a
 CRLF checkout. The lock commit itself changes only `plugins/claude`, which is
 not packed, so it does not invalidate the lock.
 
+`workflow_dispatch` needs the workflow file on the default branch, so the
+dispatch works only once `.github/workflows/claude-plugin-lock.yml` is on
+`main`. When it is not, lock a release after publication instead:
+`bun run scripts/generate-claude-plugin-lock.ts --source registry` locks the
+published version, which needs no Linux pack.
+
 The Claude marketplace file on `main` installs the plugin from `main`. Between
 the release merge and npm publication, the lock names a version npm does not
-have yet, so plugin installs from this repository fail until the package is
-published. Publish promptly once the `Main` run passes.
+have yet: the plugin still loads, but installing its CLI dependency fails until
+publication, and users then update the plugin to retry. Keep the window short by
+publishing once the `Main` run, tag and publication approvals allow it.
 
 The release workflow then requires the built tree to pack to the locked
 integrity, publishes that tree with `--ignore-scripts` (no rebuild, `gitHead`
