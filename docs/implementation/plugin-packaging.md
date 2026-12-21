@@ -238,7 +238,7 @@ is installed or updated. `plugins:check` validates the lock offline
 (`scripts/claude-plugin-lock.ts`); generation only warns while a release bump
 waits for its lock. `scripts/generate-claude-plugin-lock.ts --source registry`
 locks a published version. A release locks its own tarball before publication;
-see [release preparation](./release-process.md#release-preparation).
+see [Claude plugin lock](./release-process.md#claude-plugin-lock).
 
 The generator copies the canonical skills and references byte-for-byte, except
 for that version pin, and renders the plugin README. Edit the generator or canonical inputs, never the

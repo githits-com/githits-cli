@@ -146,16 +146,6 @@ For each artifact being released:
    Run `bun run plugins:check` to detect drift. CI also verifies the resolved
    host version with locked Cargo metadata before compiling. The tools crate
    keeps its own version.
-   For a root release, then lock the Claude plugin's pinned CLI: push the
-   preparation branch, run `gh workflow run claude-plugin-lock.yml --ref <branch>`,
-   and commit the `claude-plugin-lock` artifact as
-   `plugins/claude/package-lock.json`. Then run `bun run plugins:generate`
-   again, because the plugin README states the locked dependency count. The
-   workflow packs the release on Linux from an LF checkout, so the lock fixes
-   the exact bytes the release uploads; `plugins:check` fails until the lock
-   matches the new version. The release workflow requires the built tree to
-   pack to the locked integrity, publishes that tree with `--ignore-scripts`
-   (no rebuild, `gitHead` kept), and checks the registry copy afterwards.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
@@ -168,6 +158,46 @@ For each artifact being released:
    fragment.
 6. Run the release skill checklist, package validation, tests, build, and the
    smoke or agent evaluations required by the changed surfaces.
+7. For a root `githits` release, lock the Claude plugin's pinned CLI last. See
+   [Claude plugin lock](#claude-plugin-lock). An `@githits/mcp`-only release
+   skips this step.
+
+### Claude plugin lock
+
+The Claude plugin installs the exact `githits` release from
+`plugins/claude/package-lock.json` (see
+[plugin packaging](plugin-packaging.md)). The lock records the sha512 integrity
+of the release tarball and of every dependency, so it is written during release
+preparation, before publication, and ships in the release commit.
+
+The tarball contains `dist`, `skills`, the plugin and registry manifests and the
+agent guidance files listed in root `package.json#files`. Any later commit that
+changes them, including release-branch skill updates and reconciliation with
+`main`, changes the tarball and needs a new lock. Lock after every other
+release-preparation commit:
+
+```bash
+git push origin <branch>
+gh workflow run claude-plugin-lock.yml --ref <branch>
+gh run list --workflow claude-plugin-lock.yml --branch <branch> --limit 1
+gh run watch <run-id>
+gh run download <run-id> --name claude-plugin-lock --dir plugins/claude
+bun run plugins:generate   # README states the locked dependency count
+bun run plugins:check
+git add plugins/claude/package-lock.json plugins/claude/README.md
+```
+
+The workflow builds and packs on Linux from an LF checkout, as the release
+workflow does. Commit the downloaded file unchanged; never generate it on
+Windows or from a CRLF checkout. `plugins:check` fails while the lock names
+another version. Confirm that the workflow ran on the release PR head.
+
+The release workflow then requires the built tree to pack to the locked
+integrity, publishes that tree with `--ignore-scripts` (no rebuild, `gitHead`
+kept) and checks the registry copy against the lock. A mismatch stops the
+release before or after upload; after upload, the version is spent and the
+fix is a new patch release. `bun run scripts/verify-claude-plugin-lock.ts
+registry` repeats the registry check locally.
 
 The release-boundary tests validate fragment names, front matter, and body
 shape during development, and require release sections for the versions
