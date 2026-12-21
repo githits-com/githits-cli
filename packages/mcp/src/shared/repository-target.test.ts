@@ -21,6 +21,62 @@ describe("formatRepositoryTarget", () => {
   });
 });
 
+describe("repository URLs with backend-owned host admission", () => {
+  it.each([
+    "https://gitlab.gnome.org/GNOME/pygobject",
+    "https://git.example.org/a/b",
+    "https://git.kernel.org.example/pub/scm/git/git.git",
+    "https://kernel.org/pub/scm/git/git.git",
+    "https://googlesource.com/time",
+    "https://go.googlesource.com.evil.test/time",
+    "https://evilgooglesource.com/time",
+    "https://go.googlesource.com./time",
+    "https://example.com/owner/repo",
+    "https://gitlab.example.com/group/project",
+    "https://git.launchpad.net.evil.test/~Owner/+git/Repo",
+  ])("forwards and replays %s without inferring a provider", (repoUrl) => {
+    const gitRef = "refs/heads/Release@latest";
+    expect(parseRepositoryTargetSpec(`${repoUrl}@${gitRef}`)).toEqual({
+      repoUrl,
+      gitRef,
+    });
+    expect(formatRepositoryTarget(repoUrl, gitRef)).toBe(
+      `${repoUrl}@${gitRef}`,
+    );
+  });
+
+  it.each([
+    "git@gitlab.gnome.org:GNOME/pygobject@v1",
+    "ssh://git@gitlab.gnome.org/GNOME/pygobject@v1",
+    "ssh://git@gitlab.gnome.org:22/GNOME/pygobject@v1",
+  ])("normalizes the Git clone URL %s", (target) => {
+    expect(parseRepositoryTargetSpec(target)).toEqual({
+      repoUrl: "https://gitlab.gnome.org/GNOME/pygobject",
+      gitRef: "v1",
+    });
+  });
+
+  it.each([
+    "http://git.example.org/a/b",
+    "https://git.example.org:443/a/b",
+    "https://git.example.org:8443/a/b",
+    "https://git.example.org:/a/b",
+    "https://user:password@git.example.org/a/b",
+    "https://git .example.org/a/b",
+    "https://git.example.org/a b",
+    "https://git.example.org/a//b",
+    "https://git.example.org/a/%2E%2E/b",
+    "https://git.example.org/a%2Fb",
+    "https://git.example.org/a/%GG",
+    "https://git.example.org/a/b?query",
+    "https://git.example.org/a/b#fragment",
+    "ssh://other@git.example.org/a/b",
+    "ssh://git@git.example.org:2222/a/b",
+  ])("rejects malformed or unsupported syntax in %s", (target) => {
+    expect(() => parseRepositoryTargetSpec(target)).toThrow();
+  });
+});
+
 describe("kernel.org HTTPS origins", () => {
   const root = "https://git.kernel.org/pub/scm";
   const git = `${root}/git/git.git`;
@@ -66,8 +122,6 @@ describe("kernel.org HTTPS origins", () => {
       "https://git.kernel.org:443",
       "https://git.kernel.org:",
       "https://git.kernel.org:8443",
-      "https://git.kernel.org.example",
-      "https://kernel.org",
       "https://%67it.kernel.org",
       "https://user@git.kernel.org",
     ].map((origin) => `${origin}/pub/scm/git/git.git`),
@@ -156,15 +210,11 @@ describe("Googlesource HTTPS repository grammar", () => {
     "git+https://go.googlesource.com/time",
     "googlesource:go/time",
     "go.googlesource.com/time",
-    "https://googlesource.com/time",
-    "https://go.googlesource.com.evil.test/time",
-    "https://evilgooglesource.com/time",
     "https://-go.googlesource.com/time",
     "https://go-.googlesource.com/time",
     "https://go..googlesource.com/time",
     `https://${"a".repeat(64)}.googlesource.com/time`,
     `https://${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(47)}.googlesource.com/time`,
-    "https://go.googlesource.com./time",
     "https://%67o.googlesource.com/time",
     "https://go%2egooglesource.com/time",
     "https://gö.googlesource.com/time",
@@ -299,8 +349,6 @@ describe("direct repository grammar", () => {
     "gitlab.com/group/project",
     "http://codeberg.org/owner/repo",
     "http://gitlab.com/group/project",
-    "https://example.com/owner/repo",
-    "https://gitlab.example.com/group/project",
     "https://user:password@codeberg.org/owner/repo",
     "https://gitlab.com:8443/group/project",
     "codeberg:owner/repo/src/branch/main",
@@ -519,7 +567,6 @@ describe("Launchpad repository grammar", () => {
     "https://git.launchpad.net:/~Owner/+git/Repo",
     "ssh://git@git.launchpad.net/~Owner/+git/Repo",
     "git+https://git.launchpad.net/~Owner/+git/Repo",
-    "https://git.launchpad.net.evil.test/~Owner/+git/Repo",
     "git://git.launchpad.net/Project",
     "git://git.launchpad.net/~Owner/Project",
     "git://git.launchpad.net:9418/Distro/+source/Source",

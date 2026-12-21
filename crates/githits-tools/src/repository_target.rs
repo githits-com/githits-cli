@@ -18,7 +18,7 @@ impl RepositoryTarget {
 
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
-    LegacyRef { url: String, original: String },
+    LegacyRef { original: String },
 }
 
 impl From<ToolError> for RepositoryTargetError {
@@ -68,6 +68,20 @@ pub(crate) fn parse_repository_target(
             ));
         }
     }
+    if let Some((host, path)) = spec
+        .get(..10)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("ssh://git@"))
+        .and_then(|_| spec[10..].split_once('/'))
+        .map(|(authority, path)| (authority.strip_suffix(":22").unwrap_or(authority), path))
+        .or_else(|| {
+            spec.get(..4)
+                .filter(|prefix| prefix.eq_ignore_ascii_case("git@"))?;
+            spec[4..].split_once(':')
+        })
+        .filter(|(host, _)| !host.is_empty() && !host.contains([':', '/']))
+    {
+        return Some(parse_url(&format!("https://{host}/{path}"), spec));
+    }
     if lowercase.starts_with("github.com/") {
         return Some(parse_url(&format!("https://{spec}"), spec));
     }
@@ -97,9 +111,12 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     }
     if authority
         .chars()
-        .any(|ch| ch.is_whitespace() || matches!(ch, '\\' | '?' | '#'))
+        .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '\\' | '?' | '#'))
     {
         return Err(invalid().into());
+    }
+    if authority.ends_with(':') {
+        return Err(ToolError::argument("Repository ports must be nonempty.").into());
     }
     let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| invalid())?;
     let host = url.host_str().ok_or_else(invalid)?;
@@ -110,9 +127,7 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     let google = host
         .strip_suffix(".googlesource.com")
         .is_some_and(|subdomain| {
-            host.len() <= 253
-                && authority.eq_ignore_ascii_case(host)
-                && subdomain.split('.').all(|label| valid_dns_label(label, 63))
+            host.len() <= 253 && subdomain.split('.').all(|label| valid_dns_label(label, 63))
         });
     let (provider, prefix, form) = match host {
         "github.com" => ("GitHub", Some("github:"), "owner/repo"),
@@ -120,7 +135,8 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         "gitlab.com" => ("GitLab", Some("gitlab:"), "group[/subgroup...]/project"),
         "git.launchpad.net" => ("Launchpad", None, ""),
         "git.kernel.org" => ("kernel.org", None, "pub/scm/<namespace...>/<project>.git"),
-        _ => ("Googlesource", None, "project[/subproject...]"),
+        _ if google => ("Googlesource", None, "project[/subproject...]"),
+        _ => ("Public", None, ""),
     };
     let guidance = match (provider, prefix) {
         ("Launchpad", _) => {
@@ -129,29 +145,52 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         (_, Some(prefix)) => {
             format!("Use {prefix}{form} with optional @gitRef, or https://{host}/{form}.")
         }
+        ("Public", _) => "Use a full HTTPS repository URL with optional @gitRef.".into(),
         _ => format!("Use https://{host}/{form} with optional @gitRef."),
     };
     let with_guidance = |message: &str| {
         RepositoryTargetError::Invalid(ToolError::argument(format!("{message} {guidance}")))
     };
-    // URL parsing folds case and default ports. This provider requires a literal origin.
-    if host == "git.kernel.org" && !raw.starts_with("https://git.kernel.org/") {
-        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
+    if url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)) {
+        return Err(ToolError::argument(
+            "Repository URL targets must not include nondefault ports.",
+        )
+        .into());
     }
-    let supported = matches!(
-        host,
-        "github.com" | "codeberg.org" | "gitlab.com" | "git.launchpad.net" | "git.kernel.org"
-    ) || google;
-    if !supported || (url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)))
+    if provider == "Public"
+        && (!authority.eq_ignore_ascii_case(host)
+            || (!host.starts_with('[')
+                && (host.len() > 253
+                    || !host
+                        .strip_suffix('.')
+                        .unwrap_or(host)
+                        .split('.')
+                        .all(|label| valid_dns_label(label, 63)))))
     {
         return Err(ToolError::argument(
-            "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource and kernel.org URLs do not accept any explicit port.",
-        ).into());
+            "Use a valid HTTPS repository hostname without an explicit port.",
+        )
+        .into());
     }
-    if host == "git.launchpad.net" && authority.ends_with(':') {
-        return Err(with_guidance("Repository ports must be nonempty."));
+    if google && !authority.eq_ignore_ascii_case(host) {
+        return Err(ToolError::argument(
+            "Use a valid Googlesource HTTPS hostname without an explicit port.",
+        )
+        .into());
     }
-    if url.scheme() == "http" && host != "github.com" {
+    let ssh = original
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ssh://git@"))
+        || original
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("git@"));
+    // URL parsing folds case and default ports. This provider requires a literal origin.
+    if host == "git.kernel.org" && (ssh || !raw.starts_with("https://git.kernel.org/")) {
+        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
+    }
+    if (url.scheme() == "http" && host != "github.com")
+        || (ssh && (google || host == "git.launchpad.net"))
+    {
         return Err(with_guidance(&format!(
             "{provider} repository URLs require HTTPS."
         )));
@@ -175,10 +214,9 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         if !fragment.is_empty()
             && !fragment.contains('#')
             && !before.contains('@')
-            && let Some(path) = normalized_path(host, url.scheme(), before)?
+            && normalized_path(host, url.scheme(), before)?.is_some()
         {
             return Err(RepositoryTargetError::LegacyRef {
-                url: format!("https://{host}/{path}"),
                 original: original.to_owned(),
             });
         }
@@ -195,6 +233,7 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     let path = normalized_path(host, url.scheme(), path)?.ok_or_else(|| match host {
         "git.launchpad.net" => with_guidance("Invalid Launchpad Git target."),
         "github.com" if path.strip_suffix('/').unwrap_or(path).split('/').count() == 2 => with_guidance("Repository URL targets must use a valid GitHub repository name."),
+        _ if provider == "Public" => with_guidance("Repository URL targets must include a valid repository path."),
         _ => with_guidance(&format!("Repository URL targets must point to {host}/{form}; pass refs with @gitRef. {provider} web subpaths are not repository targets.")),
     })?;
     Ok(RepositoryTarget {
@@ -245,17 +284,18 @@ fn normalized_path(host: &str, scheme: &str, path: &str) -> Result<Option<String
         }
         "gitlab.com" => valid_gitlab_path(&parts),
         "git.launchpad.net" => valid_launchpad_path(&parts, scheme == "https"),
-        _ => {
+        _ if google => {
             parts.iter().all(|part| valid_component(part))
                 && !parts.last().is_some_and(|part| part.ends_with(".git"))
         }
+        _ => parts.iter().all(|part| valid_generic_component(part)),
     };
     Ok(valid.then(|| parts.join("/")))
 }
 
 fn invalid() -> ToolError {
     ToolError::argument(
-        "Repository target must be github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, launchpad:~owner/+git/repo, or an approved full HTTPS URL, with optional @gitRef suffix.",
+        "Repository target must be github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, launchpad:~owner/+git/repo, or a full HTTPS repository URL, with optional @gitRef suffix.",
     )
 }
 
@@ -283,6 +323,20 @@ fn valid_component(value: &str) -> bool {
         && value
             .bytes()
             .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+}
+
+/// Validate URL syntax without applying a particular provider's path grammar.
+fn valid_generic_component(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || b"._~!$&'()*+,;=:@-%".contains(&ch))
+        && decode_component(part).is_ok_and(|decoded| {
+            !matches!(decoded.as_str(), "." | "..")
+                && !decoded
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\'))
+        })
 }
 
 fn valid_gitlab_path(parts: &[&str]) -> bool {
@@ -360,4 +414,66 @@ fn decode_component(value: &str) -> Result<String, ToolError> {
         }
     }
     String::from_utf8(decoded).map_err(|_| error())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forwards_repository_urls_and_normalizes_git_clone_forms() {
+        for (target, url) in [
+            (
+                "https://git.example.org/a/b@main",
+                "https://git.example.org/a/b",
+            ),
+            (
+                "https://gitlab.gnome.org/GNOME/pygobject@main",
+                "https://gitlab.gnome.org/GNOME/pygobject",
+            ),
+            (
+                "https://go.googlesource.com.example/Repo.git@main",
+                "https://go.googlesource.com.example/Repo.git",
+            ),
+            (
+                "git@gitlab.gnome.org:GNOME/pygobject@main",
+                "https://gitlab.gnome.org/GNOME/pygobject",
+            ),
+            (
+                "ssh://git@gitlab.gnome.org:22/GNOME/pygobject@main",
+                "https://gitlab.gnome.org/GNOME/pygobject",
+            ),
+        ] {
+            let parsed = parse_repository_target(target)
+                .unwrap()
+                .map_err(ToolError::from)
+                .unwrap();
+            assert_eq!(parsed.url, url);
+            assert_eq!(parsed.git_ref.as_deref(), Some("main"));
+            assert_eq!(crate::format::repository_name(&parsed.url), url);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_generic_repository_urls() {
+        for target in [
+            "http://git.example.org/a/b",
+            "https://git.example.org:443/a/b",
+            "https://git.example.org:8443/a/b",
+            "https://git.example.org:/a/b",
+            "https://user:password@git.example.org/a/b",
+            "https://git .example.org/a/b",
+            "https://git.example.org/a b",
+            "https://git.example.org/a//b",
+            "https://git.example.org/a/%2E%2E/b",
+            "https://git.example.org/a%2Fb",
+            "https://git.example.org/a/%GG",
+            "https://git.example.org/a/b?query",
+            "https://git.example.org/a/b#fragment",
+            "ssh://other@git.example.org/a/b",
+            "ssh://git@git.example.org:2222/a/b",
+        ] {
+            assert!(validate_repository_target(target).is_err(), "{target}");
+        }
+    }
 }

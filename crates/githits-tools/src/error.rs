@@ -5,6 +5,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
 
+/// The backend reports repository URL validation under its generic validation code.
+pub(crate) fn repository_url_validation_action(message: &str) -> Option<&'static str> {
+    (message == "Repository target must be a supported public URL.").then_some(
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+    )
+}
+
 /// A tool failure shared by CLI and MCP adapters. Hosts supply local
 /// authentication and command-specific recovery instructions.
 #[derive(Clone, Debug, Serialize)]

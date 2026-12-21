@@ -1,7 +1,7 @@
 use super::{DEFAULT_WAIT_MS, GrepSyntax, GrepTextOptions, MAX_GREP_TARGETS, json_output, text};
 use crate::{
     ToolError,
-    error::{source_auth, source_terms, source_transport},
+    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
     format::sanitize,
 };
 use githits_api::{GrepError, GrepPreparationIssue, GrepProblem};
@@ -75,6 +75,11 @@ fn public_problem(problem: GrepProblem, syntax: GrepSyntax) -> ToolError {
     } else {
         json!({(key):public_code})
     };
+    if code == "INVALID_ARGUMENT"
+        && let Some(action) = repository_url_validation_action(&problem.detail)
+    {
+        details["action"] = json!(action);
+    }
     if let Some(seconds) = problem.retry_after_seconds {
         details["retryAfterSeconds"] = json!(seconds);
     }

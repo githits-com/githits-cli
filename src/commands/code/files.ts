@@ -214,7 +214,7 @@ filters intersect on top.
 Addressing: <target> accepts registry:name[@version], github:org/repo[@ref], codeberg:owner/repo[@ref], gitlab:group[/subgroup...]/project[@ref],
 launchpad:~owner/+git/repo[@ref], launchpad:~owner/project/+git/repo[@ref],
 or launchpad:~owner/distro/+source/source/+git/repo[@ref] (lp:PROJECT also accepted).
-Full HTTPS repository URLs are accepted on github.com, codeberg.org, gitlab.com, git.launchpad.net, code.launchpad.net, git.kernel.org or public *.googlesource.com hosts.
+Use a full HTTPS URL for a public repository. GitHits checks whether the host is supported.
 For kernel.org use https://git.kernel.org/pub/scm/<namespace...>/<project>.git with optional @ref.
 Googlesource uses full HTTPS targets only; project case is preserved and ports are rejected.
 Launchpad also accepts lp:PROJECT and owner-scoped or distribution-source defaults.

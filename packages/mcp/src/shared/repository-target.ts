@@ -2,6 +2,9 @@ import type { CodeNavigationTarget } from "@githits/core-internal";
 import { InvalidArgumentError, KNOWN_REGISTRIES } from "./package-spec.js";
 
 const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const URL_PATH_COMPONENT =
+  /^(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+$/;
 const REPO_PATTERN = /^[A-Za-z0-9._-]+$/;
 const LAUNCHPAD_NAMESPACE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9+._-]*$/;
 
@@ -20,6 +23,21 @@ interface ProviderGrammar {
 
 function validComponent(value: string): boolean {
   return value !== "." && value !== ".." && REPO_PATTERN.test(value);
+}
+
+/** Preserve unfamiliar paths and leave provider-specific validation to the backend. */
+function validGenericPath(parts: string[]): boolean {
+  return parts.every((part) => {
+    if (!URL_PATH_COMPONENT.test(part)) return false;
+    try {
+      const decoded = decodeURIComponent(part);
+      return (
+        decoded !== "." && decoded !== ".." && !/[/\\\s\p{Cc}]/u.test(decoded)
+      );
+    } catch {
+      return false;
+    }
+  });
 }
 
 function validGithubPath(parts: string[]): boolean {
@@ -123,12 +141,12 @@ function validLaunchpadDefaultPath(parts: string[]): boolean {
 /** Normalize provider identity only after splitting the raw ref suffix. */
 function repositoryPathParts(
   path: string,
-  provider: ProviderGrammar,
+  provider: ProviderGrammar | undefined,
 ): string[] {
-  if (provider.name === "Googlesource")
+  if (provider?.name === "Googlesource")
     return path.replace(/\.git$/, "").split("/");
   const parts = path.split("/");
-  if (provider.prefix !== "launchpad:") return parts;
+  if (provider?.prefix !== "launchpad:") return parts;
   try {
     // Component validators reject decoded separators, controls and double encoding.
     return parts.map((part) => decodeURIComponent(part));
@@ -139,7 +157,7 @@ function repositoryPathParts(
   }
 }
 
-/** Single authority for direct repository hosts, aliases, and path grammar. */
+/** Provider-specific aliases, shorthands and path grammar. */
 const PROVIDERS: readonly ProviderGrammar[] = Object.freeze([
   Object.freeze({
     prefix: "github:",
@@ -199,9 +217,7 @@ function repositoryProvider(host: string): ProviderGrammar | undefined {
   if (
     host.length > 253 ||
     !host.endsWith(".googlesource.com") ||
-    !host
-      .split(".")
-      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+    !host.split(".").every((label) => DNS_LABEL.test(label))
   )
     return undefined;
   return {
@@ -214,7 +230,7 @@ function repositoryProvider(host: string): ProviderGrammar | undefined {
   };
 }
 const REPOSITORY_TARGET_ERROR =
-  "Repository target must be github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, launchpad:~owner/+git/repo, or an approved full HTTPS URL, with optional @gitRef suffix.";
+  "Repository target must be github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, launchpad:~owner/+git/repo, or a full HTTPS repository URL, with optional @gitRef suffix.";
 
 /** Marker for callers that migrate only the retired repository ref spelling. */
 export class LegacyRepositoryRefError extends InvalidArgumentError {}
@@ -227,6 +243,10 @@ export function normaliseRepositoryTargetSpec(
   const lower = trimmed.toLowerCase();
   if (lower.startsWith("http://") || lower.startsWith("https://"))
     return trimmed;
+  const sshAddress = /^ssh:\/\/git@([^/:]+)(?::22)?\/(.*)$/i.exec(trimmed);
+  if (sshAddress) return `https://${sshAddress[1]}/${sshAddress[2]}`;
+  const scpAddress = /^git@([^/:]+):(.*)$/i.exec(trimmed);
+  if (scpAddress) return `https://${scpAddress[1]}/${scpAddress[2]}`;
   for (const provider of PROVIDERS) {
     const prefix = [provider.prefix, ...(provider.prefixAliases ?? [])].find(
       (entry) => entry !== undefined && lower.startsWith(entry),
@@ -270,8 +290,10 @@ function parseRepositoryTarget(
     throw new InvalidArgumentError(
       "Repository URL targets must not include credentials.",
     );
-  if (/[\\?#\s]/.test(authority))
+  if (/[\\?#\s\p{Cc}]/u.test(authority))
     throw new InvalidArgumentError(REPOSITORY_TARGET_ERROR);
+  if (authority.endsWith(":"))
+    throw new InvalidArgumentError("Repository ports must be nonempty.");
   // Parse only the authority: URL handles default ports without rewriting paths.
   let url: URL;
   try {
@@ -281,57 +303,74 @@ function parseRepositoryTarget(
   }
   const host = url.hostname.toLowerCase();
   const provider = repositoryProvider(host);
+  if (url.port && !(scheme === "git" && url.port === "9418"))
+    throw new InvalidArgumentError(
+      "Repository URL targets must not include nondefault ports.",
+    );
+  // An unfamiliar origin is forwarded without folding explicit ports or
+  // ambiguous host spellings into a different repository address.
   if (
-    !provider ||
-    (url.port && !(scheme === "git" && url.port === "9418")) ||
-    // Reject ports and encoded/Unicode authorities before URL can erase intent.
-    (provider.name === "Googlesource" && authority.toLowerCase() !== host)
+    !provider &&
+    (authority.toLowerCase() !== host ||
+      (!host.startsWith("[") &&
+        (host.length > 253 ||
+          !host
+            .replace(/\.$/, "")
+            .split(".")
+            .every((label) => DNS_LABEL.test(label)))))
   )
     throw new InvalidArgumentError(
-      "Repository URL targets must use github.com, codeberg.org, gitlab.com, git.launchpad.net (code.launchpad.net also accepted), git.kernel.org, or a public *.googlesource.com host; unsupported/self-hosted hosts and nondefault ports are not accepted. Googlesource URLs do not accept any explicit port.",
+      "Use a valid HTTPS repository hostname without an explicit port.",
     );
-  const guidance =
-    provider.prefix === "launchpad:"
+  if (provider?.name === "Googlesource" && authority.toLowerCase() !== host)
+    throw new InvalidArgumentError(
+      "Use a valid Googlesource HTTPS hostname without an explicit port.",
+    );
+  const guidance = !provider
+    ? "Use a full HTTPS repository URL with optional @gitRef."
+    : provider.prefix === "launchpad:"
       ? "Use lp:PROJECT or lp:~owner/project/+git/repo, with optional @ref."
       : provider.prefix
         ? `Use ${provider.prefix}${provider.path} with optional @gitRef, or https://${provider.host}/${provider.path}.`
         : `Use https://${provider.host}/${provider.path} with optional @gitRef.`;
-  // URL folds host case and default ports. Check the original spelling, and
-  // keep a trailing slash visible to the kernel.org path validator.
+  const ssh = /^(?:ssh:\/\/|git@)/i.test(spec.trim());
+  // Kernel.org requires the literal HTTPS origin, before case and port folding.
   if (
-    provider.host === "git.kernel.org" &&
-    !normalised.startsWith(`https://${provider.host}/`)
+    provider?.host === "git.kernel.org" &&
+    (ssh || !normalised.startsWith(`https://${provider.host}/`))
   )
     throw new InvalidArgumentError(
       `Expected an exact kernel.org HTTPS origin. ${guidance}`,
     );
+  if (
+    (scheme === "http" && !provider?.allowHttp) ||
+    (ssh &&
+      (provider?.name === "Googlesource" || provider?.prefix === "launchpad:"))
+  )
+    throw new InvalidArgumentError(
+      `${provider?.name ?? "Public"} repository URLs require HTTPS. ${guidance}`,
+    );
   const validPath = (parts: string[]): boolean =>
-    provider.validatePath(parts) ||
-    (provider.prefix === "launchpad:" &&
-      mode === "target" &&
-      scheme === "https" &&
-      validLaunchpadDefaultPath(parts));
-  if (provider.prefix === "launchpad:" && authority.endsWith(":"))
-    throw new InvalidArgumentError(
-      `Repository ports must be nonempty. ${guidance}`,
-    );
-  if (scheme === "http" && !provider.allowHttp)
-    throw new InvalidArgumentError(
-      `${provider.name} repository URLs require HTTPS. ${guidance}`,
-    );
+    provider
+      ? provider.validatePath(parts) ||
+        (provider.prefix === "launchpad:" &&
+          mode === "target" &&
+          scheme === "https" &&
+          validLaunchpadDefaultPath(parts))
+      : validGenericPath(parts);
   if (rawPath.includes("?"))
     throw new InvalidArgumentError(
       `Repository URL targets must not include query parameters. ${guidance}`,
     );
   if (
-    provider.prefix === "github:" &&
+    provider?.prefix === "github:" &&
     !GITHUB_OWNER_PATTERN.test(rawPath.split("/")[0]!)
   )
     throw new InvalidArgumentError(
       `Repository URL targets must use a valid GitHub owner name. ${guidance}`,
     );
   const cleanPath = (path: string): string =>
-    provider.host === "git.kernel.org" ? path : path.replace(/\/$/, "");
+    provider?.host === "git.kernel.org" ? path : path.replace(/\/$/, "");
   const hash = rawPath.indexOf("#");
   const at = mode === "target" ? rawPath.indexOf("@") : -1;
   if (hash !== -1) {
@@ -367,19 +406,23 @@ function parseRepositoryTarget(
     );
   const parts = repositoryPathParts(path, provider);
   if (!validPath(parts)) {
-    if (provider.prefix === "launchpad:")
+    if (provider?.prefix === "launchpad:")
       throw new InvalidArgumentError(
         `Invalid Launchpad Git target. ${guidance}`,
       );
-    if (provider.prefix === "github:" && parts.length === 2)
+    if (provider?.prefix === "github:" && parts.length === 2)
       throw new InvalidArgumentError(
         `Repository URL targets must use a valid GitHub repository name. ${guidance}`,
+      );
+    if (!provider)
+      throw new InvalidArgumentError(
+        `Repository URL targets must include a valid repository path. ${guidance}`,
       );
     throw new InvalidArgumentError(
       `Repository URL targets must point to ${provider.host}/${provider.path}; pass refs with @gitRef. ${provider.name} web subpaths are not repository targets. ${guidance}`,
     );
   }
-  const repoUrl = `https://${provider.host}/${parts.join("/")}`;
+  const repoUrl = `https://${provider?.host ?? host}/${parts.join("/")}`;
   return gitRef === undefined ? { repoUrl } : { repoUrl, gitRef };
 }
 
@@ -393,7 +436,7 @@ export function isCanonicalRepositoryUrl(repoUrl: string): boolean {
   }
 }
 
-/** Format only validated repository identities; unknown URLs remain unchanged. */
+/** Compact familiar repository identities and retain other HTTPS origins. */
 export function formatRepositoryTarget(
   repoUrl: string,
   gitRef?: string,
@@ -403,13 +446,13 @@ export function formatRepositoryTarget(
     const parsed = parseRepositoryTarget(repoUrl, "url");
     if (parsed.repoUrl && parsed.gitRef === undefined) {
       const url = new URL(parsed.repoUrl);
-      const provider = repositoryProvider(url.host)!;
-      compact = provider.prefix
+      const provider = repositoryProvider(url.host);
+      compact = provider?.prefix
         ? `${provider.prefix}${url.pathname.slice(1).replaceAll("@", "%40")}`
-        : parsed.repoUrl;
+        : parsed.repoUrl.replaceAll("@", "%40");
     }
   } catch {
-    /* Keep unsupported backend identities lossless. */
+    /* Keep other backend identities lossless. */
   }
   return gitRef ? `${compact}@${gitRef}` : compact;
 }
@@ -483,6 +526,6 @@ export function buildInvalidTargetSpecError(
   return new InvalidArgumentError(
     `${prefix}Expected package target <registry>:<name>[@<version>] (supported registries: ${KNOWN_REGISTRIES.join(
       ", ",
-    )}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (approved full HTTPS URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).`,
+    )}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (full HTTPS repository URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).`,
   );
 }

@@ -1,7 +1,7 @@
 use super::{DEFAULT_LIST_WAIT_MS, ListSyntax, ListTextOptions, output};
 use crate::{
     Format, ToolError,
-    error::{source_auth, source_terms, source_transport},
+    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
     format::{repository_name, shell_quote, source::alternatives},
     indexing,
 };
@@ -70,11 +70,17 @@ pub(super) fn map(
     }
     let mut message = common.detail.clone();
     match code {
-        "INVALID_ARGUMENT" => message.push_str(if request.after.is_some() {
-            " Retry once without `after`; if validation still fails, correct the request."
-        } else {
-            " Correct the request and try again."
-        }),
+        "INVALID_ARGUMENT" => {
+            if let Some(action) = repository_url_validation_action(&message) {
+                details["action"] = json!(action);
+            } else {
+                message.push_str(if request.after.is_some() {
+                    " Retry once without `after`; if validation still fails, correct the request."
+                } else {
+                    " Correct the request and try again."
+                });
+            }
+        }
         "INDEXING" => {
             if let Some(label) = &problem.package {
                 details["package"] = json!(label);

@@ -410,24 +410,6 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
             " ..2",
             "endpoints must not be empty",
         ),
-        (
-            Some("launchpad:launchpad"),
-            None,
-            "1..2",
-            "supports GitHub, GitLab, and Codeberg",
-        ),
-        (
-            None,
-            Some("https://git.kernel.org/pub/scm/git/git.git"),
-            "HEAD..HEAD",
-            "supports GitHub, GitLab, and Codeberg",
-        ),
-        (
-            None,
-            Some("https://android.googlesource.com/platform/system/core"),
-            "HEAD..HEAD",
-            "supports GitHub, GitLab, and Codeberg",
-        ),
     ] {
         let error = CodeDiffQuery::prepare_cli(target, url, range, CodeDiffOptions::default())
             .err()
@@ -459,24 +441,28 @@ fn validates_cli_and_mcp_coordinates_before_a_request() {
 }
 
 #[test]
-fn kernel_org_provider_limit_precedes_ref_corrections() {
-    for suffix in ["@main", "#v2.48.0"] {
-        let target = format!("https://git.kernel.org/pub/scm/git/git.git{suffix}");
-        let cli =
-            CodeDiffQuery::prepare_cli(None, Some(&target), "1..2", CodeDiffOptions::default());
-        let tool = mcp(json!({"target":target,"from":"1","to":"2"})).prepare();
-        for result in [cli, tool] {
-            let error = result.err().unwrap();
-            assert_eq!(
-                error.message,
-                "The public code diff API supports GitHub, GitLab, and Codeberg repository targets."
-            );
-        }
+fn repository_host_support_is_left_to_the_public_api() {
+    for target in [
+        "https://gitlab.gnome.org/GNOME/pygobject",
+        "https://git.example.org/a/b",
+        "launchpad:launchpad",
+        "https://git.kernel.org/pub/scm/git/git.git",
+        "https://android.googlesource.com/platform/system/core",
+    ] {
+        let cli = CodeDiffQuery::prepare_cli(
+            None,
+            Some(target),
+            "HEAD..HEAD",
+            CodeDiffOptions::default(),
+        );
+        let tool = mcp(json!({"target":target,"from":"HEAD","to":"HEAD"})).prepare();
+        assert!(cli.is_ok(), "{target}");
+        assert!(tool.is_ok(), "{target}");
     }
 }
 
 #[test]
-fn invalid_target_guidance_lists_only_public_admissions() {
+fn invalid_target_guidance_lists_examples() {
     let error =
         CodeDiffQuery::prepare_cli(Some("invalid"), None, "1..2", CodeDiffOptions::default())
             .err()

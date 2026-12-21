@@ -5,6 +5,19 @@ import {
 } from "./format-mapped-error.js";
 
 describe("formatMappedErrorForTerminal", () => {
+  it("renders a validation error with a supplied next step", () => {
+    const message = "Repository target must be a supported public URL.";
+    const action = "Check the repository's public HTTPS clone URL.";
+    expect(
+      formatMappedErrorForTerminal({
+        code: "INVALID_ARGUMENT",
+        message,
+        retryable: false,
+        details: { action },
+      }),
+    ).toBe(`${message}\n\n${action}`);
+  });
+
   it("indents multiline pending read hints without changing their content", () => {
     expect(
       formatMappedErrorForTerminal({

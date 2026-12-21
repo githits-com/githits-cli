@@ -122,7 +122,10 @@ describe("agent skills packaging", () => {
     ]);
 
     expectContainsAll(codeReference, [
-      "Repository refs use an @ suffix and may themselves contain / and @; # is reserved for semantic fragments.",
+      "pass its full HTTPS URL",
+      "GitHits checks whether the host is supported.",
+      "Append `@ref`",
+      "Refs can contain `/` and `@`. Use `#` for semantic fragments.",
     ]);
     expectNotContainsAllIgnoringWhitespace(codeReference, [
       "Refs may contain / and @ after # or @",

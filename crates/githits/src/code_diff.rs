@@ -28,7 +28,7 @@ pub(crate) struct CodeDiffArgs {
     second: Option<String>,
     /// Repository-relative glob after --.
     third: Option<String>,
-    /// Public GitHub, GitLab, or Codeberg repository URL.
+    /// Full HTTPS URL for a public repository.
     #[arg(long)]
     repo_url: Option<String>,
     /// Emit bounded patches (default).
