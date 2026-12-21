@@ -253,11 +253,13 @@ byte-identical copies of the four canonical skills. It holds no repository
 guidance files, so `agy plugin validate --strict plugins/antigravity` reports no
 finding; CI runs that check with a pinned, checksum-verified Linux `agy`.
 
-The repository root stays a multi-tool plugin root for direct installs. Antigravity
-loads it too, but there `AGENTS.md`, `GEMINI.md`, `.mcp.json` and `mcp.json` are
-other tools' files and produce expected multi-tool warnings. A separate payload
-keeps the Marketplace bundle to the plugin's own files instead of the whole
-repository.
+The repository root stays a multi-tool plugin root for direct installs.
+Antigravity loads it as an Agent Plugins package (`mcp.json`) when its
+`enable-agent-plugins-spec` flag is on, and as a native plugin
+(`mcp_config.json`) otherwise; both load the four skills and the hosted server.
+There, `AGENTS.md` and `GEMINI.md` produce the multi-tool warnings the guide
+permits. A separate payload keeps the Marketplace bundle to the plugin's own
+files instead of the whole repository.
 
 Listing: submit the partner intake form linked from
 [Build plugins](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace),
@@ -269,9 +271,12 @@ check the catalog's `version` for `githits` after a release that changes the
 payload, and ask the Google contact from the intake reply to rebuild it.
 
 Sign-in uses the hosted server's OAuth discovery. Antigravity registers its own
-client through dynamic client registration; for Antigravity Remote Agents the
-authorization server must also accept the redirect URI
-`https://antigravity.google.com/oauth/callback`.
+client through dynamic client registration. If the authorization server
+restricts redirect URIs at registration, it must accept both
+`https://antigravity.google/oauth-callback` (App, CLI and IDE) and
+`https://antigravity.google.com/oauth/callback` (Remote Agents). Before the
+intake form, install the payload with `agy plugin install` and complete a
+browser sign-in.
 
 ## Validation
 
