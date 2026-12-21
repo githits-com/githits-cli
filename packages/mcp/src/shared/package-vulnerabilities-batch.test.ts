@@ -30,61 +30,73 @@ it("wraps narrow batch prose without splitting the single-pin retry", async () =
   );
 });
 
-it("names the shorter side of each bundled component comparison", async () => {
-  const installed = ["brace-expansion", "diff", "tar"];
-  const service = createMockPackageIntelligenceService({
-    packageVulnerabilitiesBatch: async () => [
-      {
-        assessment: {
-          version: "1",
-          assessmentStatus: "affected",
-          assessmentComplete: true,
-          assessmentReasons: [],
-          coverageGaps: [],
-          affectedVulnerabilityCount: 0,
-          unknownVulnerabilityCount: 0,
-          upgradePaths: [],
-          findings: [],
-          bundledAdvisoryGroups: installed.map((component) => ({
-            component,
-            componentVersion: "1",
-            platform: "any",
-            uncertaintyFlags: [],
-            advisoryIds: [`GHSA-${component}`],
-            componentSeveritySummary: { highestScore: null },
-          })),
-          bundledUpgradeGuidance: {
-            status: "NO_VERIFIED_REPLACEMENT",
+it.each([
+  {
+    fixed: ["brace-expansion", "diff"],
+    summary: "fixes 2 of 3 components; still affected or unresolved: tar",
+  },
+  { fixed: ["diff"], summary: "fixes 1 of 3 components: diff" },
+  { fixed: [], summary: "fixes 0 of 3 components | some advisories fixed" },
+])(
+  "summarizes bundled component fixes as $summary",
+  async ({ fixed, summary }) => {
+    const installed = ["brace-expansion", "diff", "tar"];
+    const fixedNames = new Set<string>(fixed);
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "1",
+            assessmentStatus: "affected",
+            assessmentComplete: true,
+            assessmentReasons: [],
             coverageGaps: [],
-            candidates: [
-              { version: "2", fixed: ["brace-expansion", "diff"] },
-              { version: "1.1", fixed: ["diff"] },
-            ].map(({ version, fixed }) => ({
-              version,
-              status: "PARTIAL",
-              requiredGlibcVersion: null,
-              coverageGaps: [],
-              components: installed.map((component) => ({
-                component,
-                fixesComponent: fixed.includes(component),
-              })),
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+            bundledAdvisoryGroups: installed.map((component) => ({
+              component,
+              componentVersion: "1",
+              platform: "any",
+              uncertaintyFlags: [],
+              advisoryIds: [`GHSA-${component}-a`, `GHSA-${component}-b`],
+              componentSeveritySummary: { highestScore: null },
             })),
+            bundledUpgradeGuidance: {
+              status: "NO_VERIFIED_REPLACEMENT",
+              coverageGaps: [],
+              candidates: [
+                {
+                  version: "2",
+                  status: "PARTIAL",
+                  requiredGlibcVersion: null,
+                  coverageGaps: [],
+                  components: installed.map((component) => ({
+                    component,
+                    fixesComponent: fixedNames.has(component),
+                    clearedAdvisoryCount: fixedNames.has(component)
+                      ? 2
+                      : component === "tar"
+                        ? 1
+                        : 0,
+                  })),
+                },
+              ],
+            },
           },
         },
-      },
-    ],
-  });
-  const { output } = await renderVulnerabilityBatch(
-    service,
-    prepareVulnerabilityBatch(["npm:demo@1"], {}),
-    { surface: "mcp" },
-  );
-  expect(output).toContain(
-    "Upgrade: demo 2 fixes 2 of 3 components; still affected or unresolved: tar",
-  );
-  expect(output).toContain("Upgrade: demo 1.1 fixes 1 of 3 components: diff");
-  expect(output).not.toContain("partial fix");
-});
+      ],
+    });
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:demo@1"], {}),
+      { surface: "mcp" },
+    );
+    expect(output).toContain(`Upgrade: demo 2 ${summary}`);
+    expect(output).not.toContain("partial fix");
+  },
+);
 
 it("keeps support with its own position even for zero findings and incomplete coverage", async () => {
   const assessment = {

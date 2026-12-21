@@ -1767,12 +1767,14 @@ export function batchBundledLines(
       else if (fixed.length && remaining.length)
         fixes += `: ${fixed.map(sanitizeProse).join(", ")}`;
     }
-    const qualification =
-      partial && fixed.length
-        ? remaining.length
+    let qualification = verdict ?? "verdict unknown";
+    if (partial && installed.length) {
+      if (!fixed.length) qualification = "some advisories fixed";
+      else
+        qualification = remaining.length
           ? ""
-          : "other checks failed or incomplete"
-        : (verdict ?? "verdict unknown");
+          : "other checks failed or incomplete";
+    }
     const platform = bundledUpgradePlatform(candidate.requiredGlibcVersion);
     const status =
       candidateStatus === "conditional_platform" && platform

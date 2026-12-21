@@ -159,8 +159,10 @@ pub(in crate::vulnerabilities) fn batch_bundled_lines(
             }
             detail.push(fixes);
         }
-        let qualification = if partial && !fixed.is_empty() {
-            if remaining.is_empty() {
+        let qualification = if partial && total > 0 {
+            if fixed.is_empty() {
+                "some advisories fixed"
+            } else if remaining.is_empty() {
                 "other checks failed or incomplete"
             } else {
                 ""

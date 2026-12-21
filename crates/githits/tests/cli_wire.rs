@@ -5710,6 +5710,11 @@ mod vulnerability_batch {
                 "5.0.0 fixes 1 of 1 component | requires glibc 2.28+",
             ),
             (
+                Some("partial"),
+                "no_verified_replacement",
+                "5.0.0 fixes 0 of 1 component | some advisories fixed",
+            ),
+            (
                 None,
                 "no_newer_stable_release",
                 "no newer stable form-data release",
@@ -5725,17 +5730,19 @@ mod vulnerability_batch {
             assessment["bundled"] = json!({"groups":[{
                 "component":"tar",
                 "installed_versions":["6.2.1"],
-                "advisory_count":1,
+                "advisory_count":2,
                 "component_severity":{"highest_score":null}
             }]});
             let candidates: Vec<_> = status
                 .into_iter()
                 .map(|status| {
+                    let fixes_component = status != "partial";
                     let mut candidate = json!({
                         "version":"5.0.0","status":status,"coverage_gaps":[],
                         "components":[{
                             "component":"tar","installed_versions":["6.2.1"],
-                            "fixes_component":true,"cleared_advisory_count":1
+                            "fixes_component":fixes_component,
+                            "cleared_advisory_count":1 + u8::from(fixes_component)
                         }]
                     });
                     if status == "conditional_platform" {
@@ -5763,7 +5770,7 @@ mod vulnerability_batch {
             };
             assert!(text.contains(&upgrade), "{text}");
             assert!(
-                text.contains("tar 6.2.1: 1 advisory | severity unknown"),
+                text.contains("tar 6.2.1: 2 advisories | severity unknown"),
                 "{text}"
             );
             if status == Some("verified") {
