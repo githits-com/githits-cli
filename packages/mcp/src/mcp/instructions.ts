@@ -68,9 +68,24 @@ For \`research\`: Ask for missing information; sources are included. Use and cit
 
 A Research rate limit applies across questions/targets: wait the returned delay; do not retry daily limits before reset. Otherwise retrieve only a specific remaining gap. Correct invalid arguments before retrying; never repeat an unchanged invalid call.
 
-If the \`pkg_vulns\` schema includes \`targets\`, check up to 30 exact releases together for direct findings. Otherwise use one \`target\` per call. Each position costs one lookup. Use \`target\` for prefixes, filters, details or transitive checks.
+## Packages and dependencies
 
-Use package facts directly. Preserve unknown assessments and coverage limits. Start upgrades with \`pkg_upgrade_review\`; add source/changelog detail only for gaps. Reviews do not authorize modifications. For authorized upgrades, preserve original source/lockfiles; compare the same affected behavior before and after, including untested and omitted/null-input paths. Use isolated fixtures without credentials or production data. Passing tests alone does not prove compatibility.`;
+For a published release alone, skip workspace inspection. For project exposure, reviews or changes, inspect the local manifest, lockfile, build records and relevant callers.
+
+When reviewing, look things up to assess the proposed change, not to find other changes to make. Before a lookup, name the exact missing fact that could change your verdict or a required finding. Reuse evidence you already have, test another dependency change only when asked, and stop when the question is answered.
+
+- For a review, first read the project's README and contribution or release rules and apply them to each change. Separate blockers from follow-ups; without a policy, state the basis for your recommendation.
+- Check what actually ships: compare the original and proposed builds, including retained pins, transitive dependencies and bundled libraries. Distinguish new risks from existing ones and runtime dependencies from build tools.
+- Before answering, match findings to the final build. For each affected component, give its version and one specific advisory or flaw, with severity, source and fix when known. Distinguish affected versions from actual exposure.
+- Batch independent checks. Follow up only for a missing fact that could change the decision, implementation or risk disclosure.
+
+Use package facts directly. Preserve unknown assessments and coverage limits. Cite returned advisory links without separate web verification. Count aliases once; no matches means none known in the checked scope.
+
+Advisories: If the \`pkg_vulns\` schema includes \`targets\`, check up to 30 exact releases together for direct findings. Otherwise use one \`target\` per call. Each position costs one lookup. Use \`target\` for prefixes, filters, details or transitive checks. For a named CVE or GHSA, run \`pkg_vulns\` on the affected package with \`verbose\`; compare its affected ranges and prerequisites with the shipped versions and build settings, and distinguish affected code from runtime reachability.
+
+Choosing a dependency: Check platform, runtime, peer requirements (\`pkg_deps\` with \`lifecycle: "peer"\`) and required behavior against candidate releases, using versioned evidence, and explain why the selected release fits. For an embedded or statically linked component, establish its version in the selected build and check it against upstream advisories even if its wrapper has none.
+
+Upgrades: Start with \`pkg_upgrade_review\` on the exact current and target releases of the same package, including patches; batch independent pairs. Add \`pkg_changelog\` or \`code_diff\` (\`path_glob\`, \`view: "patch"\`) only for a missing detail. For a different package identity, confirm the target artifact, find the versioned migration guide and check the target with \`pkg_vulns\`. When the first fix is still unsafe, keep the deciding advisory for the rejected release and explain it. Reviews do not authorize modifications. For authorized upgrades, preserve original source/lockfiles; check behavior on the original resolved build before editing and compare the same affected behavior before and after, including untested and omitted/null-input paths. Use isolated fixtures without credentials or production data. Reconcile the resolved graph locally and check the remaining exact releases together with \`pkg_vulns\`. Passing tests alone does not prove compatibility. Report what changed, which behavior you tested, and each remaining material advisory with ID, severity, source and fixed release.`;
 
 /**
  * Build the guide returned by `quick_start` and published as the skill body.
