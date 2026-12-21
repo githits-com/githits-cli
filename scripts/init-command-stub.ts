@@ -59,16 +59,13 @@ if (binary === "pi") {
 } else if (op === "get") {
   if (!existsSync(target)) fail("Error: No MCP server named 'githits' found.");
   console.log(readFileSync(target, "utf8"));
-} else if (verb === "plugin" || verb === "extensions") {
-  if (scenario === "break-presence") writeFileSync(target, "{");
+} else if (verb === "plugin" && op === "list") {
+  // Init only reads Claude plugins; no fixture installs one.
+  console.log("[]");
+} else if (verb === "extensions") {
   if (scenario === "cleanup-failure" && op === "uninstall")
     fail("legacy cleanup failed");
-  if (scenario !== "cleaned" && scenario !== "alias-plugin")
-    fail(
-      op === "marketplace"
-        ? "Marketplace githits-plugins was not found"
-        : "Unknown plugin githits",
-    );
+  fail("Unknown extension githits");
 } else if (op === "remove") {
   if (scenario === "wrong-scope")
     fail('No MCP server named "githits" in project scope');

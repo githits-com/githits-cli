@@ -159,6 +159,9 @@ pub(super) struct Entry<'a> {
     pub status: &'static str,
     #[serde(skip)]
     pub conflict: bool,
+    /// An enabled Claude Code plugin provides the server; sign in via /mcp.
+    #[serde(skip)]
+    pub plugin: bool,
     pub guidance_status: &'static str,
     pub setup_profile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,6 +284,7 @@ pub(super) fn entry<'a>(
         name: &host.name,
         status,
         conflict,
+        plugin: scan.plugin.is_some(),
         guidance_status,
         setup_profile: scan.profile.label(),
         shared_config_notice: shared.then_some(SHARED),
@@ -290,10 +294,11 @@ pub(super) fn entry<'a>(
         verification_instructions: (manual_action.is_none()
             && http
             && !matches!(status, "disabled" | "probe_failed"))
-        .then(|| report::verification(id, &host.name)),
+        .then(|| report::verification(id, &host.name, scan.plugin.is_some())),
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
+            _ if scan.plugin.is_some() => scan.plugin.as_deref().map(report::plugin_reason),
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);

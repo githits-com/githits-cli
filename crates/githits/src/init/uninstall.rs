@@ -369,7 +369,16 @@ impl<'a> Removal<'a> {
         }
         self.remove_selected(&plans, &detected, selected.as_deref(), args.keep_guidance)
             .await;
-        self.finish()
+        let code = self.finish();
+        // Uninstall never removes plugins; say so when one still provides GitHits.
+        if let Some(binary) = catalog.hosts["claude-code"].binary.as_deref()
+            && let Some(plugin) = super::status::claude_plugin(binary).await
+        {
+            self.printer.prose(&format!(
+                "  The {plugin} Claude Code plugin still provides GitHits. To remove it, use /plugin in Claude Code."
+            ));
+        }
+        code
     }
 
     async fn user_plans<'b>(&mut self, scans: &'b [(&'b str, Scan)]) -> UserPlans<'b>
@@ -815,6 +824,7 @@ mod tests {
                 failed_check: None,
                 file_error: None,
                 config_path: None,
+                plugin: None,
             };
             let scans = [
                 ("cline", scan(State::Checked(Check::Configured))),

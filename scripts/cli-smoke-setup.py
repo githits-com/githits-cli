@@ -769,6 +769,15 @@ if [ "$2" = add ]; then printf '\\377' > "$HOME/.claude.json"; fi
 exit 0
 """)
                 stub.chmod(0o755)
+            if scenario == "claude-plugin":
+                # An enabled plugin serves hosted GitHits; init must reuse it untouched.
+                stub = binaries / "claude"
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude.log"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             if scenario in ("verify", "command", "multiline"):
                 for agent in ("gemini", "claude"):
                     path = binaries / agent
@@ -811,6 +820,10 @@ from pathlib import Path
 args = sys.argv[1:]
 home, path = Path(os.environ["HOME"]), Path(os.environ["TARGET"])
 scenario = os.environ["CASE"]
+if args[:2] == ["plugin", "list"]:
+    # Init only reads Claude plugins; no fixture installs one.
+    print("[]")
+    sys.exit(0)
 with (home / "calls").open("a") as log:
     print(" ".join(args), file=log)
 servers = json.loads(path.read_text())["mcpServers"] if path.read_text().strip() else {}
@@ -819,7 +832,7 @@ if args[0] != "mcp":
         servers.pop("GitHits", None)
     if scenario == "alias-changed":
         servers["GitHits"]["timeout"] = 42
-    if scenario == "alias-unreadable" and (args[0] == "extensions" or args[1] == "marketplace"):
+    if scenario == "alias-unreadable" and args[0] == "extensions":
         path.unlink()
         path.mkdir()
         sys.exit(0)
@@ -860,8 +873,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
 """)
                 stub.chmod(0o755)
                 retry = None
-                cleanup = (["plugin uninstall githits", "plugin marketplace remove githits-plugins"]
-                           if claude else ["extensions uninstall githits"])
+                # Claude plugins are never removed; Gemini keeps legacy extension cleanup.
+                cleanup = [] if claude else ["extensions uninstall githits"]
                 remove = "mcp remove GitHits --scope user" if claude else "mcp remove --scope user GitHits"
             def snapshot():
                 return {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
@@ -982,7 +995,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert (b"mcp remove" in proc.stdout) == removed
                     else:
                         changes = json.loads(proc.stdout)["outcomes"][0]["changes"]
-                        assert changes[2]["change"] == ("ran" if removed else "unchanged")
+                        assert changes[0]["change"] == ("ran" if removed else "unchanged")
                 if scenario in ("pi-warning", "pi-recheck"):
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
@@ -1087,6 +1100,13 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         message = value["outcomes"][0]["message"]
                         assert proc.returncode == 1 and "line 1, column" in message, message
                         assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
+                    if scenario == "claude-plugin":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 0 and outcome["status"] == "already_configured", value
+                        assert outcome["changes"] == [] and "githits@githits-plugins" in outcome["reason"]
+                    if scenario == "claude-plugin":
+                        calls = (home / "claude.log").read_text().splitlines()
+                        assert calls == ["plugin list --json"], calls
                     if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
@@ -1148,6 +1168,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("amazon-q-cli", "", "q-conflict"),
                       ("cursor,codex-cli", "--remote --no-guidance", "mixed-keys"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
+                      ("claude-code", "--no-guidance", "claude-plugin"),
+                      ("claude-code", "--remote --no-guidance", "claude-plugin"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
                       ("codex-cli", "--no-guidance --local", "verify-codex"),
@@ -1169,9 +1191,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("codex-cli", "--no-guidance --local", "codex")])
         for agent in ("claude-code", "gemini-cli"):
             cases.extend((agent, "--no-guidance", case) for case in (
-                "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
+                "alias-repair", "alias-stale", "alias-remove-failure",
                 "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
-                "alias-vanished", "alias-duplicate", "alias-conflict",
+                "alias-duplicate", "alias-conflict",
                 "alias-custom", "alias-local", "alias-disabled", "alias-malformed"))
             cases.extend([(agent, "--remote", "alias-custom"), (agent, "--local", "alias-local"),
                           (agent, "--remote --no-guidance", "alias-conflict"),
@@ -1180,6 +1202,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                           (agent, "--remote --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-add-failure")])
+        # These change the config during legacy cleanup, which only Gemini still runs.
+        cases.extend(("gemini-cli", "--no-guidance", case) for case in (
+            "alias-changed", "alias-unreadable", "alias-vanished"))
         cases.extend([("claude-code", "--no-guidance", "alias-post-invalid"),
                       ("gemini-cli", "--no-guidance", "alias-post-link"),
                       ("gemini-cli", "--no-guidance", "alias-post-encoding"),
@@ -1648,6 +1673,15 @@ fi
 """)
                 stub.chmod(0o755)
                 env["CASE"] = case
+            if case == "claude-plugin":
+                # Guidance-only setup beside an enabled plugin that serves hosted GitHits.
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub = binaries / "claude"
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude-calls"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
             if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
                 env["GITHITS_API_TOKEN"] = "fixture"
@@ -1721,6 +1755,7 @@ fi
         ("GITHITS_API_URL", 80, "--no-guidance"), ("GITHITS_CODE_NAV_URL", 80, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
+        ("claude-plugin", 80, ""),
     ]
     def check(case, width, flags):
         expected, actual = [execute(cli, case, width, flags) for cli in commands]
@@ -1736,6 +1771,12 @@ fi
                 assert left[0] == 0 and "home/.cline/data/settings/cline_mcp_settings.json" in left[3], label
             if case in ("token", "GITHITS_API_URL", "GITHITS_CODE_NAV_URL") and not i:
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
+            if case == "claude-plugin":
+                assert left[0] == 0 and "authenticate githits." not in left[1], label
+                if not i:
+                    assert "authenticate the GitHits plugin server" in left[1], label
+                calls = left[3]["home/claude-calls"].decode().splitlines()
+                assert calls and all(call == "plugin list --json" for call in calls), (label, calls)
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
             if case == "guidance-failure" and i:

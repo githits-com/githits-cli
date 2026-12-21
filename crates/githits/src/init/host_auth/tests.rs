@@ -274,6 +274,7 @@ mod unix {
                         }),
                         file_error: None,
                         config_path: None,
+                        plugin: None,
                     },
                 );
             }
@@ -290,6 +291,8 @@ mod unix {
                 requested: true,
                 unconfirmed: false,
                 checked: None,
+                plugin: None,
+                reason: None,
             });
         }
         let install = Install {
@@ -374,6 +377,7 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             }),
             file_error: None,
             config_path: None,
+            plugin: None,
         },
     )]);
     for action in [Choice::Skip, Choice::Cancel] {
