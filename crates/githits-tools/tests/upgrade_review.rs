@@ -800,6 +800,65 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
 }
 
 #[tokio::test]
+async fn verbose_review_explains_filtered_generated_statements() {
+    let mut row = review("npm", "sample", "1", "3");
+    row["risk_coverage"]["versions_without_notes"] = json!(1);
+    row["risk_coverage"]["versions_unparseable"] = json!(1);
+    row["risk_coverage"]["items_no_impact"] = json!(2);
+    row["changelog_statements"] = json!({
+        "total_count":2,"matching_count":0,"items":[],
+        "coverage":[
+            {"version":"3","status":"without_notes","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0},
+            {"version":"2","status":"unparseable","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0}
+        ]
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurityAllPublications,
+            Lifecycle,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "actionable",
+        expected_severity: None,
+    };
+    let report = input(json!({
+        "registry":"npm","package_name":"sample","current_version":"1","target_version":"3",
+        "skip_transitive_security":true,"verbose":true,"changes":"actionable"
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+        });
+        assert_eq!(
+            text.matches("No statements match this filter.").count(),
+            2,
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
     let quote = "界".repeat(241);
     let mut row = review("npm", "sample", "1", "2");

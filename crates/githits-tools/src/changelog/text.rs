@@ -109,30 +109,17 @@ impl ChangelogOutcome {
                 render_statements(&mut lines, items, options, false);
                 continue;
             }
-            let explained = coverage.is_some_and(|row| {
-                render_generation(&mut lines, row, upstream_missing, options.width)
-            });
             if let Some(url) = entry.html_url.as_deref().filter(|url| !url.is_empty()) {
                 prose(&mut lines, url, "  ", options.width);
-            }
-            if explained {
-                continue;
             }
             if self.query.view == ChangelogView::Verbatim
                 && let Some(body) = &entry.body
             {
                 original_notes(&mut lines, body, self.query.body_preview_lines(), options);
             } else if let Some(coverage) = coverage {
-                let message = if coverage.statements_total > 0 {
-                    "No statements match this filter."
-                } else if upstream_missing {
-                    UPSTREAM_NOTES_UNAVAILABLE
-                } else if coverage.status == "unparseable" {
-                    "Upstream notes contain no parsed statements."
-                } else {
-                    "No statements match this filter."
-                };
-                prose(&mut lines, message, "  ", options.width);
+                if let Some(message) = empty_release_message(coverage, upstream_missing) {
+                    prose(&mut lines, message, "  ", options.width);
+                }
             } else if upstream_missing {
                 prose(&mut lines, UPSTREAM_NOTES_UNAVAILABLE, "  ", options.width);
             }
@@ -232,25 +219,22 @@ fn statement_summary(
     }
 }
 
-/// Returns whether generation already explains an empty statement selection.
-pub(crate) fn render_generation(
-    lines: &mut Vec<String>,
+/// Explain an empty selection after any generation notice has been rendered.
+pub(crate) fn empty_release_message(
     release: &super::ChangelogVersionCoverage,
-    missing: bool,
-    width: usize,
-) -> bool {
+    upstream_missing: bool,
+) -> Option<&'static str> {
+    if release.statements_total > 0 {
+        return Some("No statements match this filter.");
+    }
     match release.generation.as_ref().map(|g| g.status.as_str()) {
-        Some("generated") if release.statements_total == 0 => {
-            prose(
-                lines,
-                "No actionable statements (generated from commits).",
-                "  ",
-                width,
-            );
-            true
+        Some("generated") => Some("No actionable statements (generated from commits)."),
+        Some("pending") if upstream_missing => None,
+        _ if upstream_missing => Some(UPSTREAM_NOTES_UNAVAILABLE),
+        _ if release.status == "unparseable" => {
+            Some("Upstream notes contain no parsed statements.")
         }
-        Some("pending") => missing,
-        _ => false,
+        _ => Some("No statements match this filter."),
     }
 }
 

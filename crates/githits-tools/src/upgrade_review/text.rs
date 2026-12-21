@@ -12,7 +12,7 @@ use githits_api::{
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, render_generation, render_notice, render_statements};
+use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -787,7 +787,6 @@ impl Text {
             for notice in release_notices {
                 render_notice(&mut self.lines, notice, nested, missing);
             }
-            let explained = render_generation(&mut self.lines, release, missing, nested.width);
             if has_items {
                 render_statements(&mut self.lines, selected, nested, true);
             }
@@ -800,15 +799,9 @@ impl Text {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
-                if explained {
-                    continue;
+                if let Some(message) = empty_release_message(release, missing) {
+                    self.wrapped("    ", message, "    ", "");
                 }
-                let message = match release.status.as_str() {
-                    "without_notes" => "Upstream release notes aren't available to this request.",
-                    "unparseable" => "Upstream notes contain no parsed statements.",
-                    _ => "No statements match this filter.",
-                };
-                self.wrapped("    ", message, "    ", "");
             }
         }
     }
