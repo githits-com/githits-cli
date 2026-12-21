@@ -217,7 +217,11 @@ the repair step and a retry command. Atomic writes retain existing Unix
 permission bits even under a restrictive umask. New configs use mode 0600.
 
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
-true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
+true`; project `.mcp.json` uses the shared native shape. Setup installs the
+third-party adapter at the version pinned in `piAdapter` of
+`crates/githits/data/init-hosts.json`, which both clients read; removal matches
+the package by name, as Pi does. `pi update` skips pinned packages, so bump the
+pin when a newer adapter is verified. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both tools. Other scopes and unrelated server entries are preserved.
 

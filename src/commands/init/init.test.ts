@@ -54,6 +54,7 @@ import {
 } from "../../services/test-helpers.js";
 import { TokenManager } from "../../services/token-manager.js";
 import type { LoginDependencies } from "../login.js";
+import { PI_ADAPTER_INSTALL } from "./agent-definitions.js";
 import {
   GITHITS_GUIDANCE_BLOCK,
   GITHITS_GUIDANCE_MARKER,
@@ -1840,7 +1841,7 @@ describe("initAction", () => {
     );
     expect(execService.exec).not.toHaveBeenCalledWith("pi", [
       "install",
-      "npm:pi-mcp-adapter",
+      PI_ADAPTER_INSTALL,
     ]);
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     const outcome = JSON.parse(getLogOutput()[0]!).outcomes[0];
@@ -1961,7 +1962,7 @@ describe("initAction", () => {
             exitCode: 0,
           };
         }
-        if (key === "pi install npm:pi-mcp-adapter") {
+        if (key === `pi install ${PI_ADAPTER_INSTALL}`) {
           adapterInstalled = true;
           return { stdout: "installed\n", stderr: "", exitCode: 0 };
         }
@@ -1985,7 +1986,7 @@ describe("initAction", () => {
 
     expect(execService.exec).toHaveBeenCalledWith("pi", [
       "install",
-      "npm:pi-mcp-adapter",
+      PI_ADAPTER_INSTALL,
     ]);
     expect(fs.atomicWriteFile).toHaveBeenCalledWith(
       "/repo/.mcp.json",
@@ -2081,7 +2082,7 @@ describe("initAction", () => {
             exitCode: 0,
           };
         }
-        if (key === "pi install npm:pi-mcp-adapter") {
+        if (key === `pi install ${PI_ADAPTER_INSTALL}`) {
           adapterInstalled = true;
           return { stdout: "installed\n", stderr: "", exitCode: 0 };
         }
@@ -4736,7 +4737,7 @@ describe("initAction", () => {
             stderr: "",
           });
         }
-        if (key === "pi install npm:pi-mcp-adapter") {
+        if (key === `pi install ${PI_ADAPTER_INSTALL}`) {
           adapterInstalled = true;
           return Promise.resolve({
             exitCode: 0,
@@ -4760,7 +4761,7 @@ describe("initAction", () => {
 
     expect(execService.exec).toHaveBeenCalledWith("pi", [
       "install",
-      "npm:pi-mcp-adapter",
+      PI_ADAPTER_INSTALL,
     ]);
     expect(atomicWriteFile).toHaveBeenCalled();
     const calls = atomicWriteFile.mock.calls;
@@ -4880,7 +4881,7 @@ describe("initAction", () => {
             stderr: "",
           });
         }
-        if (key === "/npm-global/bin/pi install npm:pi-mcp-adapter") {
+        if (key === `/npm-global/bin/pi install ${PI_ADAPTER_INSTALL}`) {
           adapterInstalled = true;
           return Promise.resolve({
             exitCode: 0,
@@ -4904,7 +4905,7 @@ describe("initAction", () => {
 
     expect(execService.exec).toHaveBeenCalledWith("/npm-global/bin/pi", [
       "install",
-      "npm:pi-mcp-adapter",
+      PI_ADAPTER_INSTALL,
     ]);
     expect(execService.exec).toHaveBeenCalledWith(
       "/npm-global/bin/pi",

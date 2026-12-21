@@ -25,6 +25,7 @@ import {
   detectAgents,
   getAgentSetupConfig,
   getInitAgentDefinitions,
+  PI_ADAPTER_INSTALL,
   type SetupConfig,
   scanAgents,
 } from "./agent-definitions.js";
@@ -99,7 +100,7 @@ function expectRemoteConfigCase(
     }
     expect(setup.steps[0]).toMatchObject({
       method: "cli",
-      commands: [{ command: "pi", args: ["install", "npm:pi-mcp-adapter"] }],
+      commands: [{ command: "pi", args: ["install", PI_ADAPTER_INSTALL] }],
     });
   }
 }
@@ -1478,7 +1479,7 @@ describe("getSetupConfig", () => {
       expect(installStep.method).toBe("cli");
       if (installStep.method === "cli") {
         expect(installStep.commands).toEqual([
-          { command: "pi", args: ["install", "npm:pi-mcp-adapter"] },
+          { command: "pi", args: ["install", PI_ADAPTER_INSTALL] },
         ]);
         expect(installStep.check).toEqual(
           expect.objectContaining({

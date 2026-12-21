@@ -155,7 +155,10 @@ impl Catalog {
                 // The aggregate scan cannot distinguish a malformed entry from a failed adapter probe.
                 let name = binary.to_str()?;
                 let adapter = |verb: &str| {
-                    Step::Command(name, Invocation::new(&[verb, "npm:pi-mcp-adapter"]))
+                    let package = &self.pi_adapter.package;
+                    let pinned = format!("{package}@{}", self.pi_adapter.version);
+                    let source = if verb == "install" { &pinned } else { package };
+                    Step::Command(name, Invocation::new(&[verb, source]))
                 };
                 if removing {
                     match status::inspect_pi(binary, scope).await {
