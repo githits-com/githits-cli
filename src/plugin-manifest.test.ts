@@ -7,7 +7,7 @@ import { GITHITS_SKILL_CATALOG } from "./commands/init/guidance-assets.js";
 describe("plugin manifest wiring", () => {
   const root = join(import.meta.dir, "..");
 
-  it("points the first-party Claude marketplace at the dependency-free payload", async () => {
+  it("points the first-party Claude marketplace at the standalone payload", async () => {
     const marketplacePath = join(root, ".claude-plugin", "marketplace.json");
     const contents = await readFile(marketplacePath, "utf8");
     const parsed = JSON.parse(contents) as {

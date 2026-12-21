@@ -304,7 +304,8 @@ The v0.38.1 repository-root submission was blocked with
 `COMPONENT_PATH_IN_NODE_MODULES` findings on `package.json` and `bun.lock`:
 the monorepo workspace dependencies do not meet the directory's install policy.
 This supersedes the earlier decision to retain the root submission. Submit
-`plugins/claude` so the plugin does not carry the CLI's dependency install.
+`plugins/claude` so the plugin does not carry the monorepo's workspace
+dependencies; it installs only the pinned CLI from its lock.
 
 The [directory checklist](https://claude.com/docs/plugins/pre-submission-checklist)
 allows a plugin subfolder, requires regular files for loaded components and a
