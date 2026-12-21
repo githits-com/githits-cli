@@ -31,6 +31,7 @@ export const GENERATED_PLUGIN_ASSET_PATHS = [
   ".claude-plugin/marketplace.json",
   ".codex-plugin/plugin.json",
   ".cursor-plugin/plugin.json",
+  ".antigravity-plugin/plugin.json",
   ".mcp.json",
   "mcp.json",
   "gemini-extension.json",
@@ -394,6 +395,18 @@ export function renderPluginAssets(
       }),
     },
     {
+      // Antigravity reads this instead of the root plugin.json, so direct
+      // installs from the repository show the Marketplace card fields that
+      // the Agent Plugins schema does not allow.
+      path: ".antigravity-plugin/plugin.json",
+      content: json(
+        antigravityManifest(
+          inputs,
+          `${ANTIGRAVITY_PLUGIN_ROOT}/assets/logo.svg`,
+        ),
+      ),
+    },
+    {
       path: "plugin.json",
       content: json({
         $schema: AGENT_PLUGINS_SCHEMA_URL,
@@ -520,6 +533,35 @@ export function renderAntigravityLogo(icon: string): string {
     );
 }
 
+/**
+ * Native Antigravity manifest with the Marketplace fields. The Marketplace
+ * payload and the repository root's `.antigravity-plugin/plugin.json` share
+ * it; only the logo path differs.
+ */
+export function antigravityManifest(
+  inputs: PluginAssetInputs,
+  logo: string,
+): Record<string, unknown> {
+  return {
+    $schema: ANTIGRAVITY_PLUGIN_SCHEMA_URL,
+    name: inputs.name,
+    displayName: "GitHits",
+    version: inputs.version,
+    description: ANTIGRAVITY_DESCRIPTION,
+    logo,
+    suggestedPrompts: ANTIGRAVITY_SUGGESTED_PROMPTS,
+    author: {
+      name: inputs.authorName,
+      email: "support@githits.com",
+      url: "https://githits.com",
+    },
+    homepage: inputs.homepage,
+    repository: inputs.repository,
+    license: inputs.license,
+    keywords: inputs.keywords,
+  };
+}
+
 /** Package the native Antigravity plugin that the Marketplace bundles. */
 async function renderAntigravityPayload(
   root: string,
@@ -529,24 +571,7 @@ async function renderAntigravityPayload(
   const payload: GeneratedPluginAsset[] = [
     {
       path: `${ANTIGRAVITY_PLUGIN_ROOT}/plugin.json`,
-      content: json({
-        $schema: ANTIGRAVITY_PLUGIN_SCHEMA_URL,
-        name: inputs.name,
-        displayName: "GitHits",
-        version: inputs.version,
-        description: ANTIGRAVITY_DESCRIPTION,
-        logo: "assets/logo.svg",
-        suggestedPrompts: ANTIGRAVITY_SUGGESTED_PROMPTS,
-        author: {
-          name: inputs.authorName,
-          email: "support@githits.com",
-          url: "https://githits.com",
-        },
-        homepage: inputs.homepage,
-        repository: inputs.repository,
-        license: inputs.license,
-        keywords: inputs.keywords,
-      }),
+      content: json(antigravityManifest(inputs, "assets/logo.svg")),
     },
     {
       path: `${ANTIGRAVITY_PLUGIN_ROOT}/mcp_config.json`,

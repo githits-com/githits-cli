@@ -48,6 +48,7 @@ The plugin asset generator owns:
 - `.claude-plugin/marketplace.json`
 - `.codex-plugin/plugin.json`
 - `.cursor-plugin/plugin.json`
+- `.antigravity-plugin/plugin.json`
 - `.mcp.json`
 - `mcp.json`
 - `gemini-extension.json`
@@ -254,12 +255,15 @@ guidance files, so `agy plugin validate --strict plugins/antigravity` reports no
 finding; CI runs that check with a pinned, checksum-verified Linux `agy`.
 
 The repository root stays a multi-tool plugin root for direct installs.
-Antigravity loads it as an Agent Plugins package (`mcp.json`) when its
-`enable-agent-plugins-spec` flag is on, and as a native plugin
-(`mcp_config.json`) otherwise; both load the four skills and the hosted server.
-There, `AGENTS.md` and `GEMINI.md` produce the multi-tool warnings the guide
-permits. A separate payload keeps the Marketplace bundle to the plugin's own
-files instead of the whole repository.
+Antigravity reads the root's `.antigravity-plugin/plugin.json`, the same
+manifest with the logo path `plugins/antigravity/assets/logo.svg`, instead of
+the root `plugin.json`, which keeps the Agent Plugins schema for other clients.
+That schema allows no `displayName`, `logo` or `suggestedPrompts`, and
+Antigravity ignores them under `extensions`. The root loads natively with
+`mcp_config.json`, the four skills and the hosted server. Its warnings are the
+multi-tool ones the guide permits: `AGENTS.md`, `GEMINI.md`, `.mcp.json`,
+`mcp.json` and the shadowed root `plugin.json`. A separate payload keeps the
+Marketplace bundle to the plugin's own files instead of the whole repository.
 
 Listing: submit the partner intake form linked from
 [Build plugins](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace),

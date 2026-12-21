@@ -306,7 +306,7 @@ describe("plugin asset generation", () => {
       await writeFile(lock, lockSource.replace(host, updated));
       await expect(
         generatePluginAssets({ root, check: true }),
-      ).resolves.toHaveLength(30);
+      ).resolves.toHaveLength(31);
       for (const path of [manifest, lock]) {
         const stale = (await readFile(path, "utf8")).replace(updated, host);
         await writeFile(path, stale);

@@ -71,6 +71,7 @@ describe("plugin manifest wiring", () => {
       ["gemini-extension.json"],
       ["plugin.json"],
       ["plugins", "antigravity", "plugin.json"],
+      [".antigravity-plugin", "plugin.json"],
     ];
 
     for (const parts of manifestPaths) {
@@ -203,6 +204,27 @@ describe("plugin manifest wiring", () => {
     expect(
       JSON.parse(await readFile(join(payloadRoot, "mcp_config.json"), "utf8")),
     ).toEqual({ mcpServers: { githits: { serverUrl: remote } } });
+    expect(await readFile(join(root, "mcp_config.json"), "utf8")).toBe(
+      await readFile(join(payloadRoot, "mcp_config.json"), "utf8"),
+    );
+  });
+
+  it("gives direct Antigravity installs the Marketplace manifest", async () => {
+    const payload = JSON.parse(
+      await readFile(
+        join(root, "plugins", "antigravity", "plugin.json"),
+        "utf8",
+      ),
+    ) as Record<string, unknown>;
+    const direct = JSON.parse(
+      await readFile(join(root, ".antigravity-plugin", "plugin.json"), "utf8"),
+    ) as Record<string, unknown>;
+    // Antigravity resolves the logo against the repository root here.
+    expect(direct).toEqual({
+      ...payload,
+      logo: "plugins/antigravity/assets/logo.svg",
+    });
+    expect((await lstat(join(root, String(direct.logo)))).isFile()).toBe(true);
   });
 
   it("uses only the canonical root skill tree", async () => {

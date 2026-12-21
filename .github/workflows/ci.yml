@@ -179,6 +179,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/agy"
           tar -xzf "$RUNNER_TEMP/agy.tar.gz" -C "$RUNNER_TEMP/agy" antigravity
           "$RUNNER_TEMP/agy/antigravity" plugin validate --strict plugins/antigravity
+          # The repository root carries other tools' files, which warn by design.
+          "$RUNNER_TEMP/agy/antigravity" plugin validate .
 
       - name: Type check
         run: bun run typecheck
