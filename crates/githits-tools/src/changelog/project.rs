@@ -2,8 +2,35 @@ use super::{ChangelogMode, ChangelogOutcome, ChangelogView};
 use githits_api::{ChangelogClassification, ChangelogEntry, ChangelogStatement};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 const INCOMPLETE_CHANGELOG_ANALYSIS: &str = "GitHits hasn't checked all the release notes yet.";
+
+fn generation_exclusion(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "no_repository" => "no linked source repository",
+        "unsupported_host" => "unsupported source repository",
+        "no_step" => "no dated release pair to compare",
+        "version_not_found" => {
+            "release not found in the repository, rechecked on request after a day"
+        }
+        "repository_mismatch" => {
+            "linked repository doesn't match the release source, rechecked on request after a day"
+        }
+        "failed" => "analysis failed and can be retried after six hours",
+        "no_change" => "both releases point to the same commit",
+        "tree_truncated" => "repository file list was incomplete",
+        "no_authority" => "no unique source directory could be verified for the package",
+        "directory_unverified" => "couldn't verify the package's source directory",
+        "directory_names_other" => "the source directory belongs to another package",
+        "cargo_directory_unverified" => "the crate archive didn't confirm the source directory",
+        "manifest_scope_unverified" => "the package manifest didn't confirm the source directory",
+        "directories_differ" => "the releases use different source directories",
+        "no_scoped_changes" => "no changes found in the package's source",
+        "diff_incomplete" => "the commit comparison was incomplete",
+        _ => return None,
+    })
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,16 +110,23 @@ impl ChangelogOutcome {
 pub(crate) struct Notice<'a> {
     pub(crate) version: &'a str,
     pub(crate) kind: &'static str,
-    pub(crate) message: String,
+    pub(crate) message: Cow<'static, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry: Option<Retry>,
 }
 
 impl Notice<'_> {
     pub(crate) fn retry_command(&self, syntax: super::ChangelogSyntax) -> Option<String> {
-        self.retry.as_ref().map(|retry| match syntax {
-            super::ChangelogSyntax::Cli => retry.cli.clone(),
-            super::ChangelogSyntax::Mcp => format!("{} {}", retry.mcp.tool, retry.mcp.arguments),
+        self.retry.as_ref().map(|retry| {
+            let command = match syntax {
+                super::ChangelogSyntax::Cli => retry.cli.clone(),
+                super::ChangelogSyntax::Mcp => {
+                    format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
+                }
+            };
+            crate::format::sanitize(&command)
         })
     }
 }
@@ -143,34 +177,38 @@ pub(crate) fn analysis_notices<'a>(
         let Some(generation) = &release.generation else {
             continue;
         };
-        match generation.status.as_str() {
-            "pending" => notices.push(Notice {
-                version,
-                kind: "commit_analysis_incomplete",
-                message: if generation.reason.as_deref() == Some("generating") {
-                    "GitHits commit analysis is running."
-                } else {
-                    "GitHits didn't finish checking the commits."
+        let reason = generation.reason.as_deref();
+        let (kind, message, retry) = match generation.status.as_str() {
+            "pending" => (
+                "commit_analysis_incomplete",
+                match reason {
+                    Some("generating") => "GitHits commit analysis is queued or running.",
+                    Some("budget") => "GitHits couldn't queue or confirm commit analysis.",
+                    _ => "GitHits didn't finish checking the commits.",
                 }
                 .into(),
-                retry: Some(retry(registry, name, version)),
-            }),
-            "not_generated" => {
-                let reason = generation
-                    .reason
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
-                notices.push(Notice {
-                    version,
-                    kind: "commit_analysis_unavailable",
-                    message: format!("Commit-based changelog analysis was unavailable{reason}."),
-                    retry: None,
-                });
-            }
-            _ => {}
-        }
+                Some(retry(registry, name, version)),
+            ),
+            "not_generated" => (
+                "commit_analysis_unavailable",
+                match reason.and_then(generation_exclusion) {
+                    Some(explanation) => {
+                        format!("Commit-based changelog analysis was unavailable ({explanation}).")
+                            .into()
+                    }
+                    None => "Commit-based changelog analysis was unavailable.".into(),
+                },
+                None,
+            ),
+            _ => continue,
+        };
+        notices.push(Notice {
+            version,
+            kind,
+            message,
+            reason,
+            retry,
+        });
     }
     notices
 }
@@ -180,6 +218,7 @@ pub(crate) fn incomplete_notice<'a>(registry: &str, name: &str, version: &'a str
         version,
         kind: "classification_incomplete",
         message: INCOMPLETE_CHANGELOG_ANALYSIS.into(),
+        reason: None,
         retry: Some(retry(registry, name, version)),
     }
 }

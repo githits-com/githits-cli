@@ -387,10 +387,11 @@ latest and range selection rules as the other package registries.
 
 Changelog and upgrade statements share commit citations (`commits` and
 `commitsOmitted`), release generation status and reason, and analysis notices.
-Pending analysis offers a host-specific retry. Unavailable analysis explains
-the reason when supplied. A generated release with zero statements does not
-establish that nothing changed. Changes to generation evidence across pages
-invalidate the selection.
+Pending analysis offers a host-specific retry. For unavailable analysis, text
+explains recognized reasons and uses a generic message for unfamiliar ones.
+JSON retains the original reason when supplied. A generated release with zero
+statements does not establish that nothing changed. Changes to generation
+evidence across pages invalidate the selection.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then

@@ -1,7 +1,7 @@
 use super::{UpgradeReviewOutcome, project::has_changes};
 use crate::format::{
     lifecycle::{has_notice, registry_notice, upgrade_support},
-    sanitize,
+    quote_cli_arg, sanitize,
 };
 use githits_api::{
     UpgradeAdvisory, UpgradeChange, UpgradeChangeGroup, UpgradeCompatibility,
@@ -12,7 +12,7 @@ use githits_api::{
 use unicode_width::UnicodeWidthStr;
 
 pub use crate::ChangelogSyntax as UpgradeReviewSyntax;
-use crate::changelog::{analysis_notices, render_notice, render_statements};
+use crate::changelog::{analysis_notices, empty_release_message, render_notice, render_statements};
 
 #[derive(Clone, Copy)]
 pub struct UpgradeReviewTextOptions {
@@ -59,11 +59,8 @@ impl UpgradeReviewOutcome {
                     .is_some_and(|v| v.affected_count > 0)
             {
                 let target = format!("{}:{}@{}", r.registry, r.name, r.target_version);
-                let command = match options.syntax {
-                    UpgradeReviewSyntax::Cli => format!("githits pkg vulns {target}"),
-                    UpgradeReviewSyntax::Mcp => format!("pkg_vulns target={target:?}"),
-                };
-                report.wrapped("", &format!("Target advisories: {command}"), "  ", "");
+                let command = vulnerability_follow_up(options.syntax, &target, false);
+                report.line(&format!("Target advisories: {command}"), "");
             }
             let hint = match options.syntax {
                 UpgradeReviewSyntax::Cli => {
@@ -134,8 +131,7 @@ impl Text {
         if !r.unknown_details.is_empty() {
             self.section("Coverage gaps", "33");
             for detail in &r.unknown_details {
-                let label = detail.section.to_ascii_lowercase().replace('_', " ");
-                self.wrapped("  ", &format!("{label}: {}", detail.message), "    ", "33");
+                self.wrapped("  ", &unknown(detail), "    ", "33");
             }
         }
         self.guides(r, "");
@@ -189,11 +185,6 @@ impl Text {
             if let Some(risk) = &r.risk_coverage {
                 self.risk_counts(risk, false);
             }
-            let options = crate::ChangelogTextOptions {
-                syntax: self.options.syntax,
-                width: self.options.width,
-                color: self.options.color,
-            };
             if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
             {
                 self.wrapped(
@@ -203,7 +194,7 @@ impl Text {
                     "",
                 );
             }
-            for gap in super::project::analysis_groups(r) {
+            for gap in super::project::grouped_analysis(r, &block.coverage, false) {
                 let label = if gap.count == 1 {
                     gap.notice.version.to_string()
                 } else {
@@ -212,11 +203,10 @@ impl Text {
                         gap.count, gap.notice.version, gap.last_version
                     )
                 };
-                let mut message = format!("{label} {}", gap.notice.message);
-                if let Some(retry) = gap.notice.retry_command(options.syntax) {
-                    message.push_str(&format!(" Please retry later with {retry}"));
+                self.wrapped("", &format!("{label} {}", gap.notice.message), "  ", "");
+                if let Some(command) = gap.notice.retry_command(self.options.syntax) {
+                    self.line(&format!("  Please retry later with {command}"), "");
                 }
-                self.wrapped("", &message, "  ", "");
             }
             if position.is_none()
                 && let Some(items) = &block.items
@@ -286,7 +276,7 @@ impl Text {
                     {
                         self.wrapped(
                             "",
-                            match options.syntax {
+                            match self.options.syntax {
                                 UpgradeReviewSyntax::Cli => {
                                     "Statement truncated. Use --verbose --json for full text."
                                 }
@@ -570,13 +560,9 @@ impl Text {
                     &review.target_version,
                 );
                 if let Some(command) = notice.retry_command(self.options.syntax) {
-                    self.wrapped(
-                        "    ",
-                        &format!(
-                            "{} For the target release, please retry later with {command}",
-                            notice.message
-                        ),
-                        "    ",
+                    self.wrapped("    ", &notice.message, "    ", "");
+                    self.line(
+                        &format!("    For the target release, retry later with {command}"),
                         "",
                     );
                 }
@@ -801,12 +787,6 @@ impl Text {
             for notice in release_notices {
                 render_notice(&mut self.lines, notice, nested, missing);
             }
-            let explained = crate::changelog::render_generation(
-                &mut self.lines,
-                release,
-                missing,
-                nested.width,
-            );
             if has_items {
                 render_statements(&mut self.lines, selected, nested, true);
             }
@@ -819,15 +799,9 @@ impl Text {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
                 }
-                if explained {
-                    continue;
+                if let Some(message) = empty_release_message(release, missing) {
+                    self.wrapped("    ", message, "    ", "");
                 }
-                let message = match release.status.as_str() {
-                    "without_notes" => "Upstream release notes aren't available to this request.",
-                    "unparseable" => "Upstream notes contain no parsed statements.",
-                    _ => "No statements match this filter.",
-                };
-                self.wrapped("    ", message, "    ", "");
             }
         }
     }
@@ -1026,12 +1000,12 @@ impl Text {
         }
         for (label, summary) in [("Current", &evidence.current), ("Target", &evidence.target)] {
             if let Some(summary) = summary {
-                if !self.options.verbose
-                    && super::project::incomplete(review, &format!("{label}_vulnerabilities"))
-                {
+                let coverage_incomplete = !self.options.verbose
+                    && super::project::incomplete(review, &format!("{label}_vulnerabilities"));
+                if coverage_incomplete {
                     self.line(&format!("  {label} coverage incomplete"), "33");
                 }
-                self.assessment(review, label, summary);
+                self.assessment(review, label, summary, coverage_incomplete);
             }
         }
         if !self.options.verbose
@@ -1151,6 +1125,7 @@ impl Text {
         review: &UpgradeReview,
         label: &str,
         summary: &UpgradeVersionSecurity,
+        coverage_incomplete: bool,
     ) {
         let uncertainty = uncertainty_text(summary, self.min_severity.is_some());
         let explanation = if summary.unknown_count > 0 {
@@ -1159,29 +1134,35 @@ impl Text {
             } else {
                 "advisories"
             };
-            let mut parts = vec![format!(
+            let mut explanation = format!(
                 "{} of {} {noun} not evaluable",
                 summary.unknown_count, summary.all_count
-            )];
+            );
             if !summary.assessment_status.eq_ignore_ascii_case("unknown")
                 && let Some(text) = uncertainty
             {
-                parts.push(text);
+                explanation.push_str("; ");
+                explanation.push_str(&text);
             }
-            let target = format!("{}:{}@{}", review.registry, review.name, summary.version);
-            parts.push(match self.options.syntax {
-                UpgradeReviewSyntax::Mcp => {
-                    format!("pkg_vulns target={target:?} advisory_scope=\"unknown\"")
-                }
-                UpgradeReviewSyntax::Cli => format!("pkg vulns {target} --scope unknown"),
-            });
-            parts.join("; ")
+            if !self.options.verbose {
+                explanation.push('.');
+            }
+            explanation
         } else if let Some(text) = uncertainty {
             text
         } else {
             return;
         };
-        self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
+        if coverage_incomplete {
+            self.wrapped("    ", &explanation, "    ", "");
+        } else {
+            self.wrapped(&format!("  {label}: "), &explanation, "    ", "");
+        }
+        if summary.unknown_count > 0 {
+            let target = format!("{}:{}@{}", review.registry, review.name, summary.version);
+            let command = vulnerability_follow_up(self.options.syntax, &target, true);
+            self.line(&format!("    Try: {command}"), "");
+        }
     }
 
     fn compact_target_advisories(&mut self, advisories: &[UpgradeAdvisory]) {
@@ -1617,11 +1598,28 @@ fn identity(review: &UpgradeReview) -> String {
 
 fn unknown(evidence: &UpgradeUnknownEvidence) -> String {
     format!(
-        "{} ({}): {}",
-        evidence.section.to_ascii_uppercase(),
-        evidence.code,
+        "{}: {}",
+        evidence.section.to_ascii_lowercase().replace('_', " "),
         evidence.message
     )
+}
+
+fn vulnerability_follow_up(syntax: UpgradeReviewSyntax, target: &str, unknown: bool) -> String {
+    let target = sanitize(target);
+    match syntax {
+        UpgradeReviewSyntax::Cli => {
+            let scope = if unknown { " --scope unknown" } else { "" };
+            format!("githits pkg vulns {}{scope}", quote_cli_arg(&target))
+        }
+        UpgradeReviewSyntax::Mcp => {
+            let scope = if unknown {
+                " advisory_scope=\"unknown\""
+            } else {
+                ""
+            };
+            format!("pkg_vulns target={}{scope}", serde_json::json!(target))
+        }
+    }
 }
 
 fn count(rows: &Option<Vec<UpgradeAdvisory>>) -> Option<u64> {

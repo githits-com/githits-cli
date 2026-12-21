@@ -293,8 +293,8 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
-            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.5",
+            "githits pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "githits pkg changelog npm:@fixture/example@1.5",
         ),
         (
             UpgradeReviewSyntax::Mcp,
@@ -360,8 +360,16 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             detail.find("Unknown evidence").unwrap()
                 < detail.find("Migration guide available").unwrap()
         );
-        assert!(words.contains(advisory_action));
-        assert!(words.contains(changelog_action));
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Try: {advisory_action}"))
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Please retry later with {changelog_action}"))
+        );
+        assert!(words.contains("current vulnerabilities: Some checks are still running."));
+        assert!(!text.contains("vulnerability_checks_incomplete"));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
         assert!(!words.contains("Use verbose for full per-package quotes and evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
@@ -506,7 +514,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     assert!(text.contains("Target coverage incomplete"));
     assert!(text.contains("Check CVE-2022-24999."));
     assert!(!text.contains("vulnerability_checks_incomplete"));
-    assert!(words.contains("Target: assessment incomplete"));
+    assert!(text.contains("Target coverage incomplete\n    assessment incomplete"));
     assert!(words.contains(
         "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));
@@ -534,8 +542,11 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         analysis[1]["retry"]["mcp"]["arguments"]["target"],
         "pypi:sample@3"
     );
+    assert_eq!(analysis[2]["reason"], "unavailable");
     assert!(analysis[2].get("retry").is_none());
-    assert!(words.contains("Commit-based changelog analysis was unavailable (unavailable)."));
+    assert!(words.contains("GitHits couldn't queue or confirm commit analysis."));
+    assert!(words.contains("Commit-based changelog analysis was unavailable."));
+    assert!(!words.contains("(unavailable)"));
     assert_eq!(analysis[0]["count"], 9);
     assert_eq!(analysis[0]["lastVersion"], "1");
     assert_eq!(
@@ -786,6 +797,65 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
             .get("transitive")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn verbose_review_explains_filtered_generated_statements() {
+    let mut row = review("npm", "sample", "1", "3");
+    row["risk_coverage"]["versions_without_notes"] = json!(1);
+    row["risk_coverage"]["versions_unparseable"] = json!(1);
+    row["risk_coverage"]["items_no_impact"] = json!(2);
+    row["changelog_statements"] = json!({
+        "total_count":2,"matching_count":0,"items":[],
+        "coverage":[
+            {"version":"3","status":"without_notes","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0},
+            {"version":"2","status":"unparseable","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0}
+        ]
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurityAllPublications,
+            Lifecycle,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "actionable",
+        expected_severity: None,
+    };
+    let report = input(json!({
+        "registry":"npm","package_name":"sample","current_version":"1","target_version":"3",
+        "skip_transitive_security":true,"verbose":true,"changes":"actionable"
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+        });
+        assert_eq!(
+            text.matches("No statements match this filter.").count(),
+            2,
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]
