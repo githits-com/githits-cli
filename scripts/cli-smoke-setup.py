@@ -1673,6 +1673,15 @@ fi
 """)
                 stub.chmod(0o755)
                 env["CASE"] = case
+            if case == "claude-plugin":
+                # Guidance-only setup beside an enabled plugin that serves hosted GitHits.
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub = binaries / "claude"
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude-calls"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
             if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
                 env["GITHITS_API_TOKEN"] = "fixture"
@@ -1746,6 +1755,7 @@ fi
         ("GITHITS_API_URL", 80, "--no-guidance"), ("GITHITS_CODE_NAV_URL", 80, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
+        ("claude-plugin", 80, ""),
     ]
     def check(case, width, flags):
         expected, actual = [execute(cli, case, width, flags) for cli in commands]
@@ -1761,6 +1771,12 @@ fi
                 assert left[0] == 0 and "home/.cline/data/settings/cline_mcp_settings.json" in left[3], label
             if case in ("token", "GITHITS_API_URL", "GITHITS_CODE_NAV_URL") and not i:
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
+            if case == "claude-plugin":
+                assert left[0] == 0 and "authenticate githits." not in left[1], label
+                if not i:
+                    assert "authenticate the GitHits plugin server" in left[1], label
+                calls = left[3]["home/claude-calls"].decode().splitlines()
+                assert calls and all(call == "plugin list --json" for call in calls), (label, calls)
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
             if case == "guidance-failure" and i:

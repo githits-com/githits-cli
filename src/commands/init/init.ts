@@ -4867,17 +4867,23 @@ function printMcpServerSummary(
   agents: AgentDefinition[],
   scope: InitSetupScope,
 ): void {
+  // A plugin names its own server; describe it by the plugin instead.
   const groups = new Map<string, AgentDefinition[]>();
   for (const agent of agents) {
-    const key = agentServerName(agent.id, scope);
+    const key = agent.mcpPlugin
+      ? `plugin:${agent.mcpPlugin}`
+      : agentServerName(agent.id, scope);
     const group = groups.get(key) ?? [];
     group.push(agent);
     groups.set(key, group);
   }
   for (const [key, group] of groups) {
-    const verb = installed
-      ? `Configured MCP server "${key}"`
-      : `MCP server "${key}" already configured`;
+    const plugin = group[0]?.mcpPlugin;
+    const verb = plugin
+      ? `MCP server from the ${plugin} plugin already configured`
+      : installed
+        ? `Configured MCP server "${key}"`
+        : `MCP server "${key}" already configured`;
     const transport = describeMcpTransport(group, "summary");
     const columns = process.stdout.columns ?? DEFAULT_INIT_PROSE_WIDTH;
     // Reserve two columns for the success prefix while keeping continuations

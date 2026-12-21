@@ -5243,6 +5243,27 @@ describe("initAction", () => {
       expect(claudeCalls(execService)).toEqual(["plugin list --json"]);
     });
 
+    it("names the plugin, not a direct server, in text install output", async () => {
+      await initAction(
+        { installAgents: "claude-code", guidance: false },
+        {
+          fileSystemService: createFsWithDetection([]),
+          promptService: createMockPromptService(),
+          execService: pluginExec(),
+          createLoginDeps: createAlreadyAuthLoginDeps(),
+        },
+      );
+
+      const output = getLogOutput().join(" ").replace(/\s+/g, " ");
+      expect(output).toContain(
+        "MCP server from the githits@claude-plugins-official plugin already configured",
+      );
+      expect(output).not.toContain('MCP server "githits" already configured');
+      expect(output).toContain(
+        "Open /mcp in Claude Code and authenticate the GitHits plugin server.",
+      );
+    });
+
     it("never adds a direct entry or removes the plugin during install", async () => {
       const execService = pluginExec();
       await initAction(

@@ -231,7 +231,13 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
         .iter()
         .filter(|a| a.usable() && a.requested == requested)
     {
-        let key = catalog.hosts[a.id].server_name(result.options.scope);
+        // A plugin names its own server; describe it by the plugin instead.
+        let key = match &a.plugin {
+            Some(plugin) => format!("plugin:{plugin}"),
+            None => catalog.hosts[a.id]
+                .server_name(result.options.scope)
+                .to_string(),
+        };
         let (local, remote) = groups
             .entry(key)
             .or_insert_with(|| (Vec::new(), Vec::new()));
@@ -245,7 +251,9 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
         return;
     }
     for (key, (local, remote)) in groups {
-        let verb = if installed {
+        let verb = if let Some(plugin) = key.strip_prefix("plugin:") {
+            format!("MCP server from the {plugin} plugin already configured")
+        } else if installed {
             format!("Configured MCP server \"{key}\"")
         } else {
             format!("MCP server \"{key}\" already configured")

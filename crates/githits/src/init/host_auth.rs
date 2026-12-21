@@ -23,6 +23,8 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
+    /// Hosts whose server an enabled plugin provides; they sign in via /mcp.
+    pub plugins: Vec<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
