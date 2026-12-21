@@ -66,6 +66,7 @@ interface LockPackage {
   bundleDependencies?: unknown;
   bundledDependencies?: unknown;
   dependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
 }
 
 /** A 64-byte sha512 digest in npm's base64 SRI form. */
@@ -134,15 +135,20 @@ export function validateClaudePluginLock(
     problems.push(`must resolve ${PACKAGE_NAME}@${version} from the registry`);
   }
   for (const [key, entry] of Object.entries(packages)) {
-    for (const [name, range] of Object.entries(entry.dependencies ?? {})) {
+    const optional = entry.optionalDependencies ?? {};
+    const required = entry.dependencies ?? {};
+    for (const [name, range] of Object.entries({ ...optional, ...required })) {
       const locked = resolveFrom(packages, key, name);
       const owner = key || "the root";
       if (!locked) {
+        // An optional dependency for another platform is legitimately absent.
+        if (!(name in required)) continue;
         problems.push(`${owner} needs ${name}, which is not locked`);
       } else if (
         !locked.version ||
         !semver.valid(locked.version) ||
-        !semver.satisfies(locked.version, range, { includePrerelease: true })
+        // npm's own check (arborist dep-valid): loose, without prereleases.
+        !semver.satisfies(locked.version, range, true)
       ) {
         problems.push(
           `${owner} needs ${name}@${range}, but the lock has ${locked.version ?? "no version"}`,

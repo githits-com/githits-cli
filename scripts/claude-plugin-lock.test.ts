@@ -151,6 +151,41 @@ describe("Claude plugin lock", () => {
     },
   );
 
+  it("checks present optional dependencies and npm prerelease ranges", () => {
+    const keyring = {
+      version: "2.1.3",
+      resolved: "https://registry.npmjs.org/kr/-/kr-2.1.3.tgz",
+      integrity: ZOD_SRI,
+    };
+    const withOptional = (version: string, zod = "4.0.0") =>
+      lock("1.2.3", {
+        "node_modules/githits": {
+          version: "1.2.3",
+          resolved: githitsTarballUrl("1.2.3"),
+          integrity: GITHITS_SRI,
+          dependencies: { zod: "^4.0.0" },
+          optionalDependencies: { kr: "2.1.3", "kr-other-platform": "2.1.3" },
+        },
+        "node_modules/zod": {
+          version: zod,
+          resolved: "https://registry.npmjs.org/zod/-/zod-4.0.0.tgz",
+          integrity: ZOD_SRI,
+        },
+        "node_modules/kr": { ...keyring, version },
+      });
+    expect(validateClaudePluginLock(withOptional("2.1.3"), "1.2.3")).toEqual(
+      [],
+    );
+    expect(validateClaudePluginLock(withOptional("1.0.0"), "1.2.3")).toContain(
+      "node_modules/githits needs kr@2.1.3, but the lock has 1.0.0",
+    );
+    expect(
+      validateClaudePluginLock(withOptional("2.1.3", "4.0.1-beta.1"), "1.2.3"),
+    ).toContain(
+      "node_modules/githits needs zod@^4.0.0, but the lock has 4.0.1-beta.1",
+    );
+  });
+
   it("leaves the stdio config command that init writes unpinned", () => {
     expect(
       pinClaudeSkillText(
