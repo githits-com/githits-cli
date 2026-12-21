@@ -1607,7 +1607,6 @@ type UpstreamRelease = NonNullable<
   LeanVulnerabilityReport["bundledUpgradeGuidance"]
 >["upstreamReleases"][number];
 
-const bundledComponentsHeading = "Potentially affected bundled components";
 const bundledChecksPending =
   "GitHits has not finished checking newer package releases for these fixes.";
 export const OPTIONAL_BUNDLED_FEATURE = "OPTIONAL_FEATURE_APPLICABILITY";
@@ -1687,10 +1686,7 @@ export function batchBundledLines(
     components.set(group.component, component);
   }
   const lines: string[] = [];
-  if (components.size)
-    lines.push(
-      `${bundledComponentsHeading}${sharedPlatform ? ` (${[...platforms][0]})` : ""}`,
-    );
+  if (components.size) lines.push(bundledComponentsHeading(platforms));
   for (const [
     component,
     { versions, ids, highest, flags, allOptional },
@@ -1885,7 +1881,23 @@ function formatUpstreamReleases(
 }
 
 function bundledPlatform(platform: string): string {
-  return platform === "linux-x64" ? "Linux x64" : sanitizeIdentity(platform);
+  switch (platform) {
+    case "any":
+      return "any platform";
+    case "linux-x64":
+      return "Linux x64";
+    case "windows-x64":
+      return "Windows x64";
+    default:
+      return sanitizeIdentity(platform);
+  }
+}
+
+function bundledComponentsHeading(platforms: ReadonlySet<string>): string {
+  const [platform] = platforms;
+  const scope =
+    platforms.size === 1 && platform !== "any platform" ? ` (${platform})` : "";
+  return `Potentially affected bundled components${scope}`;
 }
 
 function bundledComponentCaveats(
@@ -2326,7 +2338,7 @@ function formatBundledGroups(
   const noFix = new Set<string>();
   const packageDecision = packageUpgrades(payload.name, byComponent, guidance);
   if (!verbose) {
-    lines[0] = `${bundledComponentsHeading}${sharedPlatform ? ` (${[...platforms][0]})` : ""}`;
+    lines[0] = bundledComponentsHeading(platforms);
     lines.push(...packageDecision.lines);
     if (guidance && !guidance.candidates.length) {
       for (const [component, rows] of byComponent) {

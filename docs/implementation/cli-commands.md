@@ -863,9 +863,10 @@ githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
-order. Batches check direct findings only. Use `--verbose` for aliases and
-coverage details or `--json` for the full results. Run a single package
-separately for filters, bundled evidence, `--details` or `--transitive`.
+order and include direct findings, bundled component summaries and upgrade
+guidance. Use `--verbose` for aliases and coverage details or `--json` for
+structured results. Run a single package for filters, detailed bundled
+evidence, `--details` or `--transitive`.
 
 Text shows the inspected version when it differs from your request.
 In JSON, `results[].target` keeps your input and `assessment.version` identifies
