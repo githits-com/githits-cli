@@ -5666,6 +5666,9 @@ mod vulnerability_batch {
                     assert!(words.contains("Affected through bundled code."));
                     assert!(words.contains("tar 6.2.1, 7.0.0: 3 advisories | highest critical 9"));
                     assert!(words.contains("Upgrade: form-data 5.0.0 fixes tar | partial fix"));
+                    assert!(words.contains(
+                        "GitHits has not finished checking newer package releases for these fixes."
+                    ));
                     assert!(words.contains(if verbose {
                         "candidate_gap: GHSA-bundle. Another check is incomplete."
                     } else {
@@ -5677,6 +5680,93 @@ mod vulnerability_batch {
                     );
                     assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_batch_displays_candidate_verdicts_and_keeps_other_verified_paths() {
+        let cases = [
+            (
+                Some("future_verdict"),
+                "no_verified_replacement",
+                "5.0.0 verdict unknown",
+            ),
+            (
+                Some("incompatible_platform"),
+                "no_verified_replacement",
+                "5.0.0 has no compatible build",
+            ),
+            (
+                Some("verified"),
+                "verified_replacement_available",
+                "5.0.0 fixes tar | verified",
+            ),
+            (
+                Some("conditional_platform"),
+                "no_verified_replacement",
+                "5.0.0 fixes tar | requires glibc 2.28+",
+            ),
+            (
+                None,
+                "no_newer_stable_release",
+                "no newer stable form-data release",
+            ),
+            (None, "checks_in_progress", "checks in progress"),
+            (None, "no_verified_replacement", "no verified replacement"),
+        ];
+        for (status, guidance_status, expected) in cases {
+            let mut row = result(0, "affected", Some("4.0.6"));
+            let assessment = &mut row["assessment"];
+            assessment["affected_vulnerability_count"] = json!(0);
+            assessment["findings"] = json!([]);
+            assessment["bundled"] = json!({"groups":[{
+                "component":"tar",
+                "installed_versions":["6.2.1"],
+                "advisory_count":1,
+                "component_severity":{"highest_score":null}
+            }]});
+            let candidates: Vec<_> = status
+                .into_iter()
+                .map(|status| {
+                    let mut candidate = json!({
+                        "version":"5.0.0","status":status,"coverage_gaps":[],
+                        "components":[{
+                            "component":"tar","installed_versions":["6.2.1"],
+                            "fixes_component":true,"cleared_advisory_count":1
+                        }]
+                    });
+                    if status == "conditional_platform" {
+                        candidate["required_glibc_version"] = json!("2.28");
+                    }
+                    candidate
+                })
+                .collect();
+            assessment["upgrade_guidance"] = json!({
+                "status":guidance_status,"coverage_gaps":[],"candidates":candidates
+            });
+            if status == Some("verified") {
+                assessment["upgrade_paths"] = json!(["5.0.0", "5.1.0"]);
+            }
+            let body = json!({"results":[row,result(1,"non_affecting",Some("1.2"))]});
+            let (url, server) = api_fixture_server("200 OK", body.to_string());
+            let output = command(&url).args(&SPECS[..2]).output().unwrap();
+            server.join().unwrap();
+            assert!(output.status.success(), "{status:?}");
+            let text = String::from_utf8(output.stdout).unwrap();
+            let upgrade = if status.is_some() {
+                format!("Upgrade: form-data {expected}")
+            } else {
+                format!("Upgrade: {expected}")
+            };
+            assert!(text.contains(&upgrade), "{text}");
+            assert!(
+                text.contains("tar 6.2.1: 1 advisory | severity unknown"),
+                "{text}"
+            );
+            if status == Some("verified") {
+                assert!(text.contains("Verified upgrades: 5.1.0"), "{text}");
+                assert_eq!(text.matches("5.0.0").count(), 1, "{text}");
             }
         }
     }
