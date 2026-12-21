@@ -530,12 +530,13 @@ impl Plan<'_> {
             } else {
                 let scan = self
                     .catalog
-                    .scan_host(
+                    .scan_host_with(
                         self.id,
                         self.paths,
                         self.scope,
                         Some(self.profile),
                         self.action,
+                        false,
                     )
                     .await;
                 if let Some(source) = scan.failed_check {

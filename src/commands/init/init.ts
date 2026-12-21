@@ -4475,6 +4475,7 @@ async function verifyAgentConfigured(
 }> {
   const postCheck = await scanAgents([agent], fileSystemService, execService, {
     scope,
+    reusePlugins: false,
   });
   const checkedAgent = [
     ...postCheck.alreadyConfigured,

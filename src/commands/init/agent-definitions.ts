@@ -1081,6 +1081,11 @@ export interface ScanProgress {
 export interface ScanAgentsOptions {
   onProgress?: (progress: ScanProgress) => void;
   scope?: InitSetupScope;
+  /**
+   * Consult Claude Code plugins (default). Post-setup verification turns this
+   * off: it checks the entry setup just wrote, as the native client does.
+   */
+  reusePlugins?: boolean;
 }
 
 type AgentScanOutcome =
@@ -1226,6 +1231,7 @@ async function scanSingleAgent(
   fs: FileSystemService,
   execService: ExecService,
   scope: InitSetupScope,
+  reusePlugins: boolean,
 ): Promise<AgentScanOutcome> {
   const scanStartedAt = Date.now();
   traceInit(`agent:start agent=${agent.id} scope=${scope}`);
@@ -1256,7 +1262,7 @@ async function scanSingleAgent(
     };
   }
   const config = getAgentSetupConfig(agent, fs, scope, setupContext);
-  if (config && reusesClaudePlugin(agent, scope)) {
+  if (config && reusePlugins && reusesClaudePlugin(agent, scope)) {
     const plugin = await findClaudeGitHitsPlugin(
       execService,
       setupContext?.command ?? catalog.hosts["claude-code"].binary,
@@ -1541,17 +1547,21 @@ export async function scanAgents(
 
   const outcomes = await Promise.all(
     definitions.map((agent) =>
-      scanSingleAgent(agent, fs, execService, options.scope ?? "user").then(
-        (outcome) => {
-          completed += 1;
-          options.onProgress?.({
-            completed,
-            total: definitions.length,
-            agent: outcome.agent,
-          });
-          return outcome;
-        },
-      ),
+      scanSingleAgent(
+        agent,
+        fs,
+        execService,
+        options.scope ?? "user",
+        options.reusePlugins ?? true,
+      ).then((outcome) => {
+        completed += 1;
+        options.onProgress?.({
+          completed,
+          total: definitions.length,
+          agent: outcome.agent,
+        });
+        return outcome;
+      }),
     ),
   );
 

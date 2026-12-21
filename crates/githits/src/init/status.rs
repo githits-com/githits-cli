@@ -69,6 +69,21 @@ impl Catalog {
         requested: Option<Profile>,
         action: Action,
     ) -> Scan {
+        self.scan_host_with(id, paths, scope, requested, action, true)
+            .await
+    }
+
+    /// `reuse_plugins` is off for post-setup verification, which checks the
+    /// entry setup just wrote rather than a plugin that could mask a failed write.
+    pub(super) async fn scan_host_with(
+        &self,
+        id: &str,
+        paths: &Paths<'_>,
+        scope: Scope,
+        requested: Option<Profile>,
+        action: Action,
+        reuse_plugins: bool,
+    ) -> Scan {
         let host = &self.hosts[id];
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
@@ -92,7 +107,8 @@ impl Catalog {
         };
         // Reuse an enabled GitHits plugin unless --local asks for direct stdio.
         // Removal never consults plugins, so uninstall checks only its own entry.
-        if id == "claude-code"
+        if reuse_plugins
+            && id == "claude-code"
             && scope == Scope::User
             && action == Action::Install
             && requested != Some(Profile::Local)

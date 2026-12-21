@@ -811,6 +811,10 @@ from pathlib import Path
 args = sys.argv[1:]
 home, path = Path(os.environ["HOME"]), Path(os.environ["TARGET"])
 scenario = os.environ["CASE"]
+if args[:2] == ["plugin", "list"]:
+    # Init only reads Claude plugins; no fixture installs one.
+    print("[]")
+    sys.exit(0)
 with (home / "calls").open("a") as log:
     print(" ".join(args), file=log)
 servers = json.loads(path.read_text())["mcpServers"] if path.read_text().strip() else {}
@@ -819,7 +823,7 @@ if args[0] != "mcp":
         servers.pop("GitHits", None)
     if scenario == "alias-changed":
         servers["GitHits"]["timeout"] = 42
-    if scenario == "alias-unreadable" and (args[0] == "extensions" or args[1] == "marketplace"):
+    if scenario == "alias-unreadable" and args[0] == "extensions":
         path.unlink()
         path.mkdir()
         sys.exit(0)
@@ -860,8 +864,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
 """)
                 stub.chmod(0o755)
                 retry = None
-                cleanup = (["plugin uninstall githits", "plugin marketplace remove githits-plugins"]
-                           if claude else ["extensions uninstall githits"])
+                # Claude plugins are never removed; Gemini keeps legacy extension cleanup.
+                cleanup = [] if claude else ["extensions uninstall githits"]
                 remove = "mcp remove GitHits --scope user" if claude else "mcp remove --scope user GitHits"
             def snapshot():
                 return {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
@@ -1169,9 +1173,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("codex-cli", "--no-guidance --local", "codex")])
         for agent in ("claude-code", "gemini-cli"):
             cases.extend((agent, "--no-guidance", case) for case in (
-                "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
+                "alias-repair", "alias-stale", "alias-remove-failure",
                 "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
-                "alias-vanished", "alias-duplicate", "alias-conflict",
+                "alias-duplicate", "alias-conflict",
                 "alias-custom", "alias-local", "alias-disabled", "alias-malformed"))
             cases.extend([(agent, "--remote", "alias-custom"), (agent, "--local", "alias-local"),
                           (agent, "--remote --no-guidance", "alias-conflict"),
@@ -1180,6 +1184,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                           (agent, "--remote --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-add-failure")])
+        # These change the config during legacy cleanup, which only Gemini still runs.
+        cases.extend(("gemini-cli", "--no-guidance", case) for case in (
+            "alias-changed", "alias-unreadable", "alias-vanished"))
         cases.extend([("claude-code", "--no-guidance", "alias-post-invalid"),
                       ("gemini-cli", "--no-guidance", "alias-post-link"),
                       ("gemini-cli", "--no-guidance", "alias-post-encoding"),

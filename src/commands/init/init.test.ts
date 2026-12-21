@@ -5109,8 +5109,9 @@ describe("initAction", () => {
       },
     );
 
-    // Includes PATH lookups for all binary-detected agents plus Pi fallback probes.
-    expect(execService.exec).toHaveBeenCalledTimes(21);
+    // PATH lookups for binary-detected agents, Pi fallback probes and one
+    // Claude plugin probe; post-setup verification does not probe plugins.
+    expect(execService.exec).toHaveBeenCalledTimes(20);
     expect(execService.exec).toHaveBeenCalledWith("claude", expect.any(Array));
   });
 

@@ -41,9 +41,13 @@ const definition = (
   action === "remove" ? agentDefinitions : getInitAgentDefinitions(profile)
 ).find((a) => a.id === id);
 
-async function scan(): Promise<AgentDefinition> {
+// Post-setup verification checks the written entry, never a Claude plugin.
+async function scan(reusePlugins = true): Promise<AgentDefinition> {
   if (!definition) throw new Error(id);
-  const result = await scanAgents([definition], fs, exec, { scope });
+  const result = await scanAgents([definition], fs, exec, {
+    scope,
+    reusePlugins,
+  });
   const agent =
     result.needsSetup[0] ??
     result.alreadyConfigured[0] ??
@@ -148,7 +152,7 @@ async function run(): Promise<unknown> {
       verification = (await inspectCompositeRemoval(agent, setup, fs, exec))
         .status;
     } else if (action === "install" || removal?.method === "cli") {
-      verification = (await scan()).resolvedSetupCheckStatus;
+      verification = (await scan(false)).resolvedSetupCheckStatus;
     }
   }
   const mismatch =
