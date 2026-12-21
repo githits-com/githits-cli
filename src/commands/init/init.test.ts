@@ -5260,6 +5260,8 @@ describe("initAction", () => {
         id: "claude-code",
         status: "already_configured",
         changes: [],
+        reason:
+          "The githits@claude-plugins-official Claude Code plugin provides the GitHits MCP server.",
       });
       expect(
         claudeCalls(execService).every((call) => call === "plugin list --json"),

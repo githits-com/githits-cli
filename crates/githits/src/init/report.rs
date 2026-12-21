@@ -54,6 +54,11 @@ fn action(id: &str, name: &str) -> String {
     .into()
 }
 
+/// Why init leaves Claude Code to an enabled GitHits plugin.
+pub(super) fn plugin_reason(plugin: &str) -> String {
+    format!("The {plugin} Claude Code plugin provides the GitHits MCP server.")
+}
+
 /// Shown instead of native CLI sign-in when a plugin provides the server.
 pub(super) const CLAUDE_PLUGIN_AUTH: &str =
     "Open /mcp in Claude Code and authenticate the GitHits plugin server.";

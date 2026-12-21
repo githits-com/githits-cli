@@ -55,6 +55,12 @@ describe("parseClaudeGitHitsPlugin", () => {
       plugin({ mcpServers: { githits: { url: "https://mcp.githits.com/x" } } }),
     ],
     [
+      "an explicit port",
+      plugin({
+        mcpServers: { githits: { url: "https://mcp.githits.com:443/" } },
+      }),
+    ],
+    [
       "a query string",
       plugin({
         mcpServers: { githits: { url: "https://mcp.githits.com/?a=b" } },

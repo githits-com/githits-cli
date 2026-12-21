@@ -1204,6 +1204,11 @@ export async function detectAgentAvailability(
   return { detected, setupContext };
 }
 
+/** Why init leaves Claude Code to an enabled GitHits plugin. */
+export function claudePluginReason(plugin: string): string {
+  return `The ${plugin} Claude Code plugin provides the GitHits MCP server.`;
+}
+
 /** Shown instead of native CLI sign-in when a plugin provides the server. */
 export const CLAUDE_PLUGIN_AUTH_INSTRUCTION =
   "Open /mcp in Claude Code and authenticate the GitHits plugin server.";

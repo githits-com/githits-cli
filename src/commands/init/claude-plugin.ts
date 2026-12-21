@@ -17,20 +17,10 @@ const pluginSchema = z
 
 const serverSchema = z.object({ url: z.string() }).passthrough();
 
+/** The exact hosted endpoint, with or without one trailing slash (as native). */
 function isHostedGitHitsUrl(value: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  const expected = new URL(DEFAULT_MCP_URL);
-  return (
-    url.origin === expected.origin &&
-    (url.pathname === "/" || url.pathname === "") &&
-    url.search === "" &&
-    url.hash === ""
-  );
+  const expected = DEFAULT_MCP_URL.replace(/\/$/, "");
+  return value === expected || value === `${expected}/`;
 }
 
 /**

@@ -292,6 +292,7 @@ mod unix {
                 unconfirmed: false,
                 checked: None,
                 plugin: None,
+                reason: None,
             });
         }
         let install = Install {

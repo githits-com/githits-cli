@@ -59,6 +59,7 @@ import {
   CURSOR_MCP_UI_INSTRUCTION,
   CURSOR_MCP_VERIFICATION_COMMANDS,
   CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS,
+  claudePluginReason,
   detectAgentAvailability,
   GITHITS_MCP_INVOCATION,
   getAgentSetupConfig,
@@ -234,6 +235,8 @@ interface AgentOutcome {
     | "manual_action_required";
   manualAction?: { url: string; instructions: string[] };
   message?: string;
+  /** Why an already configured tool needed no setup, such as a plugin. */
+  reason?: string;
   /** Paths written / commands run, for display and `--json` auditing. */
   changes?: SetupChange[];
 }
@@ -1718,7 +1721,7 @@ async function buildStagedDetection(
       agent.mcpPlugin
         ? {
             status: "already_configured",
-            reason: `The ${agent.mcpPlugin} Claude Code plugin provides the GitHits MCP server.`,
+            reason: claudePluginReason(agent.mcpPlugin),
           }
         : { status: "already_configured" },
     );
@@ -1972,7 +1975,7 @@ function printAgenticDetectSummary(
       if (entry.status === "needs_setup" && entry.sharedConfigNotice)
         printInitProse(`  ${entry.sharedConfigNotice}`);
       if (needsRecovery(entry)) printInitProse(`  ${entry.reason}`);
-      if (entry.status === "unsupported_project_config" && entry.reason) {
+      else if (entry.reason) {
         console.log(`  ${"".padEnd(18)} ${"".padEnd(21)} ${entry.reason}`);
       }
     }
@@ -4217,7 +4220,7 @@ async function runUserMcpUninstall(
   deps: InitDependencies,
   useColors: boolean,
 ): Promise<void> {
-  // A cancelled or rejected removal changed nothing; skip the plugin note.
+  // A cancelled, rejected or empty selection changed nothing; skip the note.
   if ((await removeUserMcp(options, deps, useColors)) === "stopped") return;
   // Uninstall never removes plugins; say so when one still provides GitHits.
   const plugin = await findClaudeGitHitsPlugin(deps.execService);
@@ -4277,7 +4280,7 @@ async function removeUserMcp(
   ) {
     printTask("skipped", "Uninstall skipped", "no tools selected", useColors);
     console.log();
-    return;
+    return "stopped";
   }
 
   const selectedIds = new Set(toRemove.map((agent) => agent.id));
@@ -4844,7 +4847,7 @@ function agentOutcomeRows(
       tone: "ok",
       label: outcome.name,
       verb: "configured",
-      detail: "",
+      detail: outcome.reason ?? "",
     });
   }
   return rows;
@@ -4941,24 +4944,10 @@ async function installSelectedAgents(
         name: agent.name,
         status: "already_configured",
         changes: unchangedSetupChanges(agent, config),
+        ...pluginReason(agent),
       };
       outcomes.push(outcome);
-      if (agent.mcpPlugin && printResults) {
-        const lines = renderChangeRows(
-          [
-            {
-              tone: "ok",
-              label: agent.name,
-              verb: "unchanged",
-              detail: `via the ${agent.mcpPlugin} plugin`,
-            },
-          ],
-          { useColors, labelWidth, verbWidth: CHANGE_VERB_WIDTH },
-        );
-        for (const line of lines) console.log(line);
-      } else {
-        printRows(outcome, getSetupCheckDetail(config, fileSystemService));
-      }
+      printRows(outcome, getSetupCheckDetail(config, fileSystemService));
       continue;
     }
 
@@ -5105,8 +5094,14 @@ function describeAlreadyConfiguredAgents(
       name: agent.name,
       status: "already_configured",
       changes: unchangedSetupChanges(agent, config),
+      ...pluginReason(agent),
     };
   });
+}
+
+/** Why init left an already configured tool to its plugin. */
+function pluginReason(agent: AgentDefinition): { reason?: string } {
+  return agent.mcpPlugin ? { reason: claudePluginReason(agent.mcpPlugin) } : {};
 }
 
 /** A plugin-provided server has no direct setup commands to report. */

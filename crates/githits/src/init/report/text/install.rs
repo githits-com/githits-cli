@@ -133,7 +133,7 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
             retry: None,
             label: agent.name.into(),
             verb: "configured",
-            detail: String::new(),
+            detail: agent.reason.clone().unwrap_or_default(),
         });
     }
     rows
@@ -312,7 +312,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         p.prose(&advice);
     }
     if result.requested() && result.auth == Auth::NotApplicable {
-        p.remote(result.remote().map(|a| (a.id, a.name)));
+        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
     } else {
         match &result.auth {
             Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) => {
@@ -345,7 +345,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
             )),
             _ => {}
         }
-        p.remote(result.remote().map(|a| (a.id, a.name)));
+        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
         if !result.requested() {
             p.prose(NO_CHANGES);
         }

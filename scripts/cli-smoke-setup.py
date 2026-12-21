@@ -769,6 +769,15 @@ if [ "$2" = add ]; then printf '\\377' > "$HOME/.claude.json"; fi
 exit 0
 """)
                 stub.chmod(0o755)
+            if scenario == "claude-plugin":
+                # An enabled plugin serves hosted GitHits; init must reuse it untouched.
+                stub = binaries / "claude"
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude.log"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             if scenario in ("verify", "command", "multiline"):
                 for agent in ("gemini", "claude"):
                     path = binaries / agent
@@ -1091,6 +1100,13 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         message = value["outcomes"][0]["message"]
                         assert proc.returncode == 1 and "line 1, column" in message, message
                         assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
+                    if scenario == "claude-plugin":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 0 and outcome["status"] == "already_configured", value
+                        assert outcome["changes"] == [] and "githits@githits-plugins" in outcome["reason"]
+                    if scenario == "claude-plugin":
+                        calls = (home / "claude.log").read_text().splitlines()
+                        assert calls == ["plugin list --json"], calls
                     if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
@@ -1152,6 +1168,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("amazon-q-cli", "", "q-conflict"),
                       ("cursor,codex-cli", "--remote --no-guidance", "mixed-keys"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
+                      ("claude-code", "--no-guidance", "claude-plugin"),
+                      ("claude-code", "--remote --no-guidance", "claude-plugin"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
                       ("codex-cli", "--no-guidance --local", "verify-codex"),

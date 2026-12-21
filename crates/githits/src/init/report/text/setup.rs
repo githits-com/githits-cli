@@ -534,7 +534,13 @@ impl<'a> Terminal<'a> {
         }
         let login_failed = matches!(auth, Some(Outcome::Failed(_)));
         let hosted = p.remote_with_login(
-            remote.into_iter().map(|(id, h)| (id, h.name.as_str())),
+            remote.into_iter().map(|(id, h)| {
+                let plugin = result
+                    .agents
+                    .iter()
+                    .any(|a| a.id == id && a.plugin.is_some());
+                (id, h.name.as_str(), plugin)
+            }),
             hosts.claude_login.as_deref(),
         );
         if let Some(outcome) = correction {
