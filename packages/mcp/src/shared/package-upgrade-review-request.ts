@@ -20,6 +20,7 @@ import {
   SEVERITY_LABEL_TO_CVSS,
   type SeverityLabel,
 } from "./package-vulnerabilities-request.js";
+import { parseUpgradeReviewTarget } from "./upgrade-review-target.js";
 
 export interface UpgradeReviewPackageInput {
   registry: string;
@@ -75,6 +76,67 @@ export interface PackageUpgradeReviewRequestBuildResult {
 const DEFAULT_CHANGELOG_LIMIT = 20;
 export const PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES = 30;
 
+/** Arguments for the `target`/`from`/`to` form, shared with `code_diff`. */
+export interface UpgradeReviewTargetArgs {
+  target?: string;
+  from?: string;
+  to?: string;
+  registry?: string;
+  packageName?: string;
+  currentVersion?: string;
+  targetVersion?: string;
+  hasPackages: boolean;
+}
+
+export const UPGRADE_REVIEW_FORM_MESSAGE =
+  "Pass one form: target, registry/package_name/current_version/target_version, or packages[].";
+export const UPGRADE_REVIEW_TARGET_MESSAGE =
+  "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.";
+
+/** Whether any batch row has a value; blank rows from harnesses are ignored. */
+export function hasUpgradeReviewRows(
+  rows: ReadonlyArray<Record<string, string | undefined>> | undefined,
+): boolean {
+  return (rows ?? []).some((row) => Object.values(row).some(hasNonBlankValue));
+}
+
+/**
+ * Expand the single `target` form into structured fields. Agents reuse the
+ * argument shapes of other tools: `code_diff`'s unversioned `target` with
+ * `from`/`to`, and `pkg_changelog`'s `target` range `npm:zod@4.3.6..4.4.3`.
+ * Accept both instead of failing the call. Returns null when the form is not
+ * used.
+ */
+export function expandUpgradeReviewTarget(args: UpgradeReviewTargetArgs): {
+  registry: string;
+  packageName: string;
+  currentVersion: string;
+  targetVersion: string;
+} | null {
+  const used = [args.target, args.from, args.to].some(hasNonBlankValue);
+  if (!used) return null;
+  const structured = [
+    args.registry,
+    args.packageName,
+    args.currentVersion,
+    args.targetVersion,
+  ].some(hasNonBlankValue);
+  if (structured || args.hasPackages) {
+    throw new InvalidPackageSpecError(UPGRADE_REVIEW_FORM_MESSAGE);
+  }
+  const target = parseUpgradeReviewTarget(args.target ?? "");
+  const endpoints = [args.from, args.to].some(hasNonBlankValue);
+  if (!target || (target.range && endpoints)) {
+    throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
+  }
+  return {
+    registry: target.registry,
+    packageName: target.name,
+    currentVersion: target.range?.from ?? args.from ?? "",
+    targetVersion: target.range?.to ?? args.to ?? "",
+  };
+}
+
 interface UpgradeReviewVersionFields {
   current: string;
   target: string;
@@ -102,7 +164,7 @@ export function buildPackageUpgradeReviewRequest(
   }
   if (!hasBatch && !hasSingle) {
     throw new InvalidPackageSpecError(
-      "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+      "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
     );
   }
 

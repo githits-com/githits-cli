@@ -55,13 +55,16 @@ describe("createPackageUpgradeReviewTool", () => {
       "changes",
       "current_version",
       "format",
+      "from",
       "include_dependency_issues",
       "min_severity",
       "package_name",
       "packages",
       "registry",
       "skip_transitive_security",
+      "target",
       "target_version",
+      "to",
       "verbose",
     ]);
 
@@ -370,6 +373,141 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(
       (parseText(json) as { summary?: { total?: number } }).summary?.total,
     ).toBe(1);
+  });
+
+  it("accepts the code_diff-style target/from/to form", async () => {
+    const packageUpgradeReview = mock((params) =>
+      Promise.resolve({
+        summary: {
+          total: params.packages.length,
+          withUnknowns: 0,
+          withAddedAdvisories: 0,
+          withDirectDependencyChanges: 0,
+          withTransitiveVulnerabilityAdditions: 0,
+        },
+        reviews: [],
+      }),
+    );
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: packageUpgradeReview as never,
+      }),
+    );
+
+    await tool.handler(
+      {
+        target: "npm:@scope/pkg",
+        from: "1.2.0",
+        to: "1.3.0",
+        packages: [
+          {
+            registry: "",
+            package_name: "",
+            current_version: "",
+            target_version: "",
+          },
+        ],
+        format: "json",
+      },
+      {},
+    );
+
+    expect(packageUpgradeReview.mock.calls[0]?.[0]).toMatchObject({
+      packages: [
+        {
+          registry: "NPM",
+          name: "@scope/pkg",
+          currentVersion: "1.2.0",
+          targetVersion: "1.3.0",
+        },
+      ],
+    });
+  });
+
+  it("accepts a pkg_changelog-style range target", async () => {
+    const packageUpgradeReview = mock((params) =>
+      Promise.resolve({
+        summary: {
+          total: params.packages.length,
+          withUnknowns: 0,
+          withAddedAdvisories: 0,
+          withDirectDependencyChanges: 0,
+          withTransitiveVulnerabilityAdditions: 0,
+        },
+        reviews: [],
+      }),
+    );
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: packageUpgradeReview as never,
+      }),
+    );
+
+    await tool.handler(
+      { target: "npm:@scope/pkg@1.2.0..1.3.0", format: "json" },
+      {},
+    );
+
+    expect(packageUpgradeReview.mock.calls[0]?.[0]).toMatchObject({
+      packages: [
+        {
+          registry: "NPM",
+          name: "@scope/pkg",
+          currentVersion: "1.2.0",
+          targetVersion: "1.3.0",
+        },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "mixed forms",
+      { target: "npm:zod", from: "4.3.6", to: "4.4.3", registry: "npm" },
+      "Pass one form: target, registry",
+    ],
+    [
+      "a range with from and to",
+      { target: "npm:zod@4.3.6..4.4.3", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a triple-dot range",
+      { target: "npm:zod@1...2" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "an extra @ in the name",
+      { target: "npm:zod@1@2..3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a single version in target",
+      { target: "npm:zod@4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a versioned target",
+      { target: "npm:zod@4.3.6", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a target without a registry",
+      { target: "zod", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    ["a missing to", { target: "npm:zod", from: "4.3.6" }, "to is required."],
+  ])("rejects %s in the target form", async (_label, args, message) => {
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService(),
+    );
+
+    const result = await tool.handler({ ...args, format: "json" }, {});
+
+    expect(result.isError).toBe(true);
+    const payload = parseText(result) as { code: string; error: string };
+    expect(payload.code).toBe("INVALID_ARGUMENT");
+    expect(payload.error).toContain(message);
   });
 
   it("returns INVALID_ARGUMENT for incomplete args", async () => {

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
 import {
   buildPackageUpgradeReviewRequest,
+  expandUpgradeReviewTarget,
+  hasUpgradeReviewRows,
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES,
 } from "../shared/package-upgrade-review-request.js";
 import { renderUpgradeReview } from "../shared/package-upgrade-review-response.js";
@@ -17,6 +19,9 @@ import {
 } from "./types.js";
 
 export interface PackageUpgradeReviewArgs {
+  target?: string;
+  from?: string;
+  to?: string;
   registry?: string;
   package_name?: string;
   current_version?: string;
@@ -45,6 +50,14 @@ const packageSchema = z.object({
 });
 
 const schema: ZodRawShape = {
+  target: z
+    .string()
+    .optional()
+    .describe(
+      "Package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3. An alternative to registry/package_name/current_version/target_version.",
+    ),
+  from: z.string().optional().describe("Current version, with target."),
+  to: z.string().optional().describe("Target version, with target."),
   registry: z
     .string()
     .optional()
@@ -111,7 +124,7 @@ const DESCRIPTION =
   "Compare package releases for advisories, breaking changes and upstream support. " +
   "Start with one summary call. Compare current and target releases for direct exposure, action counts and evidence gaps without verbose. Text warns on ended support. Summary JSON also includes ordinary support schedules when available. " +
   "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
-  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
+  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;
@@ -126,24 +139,39 @@ export function createPackageUpgradeReviewTool(
     annotations: OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
       try {
-        const request = buildPackageUpgradeReviewRequest({
+        const targeted = expandUpgradeReviewTarget({
+          target: args.target,
+          from: args.from,
+          to: args.to,
           registry: args.registry,
           packageName: args.package_name,
           currentVersion: args.current_version,
           targetVersion: args.target_version,
-          packages: args.packages?.map((pkg) => ({
-            registry: pkg.registry,
-            packageName: pkg.package_name,
-            currentVersion: pkg.current_version,
-            targetVersion: pkg.target_version,
-          })),
-          includeTransitiveSecurity: args.skip_transitive_security !== true,
-          includeDependencyIssues: args.include_dependency_issues,
-          minSeverity: args.min_severity,
-          changes: args.changes,
-          format: args.format,
-          verbose: args.verbose === true,
+          hasPackages: hasUpgradeReviewRows(args.packages),
         });
+        const request = buildPackageUpgradeReviewRequest(
+          {
+            ...(targeted ?? {
+              registry: args.registry,
+              packageName: args.package_name,
+              currentVersion: args.current_version,
+              targetVersion: args.target_version,
+            }),
+            packages: args.packages?.map((pkg) => ({
+              registry: pkg.registry,
+              packageName: pkg.package_name,
+              currentVersion: pkg.current_version,
+              targetVersion: pkg.target_version,
+            })),
+            includeTransitiveSecurity: args.skip_transitive_security !== true,
+            includeDependencyIssues: args.include_dependency_issues,
+            minSeverity: args.min_severity,
+            changes: args.changes,
+            format: args.format,
+            verbose: args.verbose === true,
+          },
+          targeted ? { current: "from", target: "to" } : undefined,
+        );
         return textResult(
           await renderUpgradeReview(
             service,

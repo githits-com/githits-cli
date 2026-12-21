@@ -1080,7 +1080,7 @@ fn rejects_invalid_addressing_before_request() {
     for (value, message) in [
         (
             json!({}),
-            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+            "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
         ),
         (
             override_row("registry", " FOO "),
@@ -1357,5 +1357,105 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                 );
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn accepts_the_code_diff_style_target_form() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({
+        "target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true,
+        "packages":[{"registry":"","package_name":"","current_version":"","target_version":""}]
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn accepts_the_pkg_changelog_style_range_target() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({"target":"pub:http@1.2.0..1.2.1","skip_transitive_security":true}))
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn rejects_invalid_target_forms_with_the_shared_messages() {
+    for (value, message) in [
+        (
+            json!({"target":"npm:zod","from":"4.3.6","to":"4.4.3","registry":"npm"}),
+            "Pass one form: target, registry/package_name/current_version/target_version, or packages[].",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"zod","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6..4.4.3","from":"4.3.6"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1...2"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1@2..3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod","from":"4.3.6"}),
+            "to is required.",
+        ),
+    ] {
+        let Err(error) = input(value).prepare() else {
+            panic!("expected an argument error for {message}");
+        };
+        assert_eq!(error.message, message);
     }
 }
