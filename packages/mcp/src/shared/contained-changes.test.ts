@@ -87,6 +87,52 @@ it("shows one verbose entry when several sources link the same change", () => {
   ]);
 });
 
+it("keeps a distinct source when it shares a verbose entry", () => {
+  const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
+  const patch = { ...item, kind: "LINKED_COMMIT", sourceId: "CVE-same" };
+  const related = {
+    ...patch,
+    sourceId: "PYSEC-other",
+    referenceRole: "RELATED",
+  };
+  expect(
+    containedChangeLines({ items: [related, patch] }, true, finding)[0],
+  ).toBe(
+    "Release contains a linked change: commit bbbbbbbb (marked as patch); also linked by PYSEC-other.",
+  );
+});
+
+it.each([
+  [["PULL_NOT_MERGED", "REPOSITORY_CHANGED"]],
+  [["REPOSITORY_CHANGED", "PULL_NOT_MERGED"]],
+])("joins a closed pull request with other actions (%j)", (codes) => {
+  const line = containedChangeLines(
+    { openChecks: codes.map((code) => ({ code })) },
+    true,
+  )[0];
+  expect(line).toContain(
+    "the closed, unmerged pull request for a replacement change",
+  );
+  expect(line).toContain(" and ");
+  expect(line).toContain("the repository address and owner");
+});
+
+it("names a closed pull request in compact text", () => {
+  expect(
+    compactOpenCheckLines(
+      [
+        {
+          id: "GHSA-x",
+          containedChanges: { openChecks: [{ code: "PULL_NOT_MERGED" }] },
+        },
+      ],
+      "cli",
+    ),
+  ).toEqual([
+    "Linked change not verified for 1 advisory: check the closed, unmerged pull request for a replacement change. Details: --verbose",
+  ]);
+});
+
 it("keeps distinct sources and suppresses matching IDs and aliases in text", () => {
   const finding = { id: "GHSA-fixture", aliases: ["CVE-same"] };
   const text = (sourceId: string, referenceRole: string): string =>
@@ -123,7 +169,7 @@ it.each([
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
   [
     "PULL_NOT_MERGED",
-    "for a replacement of the linked pull request, which closed without merging",
+    "the closed, unmerged pull request for a replacement change",
   ],
   [
     "MERGE_UNVERIFIED",

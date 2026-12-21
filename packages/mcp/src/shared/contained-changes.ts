@@ -130,7 +130,7 @@ const manualActions = new Map([
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
   [
     "PULL_NOT_MERGED",
-    "for a replacement of the linked pull request, which closed without merging",
+    "the closed, unmerged pull request for a replacement change",
   ],
   [
     "MERGE_UNVERIFIED",
@@ -295,12 +295,22 @@ export function containedChangeLines(
       sameChange.set(key, [...(sameChange.get(key) ?? []), item]);
     }
     for (const group of sameChange.values()) {
-      const [first] = group;
-      if (!first) continue;
+      const head =
+        group.find(({ referenceRole }) => referenceRole === "PATCH") ??
+        group[0];
+      if (!head) continue;
+      const headSource = distinctSource(head.sourceId, finding);
+      const otherSources = new Set(
+        group
+          .map(({ sourceId }) => distinctSource(sourceId, finding))
+          .filter((source): source is string =>
+            Boolean(source && source !== headSource),
+          ),
+      );
       lines.push(
-        singleItem(
-          group.find(({ referenceRole }) => referenceRole === "PATCH") ?? first,
-        ),
+        otherSources.size
+          ? `${release} contains a linked change: ${itemText(head, finding)}; also linked by ${sanitizeTerminalText([...otherSources].join(", "))}.`
+          : singleItem(head),
       );
       const links = new Map<string, string>();
       for (const item of group) {
