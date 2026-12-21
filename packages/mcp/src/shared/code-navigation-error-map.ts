@@ -270,6 +270,10 @@ function classifyCodeDiffError(error: CodeDiffError): MappedError {
   }
 }
 
+/**
+ * MCP servers may be hosted, so the error carries no install command. Local
+ * CLI surfaces add their own update command when they render it.
+ */
 export function buildUpdateRequiredError(
   reason: string = CLIENT_UPDATE_REQUIRED_REASON,
   currentVersion?: string,
@@ -280,7 +284,6 @@ export function buildUpdateRequiredError(
     retryable: false,
     details: {
       reason,
-      updateCommand: "npm i -g githits@latest",
       ...(currentVersion ? { currentVersion } : {}),
     },
   };
