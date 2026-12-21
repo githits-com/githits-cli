@@ -135,6 +135,34 @@ mod tests {
         }
     }
     #[test]
+    fn search_ref_retry_preserves_literal_at_in_repository_path() {
+        let error = map(
+            problem(
+                404,
+                json!({
+                    "code": "REF_NOT_FOUND",
+                    "detail": "Missing.",
+                    "repo_url": "https://git.example.org/team/project@archive",
+                    "available_refs": [{"ref": "main"}]
+                }),
+            ),
+            false,
+            SearchSyntax::Cli,
+        );
+        let details = error.details.unwrap();
+        assert_eq!(
+            details["repoUrl"],
+            "https://git.example.org/team/project@archive"
+        );
+        assert!(
+            details["action"]
+                .as_str()
+                .unwrap()
+                .contains("https://git.example.org/team/project%40archive@main")
+        );
+    }
+
+    #[test]
     fn distinguishes_poll_not_found_from_other_lookup_failures() {
         for (source_code, status_request, expected_code, expected_message) in [
             ("NOT_FOUND", true, "NOT_FOUND", "Search session not found."),

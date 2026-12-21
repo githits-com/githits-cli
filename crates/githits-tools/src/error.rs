@@ -559,7 +559,7 @@ pub(crate) fn repository_details(
             .flatten()
             .next()
         && !reference.r#ref.contains('#')
-        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
+        && let Some(action) = retry(&format!("{}@{}", repo.replace('@', "%40"), reference.r#ref))
     {
         details["action"] = json!(action);
     }

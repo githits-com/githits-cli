@@ -24,10 +24,7 @@ impl RepositoryTarget {
 
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
-    LegacyRef {
-        original: String,
-        known_provider: bool,
-    },
+    LegacyRef { original: String },
 }
 
 impl From<ToolError> for RepositoryTargetError {
@@ -219,14 +216,14 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         ));
     }
     if let Some((before, fragment)) = path.split_once('#') {
-        if !fragment.is_empty()
+        if provider != "Public"
+            && !fragment.is_empty()
             && !fragment.contains('#')
             && !before.contains('@')
             && normalized_path(host, url.scheme(), before)?.is_some()
         {
             return Err(RepositoryTargetError::LegacyRef {
                 original: original.to_owned(),
-                known_provider: provider != "Public",
             });
         }
         return Err(with_guidance(
@@ -344,7 +341,9 @@ fn valid_generic_component(part: &str) -> bool {
         && decode_component(part).is_ok_and(|decoded| {
             !matches!(decoded.as_str(), "." | "..")
                 && !decoded.chars().any(|ch| {
-                    ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\' | '\u{feff}')
+                    ch.is_whitespace()
+                        || ch.is_control()
+                        || matches!(ch, '/' | '\\' | '?' | '#' | '\u{feff}')
                 })
         })
 }
@@ -489,6 +488,8 @@ mod tests {
             "https://git.example.org/a//b",
             "https://git.example.org/a/%2E%2E/b",
             "https://git.example.org/a%2Fb",
+            "https://git.example.org/a%23fragment",
+            "https://git.example.org/a%3Fquery",
             "https://git.example.org/a/%GG",
             "https://git.example.org/a/b%EF%BB%BF",
             "https://git.example.org/a/b?query",

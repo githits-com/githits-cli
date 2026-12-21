@@ -68,6 +68,8 @@ describe("repository URLs with backend-owned host admission", () => {
     "https://git.example.org/a//b",
     "https://git.example.org/a/%2E%2E/b",
     "https://git.example.org/a%2Fb",
+    "https://git.example.org/a%23fragment",
+    "https://git.example.org/a%3Fquery",
     "https://git.example.org/a/%GG",
     "https://git.example.org/a/b%EF%BB%BF",
     "https://git.example.org/a/b?query",
@@ -274,6 +276,19 @@ describe("formatRepositoryTargetLabel", () => {
       parseRepositoryTargetSpec("github:n8n-io/n8n#n8n@2.26.5"),
     ).toThrow(
       'Repository target "github:n8n-io/n8n#n8n@2.26.5" uses legacy #ref syntax. Use "github:n8n-io/n8n@n8n@2.26.5"; # is reserved for semantic fragments.',
+    );
+  });
+
+  it("leaves unfamiliar HTTPS labels alone without repository evidence", () => {
+    expect(
+      formatRepositoryTargetLabel("https://docs.rs/tokio#examples"),
+    ).toBeUndefined();
+    expect(
+      formatRepositoryTargetLabel("https://docs.rs/tokio/"),
+    ).toBeUndefined();
+    const repoUrl = "https://gitlab.gnome.org/GNOME/pygobject";
+    expect(formatRepositoryTargetLabel(`${repoUrl}@main`, repoUrl)).toBe(
+      `${repoUrl}@main`,
     );
   });
 

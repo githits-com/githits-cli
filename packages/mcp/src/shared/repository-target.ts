@@ -32,7 +32,7 @@ function validGenericPath(parts: string[]): boolean {
     try {
       const decoded = decodeURIComponent(part);
       return (
-        decoded !== "." && decoded !== ".." && !/[/\\\s\p{Cc}]/u.test(decoded)
+        decoded !== "." && decoded !== ".." && !/[/\\?#\s\p{Cc}]/u.test(decoded)
       );
     } catch {
       return false;
@@ -387,6 +387,7 @@ function parseRepositoryTarget(
       nextHash === -1 &&
       (at === -1 || hash < at) &&
       mode === "target" &&
+      provider &&
       validPath(repositoryPathParts(legacyPath, provider))
     ) {
       const legacy = spec.trim();
@@ -469,37 +470,27 @@ export function formatRepositoryTarget(
  */
 function parseRepositoryOutputLabel(
   label: string,
+  requireKnownProvider: boolean,
 ): CodeNavigationTarget | undefined {
   try {
-    return parseRepositoryTargetSpec(label);
-  } catch {
-    const hash = label.indexOf("#");
-    const at = label.indexOf("@");
-    if (
-      hash === -1 ||
-      hash === label.length - 1 ||
-      label.indexOf("#", hash + 1) !== -1 ||
-      (at !== -1 && at < hash)
-    ) {
-      return undefined;
-    }
+    return parseRepositoryTargetSpec(label, requireKnownProvider);
+  } catch (error) {
+    if (!(error instanceof LegacyRepositoryRefError)) return undefined;
     try {
-      return parseRepositoryTargetSpec(
-        `${label.slice(0, hash)}@${label.slice(hash + 1)}`,
-      );
+      return parseRepositoryTargetSpec(label.replace("#", "@"), true);
     } catch {
       return undefined;
     }
   }
 }
 
-/** Bare backend labels require an explicit repository identity, never a default host. */
+/** Unfamiliar and bare labels require explicit repository evidence. */
 export function formatRepositoryTargetLabel(
   label: string,
   repoUrl?: string,
 ): string | undefined {
   if (isRepositoryTargetSpec(label)) {
-    const parsed = parseRepositoryOutputLabel(label);
+    const parsed = parseRepositoryOutputLabel(label, repoUrl === undefined);
     if (parsed?.repoUrl && isCanonicalRepositoryUrl(parsed.repoUrl)) {
       return formatRepositoryTarget(parsed.repoUrl, parsed.gitRef);
     }

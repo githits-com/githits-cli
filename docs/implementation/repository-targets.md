@@ -25,8 +25,10 @@ compatibility exceptions and specific path diagnostics.
 Each form accepts an optional `@ref`. The first `@` in the repository path
 separates the repository identity from the ref; `/` and later `@` characters
 remain part of the ref. `#` is reserved for semantic fragments and is not a
-repository revision delimiter. Legacy `#ref` input is rejected with the exact
-`@ref` replacement. Fragments, query strings, mixed suffixes, and empty refs
+repository revision delimiter. Known repository addresses with legacy `#ref` input are rejected with the
+exact `@ref` replacement. Unfamiliar HTTPS URLs can also be documentation
+locators, so ambiguous URLs keep their fragments when passed to classification
+or shown without repository evidence. Fragments, query strings, mixed suffixes, and empty refs
 are rejected. Omitted refs retain default-branch intent. Output uses
 `provider:path@ref` for compact providers and full HTTPS URLs with `@ref` for
 other hosts, preserving repository path/ref case.
