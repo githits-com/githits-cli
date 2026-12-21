@@ -55,6 +55,9 @@ The plugin asset generator owns:
 - `mcp_config.json`
 - `plugins/claude/`: Claude manifest, remote MCP config, README, license, icon,
   and regular-file copies of the canonical public skills and their references
+- `plugins/antigravity/`: native Antigravity Marketplace manifest, remote MCP
+  config, README, license, padded logo, and the same skill copies (see
+  [Antigravity Marketplace](#antigravity-marketplace))
 
 Generated files are committed because Git-hosted marketplaces inspect repository
 contents without running npm lifecycle scripts. `prepack` validates committed
@@ -181,6 +184,7 @@ native adapters until their consumers have migrated to the portable format.
 | Codex | `.codex-plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Gemini CLI | `gemini-extension.json` | Hosted Streamable HTTP through `httpUrl` at `https://mcp.githits.com` |
 | Google Antigravity | `plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Antigravity Marketplace | `plugins/antigravity/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
 | VS Code/GitHub Copilot OpenPlugin | `.plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | MCP registry | `server.json` | Hosted remote and version-pinned npm stdio |
 
@@ -229,12 +233,45 @@ consumers. Other hosts retain their existing root layout.
 
 The generator copies the canonical skills and references byte-for-byte and
 renders the plugin README. Edit the generator or canonical inputs, never the
-files under `plugins/claude`. Both generation and `plugins:check` reject
+files under `plugins/claude` or `plugins/antigravity`. Both generation and `plugins:check` reject
 unexpected payload files; remove obsolete generated files explicitly when
 removing or renaming canonical inputs. Checks also detect stale copied content.
 
 The obsolete standalone Claude and Gemini repositories are migration-only. They
 must be archived after legacy installation migration is verified.
+
+## Antigravity Marketplace
+
+`plugins/antigravity/` is the native Antigravity plugin that Google packages for
+the Antigravity Marketplace partner catalog. The generator writes it from the
+same inputs as the other manifests: `plugin.json` (Antigravity schema, with the
+Marketplace fields `displayName`, `logo`, `suggestedPrompts` and `author`),
+`mcp_config.json` for the hosted server, a `README.md` that the Marketplace shows
+before installation, `assets/logo.svg` (the brand icon with about 10% padding
+and rounded corners, legible on light and dark themes), `LICENSE`, and
+byte-identical copies of the four canonical skills. It holds no repository
+guidance files, so `agy plugin validate --strict plugins/antigravity` reports no
+finding; CI runs that check with a pinned, checksum-verified Linux `agy`.
+
+The repository root stays a multi-tool plugin root for direct installs. Antigravity
+loads it too, but there `AGENTS.md`, `GEMINI.md`, `.mcp.json` and `mcp.json` are
+other tools' files and produce expected multi-tool warnings. A separate payload
+keeps the Marketplace bundle to the plugin's own files instead of the whole
+repository.
+
+Listing: submit the partner intake form linked from
+[Build plugins](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace),
+naming `plugins/antigravity` in this repository as the plugin directory. Google
+builds and hosts its own zip, pinned by version and sha256 in the partner
+catalog (`https://www.gstatic.com/antigravity/plugins-partners/marketplace.json`).
+A release here reaches Marketplace users only when Google rebuilds that zip, so
+check the catalog's `version` for `githits` after a release that changes the
+payload, and ask the Google contact from the intake reply to rebuild it.
+
+Sign-in uses the hosted server's OAuth discovery. Antigravity registers its own
+client through dynamic client registration; for Antigravity Remote Agents the
+authorization server must also accept the redirect URI
+`https://antigravity.google.com/oauth/callback`.
 
 ## Validation
 

@@ -70,6 +70,7 @@ describe("plugin manifest wiring", () => {
       [".cursor-plugin", "plugin.json"],
       ["gemini-extension.json"],
       ["plugin.json"],
+      ["plugins", "antigravity", "plugin.json"],
     ];
 
     for (const parts of manifestPaths) {
@@ -100,6 +101,7 @@ describe("plugin manifest wiring", () => {
       [".codex-plugin", "plugin.json"],
       [".cursor-plugin", "plugin.json"],
       ["plugin.json"],
+      ["plugins", "antigravity", "plugin.json"],
     ]) {
       const manifest = JSON.parse(
         await readFile(join(root, ...parts), "utf8"),
@@ -138,6 +140,69 @@ describe("plugin manifest wiring", () => {
         name: "githits",
       }),
     );
+  });
+
+  it("ships an Antigravity Marketplace payload with canonical skill bytes", async () => {
+    const payloadRoot = join(root, "plugins", "antigravity");
+    const paths = (await readdir(payloadRoot, { recursive: true })).map(
+      (path) => path.replaceAll("\\", "/"),
+    );
+    const files: string[] = [];
+    for (const path of paths) {
+      const stats = await lstat(join(payloadRoot, path));
+      expect(stats.isSymbolicLink()).toBe(false);
+      if (stats.isFile()) files.push(path);
+    }
+    const skills = (await readdir(join(root, "skills"), { recursive: true }))
+      .map((path) => path.replaceAll("\\", "/"))
+      .filter((path) => path.endsWith(".md"))
+      .map((path) => `skills/${path}`);
+    expect(files.sort()).toEqual(
+      [
+        "LICENSE",
+        "README.md",
+        "assets/logo.svg",
+        "mcp_config.json",
+        "plugin.json",
+        ...skills,
+      ].sort(),
+    );
+    for (const path of ["LICENSE", ...skills]) {
+      expect(await readFile(join(payloadRoot, path), "utf8")).toBe(
+        await readFile(join(root, path), "utf8"),
+      );
+    }
+
+    const manifest = JSON.parse(
+      await readFile(join(payloadRoot, "plugin.json"), "utf8"),
+    ) as Record<string, unknown>;
+    // Fields the Antigravity Marketplace requires to list a plugin.
+    for (const field of [
+      "name",
+      "displayName",
+      "description",
+      "version",
+      "logo",
+      "suggestedPrompts",
+      "author",
+    ]) {
+      expect(manifest[field], field).toBeTruthy();
+    }
+    expect(manifest.$schema).toBe(
+      "https://antigravity.google/schemas/v1/plugin.json",
+    );
+    expect(manifest.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    expect(manifest.logo).toBe("assets/logo.svg");
+
+    const serverJson = JSON.parse(
+      await readFile(join(root, "server.json"), "utf8"),
+    ) as { remotes?: Array<{ type?: string; url?: string }> };
+    const remote = serverJson.remotes?.find(
+      (entry) => entry.type === "streamable-http",
+    )?.url;
+    expect(
+      JSON.parse(await readFile(join(payloadRoot, "mcp_config.json"), "utf8")),
+    ).toEqual({ mcpServers: { githits: { serverUrl: remote } } });
   });
 
   it("uses only the canonical root skill tree", async () => {

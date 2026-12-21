@@ -13,11 +13,14 @@ import { join } from "node:path";
 import {
   AGENT_PLUGINS_MCP_SCHEMA_URL,
   AGENT_PLUGINS_SCHEMA_URL,
+  ANTIGRAVITY_DESCRIPTION,
+  ANTIGRAVITY_SUGGESTED_PROMPTS,
   CANONICAL_SKILL_NAMES,
   createPluginAssetInputs,
   generatePluginAssets,
   type PluginPackageJson,
   type PluginServerJson,
+  renderAntigravityLogo,
   renderPluginAssets,
 } from "./generate-plugin-assets.ts";
 
@@ -63,7 +66,31 @@ const serverJson: PluginServerJson = {
   },
 };
 
+const iconFixture =
+  '<svg viewBox="0 0 1024 1024"><rect fill="url(#linear-gradient)" width="1024" height="1024"/></svg>\n';
+
 describe("plugin asset generation", () => {
+  it("pads and rounds the Antigravity logo, and rejects an unknown icon", () => {
+    expect(renderAntigravityLogo(iconFixture)).toBe(
+      '<svg viewBox="-102 -102 1228 1228"><rect fill="url(#linear-gradient)" width="1024" height="1024" rx="180"/></svg>\n',
+    );
+    expect(() => renderAntigravityLogo("<svg/>")).toThrow(
+      "no longer matches the Antigravity logo transform",
+    );
+  });
+
+  it("keeps Antigravity Marketplace copy within the guide's limits", () => {
+    expect(ANTIGRAVITY_DESCRIPTION.length).toBeGreaterThanOrEqual(120);
+    expect(ANTIGRAVITY_DESCRIPTION.length).toBeLessThanOrEqual(160);
+    expect(ANTIGRAVITY_SUGGESTED_PROMPTS.length).toBeLessThanOrEqual(3);
+    for (const text of [
+      ANTIGRAVITY_DESCRIPTION,
+      ...ANTIGRAVITY_SUGGESTED_PROMPTS,
+    ]) {
+      expect(text).toMatch(/^[\x20-\x7e]+$/);
+    }
+  });
+
   it("renders host-specific transports from canonical inputs", () => {
     const inputs = createPluginAssetInputs(packageJson, serverJson, [
       ...CANONICAL_SKILL_NAMES,
@@ -231,7 +258,7 @@ describe("plugin asset generation", () => {
       const lockSource = `version = 4\n\n${tools}\n[[package]]\n${host}`;
       await writeFile(lock, lockSource.replaceAll("\n", "\r\n"));
       await writeFile(join(root, "LICENSE"), "License fixture\n");
-      await writeFile(join(root, "githits-icon.svg"), "<svg/>\n");
+      await writeFile(join(root, "githits-icon.svg"), iconFixture);
       for (const skillName of CANONICAL_SKILL_NAMES) {
         const skillRoot = join(root, "skills", skillName);
         await mkdir(skillRoot, { recursive: true });
@@ -279,7 +306,7 @@ describe("plugin asset generation", () => {
       await writeFile(lock, lockSource.replace(host, updated));
       await expect(
         generatePluginAssets({ root, check: true }),
-      ).resolves.toHaveLength(20);
+      ).resolves.toHaveLength(30);
       for (const path of [manifest, lock]) {
         const stale = (await readFile(path, "utf8")).replace(updated, host);
         await writeFile(path, stale);
@@ -337,9 +364,17 @@ describe("plugin asset generation", () => {
       const unwantedPath = join(root, "plugins/claude/package.json");
       await writeFile(unwantedPath, "{}\n");
       await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
-        "Unexpected Claude plugin files:\nplugins/claude/package.json",
+        "Unexpected files in plugins/claude:\nplugins/claude/package.json",
       );
       await rm(unwantedPath);
+
+      const antigravityRules = join(root, "plugins/antigravity/rules");
+      await mkdir(antigravityRules, { recursive: true });
+      await writeFile(join(antigravityRules, "AGENTS.md"), "rule\n");
+      await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
+        "Unexpected files in plugins/antigravity:\nplugins/antigravity/rules/AGENTS.md",
+      );
+      await rm(antigravityRules, { recursive: true });
 
       await writeFile(join(root, ".mcp.json"), "{}\n");
       await expect(generatePluginAssets({ root, check: true })).rejects.toThrow(
