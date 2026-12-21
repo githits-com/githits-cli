@@ -472,6 +472,16 @@ describe("createPackageUpgradeReviewTool", () => {
       "target must be a package such as npm:zod with from and to",
     ],
     [
+      "a triple-dot range",
+      { target: "npm:zod@1...2" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "an extra @ in the name",
+      { target: "npm:zod@1@2..3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
       "a single version in target",
       { target: "npm:zod@4.4.3" },
       "target must be a package such as npm:zod with from and to",

@@ -1080,7 +1080,7 @@ fn rejects_invalid_addressing_before_request() {
     for (value, message) in [
         (
             json!({}),
-            "Package upgrade review requires target, from and to; registry, package_name, current_version and target_version; or packages[].",
+            "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
         ),
         (
             override_row("registry", " FOO "),
@@ -1434,6 +1434,14 @@ fn rejects_invalid_target_forms_with_the_shared_messages() {
         ),
         (
             json!({"target":"npm:zod@4.3.6..4.4.3","from":"4.3.6"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1...2"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1@2..3"}),
             "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
         ),
         (

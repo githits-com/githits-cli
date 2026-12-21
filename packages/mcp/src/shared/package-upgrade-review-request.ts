@@ -20,6 +20,7 @@ import {
   SEVERITY_LABEL_TO_CVSS,
   type SeverityLabel,
 } from "./package-vulnerabilities-request.js";
+import { parseUpgradeReviewTarget } from "./upgrade-review-target.js";
 
 export interface UpgradeReviewPackageInput {
   registry: string;
@@ -123,30 +124,16 @@ export function expandUpgradeReviewTarget(args: UpgradeReviewTargetArgs): {
   if (structured || args.hasPackages) {
     throw new InvalidPackageSpecError(UPGRADE_REVIEW_FORM_MESSAGE);
   }
-  const target = args.target?.trim() ?? "";
-  const colon = target.indexOf(":");
-  const operand = colon > 0 ? target.slice(colon + 1) : "";
-  const at = operand.lastIndexOf("@");
-  if (at <= 0) {
-    if (!operand)
-      throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
-    return {
-      registry: target.slice(0, colon),
-      packageName: operand,
-      currentVersion: args.from ?? "",
-      targetVersion: args.to ?? "",
-    };
-  }
-  const [from, to, extra] = operand.slice(at + 1).split("..");
+  const target = parseUpgradeReviewTarget(args.target ?? "");
   const endpoints = [args.from, args.to].some(hasNonBlankValue);
-  if (endpoints || extra !== undefined || !from?.trim() || !to?.trim()) {
+  if (!target || (target.range && endpoints)) {
     throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
   }
   return {
-    registry: target.slice(0, colon),
-    packageName: operand.slice(0, at),
-    currentVersion: from,
-    targetVersion: to,
+    registry: target.registry,
+    packageName: target.name,
+    currentVersion: target.range?.from ?? args.from ?? "",
+    targetVersion: target.range?.to ?? args.to ?? "",
   };
 }
 
@@ -177,7 +164,7 @@ export function buildPackageUpgradeReviewRequest(
   }
   if (!hasBatch && !hasSingle) {
     throw new InvalidPackageSpecError(
-      "Package upgrade review requires target, from and to; registry, package_name, current_version and target_version; or packages[].",
+      "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
     );
   }
 

@@ -205,9 +205,11 @@ pin for latest. `pkg_changelog` also accepts `@from..to` intervals.
 package coordinates, not repository, site, or read locators. Scoped npm and Maven
 names retain their `@` and `:` respectively. Their old separate coordinate inputs
 are removed, not aliases. `pkg_upgrade_review` keeps its structured inputs and
-also accepts the `code_diff` vocabulary for one package: an unversioned
-`target` with `from` and `to`. Agents reach for that form across tools; mixing
-forms or a versioned `target` is an argument error. CLI positional specs and
+also accepts one package as `target`: unversioned with `from` and `to` (the
+`code_diff` vocabulary) or a range such as `npm:zod@4.3.6..4.4.3` (the
+`pkg_changelog` vocabulary). Agents reach for both forms across tools; mixing
+forms, a range with `from`/`to`, or a single version in `target` is an argument
+error. CLI positional specs and
 options for it are unchanged.
 
 Package input spelling accepts `cargo:` as an alias for `crates:` (public

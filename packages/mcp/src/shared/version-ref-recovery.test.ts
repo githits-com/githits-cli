@@ -237,6 +237,37 @@ describe("native version/ref recovery", () => {
       }).details?.action,
     ).toBe('Retry pkg_upgrade_review with current_version="5.2".');
   });
+  it.each([
+    ["pypi: Django@5..99", "pypi:django", "99", "pypi:django@5..6"],
+    ["npm:@s/p@5..99", "npm:@s/p", "99", "npm:@s/p@5..6"],
+    [
+      "go:example.org/p@v5..99",
+      "go:example.org/p",
+      "v99",
+      "go:example.org/p@v5..6",
+    ],
+    ["vcpkg:openssl@1#2..99", "vcpkg:openssl", "99", "vcpkg:openssl@1#2..6"],
+  ])(
+    "rewrites the failing end of upgrade range %s",
+    (target, pkg, requested, next) => {
+      const mapped: MappedError = {
+        code: "VERSION_NOT_FOUND",
+        message: "Missing version.",
+        details: {
+          package: pkg,
+          requestedVersion: requested,
+          availablePackageVersions: ["6"],
+        },
+      };
+      expect(
+        withVersionRefRecovery(mapped, {
+          syntax: "mcp",
+          tool: "pkg_upgrade_review",
+          args: { target },
+        }).details?.action,
+      ).toBe(`Retry pkg_upgrade_review with target=${JSON.stringify(next)}.`);
+    },
+  );
   it("includes native actions and complete backend facts in JSON on both surfaces", () => {
     const cli = buildCliMappedErrorPayload(version, [
       "pkg",
