@@ -10,7 +10,7 @@ export function formatVerboseCoverageGaps(
   gaps: readonly GapGuidance[],
 ): string[] {
   return gaps.flatMap((gap) => [
-    `${gap.reason}: ${gap.message} ${gap.nextStep}`,
+    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !gap.message.includes(gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
     ...(gap.retryAt ? [`Scheduled retry: ${gap.retryAt}`] : []),
   ]);
 }
@@ -127,7 +127,7 @@ function compactGapMessage(gap: GapGuidance): string {
   const { advisoryId, message } = gap;
   if (!advisoryId) return message;
   // Bundled Git checks share a reason code but carry the specific causes in prose.
-  if (gap.reason === "bundled_git_scope_unresolved") {
+  if (gap.reason.toLowerCase() === "bundled_git_scope_unresolved") {
     const current = `GitHits could not tell whether ${advisoryId} affects the bundled code. `;
     if (message.startsWith(current)) {
       return `Bundled code match unresolved. ${message.slice(current.length)}`;
@@ -161,7 +161,7 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
     a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
   );
   for (const gap of ordered) {
-    const known = COMPACT_GAP_WORDING.get(gap.reason);
+    const known = COMPACT_GAP_WORDING.get(gap.reason.toLowerCase());
     const retry = gap.retryAt && compactRetryTime(gap.retryAt);
     if (known && !retry) {
       conditions.add(known.condition);

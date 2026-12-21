@@ -1610,6 +1610,9 @@ type UpstreamRelease = NonNullable<
 const bundledComponentsHeading = "Potentially affected bundled components";
 const bundledChecksPending =
   "GitHits has not finished checking newer package releases for these fixes.";
+export const OPTIONAL_BUNDLED_FEATURE = "OPTIONAL_FEATURE_APPLICABILITY";
+const bundledFeatureCaveat =
+  "Requires an optional feature that may be disabled";
 const bundledUpgradeVerdicts = new Map([
   ["verified", "verified"],
   ["conditional_platform", "platform requirements apply"],
@@ -1643,23 +1646,38 @@ export function batchBundledLines(
   assessment: VulnerabilityBatchAssessment,
   verbose: boolean,
 ): string[] {
-  const { bundledAdvisoryGroups, bundledUpgradeGuidance } = assessment;
-  if (!bundledAdvisoryGroups?.length) return [];
+  const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
   const platforms = new Set(
     bundledAdvisoryGroups.map((group) => bundledPlatform(group.platform)),
   );
+  const sharedPlatform = platforms.size === 1;
   const components = new Map<
     string,
-    { versions: Set<string>; ids: Set<string>; highest: number | null }
+    {
+      versions: Map<string, Set<string>>;
+      ids: Set<string>;
+      highest: number | null;
+      flags: Set<string>;
+      allOptional: boolean;
+    }
   >();
   for (const group of bundledAdvisoryGroups) {
     const component = components.get(group.component) ?? {
-      versions: new Set<string>(),
+      versions: new Map<string, Set<string>>(),
       ids: new Set<string>(),
       highest: null,
+      flags: new Set<string>(),
+      allOptional: true,
     };
-    component.versions.add(group.componentVersion);
+    const versionPlatforms =
+      component.versions.get(group.componentVersion) ?? new Set<string>();
+    versionPlatforms.add(bundledPlatform(group.platform));
+    component.versions.set(group.componentVersion, versionPlatforms);
     for (const id of group.advisoryIds) component.ids.add(id);
+    for (const flag of group.uncertaintyFlags) component.flags.add(flag);
+    component.allOptional &&= group.uncertaintyFlags.includes(
+      OPTIONAL_BUNDLED_FEATURE,
+    );
     const score = group.componentSeveritySummary.highestScore;
     if (
       score !== null &&
@@ -1668,21 +1686,42 @@ export function batchBundledLines(
       component.highest = score;
     components.set(group.component, component);
   }
-  const lines = [`${bundledComponentsHeading} (${[...platforms].join(", ")})`];
-  for (const [component, { versions, ids, highest }] of components) {
-    const identity = `${sanitizeProse(component)} ${[...versions].map(sanitizeIdentity).join(", ")}`;
+  const lines: string[] = [];
+  if (components.size)
+    lines.push(
+      `${bundledComponentsHeading}${sharedPlatform ? ` (${[...platforms][0]})` : ""}`,
+    );
+  for (const [
+    component,
+    { versions, ids, highest, flags, allOptional },
+  ] of components) {
+    const versionsText = [...versions]
+      .map(
+        ([version, platform]) =>
+          `${sanitizeIdentity(version)}${sharedPlatform ? "" : ` (${[...platform].join(", ")})`}`,
+      )
+      .join(", ");
+    const identity = `${sanitizeProse(component)} ${versionsText}`;
     const band = vulnSeverityLabel(highest);
     const severity =
       highest === null
         ? "severity unknown"
         : `highest ${band ? `${band} ` : ""}${highest}`;
-    lines.push(`${bundledComponentHeader(identity, ids.size)} | ${severity}`);
+    const caveats = bundledComponentCaveats(flags, allOptional);
+    if (flags.has("DOWNSTREAM_PATCH_STATE"))
+      caveats.push("Vendor patches not checked");
+    lines.push(
+      [bundledComponentHeader(identity, ids.size), severity, ...caveats].join(
+        " | ",
+      ),
+    );
   }
   if (!bundledUpgradeGuidance) return lines;
   const gapLines = verbose
     ? formatVerboseCoverageGaps
     : formatCompactCoverageGaps;
-  const { status, candidates, coverageGaps } = bundledUpgradeGuidance;
+  const { candidates, coverageGaps } = bundledUpgradeGuidance;
+  const status = bundledUpgradeGuidance.status.toLowerCase();
   if (!candidates.length) {
     switch (status) {
       case "no_newer_stable_release":
@@ -1700,23 +1739,27 @@ export function batchBundledLines(
   if (
     status === "checks_in_progress" &&
     candidates.length &&
-    !candidates.some((candidate) => candidate.status === "checks_in_progress")
+    !candidates.some(
+      (candidate) => candidate.status.toLowerCase() === "checks_in_progress",
+    )
   )
     lines.push(`  ${bundledChecksPending}`);
   lines.push(...gapLines(coverageGaps).map((line) => `  ${line}`));
   for (const candidate of candidates) {
+    const candidateStatus = candidate.status.toLowerCase();
     const verdict =
-      bundledUpgradeVerdicts.get(candidate.status) ??
-      bundledUpgradeBlockers.get(candidate.status);
-    const fixed = verdict
-      ? candidate.components
-          .filter((component) => component.fixesComponent)
-          .map((component) => sanitizeProse(component.component))
-      : [];
+      bundledUpgradeVerdicts.get(candidateStatus) ??
+      bundledUpgradeBlockers.get(candidateStatus);
+    const fixed =
+      verdict && candidateStatus !== "incompatible_platform"
+        ? candidate.components
+            .filter((component) => component.fixesComponent)
+            .map((component) => sanitizeProse(component.component))
+        : [];
     const fixes = fixed.length ? `fixes ${fixed.join(", ")} | ` : "";
     const platform = bundledUpgradePlatform(candidate.requiredGlibcVersion);
     const status =
-      candidate.status === "conditional_platform" && platform
+      candidateStatus === "conditional_platform" && platform
         ? platform
         : [verdict ?? "verdict unknown", platform].filter(Boolean).join(", ");
     lines.push(
@@ -1843,6 +1886,21 @@ function formatUpstreamReleases(
 
 function bundledPlatform(platform: string): string {
   return platform === "linux-x64" ? "Linux x64" : sanitizeIdentity(platform);
+}
+
+function bundledComponentCaveats(
+  flags: ReadonlySet<string>,
+  allOptional: boolean,
+): string[] {
+  const caveats = allOptional ? [bundledFeatureCaveat] : [];
+  for (const flag of flags) {
+    if (flag === OPTIONAL_BUNDLED_FEATURE || flag === "DOWNSTREAM_PATCH_STATE")
+      continue;
+    caveats.push(
+      `${sanitizeProse(flag.replaceAll("_", " ").toLowerCase())} unverified`,
+    );
+  }
+  return caveats;
 }
 
 /** Display unresolved releases first, then fixes in ascending release order. */
@@ -2055,9 +2113,7 @@ function compactComponent(
   for (const row of rows) {
     platforms.add(bundledPlatform(row.platform));
     for (const flag of row.uncertaintyFlags) flags.add(flag);
-    const optional = row.uncertaintyFlags.includes(
-      "OPTIONAL_FEATURE_APPLICABILITY",
-    );
+    const optional = row.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE);
     for (const advisory of row.advisories ?? []) {
       if (!optional) unconditional.add(advisory.id);
       const previous = matches.get(advisory.id);
@@ -2089,16 +2145,10 @@ function compactComponent(
     : "";
   if (upstream) lines.push(`    Upstream: ${upstream}`);
   if (ids.length) lines.push(`    Top: ${formatAdvisoryIds(ids)}`);
-  const caveats: string[] = [];
-  flags.delete("DOWNSTREAM_PATCH_STATE");
-  flags.delete("OPTIONAL_FEATURE_APPLICABILITY");
-  const optional = ids.length - unconditional.size;
-  if (optional && optional === ids.length)
-    caveats.push("Requires an optional feature that may be disabled");
-  for (const flag of flags)
-    caveats.push(
-      `${sanitizeProse(flag.replaceAll("_", " ").toLowerCase())} unverified`,
-    );
+  const caveats = bundledComponentCaveats(
+    flags,
+    ids.length > 0 && !unconditional.size,
+  );
   if (caveats.length) lines.push(`    ${caveats.join("; ")}.`);
   return lines;
 }

@@ -22,6 +22,7 @@ import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import {
   batchBundledLines,
   isPlaceholderSummary,
+  OPTIONAL_BUNDLED_FEATURE,
 } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
@@ -127,7 +128,16 @@ function assessmentLines(
   const affected = `${a.affectedVulnerabilityCount}${bundled ? " direct" : ""} affected`;
   const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} unknown`;
   const incomplete = !complete(a);
-  if (bundledOnly) lines.push("Affected through bundled code.");
+  if (bundledOnly) {
+    const optional = a.bundledAdvisoryGroups?.every((group) =>
+      group.uncertaintyFlags.includes(OPTIONAL_BUNDLED_FEATURE),
+    );
+    lines.push(
+      optional
+        ? "Affected through bundled code if an affected optional feature is enabled."
+        : "Affected through bundled code.",
+    );
+  }
   if (a.assessmentStatus === "unsupported")
     lines.push("Direct vulnerability assessment unsupported.");
   else if (a.assessmentStatus === "not_assessed")
@@ -218,11 +228,9 @@ function assessmentLines(
   }
   lines.push(...batchBundledLines(target.name, a, verbose));
   const shownVerified = new Set(
-    bundled
-      ? a.bundledUpgradeGuidance?.candidates
-          .filter((candidate) => candidate.status === "verified")
-          .map((candidate) => candidate.version)
-      : undefined,
+    a.bundledUpgradeGuidance?.candidates
+      .filter((candidate) => candidate.status.toLowerCase() === "verified")
+      .map((candidate) => candidate.version),
   );
   const upgrades = a.upgradePaths.filter(
     (version) => !shownVerified.has(version),
