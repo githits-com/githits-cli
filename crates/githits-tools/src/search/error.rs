@@ -96,6 +96,23 @@ mod tests {
     }
 
     #[test]
+    fn search_keeps_repository_url_validation_and_recovery() {
+        let detail = "targets[0].repo_url: must be a credential-free supported repository root URL without query, fragment or unsafe path segments.";
+        let error = map(
+            problem(400, json!({"code":"VALIDATION_ERROR","detail":detail})),
+            false,
+            SearchSyntax::Cli,
+        );
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(error.message, detail);
+        assert!(
+            error
+                .text(60, None)
+                .contains("Check the repository's public HTTPS clone URL.")
+        );
+    }
+
+    #[test]
     fn preserves_supplied_alternatives_and_suggests_only_a_returned_ref() {
         for syntax in [SearchSyntax::Cli, SearchSyntax::Mcp] {
             let error = map(

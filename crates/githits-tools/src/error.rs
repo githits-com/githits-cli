@@ -7,13 +7,12 @@ use std::{fmt, sync::LazyLock};
 
 /// The backend reports repository URL validation under its generic validation code.
 pub(crate) fn repository_url_validation_action(message: &str) -> Option<&'static str> {
-    matches!(
+    let unsupported_url = matches!(
         message,
         "Repository target must be a supported public URL."
             | "Repository URL must be a supported public URL."
-            | "repo_url: must be a credential-free supported repository root URL without query, fragment or unsafe path segments."
-    )
-    .then_some(
+    ) || message.ends_with(": must be a credential-free supported repository root URL without query, fragment or unsafe path segments.");
+    unsupported_url.then_some(
         "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
     )
 }
