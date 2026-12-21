@@ -33,8 +33,9 @@ describe("buildMcpQuickStart", () => {
     const guide = buildMcpQuickStart();
     // The shared retrieval workflow (workflow.ts) is the same text as the CLI
     // code skill's; benchmark runs showed those rules cut lookups more than
-    // they cost.
-    expect(guide.split(/\s+/).length).toBeLessThan(1200);
+    // they cost. The package section was sized by paired agent evals; this is
+    // a regression bound, not a target.
+    expect(guide.split(/\s+/).length).toBeLessThan(1650);
     expect(guide.indexOf("## Choose a tool")).toBeLessThan(
       guide.indexOf("## Depth and symbol following"),
     );
