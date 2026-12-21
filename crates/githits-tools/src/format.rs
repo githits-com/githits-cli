@@ -383,6 +383,7 @@ pub(crate) fn repository_name(repo: &str) -> String {
                 {
                     "launchpad"
                 }
+                _ if url.scheme() == "https" => return Some(repo.replace('@', "%40")),
                 _ => return None,
             };
             Some(format!("{prefix}:{}", path.replace('@', "%40")))

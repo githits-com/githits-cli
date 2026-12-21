@@ -255,8 +255,11 @@ function classifyCodeDiffError(error: CodeDiffError): MappedError {
   switch (source?.code) {
     case "RAW_DIFF_UNAVAILABLE":
       return build("RAW_DIFF_UNAVAILABLE", false);
-    case "VALIDATION_ERROR":
+    case "VALIDATION_ERROR": {
+      const action = repositoryUrlValidationAction(error.message);
+      if (action) details.action = action;
       return build("INVALID_ARGUMENT", false);
+    }
     case "VERSION_NOT_FOUND":
       return build("VERSION_NOT_FOUND", false);
     case "REF_NOT_FOUND":

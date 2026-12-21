@@ -179,9 +179,11 @@ mod tests {
     #[test]
     fn read_preserves_the_repository_validation_failure_and_next_step() {
         let detail = "Repository target must be a supported public URL.";
-        let body = json!({"code":"VALIDATION_ERROR","detail":detail,"status":400});
+        let body = json!({"code":"VALIDATION_ERROR","detail":detail});
+        let mut problem: githits_api::RepositoryProblem = serde_json::from_value(body).unwrap();
+        problem.common.status = 400;
         let error = map(
-            ReadError::Problem(serde_json::from_value(body).unwrap()),
+            ReadError::from(Box::new(problem)),
             Some("README.md"),
             true,
             ReadSyntax::Cli,

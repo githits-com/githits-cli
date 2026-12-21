@@ -75,7 +75,9 @@ export function buildResolveTargetParams(
 function rejectCanonicalTarget(name: string): void {
   if (isRepositoryTargetSpec(name)) {
     try {
-      const parsed = parseRepositoryTargetSpec(name);
+      // An unfamiliar URL may be a documentation page or repository. The
+      // resolver can classify it, so do not reject it as already canonical.
+      const parsed = parseRepositoryTargetSpec(name, true);
       if (parsed.repoUrl && !isCanonicalRepositoryUrl(parsed.repoUrl)) return;
     } catch (error) {
       if (error instanceof LegacyRepositoryRefError) throw error;

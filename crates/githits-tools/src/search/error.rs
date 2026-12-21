@@ -1,7 +1,7 @@
 use super::SearchSyntax;
 use crate::{
     ToolError,
-    error::{source_auth, source_terms, source_transport},
+    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
 };
 use githits_api::SearchError;
 use serde_json::json;
@@ -56,6 +56,11 @@ pub(super) fn map(error: SearchError, status_request: bool, syntax: SearchSyntax
             ),
         })
     });
+    if code == "INVALID_ARGUMENT"
+        && let Some(action) = repository_url_validation_action(&problem.detail)
+    {
+        details["action"] = json!(action);
+    }
     if matches!(code, "BACKEND_ERROR" | "RATE_LIMITED" | "TIMEOUT") {
         details["graphqlCode"] = json!(problem.code);
         details["status"] = json!(problem.status);

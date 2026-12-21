@@ -270,14 +270,18 @@ export function isRepositoryTargetSpec(spec: string): boolean {
 }
 
 /** Split the suffix before URL parsing to preserve refs and reject path coercion. */
-export function parseRepositoryTargetSpec(spec: string): CodeNavigationTarget {
-  return parseRepositoryTarget(spec, "target");
+export function parseRepositoryTargetSpec(
+  spec: string,
+  requireKnownProvider = false,
+): CodeNavigationTarget {
+  return parseRepositoryTarget(spec, "target", requireKnownProvider);
 }
 
 /** Structured output URLs contain identity only; their literal @ is not a ref. */
 function parseRepositoryTarget(
   spec: string,
   mode: "target" | "url",
+  requireKnownProvider = false,
 ): CodeNavigationTarget {
   const normalised = normaliseRepositoryTargetSpec(spec);
   if (!normalised) throw new InvalidArgumentError(REPOSITORY_TARGET_ERROR);
@@ -303,6 +307,8 @@ function parseRepositoryTarget(
   }
   const host = url.hostname.toLowerCase();
   const provider = repositoryProvider(host);
+  if (requireKnownProvider && !provider)
+    throw new InvalidArgumentError(REPOSITORY_TARGET_ERROR);
   if (url.port && !(scheme === "git" && url.port === "9418"))
     throw new InvalidArgumentError(
       "Repository URL targets must not include nondefault ports.",

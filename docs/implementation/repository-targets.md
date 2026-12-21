@@ -98,7 +98,9 @@ provider canonicalization from PR 3815 at `ab4e8e9`.
 TypeScript search, navigation, resolve canonical-input recognition and code-diff
 target identity all share this grammar. Native code diff passes validated URLs
 to the public API, which owns operation-specific support.
-Canonical full URLs do not need fuzzy resolve. Resolver output uses the
+Resolve recognizes canonical URLs for known providers locally. It forwards unfamiliar
+URLs for classification because they may identify a repository or a documentation page.
+Resolver output uses the
 backend searchTarget HTTPS address while preserving its distinct canonicalKey
 as identity; see [target resolution](resolve-target.md#identity-and-replay-addresses).
 The backend owns native source access and raw-diff availability; the client adds

@@ -146,7 +146,10 @@ export interface MappedError {
 export function repositoryUrlValidationAction(
   message: string,
 ): string | undefined {
-  if (message === "Repository target must be a supported public URL.")
+  if (
+    message === "Repository target must be a supported public URL." ||
+    message === "Repository URL must be a supported public URL."
+  )
     return "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.";
   return undefined;
 }

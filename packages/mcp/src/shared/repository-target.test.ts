@@ -25,6 +25,7 @@ describe("repository URLs with backend-owned host admission", () => {
   it.each([
     "https://gitlab.gnome.org/GNOME/pygobject",
     "https://git.example.org/a/b",
+    "https://git-mirror.example.org/team/project",
     "https://git.kernel.org.example/pub/scm/git/git.git",
     "https://kernel.org/pub/scm/git/git.git",
     "https://googlesource.com/time",
@@ -68,6 +69,7 @@ describe("repository URLs with backend-owned host admission", () => {
     "https://git.example.org/a/%2E%2E/b",
     "https://git.example.org/a%2Fb",
     "https://git.example.org/a/%GG",
+    "https://git.example.org/a/b%EF%BB%BF",
     "https://git.example.org/a/b?query",
     "https://git.example.org/a/b#fragment",
     "ssh://other@git.example.org/a/b",

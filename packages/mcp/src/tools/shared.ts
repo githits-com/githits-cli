@@ -13,7 +13,7 @@ import {
 
 /** Keep the same origin when an agent turns a supplied URL into a tool call. */
 export const REPOSITORY_URL_GUIDANCE =
-  "For a public repository, pass its full HTTPS URL. GitHits checks whether the host is supported. Preserve the repository origin.";
+  "Pass full HTTPS repository URLs unchanged. GitHits checks whether the host is supported. Never substitute a mirror.";
 
 const LOCAL_MCP_AUTH_ACTION =
   "Run `githits login`, or set GITHITS_API_TOKEN, then retry this tool call.";

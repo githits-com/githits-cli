@@ -5,20 +5,29 @@ use std::sync::LazyLock;
 pub(crate) struct RepositoryTarget {
     pub url: String,
     pub git_ref: Option<String>,
+    known_provider: bool,
 }
 
 impl RepositoryTarget {
-    /// Mutable Launchpad defaults identify a request, rather than a repository.
+    /// Only known provider identities can bypass exact resolution locally.
+    /// Mutable Launchpad defaults still require the resolver.
     pub(crate) fn has_canonical_identity(&self) -> bool {
-        self.url
-            .strip_prefix("https://git.launchpad.net/")
-            .is_none_or(|path| valid_launchpad_path(&path.split('/').collect::<Vec<_>>(), false))
+        self.known_provider
+            && self
+                .url
+                .strip_prefix("https://git.launchpad.net/")
+                .is_none_or(|path| {
+                    valid_launchpad_path(&path.split('/').collect::<Vec<_>>(), false)
+                })
     }
 }
 
 pub(crate) enum RepositoryTargetError {
     Invalid(ToolError),
-    LegacyRef { original: String },
+    LegacyRef {
+        original: String,
+        known_provider: bool,
+    },
 }
 
 impl From<ToolError> for RepositoryTargetError {
@@ -109,10 +118,9 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
             ToolError::argument("Repository URL targets must not include credentials.").into(),
         );
     }
-    if authority
-        .chars()
-        .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '\\' | '?' | '#'))
-    {
+    if authority.chars().any(|ch| {
+        ch.is_whitespace() || ch.is_control() || matches!(ch, '\\' | '?' | '#' | '\u{feff}')
+    }) {
         return Err(invalid().into());
     }
     if authority.ends_with(':') {
@@ -218,6 +226,7 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
         {
             return Err(RepositoryTargetError::LegacyRef {
                 original: original.to_owned(),
+                known_provider: provider != "Public",
             });
         }
         return Err(with_guidance(
@@ -239,6 +248,7 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     Ok(RepositoryTarget {
         url: format!("https://{host}/{path}"),
         git_ref: reference.map(str::to_owned),
+        known_provider: provider != "Public",
     })
 }
 
@@ -333,9 +343,9 @@ fn valid_generic_component(part: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || b"._~!$&'()*+,;=:@-%".contains(&ch))
         && decode_component(part).is_ok_and(|decoded| {
             !matches!(decoded.as_str(), "." | "..")
-                && !decoded
-                    .chars()
-                    .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\'))
+                && !decoded.chars().any(|ch| {
+                    ch.is_whitespace() || ch.is_control() || matches!(ch, '/' | '\\' | '\u{feff}')
+                })
         })
 }
 
@@ -455,6 +465,18 @@ mod tests {
     }
 
     #[test]
+    fn replays_unfamiliar_repository_paths_with_an_at_sign() {
+        let url = "https://git.example.org/team/repo@archive";
+        let target = format!("{}@main", crate::format::repository_name(url));
+        let parsed = parse_repository_target(&target)
+            .unwrap()
+            .map_err(ToolError::from)
+            .unwrap();
+        assert_eq!(parsed.url, "https://git.example.org/team/repo%40archive");
+        assert_eq!(parsed.git_ref.as_deref(), Some("main"));
+    }
+
+    #[test]
     fn rejects_invalid_generic_repository_urls() {
         for target in [
             "http://git.example.org/a/b",
@@ -468,6 +490,7 @@ mod tests {
             "https://git.example.org/a/%2E%2E/b",
             "https://git.example.org/a%2Fb",
             "https://git.example.org/a/%GG",
+            "https://git.example.org/a/b%EF%BB%BF",
             "https://git.example.org/a/b?query",
             "https://git.example.org/a/b#fragment",
             "ssh://other@git.example.org/a/b",
