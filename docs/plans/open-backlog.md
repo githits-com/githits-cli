@@ -179,12 +179,32 @@ line limit above unchanged.
 
 ## MCP upgrade-review package coordinates
 
-`pkg_upgrade_review` still accepts structured package and version fields for
-single and batch requests. Decide whether one compact package input using the
-CLI's existing `@current..target` syntax improves both MCP call shapes. A change
-needs a product decision on the input and migration, equivalent single and batch
-normalization, and actionable errors for invalid endpoints. The MCP schema owns
-the input contract. See the [current tool arguments](../implementation/tools.md#current-tools).
+`pkg_upgrade_review` accepts one package as `target` with `from` and `to`, or as
+a `target` range such as `npm:zod@4.3.6..4.4.3`, besides the structured fields
+and `packages[]`. Package evals also showed agents passing `targets` with
+`pkg@from..to` ranges for batches, which is still rejected; `packages[]` stays
+the batch form. Decide whether a compact batch input is worth a second batch
+shape. A change needs equivalent single and batch normalization and actionable
+errors for invalid endpoints. See the [current tool arguments](../implementation/tools.md#current-tools).
+
+## Packagist v-prefixed versions
+
+The TypeScript package tools reject a `v` prefix on Packagist versions
+(`packages/mcp/src/shared/package-version.ts`), while the native client accepts
+it (`crates/githits-tools/src/pkg_info.rs`). Decide the Packagist rule, apply it
+on both clients, and cover it in parity tests.
+
+## Package guidance in the MCP guide
+
+The CLI package skill (`skills/githits-package`) is not part of the MCP guide.
+Three candidate package sections (548, 265 and 550 words) were evaluated against
+main's short package text on the 13 `package-*` workloads (Codex, 5 repeats per
+build): none reduced calls, time or cost, and high-confidence answers dropped.
+Those workloads are package questions; none is a project dependency review, so
+the review guidance was not measured. Before adding review guidance to the MCP
+guide, add review-type workloads and require no regression on the package
+workloads. Repeat runs of one build differed by about 15%, so compare builds
+with several repeats run concurrently.
 
 ## Exact runtime advisory coverage in upgrade review
 
