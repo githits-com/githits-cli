@@ -10,6 +10,7 @@ import type {
 } from "@githits/core-internal";
 import {
   AuthenticationError,
+  ClientUpdateRequiredError,
   CodeNavigationIndexingError,
   CodeNavigationTargetNotFoundError,
   createCodeNavigationGraphQLError,
@@ -2097,6 +2098,39 @@ describe("searchStatusAction", () => {
     errorSpy.mockRestore();
     exitSpy.mockRestore();
   });
+
+  it.each(["search", "status"] as const)(
+    "keeps the CLI update command in JSON %s update errors",
+    async (command) => {
+      const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+      const exitSpy = spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("process.exit");
+      });
+      const reject = mock(() =>
+        Promise.reject(new ClientUpdateRequiredError()),
+      );
+      const deps = createDeps({
+        codeNavigationService: createMockCodeNavigationService(
+          command === "search" ? { search: reject } : { searchStatus: reject },
+        ),
+      });
+
+      try {
+        await expect(
+          command === "search"
+            ? searchAction("router", { in: ["npm:express"], json: true }, deps)
+            : searchStatusAction("search-ref-123", { json: true }, deps),
+        ).rejects.toThrow("process.exit");
+
+        const payload = JSON.parse(String(errorSpy.mock.calls[0]?.[0]));
+        expect(payload.code).toBe("UPDATE_REQUIRED");
+        expect(payload.details.updateCommand).toBe("npm i -g githits@latest");
+      } finally {
+        errorSpy.mockRestore();
+        exitSpy.mockRestore();
+      }
+    },
+  );
 
   it("preserves CLI terms remediation in JSON search-status errors", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
