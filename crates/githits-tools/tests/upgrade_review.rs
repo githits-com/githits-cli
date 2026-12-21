@@ -542,8 +542,11 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         analysis[1]["retry"]["mcp"]["arguments"]["target"],
         "pypi:sample@3"
     );
+    assert_eq!(analysis[2]["reason"], "unavailable");
     assert!(analysis[2].get("retry").is_none());
-    assert!(words.contains("Commit-based changelog analysis was unavailable (unavailable)."));
+    assert!(words.contains("GitHits couldn't queue or confirm commit analysis."));
+    assert!(words.contains("Commit-based changelog analysis was unavailable."));
+    assert!(!words.contains("(unavailable)"));
     assert_eq!(analysis[0]["count"], 9);
     assert_eq!(analysis[0]["lastVersion"], "1");
     assert_eq!(
