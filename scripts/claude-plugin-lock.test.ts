@@ -131,6 +131,26 @@ describe("Claude plugin lock", () => {
     );
   });
 
+  it.each([
+    [undefined, "no version"],
+    ["3.0.0", "3.0.0"],
+    ["not-a-version", "not-a-version"],
+  ])(
+    "rejects a locked version %s outside the parent range",
+    (version, shown) => {
+      const text = lock("1.2.3", {
+        "node_modules/zod": {
+          version,
+          resolved: "https://registry.npmjs.org/zod/-/zod-4.0.0.tgz",
+          integrity: ZOD_SRI,
+        },
+      });
+      expect(validateClaudePluginLock(text, "1.2.3")).toContain(
+        `node_modules/githits needs zod@^4.0.0, but the lock has ${shown}`,
+      );
+    },
+  );
+
   it("leaves the stdio config command that init writes unpinned", () => {
     expect(
       pinClaudeSkillText(

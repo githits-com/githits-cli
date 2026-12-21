@@ -1,13 +1,13 @@
 /**
  * Release gate for the Claude plugin lock.
  *
- * `pack <dir>`: before publication, pack this checkout into `<dir>` and require
- * the locked `githits` integrity. The release then publishes that exact
- * tarball, so a later rebuild cannot change the bytes. A mismatch stops the
- * release before anything is published.
+ * `pack`: before publication, pack this checkout as `npm publish
+ * --ignore-scripts` will and require the locked `githits` integrity. A
+ * mismatch stops the release before anything is published.
  * `registry`: after publication, require the registry's `dist.integrity`.
  */
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -45,9 +45,8 @@ async function registryIntegrity(version: string): Promise<string> {
 
 async function main(): Promise<void> {
   const mode = process.argv[2];
-  const output = process.argv[3];
-  if ((mode !== "pack" || !output) && mode !== "registry") {
-    throw new Error("Usage: verify-claude-plugin-lock pack <dir> | registry");
+  if (mode !== "pack" && mode !== "registry") {
+    throw new Error("Usage: verify-claude-plugin-lock pack|registry");
   }
   const { version } = JSON.parse(
     await readFile(join(ROOT, "package.json"), "utf8"),
@@ -58,11 +57,13 @@ async function main(): Promise<void> {
     throw new Error(`${CLAUDE_PLUGIN_LOCK_PATH} ${problems.join("; ")}`);
   }
   let observed: string;
-  if (mode === "pack" && output) {
-    await mkdir(output, { recursive: true });
-    const packed = await packCheckout(output);
-    observed = packed.integrity;
-    console.log(`Packed ${join(output, packed.filename)}.`);
+  if (mode === "pack") {
+    const work = await mkdtemp(join(tmpdir(), "githits-claude-verify-"));
+    try {
+      observed = (await packCheckout(work)).integrity;
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
   } else {
     observed = await registryIntegrity(version);
   }

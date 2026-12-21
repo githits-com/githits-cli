@@ -1,3 +1,5 @@
+import semver from "semver";
+
 /**
  * Pinned GitHits CLI for the Claude plugin payload.
  *
@@ -70,15 +72,16 @@ interface LockPackage {
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 
 /** Node resolution: the nearest `node_modules/<name>` from `key` upward. */
-function resolvesFrom(
+function resolveFrom(
   packages: Record<string, LockPackage>,
   key: string,
   name: string,
-): boolean {
+): LockPackage | undefined {
   let base = key;
   for (;;) {
-    if (packages[`${base ? `${base}/` : ""}node_modules/${name}`]) return true;
-    if (!base) return false;
+    const entry = packages[`${base ? `${base}/` : ""}node_modules/${name}`];
+    if (entry) return entry;
+    if (!base) return undefined;
     const parent = base.lastIndexOf("/node_modules/");
     base = parent >= 0 ? base.slice(0, parent) : "";
   }
@@ -131,10 +134,18 @@ export function validateClaudePluginLock(
     problems.push(`must resolve ${PACKAGE_NAME}@${version} from the registry`);
   }
   for (const [key, entry] of Object.entries(packages)) {
-    for (const name of Object.keys(entry.dependencies ?? {})) {
-      if (!resolvesFrom(packages, key, name)) {
+    for (const [name, range] of Object.entries(entry.dependencies ?? {})) {
+      const locked = resolveFrom(packages, key, name);
+      const owner = key || "the root";
+      if (!locked) {
+        problems.push(`${owner} needs ${name}, which is not locked`);
+      } else if (
+        !locked.version ||
+        !semver.valid(locked.version) ||
+        !semver.satisfies(locked.version, range, { includePrerelease: true })
+      ) {
         problems.push(
-          `${key || "the root"} needs ${name}, which is not locked`,
+          `${owner} needs ${name}@${range}, but the lock has ${locked.version ?? "no version"}`,
         );
       }
     }

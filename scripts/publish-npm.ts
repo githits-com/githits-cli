@@ -114,13 +114,18 @@ if (import.meta.main) {
     const pkg = packageIdentity.parse(
       JSON.parse(await readFile("package.json", "utf8")),
     );
-    // The release publishes the tarball it verified against the Claude plugin
-    // lock; publishing a tarball skips lifecycle scripts, so nothing rebuilds.
-    const tarball = process.argv[2];
+    // `--ignore-scripts` publishes the tree the release built and verified
+    // against the Claude plugin lock, without `prepublishOnly` rebuilding it.
+    // Publishing from the checkout keeps npm's `gitHead`.
+    const ignoreScripts = process.argv.includes("--ignore-scripts");
     await publishNpm(pkg, async (): Promise<PublishResult> => {
-      const args = tarball
-        ? ["npm", "publish", tarball, "--access", "public"]
-        : ["npm", "publish", "--access", "public"];
+      const args = [
+        "npm",
+        "publish",
+        ...(ignoreScripts ? ["--ignore-scripts"] : []),
+        "--access",
+        "public",
+      ];
       const child = Bun.spawn(args, {
         stdout: "inherit",
         stderr: "pipe",

@@ -153,9 +153,9 @@ For each artifact being released:
    again, because the plugin README states the locked dependency count. The
    workflow packs the release on Linux from an LF checkout, so the lock fixes
    the exact bytes the release uploads; `plugins:check` fails until the lock
-   matches the new version. The release workflow packs once, requires the
-   tarball to match the lock, publishes that tarball, and checks the registry
-   copy afterwards.
+   matches the new version. The release workflow requires the built tree to
+   pack to the locked integrity, publishes that tree with `--ignore-scripts`
+   (no rebuild, `gitHead` kept), and checks the registry copy afterwards.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
