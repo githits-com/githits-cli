@@ -8,6 +8,7 @@ use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
 use crate::format::{escape_line_value, sanitize, shell_quote, wrap_terminal_prose};
+pub(super) use bundled::batch_bundled_lines;
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
@@ -1597,6 +1598,25 @@ pub(crate) fn compact_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<St
         lines.push(format!("  {label}: {guidance}"));
     }
     lines.extend(report_wide);
+    lines
+}
+
+pub(super) fn verbose_coverage_gaps(gaps: &[VulnerabilityCoverageGap]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for gap in gaps {
+        let subject = gap
+            .advisory_id
+            .as_ref()
+            .filter(|id| !gap.message.contains(id.as_str()))
+            .map_or_else(String::new, |id| format!("{id}. "));
+        lines.push(format!(
+            "{}: {subject}{} {}",
+            gap.reason, gap.message, gap.next_step
+        ));
+        if let Some(retry) = &gap.retry_at {
+            lines.push(format!("Scheduled retry: {retry}"));
+        }
+    }
     lines
 }
 

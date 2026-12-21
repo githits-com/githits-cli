@@ -1,4 +1,7 @@
-use super::{VulnerabilityTextOptions, malformed};
+use super::{
+    VulnerabilityTextOptions, malformed,
+    text::{batch_bundled_lines, compact_coverage_gaps, verbose_coverage_gaps},
+};
 use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
     VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityProblem, VulnerabilityResult,
@@ -12,7 +15,13 @@ pub struct VulnerabilityBatchQuery<'a> {
 }
 
 pub struct VulnerabilityBatchOutcome<'a> {
-    items: Vec<(&'a str, VulnerabilityResult)>,
+    items: Vec<BatchItem<'a>>,
+}
+
+struct BatchItem<'a> {
+    spec: &'a str,
+    package_name: String,
+    result: VulnerabilityResult,
 }
 
 impl<'a> VulnerabilityBatchQuery<'a> {
@@ -84,7 +93,17 @@ impl<'a> VulnerabilityBatchQuery<'a> {
             }
         }
         Ok(VulnerabilityBatchOutcome {
-            items: self.specs.iter().map(String::as_str).zip(results).collect(),
+            items: self
+                .specs
+                .iter()
+                .zip(self.targets)
+                .zip(results)
+                .map(|((spec, target), result)| BatchItem {
+                    spec,
+                    package_name: target.name,
+                    result,
+                })
+                .collect(),
         })
     }
 }
@@ -92,8 +111,8 @@ impl<'a> VulnerabilityBatchQuery<'a> {
 impl VulnerabilityBatchOutcome<'_> {
     /// MCP exposes the same lookup codes as the TypeScript service mapper.
     pub fn for_mcp(mut self) -> Self {
-        for (_, result) in &mut self.items {
-            if let Err(problem) = result {
+        for item in &mut self.items {
+            if let Err(problem) = &mut item.result {
                 let code = match problem.code.as_str() {
                     "PACKAGE_NOT_FOUND" | "NOT_FOUND" => "NOT_FOUND",
                     "VALIDATION_ERROR" | "UNSUPPORTED_REGISTRY" => "INVALID_ARGUMENT",
@@ -112,20 +131,29 @@ impl VulnerabilityBatchOutcome<'_> {
     }
 
     pub fn failed(&self) -> usize {
-        self.items.iter().filter(|(_, r)| r.is_err()).count()
+        self.items
+            .iter()
+            .filter(|item| item.result.is_err())
+            .count()
     }
 
     pub fn json(&self, verbose: bool, retry: impl Fn(&str) -> String) -> Value {
         let results: Vec<_> = self
             .items
             .iter()
-            .map(|(target, result)| match result {
+            .map(|BatchItem { spec: target, result, .. }| match result {
                 Ok(assessment) => {
                     let mut row = json!({"target": target, "assessment": assessment});
                     for (index, finding) in assessment.findings.iter().enumerate() {
                         if let Some(score) = finding.severity_score {
                             row["assessment"]["findings"][index]["severityScore"] =
                                 crate::format::json_score(score);
+                        }
+                    }
+                    for (index, group) in assessment.bundled_advisory_groups.iter().enumerate() {
+                        if let Some(score) = group.component_severity_summary.highest_score {
+                            row["assessment"]["bundledAdvisoryGroups"][index]["componentSeveritySummary"]
+                                ["highestScore"] = crate::format::json_score(score);
                         }
                     }
                     if let Some(data) =
@@ -161,20 +189,28 @@ impl VulnerabilityBatchOutcome<'_> {
         let complete = self
             .items
             .iter()
-            .filter(|(_, r)| r.as_ref().is_ok_and(is_complete))
+            .filter(|item| item.result.as_ref().is_ok_and(is_complete))
             .count();
         let failed = self.failed();
         let summary = if failed == total {
-            format!("Direct vulnerability checks incomplete: all {total} lookups failed.")
+            format!("Vulnerability assessments incomplete: all {total} lookups failed.")
         } else {
             format!(
-                "Direct vulnerability checks: {complete}/{total} complete, {} incomplete, {failed} failed",
+                "Vulnerability assessments: {complete}/{total} complete, {} incomplete, {failed} failed",
                 total - complete - failed
             )
         };
         let wrap = |line: &str| wrap_terminal_prose(line, options.width);
         let mut output = vec![wrap(&summary)];
-        for (index, (target, result)) in self.items.iter().enumerate() {
+        for (
+            index,
+            BatchItem {
+                spec: target,
+                package_name,
+                result,
+            },
+        ) in self.items.iter().enumerate()
+        {
             output.push(String::new());
             output.push(wrap(&format!("[{}] {target}", index + 1)));
             let assessment = match result {
@@ -233,18 +269,11 @@ impl VulnerabilityBatchOutcome<'_> {
                 }
                 lines.extend(reasons.into_iter().map(str::to_owned));
             }
-            if options.verbose {
-                for gap in &assessment.coverage_gaps {
-                    lines.push(format!("{}: {} {}", gap.reason, gap.message, gap.next_step));
-                    if let Some(retry) = &gap.retry_at {
-                        lines.push(format!("Scheduled retry: {retry}"));
-                    }
-                }
+            lines.extend(if options.verbose {
+                verbose_coverage_gaps(&assessment.coverage_gaps)
             } else {
-                lines.extend(super::text::compact_coverage_gaps(
-                    &assessment.coverage_gaps,
-                ));
-            }
+                compact_coverage_gaps(&assessment.coverage_gaps)
+            });
             let missing_fixes = assessment
                 .findings
                 .iter()
@@ -312,11 +341,26 @@ impl VulnerabilityBatchOutcome<'_> {
                     }
                 }
             }
-            if !assessment.upgrade_paths.is_empty() {
-                lines.push(format!(
-                    "Verified upgrades: {}",
-                    assessment.upgrade_paths.join(", ")
-                ));
+            lines.extend(batch_bundled_lines(
+                package_name,
+                assessment,
+                options.verbose,
+            ));
+            let verified: std::collections::HashSet<_> = assessment
+                .bundled_upgrade_guidance
+                .iter()
+                .flat_map(|guidance| &guidance.candidates)
+                .filter(|candidate| candidate.status == "verified")
+                .map(|candidate| candidate.version.as_str())
+                .collect();
+            let upgrades: Vec<_> = assessment
+                .upgrade_paths
+                .iter()
+                .map(String::as_str)
+                .filter(|version| !verified.contains(version))
+                .collect();
+            if !upgrades.is_empty() {
+                lines.push(format!("Verified upgrades: {}", upgrades.join(", ")));
             }
             let mut lines = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
             if notice.is_some() && !assessment.findings.iter().any(matches) {
@@ -424,9 +468,23 @@ fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
     }
     let affected = assessment.affected_vulnerability_count;
     let unknown = assessment.unknown_vulnerability_count;
+    let bundled = !assessment.bundled_advisory_groups.is_empty();
+    let bundled_only = bundled && affected == 0 && assessment.assessment_status == "affected";
+    let direct = if bundled { " direct" } else { "" };
     if complete {
-        format!("{affected} affected")
+        if bundled_only {
+            "Affected through bundled code.".into()
+        } else {
+            format!("{affected}{direct} affected")
+        }
     } else {
-        format!("Assessment incomplete | {affected} affected, {unknown} unknown")
+        let bundled_verdict = if bundled_only {
+            "Affected through bundled code.\n"
+        } else {
+            ""
+        };
+        format!(
+            "{bundled_verdict}Assessment incomplete | {affected}{direct} affected, {unknown}{direct} unknown"
+        )
     }
 }

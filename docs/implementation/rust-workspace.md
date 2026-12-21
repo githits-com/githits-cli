@@ -235,6 +235,11 @@ finding, preferring the representative ID and then a non-OSV publication.
 Verbose text includes the source URL, distinct publication URLs, aliases and
 coverage gap reasons. Missing scores are labeled unknown. Whole scores use
 integer JSON numbers. Coverage gaps keep their own advisory IDs.
+The batch endpoint owns distinct advisory counts across installed versions
+of each bundled component. Text separates those summaries and candidate
+upgrade verdicts from the release's direct findings. JSON exposes
+`bundledAdvisoryGroups` with `installedVersions` and `bundledUpgradeGuidance`
+under each assessment, preserving the component comparisons and coverage gaps.
 Version recovery targets only the missing pin and preserves output flags.
 JSON retains the API problem metadata alongside the recovery action.
 Failed lookups preserve successful siblings on stdout and set exit

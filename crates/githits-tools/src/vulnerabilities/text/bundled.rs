@@ -1,14 +1,157 @@
 //! Package decisions span components. Risk and upstream fixes belong to one installed version.
-use super::super::project::{bundled_scores, version_key};
+use super::super::project::{bundled_scores, severity_band, version_key};
 use super::{
-    VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions, format_advisory_ids,
-    plural, prose, sanitize, wrap_indented,
+    VulnerabilityOutcome, VulnerabilitySyntax, VulnerabilityTextOptions, compact_coverage_gaps,
+    format_advisory_ids, list, plural, prose, sanitize, verbose_coverage_gaps, wrap_indented,
 };
 use githits_api::{
-    VulnerabilityBundledComponentScoreGroup as Score, VulnerabilityBundledGroup as Group,
-    VulnerabilityUpgradeCandidate as Candidate, VulnerabilityUpstreamRelease as Release,
+    VulnerabilityAssessment, VulnerabilityBundledComponentScoreGroup as Score,
+    VulnerabilityBundledGroup as Group, VulnerabilityCoverageGap,
+    VulnerabilityUpgradeCandidate as Candidate, VulnerabilityUpgradeGap,
+    VulnerabilityUpstreamRelease as Release,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+const BUNDLED_COMPONENTS_HEADING: &str = "Potentially affected bundled components";
+const CHECKS_PENDING: &str =
+    "GitHits has not finished checking newer package releases for these fixes.";
+
+fn component_heading(identity: &str, count: u64) -> String {
+    format!(
+        "  {identity}: {count} {}",
+        plural(count, "advisory", "advisories")
+    )
+}
+
+fn upgrade_platform(glibc: Option<&str>) -> Option<String> {
+    glibc.map(|glibc| format!("requires glibc {}+", sanitize(glibc)))
+}
+
+fn candidate_blocker(status: &str) -> Option<&'static str> {
+    match status {
+        "incompatible_platform" => Some("has no compatible build"),
+        "checks_in_progress" => Some("checks in progress"),
+        "unverified" => Some("unverified"),
+        _ => None,
+    }
+}
+
+fn candidate_verdict(status: &str) -> Option<&'static str> {
+    match status {
+        "verified" => Some("verified"),
+        "conditional_platform" => Some("platform requirements apply"),
+        "partial" => Some("partial fix"),
+        "still_affected" => Some("still affected"),
+        _ => None,
+    }
+}
+
+fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool) -> Vec<String> {
+    let gaps: Vec<_> = gaps
+        .iter()
+        .map(|gap| VulnerabilityCoverageGap {
+            check: gap.check.clone(),
+            reason: gap.reason.clone(),
+            message: gap.message.clone(),
+            next_step: gap.next_step.clone(),
+            retry_at: gap.retry_at.clone(),
+            advisory_id: gap.advisory_id.clone(),
+        })
+        .collect();
+    if verbose {
+        verbose_coverage_gaps(&gaps)
+    } else {
+        compact_coverage_gaps(&gaps)
+    }
+}
+
+/// Render one line per component using the distinct counts already computed by the API.
+pub(in crate::vulnerabilities) fn batch_bundled_lines(
+    name: &str,
+    assessment: &VulnerabilityAssessment,
+    verbose: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !assessment.bundled_advisory_groups.is_empty() {
+        lines.push(BUNDLED_COMPONENTS_HEADING.into());
+    }
+    for group in &assessment.bundled_advisory_groups {
+        let identity = format!(
+            "{} {}",
+            prose(&group.component),
+            list(&group.installed_versions)
+        );
+        let highest = group.component_severity_summary.highest_score;
+        let severity = match (highest, severity_band(highest)) {
+            (Some(score), Some(band)) => format!("highest {band} {score}"),
+            (Some(score), None) => format!("highest {score}"),
+            (None, _) => "severity unknown".into(),
+        };
+        lines.push(format!(
+            "{} | {severity}",
+            component_heading(&identity, group.advisory_count)
+        ));
+    }
+    let Some(guidance) = &assessment.bundled_upgrade_guidance else {
+        return lines;
+    };
+    let name = sanitize(name);
+    if guidance.candidates.is_empty() {
+        lines.push(match guidance.status.as_str() {
+            "no_newer_stable_release" => format!("  Upgrade: no newer stable {name} release"),
+            "checks_in_progress" => "  Upgrade: checks in progress".into(),
+            _ => "  Upgrade: no verified replacement".into(),
+        });
+    } else if guidance.status == "checks_in_progress"
+        && !guidance
+            .candidates
+            .iter()
+            .any(|candidate| candidate.status == "checks_in_progress")
+    {
+        lines.push(format!("  {CHECKS_PENDING}"));
+    }
+    lines.extend(
+        batch_gap_lines(&guidance.coverage_gaps, verbose)
+            .into_iter()
+            .map(|line| format!("  {line}")),
+    );
+    for candidate in &guidance.candidates {
+        let status = candidate.status.as_str();
+        let verdict = candidate_verdict(status).or_else(|| candidate_blocker(status));
+        let fixes = if verdict.is_some() && status != "incompatible_platform" {
+            candidate
+                .components
+                .iter()
+                .filter(|component| component.fixes_component)
+                .map(|component| prose(&component.component))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let platform = upgrade_platform(candidate.required_glibc_version.as_deref());
+        let verdict = verdict.unwrap_or("verdict unknown");
+        let verdict = match (status, platform) {
+            ("conditional_platform", Some(platform)) => platform,
+            (_, Some(platform)) => format!("{verdict}, {platform}"),
+            (_, None) => verdict.into(),
+        };
+        let fixes = if fixes.is_empty() {
+            String::new()
+        } else {
+            format!("fixes {} | ", fixes.join(", "))
+        };
+        lines.push(format!(
+            "  Upgrade: {name} {} {fixes}{verdict}",
+            sanitize(&candidate.version),
+        ));
+        lines.extend(
+            batch_gap_lines(&candidate.coverage_gaps, verbose)
+                .into_iter()
+                .map(|line| format!("    {line}")),
+        );
+    }
+    lines
+}
 
 pub(super) struct Decision<'a> {
     pub(super) candidate: &'a Candidate,
@@ -65,7 +208,7 @@ impl VulnerabilityOutcome {
         choices: &[Decision<'_>],
     ) -> String {
         let platforms = unique(self.bundled.iter().map(|g| g.platform.as_str()));
-        let mut heading = String::from("Potentially affected bundled components");
+        let mut heading = String::from(BUNDLED_COMPONENTS_HEADING);
         if let [shared] = platforms.as_slice() {
             heading.push_str(&format!(" ({})", platform(shared)));
         }
@@ -181,10 +324,7 @@ impl VulnerabilityOutcome {
                 .iter()
                 .any(|c| c.candidate.status == "checks_in_progress")
         {
-            lines.push(
-                "  GitHits has not finished checking newer package releases for these fixes."
-                    .into(),
-            );
+            lines.push(format!("  {CHECKS_PENDING}"));
         }
         let vendor = if unchecked.is_empty() {
             String::new()
@@ -217,24 +357,19 @@ fn decision<'a>(
         sanitize(name),
         sanitize(&candidate.version)
     );
-    let platform = candidate
-        .required_glibc_version
-        .as_ref()
-        .map_or_else(String::new, |v| {
-            format!(", requires glibc {}+", sanitize(v))
-        });
+    let platform = upgrade_platform(candidate.required_glibc_version.as_deref())
+        .map_or_else(String::new, |platform| format!(", {platform}"));
     let blocked = |reason: &str| Decision {
         candidate,
         fixed: 0,
         verified: false,
         line: format!("{prefix} {reason}{platform}"),
     };
-    match candidate.status.as_str() {
-        "incompatible_platform" => return blocked("has no compatible build"),
-        "checks_in_progress" => return blocked("checks in progress"),
-        "unverified" => return blocked("unverified"),
-        "verified" | "partial" | "conditional_platform" | "still_affected" => {}
-        _ => return blocked("verdict unknown"),
+    if let Some(reason) = candidate_blocker(&candidate.status) {
+        return blocked(reason);
+    }
+    if candidate_verdict(&candidate.status).is_none() {
+        return blocked("verdict unknown");
     }
     let mut remaining = HashSet::new();
     let mut unresolved = HashSet::new();
@@ -409,11 +544,14 @@ fn summary(
         )
     };
     let count = ids.len() as u64;
-    let mut lines = vec![format!(
-        "  {} {}{platforms}: {count} {}, {distribution}{highest}",
+    let identity = format!(
+        "{} {}{platforms}",
         prose(&first.component),
-        sanitize(&first.component_version),
-        plural(count, "advisory", "advisories")
+        sanitize(&first.component_version)
+    );
+    let mut lines = vec![format!(
+        "{}, {distribution}{highest}",
+        component_heading(&identity, count)
     )];
     if let Some(summary) = upstream(&ids, releases, gaps) {
         lines.push(format!("    Upstream: {summary}"));
@@ -697,18 +835,18 @@ fn component_upgrade(candidate: &Candidate, component: &str, name: &str) -> Stri
         sanitize(name),
         sanitize(&candidate.version)
     );
-    let platform = candidate
-        .required_glibc_version
-        .as_ref()
-        .map_or_else(String::new, |v| {
-            format!(", requires glibc {}+", sanitize(v))
-        });
-    match candidate.status.as_str() {
-        "incompatible_platform" => return format!("{prefix} has no compatible build"),
-        "checks_in_progress" => return format!("{prefix} checks in progress{platform}"),
-        "unverified" => return format!("{prefix} unverified{platform}"),
-        "verified" | "partial" | "conditional_platform" | "still_affected" => {}
-        _ => return format!("{prefix} verdict unknown{platform}"),
+    let platform = upgrade_platform(candidate.required_glibc_version.as_deref())
+        .map_or_else(String::new, |platform| format!(", {platform}"));
+    if let Some(reason) = candidate_blocker(&candidate.status) {
+        let platform = if candidate.status == "incompatible_platform" {
+            ""
+        } else {
+            &platform
+        };
+        return format!("{prefix} {reason}{platform}");
+    }
+    if candidate_verdict(&candidate.status).is_none() {
+        return format!("{prefix} verdict unknown{platform}");
     }
     let row = candidate
         .components
@@ -799,9 +937,7 @@ pub(super) fn guidance_notes(
             .iter()
             .any(|gap| gap.advisory_id.is_none() && gap.advisory_count.is_none())
     {
-        lines.push(
-            "  GitHits has not finished checking newer package releases for these fixes.".into(),
-        );
+        lines.push(format!("  {CHECKS_PENDING}"));
     }
     if !guidance.upstream_releases.is_empty() && guidance.candidates.is_empty() {
         lines.push(

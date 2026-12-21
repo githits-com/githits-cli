@@ -5455,7 +5455,8 @@ mod vulnerability_batch {
             "assessment_reasons":[],"coverage_gaps":[],
             "affected_vulnerability_count":u8::from(status=="affected"),
             "unknown_vulnerability_count":u8::from(status=="unknown"),
-            "non_affecting_vulnerability_count":0,"upgrade_paths":[],"findings":[]
+            "non_affecting_vulnerability_count":0,"upgrade_paths":[],"findings":[],
+            "bundled":{"groups":[]},"upgrade_guidance":null
         });
         if matches!(status, "affected" | "unknown") {
             assessment["findings"] = json!([{
@@ -5533,7 +5534,41 @@ mod vulnerability_batch {
         unresolved["assessment"]["findings"][0]["advisory_publications"] = json!([
             {"original_id":"","source_publisher":"osv","url":"https://example.org/no-id"}
         ]);
-        let body = json!({"results":[affected,unresolved]});
+        let mut bundled = result(2, "affected", Some("4.0.7"));
+        let assessment = &mut bundled["assessment"];
+        assessment["affected_vulnerability_count"] = json!(0);
+        assessment["findings"] = json!([]);
+        assessment["bundled"] = json!({"groups":[{
+            "component":"tar",
+            "installed_versions":["6.2.1","7.0.0"],
+            "advisory_count":3,
+            "component_severity":{"highest_score":9.0}
+        }]});
+        assessment["upgrade_guidance"] = json!({
+            "status":"checks_in_progress",
+            "coverage_gaps":[],
+            "candidates":[{
+                "version":"5.0.0",
+                "status":"partial",
+                "coverage_gaps":[{
+                    "check":"artifact",
+                    "reason":"candidate_gap",
+                    "message":"Another check is incomplete.",
+                    "next_step":"Check the candidate publication.",
+                    "retry_at":null,
+                    "advisory_id":"GHSA-bundle",
+                    "advisory_count":null,
+                    "sample_advisory_ids":null
+                }],
+                "components":[{
+                    "component":"tar",
+                    "installed_versions":["6.2.1","7.0.0"],
+                    "fixes_component":true,
+                    "cleared_advisory_count":3
+                }]
+            }]
+        });
+        let body = json!({"results":[affected,unresolved,bundled]});
         for mcp in [false, true] {
             for (verbose, json) in [(false, false), (true, false), (false, true)] {
                 let (url, server) = api_fixture_server("200 OK", body.to_string());
@@ -5545,12 +5580,12 @@ mod vulnerability_batch {
                     let reply = call_mcp_tool(
                         &mut cmd,
                         "pkg_vulns",
-                        json!({"targets":&SPECS[..2],"verbose":verbose,"format":if json {"json"} else {"text"}}),
+                        json!({"targets":&SPECS[..3],"verbose":verbose,"format":if json {"json"} else {"text"}}),
                     );
                     reply["content"][0]["text"].as_str().unwrap().to_owned()
                 } else {
                     let mut cmd = command(&url);
-                    cmd.args(&SPECS[..2]);
+                    cmd.args(&SPECS[..3]);
                     if verbose {
                         cmd.arg("--verbose");
                     }
@@ -5577,6 +5612,24 @@ mod vulnerability_batch {
                         report["results"][1]["assessment"]["findings"][0]["severityScore"]
                             .is_null()
                     );
+                    let bundled = &report["results"][2]["assessment"];
+                    assert_eq!(bundled["affectedVulnerabilityCount"], 0);
+                    assert_eq!(bundled["findings"], json!([]));
+                    let group = &bundled["bundledAdvisoryGroups"][0];
+                    assert_eq!(group["installedVersions"], json!(["6.2.1", "7.0.0"]));
+                    assert_eq!(group["advisoryCount"], 3);
+                    assert_eq!(
+                        group["componentSeveritySummary"]["highestScore"].as_u64(),
+                        Some(9)
+                    );
+                    let candidate = &bundled["bundledUpgradeGuidance"]["candidates"][0];
+                    assert_eq!(candidate["components"][0]["fixesComponent"], true);
+                    assert_eq!(candidate["components"][0]["clearedAdvisoryCount"], 3);
+                    assert_eq!(candidate["coverageGaps"][0]["advisoryId"], "GHSA-bundle");
+                    assert_eq!(
+                        candidate["coverageGaps"][0].get("retryAt"),
+                        Some(&Value::Null)
+                    );
                 } else {
                     assert!(
                         text.contains("GHSA-example | unknown | severity unknown"),
@@ -5598,7 +5651,7 @@ mod vulnerability_batch {
                     assert_eq!(text.contains("https://example.org/alias"), verbose);
                     assert_eq!(text.contains("https://example.org/no-id"), verbose);
                     assert_eq!(
-                        text.contains("unresolved: Uncertain range Check upstream"),
+                        text.contains("unresolved: GHSA-example. Uncertain range Check upstream"),
                         verbose
                     );
                     assert!(!text.contains("SHIPPED_COMPONENTS_INCOMPLETE"));
@@ -5609,7 +5662,15 @@ mod vulnerability_batch {
                         verbose,
                         "{words}"
                     );
-                    assert!(words.contains("1/2 complete, 1 incomplete, 0 failed"));
+                    assert!(words.contains("2/3 complete, 1 incomplete, 0 failed"));
+                    assert!(words.contains("Affected through bundled code."));
+                    assert!(words.contains("tar 6.2.1, 7.0.0: 3 advisories | highest critical 9"));
+                    assert!(words.contains("Upgrade: form-data 5.0.0 fixes tar | partial fix"));
+                    assert!(words.contains(if verbose {
+                        "candidate_gap: GHSA-bundle. Another check is incomplete."
+                    } else {
+                        "GHSA-bundle: Another check is incomplete."
+                    }));
                     assert!(
                         words.contains("GHSA-example: GitHub's reviewed advisory"),
                         "{words}"
