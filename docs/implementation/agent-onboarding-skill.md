@@ -83,7 +83,7 @@ The preferred setup path is:
 3. Show the install review before installation approval or browser authentication, including when no setup IDs are actionable.
 4. Show actionable tools within the requested scope. Offer detected Claude Desktop separately for manual connection via the Claude directory, even when it is the only option. `actionableIds` includes MCP setup and requested guidance-only repair, while `installableIds` remains MCP-only.
 5. Honor selected tools; offer configure-all only when the user wants setup across their detected tools.
-6. Install only approved automatic targets with the matching staged install command.
+6. Install only approved automatic targets with the matching staged install command. Approval is an explicit yes in chat for each run, naming the tools, scope, MCP server, skills and instruction files; a host's tool-permission prompt does not count.
 7. Follow staged authentication eligibility. Hosted setup, guidance repair and unchanged local connections alongside hosted setup do not trigger CLI login. Obtain consent for each host sign-in.
 8. Verify automatic configuration by detection. Verify hosted OAuth and tool discovery in each host, including Claude Desktop. Verify local sessions with `auth status`.
 
