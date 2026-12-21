@@ -154,6 +154,8 @@ export const GITHITS_MCP_INVOCATION = [
   GITHITS_MCP_COMMAND,
   ...GITHITS_MCP_ARGS,
 ] as const;
+/** Setup installs the pinned third-party Pi adapter; removal matches by name. */
+export const PI_ADAPTER_INSTALL = `${catalog.piAdapter.package}@${catalog.piAdapter.version}`;
 const BINARY_LOOKUP_TIMEOUT_MS = catalog.lookupTimeoutMs;
 const GLOBAL_BIN_PROBE_TIMEOUT_MS = catalog.globalTimeoutMs;
 const CODEX_MCP_CHECK_TIMEOUT_MS = 10_000;
@@ -918,7 +920,7 @@ const pi: CommandAdapter = {
             commands: [
               {
                 command: piCommand,
-                args: ["remove", "npm:pi-mcp-adapter"],
+                args: ["remove", catalog.piAdapter.package],
               },
             ],
           },
@@ -947,7 +949,7 @@ function piSetup(
     steps: [
       {
         method: "cli",
-        commands: [{ command, args: ["install", "npm:pi-mcp-adapter"] }],
+        commands: [{ command, args: ["install", PI_ADAPTER_INSTALL] }],
         check: {
           kind: "command",
           command,

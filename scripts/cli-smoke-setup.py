@@ -13,6 +13,9 @@ import threading
 from contextlib import ExitStack
 from pathlib import Path
 
+_PI = json.loads((Path(__file__).resolve().parents[1] / "crates/githits/data/init-hosts.json").read_text())["piAdapter"]
+PI_ADAPTER_INSTALL = f"{_PI['package']}@{_PI['version']}"
+
 from parallel_cases import each_case, run_groups
 
 
@@ -1062,7 +1065,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         if structured:
                             assert all(o["status"] == "already_configured" for o in json.loads(proc.stdout)["outcomes"])
                 if scenario in ("adapter", "adapter-key"):
-                    assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install npm:pi-mcp-adapter"]
+                    assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install " + PI_ADAPTER_INSTALL]
                     assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
                     path = str(config.relative_to(base))
                     assert (before[path] == after[path]) == (scenario == "adapter" or run == 1)
@@ -1765,7 +1768,7 @@ fi
             if case in ("proxy", "invalid-env"):
                 assert left[0] == 1 and not any(p.endswith(".json") for p in left[3]), label
             if case == "shared":
-                assert left[3].get("home/installed") == b"install npm:pi-mcp-adapter\n", label
+                assert left[3].get("home/installed") == f"install {PI_ADAPTER_INSTALL}\n".encode(), label
                 assert b"https://mcp.githits.com" in left[3]["work/.mcp.json"], label
             if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
                 assert left[0] == 0 and "home/.cline/data/settings/cline_mcp_settings.json" in left[3], label

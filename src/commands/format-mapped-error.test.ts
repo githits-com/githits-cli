@@ -200,6 +200,28 @@ describe("formatMappedErrorForTerminal", () => {
     ).toBe("Backend target message.\n  hint: Use the canonical package name.");
   });
 
+  it("adds the CLI update command to MCP update errors in text and JSON", () => {
+    const mapped = {
+      code: "UPDATE_REQUIRED" as const,
+      message: "Update required: Backend protocol changed",
+      retryable: false,
+      details: { reason: "Backend protocol changed" },
+    };
+    expect(formatMappedErrorForTerminal(mapped)).toBe(
+      "Update required: Backend protocol changed\n\nUpdate with:\n  npm i -g githits@latest",
+    );
+    expect(buildCliMappedErrorPayload(mapped).details).toEqual({
+      reason: "Backend protocol changed",
+      updateCommand: "npm i -g githits@latest",
+    });
+    expect(
+      buildCliMappedErrorPayload({
+        ...mapped,
+        details: { updateCommand: "pnpm add -g githits@latest" },
+      }).details,
+    ).toEqual({ updateCommand: "pnpm add -g githits@latest" });
+  });
+
   it("formats UPDATE_REQUIRED with update command", () => {
     expect(
       formatMappedErrorForTerminal({

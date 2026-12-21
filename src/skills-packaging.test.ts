@@ -182,6 +182,8 @@ describe("agent skills packaging", () => {
       "refresh tokens",
       "API keys",
       "Ask before writing configuration",
+      "wait for an explicit yes in chat",
+      "tool-permission prompt does not count",
       "Ask before launching browser OAuth",
       "surface the printed sign-in URL clearly",
       "relay the URL verbatim",
