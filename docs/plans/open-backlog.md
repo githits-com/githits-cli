@@ -186,6 +186,11 @@ needs a product decision on the input and migration, equivalent single and batch
 normalization, and actionable errors for invalid endpoints. The MCP schema owns
 the input contract. See the [current tool arguments](../implementation/tools.md#current-tools).
 
+Evidence from 2026-12-21 agent evals (Codex `gpt-6-luna`, low effort, guide
+loaded, `package-upgrade-safety`): before and after the package section of the
+MCP guide, runs sent `code_diff`-style `target`/`from`/`to` arguments to
+`pkg_upgrade_review`, failing up to seven calls per run before recovering.
+
 ## Exact runtime advisory coverage in upgrade review
 
 The public upgrade review exposes affected-package deltas and aggregate
