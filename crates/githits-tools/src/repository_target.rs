@@ -123,9 +123,6 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     }) {
         return Err(invalid().into());
     }
-    if authority.ends_with(':') {
-        return Err(ToolError::argument("Repository ports must be nonempty.").into());
-    }
     let url = Url::parse(&format!("{scheme}://{authority}")).map_err(|_| invalid())?;
     let host = url.host_str().ok_or_else(invalid)?;
     let host = match host {
@@ -159,6 +156,19 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
     let with_guidance = |message: &str| {
         RepositoryTargetError::Invalid(ToolError::argument(format!("{message} {guidance}")))
     };
+    let ssh = original
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ssh://git@"))
+        || original
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("git@"));
+    // URL parsing folds case and default ports. This provider requires a literal origin.
+    if host == "git.kernel.org" && (ssh || !raw.starts_with("https://git.kernel.org/")) {
+        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
+    }
+    if authority.ends_with(':') {
+        return Err(ToolError::argument("Repository ports must be nonempty.").into());
+    }
     if url.port().is_some() && !(url.scheme() == "git" && url.port() == Some(9418)) {
         return Err(ToolError::argument(
             "Repository URL targets must not include nondefault ports.",
@@ -185,16 +195,6 @@ fn parse_url(raw: &str, original: &str) -> Result<RepositoryTarget, RepositoryTa
             "Use a valid Googlesource HTTPS hostname without an explicit port.",
         )
         .into());
-    }
-    let ssh = original
-        .get(..10)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ssh://git@"))
-        || original
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("git@"));
-    // URL parsing folds case and default ports. This provider requires a literal origin.
-    if host == "git.kernel.org" && (ssh || !raw.starts_with("https://git.kernel.org/")) {
-        return Err(with_guidance("Expected an exact kernel.org HTTPS origin."));
     }
     if (url.scheme() == "http" && host != "github.com")
         || (ssh && (google || host == "git.launchpad.net"))
