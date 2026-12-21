@@ -1359,3 +1359,57 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
         }
     }
 }
+
+#[tokio::test]
+async fn accepts_the_code_diff_style_target_form() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({"target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true}))
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn rejects_invalid_target_forms_with_the_shared_messages() {
+    for (value, message) in [
+        (
+            json!({"target":"npm:zod","from":"4.3.6","to":"4.4.3","registry":"npm"}),
+            "Pass one form: target/from/to, registry/package_name/current_version/target_version, or packages[].",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6","from":"4.3.6","to":"4.4.3"}),
+            "target must be an unversioned package such as npm:zod; put the versions in from and to.",
+        ),
+        (
+            json!({"target":"zod","from":"4.3.6","to":"4.4.3"}),
+            "target must be an unversioned package such as npm:zod; put the versions in from and to.",
+        ),
+        (
+            json!({"target":"npm:zod","from":"4.3.6"}),
+            "to is required.",
+        ),
+    ] {
+        let Err(error) = input(value).prepare() else {
+            panic!("expected an argument error for {message}");
+        };
+        assert_eq!(error.message, message);
+    }
+}

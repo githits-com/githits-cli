@@ -75,6 +75,59 @@ export interface PackageUpgradeReviewRequestBuildResult {
 const DEFAULT_CHANGELOG_LIMIT = 20;
 export const PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES = 30;
 
+/** Arguments for the `target`/`from`/`to` form, shared with `code_diff`. */
+export interface UpgradeReviewTargetArgs {
+  target?: string;
+  from?: string;
+  to?: string;
+  registry?: string;
+  packageName?: string;
+  currentVersion?: string;
+  targetVersion?: string;
+  hasPackages: boolean;
+}
+
+export const UPGRADE_REVIEW_FORM_MESSAGE =
+  "Pass one form: target/from/to, registry/package_name/current_version/target_version, or packages[].";
+export const UPGRADE_REVIEW_TARGET_MESSAGE =
+  "target must be an unversioned package such as npm:zod; put the versions in from and to.";
+
+/**
+ * Expand the `code_diff`-style single form into structured fields. Agents use
+ * `target`, `from` and `to` across tools, so accept them here instead of
+ * failing the call. Returns null when the form is not used.
+ */
+export function expandUpgradeReviewTarget(args: UpgradeReviewTargetArgs): {
+  registry: string;
+  packageName: string;
+  currentVersion: string;
+  targetVersion: string;
+} | null {
+  const used = [args.target, args.from, args.to].some(hasNonBlankValue);
+  if (!used) return null;
+  const structured = [
+    args.registry,
+    args.packageName,
+    args.currentVersion,
+    args.targetVersion,
+  ].some(hasNonBlankValue);
+  if (structured || args.hasPackages) {
+    throw new InvalidPackageSpecError(UPGRADE_REVIEW_FORM_MESSAGE);
+  }
+  const target = args.target?.trim() ?? "";
+  const colon = target.indexOf(":");
+  const name = colon > 0 ? target.slice(colon + 1) : "";
+  if (!name || name.lastIndexOf("@") > 0) {
+    throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
+  }
+  return {
+    registry: target.slice(0, colon),
+    packageName: name,
+    currentVersion: args.from ?? "",
+    targetVersion: args.to ?? "",
+  };
+}
+
 interface UpgradeReviewVersionFields {
   current: string;
   target: string;

@@ -24,6 +24,10 @@ pub struct UpgradePairInput {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpgradeReviewInput {
+    /// `code_diff`-style single form: unversioned package with `from` and `to`.
+    pub target: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
     pub registry: Option<String>,
     pub package_name: Option<String>,
     pub current_version: Option<String>,
@@ -77,10 +81,13 @@ impl UpgradeReviewInput {
 
     /// Use the host's public argument names in version-validation messages.
     pub fn prepare_with_version_fields(
-        self,
+        mut self,
         current_field: &str,
         target_field: &str,
     ) -> Result<UpgradeReviewQuery, ToolError> {
+        if self.expand_target()? {
+            return self.prepare_with_version_fields("from", "to");
+        }
         let single = UpgradePairInput {
             registry: self.registry.unwrap_or_default(),
             package_name: self.package_name.unwrap_or_default(),
@@ -123,6 +130,48 @@ impl UpgradeReviewInput {
         })
     }
 }
+
+impl UpgradeReviewInput {
+    /// Expand `target`/`from`/`to` into the structured single form. Agents use
+    /// that vocabulary across tools, so accept it instead of failing the call.
+    fn expand_target(&mut self) -> Result<bool, ToolError> {
+        let filled =
+            |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+        if ![&self.target, &self.from, &self.to].into_iter().any(filled) {
+            return Ok(false);
+        }
+        let structured = [
+            &self.registry,
+            &self.package_name,
+            &self.current_version,
+            &self.target_version,
+        ]
+        .into_iter()
+        .any(filled);
+        let batch = self
+            .packages
+            .as_ref()
+            .is_some_and(|packages| !packages.is_empty());
+        if structured || batch {
+            return Err(ToolError::argument(UPGRADE_REVIEW_FORM_MESSAGE));
+        }
+        let target = self.target.take().unwrap_or_default();
+        let target = target.trim();
+        let (registry, name) = target.split_once(':').unwrap_or(("", ""));
+        if registry.is_empty() || name.is_empty() || name.rfind('@').is_some_and(|at| at > 0) {
+            return Err(ToolError::argument(UPGRADE_REVIEW_TARGET_MESSAGE));
+        }
+        self.registry = Some(registry.into());
+        self.package_name = Some(name.into());
+        self.current_version = Some(self.from.take().unwrap_or_default());
+        self.target_version = Some(self.to.take().unwrap_or_default());
+        Ok(true)
+    }
+}
+
+const UPGRADE_REVIEW_FORM_MESSAGE: &str = "Pass one form: target/from/to, registry/package_name/current_version/target_version, or packages[].";
+const UPGRADE_REVIEW_TARGET_MESSAGE: &str =
+    "target must be an unversioned package such as npm:zod; put the versions in from and to.";
 
 impl UpgradePairInput {
     fn is_blank(&self) -> bool {
