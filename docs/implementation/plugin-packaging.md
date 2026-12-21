@@ -222,12 +222,25 @@ The first-party Claude marketplace entry uses `source: "git-subdir"` with the
 public HTTPS Git URL and `path: "plugins/claude"`. This preserves installation
 from a standalone marketplace file, including the one shipped in the npm
 package, without needing another copy of the payload in npm. Claude installs
-only this generated folder. It contains no `package.json`, lockfile, workspace packages,
-or symlinks. The root Claude manifest remains available for existing root-based
-consumers. Other hosts retain their existing root layout.
+only this generated folder. It contains no workspace packages or symlinks. The
+root Claude manifest remains available for existing root-based consumers. Other
+hosts retain their existing root layout.
 
-The generator copies the canonical skills and references byte-for-byte and
-renders the plugin README. Edit the generator or canonical inputs, never the
+The Claude CLI skills run a pinned GitHits CLI. The generator renders
+`plugins/claude/package.json` with one exact `githits` dependency on the root
+package version and rewrites `githits@latest` to that version in the Claude
+copies of the skills; other hosts keep `@latest`, because their users update
+skills manually. `plugins/claude/package-lock.json` fixes `githits` and every
+dependency by npm registry source and sha512 integrity, with no install
+scripts. Claude Code installs it, with install scripts disabled, when the plugin
+is installed or updated. `plugins:check` validates the lock offline
+(`scripts/claude-plugin-lock.ts`); generation only warns while a release bump
+waits for its lock. `scripts/generate-claude-plugin-lock.ts --source registry`
+locks a published version. A release locks its own tarball before publication;
+see [release preparation](./release-process.md#release-preparation).
+
+The generator copies the canonical skills and references byte-for-byte, except
+for that version pin, and renders the plugin README. Edit the generator or canonical inputs, never the
 files under `plugins/claude`. Both generation and `plugins:check` reject
 unexpected payload files; remove obsolete generated files explicitly when
 removing or renaming canonical inputs. Checks also detect stale copied content.
