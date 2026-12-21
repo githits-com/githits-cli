@@ -986,7 +986,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert (b"mcp remove" in proc.stdout) == removed
                     else:
                         changes = json.loads(proc.stdout)["outcomes"][0]["changes"]
-                        assert changes[2]["change"] == ("ran" if removed else "unchanged")
+                        assert changes[0]["change"] == ("ran" if removed else "unchanged")
                 if scenario in ("pi-warning", "pi-recheck"):
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
