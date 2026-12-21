@@ -205,7 +205,10 @@ impl ResolveTargetOutcome {
 
     fn best_candidate(&self) -> Option<&ResolveTargetCandidate> {
         let best = self.best()?;
-        self.response.targets.iter().find(|row| row.target == best)
+        self.response
+            .targets
+            .iter()
+            .find(|row| row.target == best && row.r#match.is_some())
     }
 
     pub fn json(&self) -> Value {

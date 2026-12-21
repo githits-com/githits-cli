@@ -280,11 +280,12 @@ MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
-gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Compact TypeScript JSON carries the original generation reason in
+gaps and retry targets. Both JSON views include `reviews[].latestVersion` when
+the registry reports it. GraphQL also supplies generation notices. Compact
+TypeScript JSON carries the original generation reason in
 `changelog.analysis[].reason` and keeps distinct reason codes in separate
-groups. Native REST lacks generation notices and latest version. No claim
-about commit analysis can be inferred from missing evidence.
+groups. Native REST lacks generation notices. Missing evidence cannot establish
+whether commit analysis ran.
 
 ## Verbose JSON migration
 

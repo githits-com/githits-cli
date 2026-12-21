@@ -186,8 +186,13 @@ a request and uses the same indexing deadline as list.
 
 The `DependencyApi` boundary reads one package release through
 `GET /v1/packages/{registry}/{name}/dependencies`. A request can select direct
-items, declaration groups, graph, importers, and issues independently. The
-lifecycle filter applies to declaration groups. Traversal depth applies to
+items, declaration groups, graph, importers, and issues independently. Maven
+JSON also selects `package.registry_repository` for the root release and emits
+`registryRepository` when available. Text and other registries omit this selector.
+Dependency targets use the full package registry list, including NuGet,
+Maven, Packagist and Pub. Graph nodes and importers can use additional
+namespaces such as `flutter_sdk`, which is not an addressable package registry.
+The lifecycle filter applies to declaration groups. Traversal depth applies to
 graph-derived evidence. Interpret graph indices against the returned node array
 and preserve unavailable evidence separately from empty evidence.
 
@@ -219,7 +224,12 @@ and `--json` for the full ordered `results` array. Each row identifies the input
 `target` and contains an `assessment` or the error, code, retryability and problem
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
-`osvId` and `sourceUrl`. Each publication retains its `originalId`,
+`osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
+`fixedInVersions` list, including an empty list. Text hides placeholder titles
+and separates source-reported fixes from verified package upgrades. Compact
+text counts multiple findings without reported fixes once per release.
+Verbose text states the absence on each finding.
+Each publication retains its `originalId`,
 `sourcePublisher` and `url`. Compact text shows one publisher URL per
 finding, preferring the representative ID and then a non-OSV publication.
 Verbose text includes the source URL, distinct publication URLs, aliases and
@@ -272,6 +282,15 @@ direct package counts. Text counts advisory IDs per band. Verbose JSON uses
 the score buckets to attach severity to each advisory. The client preserves
 the resolved version and opaque cursor for each selected advisory list. The native
 `pkg vulns` command and `pkg_vulns` MCP tool share this report.
+Package overviews select `security.source_checks`. Vulnerability reports select
+`vulnerabilities.source_checks` on the first page only. Both selectors include
+known collection times. The shared formatter maps status `found` to the existing
+`READ` state in JSON. Compact text groups sources by lookup status in first-seen order.
+Verbose text shows the lookup and collection history independently. Compact
+JSON keys `corpusChecks` by source. Detailed JSON preserves ordered rows,
+including nullable collection times. A lookup can find records even when a
+refresh failed or no advisory affects the release.
+
 When the REST summary supplies `coverage_gaps`, compact text groups unresolved
 advisory IDs by shared guidance and shows report-wide notices separately.
 Compact JSON counts gaps by check and reason under `summary.coverageGapCounts`
@@ -330,16 +349,21 @@ matches and omits unrecognized assessment reasons. It points to the host's
 unknown-scope option when unresolved rows are excluded.
 In unknown scope, the dependency report points to reasons only when it
 shows them. Rows without reasons say the finding could not be evaluated.
-The API supplies matched ranges, publisher fixes, the nearest confirmed
-higher fix when available, and original links. Verbose text skips a repeated
-publisher fix when the nearest fix already gives the entire list.
+The API supplies matched ranges, publisher fixes and original links. JSON
+keeps publisher fixes in `fixedIn` and maps `higher_fixed_versions` to
+`fixVersionsAboveResolved` in the checked order, including an empty list.
+Checked fixes require an affected row and a nearest fix in that list.
+Inconsistent evidence fails the request. Text shows the nearest confirmed
+higher fix when available. Verbose text lists the remaining checked higher
+versions separately, preserving order.
 The API does not expose graph calculation time, per-package excluded counts,
-full historical advisory ranges, dates, or the full list of checked higher fixes.
-The native projection shares the direct scope, fix evidence, candidate status
-and unknown feed coverage semantics. The upgrade review action uses the sole
+full historical advisory ranges or dates.
+The native projection shares the direct scope, fix evidence and candidate status.
+A report with no affected findings marks source coverage and feed freshness
+unknown only when no source checks are supplied. The upgrade review action uses the sole
 distinct report candidate when available. It keeps `TARGET` when the report
 has zero or multiple candidates. The REST projection lacks the GraphQL
-corpus checks, publication sample and latest advisory edit. Native text and JSON omit those
+publication sample and latest advisory edit. Native text and JSON omit those
 fields and retain the advisory IDs supplied by REST.
 
 Use the `pkg_changelog` definition and deserialize tool arguments as
@@ -355,18 +379,18 @@ and page progress. After a full first page it reads up to three subsequent
 pages concurrently and validates them in offset order. A short nonfinal page
 discards later reads and resumes serially from the returned offset. With no
 tier filter, counts reflect the collected labels,
-which may arrive between pages. Exact selections keep package-inspection
-metadata. A capped timeline supplies statements only when the release,
-normalized version, link and source match. The recent-release window
-corroborates the link. GitHub Releases also require equal original note bodies.
-One package inspection selects the original body for eligible exact statement
-requests because the note source is learned from that response. The capped
-timeline selects the body only for GitHub Releases. This keeps both source
-types at two initial reads and the returned statement view omits both bodies.
-An exact selection uses the unavailable-statements notice when the match
-cannot be established and the release has not explicitly reported an absence
-of notes. Request failures and inconsistent pages remain errors. The tool
-never infers commit references or generation coverage.
+which may arrive between pages. Exact selections keep package inspection as the authority for
+release metadata, `hasChangelog` and version recovery. The statement view pins
+`/v1/changelog?version=...` to the resolved release on every page, even without
+notes. It needs neither recent releases nor bodies. Pub follows the same exact,
+latest and range selection rules as the other package registries.
+
+Changelog and upgrade statements share commit citations (`commits` and
+`commitsOmitted`), release generation status and reason, and analysis notices.
+Pending analysis offers a host-specific retry. Unavailable analysis explains
+the reason when supplied. A generated release with zero statements does not
+establish that nothing changed. Changes to generation evidence across pages
+invalidate the selection.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
@@ -376,6 +400,10 @@ duplicates and select direct security, dependencies and compatibility.
 Transitive security is selected by default and dependency issues are opt-in.
 The CLI command `pkg upgrade-review` and stdio tool `pkg_upgrade_review` share
 one formatter, with caller width, color, verbosity and follow-up syntax.
+
+Both JSON views expose the registry's `latest_version` as `latestVersion`
+when supplied on the aggregate row. The requested target remains independent.
+An unknown latest version is omitted. No separate package lookup is needed.
 
 Both direct security publication selections include `security.bundled_components`.
 The service returns one row per component with known advisories in either
@@ -417,11 +445,13 @@ dependency's display list on that same row. Direct IDs may be null. Preserve
 that distinction instead of attributing a publication to an alias. JSON retains
 every returned publication in verbose mode. See the [compact JSON contract](pkg-upgrade-review.md#compact-json-for-triage).
 
-The native review lacks latest-version metadata and per-advisory assessment
-status and reasons.
+The native review lacks per-advisory assessment status and reasons.
 The projection keeps public release entries with their known bodies. Keyword
-matches do not stand in for statements or the sampled release set. Pub is
-unavailable for upgrade review.
+matches do not stand in for statements or the sampled release set. All 13
+package registries support upgrade reviews, including Pub with the default
+transitive security selection. Shared report validation preserves numeric
+Git tags for Swift and Packagist and adds a lowercase `v` to bare numeric
+Go versions.
 
 The `ResolveTargetApi` boundary uses `POST /v1/experimental/targets/resolve`.
 Embedders validate inputs with `ResolveTargetInput`, run the prepared query, and
@@ -429,11 +459,12 @@ use its shared JSON projection. Text requests select details and availability;
 verbose text and JSON also select ranking. JSON uses lowercase registry names
 and writes whole ranking values as integers within the JavaScript safe integer
 range. Fractional scores retain the supplied value. The result preserves public
-canonical identities and source-owned ambiguity, confidence, and malicious-content
+replay addresses and source-owned ambiguity, confidence, and malicious-content
 decisions. Use `next_target()` for direct continuation, which requires a
 nonambiguous exact or high best match with an allowed malicious-content decision
-and a target accepted by native search. Distinct replay locators and Pub filter
-admission remain public API gaps.
+and a target accepted by native search. The Pub registry filter uses the same
+request as other package registries. A separate canonical key cannot be
+reconstructed from a replay URL.
 
 The native CLI command is `resolve` and the stdio tool is `resolve_target`.
 They share candidate grouping, evidence and safety gates. The formatter uses
@@ -446,26 +477,30 @@ URL with both Git refs. Select `files` for inventory, `files.stats` for line
 counts, or `files.patch` for patch content. Successful replies retain the
 inventory and report optional content failure separately. `CodeDiffProblem`
 preserves the comparison side, repository identity and ordered version or ref
-alternatives when the API supplies them.
+alternatives when the API supplies them. The tool selects `resolution_details`
+for both package diff formats and repository JSON. Plain repository text
+needs no release assessment. A failed raw comparison preserves both resolved
+endpoints together. The CLI writes release notices to stderr so stdout
+remains usable as a patch or inventory.
 
 For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
 `CodeDiffMcpInput::prepare()` with separate endpoints, then run the prepared
 query with a `CodeDiffApi`. The tool library owns shared validation, repository
 normalization with search, and the JSON projection. Native code diff admits
 GitHub, GitLab, and Codeberg repository roots because these are the providers
-supported by the public code diff endpoint. Launchpad, kernel.org, public Googlesource,
-and the pub registry remain available through the wider TypeScript contract.
+supported by the public code diff endpoint. Package comparisons use the full
+package registry list, including Pub. Launchpad, kernel.org and public
+Googlesource remain available through the wider TypeScript contract.
 `CodeDiffOutcome::json()`
 retains the selected view and coverage, and binds raw patch placeholders to the
 returned Git-quoted path. `code_diff_retry()` returns the failed side and typed
 replacement so hosts can render their own command or tool action.
 
 `pkg_info` requests package metadata, the selected release, downloads, GitHub
-metadata, advisory history and `selected_version.lifecycle`. All modes select
-`security.assessment` for counts, completion and reasons. Array lookups also
-select `security.coverage_gaps`, which only the batch route accepts. Both
-paths render supplied gaps with the same advisory guidance as the vulnerability
-report. When only reasons are available, an incomplete assessment explains
+metadata, advisory history and `selected_version.lifecycle`. Both single and
+batch requests select `security.assessment` for counts, completion and reasons
+and `security.coverage_gaps` for unresolved advisory checks. Both paths
+render supplied gaps with the same guidance as the vulnerability report. When only reasons are available, an incomplete assessment explains
 them without inventing advisory IDs. The package summary JSON keeps each
 gap's check, reason, message, next step and optional retry time.
 
@@ -478,12 +513,26 @@ an explicit selection or an assessment marked non-latest uses
 `vulnerabilities.affectsSelectedVersion`. Only the default latest release uses
 `vulnerabilities.affectsLatest`. This distinction leaves unpinned package-wide
 history unchanged.
-All modes request `selected_version.license_info` to distinguish a default
-display label from a release license. Compact text requests only the history
-total. JSON and verbose text also request `advisory_history.recent`. JSON
-retains the public explanation
-and qualified policy terms when available. Publisher observations, repository
-inspection and archive members are unavailable from this selector.
+
+Compact text selects `selected_version.license_info` for the display label or
+release license. JSON and verbose text select its `.evidence` group, which
+includes the base facts, publisher statements, recorded checkout and repository
+evidence. The read formatter renders exact file locators for search and license
+reports. Paths containing control characters appear as escaped evidence only
+because the read route rejects them. Set `TextOptions.read_syntax` for the calling host.
+
+Only explicit verbose requests select `selected_version.license_info.artifacts`.
+This can initiate acquisition of missing originals. Each archive has a URL and
+a nullable SHA-256. To match TypeScript, text and JSON show the digest with
+each file alongside its raw path and original availability. An archive without
+matching files keeps its URL and an empty JSON file list, with no digest shown.
+Native output omits the reader revision, which the public response excludes.
+The recorded checkout state comes from `inspection.status`. Neither host
+requests file content.
+
+Compact text requests only the advisory history total. JSON and verbose text
+also request `advisory_history.recent`. JSON retains the public explanation
+and qualified policy terms when available.
 Default lookups in these detailed modes request `selected_version.recent_changelogs.body`
 for up to three summaries. Explicit versions request only the selected-release
 changelog body and include `version_recovery` in all modes for registry latest
@@ -513,8 +562,11 @@ first-page default of 30000 ms and sends a zero wait when continuing a page.
 Run `GrepSearch::run()` with the host's `GrepApi` and text options. JSON keeps
 the ordered result evidence and includes `contextClamping` when requested
 context was capped. Text uses the same sources, read locators and recovery
-facts. Logical target resolution, path warnings and indexing estimates are
-omitted until the public API supplies them.
+facts. The `fields` query selects resolution details for package release
+notes and for JSON containing package or repository inputs. Only exact and
+prefix package paths need path warnings. Both formats show pending work and
+use indexing estimates for retry waits, including on continuation pages.
+A missing selected array is a malformed response. An empty array is valid.
 
 ### Read
 
@@ -534,8 +586,19 @@ also works by itself. Reject blank selectors, controls and selector/fragment
 conflicts before transport. Both content and metadata are needed to distinguish
 binary, empty, bounded and whole reads and to present the served identity.
 Read preserves section and exclusion reasons even for unfamiliar values.
-Symbol suggestions, explanatory messages, code release correspondence,
-continuation and preparation estimates still depend on the public API.
+Source reads select `metadata,content,resolution_details,indexing_estimates`.
+A file request can return a pending problem instead of content, even for
+plain CLI output. Site and page-only reads use the default groups. Preserve
+symbol suggestions and explanations, and suppress the generic search action
+when there are suggestions. For pending reads derive advice from the indexed
+versions or refs and cap the suggested retry wait at 60 seconds. Never use
+elapsed time as a remaining duration.
+
+The paired comparison accepts omitted non-actionable identifiers on symbol
+suggestions and pending read errors, and native hint wording supported by
+the indexed choices. It requires the choices, timing, paths and actions.
+Resolve comparisons require exact replay addresses and accept a missing
+secondary canonical key on a matching address.
 [Read field contract](https://github.com/githits-com/githits-cli/pull/608#field-contract)
 
 ### List
@@ -560,8 +623,10 @@ Read, list, grep and search preserve the repository, requested ref and ordered
 indexed and suggested alternatives supplied on lookup errors. Prefer suggested
 corrections to indexed refs. The host replays the original CLI arguments or
 identifies the matching MCP target fields. Changing refs drops the list or grep
-cursor. Status lookups have no target operand to replace. Preparation errors may include
-less evidence than successful inventory pages.
+cursor. Status lookups have no target operand to replace. For preparation failures, preserve the
+optional package, repository URL, indexing ref, alternatives, hint and
+duration independently. Use the total duration to choose the retry wait.
+Never extract missing evidence from the error message.
 [List field contract](https://github.com/githits-com/githits-cli/pull/611#public-api-field-contract)
 
 ### Search and search status

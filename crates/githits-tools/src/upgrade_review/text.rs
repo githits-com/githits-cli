@@ -194,26 +194,6 @@ impl Text {
                 width: self.options.width,
                 color: self.options.color,
             };
-            if let Some(gap) = super::project::classification_gap(r) {
-                let label = if gap.count == 1 {
-                    gap.notice.version.to_string()
-                } else {
-                    format!(
-                        "{} releases ({} ... {}):",
-                        gap.count, gap.notice.version, gap.last_version
-                    )
-                };
-                let retry = gap.notice.retry_command(options.syntax).unwrap_or_default();
-                self.wrapped(
-                    "",
-                    &format!(
-                        "{label} {} Please retry later with {retry}",
-                        gap.notice.message
-                    ),
-                    "  ",
-                    "",
-                );
-            }
             if r.changelog.as_ref().and_then(|c| c.fallback.as_deref()) == Some("package_versions")
             {
                 self.wrapped(
@@ -222,6 +202,21 @@ impl Text {
                     "  ",
                     "",
                 );
+            }
+            for gap in super::project::analysis_groups(r) {
+                let label = if gap.count == 1 {
+                    gap.notice.version.to_string()
+                } else {
+                    format!(
+                        "{} releases ({} ... {}):",
+                        gap.count, gap.notice.version, gap.last_version
+                    )
+                };
+                let mut message = format!("{label} {}", gap.notice.message);
+                if let Some(retry) = gap.notice.retry_command(options.syntax) {
+                    message.push_str(&format!(" Please retry later with {retry}"));
+                }
+                self.wrapped("", &message, "  ", "");
             }
             if position.is_none()
                 && let Some(items) = &block.items
@@ -773,10 +768,15 @@ impl Text {
             let mut selected =
                 std::iter::from_fn(|| items.next_if(|item| item.version == release.version))
                     .peekable();
-            let notice = notices
+            let mut release_notices = notices
                 .iter()
-                .find(|notice| notice.version == release.version);
-            if selected.peek().is_none() && release.statements_total > 0 && notice.is_none() {
+                .filter(|notice| notice.version == release.version)
+                .peekable();
+            if selected.peek().is_none()
+                && release.statements_total > 0
+                && release.generation.is_none()
+                && release_notices.peek().is_none()
+            {
                 continue;
             }
             let entry = review.changelog.as_ref().and_then(|log| {
@@ -797,9 +797,16 @@ impl Text {
                 width: options.width - indent.len(),
                 ..options
             };
-            if let Some(notice) = notice {
-                render_notice(&mut self.lines, notice, nested);
+            let missing = release.status == "without_notes";
+            for notice in release_notices {
+                render_notice(&mut self.lines, notice, nested, missing);
             }
+            let explained = crate::changelog::render_generation(
+                &mut self.lines,
+                release,
+                missing,
+                nested.width,
+            );
             if has_items {
                 render_statements(&mut self.lines, selected, nested, true);
             }
@@ -811,6 +818,9 @@ impl Text {
             if !has_items {
                 if let Some(url) = entry.and_then(|entry| entry.html_url.as_deref()) {
                     self.wrapped("    ", url, "    ", "");
+                }
+                if explained {
+                    continue;
                 }
                 let message = match release.status.as_str() {
                     "without_notes" => "Upstream release notes aren't available to this request.",
