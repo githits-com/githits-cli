@@ -247,7 +247,7 @@ twice.
 
 ## Invocation and authentication
 
-Run `githits`. If unavailable, explain that `npx -y githits@latest` downloads and executes the CLI, and use it only when authorized. Check the CLI version only for a compatibility problem. Never expose credentials. Login needs sign-in authorization; `--no-browser` requires a user able to complete the URL flow. Do not start OAuth in CI or evaluations; report missing credentials.
+Run `githits`. If unavailable, explain that `npx -y githits@0.47.0` downloads and executes the CLI, and use it only when authorized. Check the CLI version only for a compatibility problem. Never expose credentials. Login needs sign-in authorization; `--no-browser` requires a user able to complete the URL flow. Do not start OAuth in CI or evaluations; report missing credentials.
 
 With a PowerShell `.cmd` shim, invoke it explicitly: `githits.cmd --% grep "foo|bar" npm:express`. After `--%`, use double quotes and one command per line. The `.ps1` shim needs no workaround.
 

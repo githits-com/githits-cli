@@ -11,7 +11,7 @@ If you cannot run shell commands, explain that you cannot complete setup directl
 
 ## npx Unavailable
 
-`npx -y githits@latest` requires Node/npm tooling. If `npx` is unavailable, explain that Node/npm is required before normal onboarding can continue. Do not fall back to a globally installed CLI. Use a local or pinned command only when the user explicitly requested that testing mode, preserving their command and environment.
+`npx -y githits@0.47.0` requires Node/npm tooling. If `npx` is unavailable, explain that Node/npm is required before normal onboarding can continue. Do not fall back to a globally installed CLI. Use a local or pinned command only when the user explicitly requested that testing mode, preserving their command and environment.
 
 ## No Supported Tools Detected
 
@@ -26,7 +26,7 @@ below apply only to authorized CLI or local stdio sign-in.
 Retry login with:
 
 ```bash
-npx -y githits@latest login --no-browser
+npx -y githits@0.47.0 login --no-browser
 ```
 
 Apply the main skill's HTTPS and authentication-origin checks before relaying
@@ -38,7 +38,7 @@ to paste passwords, tokens, cookies, or OAuth codes into chat.
 The login link expires after the timeout. Run a fresh login command to create a new link:
 
 ```bash
-npx -y githits@latest login
+npx -y githits@0.47.0 login
 ```
 
 Use `--no-browser` only if browser launch failed or the environment is headless.
@@ -69,6 +69,6 @@ strings verbatim. Keep the selected `--remote` or `--local` profile. Preserve `-
 guidance was declined. Report the specific mismatch if successfully configured automatic targets are not
 `already_configured`.
 
-For local CLI/stdio integrations, check `npx -y githits@latest auth status` (or the user-requested local/pinned command). For hosted MCP, check each host's sign-in and tool discovery separately. Skip local CLI authentication for hosted-only setup. For Cursor, follow the main skill's Cursor verification flow: local CLI authentication and `already_configured` do not establish Cursor readiness. Verify Cursor-managed OAuth and tool discovery in a new Cursor Agent chat, using `agent mcp list-tools GitHits` when available. For mixed setups, verify each authentication path separately.
+For local CLI/stdio integrations, check `npx -y githits@0.47.0 auth status` (or the user-requested local/pinned command). For hosted MCP, check each host's sign-in and tool discovery separately. Skip local CLI authentication for hosted-only setup. For Cursor, follow the main skill's Cursor verification flow: local CLI authentication and `already_configured` do not establish Cursor readiness. Verify Cursor-managed OAuth and tool discovery in a new Cursor Agent chat, using `agent mcp list-tools GitHits` when available. For mixed setups, verify each authentication path separately.
 
 After MCP configuration or supporting guidance changes, tell the user to open a new coding-agent session. The terminal and machine do not need to be restarted.
