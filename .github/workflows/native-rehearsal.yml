@@ -79,24 +79,37 @@ jobs:
       PROFILE: ${{ needs.prepare.outputs.profile }}
       TARGET: ${{ matrix.triple }}
       BINARY: ${{ matrix.executable }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - *checkout
       - *bun
       - *node
       - *export
-      - name: Build candidate and check the compiled version
+      - name: Install build dependencies
         run: |
-          bun -e 'import {prepare,versions} from "./scripts/native-npm/versions.ts";import root from "./package.json";await prepare("rehearsal",versions(root.version).candidate)'
           cd rehearsal
           rustup target add "$TARGET"
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends musl-tools dbus gnome-keyring libglib2.0-bin python3-dbus python3-gi
           fi
+      - name: Cache rehearsal Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: native-rehearsal
+          key: ${{ matrix.runner }}-${{ matrix.triple }}-${{ env.PROFILE }}
+          workspaces: rehearsal
+          cache-bin: false
+          save-if: ${{ inputs.commit == github.sha && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Build candidate and check update policy
+        run: |
+          bun -e 'import {prepare,versions} from "./scripts/native-npm/versions.ts";import root from "./package.json";await prepare("rehearsal",versions(root.version).candidate)'
+          cd rehearsal
           cargo build --locked --profile "$PROFILE" -p githits --target "$TARGET"
-          cargo test --locked --profile "$PROFILE" -p githits --target "$TARGET" --bin githits update_check::tests
           mkdir -p ../artifact/bin
           cp "target/$TARGET/$PROFILE/${BINARY##*/}" "../artifact/$BINARY"
+          cargo test --locked -p githits --target "$TARGET" --bin githits update_check::tests
       - name: Check Linux executable and private Secret Service
         if: runner.os == 'Linux'
         run: |
@@ -105,7 +118,7 @@ jobs:
           readelf -ld "$cli" > elf.txt
           if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
           python3 scripts/cli-smoke-native-tls.py "$cli"
-          cargo test --locked --profile "$PROFILE" --target "$TARGET" -p githits --bin githits --no-run --message-format=json > test.json
+          cargo test --locked --target "$TARGET" -p githits --bin githits --no-run --message-format=json > test.json
           creation=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "githits" and .profile.test) | .executable' test.json)
           bash scripts/linux-keychain-smoke.sh "$(realpath "$cli")" "$creation"
           for image in alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391; do

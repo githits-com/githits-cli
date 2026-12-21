@@ -654,12 +654,12 @@ describe("changelog statement and view parity", () => {
         expect(
           text.includes("GitHits hasn't checked all the release notes yet"),
         ).toBe(hasNotes);
-        expect(text.includes("GitHits commit analysis is running.")).toBe(
-          state === "commit_analysis_incomplete",
-        );
+        expect(
+          text.includes("GitHits commit analysis is queued or running."),
+        ).toBe(state === "commit_analysis_incomplete");
         if (state === "commit_analysis_incomplete") {
           expect(text).toMatch(
-            /1\.20\.4(?: \([^)]+\))? Upstream release notes aren't available to this request and GitHits commit analysis is running\. Please retry later with/,
+            /1\.20\.4(?: \([^)]+\))? Upstream release notes aren't available to this request and GitHits commit analysis is queued or running\. Please retry later with/,
           );
         }
         expect(text).not.toMatch(/release notes.*\bpending\b/i);
