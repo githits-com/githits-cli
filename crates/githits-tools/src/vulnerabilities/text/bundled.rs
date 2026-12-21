@@ -118,31 +118,69 @@ pub(in crate::vulnerabilities) fn batch_bundled_lines(
     for candidate in &guidance.candidates {
         let status = candidate.status.as_str();
         let verdict = candidate_verdict(status).or_else(|| candidate_blocker(status));
-        let fixes = if verdict.is_some() && status != "incompatible_platform" {
+        let fixed_names: HashSet<_> = if verdict.is_some() && status != "incompatible_platform" {
             candidate
                 .components
                 .iter()
                 .filter(|component| component.fixes_component)
-                .map(|component| prose(&component.component))
-                .collect::<Vec<_>>()
+                .map(|component| component.component.as_str())
+                .collect()
         } else {
-            Vec::new()
+            HashSet::new()
+        };
+        let (fixed, remaining): (Vec<_>, Vec<_>) = assessment
+            .bundled_advisory_groups
+            .iter()
+            .map(|group| group.component.as_str())
+            .partition(|component| fixed_names.contains(component));
+        let total = fixed.len() + remaining.len();
+        let partial = status == "partial";
+        let mut detail = Vec::new();
+        if !fixed.is_empty() || (partial && total > 0) {
+            let mut fixes = format!(
+                "fixes {} of {total} {}",
+                fixed.len(),
+                plural(total as u64, "component", "components")
+            );
+            if !remaining.is_empty() && remaining.len() < fixed.len() {
+                let names = remaining
+                    .iter()
+                    .map(|name| prose(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                fixes.push_str(&format!("; still affected or unresolved: {names}"));
+            } else if !fixed.is_empty() && !remaining.is_empty() {
+                let names = fixed
+                    .iter()
+                    .map(|name| prose(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                fixes.push_str(&format!(": {names}"));
+            }
+            detail.push(fixes);
+        }
+        let qualification = if partial && !fixed.is_empty() {
+            if remaining.is_empty() {
+                "other checks failed or incomplete"
+            } else {
+                ""
+            }
+        } else {
+            verdict.unwrap_or("verdict unknown")
         };
         let platform = upgrade_platform(candidate.required_glibc_version.as_deref());
-        let verdict = verdict.unwrap_or("verdict unknown");
-        let verdict = match (status, platform) {
-            ("conditional_platform", Some(platform)) => platform,
-            (_, Some(platform)) => format!("{verdict}, {platform}"),
-            (_, None) => verdict.into(),
-        };
-        let fixes = if fixes.is_empty() {
-            String::new()
-        } else {
-            format!("fixes {} | ", fixes.join(", "))
+        match (status, qualification, platform) {
+            ("conditional_platform", _, Some(platform)) | (_, "", Some(platform)) => {
+                detail.push(platform);
+            }
+            (_, label, Some(platform)) => detail.push(format!("{label}, {platform}")),
+            (_, "", None) => {}
+            (_, label, None) => detail.push(label.into()),
         };
         lines.push(format!(
-            "  Upgrade: {name} {} {fixes}{verdict}",
+            "  Upgrade: {name} {} {}",
             sanitize(&candidate.version),
+            detail.join(" | ")
         ));
         lines.extend(
             batch_gap_lines(&candidate.coverage_gaps, verbose)

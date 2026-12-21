@@ -30,6 +30,62 @@ it("wraps narrow batch prose without splitting the single-pin retry", async () =
   );
 });
 
+it("names the shorter side of each bundled component comparison", async () => {
+  const installed = ["brace-expansion", "diff", "tar"];
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+          bundledAdvisoryGroups: installed.map((component) => ({
+            component,
+            componentVersion: "1",
+            platform: "any",
+            uncertaintyFlags: [],
+            advisoryIds: [`GHSA-${component}`],
+            componentSeveritySummary: { highestScore: null },
+          })),
+          bundledUpgradeGuidance: {
+            status: "NO_VERIFIED_REPLACEMENT",
+            coverageGaps: [],
+            candidates: [
+              { version: "2", fixed: ["brace-expansion", "diff"] },
+              { version: "1.1", fixed: ["diff"] },
+            ].map(({ version, fixed }) => ({
+              version,
+              status: "PARTIAL",
+              requiredGlibcVersion: null,
+              coverageGaps: [],
+              components: installed.map((component) => ({
+                component,
+                fixesComponent: fixed.includes(component),
+              })),
+            })),
+          },
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "mcp" },
+  );
+  expect(output).toContain(
+    "Upgrade: demo 2 fixes 2 of 3 components; still affected or unresolved: tar",
+  );
+  expect(output).toContain("Upgrade: demo 1.1 fixes 1 of 3 components: diff");
+  expect(output).not.toContain("partial fix");
+});
+
 it("keeps support with its own position even for zero findings and incomplete coverage", async () => {
   const assessment = {
     version: "4.2.30",

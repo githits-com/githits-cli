@@ -5665,7 +5665,9 @@ mod vulnerability_batch {
                     assert!(words.contains("2/3 complete, 1 incomplete, 0 failed"));
                     assert!(words.contains("Affected through bundled code."));
                     assert!(words.contains("tar 6.2.1, 7.0.0: 3 advisories | highest critical 9"));
-                    assert!(words.contains("Upgrade: form-data 5.0.0 fixes tar | partial fix"));
+                    assert!(words.contains(
+                        "Upgrade: form-data 5.0.0 fixes 1 of 1 component | other checks failed or incomplete"
+                    ));
                     assert!(words.contains(
                         "GitHits has not finished checking newer package releases for these fixes."
                     ));
@@ -5700,12 +5702,12 @@ mod vulnerability_batch {
             (
                 Some("verified"),
                 "verified_replacement_available",
-                "5.0.0 fixes tar | verified",
+                "5.0.0 fixes 1 of 1 component | verified",
             ),
             (
                 Some("conditional_platform"),
                 "no_verified_replacement",
-                "5.0.0 fixes tar | requires glibc 2.28+",
+                "5.0.0 fixes 1 of 1 component | requires glibc 2.28+",
             ),
             (
                 None,
@@ -5769,6 +5771,60 @@ mod vulnerability_batch {
                 assert_eq!(text.matches("5.0.0").count(), 1, "{text}");
             }
         }
+    }
+
+    #[test]
+    fn bundled_batch_names_the_shorter_side_of_each_component_comparison() {
+        let mut row = result(0, "affected", Some("4.0.6"));
+        let assessment = &mut row["assessment"];
+        assessment["affected_vulnerability_count"] = json!(0);
+        assessment["findings"] = json!([]);
+        let installed = ["brace-expansion", "diff", "tar"];
+        let groups = installed.map(|component| {
+            json!({
+                "component":component,
+                "installed_versions":["1"],
+                "advisory_count":1,
+                "component_severity":{"highest_score":null}
+            })
+        });
+        assessment["bundled"] = json!({"groups":groups});
+        let candidates = [
+            ("5.0.0", &["brace-expansion", "diff"][..]),
+            ("4.1.0", &["diff"][..]),
+        ]
+        .map(|(version, fixed)| {
+            let comparisons = installed.map(|component| {
+                let fixes_component = fixed.contains(&component);
+                json!({
+                    "component":component,
+                    "installed_versions":["1"],
+                    "fixes_component":fixes_component,
+                    "cleared_advisory_count":u8::from(fixes_component)
+                })
+            });
+            json!({
+                "version":version,"status":"partial","coverage_gaps":[],"components":comparisons
+            })
+        });
+        assessment["upgrade_guidance"] = json!({
+            "status":"no_verified_replacement","coverage_gaps":[],"candidates":candidates
+        });
+        let body = json!({"results":[row,result(1,"non_affecting",Some("1.2"))]});
+        let (url, server) = api_fixture_server("200 OK", body.to_string());
+        let output = command(&url).args(&SPECS[..2]).output().unwrap();
+        server.join().unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(words.contains(
+            "Upgrade: form-data 5.0.0 fixes 2 of 3 components; still affected or unresolved: tar"
+        ), "{text}");
+        assert!(
+            words.contains("Upgrade: form-data 4.1.0 fixes 1 of 3 components: diff"),
+            "{text}"
+        );
+        assert!(!words.contains("partial fix"), "{text}");
     }
 
     #[test]

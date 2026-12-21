@@ -1741,25 +1741,45 @@ export function batchBundledLines(
   )
     lines.push(`  ${bundledChecksPending}`);
   lines.push(...gapLines(coverageGaps).map((line) => `  ${line}`));
+  const installed = [...components.keys()];
   for (const candidate of candidates) {
     const candidateStatus = candidate.status.toLowerCase();
     const verdict =
       bundledUpgradeVerdicts.get(candidateStatus) ??
       bundledUpgradeBlockers.get(candidateStatus);
-    const fixed =
+    const fixedNames = new Set(
       verdict && candidateStatus !== "incompatible_platform"
         ? candidate.components
             .filter((component) => component.fixesComponent)
-            .map((component) => sanitizeProse(component.component))
-        : [];
-    const fixes = fixed.length ? `fixes ${fixed.join(", ")} | ` : "";
+            .map((component) => component.component)
+        : [],
+    );
+    const fixed = installed.filter((component) => fixedNames.has(component));
+    const remaining = installed.filter(
+      (component) => !fixedNames.has(component),
+    );
+    const partial = candidateStatus === "partial";
+    let fixes = "";
+    if (fixed.length || (partial && installed.length)) {
+      fixes = `fixes ${fixed.length} of ${installed.length} ${installed.length === 1 ? "component" : "components"}`;
+      if (remaining.length && remaining.length < fixed.length)
+        fixes += `; still affected or unresolved: ${remaining.map(sanitizeProse).join(", ")}`;
+      else if (fixed.length && remaining.length)
+        fixes += `: ${fixed.map(sanitizeProse).join(", ")}`;
+    }
+    const qualification =
+      partial && fixed.length
+        ? remaining.length
+          ? ""
+          : "other checks failed or incomplete"
+        : (verdict ?? "verdict unknown");
     const platform = bundledUpgradePlatform(candidate.requiredGlibcVersion);
     const status =
       candidateStatus === "conditional_platform" && platform
         ? platform
-        : [verdict ?? "verdict unknown", platform].filter(Boolean).join(", ");
+        : [qualification, platform].filter(Boolean).join(", ");
     lines.push(
-      `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${fixes}${status}`,
+      `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
     );
     lines.push(
       ...gapLines(candidate.coverageGaps).map((line) => `    ${line}`),
