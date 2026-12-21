@@ -23,6 +23,8 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
+    /// Hosts whose server an enabled plugin provides; they sign in via /mcp.
+    pub plugins: Vec<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -263,7 +265,12 @@ impl<'a> Hosted<'a> {
             .iter()
             .filter_map(|(&id, &host)| {
                 let family = Family::for_host(id, scope, managed_claude)?;
-                let available = scans[id].available.as_ref()?;
+                let scan = scans.get(id)?;
+                // A plugin's server is named by Claude Code, not `githits`.
+                if scan.plugin.is_some() {
+                    return None;
+                }
+                let available = scan.available.as_ref()?;
                 let binary = match &available.command {
                     Some(path) => path.to_str()?,
                     None => host.binary.as_deref()?,

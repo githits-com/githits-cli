@@ -29,12 +29,15 @@ Hosted connections use host-managed OAuth. Cursor stays hosted even with `--loca
 
 The onboarding skill uses `npx -y githits@latest` for normal onboarding so new users get the latest published CLI behavior. Installed global `githits` binaries may be stale and are only used when the user explicitly asks to test a local, dev, or pinned CLI build. This may be slower or require network access, but the latest published onboarding behavior is the product requirement.
 
-Claude detection checks for the user-scoped stdio MCP entry installed by the
-CLI. Legacy plugin and marketplace state is actionable setup: after approval,
-init removes it, replaces any existing user-scoped GitHits MCP entry, and adds
-`npx -y githits@latest mcp start`. Already-absent cleanup steps are treated as
-safe no-ops. Direct Claude marketplace installs remain a separate, remote-MCP
-path.
+Claude detection checks for the user-scoped MCP entry installed by the CLI.
+At user scope, outside explicit `--local`, an enabled plugin listed by
+`claude plugin list --json` whose MCP server is `https://mcp.githits.com`
+reports Claude Code as `already_configured` with a `reason` naming the plugin.
+Init then adds no direct entry, runs no native Claude sign-in (the plugin's
+server is authenticated in `/mcp`), and still applies requested guidance.
+Init and uninstall never remove plugins or marketplaces. A failed or slow
+probe falls back to direct setup. Otherwise, after approval, init replaces any
+existing user-scoped GitHits MCP entry and adds the selected transport.
 
 Claude's user entry is read from `$CLAUDE_CONFIG_DIR/.claude.json` when the
 variable is non-empty or `~/.claude.json` otherwise. Inspection is limited to

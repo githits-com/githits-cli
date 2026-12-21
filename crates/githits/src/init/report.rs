@@ -54,7 +54,16 @@ fn action(id: &str, name: &str) -> String {
     .into()
 }
 
-pub(super) fn verification(id: &str, name: &str) -> Vec<String> {
+/// Why init leaves Claude Code to an enabled GitHits plugin.
+pub(super) fn plugin_reason(plugin: &str) -> String {
+    format!("The {plugin} Claude Code plugin provides the GitHits MCP server.")
+}
+
+/// Shown instead of native CLI sign-in when a plugin provides the server.
+pub(super) const CLAUDE_PLUGIN_AUTH: &str =
+    "Open /mcp in Claude Code and authenticate the GitHits plugin server.";
+
+pub(super) fn verification(id: &str, name: &str, plugin: bool) -> Vec<String> {
     if id == "cursor" {
         return vec![
             format!("Cursor manages sign-in for hosted GitHits at {DEFAULT_MCP_URL}."),
@@ -65,7 +74,11 @@ pub(super) fn verification(id: &str, name: &str) -> Vec<String> {
     }
     vec![
         format!("{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."),
-        action(id, name),
+        if plugin {
+            CLAUDE_PLUGIN_AUTH.into()
+        } else {
+            action(id, name)
+        },
         "Open a new agent session and verify that GitHits tools are available.".into(),
     ]
 }
@@ -371,7 +384,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     }
     let local = matches!(result.auth, Auth::Local(_));
     if local && result.remote().any(|a| a.id == "cursor") {
-        lines.extend(verification("cursor", "Cursor"));
+        lines.extend(verification("cursor", "Cursor", false));
     }
     if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) = &result.auth
     {
@@ -402,7 +415,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     let remote: Vec<_> = result
         .remote()
         .map(|a| {
-            let instructions = verification(a.id, a.name);
+            let instructions = verification(a.id, a.name, a.plugin.is_some());
             lines.extend(instructions.iter().cloned());
             json!({"id":a.id,"instructions":instructions})
         })

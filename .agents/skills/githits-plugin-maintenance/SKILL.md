@@ -73,8 +73,9 @@ host MCP files as reviewable build artifacts, not authoring locations.
   profile is selected. Explicit `--remote` or `--local` requests migration.
   Claude Desktop links to the directory
   and retains legacy local config for optional uninstall cleanup. Claude Code
-  and Gemini setup retain legacy plugin/extension cleanup before adding the
-  selected transport.
+  user setup reuses an enabled plugin serving hosted GitHits MCP and never
+  removes plugins. Gemini setup retains legacy extension cleanup before adding
+  the selected transport.
 - `server.json` advertises both remote and version-pinned npm stdio transports.
 
 Do not change another host's transport without an explicit product decision.

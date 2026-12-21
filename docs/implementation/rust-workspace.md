@@ -387,10 +387,11 @@ latest and range selection rules as the other package registries.
 
 Changelog and upgrade statements share commit citations (`commits` and
 `commitsOmitted`), release generation status and reason, and analysis notices.
-Pending analysis offers a host-specific retry. Unavailable analysis explains
-the reason when supplied. A generated release with zero statements does not
-establish that nothing changed. Changes to generation evidence across pages
-invalidate the selection.
+Pending analysis offers a host-specific retry. For unavailable analysis, text
+explains recognized reasons and uses a generic message for unfamiliar ones.
+JSON retains the original reason when supplied. A generated release with zero
+statements does not establish that nothing changed. Changes to generation
+evidence across pages invalidate the selection.
 
 The `UpgradeReviewApi` boundary sends one `POST /v1/package-upgrade-reviews`.
 Use the stable `pkg_upgrade_review` descriptor with `UpgradeReviewInput`, then
@@ -792,8 +793,10 @@ from that extra check. The shared host comparison
 exercises both scopes and all three modes against the TypeScript factories.
 
 The native init executor orders command and file changes. It builds
-the preview and change list from the same steps. Claude Code and Gemini
-CLI remove legacy integrations before setup in either profile. Claude
+the preview and change list from the same steps. Gemini CLI removes the
+legacy extension before setup in either profile. Claude Code user setup
+reuses an enabled plugin serving hosted GitHits MCP (`claude plugin list
+--json`) unless `--local` is explicit, and neither host removes plugins. Claude
 checks the user entry again immediately before removal. For either host,
 the user file probe records a single exact hosted alias by name and
 shape. The executor checks it after legacy cleanup, removes it by name

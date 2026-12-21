@@ -6,7 +6,7 @@ pub use githits_api::ChangelogVersionCoverage;
 pub(crate) use project::{Notice, analysis_notices, incomplete_notice, project_statement};
 pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
-pub(crate) use text::{date_label, render_generation, render_notice, render_statements};
+pub(crate) use text::{date_label, empty_release_message, render_notice, render_statements};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{

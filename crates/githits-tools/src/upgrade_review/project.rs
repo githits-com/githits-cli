@@ -603,30 +603,38 @@ pub(super) struct AnalysisGroup<'a> {
     pub count: usize,
     pub last_version: &'a str,
 }
-pub(super) fn analysis_groups(review: &UpgradeReview) -> Vec<AnalysisGroup<'_>> {
+pub(super) fn grouped_analysis<'a>(
+    review: &UpgradeReview,
+    coverage: &'a [crate::ChangelogVersionCoverage],
+    preserve_reasons: bool,
+) -> Vec<AnalysisGroup<'a>> {
+    let mut positions = std::collections::HashMap::new();
     let mut groups: Vec<AnalysisGroup<'_>> = Vec::new();
-    let Some(block) = &review.changelog_statements else {
-        return groups;
-    };
-    for mut notice in
-        crate::changelog::analysis_notices(&block.coverage, &review.registry, &review.name)
-    {
-        if let Some(group) = groups
-            .iter_mut()
-            .find(|g| g.notice.kind == notice.kind && g.notice.message == notice.message)
-        {
+    for mut notice in crate::changelog::analysis_notices(coverage, &review.registry, &review.name) {
+        let version = notice.version;
+        // Text groups by displayed explanation. JSON also distinguishes raw reasons.
+        let reason = if preserve_reasons {
+            notice.reason
+        } else {
+            None
+        };
+        let key = (notice.kind, notice.message.clone(), reason);
+        let next = groups.len();
+        let position = *positions.entry(key).or_insert(next);
+        if position == next {
+            groups.push(AnalysisGroup {
+                notice,
+                count: 1,
+                last_version: version,
+            });
+        } else {
+            let group = &mut groups[position];
             group.count += 1;
-            group.last_version = notice.version;
-            if notice.version == review.target_version {
+            group.last_version = version;
+            if version == review.target_version {
                 notice.version = group.notice.version;
                 group.notice = notice;
             }
-        } else {
-            groups.push(AnalysisGroup {
-                last_version: notice.version,
-                notice,
-                count: 1,
-            });
         }
     }
     groups
@@ -672,9 +680,9 @@ fn compact_review(r: &UpgradeReview, selection: &str, single: bool) -> Value {
     let c = &mut value["changelog"];
     *c = json!({"riskCoverage":r.risk_coverage});
     if let Some(b) = &r.changelog_statements {
-        let groups = analysis_groups(r);
-        if !groups.is_empty() {
-            c["analysis"] = json!(groups);
+        let analysis = grouped_analysis(r, &b.coverage, true);
+        if !analysis.is_empty() {
+            c["analysis"] = json!(analysis);
         }
         let e = &mut c["statements"];
         *e = json!({"selection":selection,"totalCount":b.total_count,"matchingCount":b.matching_count});

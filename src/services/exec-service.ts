@@ -253,7 +253,9 @@ export class ExecServiceImpl implements ExecService {
         timeout = setTimeout(() => {
           settle(() => {
             child.kill("SIGTERM");
-            if (options.signal) closePipes();
+            // A Windows launcher's descendant can keep the pipes open after
+            // the kill; release them so the caller is not held until it exits.
+            closePipes();
             reject(new ExecTimeoutError(command, args, timeoutMs));
           });
         }, timeoutMs);
