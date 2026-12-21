@@ -16,6 +16,14 @@ export const AGENT_PLUGINS_VERSION = "1.0.0";
 export const AGENT_PLUGINS_SCHEMA_URL = `https://agent-plugins.org/schemas/${AGENT_PLUGINS_VERSION}/plugin.schema.json`;
 export const AGENT_PLUGINS_MCP_SCHEMA_URL = `https://agent-plugins.org/schemas/${AGENT_PLUGINS_VERSION}/mcp.schema.json`;
 export const CLAUDE_PLUGIN_ROOT = "plugins/claude";
+export const ANTIGRAVITY_PLUGIN_ROOT = "plugins/antigravity";
+export const ANTIGRAVITY_PLUGIN_SCHEMA_URL =
+  "https://antigravity.google/schemas/v1/plugin.json";
+/** Generated plugin directories; each must contain only generated files. */
+export const PLUGIN_PAYLOAD_ROOTS = [
+  CLAUDE_PLUGIN_ROOT,
+  ANTIGRAVITY_PLUGIN_ROOT,
+] as const;
 
 export const GENERATED_PLUGIN_ASSET_PATHS = [
   ".plugin/plugin.json",
@@ -23,6 +31,7 @@ export const GENERATED_PLUGIN_ASSET_PATHS = [
   ".claude-plugin/marketplace.json",
   ".codex-plugin/plugin.json",
   ".cursor-plugin/plugin.json",
+  ".antigravity-plugin/plugin.json",
   ".mcp.json",
   "mcp.json",
   "gemini-extension.json",
@@ -386,6 +395,18 @@ export function renderPluginAssets(
       }),
     },
     {
+      // Antigravity reads this instead of the root plugin.json, so direct
+      // installs from the repository show the Marketplace card fields that
+      // the Agent Plugins schema does not allow.
+      path: ".antigravity-plugin/plugin.json",
+      content: json(
+        antigravityManifest(
+          inputs,
+          `${ANTIGRAVITY_PLUGIN_ROOT}/assets/logo.svg`,
+        ),
+      ),
+    },
+    {
       path: "plugin.json",
       content: json({
         $schema: AGENT_PLUGINS_SCHEMA_URL,
@@ -476,6 +497,150 @@ requested. Installing this plugin does not install the CLI or Node dependencies.
 
 Documentation: https://docs.githits.com
 Privacy policy: https://githits.com/legal/privacy-policy/
+`,
+  });
+  return payload;
+}
+
+/** Marketplace card copy: 120-160 characters, as the Antigravity guide recommends. */
+export const ANTIGRAVITY_DESCRIPTION =
+  "Search and read public open-source code and docs, and check packages: versions, vulnerabilities, changelogs, dependencies and upgrades.";
+
+export const ANTIGRAVITY_SUGGESTED_PROMPTS = [
+  "How does Express match routes with trailing slashes? Show me the source.",
+  "Review the upgrade from zod 4.3.6 to 4.4.3.",
+  "Which known vulnerabilities affect lodash 4.17.20?",
+] as const;
+
+/**
+ * Pad the square brand icon by about 10% and round its corners, as the
+ * Antigravity guide asks for Marketplace logos on light and dark themes.
+ */
+export function renderAntigravityLogo(icon: string): string {
+  const viewBox = 'viewBox="0 0 1024 1024"';
+  const background =
+    '<rect fill="url(#linear-gradient)" width="1024" height="1024"/>';
+  if (!icon.includes(viewBox) || !icon.includes(background)) {
+    throw new Error(
+      "githits-icon.svg no longer matches the Antigravity logo transform",
+    );
+  }
+  return icon
+    .replace(viewBox, 'viewBox="-102 -102 1228 1228"')
+    .replace(
+      background,
+      '<rect fill="url(#linear-gradient)" width="1024" height="1024" rx="180"/>',
+    );
+}
+
+/**
+ * Native Antigravity manifest with the Marketplace fields. The Marketplace
+ * payload and the repository root's `.antigravity-plugin/plugin.json` share
+ * it; only the logo path differs.
+ */
+export function antigravityManifest(
+  inputs: PluginAssetInputs,
+  logo: string,
+): Record<string, unknown> {
+  return {
+    $schema: ANTIGRAVITY_PLUGIN_SCHEMA_URL,
+    name: inputs.name,
+    displayName: "GitHits",
+    version: inputs.version,
+    description: ANTIGRAVITY_DESCRIPTION,
+    logo,
+    suggestedPrompts: ANTIGRAVITY_SUGGESTED_PROMPTS,
+    author: {
+      name: inputs.authorName,
+      email: "support@githits.com",
+      url: "https://githits.com",
+    },
+    homepage: inputs.homepage,
+    repository: inputs.repository,
+    license: inputs.license,
+    keywords: inputs.keywords,
+  };
+}
+
+/** Package the native Antigravity plugin that the Marketplace bundles. */
+async function renderAntigravityPayload(
+  root: string,
+  inputs: PluginAssetInputs,
+  skillNames: string[],
+): Promise<GeneratedPluginAsset[]> {
+  const payload: GeneratedPluginAsset[] = [
+    {
+      path: `${ANTIGRAVITY_PLUGIN_ROOT}/plugin.json`,
+      content: json(antigravityManifest(inputs, "assets/logo.svg")),
+    },
+    {
+      path: `${ANTIGRAVITY_PLUGIN_ROOT}/mcp_config.json`,
+      content: json({
+        mcpServers: {
+          githits: {
+            serverUrl: inputs.remoteMcpUrl,
+          },
+        },
+      }),
+    },
+    {
+      path: `${ANTIGRAVITY_PLUGIN_ROOT}/assets/logo.svg`,
+      content: renderAntigravityLogo(
+        await readFile(join(root, "githits-icon.svg"), "utf8"),
+      ),
+    },
+    {
+      path: `${ANTIGRAVITY_PLUGIN_ROOT}/LICENSE`,
+      content: await readFile(join(root, "LICENSE"), "utf8"),
+    },
+  ];
+  for (const name of skillNames) {
+    for (const path of await listPayloadFiles(root, `skills/${name}`)) {
+      payload.push({
+        path: `${ANTIGRAVITY_PLUGIN_ROOT}/${path}`,
+        content: await readFile(join(root, path), "utf8"),
+      });
+    }
+  }
+  payload.push({
+    path: `${ANTIGRAVITY_PLUGIN_ROOT}/README.md`,
+    content: `# GitHits
+
+GitHits connects Antigravity to public open-source code, documentation and
+package data. Agents read the exact source and docs of the libraries you use,
+and check package versions, vulnerabilities, changelogs, dependencies and
+upgrades before they answer or change code.
+
+## What's included
+
+- **MCP server**: the hosted GitHits server (${inputs.remoteMcpUrl}). Its tools
+  search, list and read public repositories, packages and documentation sites,
+  answer research questions, find examples across projects, and review packages
+  and upgrades.
+- **Skills**: \`githits-mcp\` routes questions to the right GitHits tool.
+  \`githits-code\` and \`githits-package\` cover the same work through the
+  GitHits CLI when it is installed. \`githits-onboarding\` helps install the CLI
+  and connect other coding tools when you ask for it.
+
+## Sign in
+
+Antigravity opens a browser sign-in for GitHits when the plugin's
+\`githits_githits\` MCP server first connects.
+
+## Examples
+
+${ANTIGRAVITY_SUGGESTED_PROMPTS.map((prompt) => `- "${prompt}"`).join("\n")}
+
+## Data and privacy
+
+Requests send public repository or package names and your search terms to
+GitHits. Do not send private code, local paths or credentials. Some research
+tools use credits and save results or research threads to your account.
+
+Documentation: ${inputs.homepage}
+Privacy policy: https://githits.com/legal/privacy-policy/
+Terms of service: https://githits.com/legal/terms-of-service/
+Support: https://githits.com/support/
 `,
   });
   return payload;
@@ -591,27 +756,34 @@ export async function generatePluginAssets(
   const assets = renderPluginAssets(inputs);
   const nativeChanges = await nativeVersionAssets(root, inputs.version);
   const claudePayload = await renderClaudePayload(root, assets, skillNames);
-  assets.push(...claudePayload);
+  const antigravityPayload = await renderAntigravityPayload(
+    root,
+    inputs,
+    skillNames,
+  );
+  assets.push(...claudePayload, ...antigravityPayload);
 
   // Reject obsolete or accidental additions, including package manifests and locks.
-  let existingPayloadPaths: string[] = [];
-  try {
-    existingPayloadPaths = await listPayloadFiles(root, CLAUDE_PLUGIN_ROOT);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw error;
-    }
-  }
   const expectedPayloadPaths = new Set(
-    claudePayload.map((asset) => asset.path),
+    [...claudePayload, ...antigravityPayload].map((asset) => asset.path),
   );
-  const unexpectedPaths = existingPayloadPaths.filter(
-    (path) => !expectedPayloadPaths.has(path),
-  );
-  if (unexpectedPaths.length > 0) {
-    throw new Error(
-      `Unexpected Claude plugin files:\n${unexpectedPaths.join("\n")}`,
+  for (const payloadRoot of PLUGIN_PAYLOAD_ROOTS) {
+    let existingPayloadPaths: string[] = [];
+    try {
+      existingPayloadPaths = await listPayloadFiles(root, payloadRoot);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error;
+      }
+    }
+    const unexpectedPaths = existingPayloadPaths.filter(
+      (path) => !expectedPayloadPaths.has(path),
     );
+    if (unexpectedPaths.length > 0) {
+      throw new Error(
+        `Unexpected files in ${payloadRoot}:\n${unexpectedPaths.join("\n")}`,
+      );
+    }
   }
 
   const stalePaths: string[] = [];

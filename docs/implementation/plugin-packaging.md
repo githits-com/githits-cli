@@ -48,6 +48,7 @@ The plugin asset generator owns:
 - `.claude-plugin/marketplace.json`
 - `.codex-plugin/plugin.json`
 - `.cursor-plugin/plugin.json`
+- `.antigravity-plugin/plugin.json`
 - `.mcp.json`
 - `mcp.json`
 - `gemini-extension.json`
@@ -55,6 +56,9 @@ The plugin asset generator owns:
 - `mcp_config.json`
 - `plugins/claude/`: Claude manifest, remote MCP config, README, license, icon,
   and regular-file copies of the canonical public skills and their references
+- `plugins/antigravity/`: native Antigravity Marketplace manifest, remote MCP
+  config, README, license, padded logo, and the same skill copies (see
+  [Antigravity Marketplace](#antigravity-marketplace))
 
 Generated files are committed because Git-hosted marketplaces inspect repository
 contents without running npm lifecycle scripts. `prepack` validates committed
@@ -180,7 +184,8 @@ native adapters until their consumers have migrated to the portable format.
 | Claude Code | `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Codex | `.codex-plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Gemini CLI | `gemini-extension.json` | Hosted Streamable HTTP through `httpUrl` at `https://mcp.githits.com` |
-| Google Antigravity | `plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Google Antigravity | `.antigravity-plugin/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Antigravity Marketplace | `plugins/antigravity/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
 | VS Code/GitHub Copilot OpenPlugin | `.plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | MCP registry | `server.json` | Hosted remote and version-pinned npm stdio |
 
@@ -202,10 +207,11 @@ to that behavior reach plugin and extension clients only after the package is
 released, the remote dependency is updated, and the hosted server is deployed.
 
 The repository root is the portable Agent Plugin root and also a native
-Antigravity plugin directory. `plugin.json` is the shared Agent Plugins manifest
-and Antigravity marker. Portable clients load the hosted remote MCP from
-`mcp.json`; Antigravity retains `mcp_config.json` with its native `serverUrl`
-field. Both formats discover the same four canonical root skills. Direct CLI
+Antigravity plugin directory. `plugin.json` is the shared Agent Plugins
+manifest; Antigravity reads `.antigravity-plugin/plugin.json` instead (see
+[Antigravity Marketplace](#antigravity-marketplace)). Portable clients load the
+hosted remote MCP from `mcp.json`; Antigravity uses `mcp_config.json` with its
+native `serverUrl` field. Both formats discover the same four canonical root skills. Direct CLI
 setup writes the current global `~/.gemini/config/mcp_config.json` or workspace
 `.agents/mcp_config.json` path using the selected local/remote entry.
 
@@ -229,12 +235,53 @@ consumers. Other hosts retain their existing root layout.
 
 The generator copies the canonical skills and references byte-for-byte and
 renders the plugin README. Edit the generator or canonical inputs, never the
-files under `plugins/claude`. Both generation and `plugins:check` reject
+files under `plugins/claude` or `plugins/antigravity`. Both generation and `plugins:check` reject
 unexpected payload files; remove obsolete generated files explicitly when
 removing or renaming canonical inputs. Checks also detect stale copied content.
 
 The obsolete standalone Claude and Gemini repositories are migration-only. They
 must be archived after legacy installation migration is verified.
+
+## Antigravity Marketplace
+
+`plugins/antigravity/` is the native Antigravity plugin that Google packages for
+the Antigravity Marketplace partner catalog. The generator writes it from the
+same inputs as the other manifests: `plugin.json` (Antigravity schema, with the
+Marketplace fields `displayName`, `logo`, `suggestedPrompts` and `author`),
+`mcp_config.json` for the hosted server, a `README.md` that the Marketplace shows
+before installation, `assets/logo.svg` (the brand icon with about 10% padding
+and rounded corners, legible on light and dark themes), `LICENSE`, and
+byte-identical copies of the four canonical skills. It holds no repository
+guidance files, so `agy plugin validate --strict plugins/antigravity` reports no
+finding; CI runs that check with a pinned, checksum-verified Linux `agy`.
+
+The repository root stays a multi-tool plugin root for direct installs.
+Antigravity reads the root's `.antigravity-plugin/plugin.json`, the same
+manifest with the logo path `plugins/antigravity/assets/logo.svg`, instead of
+the root `plugin.json`, which keeps the Agent Plugins schema for other clients.
+That schema allows no `displayName`, `logo` or `suggestedPrompts`, and
+Antigravity ignores them under `extensions`. The root loads natively with
+`mcp_config.json`, the four skills and the hosted server. Its warnings are the
+multi-tool ones the guide permits: `AGENTS.md`, `GEMINI.md`, `.mcp.json`,
+`mcp.json` and the shadowed root `plugin.json`. A separate payload keeps the
+Marketplace bundle to the plugin's own files instead of the whole repository.
+
+Listing: submit the partner intake form linked from
+[Build plugins](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace),
+naming `plugins/antigravity` in this repository as the plugin directory. Google
+builds and hosts its own zip, pinned by version and sha256 in the partner
+catalog (`https://www.gstatic.com/antigravity/plugins-partners/marketplace.json`).
+A release here reaches Marketplace users only when Google rebuilds that zip, so
+check the catalog's `version` for `githits` after a release that changes the
+payload, and ask the Google contact from the intake reply to rebuild it.
+
+Sign-in uses the hosted server's OAuth discovery. Antigravity registers its own
+client through dynamic client registration. If the authorization server
+restricts redirect URIs at registration, it must accept both
+`https://antigravity.google/oauth-callback` (App, CLI and IDE) and
+`https://antigravity.google.com/oauth/callback` (Remote Agents). Before the
+intake form, install the payload with `agy plugin install` and complete a
+browser sign-in.
 
 ## Validation
 
