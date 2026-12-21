@@ -41,8 +41,6 @@ it("keeps support with its own position even for zero findings and incomplete co
     unknownVulnerabilityCount: 0,
     findings: [],
     upgradePaths: [],
-    bundledAdvisoryGroups: [],
-    bundledUpgradeGuidance: null,
   };
   const lifecycle = {
     findings: [],
@@ -119,8 +117,6 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
           affectedVulnerabilityCount: 0,
           unknownVulnerabilityCount: 1,
           upgradePaths: ["3"],
-          bundledAdvisoryGroups: [],
-          bundledUpgradeGuidance: null,
           findings: [
             {
               osvId: "GHSA-example",
@@ -175,8 +171,6 @@ it("retains version-specific upstream status and both branches without deciding 
       affectedVulnerabilityCount: 0,
       unknownVulnerabilityCount: 0,
       upgradePaths: [],
-      bundledAdvisoryGroups: [],
-      bundledUpgradeGuidance: null,
       findings: [],
       upstreamAdvisories: {
         truncated: false,
@@ -247,8 +241,6 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
     unknownVulnerabilityCount: 0,
     findings: [],
     upgradePaths: [],
-    bundledAdvisoryGroups: [],
-    bundledUpgradeGuidance: null,
   };
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
@@ -310,8 +302,6 @@ it("ties each reviewed fix to an affected exact match only with the package reas
     affectedVulnerabilityCount: 3,
     unknownVulnerabilityCount: 1,
     upgradePaths: [],
-    bundledAdvisoryGroups: [],
-    bundledUpgradeGuidance: null,
     findings: [
       finding,
       { ...finding, osvId: "GHSA-wrong", fixedInVersions: ["13.0.70"] },

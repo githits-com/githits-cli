@@ -119,7 +119,7 @@ function assessmentLines(
   if (a.version === null) lines.push("Inspected version unconfirmed.");
   else if (a.version !== requested)
     lines.push(`Inspected version: ${a.version}`);
-  const bundled = a.bundledAdvisoryGroups.length > 0;
+  const bundled = !!a.bundledAdvisoryGroups?.length;
   const bundledOnly =
     a.assessmentStatus === "affected" &&
     bundled &&
@@ -218,9 +218,11 @@ function assessmentLines(
   }
   lines.push(...batchBundledLines(target.name, a, verbose));
   const shownVerified = new Set(
-    a.bundledUpgradeGuidance?.candidates
-      .filter((candidate) => candidate.status === "verified")
-      .map((candidate) => candidate.version),
+    bundled
+      ? a.bundledUpgradeGuidance?.candidates
+          .filter((candidate) => candidate.status === "verified")
+          .map((candidate) => candidate.version)
+      : undefined,
   );
   const upgrades = a.upgradePaths.filter(
     (version) => !shownVerified.has(version),

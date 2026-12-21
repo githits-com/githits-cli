@@ -1608,11 +1608,18 @@ type UpstreamRelease = NonNullable<
 >["upstreamReleases"][number];
 
 const bundledComponentsHeading = "Potentially affected bundled components";
+const bundledChecksPending =
+  "GitHits has not finished checking newer package releases for these fixes.";
 const bundledUpgradeVerdicts = new Map([
   ["verified", "verified"],
   ["conditional_platform", "platform requirements apply"],
   ["partial", "partial fix"],
   ["still_affected", "still affected"],
+]);
+const bundledUpgradeBlockers = new Map([
+  ["incompatible_platform", "has no compatible build"],
+  ["checks_in_progress", "checks in progress"],
+  ["unverified", "unverified"],
 ]);
 
 function bundledComponentHeader(identity: string, count: number): string {
@@ -1624,21 +1631,10 @@ function bundledUpgradePlatform(glibc: string | null): string {
 }
 
 function bundledUpgradeBlocker(status: string): string | undefined {
-  switch (status.toLowerCase()) {
-    case "incompatible_platform":
-      return "has no compatible build";
-    case "checks_in_progress":
-      return "checks in progress";
-    case "unverified":
-      return "unverified";
-    case "verified":
-    case "conditional_platform":
-    case "partial":
-    case "still_affected":
-      return undefined;
-    default:
-      return "verdict unknown";
-  }
+  const key = status.toLowerCase();
+  return bundledUpgradeVerdicts.has(key)
+    ? undefined
+    : (bundledUpgradeBlockers.get(key) ?? "verdict unknown");
 }
 
 /** Summarize overlapping artifact groups without counting an advisory twice per component. */
@@ -1648,7 +1644,10 @@ export function batchBundledLines(
   verbose: boolean,
 ): string[] {
   const { bundledAdvisoryGroups, bundledUpgradeGuidance } = assessment;
-  if (!bundledAdvisoryGroups.length) return [];
+  if (!bundledAdvisoryGroups?.length) return [];
+  const platforms = new Set(
+    bundledAdvisoryGroups.map((group) => bundledPlatform(group.platform)),
+  );
   const components = new Map<
     string,
     { versions: Set<string>; ids: Set<string>; highest: number | null }
@@ -1669,7 +1668,7 @@ export function batchBundledLines(
       component.highest = score;
     components.set(group.component, component);
   }
-  const lines = [bundledComponentsHeading];
+  const lines = [`${bundledComponentsHeading} (${[...platforms].join(", ")})`];
   for (const [component, { versions, ids, highest }] of components) {
     const identity = `${sanitizeProse(component)} ${[...versions].map(sanitizeIdentity).join(", ")}`;
     const band = vulnSeverityLabel(highest);
@@ -1698,20 +1697,28 @@ export function batchBundledLines(
         lines.push("  Upgrade: no verified replacement");
     }
   }
+  if (
+    status === "checks_in_progress" &&
+    candidates.length &&
+    !candidates.some((candidate) => candidate.status === "checks_in_progress")
+  )
+    lines.push(`  ${bundledChecksPending}`);
   lines.push(...gapLines(coverageGaps).map((line) => `  ${line}`));
   for (const candidate of candidates) {
-    const fixed = candidate.components
-      .filter((component) => component.fixesComponent)
-      .map((component) => sanitizeProse(component.component));
     const verdict =
       bundledUpgradeVerdicts.get(candidate.status) ??
-      bundledUpgradeBlocker(candidate.status);
+      bundledUpgradeBlockers.get(candidate.status);
+    const fixed = verdict
+      ? candidate.components
+          .filter((component) => component.fixesComponent)
+          .map((component) => sanitizeProse(component.component))
+      : [];
     const fixes = fixed.length ? `fixes ${fixed.join(", ")} | ` : "";
     const platform = bundledUpgradePlatform(candidate.requiredGlibcVersion);
     const status =
       candidate.status === "conditional_platform" && platform
         ? platform
-        : [verdict, platform].filter(Boolean).join(", ");
+        : [verdict ?? "verdict unknown", platform].filter(Boolean).join(", ");
     lines.push(
       `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${fixes}${status}`,
     );
@@ -2377,9 +2384,7 @@ function formatBundledGroups(
     !guidance.candidates.some((c) => c.status === "CHECKS_IN_PROGRESS") &&
     !(verbose && gaps.some((gap) => !gap.advisoryId && !gap.advisoryCount))
   )
-    lines.push(
-      "  GitHits has not finished checking newer package releases for these fixes.",
-    );
+    lines.push(`  ${bundledChecksPending}`);
   if (!verbose) {
     const unchecked = [...byComponent]
       .filter(([, rows]) =>
