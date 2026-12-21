@@ -143,9 +143,10 @@ For each artifact being released:
    `server.json` and run `bun run plugins:generate`. The canonical npm version
    in root `package.json` drives every plugin/assistant manifest and the native
    CLI package version in `crates/githits/Cargo.toml` and `Cargo.lock`.
-   Run `bun run plugins:check` to detect drift. CI also verifies the resolved
-   host version with locked Cargo metadata before compiling. The tools crate
-   keeps its own version.
+   CI also verifies the resolved host version with locked Cargo metadata before
+   compiling. The tools crate keeps its own version. For a root release,
+   `plugins:check`, package validation (`npm pack` runs it) and CI fail until
+   step 6 locks the new version; generation only warns.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
@@ -155,12 +156,15 @@ For each artifact being released:
    release range carry `skip-changelog`.
 5. Delete every consumed fragment. Leave fragments unrelated to the artifacts
    being released untouched, and never partially consume a cross-artifact
-   fragment.
-6. Run the release skill checklist, package validation, tests, build, and the
-   smoke or agent evaluations required by the changed surfaces.
-7. For a root `githits` release, lock the Claude plugin's pinned CLI last. See
+   fragment. Make release-branch skill updates, such as `githits-onboarding`,
+   now.
+6. For a root `githits` release, lock the Claude plugin's pinned CLI after
+   every other change to packed files. See
    [Claude plugin lock](#claude-plugin-lock). An `@githits/mcp`-only release
    skips this step.
+7. Run `bun run plugins:check`, the release skill checklist, package
+   validation, tests, build, and the smoke or agent evaluations required by the
+   changed surfaces. Then open the release PR.
 
 ### Claude plugin lock
 
@@ -170,27 +174,33 @@ The Claude plugin installs the exact `githits` release from
 of the release tarball and of every dependency, so it is written during release
 preparation, before publication, and ships in the release commit.
 
-The tarball contains `dist`, `skills`, the plugin and registry manifests and the
-agent guidance files listed in root `package.json#files`. Any later commit that
-changes them, including release-branch skill updates and reconciliation with
-`main`, changes the tarball and needs a new lock. Lock after every other
-release-preparation commit:
+The tarball contains the files listed in root `package.json#files` (`dist`,
+`skills`, the plugin and registry manifests, agent guidance) plus the files npm
+always packs: root `package.json`, `README.md` and `LICENSE`. Any later commit
+that changes them changes the tarball and needs a new lock. That includes
+reconciliation with `main` before merge; if it changes what ships, it also
+needs fresh merge approval. Lock after every other change to packed files:
 
 ```bash
 git push origin <branch>
 gh workflow run claude-plugin-lock.yml --ref <branch>
-gh run list --workflow claude-plugin-lock.yml --branch <branch> --limit 1
+gh run list --workflow claude-plugin-lock.yml --branch <branch> --limit 1   --json databaseId,headSha
 gh run watch <run-id>
 gh run download <run-id> --name claude-plugin-lock --dir plugins/claude
 bun run plugins:generate   # README states the locked dependency count
-bun run plugins:check
 git add plugins/claude/package-lock.json plugins/claude/README.md
 ```
 
-The workflow builds and packs on Linux from an LF checkout, as the release
-workflow does. Commit the downloaded file unchanged; never generate it on
-Windows or from a CRLF checkout. `plugins:check` fails while the lock names
-another version. Confirm that the workflow ran on the release PR head.
+Check that the run's `headSha` is the branch head you pushed. The workflow
+builds and packs on Linux from an LF checkout, as the release workflow does.
+Commit the downloaded file unchanged; never generate it on Windows or from a
+CRLF checkout. The lock commit itself changes only `plugins/claude`, which is
+not packed, so it does not invalidate the lock.
+
+The Claude marketplace file on `main` installs the plugin from `main`. Between
+the release merge and npm publication, the lock names a version npm does not
+have yet, so plugin installs from this repository fail until the package is
+published. Publish promptly once the `Main` run passes.
 
 The release workflow then requires the built tree to pack to the locked
 integrity, publishes that tree with `--ignore-scripts` (no rebuild, `gitHead`
