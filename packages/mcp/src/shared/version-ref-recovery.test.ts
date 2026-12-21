@@ -217,6 +217,25 @@ describe("native version/ref recovery", () => {
         args: { target: "pypi:Django", from: "99", to: "5" },
       }).details?.action,
     ).toBe('Retry pkg_upgrade_review with from="5.2".');
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "mcp",
+        tool: "pkg_upgrade_review",
+        args: { target: " pypi:Django ", from: "5", to: " 99 " },
+      }).details?.action,
+    ).toBe('Retry pkg_upgrade_review with to="5.2".');
+    expect(
+      withVersionRefRecovery(mapped, {
+        syntax: "mcp",
+        tool: "pkg_upgrade_review",
+        args: {
+          registry: " pypi ",
+          package_name: " Django ",
+          current_version: " 99 ",
+          target_version: "5",
+        },
+      }).details?.action,
+    ).toBe('Retry pkg_upgrade_review with current_version="5.2".');
   });
   it("includes native actions and complete backend facts in JSON on both surfaces", () => {
     const cli = buildCliMappedErrorPayload(version, [

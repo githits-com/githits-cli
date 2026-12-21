@@ -100,8 +100,8 @@ function matchesVersion(
 ): boolean {
   return (
     requested !== undefined &&
-    (value === requested ||
-      (pkg?.startsWith("go:") === true && `v${value}` === requested))
+    (value.trim() === requested ||
+      (pkg?.startsWith("go:") === true && `v${value.trim()}` === requested))
   );
 }
 
@@ -347,7 +347,7 @@ function mcpAction(
       });
     if (
       canonicalPackageOperand(
-        `${row.registry}:${row.package_name}`,
+        `${String(row.registry).trim()}:${String(row.package_name).trim()}`,
       ).toLowerCase() === d.package?.toLowerCase()
     ) {
       for (const key of ["current_version", "target_version"]) {
@@ -362,7 +362,7 @@ function mcpAction(
     if (
       tool === "pkg_upgrade_review" &&
       typeof row.target === "string" &&
-      canonicalPackageOperand(row.target).toLowerCase() ===
+      canonicalPackageOperand(row.target.trim()).toLowerCase() ===
         d.package?.toLowerCase()
     ) {
       for (const key of ["from", "to"]) {
