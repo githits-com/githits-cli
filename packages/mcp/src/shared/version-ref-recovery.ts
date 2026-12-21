@@ -358,6 +358,21 @@ function mcpAction(
           changes.push(`${prefix}${key}=${JSON.stringify(suggestion)}`);
       }
     }
+    // The code_diff-style upgrade form names the package once in target.
+    if (
+      tool === "pkg_upgrade_review" &&
+      typeof row.target === "string" &&
+      canonicalPackageOperand(row.target).toLowerCase() ===
+        d.package?.toLowerCase()
+    ) {
+      for (const key of ["from", "to"]) {
+        if (
+          typeof row[key] === "string" &&
+          matchesVersion(row[key], d.requestedVersion, d.package)
+        )
+          changes.push(`${prefix}${key}=${JSON.stringify(suggestion)}`);
+      }
+    }
     if (Array.isArray(row.packages))
       row.packages.forEach((pkg, i) => {
         if (pkg && typeof pkg === "object")

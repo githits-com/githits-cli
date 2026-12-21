@@ -395,7 +395,20 @@ describe("createPackageUpgradeReviewTool", () => {
     );
 
     await tool.handler(
-      { target: "npm:@scope/pkg", from: "1.2.0", to: "1.3.0", format: "json" },
+      {
+        target: "npm:@scope/pkg",
+        from: "1.2.0",
+        to: "1.3.0",
+        packages: [
+          {
+            registry: "",
+            package_name: "",
+            current_version: "",
+            target_version: "",
+          },
+        ],
+        format: "json",
+      },
       {},
     );
 

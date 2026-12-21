@@ -1080,7 +1080,7 @@ fn rejects_invalid_addressing_before_request() {
     for (value, message) in [
         (
             json!({}),
-            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+            "Package upgrade review requires target, from and to; registry, package_name, current_version and target_version; or packages[].",
         ),
         (
             override_row("registry", " FOO "),
@@ -1379,12 +1379,15 @@ async fn accepts_the_code_diff_style_target_form() {
         expected_changes: "focused",
         expected_severity: None,
     };
-    input(json!({"target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true}))
-        .prepare()
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap();
+    input(json!({
+        "target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true,
+        "packages":[{"registry":"","package_name":"","current_version":"","target_version":""}]
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
 }
 
 #[test]

@@ -92,6 +92,13 @@ export const UPGRADE_REVIEW_FORM_MESSAGE =
 export const UPGRADE_REVIEW_TARGET_MESSAGE =
   "target must be an unversioned package such as npm:zod; put the versions in from and to.";
 
+/** Whether any batch row has a value; blank rows from harnesses are ignored. */
+export function hasUpgradeReviewRows(
+  rows: ReadonlyArray<Record<string, string | undefined>> | undefined,
+): boolean {
+  return (rows ?? []).some((row) => Object.values(row).some(hasNonBlankValue));
+}
+
 /**
  * Expand the `code_diff`-style single form into structured fields. Agents use
  * `target`, `from` and `to` across tools, so accept them here instead of
@@ -155,7 +162,7 @@ export function buildPackageUpgradeReviewRequest(
   }
   if (!hasBatch && !hasSingle) {
     throw new InvalidPackageSpecError(
-      "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+      "Package upgrade review requires target, from and to; registry, package_name, current_version and target_version; or packages[].",
     );
   }
 

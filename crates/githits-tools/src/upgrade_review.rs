@@ -104,7 +104,7 @@ impl UpgradeReviewInput {
             }
             (true, true) => {
                 return Err(ToolError::argument(
-                    "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+                    "Package upgrade review requires target, from and to; registry, package_name, current_version and target_version; or packages[].",
                 ));
             }
             (true, false) => batch.push(single),
@@ -148,10 +148,11 @@ impl UpgradeReviewInput {
         ]
         .into_iter()
         .any(filled);
+        // Blank rows from tool-call harnesses are not a batch.
         let batch = self
             .packages
             .as_ref()
-            .is_some_and(|packages| !packages.is_empty());
+            .is_some_and(|packages| packages.iter().any(|pair| !pair.is_blank()));
         if structured || batch {
             return Err(ToolError::argument(UPGRADE_REVIEW_FORM_MESSAGE));
         }

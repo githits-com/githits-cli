@@ -5,6 +5,7 @@ import { mapPackageIntelligenceError } from "../shared/package-intelligence-erro
 import {
   buildPackageUpgradeReviewRequest,
   expandUpgradeReviewTarget,
+  hasUpgradeReviewRows,
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES,
 } from "../shared/package-upgrade-review-request.js";
 import { renderUpgradeReview } from "../shared/package-upgrade-review-response.js";
@@ -146,7 +147,7 @@ export function createPackageUpgradeReviewTool(
           packageName: args.package_name,
           currentVersion: args.current_version,
           targetVersion: args.target_version,
-          hasPackages: (args.packages ?? []).length > 0,
+          hasPackages: hasUpgradeReviewRows(args.packages),
         });
         const request = buildPackageUpgradeReviewRequest(
           {
