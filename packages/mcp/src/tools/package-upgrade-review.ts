@@ -54,7 +54,7 @@ const schema: ZodRawShape = {
     .string()
     .optional()
     .describe(
-      "Unversioned package such as npm:zod. With from and to, an alternative to registry/package_name/current_version/target_version.",
+      "Package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3. An alternative to registry/package_name/current_version/target_version.",
     ),
   from: z.string().optional().describe("Current version, with target."),
   to: z.string().optional().describe("Target version, with target."),
@@ -124,7 +124,7 @@ const DESCRIPTION =
   "Compare package releases for advisories, breaking changes and upstream support. " +
   "Start with one summary call. Compare current and target releases for direct exposure, action counts and evidence gaps without verbose. Text warns on ended support. Summary JSON also includes ordinary support schedules when available. " +
   "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
-  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target/from/to (as in code_diff) or registry/package_name/current_version/target_version; batch: packages[] (at most " +
+  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;

@@ -24,7 +24,8 @@ pub struct UpgradePairInput {
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpgradeReviewInput {
-    /// `code_diff`-style single form: unversioned package with `from` and `to`.
+    /// Single form: a package with `from` and `to` (as in `code_diff`), or a
+    /// `pkg_changelog`-style range such as `npm:zod@4.3.6..4.4.3`.
     pub target: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -158,21 +159,43 @@ impl UpgradeReviewInput {
         }
         let target = self.target.take().unwrap_or_default();
         let target = target.trim();
-        let (registry, name) = target.split_once(':').unwrap_or(("", ""));
-        if registry.is_empty() || name.is_empty() || name.rfind('@').is_some_and(|at| at > 0) {
-            return Err(ToolError::argument(UPGRADE_REVIEW_TARGET_MESSAGE));
+        let invalid = || ToolError::argument(UPGRADE_REVIEW_TARGET_MESSAGE);
+        let (registry, operand) = target.split_once(':').unwrap_or(("", ""));
+        if registry.is_empty() || operand.is_empty() {
+            return Err(invalid());
         }
+        let (name, from, to) = match operand.rfind('@').filter(|at| *at > 0) {
+            None => (
+                operand,
+                self.from.take().unwrap_or_default(),
+                self.to.take().unwrap_or_default(),
+            ),
+            Some(at) => {
+                let mut ends = operand[at + 1..].split("..");
+                let (Some(from), Some(to), None) = (ends.next(), ends.next(), ends.next()) else {
+                    return Err(invalid());
+                };
+                if filled(&self.from)
+                    || filled(&self.to)
+                    || from.trim().is_empty()
+                    || to.trim().is_empty()
+                {
+                    return Err(invalid());
+                }
+                (&operand[..at], from.to_owned(), to.to_owned())
+            }
+        };
         self.registry = Some(registry.into());
         self.package_name = Some(name.into());
-        self.current_version = Some(self.from.take().unwrap_or_default());
-        self.target_version = Some(self.to.take().unwrap_or_default());
+        self.current_version = Some(from);
+        self.target_version = Some(to);
         Ok(true)
     }
 }
 
-const UPGRADE_REVIEW_FORM_MESSAGE: &str = "Pass one form: target/from/to, registry/package_name/current_version/target_version, or packages[].";
-const UPGRADE_REVIEW_TARGET_MESSAGE: &str =
-    "target must be an unversioned package such as npm:zod; put the versions in from and to.";
+const UPGRADE_REVIEW_FORM_MESSAGE: &str =
+    "Pass one form: target, registry/package_name/current_version/target_version, or packages[].";
+const UPGRADE_REVIEW_TARGET_MESSAGE: &str = "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.";
 
 impl UpgradePairInput {
     fn is_blank(&self) -> bool {

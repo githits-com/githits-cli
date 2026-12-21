@@ -88,9 +88,9 @@ export interface UpgradeReviewTargetArgs {
 }
 
 export const UPGRADE_REVIEW_FORM_MESSAGE =
-  "Pass one form: target/from/to, registry/package_name/current_version/target_version, or packages[].";
+  "Pass one form: target, registry/package_name/current_version/target_version, or packages[].";
 export const UPGRADE_REVIEW_TARGET_MESSAGE =
-  "target must be an unversioned package such as npm:zod; put the versions in from and to.";
+  "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.";
 
 /** Whether any batch row has a value; blank rows from harnesses are ignored. */
 export function hasUpgradeReviewRows(
@@ -100,9 +100,11 @@ export function hasUpgradeReviewRows(
 }
 
 /**
- * Expand the `code_diff`-style single form into structured fields. Agents use
- * `target`, `from` and `to` across tools, so accept them here instead of
- * failing the call. Returns null when the form is not used.
+ * Expand the single `target` form into structured fields. Agents reuse the
+ * argument shapes of other tools: `code_diff`'s unversioned `target` with
+ * `from`/`to`, and `pkg_changelog`'s `target` range `npm:zod@4.3.6..4.4.3`.
+ * Accept both instead of failing the call. Returns null when the form is not
+ * used.
  */
 export function expandUpgradeReviewTarget(args: UpgradeReviewTargetArgs): {
   registry: string;
@@ -123,15 +125,28 @@ export function expandUpgradeReviewTarget(args: UpgradeReviewTargetArgs): {
   }
   const target = args.target?.trim() ?? "";
   const colon = target.indexOf(":");
-  const name = colon > 0 ? target.slice(colon + 1) : "";
-  if (!name || name.lastIndexOf("@") > 0) {
+  const operand = colon > 0 ? target.slice(colon + 1) : "";
+  const at = operand.lastIndexOf("@");
+  if (at <= 0) {
+    if (!operand)
+      throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
+    return {
+      registry: target.slice(0, colon),
+      packageName: operand,
+      currentVersion: args.from ?? "",
+      targetVersion: args.to ?? "",
+    };
+  }
+  const [from, to, extra] = operand.slice(at + 1).split("..");
+  const endpoints = [args.from, args.to].some(hasNonBlankValue);
+  if (endpoints || extra !== undefined || !from?.trim() || !to?.trim()) {
     throw new InvalidPackageSpecError(UPGRADE_REVIEW_TARGET_MESSAGE);
   }
   return {
     registry: target.slice(0, colon),
-    packageName: name,
-    currentVersion: args.from ?? "",
-    targetVersion: args.to ?? "",
+    packageName: operand.slice(0, at),
+    currentVersion: from,
+    targetVersion: to,
   };
 }
 
