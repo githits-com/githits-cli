@@ -148,7 +148,8 @@ rerunning interactive init or choosing `--yes` without user intent.
 Host definitions list the current 19 supported agents and supported project
 paths. Claude Desktop uses https://claude.ai/directory/githits at user scope
 only; it performs no automatic MCP/skill setup and retains legacy local config.
-Cursor is hosted in both profiles. Claude Code/Gemini retain legacy cleanup;
+Cursor is hosted in both profiles. Claude Code reuses an enabled GitHits
+plugin's hosted server; Gemini retains legacy extension cleanup;
 Codex remote writes TOML before separate host OAuth. Q remote uses its existing
 global map. Entirely hosted setup avoids constructing CLI auth dependencies;
 Cursor-only JSON retains `managed_by_cursor`, other hosted-only targets use

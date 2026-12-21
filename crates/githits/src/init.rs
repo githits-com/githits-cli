@@ -50,6 +50,16 @@ pub struct Catalog {
     global_timeout_ms: u64,
     global_bins: Vec<GlobalBin>,
     windows_pi: Vec<String>,
+    pi_adapter: PiAdapter,
+}
+
+/// The third-party Pi MCP adapter. Setup installs the pinned version; removal
+/// matches by package name, as Pi does.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PiAdapter {
+    package: String,
+    version: String,
 }
 
 #[derive(Deserialize)]

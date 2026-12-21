@@ -53,6 +53,8 @@ function nativeAuth(
   scope: InitSetupScope,
 ): NativeAuth | undefined {
   const command = agent.resolvedSetupContext?.command;
+  // A plugin's server is named by Claude Code, not `githits`; sign in via /mcp.
+  if (agent.mcpPlugin) return undefined;
   switch (agent.id) {
     case "claude-code":
       if (scope === "project") return undefined;

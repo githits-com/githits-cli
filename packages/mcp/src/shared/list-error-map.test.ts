@@ -86,7 +86,6 @@ describe("mapListError", () => {
       details: {
         currentVersion: "1.2.3",
         reason: "Backend protocol changed",
-        updateCommand: "npm i -g githits@latest",
       },
     });
     expect(

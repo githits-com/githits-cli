@@ -228,6 +228,12 @@ async fn execute<'a>(
     let shared = options.guidance && shared_guidance(&result, paths, &entries, scans);
     ui.summary(&result, shared);
     let mut hosts = super::host_auth::Hosted::selected(catalog, &result, &selection);
+    // Guidance-only hosts are not install outcomes; take plugin identity from the scan.
+    hosts.plugins = scans
+        .iter()
+        .filter(|(_, scan)| scan.plugin.is_some())
+        .map(|(&id, _)| id)
+        .collect();
     let mut interrupted = false;
     if flow.guided && !flow.skip_login {
         hosts

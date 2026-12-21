@@ -200,25 +200,26 @@ impl Printer {
         println!();
     }
 
-    fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str)>) -> bool {
+    /// Entries are `(id, name, plugin)`; a plugin-provided server signs in via /mcp.
+    fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str, bool)>) -> bool {
         self.remote_with_login(entries, None)
     }
 
     fn remote_with_login<'a>(
         &self,
-        entries: impl Iterator<Item = (&'a str, &'a str)>,
+        entries: impl Iterator<Item = (&'a str, &'a str, bool)>,
         claude_login: Option<&str>,
     ) -> bool {
         let entries: Vec<_> = entries.collect();
         let target = match entries.as_slice() {
             [] => return false,
-            [(_, name)] => *name,
+            [(_, name, _)] => *name,
             _ => "each tool",
         };
         println!();
         self.prose(&format!("  Complete sign-in in {target}:"));
         println!();
-        for &(id, name) in &entries {
+        for &(id, name, plugin) in &entries {
             if entries.len() > 1 {
                 if self.depth > 0 {
                     println!("  \x1b[1m{}\x1b[0m", name);
@@ -226,7 +227,9 @@ impl Printer {
                     println!("  {}", name);
                 }
             }
-            if id == "cursor" {
+            if plugin {
+                self.prose(&format!("    {CLAUDE_PLUGIN_AUTH}"));
+            } else if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
                 self.prose("    Or, if you use Cursor CLI:");
                 println!("      {}", self.command(CURSOR_LOGIN));
@@ -414,7 +417,7 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         entries
             .iter()
             .filter(|e| e.status == "already_configured" && e.transport == Some("http"))
-            .map(|e| (e.id, e.name)),
+            .map(|e| (e.id, e.name, e.plugin)),
     ) {
         p.troubleshooting();
     }

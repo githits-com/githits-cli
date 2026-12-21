@@ -25,6 +25,7 @@ import {
   detectAgents,
   getAgentSetupConfig,
   getInitAgentDefinitions,
+  PI_ADAPTER_INSTALL,
   type SetupConfig,
   scanAgents,
 } from "./agent-definitions.js";
@@ -99,7 +100,7 @@ function expectRemoteConfigCase(
     }
     expect(setup.steps[0]).toMatchObject({
       method: "cli",
-      commands: [{ command: "pi", args: ["install", "npm:pi-mcp-adapter"] }],
+      commands: [{ command: "pi", args: ["install", PI_ADAPTER_INSTALL] }],
     });
   }
 }
@@ -979,40 +980,27 @@ describe("detection configuration", () => {
 });
 
 describe("getSetupConfig", () => {
-  it("claude-code returns CLI setup with stdio MCP migration commands", () => {
+  it("claude-code replaces its direct entry with stdio MCP and keeps plugins", () => {
     const fs = createMockFileSystemService();
     const agent = agentDefinitions.find((a) => a.id === "claude-code")!;
     const config = agent.getSetupConfig(fs);
     expect(config.method).toBe("cli");
     if (config.method === "cli") {
-      expect(config.commands).toHaveLength(4);
+      expect(config.commands).toHaveLength(2);
       expect(config.commands[0]!.command).toBe("claude");
       expect(config.commands[0]!.args).toEqual([
-        "plugin",
-        "uninstall",
-        "githits",
-      ]);
-      expect(config.commands[0]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[1]!.args).toEqual([
-        "plugin",
-        "marketplace",
-        "remove",
-        "githits-plugins",
-      ]);
-      expect(config.commands[1]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[2]!.args).toEqual([
         "mcp",
         "remove",
         "githits",
         "--scope",
         "user",
       ]);
-      expect(config.commands[2]!.precondition).toMatchObject({
+      expect(config.commands[0]!.precondition).toMatchObject({
         kind: "file",
         path: "/home/test/.claude.json",
       });
-      expect(config.commands[2]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[3]!.args).toEqual([
+      expect(config.commands[0]!.allowAlreadyAbsent).toBe(true);
+      expect(config.commands[1]!.args).toEqual([
         "mcp",
         "add",
         "--transport",
@@ -1034,7 +1022,7 @@ describe("getSetupConfig", () => {
     }
   });
 
-  it("claude-code removes stdio MCP and legacy plugin state", () => {
+  it("claude-code uninstall removes only its direct MCP entry", () => {
     const fs = createMockFileSystemService();
     const agent = agentDefinitions.find((a) => a.id === "claude-code")!;
     const config = agent.getUninstallConfig?.(fs);
@@ -1051,11 +1039,7 @@ describe("getSetupConfig", () => {
       kind: "file",
       path: "/home/test/.claude.json",
     });
-    expect(config.commands[2]).toEqual({
-      command: "claude",
-      args: ["plugin", "marketplace", "remove", "githits-plugins"],
-      allowAlreadyAbsent: true,
-    });
+    expect(config.commands).toHaveLength(1);
   });
 
   it("treats a disabled Claude user entry as present for uninstall", () => {
@@ -1478,7 +1462,7 @@ describe("getSetupConfig", () => {
       expect(installStep.method).toBe("cli");
       if (installStep.method === "cli") {
         expect(installStep.commands).toEqual([
-          { command: "pi", args: ["install", "npm:pi-mcp-adapter"] },
+          { command: "pi", args: ["install", PI_ADAPTER_INSTALL] },
         ]);
         expect(installStep.check).toEqual(
           expect.objectContaining({
@@ -1912,7 +1896,7 @@ describe("remote MCP native configuration", () => {
     });
   }
 
-  it("claude-code user adds HTTP MCP after legacy cleanup", () => {
+  it("claude-code user replaces its direct entry with HTTP MCP and keeps plugins", () => {
     withRemoteNativeTestEnvironment(() => {
       const fs = createMockFileSystemService({
         getHomeDir: mock(() => "/home/test"),
@@ -1929,11 +1913,6 @@ describe("remote MCP native configuration", () => {
       expect(
         setup.commands.map(({ command, args }) => ({ command, args })),
       ).toEqual([
-        { command: "claude", args: ["plugin", "uninstall", "githits"] },
-        {
-          command: "claude",
-          args: ["plugin", "marketplace", "remove", "githits-plugins"],
-        },
         {
           command: "claude",
           args: ["mcp", "remove", "githits", "--scope", "user"],
@@ -2377,6 +2356,106 @@ describe("scanAgents", () => {
     });
     return { fs, execService };
   }
+
+  describe("Claude Code with an enabled GitHits plugin", () => {
+    const pluginList = (enabled: boolean): ExecResult => ({
+      exitCode: 0,
+      stdout: JSON.stringify([
+        {
+          id: "githits@claude-plugins-official",
+          scope: "user",
+          enabled,
+          mcpServers: {
+            githits: { type: "http", url: "https://mcp.githits.com" },
+          },
+        },
+      ]),
+      stderr: "",
+    });
+    const claudeMocks = (enabled: boolean) =>
+      createScanMocks({
+        execResults: {
+          [`${lookupCommandFor()} claude`]: {
+            exitCode: 0,
+            stdout: "/usr/bin/claude\n",
+            stderr: "",
+          },
+          "claude plugin list --json": pluginList(enabled),
+        },
+      });
+    const pluginProbes = (exec: { exec: unknown }): number =>
+      (exec.exec as ReturnType<typeof mock>).mock.calls.filter(
+        ([, args]) => (args as string[]).join(" ") === "plugin list --json",
+      ).length;
+
+    for (const mode of ["preserve", "remote"] as const) {
+      it(`reuses the plugin MCP server in ${mode} mode`, async () => {
+        const { fs, execService } = claudeMocks(true);
+        const result = await scanAgents(
+          [getAgentDefinition(getInitAgentDefinitions(mode), "claude-code")],
+          fs,
+          execService,
+          { scope: "user" },
+        );
+        expect(result.needsSetup).toHaveLength(0);
+        expect(result.alreadyConfigured[0]).toMatchObject({
+          id: "claude-code",
+          mcpPlugin: "githits@claude-plugins-official",
+          setupProfile: "remote",
+          mcpTransport: "http",
+          resolvedSetupCheckStatus: "configured",
+        });
+        expect(result.alreadyConfigured[0]?.remoteInstructions?.[0]).toContain(
+          "/mcp",
+        );
+      });
+    }
+
+    it("sets up the direct entry when the plugin is disabled", async () => {
+      const { fs, execService } = claudeMocks(false);
+      const result = await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("remote"), "claude-code")],
+        fs,
+        execService,
+        { scope: "user" },
+      );
+      expect(result.alreadyConfigured).toHaveLength(0);
+      expect(result.needsSetup[0]).toMatchObject({ id: "claude-code" });
+      expect(result.needsSetup[0]?.mcpPlugin).toBeUndefined();
+    });
+
+    it("keeps explicit --local setup direct without probing plugins", async () => {
+      const { fs, execService } = claudeMocks(true);
+      const result = await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("local"), "claude-code")],
+        fs,
+        execService,
+        { scope: "user" },
+      );
+      expect(result.needsSetup[0]).toMatchObject({ id: "claude-code" });
+      expect(pluginProbes(execService)).toBe(0);
+    });
+
+    it("does not consult plugins for project scope or uninstall scans", async () => {
+      const project = claudeMocks(true);
+      await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("remote"), "claude-code")],
+        project.fs,
+        project.execService,
+        { scope: "project" },
+      );
+      expect(pluginProbes(project.execService)).toBe(0);
+
+      const raw = claudeMocks(true);
+      const result = await scanAgents(
+        [getAgentDefinition(agentDefinitions, "claude-code")],
+        raw.fs,
+        raw.execService,
+      );
+      expect(pluginProbes(raw.execService)).toBe(0);
+      expect(result.alreadyConfigured).toHaveLength(0);
+    });
+  });
 
   for (const scope of ["user", "project"] as const) {
     it(`preserves exact hosted values with differently cased keys for every ${scope} file route`, async () => {

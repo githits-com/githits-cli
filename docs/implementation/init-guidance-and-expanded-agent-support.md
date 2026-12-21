@@ -181,8 +181,9 @@ Staged Cursor-only auth keeps `managed_by_cursor`; other hosted-only setup uses
 
 Interactive sign-in steps follow the selected tools; see [setup reporting](./init-setup-output.md#partial-failures) for selection and no-op behavior.
 
-Claude Code and Gemini retain legacy plugin/extension cleanup before native
-HTTP or stdio add. Gemini file checks accept both current `{type:"http",url}`
+Claude Code user setup reuses an enabled plugin serving hosted GitHits MCP
+and otherwise adds its native HTTP or stdio entry without removing plugins.
+Gemini retains legacy extension cleanup before native HTTP or stdio add. Gemini file checks accept both current `{type:"http",url}`
 and legacy `httpUrl` user HTTP representations independently of connection
 health. User file probes honor `GEMINI_CLI_HOME` as the base containing
 `.gemini/settings.json`, matching Gemini native add; project settings remain
@@ -217,7 +218,11 @@ the repair step and a retry command. Atomic writes retain existing Unix
 permission bits even under a restrictive umask. New configs use mode 0600.
 
 Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
-true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
+true`; project `.mcp.json` uses the shared native shape. Setup installs the
+third-party adapter at the version pinned in `piAdapter` of
+`crates/githits/data/init-hosts.json`, which both clients read; removal matches
+the package by name, as Pi does. `pi update` skips pinned packages, so bump the
+pin when a newer adapter is verified. Claude Code and Pi read
 the same project GitHits entry; review/detection disclose that changing it
 affects both tools. Other scopes and unrelated server entries are preserved.
 

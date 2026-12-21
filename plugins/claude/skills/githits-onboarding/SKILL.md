@@ -151,10 +151,13 @@ skip staged writes and CLI login. Continue only for other approved tools.
 Allow the user to skip configuration or stop onboarding. Honor already selected
 tools and scope without expanding them to all detected tools.
 
-Ask before writing configuration unless the user already approved the exact
-tools and scope. Name the selected tools, scope, connection changes, and supporting guidance in the
-review; do not use a request for one integration to recommend configuring all
-detected tools.
+Ask before writing configuration, and wait for an explicit yes in chat before
+any `init --install-agents` run, even when the user named the tools earlier.
+Name each selected tool, the scope, the MCP server each tool gets (hosted
+`https://mcp.githits.com` or a local `npx -y githits@latest mcp start`
+command), the skills to install and the instruction files to edit. A host's
+tool-permission prompt does not count as this yes. Do not use a request for
+one integration to recommend configuring all detected tools.
 
 Only install user-approved IDs. Do not run `init -y` or `init --yes` unless the user explicitly asks to configure every detected tool.
 

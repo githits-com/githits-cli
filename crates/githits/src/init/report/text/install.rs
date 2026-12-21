@@ -133,7 +133,7 @@ fn agent_rows<'a>(agent: &'a Agent<'_>, paths: &Paths<'_>) -> Vec<Row<'a>> {
             retry: None,
             label: agent.name.into(),
             verb: "configured",
-            detail: String::new(),
+            detail: agent.reason.clone().unwrap_or_default(),
         });
     }
     rows
@@ -231,7 +231,13 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
         .iter()
         .filter(|a| a.usable() && a.requested == requested)
     {
-        let key = catalog.hosts[a.id].server_name(result.options.scope);
+        // A plugin names its own server; describe it by the plugin instead.
+        let key = match &a.plugin {
+            Some(plugin) => format!("plugin:{plugin}"),
+            None => catalog.hosts[a.id]
+                .server_name(result.options.scope)
+                .to_string(),
+        };
         let (local, remote) = groups
             .entry(key)
             .or_insert_with(|| (Vec::new(), Vec::new()));
@@ -245,7 +251,9 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
         return;
     }
     for (key, (local, remote)) in groups {
-        let verb = if installed {
+        let verb = if let Some(plugin) = key.strip_prefix("plugin:") {
+            format!("MCP server from the {plugin} plugin already configured")
+        } else if installed {
             format!("Configured MCP server \"{key}\"")
         } else {
             format!("MCP server \"{key}\" already configured")
@@ -312,7 +320,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         p.prose(&advice);
     }
     if result.requested() && result.auth == Auth::NotApplicable {
-        p.remote(result.remote().map(|a| (a.id, a.name)));
+        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
     } else {
         match &result.auth {
             Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) => {
@@ -345,7 +353,7 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
             )),
             _ => {}
         }
-        p.remote(result.remote().map(|a| (a.id, a.name)));
+        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
         if !result.requested() {
             p.prose(NO_CHANGES);
         }

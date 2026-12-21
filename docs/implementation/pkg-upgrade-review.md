@@ -62,10 +62,15 @@ githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes all --json
 ```
 
 Batch CLI uses repeatable `--package <registry>:<name>@<current>..<target>`.
-MCP accepts either `registry`, `package_name`, `current_version`, `target_version`
-or `packages[]` containing those fields. Single and batch addressing are mutually
-exclusive. The shared builder removes blank batch rows and rejects more than
-30 upgrades before any service call. Go versions accept either spelling and
+MCP accepts one of three forms: a single-package `target`, either unversioned
+with `from` and `to` (the `code_diff` vocabulary) or a range such as
+`npm:zod@4.3.6..4.4.3` (the `pkg_changelog` vocabulary); `registry`, `package_name`,
+`current_version`, `target_version`; or `packages[]` containing those fields.
+The forms are mutually exclusive, and blank batch rows do not count as a batch.
+The shared builder removes blank batch rows and rejects more than 30 upgrades
+before any service call. A version-not-found retry action rewrites the failing
+`from` or `to` for the unversioned target form, and the range for the range
+form. Go versions accept either spelling and
 normalize to canonical lowercase `v`; other registries reject tag-style `v`
 except Swift.
 

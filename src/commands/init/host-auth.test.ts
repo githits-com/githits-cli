@@ -236,6 +236,20 @@ describe("guided native host authentication", () => {
     );
     expect(f.order.filter((line) => line.includes("get"))).toHaveLength(2);
   });
+  it("leaves a plugin-provided Claude server to /mcp without native checks", async () => {
+    const plugin = fixture(["claude-code"]);
+    plugin.agents[0] = {
+      ...plugin.agents[0]!,
+      mcpPlugin: "githits@claude-plugins-official",
+      remoteInstructions: ["Open /mcp in Claude Code."],
+    };
+    const result = await plugin.run();
+    expect(plugin.exec.exec).not.toHaveBeenCalled();
+    expect(result.remaining.map((agent) => agent.id)).toEqual(["claude-code"]);
+    expect(result.remaining[0]?.remoteInstructions).toEqual([
+      "Open /mcp in Claude Code.",
+    ]);
+  });
   it("Claude project and managed-exclusive cases remain manual", async () => {
     const project = fixture(["claude-code"]);
     await project.run("project");
