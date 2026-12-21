@@ -184,7 +184,7 @@ native adapters until their consumers have migrated to the portable format.
 | Claude Code | `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Codex | `.codex-plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Gemini CLI | `gemini-extension.json` | Hosted Streamable HTTP through `httpUrl` at `https://mcp.githits.com` |
-| Google Antigravity | `plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Google Antigravity | `.antigravity-plugin/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
 | Antigravity Marketplace | `plugins/antigravity/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
 | VS Code/GitHub Copilot OpenPlugin | `.plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | MCP registry | `server.json` | Hosted remote and version-pinned npm stdio |
@@ -207,10 +207,11 @@ to that behavior reach plugin and extension clients only after the package is
 released, the remote dependency is updated, and the hosted server is deployed.
 
 The repository root is the portable Agent Plugin root and also a native
-Antigravity plugin directory. `plugin.json` is the shared Agent Plugins manifest
-and Antigravity marker. Portable clients load the hosted remote MCP from
-`mcp.json`; Antigravity retains `mcp_config.json` with its native `serverUrl`
-field. Both formats discover the same four canonical root skills. Direct CLI
+Antigravity plugin directory. `plugin.json` is the shared Agent Plugins
+manifest; Antigravity reads `.antigravity-plugin/plugin.json` instead (see
+[Antigravity Marketplace](#antigravity-marketplace)). Portable clients load the
+hosted remote MCP from `mcp.json`; Antigravity uses `mcp_config.json` with its
+native `serverUrl` field. Both formats discover the same four canonical root skills. Direct CLI
 setup writes the current global `~/.gemini/config/mcp_config.json` or workspace
 `.agents/mcp_config.json` path using the selected local/remote entry.
 
