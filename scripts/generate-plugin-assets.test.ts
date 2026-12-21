@@ -78,13 +78,15 @@ function fixturePluginLock(version: string): string {
         "node_modules/githits": {
           version,
           resolved: `https://registry.npmjs.org/githits/-/githits-${version}.tgz`,
-          integrity: "sha512-fixture",
+          integrity:
+            "sha512-lOlQ7aSocOZWXUThS5DxbAo4HNaTBFKcgfa9QIrxPFFVFrhBfgBfwxCT+qSxPekkNkVt0lKJqyhnw6V2+pSESQ==",
           dependencies: { zod: "^4.0.0" },
         },
         "node_modules/zod": {
           version: "4.0.0",
           resolved: "https://registry.npmjs.org/zod/-/zod-4.0.0.tgz",
-          integrity: "sha512-fixture",
+          integrity:
+            "sha512-lOlQ7aSocOZWXUThS5DxbAo4HNaTBFKcgfa9QIrxPFFVFrhBfgBfwxCT+qSxPekkNkVt0lKJqyhnw6V2+pSESQ==",
         },
       },
     },

@@ -95,11 +95,11 @@ jobs:
               if: steps.version.outputs.should_release == 'true'
               run: bun run build
 
-            # The Claude plugin pins this release by sha512. Stop before
-            # publishing if npm would serve different bytes than the lock.
-            - name: Verify the Claude plugin lock before publishing
+            # The Claude plugin pins this release by sha512. Pack once, stop if
+            # the bytes differ from the lock, and publish exactly that tarball.
+            - name: Pack and verify the Claude plugin lock before publishing
               if: steps.version.outputs.should_release == 'true' && steps.version.outputs.npm_published == 'false'
-              run: bun run scripts/verify-claude-plugin-lock.ts pack
+              run: bun run scripts/verify-claude-plugin-lock.ts pack "$RUNNER_TEMP/release-package"
 
             # Authentication via npm Trusted Publishing (OIDC)
             # - No NPM_TOKEN secret needed
@@ -112,7 +112,9 @@ jobs:
               if: steps.version.outputs.should_release == 'true' && steps.version.outputs.npm_published == 'false'
               # Includes up to 20 minutes for npm's asynchronous scanning.
               timeout-minutes: 25
-              run: bun run scripts/publish-npm.ts
+              env:
+                  VERSION: ${{ steps.version.outputs.version }}
+              run: bun run scripts/publish-npm.ts "$RUNNER_TEMP/release-package/githits-$VERSION.tgz"
 
             - name: Verify the published tarball matches the Claude plugin lock
               if: steps.version.outputs.should_release == 'true'

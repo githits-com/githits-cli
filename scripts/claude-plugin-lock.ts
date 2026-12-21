@@ -1,10 +1,12 @@
 /**
  * Pinned GitHits CLI for the Claude plugin payload.
  *
- * The Claude plugin's CLI skills run `npx -y githits@<version>`. Claude Code
- * installs the plugin root's `package.json` and `package-lock.json` with
- * `--ignore-scripts` when the plugin is installed or updated, so every
- * package the skills can run is fixed by version and sha512 integrity.
+ * The Claude plugin's CLI skills run `npx -y githits@<version>`: the exact
+ * version is the pin for what npx runs, which npx resolves from the project or
+ * its own cache. Claude Code separately installs the plugin root's
+ * `package.json` and `package-lock.json`, with install scripts disabled, into
+ * the plugin cache when the plugin is installed or updated; the lock fixes that
+ * set by registry source and sha512 integrity, as the directory requires.
  *
  * `plugins:generate` renders the manifest and pins the skill copies;
  * `scripts/generate-claude-plugin-lock.ts` writes the lock; `plugins:check`
@@ -39,12 +41,14 @@ export function renderClaudePluginPackageJson(version: string): string {
 }
 
 /**
- * Pin the Claude copies of the shared skills. Other hosts keep `@latest`
- * because their users update skills by hand.
+ * Pin the CLI invocations in the Claude copies of the shared skills. Other
+ * hosts keep `@latest` because their users update skills by hand. Text that
+ * describes the stdio command `init` writes into other tools' configs
+ * (`githits@latest mcp start`) stays as written, because init still writes it.
  */
 export function pinClaudeSkillText(content: string, version: string): string {
-  return content.replaceAll(
-    `${PACKAGE_NAME}@latest`,
+  return content.replace(
+    /githits@latest(?! mcp start)/g,
     `${PACKAGE_NAME}@${version}`,
   );
 }
@@ -54,8 +58,30 @@ interface LockPackage {
   resolved?: string;
   integrity?: string;
   link?: boolean;
+  inBundle?: boolean;
   hasInstallScript?: boolean;
+  hasShrinkwrap?: boolean;
+  bundleDependencies?: unknown;
+  bundledDependencies?: unknown;
   dependencies?: Record<string, string>;
+}
+
+/** A 64-byte sha512 digest in npm's base64 SRI form. */
+const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
+
+/** Node resolution: the nearest `node_modules/<name>` from `key` upward. */
+function resolvesFrom(
+  packages: Record<string, LockPackage>,
+  key: string,
+  name: string,
+): boolean {
+  let base = key;
+  for (;;) {
+    if (packages[`${base ? `${base}/` : ""}node_modules/${name}`]) return true;
+    if (!base) return false;
+    const parent = base.lastIndexOf("/node_modules/");
+    base = parent >= 0 ? base.slice(0, parent) : "";
+  }
 }
 
 interface PackageLock {
@@ -105,15 +131,30 @@ export function validateClaudePluginLock(
     problems.push(`must resolve ${PACKAGE_NAME}@${version} from the registry`);
   }
   for (const [key, entry] of Object.entries(packages)) {
+    for (const name of Object.keys(entry.dependencies ?? {})) {
+      if (!resolvesFrom(packages, key, name)) {
+        problems.push(
+          `${key || "the root"} needs ${name}, which is not locked`,
+        );
+      }
+    }
     if (key === "") continue;
     if (entry.link) problems.push(`${key} is a link`);
     if (!entry.resolved?.startsWith(REGISTRY)) {
       problems.push(`${key} is not resolved from the npm registry`);
     }
-    if (!entry.integrity?.startsWith("sha512-")) {
+    if (!entry.integrity || !SHA512.test(entry.integrity)) {
       problems.push(`${key} has no sha512 integrity`);
     }
     if (entry.hasInstallScript) problems.push(`${key} has an install script`);
+    if (entry.hasShrinkwrap) problems.push(`${key} ships its own shrinkwrap`);
+    if (
+      entry.inBundle ||
+      entry.bundleDependencies ||
+      entry.bundledDependencies
+    ) {
+      problems.push(`${key} bundles dependencies`);
+    }
   }
   return problems;
 }

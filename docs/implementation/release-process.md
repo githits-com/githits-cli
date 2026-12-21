@@ -149,11 +149,13 @@ For each artifact being released:
    For a root release, then lock the Claude plugin's pinned CLI: push the
    preparation branch, run `gh workflow run claude-plugin-lock.yml --ref <branch>`,
    and commit the `claude-plugin-lock` artifact as
-   `plugins/claude/package-lock.json`. The workflow packs the release on Linux
-   from an LF checkout, so the lock fixes the exact bytes `npm publish` will
-   upload; `plugins:check` fails until the lock matches the new version. The
-   release workflow compares the packed tarball with the lock before
-   publishing and the registry tarball after, and stops on a mismatch.
+   `plugins/claude/package-lock.json`. Then run `bun run plugins:generate`
+   again, because the plugin README states the locked dependency count. The
+   workflow packs the release on Linux from an LF checkout, so the lock fixes
+   the exact bytes the release uploads; `plugins:check` fails until the lock
+   matches the new version. The release workflow packs once, requires the
+   tarball to match the lock, publishes that tarball, and checks the registry
+   copy afterwards.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an

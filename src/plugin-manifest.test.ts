@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { join } from "node:path";
+import { pinClaudeSkillText } from "../scripts/claude-plugin-lock.js";
 import { GITHITS_SKILL_CATALOG } from "./commands/init/guidance-assets.js";
 
 describe("plugin manifest wiring", () => {
@@ -49,12 +50,25 @@ describe("plugin manifest wiring", () => {
       "githits-icon.svg",
       ...skills,
     ];
-    expect(files.sort()).toEqual([...copiedPaths, "README.md"].sort());
+    expect(files.sort()).toEqual(
+      [...copiedPaths, "README.md", "package.json", "package-lock.json"].sort(),
+    );
+    const { version } = JSON.parse(
+      await readFile(join(root, "package.json"), "utf8"),
+    ) as { version: string };
     for (const path of copiedPaths) {
+      const source = await readFile(join(root, path), "utf8");
+      // Claude's skill copies run the CLI pinned to this release.
       expect(await readFile(join(payloadRoot, path), "utf8")).toBe(
-        await readFile(join(root, path), "utf8"),
+        path.startsWith("skills/")
+          ? pinClaudeSkillText(source, version)
+          : source,
       );
     }
+    expect(
+      JSON.parse(await readFile(join(payloadRoot, "package.json"), "utf8"))
+        .dependencies,
+    ).toEqual({ githits: version });
     const readme = await readFile(join(payloadRoot, "README.md"), "utf8");
     expect(readme.trim().split(/\s+/).length).toBeGreaterThanOrEqual(40);
   });
