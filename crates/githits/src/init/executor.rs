@@ -223,11 +223,9 @@ fn cli_commands(
     let steps = match id {
         "claude-code" | "gemini-cli" => {
             let claude = id == "claude-code";
+            // Claude plugins are never removed; init reuses an enabled GitHits plugin.
             let mut legacy = if claude {
-                vec![
-                    Invocation::cleanup(&["plugin", "uninstall", "githits"]),
-                    Invocation::cleanup(&["plugin", "marketplace", "remove", "githits-plugins"]),
-                ]
+                Vec::new()
             } else {
                 vec![Invocation::cleanup(&["extensions", "uninstall", "githits"])]
             };

@@ -727,8 +727,10 @@ from that extra check. The shared host comparison
 exercises both scopes and all three modes against the TypeScript factories.
 
 The native init executor orders command and file changes. It builds
-the preview and change list from the same steps. Claude Code and Gemini
-CLI remove legacy integrations before setup in either profile. Claude
+the preview and change list from the same steps. Gemini CLI removes the
+legacy extension before setup in either profile. Claude Code user setup
+reuses an enabled plugin serving hosted GitHits MCP (`claude plugin list
+--json`) unless `--local` is explicit, and neither host removes plugins. Claude
 checks the user entry again immediately before removal. For either host,
 the user file probe records a single exact hosted alias by name and
 shape. The executor checks it after legacy cleanup, removes it by name

@@ -222,6 +222,9 @@ pub(super) struct Agent<'a> {
     pub unconfirmed: bool,
     #[serde(skip)]
     pub checked: Option<String>,
+    /// Claude Code plugin that provides the server; sign-in happens in /mcp.
+    #[serde(skip)]
+    pub plugin: Option<String>,
 }
 
 impl Agent<'_> {
@@ -431,6 +434,7 @@ pub(super) async fn install_agent<'a>(
         changes: None,
         manual_action: None,
         checked: None,
+        plugin: scan.plugin.clone(),
     };
     if let State::Manual { legacy_configured } = scan.state {
         agent.status = Status::ManualActionRequired;
@@ -831,6 +835,7 @@ mod tests {
             changes: None,
             manual_action: None,
             checked: None,
+            plugin: None,
         }
     }
 

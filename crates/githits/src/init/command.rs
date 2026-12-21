@@ -290,10 +290,13 @@ pub(super) fn entry<'a>(
         verification_instructions: (manual_action.is_none()
             && http
             && !matches!(status, "disabled" | "probe_failed"))
-        .then(|| report::verification(id, &host.name)),
+        .then(|| report::verification(id, &host.name, scan.plugin.is_some())),
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
+            _ if scan.plugin.is_some() => scan.plugin.as_ref().map(|plugin| {
+                format!("The {plugin} Claude Code plugin provides the GitHits MCP server.")
+            }),
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);

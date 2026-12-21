@@ -189,7 +189,8 @@ native remote field. Direct `githits init` configuration remains a separate
 path: interactive setup defaults to hosted MCP plus its one-skill guidance
 subset. The explicit local-first profile uses stdio where supported and hosted
 MCP for Cursor. Claude Desktop links to the GitHits Claude directory. Claude
-Code and Gemini retain obsolete plugin/extension cleanup before adding the
+Code user setup reuses an enabled GitHits plugin's hosted server and never
+removes plugins. Gemini retains obsolete extension cleanup before adding the
 selected user transport. Plugin payloads retain their four-skill contract.
 
 The hosted server lives in the separate `remote-mcp` repository. It consumes a

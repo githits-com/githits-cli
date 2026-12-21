@@ -5180,6 +5180,92 @@ describe("initAction", () => {
     );
   });
 
+  describe("with an enabled GitHits Claude Code plugin", () => {
+    const pluginExec = () =>
+      createMockExecService({
+        exec: mock((cmd: string, args: string[]) => {
+          const key = `${cmd} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} claude`) {
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: "/usr/bin/claude\n",
+              stderr: "",
+            });
+          }
+          if (key === "claude plugin list --json") {
+            return Promise.resolve({
+              exitCode: 0,
+              stdout: JSON.stringify([
+                {
+                  id: "githits@claude-plugins-official",
+                  scope: "user",
+                  enabled: true,
+                  mcpServers: {
+                    githits: { type: "http", url: "https://mcp.githits.com" },
+                  },
+                },
+              ]),
+              stderr: "",
+            });
+          }
+          return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
+        }),
+      });
+    const claudeCalls = (exec: ReturnType<typeof pluginExec>): string[] =>
+      (exec.exec as ReturnType<typeof mock>).mock.calls
+        .filter(([cmd]) => cmd === "claude")
+        .map(([, args]) => (args as string[]).join(" "));
+
+    it("reports Claude Code as configured by the plugin", async () => {
+      const execService = pluginExec();
+      await initAction(
+        { detectAgents: true, json: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection([]),
+          promptService: createMockPromptService(),
+          execService,
+          createLoginDeps: createUnauthLoginDeps(),
+        },
+      );
+
+      const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+      const claude = payload.agents.find(
+        (entry: { id: string }) => entry.id === "claude-code",
+      );
+      expect(claude).toMatchObject({
+        status: "already_configured",
+        setupProfile: "remote",
+        transport: "http",
+      });
+      expect(claude.reason).toContain("githits@claude-plugins-official");
+      expect(payload.installableIds).not.toContain("claude-code");
+      expect(claudeCalls(execService)).toEqual(["plugin list --json"]);
+    });
+
+    it("never adds a direct entry or removes the plugin during install", async () => {
+      const execService = pluginExec();
+      await initAction(
+        { installAgents: "claude-code", json: true, guidance: false },
+        {
+          fileSystemService: createFsWithDetection([]),
+          promptService: createMockPromptService(),
+          execService,
+          createLoginDeps: createAlreadyAuthLoginDeps(),
+        },
+      );
+
+      const payload = JSON.parse(getLogOutput()[0] ?? "{}");
+      expect(payload.outcomes[0]).toMatchObject({
+        id: "claude-code",
+        status: "already_configured",
+        changes: [],
+      });
+      expect(
+        claudeCalls(execService).every((call) => call === "plugin list --json"),
+      ).toBe(true);
+    });
+  });
+
   it("blocks Claude setup for malformed user config without mutation", async () => {
     const secret = "claude-malformed-secret";
     const fs = createFsWithDetection([], {
@@ -5213,7 +5299,9 @@ describe("initAction", () => {
     expect(JSON.stringify(payload)).not.toContain(secret);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
-        ([cmd]) => cmd === "claude",
+        ([cmd, args]) =>
+          cmd === "claude" &&
+          (args as string[]).join(" ") !== "plugin list --json",
       ),
     ).toBe(false);
   });
@@ -5255,7 +5343,9 @@ describe("initAction", () => {
     expect(JSON.stringify(payload)).not.toContain(secret);
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
-        ([cmd]) => cmd === "claude",
+        ([cmd, args]) =>
+          cmd === "claude" &&
+          (args as string[]).join(" ") !== "plugin list --json",
       ),
     ).toBe(false);
   });
@@ -9735,7 +9825,9 @@ describe("initUninstallAction", () => {
 
     expect(
       (execService.exec as ReturnType<typeof mock>).mock.calls.some(
-        ([cmd]) => cmd === "claude",
+        ([cmd, args]) =>
+          cmd === "claude" &&
+          (args as string[]).join(" ") !== "plugin list --json",
       ),
     ).toBe(false);
     expect(
@@ -10223,8 +10315,7 @@ describe("initUninstallAction", () => {
     }
   });
 
-  it("reports Claude marketplace cleanup failure as warning after plugin removal", async () => {
-    const lookupCmd = lookupCommandFor();
+  it("removes Claude's direct entry and notes a plugin it leaves installed", async () => {
     const configFiles: Record<string, string> = {
       [CLAUDE_USER_CONFIG_PATH]: CLAUDE_USER_CONFIG,
     };
@@ -10232,7 +10323,7 @@ describe("initUninstallAction", () => {
     const execService = createMockExecService({
       exec: mock((cmd: string, args: string[]) => {
         const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} claude`) {
+        if (key === `${lookupCommandFor()} claude`) {
           return Promise.resolve({
             exitCode: 0,
             stdout: "/usr/bin/claude\n",
@@ -10241,20 +10332,77 @@ describe("initUninstallAction", () => {
         }
         if (key === "claude mcp remove githits --scope user") {
           delete configFiles[CLAUDE_USER_CONFIG_PATH];
+          return Promise.resolve({ exitCode: 0, stdout: "", stderr: "" });
+        }
+        if (key === "claude plugin list --json") {
+          return Promise.resolve({
+            exitCode: 0,
+            stdout: JSON.stringify([
+              {
+                id: "githits@githits-plugins",
+                scope: "user",
+                enabled: true,
+                mcpServers: {
+                  githits: { type: "http", url: "https://mcp.githits.com" },
+                },
+              },
+            ]),
+            stderr: "",
+          });
+        }
+        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
+      }),
+    });
+
+    await initUninstallAction(
+      { yes: true, keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+
+    const claudeCalls = (execService.exec as ReturnType<typeof mock>).mock.calls
+      .filter(([cmd]) => cmd === "claude")
+      .map(([, args]) => (args as string[]).join(" "));
+    expect(claudeCalls).toEqual([
+      "mcp remove githits --scope user",
+      "plugin list --json",
+    ]);
+    const output = getLogOutput().join("\n");
+    expect(output).toContain(
+      "The githits@githits-plugins Claude Code plugin still provides GitHits.",
+    );
+    expect(output).toContain("/plugin");
+  });
+
+  it("reports extension cleanup failure as warning after server removal", async () => {
+    const lookupCmd = lookupCommandFor();
+    const settings = "/home/test/.gemini/settings.json";
+    const configFiles: Record<string, string> = {
+      [settings]: CLAUDE_USER_CONFIG,
+    };
+    const fs = createFsWithDetection([], configFiles);
+    const execService = createMockExecService({
+      exec: mock((cmd: string, args: string[]) => {
+        const key = `${cmd} ${args.join(" ")}`;
+        if (key === `${lookupCmd} gemini`) {
+          return Promise.resolve({
+            exitCode: 0,
+            stdout: "/usr/bin/gemini\n",
+            stderr: "",
+          });
+        }
+        if (key === "gemini mcp remove --scope user githits") {
+          configFiles[settings] = "{}";
           return Promise.resolve({
             exitCode: 0,
             stdout: "Removed\n",
             stderr: "",
           });
         }
-        if (key === "claude plugin uninstall githits") {
-          return Promise.resolve({
-            exitCode: 1,
-            stdout: "",
-            stderr: "Plugin githits was not found\n",
-          });
-        }
-        if (key === "claude plugin marketplace remove githits-plugins") {
+        if (key === "gemini extensions uninstall githits") {
           return Promise.resolve({ exitCode: 1, stdout: "", stderr: "boom\n" });
         }
         return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
@@ -10272,9 +10420,7 @@ describe("initUninstallAction", () => {
 
     const logCalls = getLogOutput();
     expect(
-      logCalls.some(
-        (msg) => msg.includes("Claude Code") && msg.includes("ran"),
-      ),
+      logCalls.some((msg) => msg.includes("Gemini CLI") && msg.includes("ran")),
     ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("Warning:"))).toBe(true);
     expect(
@@ -10282,38 +10428,32 @@ describe("initUninstallAction", () => {
     ).toBe(false);
   });
 
-  it("renders multi-step Claude uninstall commands as continuation rows", async () => {
+  it("renders multi-step uninstall commands as continuation rows", async () => {
     const lookupCmd = lookupCommandFor();
+    const settings = "/home/test/.gemini/settings.json";
     const configFiles: Record<string, string> = {
-      [CLAUDE_USER_CONFIG_PATH]: CLAUDE_USER_CONFIG,
+      [settings]: CLAUDE_USER_CONFIG,
     };
     const fs = createFsWithDetection([], configFiles);
     const execService = createMockExecService({
       exec: mock((cmd: string, args: string[]) => {
         const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} claude`) {
+        if (key === `${lookupCmd} gemini`) {
           return Promise.resolve({
             exitCode: 0,
-            stdout: "/usr/bin/claude\n",
+            stdout: "/usr/bin/gemini\n",
             stderr: "",
           });
         }
-        if (key === "claude mcp remove githits --scope user") {
-          delete configFiles[CLAUDE_USER_CONFIG_PATH];
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "Removed\n",
-            stderr: "",
-          });
-        }
-        if (key === "claude plugin uninstall githits") {
+        if (key === "gemini mcp remove --scope user githits") {
+          configFiles[settings] = "{}";
           return Promise.resolve({
             exitCode: 0,
             stdout: "Removed\n",
             stderr: "",
           });
         }
-        if (key === "claude plugin marketplace remove githits-plugins") {
+        if (key === "gemini extensions uninstall githits") {
           return Promise.resolve({
             exitCode: 0,
             stdout: "Removed\n",
@@ -10333,54 +10473,23 @@ describe("initUninstallAction", () => {
       },
     );
 
-    expect(execService.exec).toHaveBeenCalledWith("claude", [
-      "mcp",
-      "remove",
-      "githits",
-      "--scope",
-      "user",
-    ]);
-    expect(execService.exec).toHaveBeenCalledWith("claude", [
-      "plugin",
-      "uninstall",
-      "githits",
-    ]);
-    expect(execService.exec).toHaveBeenCalledWith("claude", [
-      "plugin",
-      "marketplace",
-      "remove",
-      "githits-plugins",
-    ]);
-    const uninstallRow = getLogOutput().find(
-      (msg) => msg.includes("Claude Code") && msg.includes("claude mcp remove"),
+    const removeRow = getLogOutput().find(
+      (msg) => msg.includes("Gemini CLI") && msg.includes("gemini mcp remove"),
     );
-    const pluginRow = getLogOutput().find((msg) =>
-      msg.includes("claude plugin uninstall githits"),
+    const extensionRow = getLogOutput().find((msg) =>
+      msg.includes("gemini extensions uninstall githits"),
     );
-    const marketplaceRow = getLogOutput().find((msg) =>
-      msg.includes("claude plugin marketplace remove githits-plugins"),
-    );
-    expect(uninstallRow).toBeDefined();
-    expect(pluginRow).toBeDefined();
-    expect(marketplaceRow).toBeDefined();
-    expect(pluginRow).not.toContain("Claude Code");
-    expect(marketplaceRow).not.toContain("Claude Code");
-    expect(pluginRow?.indexOf("claude plugin uninstall")).toBe(
-      uninstallRow?.indexOf("claude mcp remove"),
-    );
-    expect(marketplaceRow?.indexOf("claude plugin marketplace")).toBe(
-      uninstallRow?.indexOf("claude mcp remove"),
+    expect(removeRow).toBeDefined();
+    expect(extensionRow).toBeDefined();
+    expect(extensionRow).not.toContain("Gemini CLI");
+    expect(extensionRow?.indexOf("gemini extensions uninstall")).toBe(
+      removeRow?.indexOf("gemini mcp remove"),
     );
     expect(
       getLogOutput().some((msg) =>
         msg.includes("Uninstall completed with errors"),
       ),
     ).toBe(false);
-    expect(
-      getLogOutput().some((msg) =>
-        msg.includes("GitHits MCP configuration was removed"),
-      ),
-    ).toBe(true);
   });
 
   it("reports CLI probe failures as inspection failures without prompting", async () => {
@@ -10623,27 +10732,29 @@ describe("initUninstallAction", () => {
 
   it("preserves warnings when verification fails after removal", async () => {
     const lookupCmd = lookupCommandFor();
-    const fs = createFsWithDetection([], {
-      [CLAUDE_USER_CONFIG_PATH]: CLAUDE_USER_CONFIG,
-    });
+    const settings = "/home/test/.gemini/settings.json";
+    const configFiles: Record<string, string> = {
+      [settings]: CLAUDE_USER_CONFIG,
+    };
+    const fs = createFsWithDetection([], configFiles);
     const execService = createMockExecService({
       exec: mock((cmd: string, args: string[]) => {
         const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} claude`) {
+        if (key === `${lookupCmd} gemini`) {
           return Promise.resolve({
             exitCode: 0,
-            stdout: "/usr/bin/claude\n",
+            stdout: "/usr/bin/gemini\n",
             stderr: "",
           });
         }
-        if (key === "claude mcp remove githits --scope user") {
+        if (key === "gemini mcp remove --scope user githits") {
           return Promise.resolve({
             exitCode: 0,
             stdout: "Removed\n",
             stderr: "",
           });
         }
-        if (key === "claude plugin marketplace remove githits-plugins") {
+        if (key === "gemini extensions uninstall githits") {
           return Promise.resolve({ exitCode: 1, stdout: "", stderr: "boom\n" });
         }
         return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
@@ -10670,12 +10781,12 @@ describe("initUninstallAction", () => {
       logCalls.some(
         (msg) =>
           msg.includes("ran") &&
-          msg.includes("claude mcp remove githits --scope user"),
+          msg.includes("gemini mcp remove --scope user githits"),
       ),
     ).toBe(true);
     expect(
       logCalls.some(
-        (msg) => msg.includes("Claude Code") && msg.includes("failed"),
+        (msg) => msg.includes("Gemini CLI") && msg.includes("failed"),
       ),
     ).toBe(true);
   });
