@@ -457,7 +457,8 @@ symlinks (`CLAUDE.md` and `GEMINI.md`) to the canonical `AGENTS.md`:
 - `.cursor-plugin/plugin.json`
 - `.mcp.json`
 - `gemini-extension.json`
-- `plugin.json` (Google Antigravity)
+- `plugin.json` (Agent Plugins)
+- `.antigravity-plugin/plugin.json` (Google Antigravity)
 - `mcp_config.json` (Google Antigravity)
 - `AGENTS.md`
 - `CLAUDE.md`
@@ -474,7 +475,8 @@ while local-guided setup installs the four canonical skills and configures
 local stdio where supported. Remote-only tools such as Cursor use hosted MCP
 even in the local profile. Direct CLI setup installs the code/package skills
 and retains existing MCP settings. The repository root is a native Antigravity plugin
-through `plugin.json`, `mcp_config.json`, and the shared `skills/` tree.
+through `.antigravity-plugin/plugin.json`, `mcp_config.json`, and the shared
+`skills/` tree; `plugins/antigravity/` is the Antigravity Marketplace payload.
 Generated manifests are refreshed with `bun run plugins:generate` and
 validated with `bun run plugins:check`.
 

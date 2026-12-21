@@ -29,19 +29,19 @@ coding-agent integration with shell access.
 
 ## Command Style
 
-- Use `npx -y githits@0.47.0 ...` for normal local onboarding commands. Explain before the first invocation that this downloads and executes the published GitHits CLI, including for detection. Proceed when the user's setup request or existing permission authorizes it; otherwise ask first. Preserve an explicitly requested version.
+- Use `npx -y githits@0.48.0 ...` for normal local onboarding commands. Explain before the first invocation that this downloads and executes the published GitHits CLI, including for detection. Proceed when the user's setup request or existing permission authorizes it; otherwise ask first. Preserve an explicitly requested version.
 - Do not use a globally installed `githits` binary for onboarding unless the user explicitly asks to test a local, dev, or pinned CLI build.
 - If the user explicitly asks for local/dev/pinned testing, preserve the command and environment they provide.
 - For explicit development testing, `GITHITS_ENV=dev` selects CLI/local MCP service defaults and a separate login namespace; use the same environment for login and verification. Unset or `prod` uses production. URL overrides remain independent; use `GITHITS_CODE_NAV_URL` instead of the removed `PKGSEER_URL`. This selector does not reconfigure hosted MCP connections or plugin endpoints.
 - Prefer `--json` for staged `init` commands because agents need stable fields.
-- Do not start `npx -y githits@0.47.0` as a background task. If `npx` fails because of network, DNS, or package-fetch errors, stop and report that GitHits CLI is unavailable.
+- Do not start `npx -y githits@0.48.0` as a background task. If `npx` fails because of network, DNS, or package-fetch errors, stop and report that GitHits CLI is unavailable.
 
 ## Execution Mode
 
 - Run onboarding commands inline in the current agent session.
 - For Codex and other agents with background/subagent capabilities, do not use subagents, background agents, background terminals, or long-running background tasks for onboarding.
 - Do not delegate `githits`, `npx`, `npm`, `codex`, `claude`, detection, login, or setup commands to subagents or background agents.
-- Do not start `npx -y githits@0.47.0 init --detect-agents --json` as a background task. Run it directly, wait for the result, and only continue after it returns.
+- Do not start `npx -y githits@0.48.0 init --detect-agents --json` as a background task. Run it directly, wait for the result, and only continue after it returns.
 - Do not run `pkill`, `ps`, process inspection, or package-source inspection as part of normal onboarding. If a command appears stuck, stop and report that official detection did not return.
 - These are short setup probes and must stay visible and sequential so the user can approve side effects and failures are easy to diagnose.
 - If official detection fails or appears stuck, do not inspect package internals, manually probe tools to infer install IDs, or ask the user to type inferred IDs. Report that official GitHits detection failed and offer to retry, switch setup scope, or stop.
@@ -73,27 +73,29 @@ staged setup and `--yes` preserve canonical connections and use local-first
 for new ones.
 
 For direct CLI use, choose the interactive CLI route instead of the staged
-MCP commands below. It installs only the code and package skills with their
-references, preserving existing MCP settings and other guidance. It offers
+MCP commands below. It installs the code and package skills with their
+references and adds a CLI instruction block to each selected tool's
+instruction file that has no GitHits block yet. It preserves existing MCP
+settings, other guidance and existing GitHits blocks. It offers
 sign-in and checks authentication even on unchanged reruns. Confirm both
 skills and sign-in before reporting readiness.
 
 Add the chosen selector to detection, installation and verification. Use
 `--no-guidance` throughout for plain MCP. For example, use
-`npx -y githits@0.47.0 init --project --remote --detect-agents --json` then,
-after approval, `npx -y githits@0.47.0 init --project --remote --install-agents <approved-ids> --json`.
+`npx -y githits@0.48.0 init --project --remote --detect-agents --json` then,
+after approval, `npx -y githits@0.48.0 init --project --remote --install-agents <approved-ids> --json`.
 The remaining examples omit selectors.
 
 Project-level detection:
 
 ```bash
-npx -y githits@0.47.0 init --project --detect-agents --json
+npx -y githits@0.48.0 init --project --detect-agents --json
 ```
 
 User-level detection:
 
 ```bash
-npx -y githits@0.47.0 init --detect-agents --json
+npx -y githits@0.48.0 init --detect-agents --json
 ```
 
 Run detection inline, not in a background terminal. Wait for JSON before continuing.
@@ -179,7 +181,7 @@ all four GitHits skills. The managed instruction block directs open-source
 dependency lookups to GitHits and keeps workspace, private and modified code
 inspection local. Use `--no-guidance` for requested MCP-only setup.
 
-If removal is requested, `npx -y githits@0.47.0 uninstall` can remove all four
+If removal is requested, `npx -y githits@0.48.0 uninstall` can remove all four
 skills even after remote setup. Use `--keep-guidance` to retain skills and instructions.
 Confirm scope first. Project cleanup and `--yes` cover the entire chosen scope.
 
@@ -193,16 +195,18 @@ not that block. Remote-only integrations do not run this local refresh.
 Project-level install:
 
 ```bash
-npx -y githits@0.47.0 init --project --install-agents <comma-separated-approved-ids> --json
+npx -y githits@0.48.0 init --project --install-agents <comma-separated-approved-ids> --json
 ```
 
 User-level install:
 
 ```bash
-npx -y githits@0.47.0 init --install-agents <comma-separated-approved-ids> --json
+npx -y githits@0.48.0 init --install-agents <comma-separated-approved-ids> --json
 ```
 
 Treat `success` and `already_configured` outcomes as usable. Report each `failed` outcome and retain sign-in steps for working connections. Interactive setup leaves disabled entries unchecked. Ask before re-enabling or removing one, then retry only that tool with the same scope and profile. Ask before repairing malformed entries. Keep configuration contents private. For project-level setup, remind the user that project-local MCP files may be committed.
+
+Claude Code with the GitHits plugin enabled at user scope reports `already_configured`: setup keeps the plugin, adds no separate MCP entry and still installs requested skills and instructions. Sign in by opening `/mcp` in Claude Code and authenticating the plugin's server. Uninstall leaves the plugin; remove it with `/plugin` in Claude Code if requested.
 
 Cursor is configured with the remote MCP at `https://mcp.githits.com`, not a local stdio command. An existing Cursor entry that runs `npx ... githits ... mcp start` is legacy and should become `needs_setup`; installing it migrates the entry to the remote URL.
 
@@ -227,7 +231,7 @@ For hosted-only setup, skip CLI login and proceed to host verification.
 Check auth state:
 
 ```bash
-npx -y githits@0.47.0 auth status
+npx -y githits@0.48.0 auth status
 ```
 
 Treat `Authenticated.`, `Authenticated (token refreshed).` and `Authenticated via environment variable.` as already signed in and skip launching login. Treat `Not authenticated.` and `Token expired.` as requiring login.
@@ -237,7 +241,7 @@ Explain: `I can start GitHits sign-in now. It may open a browser tab where you a
 Then run:
 
 ```bash
-npx -y githits@0.47.0 login
+npx -y githits@0.48.0 login
 ```
 
 Normal login opens the browser when possible and also prints a fallback sign-in URL.
@@ -255,7 +259,7 @@ parameters. Do not copy the URL into files or other services.
 If the browser cannot open automatically, or the session appears to be SSH/container/headless, use:
 
 ```bash
-npx -y githits@0.47.0 login --no-browser
+npx -y githits@0.48.0 login --no-browser
 ```
 
 With `--no-browser`, validate and surface the printed sign-in URL clearly using
@@ -268,7 +272,7 @@ Follow the CLI-emitted verification instruction for the selected setup scope, pr
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 
-For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `npx -y githits@0.47.0 auth status` or init detection alone.
+For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `npx -y githits@0.48.0 auth status` or init detection alone.
 
 If the Cursor `agent` CLI is available, verify Cursor directly:
 

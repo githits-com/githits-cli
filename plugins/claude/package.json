@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pins the GitHits CLI that the Claude plugin's skills run with npx.",
   "dependencies": {
-    "githits": "0.47.0"
+    "githits": "0.48.0"
   }
 }

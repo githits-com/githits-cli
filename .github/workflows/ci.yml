@@ -167,6 +167,21 @@ jobs:
       - name: Validate generated plugin assets
         run: bun run plugins:check
 
+      # Marketplace publishing needs no unresolved warning on Antigravity
+      # files. The payload holds no other tools' files, so strict mode applies.
+      - name: Validate the Antigravity plugin
+        env:
+          AGY_URL: https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22-5241614164164608/linux-x64/cli_linux_x64.tar.gz
+          AGY_SHA512: eeaee801572073a8fa8c1b9faaac62fd2d7e9b76e8b9bd27d5f14707cfa5c64ee8661e08e57ebba8a25efe0714c5fe9d029a29e0412c352eb6714c9699d1fb35
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/agy.tar.gz" "$AGY_URL"
+          echo "$AGY_SHA512  $RUNNER_TEMP/agy.tar.gz" | sha512sum -c -
+          mkdir -p "$RUNNER_TEMP/agy"
+          tar -xzf "$RUNNER_TEMP/agy.tar.gz" -C "$RUNNER_TEMP/agy" antigravity
+          "$RUNNER_TEMP/agy/antigravity" plugin validate --strict plugins/antigravity
+          # The repository root carries other tools' files, which warn by design.
+          "$RUNNER_TEMP/agy/antigravity" plugin validate .
+
       - name: Type check
         run: bun run typecheck
 
