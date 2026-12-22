@@ -1,7 +1,7 @@
 use super::SearchSyntax;
 use crate::{
     ToolError,
-    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
+    error::{source_auth, source_terms, source_transport},
 };
 use githits_api::SearchError;
 use serde_json::json;
@@ -56,11 +56,6 @@ pub(super) fn map(error: SearchError, status_request: bool, syntax: SearchSyntax
             ),
         })
     });
-    if code == "INVALID_ARGUMENT"
-        && let Some(action) = repository_url_validation_action(&problem.detail)
-    {
-        details["action"] = json!(action);
-    }
     if matches!(code, "BACKEND_ERROR" | "RATE_LIMITED" | "TIMEOUT") {
         details["graphqlCode"] = json!(problem.code);
         details["status"] = json!(problem.status);
@@ -96,8 +91,8 @@ mod tests {
     }
 
     #[test]
-    fn search_keeps_repository_url_validation_and_recovery() {
-        let detail = "targets[0].repo_url: must be a credential-free supported repository root URL without query, fragment or unsafe path segments.";
+    fn search_keeps_the_api_repository_guidance_without_repeating_it() {
+        let detail = "targets[0].repo_url: Repository URL must be a supported public URL. Use the HTTPS URL of the repository root or a public mirror on a supported host.";
         let error = map(
             problem(400, json!({"code":"VALIDATION_ERROR","detail":detail})),
             false,
@@ -107,8 +102,9 @@ mod tests {
         assert_eq!(error.message, detail);
         assert!(
             error
-                .text(60, None)
-                .contains("Check the repository's public HTTPS clone URL.")
+                .details
+                .as_ref()
+                .is_none_or(|details| details.get("action").is_none())
         );
     }
 

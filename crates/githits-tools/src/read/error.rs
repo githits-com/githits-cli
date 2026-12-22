@@ -2,7 +2,7 @@ use super::ReadSyntax;
 use crate::format::shell_quote;
 use crate::{
     ToolError,
-    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
+    error::{source_auth, source_terms, source_transport},
 };
 use githits_api::ReadError;
 use serde_json::json;
@@ -69,11 +69,6 @@ pub(super) fn map(
             ReadSyntax::Mcp => format!("Retry read with target={}.", json!(target)),
         })
     });
-    if code == "INVALID_ARGUMENT"
-        && let Some(action) = repository_url_validation_action(&problem.detail)
-    {
-        details["action"] = json!(action);
-    }
     if let Some(reason) = failure.exclusion_reason {
         details["exclusionReason"] = json!(reason);
     }
@@ -177,8 +172,8 @@ pub(super) fn list_command(prefix: &str) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn read_preserves_the_repository_validation_failure_and_next_step() {
-        let detail = "Repository target must be a supported public URL.";
+    fn read_preserves_the_api_repository_guidance_without_repeating_it() {
+        let detail = "git.example.org is not a supported repository host. Use the HTTPS URL of the repository root or a public mirror on a supported host.";
         let body = json!({"code":"VALIDATION_ERROR","detail":detail});
         let mut problem: githits_api::RepositoryProblem = serde_json::from_value(body).unwrap();
         problem.common.status = 400;
@@ -192,8 +187,9 @@ mod tests {
         assert_eq!(error.message, detail);
         assert!(
             error
-                .text(60, None)
-                .contains("Check the repository's public HTTPS clone URL.")
+                .details
+                .as_ref()
+                .is_none_or(|details| details.get("action").is_none())
         );
     }
 

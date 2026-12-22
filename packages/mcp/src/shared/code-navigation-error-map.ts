@@ -156,7 +156,7 @@ function classify(error: unknown): MappedError {
   }
   if (error instanceof CodeNavigationValidationError) {
     const message = normalizeBackendMessage(error.message);
-    const action = repositoryUrlValidationAction(message);
+    const action = repositoryUrlValidationAction(error.repositoryUrlRejection);
     return {
       code: "INVALID_ARGUMENT",
       message,
@@ -256,7 +256,9 @@ function classifyCodeDiffError(error: CodeDiffError): MappedError {
     case "RAW_DIFF_UNAVAILABLE":
       return build("RAW_DIFF_UNAVAILABLE", false);
     case "VALIDATION_ERROR": {
-      const action = repositoryUrlValidationAction(error.message);
+      const action = repositoryUrlValidationAction(
+        source?.repositoryUrlRejection,
+      );
       if (action) details.action = action;
       return build("INVALID_ARGUMENT", false);
     }

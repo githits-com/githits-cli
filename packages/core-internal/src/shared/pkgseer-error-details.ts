@@ -56,6 +56,28 @@ export function parsePkgseerErrorDetails(
   return details;
 }
 
+/**
+ * Why the backend rejected a repository URL. The host is admitted by the
+ * backend, so an unsupported host is distinct from a malformed URL.
+ */
+export type RepositoryUrlRejection = "unsupported_host" | "invalid_url";
+
+/** Classify repository URL validation from structured facts, never message text. */
+export function parseRepositoryUrlRejection(
+  extensions: Record<string, unknown> | undefined,
+): RepositoryUrlRejection | undefined {
+  if (
+    extensions?.code !== "VALIDATION_ERROR" ||
+    extensions.reason !== "invalid_format"
+  )
+    return undefined;
+  if (extensions.expected === "repository_root") return "invalid_url";
+  if (extensions.expected !== "public_repository_url") return undefined;
+  return extensions.detail === "host_not_allowed"
+    ? "unsupported_host"
+    : "invalid_url";
+}
+
 interface GraphQLError {
   extensions?: Record<string, unknown>;
 }
