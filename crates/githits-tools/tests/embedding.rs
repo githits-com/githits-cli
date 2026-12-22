@@ -978,6 +978,25 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         single.contains("Records: OSV registry (refresh partial)\n4 unresolved advisory checks")
     );
     assert!(!single.contains("Check current maintainer"));
+    // CLI readers get the advisory lookup; MCP and embedded text have no such command.
+    use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
+    for (report, details) in [
+        (&compact, "\nDetails: githits vulns A B C D"),
+        (&detailed, "\nDetails: githits vulns A B C D"),
+    ] {
+        let syntax_text = |syntax| {
+            format_text(
+                report,
+                TextOptions {
+                    vulnerability_syntax: Some(syntax),
+                    ..Default::default()
+                },
+            )
+        };
+        assert!(syntax_text(Cli).contains(details), "{}", syntax_text(Cli));
+        assert!(!syntax_text(Mcp).contains("Details: githits vulns"));
+        assert!(!format_text(report, TextOptions::default()).contains("githits vulns"));
+    }
     let text = format_pkg_info_batch(
         &[("npm:tiny", Ok(compact))],
         Format::Text,

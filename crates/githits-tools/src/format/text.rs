@@ -379,6 +379,7 @@ fn advisory_coverage(
         return Vec::new();
     };
     let gaps = security.coverage_gaps.as_deref().unwrap_or_default();
+    let cli = syntax == Some(crate::VulnerabilitySyntax::Cli);
     let mut lines = crate::vulnerabilities::source_checks::lines(
         &security.source_checks,
         verbose,
@@ -408,7 +409,7 @@ fn advisory_coverage(
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
         lines.extend(
-            crate::vulnerabilities::compact_coverage_gaps(gaps, false)
+            crate::vulnerabilities::compact_coverage_gaps(gaps, cli)
                 .iter()
                 .map(|line| wrap(line, width, true)),
         );
@@ -423,6 +424,19 @@ fn advisory_coverage(
         if !lines.contains(&line) {
             lines.push(line);
         }
+    }
+    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
+    let mut ids: Vec<&str> = Vec::new();
+    for id in gaps.iter().filter_map(|gap| gap.advisory_id.as_deref()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if cli && !ids.is_empty() {
+        lines.push(format!(
+            "Details: {}",
+            crate::vulnerabilities::advisory_lookup_command(&ids)
+        ));
     }
     if gaps.is_empty() && security.assessment_complete == Some(false) {
         let unsupported = security.assessment_status == "unsupported";

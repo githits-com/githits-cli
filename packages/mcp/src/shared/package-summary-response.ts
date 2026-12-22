@@ -37,7 +37,10 @@ import {
   corpusEvidence,
   formatCorpusChecks,
 } from "./advisory-corpus.js";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  advisoryLookupCommand,
+  formatCompactCoverageGaps,
+} from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
@@ -618,7 +621,10 @@ function formatAdvisoryCoverage(
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
   ) {
-    for (const line of formatCompactCoverageGaps(assessment.coverageGaps))
+    for (const line of formatCompactCoverageGaps(
+      assessment.coverageGaps,
+      surface === "cli",
+    ))
       lines.push(wrapText(line, width));
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
@@ -630,6 +636,14 @@ function formatAdvisoryCoverage(
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
+    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
+    const ids = [
+      ...new Set(
+        assessment.coverageGaps.flatMap((gap) => gap.advisoryId ?? []),
+      ),
+    ];
+    if (surface === "cli" && ids.length)
+      lines.push(`Details: ${advisoryLookupCommand(ids)}`);
   } else if (assessment.assessmentComplete === false) {
     const reasons = assessmentExplanations(
       (assessment.assessmentReasons ?? []).filter(
