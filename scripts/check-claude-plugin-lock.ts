@@ -33,7 +33,8 @@ const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 export interface ClaudePluginLockCheckDeps {
   version: () => Promise<string>;
-  committedLock: () => Promise<string>;
+  /** The committed lock text, or null when the file is missing. */
+  committedLock: () => Promise<string | null>;
   publishedIntegrity: (version: string) => Promise<string | null>;
   packedIntegrity: () => Promise<string>;
   buildLock: (
@@ -58,12 +59,15 @@ export async function checkClaudePluginLock(
 ): Promise<ClaudePluginLockCheck> {
   const version = await deps.version();
   const lock = await deps.committedLock();
-  const reasons = validateClaudePluginLock(lock, version).map(
-    (problem) => `${CLAUDE_PLUGIN_LOCK_PATH} ${problem}`,
-  );
+  const reasons =
+    lock === null
+      ? [`${CLAUDE_PLUGIN_LOCK_PATH} is missing`]
+      : validateClaudePluginLock(lock, version).map(
+          (problem) => `${CLAUDE_PLUGIN_LOCK_PATH} ${problem}`,
+        );
   const published = await deps.publishedIntegrity(version);
   const source: ClaudePluginLockSource = published ? "registry" : "pack";
-  if (reasons.length === 0) {
+  if (lock !== null && reasons.length === 0) {
     const expected = published ?? (await deps.packedIntegrity());
     const locked = lockedGithitsIntegrity(lock);
     if (locked !== expected) {
@@ -120,11 +124,29 @@ function parseOut(args: string[]): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
+async function readCommittedLock(): Promise<string | null> {
+  try {
+    return await readFile(join(ROOT, CLAUDE_PLUGIN_LOCK_PATH), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Add a section to the GitHub job summary when CI provides one. */
+async function summarize(text: string): Promise<void> {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  await appendFile(
+    process.env.GITHUB_STEP_SUMMARY,
+    `## Claude plugin lock\n\n\`\`\`text\n${text}\n\`\`\`\n`,
+  );
+}
+
 async function main(): Promise<void> {
   const out = parseOut(process.argv.slice(2));
   const check = await checkClaudePluginLock({
     version: rootVersion,
-    committedLock: () => readFile(join(ROOT, CLAUDE_PLUGIN_LOCK_PATH), "utf8"),
+    committedLock: readCommittedLock,
     publishedIntegrity,
     packedIntegrity,
     buildLock: buildClaudePluginLock,
@@ -146,18 +168,15 @@ async function main(): Promise<void> {
     out ? process.env.GITHUB_RUN_ID : undefined,
   );
   console.error(message);
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    await appendFile(
-      process.env.GITHUB_STEP_SUMMARY,
-      `## Claude plugin lock\n\n\`\`\`text\n${message}\n\`\`\`\n`,
-    );
-  }
+  await summarize(message);
   process.exitCode = 1;
 }
 
 if (import.meta.main) {
-  main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : error);
+  main().catch(async (error: unknown) => {
+    const message = `The Claude plugin lock check could not finish:\n${error instanceof Error ? error.message : String(error)}`;
+    console.error(message);
+    await summarize(message).catch(() => {});
     process.exitCode = 1;
   });
 }

@@ -22,8 +22,9 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
   merging and identify that PR by number, URL, or an otherwise unambiguous
   reference to the already-open PR.
 - Earlier requests for an end-to-end release do not satisfy the merge gate.
-  After opening the PR, report its URL and check status, then stop and ask for
-  merge approval. Do not enable auto-merge as a substitute for approval.
+  After opening the PR and pushing its preparation fixes (such as the
+  CI-attached Claude plugin lock), report its URL and check status, then stop
+  and ask for merge approval. Do not enable auto-merge as a substitute for approval.
 - Immediately before merging, fetch `origin/main` and tags again. Compare the
   PR head and base with the reviewed commits. If main advanced, review every
   intervening change and reconcile new fragments against the last published

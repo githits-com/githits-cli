@@ -51,8 +51,12 @@ export async function publishedIntegrity(
     if (/\bE404\b/.test(stderr)) return null;
     throw new Error(`npm view githits@${version} failed:\n${stderr.trim()}`);
   }
-  // npm prints nothing for a version range that matches no release.
-  return stdout.trim() || null;
+  const integrity = stdout.trim();
+  // npm reports an unknown exact version as E404, so empty success is unexpected.
+  if (!integrity) {
+    throw new Error(`npm view githits@${version} returned no integrity`);
+  }
+  return integrity;
 }
 
 async function registryIntegrity(version: string): Promise<string> {

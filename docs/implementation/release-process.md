@@ -219,8 +219,9 @@ shape during development, and require release sections for the versions
 currently declared in both public package manifests. A version bump without a
 matching changelog section must fail before release.
 
-After validation, commit and push the preparation and open the release PR.
-Report its URL and check status, then stop. Merge only after receiving separate,
+Preparation ends when the release PR is open and its preparation fixes, such
+as the CI-attached Claude plugin lock, are pushed. Report its URL and check
+status, then stop. Merge only after receiving separate,
 explicit human approval given after the release PR exists and identifying that
 PR. Earlier release requests do not count as merge approval, and auto-merge
 must not be enabled as a substitute.

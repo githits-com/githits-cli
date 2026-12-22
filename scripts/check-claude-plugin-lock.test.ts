@@ -5,6 +5,7 @@ import {
   describeStaleLock,
 } from "./check-claude-plugin-lock.js";
 import { githitsTarballUrl } from "./claude-plugin-lock.js";
+import { publishedIntegrity } from "./verify-claude-plugin-lock.js";
 
 const LOCKED =
   "sha512-NRSviN+wohGbHngyFcWcY/BxomB3ZH1FsanSSrHzEplGUbXnl/7iuN/goX675mejmaCcJOJxtioadcr1EDCeSw==";
@@ -100,6 +101,20 @@ describe("checkClaudePluginLock", () => {
     });
   });
 
+  it("builds a lock when none is committed", async () => {
+    const packedIntegrity = mock(async () => LOCKED);
+    const result = await checkClaudePluginLock(
+      deps({ committedLock: async () => null, packedIntegrity }),
+    );
+    expect(result).toMatchObject({
+      status: "stale",
+      source: "pack",
+      reasons: ["plugins/claude/package-lock.json is missing"],
+      expectedLock: "pack:1.2.3",
+    });
+    expect(packedIntegrity).not.toHaveBeenCalled();
+  });
+
   it("propagates registry failures instead of treating them as unpublished", async () => {
     await expect(
       checkClaudePluginLock(
@@ -137,5 +152,55 @@ describe("describeStaleLock", () => {
     expect(
       describeStaleLock({ ...stale, source: "registry" }, undefined),
     ).toContain("generate-claude-plugin-lock.ts --source registry");
+  });
+});
+
+describe("publishedIntegrity", () => {
+  async function withNpmView<T>(
+    result: { code: number; stdout: string; stderr: string },
+    run: () => Promise<T>,
+  ): Promise<T> {
+    const original = Bun.spawn;
+    (Bun as { spawn: unknown }).spawn = () => ({
+      exited: Promise.resolve(result.code),
+      stdout: new Response(result.stdout).body,
+      stderr: new Response(result.stderr).body,
+    });
+    try {
+      return await run();
+    } finally {
+      (Bun as { spawn: unknown }).spawn = original;
+    }
+  }
+
+  it("returns the published integrity", async () => {
+    expect(
+      await withNpmView({ code: 0, stdout: `${LOCKED}\n`, stderr: "" }, () =>
+        publishedIntegrity("1.2.3"),
+      ),
+    ).toBe(LOCKED);
+  });
+
+  it("treats only E404 as unpublished", async () => {
+    expect(
+      await withNpmView(
+        { code: 1, stdout: "", stderr: "npm error code E404\n" },
+        () => publishedIntegrity("1.2.3"),
+      ),
+    ).toBeNull();
+    await expect(
+      withNpmView(
+        { code: 1, stdout: "", stderr: "npm error code ETIMEDOUT\n" },
+        () => publishedIntegrity("1.2.3"),
+      ),
+    ).rejects.toThrow("npm view githits@1.2.3 failed");
+  });
+
+  it("rejects an empty successful lookup", async () => {
+    await expect(
+      withNpmView({ code: 0, stdout: "", stderr: "" }, () =>
+        publishedIntegrity("1.2.3"),
+      ),
+    ).rejects.toThrow("returned no integrity");
   });
 });
