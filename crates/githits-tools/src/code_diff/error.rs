@@ -1,7 +1,7 @@
 use super::Syntax;
 use crate::{
     ToolError,
-    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
+    error::{source_auth, source_terms, source_transport},
 };
 use githits_api::{CodeDiffError, CodeDiffRefAlternative, CodeDiffSide};
 use serde_json::{Value, json};
@@ -35,11 +35,6 @@ pub(super) fn map(error: CodeDiffError, syntax: Syntax) -> ToolError {
         _ => "BACKEND_ERROR",
     };
     let mut details = json!({});
-    if code == "INVALID_ARGUMENT"
-        && let Some(action) = repository_url_validation_action(&common.detail)
-    {
-        details["action"] = json!(action);
-    }
     if let (Some(from), Some(to)) = (&problem.from_resolution, &problem.to_resolution) {
         // Partial errors preserve the service enums. Successful diff JSON uses
         // the lower-case presentation vocabulary instead.

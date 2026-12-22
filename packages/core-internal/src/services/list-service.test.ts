@@ -1606,3 +1606,47 @@ describe("list zero-wait indexing metadata", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("repository URL validation facts", () => {
+  it("keeps the structured rejection on list errors", async () => {
+    const malformed = {
+      code: "VALIDATION_ERROR",
+      reason: "invalid_format",
+      expected: "public_repository_url",
+      retryable: false,
+    };
+    for (const [extensions, expected] of [
+      [
+        {
+          ...malformed,
+          detail: "host_not_allowed",
+          received: "git.example.org",
+        },
+        "unsupported_host",
+      ],
+      [malformed, "invalid_url"],
+      [{ code: "VALIDATION_ERROR" }, undefined],
+    ] as const) {
+      const fetchFn = mock(() =>
+        Promise.resolve(
+          jsonResponse({ errors: [{ message: "Rejected.", extensions }] }),
+        ),
+      );
+      const service = new ListServiceImpl(
+        ENDPOINT,
+        createMockTokenProvider(),
+        asFetchFn(fetchFn),
+      );
+      const thrown = await service
+        .list({
+          target: "https://git.example.org/a/b",
+          includeDetailedFields: false,
+        })
+        .catch((error: unknown) => error);
+      expect(thrown).toBeInstanceOf(ListGraphQLError);
+      expect((thrown as ListGraphQLError).repositoryUrlRejection).toBe(
+        expected,
+      );
+    }
+  });
+});

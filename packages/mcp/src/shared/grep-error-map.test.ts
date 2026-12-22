@@ -8,6 +8,44 @@ import {
 import { mapGrepError } from "./grep-error-map.js";
 
 describe("unified grep errors", () => {
+  it("chooses repository URL next steps from structured facts, not message text", () => {
+    const url = {
+      code: "VALIDATION_ERROR",
+      reason: "invalid_format",
+      expected: "public_repository_url",
+      retryable: false,
+      target_index: 0,
+    };
+    const cases = [
+      [
+        "git.example.org is not a supported repository host.",
+        { ...url, detail: "host_not_allowed", received: "git.example.org" },
+        "If the repository has a public mirror on a supported host, use the mirror's URL.\nTo request support for this host, contact support@githits.com.",
+      ],
+      [
+        "Repository target must be a supported public URL.",
+        url,
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+      [
+        "Repository target must include a public repository root.",
+        { ...url, expected: "repository_root" },
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+      ],
+      [
+        "Repository target must be a supported public URL.",
+        { code: "VALIDATION_ERROR" },
+        undefined,
+      ],
+    ] as const;
+    for (const [message, extensions, action] of cases) {
+      const mapped = mapGrepError(new GrepGraphQLError(message, extensions));
+      expect(mapped.code).toBe("INVALID_ARGUMENT");
+      expect(mapped.message).toBe(message);
+      expect(mapped.details?.action).toBe(action);
+    }
+  });
+
   it("uses the same one-based labels for unnamed preparation targets without changing raw indices", () => {
     const issues = [
       { input_index: 0, reason: "repository_indexing", retryable: true },

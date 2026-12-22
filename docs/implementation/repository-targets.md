@@ -13,6 +13,19 @@ requests. Unified locator inputs can also pass these forms to the backend.
 Generic HTTPS origins omit explicit ports. Existing provider grammar covers
 compatibility exceptions and specific path diagnostics.
 
+When the backend rejects a repository URL, TypeScript clients keep its message
+and choose the next step from structured `VALIDATION_ERROR` facts, never from
+the message text. With `reason: invalid_format`, `detail: host_not_allowed`
+marks an unsupported host: the URL may be correct, so the action suggests a
+public mirror or a support request. Otherwise `expected: public_repository_url`
+or `expected: repository_root` marks a malformed URL, and the action asks the
+caller to check the repository's HTTPS clone URL.
+`parseRepositoryUrlRejection()` in core-internal owns the classification;
+`repositoryUrlValidationAction()` in the MCP package owns the wording. The
+native client receives only the public API problem, which carries the code and
+the API's own appended guidance but no reason, so it keeps that detail as is
+and adds no repository action.
+
 | Provider | Compact form | Full URL | Compatibility |
 | --- | --- | --- | --- |
 | GitHub | `github:owner/repo` | `https://github.com/owner/repo` | `github.com/owner/repo` shorthand and HTTP |

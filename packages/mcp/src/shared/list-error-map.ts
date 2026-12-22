@@ -196,7 +196,9 @@ function mapGraphQLError(
     case "PACKAGE_INDEXING":
       return build("INDEXING", true);
     case "VALIDATION_ERROR": {
-      const action = repositoryUrlValidationAction(error.message);
+      const action = repositoryUrlValidationAction(
+        error.repositoryUrlRejection,
+      );
       if (action)
         return build("INVALID_ARGUMENT", false, error.message, { action });
       return build(

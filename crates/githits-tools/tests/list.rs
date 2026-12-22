@@ -637,3 +637,61 @@ async fn list_indexing_uses_structured_duration_and_alternatives() {
         }
     }
 }
+
+/// The public API problem has no structured reason for a rejected repository
+/// URL; it appends its own guidance, which the client must not repeat.
+#[tokio::test]
+async fn validation_keeps_the_api_guidance_and_adds_only_the_cursor_retry() {
+    const GUIDANCE: &str =
+        "Use the HTTPS URL of the repository root or a public mirror on a supported host.";
+    for (detail, after) in [
+        (
+            format!("git.example.org is not a supported repository host. {GUIDANCE}"),
+            None,
+        ),
+        (
+            format!("Repository target must be a supported public URL. {GUIDANCE}"),
+            None,
+        ),
+        (
+            "Repository target must include a public repository root.".to_owned(),
+            None,
+        ),
+        ("limit: must be at most 1000.".to_owned(), Some("fixture")),
+    ] {
+        let target = "https://git.example.org/a/b";
+        let api = Inventory {
+            expected: match after {
+                Some(after) => json!({"target":target, "after":after, "wait_timeout_ms":0}),
+                None => json!({"target":target, "wait_timeout_ms":0}),
+            },
+            response: Err(json!({"status":400,"code":"VALIDATION_ERROR","detail":detail})),
+        };
+        let args = match after {
+            Some(after) => json!({"target":target, "after":after, "wait_timeout_ms":0}),
+            None => json!({"target":target, "wait_timeout_ms":0}),
+        };
+        let error = input(args)
+            .prepare(ListSyntax::Cli)
+            .unwrap()
+            .run(&api, options(ListSyntax::Cli, false))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert!(!error.retryable);
+        assert!(!error.message.contains("Correct the request and try again."));
+        if after.is_some() {
+            assert_eq!(
+                error.message,
+                format!(
+                    "{detail} Retry once without `after`; if validation still fails, correct the request."
+                )
+            );
+        } else {
+            assert_eq!(error.message, detail);
+        }
+        let details = error.details.as_ref().unwrap();
+        assert_eq!(details["graphqlCode"], "VALIDATION_ERROR");
+        assert!(details.get("action").is_none());
+    }
+}
