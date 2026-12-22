@@ -947,12 +947,14 @@ describe("direct vulnerability batches", () => {
       expect(text).toContain("Inspected version unconfirmed");
       expect(text).toContain("Inspected version: 1.0");
       expect(text).toContain("unsupported");
-      expect(text).toContain("GHSA-1 | unknown | CVSS 8 | malicious");
+      expect(text).toContain("  MALWARE | high  GHSA-1  [unknown]");
       expect(text.split("https://example.test/1")).toHaveLength(2);
       expect(text.includes("CVE-1")).toBe(verbose);
       expect(text).toContain("Example title");
-      expect(text).toContain("Source-reported fixes: 1.1, 1.5.2");
-      expect(text).toContain("Verified upgrades: 2.0");
+      expect(text).toMatch(/fixed in +1\.1, 1\.5\.2 \(source-reported\)/);
+      expect(text).toContain(
+        '  Verified upgrade: 2.0\n  pkg_upgrade_review registry="npm" package_name="demo" current_version="1.0" target_version="2.0"',
+      );
       expect(text).toContain("Check upstream");
     }
   });

@@ -863,9 +863,10 @@ githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
-order. Batches check direct findings only. Use `--verbose` for aliases and
-coverage details or `--json` for the full results. Run a single package
-separately for filters, bundled evidence, `--details` or `--transitive`.
+order and include direct findings, bundled component summaries and upgrade
+guidance. Use `--verbose` for aliases and coverage details or `--json` for
+structured results. Run a single package for filters, detailed bundled
+evidence, `--details` or `--transitive`.
 
 Text shows the inspected version when it differs from your request.
 In JSON, `results[].target` keeps your input and `assessment.version` identifies
@@ -959,7 +960,7 @@ that boundary.
 
 For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. The version goes to the backend with its revision suffix. A bare version and an omitted version also work. vcpkg advisory coverage is partial and transitive vulnerability analysis is unavailable for vcpkg.
 
-**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Compact summaries that exceed the terminal width wrap beneath the advisory metadata.
+**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Advisory, bundled-advisory and dependency titles always take their own indented row beneath the advisory metadata, wrapped to the terminal width, so rows scan the same at any width. Detail rows such as `fixed in`, `matched` and `aliases` wrap under their value column and break only between list items.
 
 **No direct findings.** The default report scopes the result to known direct advisories. A versioned check cites one example from up to three exclusions, preferring a source-reported fix matching this version. Verbose mode expands the sample. The release report shows local corpus results and scoped refresh times when supplied. Older endpoints leave coverage and freshness unknown. Unknown, unsupported and missing assessments retain their uncertainty. Use `--scope non_affecting` to list excluded advisories. Filtered results apply only to the requested filter.
 

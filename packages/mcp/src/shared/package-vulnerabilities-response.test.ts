@@ -863,9 +863,27 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       const output = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
       });
-      expect(output.split("\n")).toContain(
+      const ids = Array.from(
+        { length: count },
+        (_, index) => `CVE-fixture-${index + 1}`,
+      );
+      const lines = output.split("\n");
+      const row = lines.indexOf(
         `  ${label}: Fix status uncertain. Check affected releases or patch history.`,
       );
+      expect(row).toBeGreaterThan(0);
+      // The CLI names every grouped advisory in one lookup on its own row.
+      expect(lines[row + 1]).toBe(`  Details: githits vulns ${ids.join(" ")}`);
+      const mcp = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+        surface: "mcp",
+      });
+      expect(mcp).not.toContain("Details:");
+      const verbose = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+        verbose: true,
+      }).split("\n");
+      expect(verbose).toContain("Details: githits vulns CVE-fixture-1");
     },
   );
 
@@ -1298,7 +1316,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const historicalLines = lines
       .slice(headlineIndex + 1)
       .filter((line) => line.startsWith(" "));
+    // Dependency titles take their own row under the coordinate too.
+    expect(lines[headlineIndex]).not.toContain("High body-parser issue");
     expect(historicalLines).toEqual([
+      "            High body-parser issue",
       "            advisory ranges >= 1.0.0, < 1.20.3",
       "            advisory fixes  1.20.3, 2.0.0",
       "            aliases         CVE-history, GHSA-history",
@@ -2073,6 +2094,74 @@ describe("unrated severity column", () => {
   });
 });
 
+describe("advisory detail rows wrap at narrow widths", () => {
+  function narrowFixture(): VulnerabilityReport {
+    const fixture = structuredClone(defaultVulnerabilityReport);
+    const advisory = fixture.security?.vulnerabilities?.[1];
+    if (advisory) {
+      advisory.fixedInVersions = ["4.18.2", "5.0.0-beta.1", "5.0.1"];
+      advisory.aliases = ["CVE-2024-4242", "CVE-2024-4243", "CVE-2024-4244"];
+    }
+    return fixture;
+  }
+
+  it("hangs wrapped fixes under the value column in compact text", () => {
+    const lines = formatPackageVulnerabilitiesTerminal(narrowFixture(), {
+      useColors: false,
+      terminalWidth: 40,
+    }).split("\n");
+    const fixed = lines.findIndex((line) =>
+      line.startsWith("    fixed in 4.18.2"),
+    );
+    expect(lines.slice(fixed, fixed + 2)).toEqual([
+      "    fixed in 4.18.2, 5.0.0-beta.1",
+      "             5.0.1 (source-reported)",
+    ]);
+  });
+
+  it("hangs wrapped fixes and aliases under the value column in verbose text", () => {
+    const lines = formatPackageVulnerabilitiesTerminal(narrowFixture(), {
+      useColors: false,
+      verbose: true,
+      terminalWidth: 40,
+    }).split("\n");
+    const fixed = lines.findIndex((line) =>
+      line.startsWith("    fixed in     4.18.2"),
+    );
+    expect(lines.slice(fixed, fixed + 2)).toEqual([
+      "    fixed in     4.18.2, 5.0.0-beta.1",
+      "                 5.0.1 (source-reported)",
+    ]);
+    const aliases = lines.findIndex((line) =>
+      line.startsWith("    aliases      CVE-2024-4242"),
+    );
+    expect(lines.slice(aliases, aliases + 3)).toEqual([
+      "    aliases      CVE-2024-4242",
+      "                 CVE-2024-4243",
+      "                 CVE-2024-4244",
+    ]);
+  });
+});
+
+it("wraps coloured and plain detail rows at the same place", () => {
+  const fixture = structuredClone(defaultVulnerabilityReport);
+  const advisory = fixture.security?.vulnerabilities?.[1];
+  if (advisory) {
+    advisory.affectedVersionRanges = ["<1", "<2", "<3", "<4", "<5", "<6"];
+    advisory.affectedVersionRangesCount = 6;
+  }
+  const render = (useColors: boolean) =>
+    formatPackageVulnerabilitiesTerminal(fixture, {
+      useColors,
+      terminalWidth: 50,
+    });
+  const plain = render(false);
+  expect(plain).toContain(
+    "    affected <1, <2, <3, <4, ... (+2 more; use -v)\n",
+  );
+  expect(stripAnsi(render(true))).toBe(plain);
+});
+
 describe("affected-range cap adapts to terminal width", () => {
   function buildManyRangesFixture(rangeCount: number): VulnerabilityReport {
     const fixture = structuredClone(defaultVulnerabilityReport);
@@ -2189,7 +2278,10 @@ describe("direct assessment evidence", () => {
     expect(text).toContain("[unknown]");
     expect(text).not.toContain("[non-affecting]");
     expect(text).toContain("Advisory range could not be evaluated");
-    expect(text).toContain("Advisory has no affected ranges");
+    // Long reasons wrap under the value column.
+    expect(text).toContain(
+      "    reason   Advisory range could not be evaluated; Advisory has no affected\n             ranges\n",
+    );
     expect(text).not.toContain("FUTURE_REASON");
   });
   it("explains an unknown row with only an unfamiliar reason and no completeness field", () => {

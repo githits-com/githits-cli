@@ -68,7 +68,7 @@ For \`research\`: Ask for missing information; sources are included. Use and cit
 
 A Research rate limit applies across questions/targets: wait the returned delay; do not retry daily limits before reset. Otherwise retrieve only a specific remaining gap. Correct invalid arguments before retrying; never repeat an unchanged invalid call.
 
-If the \`pkg_vulns\` schema includes \`targets\`, check up to 30 exact releases together for direct findings. Otherwise use one \`target\` per call. Each position costs one lookup. Use \`target\` for prefixes, filters, details or transitive checks.
+If the \`pkg_vulns\` schema includes \`targets\`, check up to 30 exact releases together for direct findings and bundled components. Otherwise use one \`target\` per call. Each position costs one lookup. Use \`target\` for prefixes, filters, bundled evidence, details or transitive checks.
 
 Use package facts directly. Preserve unknown assessments and coverage limits. Start upgrades with \`pkg_upgrade_review\`; add source/changelog detail only for gaps. Reviews do not authorize modifications. For authorized upgrades, preserve original source/lockfiles; compare the same affected behavior before and after, including untested and omitted/null-input paths. Use isolated fixtures without credentials or production data. Passing tests alone does not prove compatibility.`;
 

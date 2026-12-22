@@ -1,7 +1,42 @@
 import type { VulnerabilityCoverageGap } from "@githits/core-internal";
+import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
-type GapGuidance = Omit<VulnerabilityCoverageGap, "check">;
+type GapGuidance = Omit<
+  VulnerabilityCoverageGap,
+  "check" | "advisoryId" | "retryAt"
+> & { advisoryId?: string | null; retryAt?: string | null };
+
+/**
+ * CLI lookup for advisory IDs named by unresolved checks. MCP has no
+ * advisory lookup tool, so MCP callers pass no lookup.
+ */
+export function advisoryLookupCommand(ids: readonly string[]): string {
+  const separator = ids.some((id) => id.startsWith("-")) ? "-- " : "";
+  return `githits vulns ${separator}${ids.map(quoteCliArg).join(" ")}`;
+}
+
+/** A separate row keeps the command whole on wide terminals. */
+function lookupLines(
+  ids: readonly string[],
+  lookup: boolean,
+  indent: string,
+): string[] {
+  return lookup && ids.length
+    ? [`${indent}Details: ${advisoryLookupCommand(ids)}`]
+    : [];
+}
+
+export function formatVerboseCoverageGaps(
+  gaps: readonly GapGuidance[],
+  lookup = false,
+): string[] {
+  return gaps.flatMap((gap) => [
+    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !gap.message.includes(gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
+    ...(gap.retryAt ? [`Scheduled retry: ${gap.retryAt}`] : []),
+    ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
+  ]);
+}
 
 export const COMPACT_ADVISORY_ID_LIMIT = 3;
 export function formatAdvisoryIds(ids: readonly string[]): string {
@@ -72,6 +107,7 @@ const COMPACT_GAP_WORDING = new Map<string, GapWording>([
 
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
+  lookup = false,
 ): string[] {
   const byAdvisory = new Map<string, GapGuidance[]>();
   const reportWide = new Set<string>();
@@ -106,7 +142,7 @@ export function formatCompactCoverageGaps(
     const list = formatAdvisoryIds(ids);
     const label =
       ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
-    lines.push(`  ${label}: ${guidance}`);
+    lines.push(`  ${label}: ${guidance}`, ...lookupLines(ids, lookup, "  "));
   }
   return lines.concat([...reportWide].sort());
 }
@@ -115,7 +151,7 @@ function compactGapMessage(gap: GapGuidance): string {
   const { advisoryId, message } = gap;
   if (!advisoryId) return message;
   // Bundled Git checks share a reason code but carry the specific causes in prose.
-  if (gap.reason === "bundled_git_scope_unresolved") {
+  if (gap.reason.toLowerCase() === "bundled_git_scope_unresolved") {
     const current = `GitHits could not tell whether ${advisoryId} affects the bundled code. `;
     if (message.startsWith(current)) {
       return `Bundled code match unresolved. ${message.slice(current.length)}`;
@@ -149,7 +185,7 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
     a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
   );
   for (const gap of ordered) {
-    const known = COMPACT_GAP_WORDING.get(gap.reason);
+    const known = COMPACT_GAP_WORDING.get(gap.reason.toLowerCase());
     const retry = gap.retryAt && compactRetryTime(gap.retryAt);
     if (known && !retry) {
       conditions.add(known.condition);

@@ -227,7 +227,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         None,
         true,
     );
-    let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
+    let api = Fixture::new([Ok(regular.clone()), Ok(combined.clone())]);
     let mut expanded = input("npm:fixture@2", Format::Json);
     expanded.verbose = Some(true);
     let report = expanded.prepare().unwrap().run(&api).await.unwrap().json();
@@ -282,6 +282,22 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         assert_eq!(calls[1].bundled_only, Some(true));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
     }
+    let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
+    let mut text = input("npm:fixture@2", Format::Text);
+    text.verbose = Some(true);
+    let text = text.prepare().unwrap().run(&api).await.unwrap().text(
+        githits_tools::VulnerabilityTextOptions {
+            syntax: githits_tools::VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 80,
+        },
+    );
+    // Bundled advisory titles take their own row, like direct findings.
+    assert!(
+        text.contains("    bundled | unscored\n      Finding summary\n"),
+        "{text}"
+    );
 
     let compact = Fixture::new([Ok(regular)]);
     let report = input("npm:fixture@2", Format::Json)
@@ -760,6 +776,91 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
+async fn narrow_detail_rows_hang_under_the_value_column() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut wide = row("GHSA-wide");
+    wide["fixed_in_versions"] = json!(["4.18.2", "5.0.0-beta.1", "5.0.1"]);
+    wide["aliases"] = json!(["CVE-2024-4242", "CVE-2024-4243", "CVE-2024-4244"]);
+    let mut regular = page(&[wide], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = |verbose| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose,
+            color: false,
+            width: 40,
+        })
+    };
+    let compact = text(false);
+    assert!(
+        compact
+            .contains("    fixed in 4.18.2, 5.0.0-beta.1\n             5.0.1 (source-reported)\n"),
+        "{compact}"
+    );
+    let verbose = text(true);
+    assert!(
+        verbose.contains(
+            "    fixed in     4.18.2, 5.0.0-beta.1\n                 5.0.1 (source-reported)\n"
+        ),
+        "{verbose}"
+    );
+    assert!(
+        verbose.contains(
+            "    aliases      CVE-2024-4242\n                 CVE-2024-4243\n                 CVE-2024-4244\n"
+        ),
+        "{verbose}"
+    );
+    // Styling must not change where a row wraps: the coloured range hint
+    // measures by its visible width.
+    let mut ranged = row("GHSA-ranges");
+    let ranges = json!(["<1", "<2", "<3", "<4", "<5", "<6"]);
+    ranged["matched_affected_version_ranges"] = ranges.clone();
+    ranged["affected_version_display"] = json!({"ranges":ranges,"total_count":6,"truncated":false});
+    let mut regular = page(&[ranged], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let styled = |color| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color,
+            width: 50,
+        })
+    };
+    let plain = styled(false);
+    assert!(
+        plain.contains("    matched  <1, <2, <3, <4, ... (+2 more; use -v)\n"),
+        "{plain}"
+    );
+    assert_eq!(strip_styles(&styled(true)), plain);
+}
+
+/// Remove SGR sequences so coloured and plain renders compare by content.
+fn strip_styles(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(char::is_ascii_alphabetic);
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
+}
+
+#[tokio::test]
 async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
@@ -1074,12 +1175,18 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
             .position(|line| line.contains("GHSA-gc5v"))
             .unwrap();
         assert!(lines[header].contains("[withdrawn]"));
+        // Short titles still take their own row, like wrapped ones.
         let active = lines
             .iter()
-            .find(|line| line.contains("GHSA-active"))
+            .position(|line| line.contains("GHSA-active"))
             .unwrap();
-        assert!(!active.contains("[withdrawn]"));
-        assert!(active.ends_with("Short summary"));
+        assert!(!lines[active].contains("[withdrawn]"));
+        assert!(
+            !lines[active].contains("Short summary"),
+            "{}",
+            lines[active]
+        );
+        assert_eq!(lines[active + 1], "    Short summary");
         assert_eq!(
             lines[header + 1..header + 3]
                 .iter()
@@ -1098,10 +1205,13 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
             width: 180,
             ..options
         });
-        assert!(
-            wide.lines()
-                .any(|line| line.contains("GHSA-gc5v") && line.contains(description))
-        );
+        let wide: Vec<_> = wide.lines().collect();
+        let wide_header = wide
+            .iter()
+            .position(|line| line.contains("GHSA-gc5v"))
+            .unwrap();
+        assert!(!wide[wide_header].contains(description));
+        assert_eq!(wide[wide_header + 1], format!("    {description}"));
     }
 }
 
@@ -1238,7 +1348,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             "by_severity":{"malware":0,"critical":0,"high":5,"medium":4,"low":4,"unrated":0},
             "entries":(0..5).map(|id|json!({
                 "registry":"npm","name":"dep","version":"1.0.0","osv_id":format!("GHSA-{id}"),
-                "severity_score":if id==0 {7.5} else {7.0},"severity_type":"CVSS_V3","assessment_status":"affected",
+                "summary":"Dependency title","severity_score":if id==0 {7.5} else {7.0},"severity_type":"CVSS_V3","assessment_status":"affected",
                 "assessment_reasons":["future_Reason"],"matched_affected_version_ranges":["<1.2.0"],
                 "fixed_in_versions":["1.20.3"],"nearest_fixed_version":"1.20.3",
                 "higher_fixed_versions":if id==0 {json!(["1.20.3","2.4.0"])}else{json!(["1.20.3"])},
@@ -1323,6 +1433,14 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(text.contains("verbose=true"), limit.is_some());
         assert!(text.contains("matched         <1.2.0"));
         assert!(text.contains("nearest fix     1.20.3"));
+        // Dependency titles take their own row under the coordinate.
+        let lines: Vec<_> = text.lines().collect();
+        let headline = lines
+            .iter()
+            .position(|line| line.contains("dep@1.0.0") && line.contains("GHSA-0"))
+            .unwrap();
+        assert!(!lines[headline].contains("Dependency title"));
+        assert_eq!(lines[headline + 1], "            Dependency title");
         assert_eq!(affected["fixedIn"], json!(["1.20.3"]));
         assert_eq!(
             affected["fixVersionsAboveResolved"],
@@ -1692,7 +1810,7 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
                 syntax,
                 verbose: false,
                 color: false,
-                width: 48,
+                width: 50,
             });
             assert!(text.contains(&action), "{text}");
         }
