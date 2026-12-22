@@ -8,6 +8,7 @@ import {
   MalformedGrepResponseError,
   parseIndexingDurationEstimate,
   parsePkgseerErrorDetails,
+  parseRepositoryUrlRejection,
   parseVersionRefRecovery,
 } from "@githits/core-internal";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
@@ -162,7 +163,9 @@ export function mapGrepError(error: unknown): MappedError {
       if (hints.length) details.hint = hints.join("\n");
     }
     if (code === "INVALID_ARGUMENT") {
-      const action = repositoryUrlValidationAction(error.message);
+      const action = repositoryUrlValidationAction(
+        parseRepositoryUrlRejection(ext),
+      );
       if (action) details.action = action;
     }
     if (graphqlCode === "GREP_CURSOR_INVALID")
