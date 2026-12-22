@@ -13,14 +13,14 @@ are historical records and change only to correct blatant factual errors.
 
 ### Changed
 
-- **Vulnerability report layout** - Batch reports group each package's findings and upgrade guidance under its heading. Advisory titles use their own lines in single and batch reports, and long fix, range and alias lists wrap in narrow terminals. Unresolved checks in `githits pkg vulns` and `githits pkg info` include a `githits vulns <ID>` command for the advisory.
+- **Vulnerability report layout** - Batch reports group each package's findings and upgrade guidance under its heading. Advisory titles use their own lines in single and batch reports, and long fix, range and alias lists wrap in narrow terminals. Batch reports show advisory sources next to the finding or in a numbered source list. Unresolved checks in `githits pkg vulns` and `githits pkg info` include a `githits vulns <ID>` command for the advisory.
 - **Pinned CLI in the Claude plugin** - The Claude Code plugin's CLI skills run the GitHits CLI at the plugin's own version (`npx -y githits@<version>`) instead of the latest release. The plugin ships a lockfile, so Claude Code installs that exact CLI and its dependencies, with install scripts disabled, when the plugin is installed or updated. Other agents' skills are unchanged.
 - **Claude plugin lock check in CI** - CI checks the Claude plugin's lockfile against the published CLI or the tarball prepared for release. If the lock is stale, the build fails and attaches the corrected lockfile with instructions for applying it.
 
 ### Fixed
 
 - **Bundled vulnerabilities in batch results** - `githits pkg vulns` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
-- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. For malformed URLs, GitHits points to the repository's HTTPS clone URL.
+- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
 
 ## [@githits/mcp 0.49.0] - 2026-12-22
 
@@ -35,7 +35,7 @@ are historical records and change only to correct blatant factual errors.
 ### Fixed
 
 - **Bundled vulnerabilities in batch results** - `pkg_vulns` with `targets` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
-- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code_diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. For malformed URLs, GitHits points to the repository's HTTPS clone URL.
+- **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code_diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
 
 ## [githits 0.48.0] - 2026-12-21
 
