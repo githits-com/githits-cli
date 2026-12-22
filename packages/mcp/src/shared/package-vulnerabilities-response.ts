@@ -31,6 +31,7 @@
 import type {
   AdvisoryPublication,
   BundledAdvisoryGroup,
+  FindingAnalysisError,
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
@@ -113,6 +114,8 @@ export interface LeanAdvisory {
   fixEvidence?: "source_reported" | "not_reported";
   /** Backend conclusion for the inspected package version, nulls omitted. */
   analysis?: ProjectedFindingAnalysis;
+  /** The backend failed to read `analysis`; the finding itself stands. */
+  analysisError?: FindingAnalysisError;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -238,6 +241,7 @@ export interface LeanBundledAdvisoryMatch {
 export interface LeanBundledAdvisory {
   id: string;
   analysis?: ProjectedFindingAnalysis;
+  analysisError?: FindingAnalysisError;
   severityScore?: number | null;
   severityType?: string | null;
   severityBand?: string;
@@ -905,7 +909,10 @@ function buildAdvisory(
   compact = false,
 ): LeanAdvisory {
   const analysis = normaliseFindingAnalysis(advisory.analysis);
-  const lean: LeanAdvisory = analysis ? { analysis } : {};
+  const lean: LeanAdvisory = {
+    ...(analysis && { analysis }),
+    ...(advisory.analysisError && { analysisError: advisory.analysisError }),
+  };
   if (
     advisory.relationship !== "RELATED" &&
     (advisory.assessmentStatus === "AFFECTED" ||
@@ -1046,6 +1053,7 @@ function buildBundledAdvisory(
     summary,
     advisoryPublications,
     analysis,
+    analysisError,
     publishedAt,
     modifiedAt,
     withdrawnAt,
@@ -1085,6 +1093,7 @@ function buildBundledAdvisory(
   return {
     id,
     ...(analysis && { analysis }),
+    ...(analysisError && { analysisError }),
     aliases,
     summary,
     advisoryPublications,
@@ -2285,6 +2294,7 @@ function formatBundledArtifacts(
         ...findingAnalysisLines(
           findingAnalysisRows(advisory.analysis, {
             verbose,
+            unavailable: !!advisory.analysisError,
             listedUrls: new Set(
               advisory.advisoryPublications?.map(({ url }) => url),
             ),
@@ -3312,6 +3322,7 @@ function formatAdvisoryLines(
     ...findingAnalysisLines(
       findingAnalysisRows(advisory.analysis, {
         verbose,
+        unavailable: !!advisory.analysisError,
         listedUrls: new Set(
           advisory.advisoryPublications?.map(({ url }) => url),
         ),

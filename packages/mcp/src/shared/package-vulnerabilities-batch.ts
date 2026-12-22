@@ -137,6 +137,7 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
   return {
     id: f.osvId,
     ...(analysis ? { analysis } : {}),
+    ...(f.analysisError ? { analysisError: f.analysisError } : {}),
     ...(f.aliases?.length ? { aliases: f.aliases } : {}),
     ...(title && !isPlaceholderSummary(title) ? { summary: title } : {}),
     ...(severityLabel && f.severityScore !== null

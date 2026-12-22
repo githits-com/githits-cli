@@ -55,7 +55,11 @@ import {
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
-import type { VulnerabilityFindingAnalysis } from "./finding-analysis.js";
+import {
+  analysisFieldError,
+  type FindingAnalysisError,
+  type VulnerabilityFindingAnalysis,
+} from "./finding-analysis.js";
 import {
   AuthenticationError,
   isTokenRefreshableError,
@@ -353,6 +357,8 @@ export interface PackageVersionIdentity {
 export interface VulnerabilityDetail {
   /** Backend conclusion for an inspected package version; null otherwise. */
   analysis?: VulnerabilityFindingAnalysis | null;
+  /** Set when the backend failed to read `analysis` for this finding. */
+  analysisError?: FindingAnalysisError;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -4048,8 +4054,31 @@ export class PackageIntelligenceServiceImpl
           throw malformedPackageBatch();
         const failures = new Map<number, Error>();
         for (const error of errors) {
-          const mapped = this.createGraphQLError([error]);
           const [root, index, field] = error.path ?? [];
+          // A failed analysis read leaves its finding intact and marked.
+          const findingIndex = error.path?.[4];
+          const finding =
+            typeof index === "number" && typeof findingIndex === "number"
+              ? rows[index]?.assessment?.findings[findingIndex]
+              : undefined;
+          const analysisError = finding
+            ? analysisFieldError(
+                error,
+                [
+                  "packageVulnerabilitiesBatch",
+                  index as number,
+                  "assessment",
+                  "findings",
+                  findingIndex as number,
+                ],
+                finding,
+              )
+            : undefined;
+          if (finding && analysisError) {
+            finding.analysisError = analysisError;
+            continue;
+          }
+          const mapped = this.createGraphQLError([error]);
           if (
             isPackageAdmissionError(mapped) ||
             !error.path ||

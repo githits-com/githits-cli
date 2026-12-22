@@ -7,6 +7,7 @@ export * from "./services/code-navigation-service.js";
 export * from "./services/config.js";
 export * from "./services/execute-with-token-refresh.js";
 export type {
+  FindingAnalysisError,
   VulnerabilityAnalysisCheck,
   VulnerabilityClaim,
   VulnerabilityConflict,

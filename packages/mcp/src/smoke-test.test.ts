@@ -2324,6 +2324,12 @@ describe("assertFindingAnalysis", () => {
       ),
     ).not.toThrow();
     expect(() => assertFindingAnalysis(undefined)).not.toThrow();
+    expect(() =>
+      assertFindingAnalysis([{ analysisError: { message: "Unavailable." } }]),
+    ).not.toThrow();
+    expect(() =>
+      assertFindingAnalysis([{ analysis, analysisError: { message: "x" } }]),
+    ).toThrow("unavailable marker");
   });
   it("rejects a full claim list in compact JSON, nulls and foreign deciders", () => {
     expect(() =>

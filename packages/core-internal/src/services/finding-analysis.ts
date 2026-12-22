@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  type PkgseerErrorDetails,
+  parsePkgseerErrorDetails,
+} from "../shared/pkgseer-error-details.js";
 
 /**
  * One source's statement about the inspected package version. Fields absent
@@ -149,4 +153,45 @@ export function findingAnalysisSelection(
       conflicts { decidedByClaimId reason claims { id sourcePublisher sourceId origin kind versionRange commitSha implies fixCheck containedInSource containedCommitSha } }
       openChecks { code retryAt } }`;
   }
+}
+
+/**
+ * The backend could not read a finding's analysis. The field is null and a
+ * GraphQL error names its exact path; the finding and its assessment stand.
+ */
+export interface FindingAnalysisError extends PkgseerErrorDetails {
+  message: string;
+  code?: string;
+  retryable?: boolean;
+}
+
+/**
+ * Accept an error only at an exact selected `analysis` field whose value is
+ * null; return its lossless description, or undefined for any other error.
+ */
+export function analysisFieldError(
+  error: {
+    path?: Array<string | number>;
+    message: string;
+    extensions?: Record<string, unknown>;
+  },
+  findingPath: readonly (string | number)[],
+  finding: { analysis?: unknown } | null | undefined,
+): FindingAnalysisError | undefined {
+  const path = error.path;
+  if (
+    !finding ||
+    finding.analysis !== null ||
+    path?.length !== findingPath.length + 1 ||
+    path.at(-1) !== "analysis" ||
+    findingPath.some((key, i) => path[i] !== key)
+  )
+    return undefined;
+  const { code, retryable } = error.extensions ?? {};
+  return {
+    message: error.message,
+    ...(typeof code === "string" && { code }),
+    ...(typeof retryable === "boolean" && { retryable }),
+    ...parsePkgseerErrorDetails(error.extensions),
+  };
 }

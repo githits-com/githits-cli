@@ -122,7 +122,14 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
   for (const row of rows) {
     assertRecord(row, "advisory finding");
     const analysis = row.analysis;
-    if (analysis === undefined) continue;
+    if (row.analysisError !== undefined) {
+      assertRecord(row.analysisError, "analysis error");
+      assert(
+        typeof row.analysisError.message === "string" && !analysis,
+        "analysis: unavailable marker without message or beside an analysis",
+      );
+    }
+    if (analysis === undefined || analysis === null) continue;
     assertRecord(analysis, "finding analysis");
     assert(
       ["AFFECTED", "NOT_AFFECTED", "UNRESOLVED"].includes(

@@ -883,3 +883,67 @@ it("renders an unresolved analysis under its finding and keeps it in JSON", asyn
   });
   expect(finding.analysis.conflicts[0]).not.toHaveProperty("decidedByClaimId");
 });
+
+it("keeps a batch finding whose analysis is unavailable and marks it", async () => {
+  const analysisError = {
+    message: "Vulnerability analysis is temporarily unavailable.",
+    code: "INTERNAL_ERROR",
+    retryable: true,
+  };
+  const base = {
+    sourceUrl: "https://example.org/mirror",
+    summary: "Example",
+    fixedInVersions: ["2"],
+    severityScore: null,
+    severityType: null,
+    isMalicious: false,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    advisoryPublications: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 2,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2"],
+          findings: [
+            { ...base, osvId: "GHSA-failed", analysis: null, analysisError },
+            { ...base, osvId: "GHSA-intact" },
+          ],
+        },
+      },
+    ],
+  });
+  const note =
+    "analysis Unavailable for this finding; read the report again later.";
+  const compact = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli", width: 200 },
+  );
+  expect(compact.output).not.toContain("Unavailable");
+  expect(compact.output).toContain("GHSA-intact");
+  const verbose = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { verbose: true }),
+    { surface: "cli", width: 200 },
+  );
+  expect(verbose.output.replace(/ +/g, " ").split(note)).toHaveLength(2);
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true }),
+    { surface: "cli" },
+  );
+  const [failed, intact] = JSON.parse(json.output).results[0].assessment
+    .findings;
+  expect(failed).toMatchObject({ osvId: "GHSA-failed", analysisError });
+  expect(failed).not.toHaveProperty("analysis");
+  expect(intact).not.toHaveProperty("analysisError");
+});

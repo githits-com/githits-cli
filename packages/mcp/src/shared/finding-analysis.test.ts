@@ -251,7 +251,7 @@ describe("findingAnalysisRows compact", () => {
       text(findingAnalysisRows(unresolved, { verbose: false })).split("\n"),
     ).toEqual([
       "analysis: Package version 3.14.11 at source commit cccccccc is unresolved. PSF-2026-1 and CVE-2026-8328 disagree.",
-      "conflict: PSF-2026-1 (PSF) says affected: range <3.14.12; CVE-2026-8328 (OSV, derived) says not affected: fix commit aaaaaaaa, not verified as the fix. Not settled. The evidence does not settle which source applies.",
+      "conflict: PSF-2026-1 (PSF) says affected: range <3.14.12; CVE-2026-8328 (OSV, derived) says not affected: fix commit aaaaaaaa. Not settled. The evidence does not settle which source applies.",
       "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z.",
     ]);
   });
@@ -330,6 +330,49 @@ describe("findingAnalysisRows verbose", () => {
         { verbose: true },
       ),
     ).toEqual([]);
+  });
+
+  it("renders an unverified commit claim without a verdict on the fix", () => {
+    const analysis = tarAnalysis();
+    const linked = claim({
+      id: "c4",
+      kind: "LINKED_COMMIT",
+      commitSha: "5e1a8e638600d3c3a2969b4de6a6ec44fa8d74c9",
+      commitUrl: "https://github.com/isaacs/node-tar/commit/5e1a8e63",
+      implies: "UNKNOWN",
+      fixCheck: "UNVERIFIED",
+      containedInSource: false,
+    });
+    const rendered = text(
+      findingAnalysisRows(
+        {
+          ...analysis,
+          conflicts: [
+            {
+              ...analysis.conflicts[0]!,
+              claims: [...analysis.conflicts[0]!.claims, linked],
+            },
+          ],
+        },
+        { verbose: true, listedUrls: new Set([GHSA_URL]) },
+      ),
+    );
+    expect(rendered).toContain(
+      "- GHSA-29xp-372q-xqph (OSV, published): linked commit 5e1a8e63, not in source commit 64728e88\n",
+    );
+    expect(rendered).not.toMatch(/unverified|not verified as/i);
+  });
+
+  it("notes an unavailable analysis in verbose text only", () => {
+    expect(
+      text(findingAnalysisRows(null, { verbose: true, unavailable: true })),
+    ).toBe(
+      "analysis: Unavailable for this finding; read the report again later.",
+    );
+    expect(
+      findingAnalysisRows(undefined, { verbose: false, unavailable: true }),
+    ).toEqual([]);
+    expect(findingAnalysisRows(null, { verbose: true })).toEqual([]);
   });
 
   it("names the backport link of a contained cherry-pick", () => {

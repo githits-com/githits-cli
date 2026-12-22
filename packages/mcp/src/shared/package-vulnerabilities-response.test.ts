@@ -3124,6 +3124,56 @@ it("shows the backend analysis only where it changes the reading, in full when v
   expect(ruled.analysis.conflicts[0].decidedByClaimId).toBe("range");
 });
 
+it("notes an unavailable analysis only on its finding and only in verbose text", () => {
+  const report = zeroVulnsFixture();
+  const analysisError = {
+    message: "Vulnerability analysis is temporarily unavailable.",
+    code: "INTERNAL_ERROR",
+    retryable: true,
+  };
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 2,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-failed",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+        analysisError,
+      },
+      {
+        osvId: "GHSA-intact",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+      },
+    ],
+  };
+  const note = "Unavailable for this finding; read the report again later.";
+  const compact = formatPackageVulnerabilitiesTerminal(report);
+  expect(compact).not.toContain("Unavailable");
+  expect(compact).toContain("GHSA-failed");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(verbose.split(note)).toHaveLength(2);
+  const block = (id: string): string =>
+    verbose.slice(verbose.indexOf(id)).split("\n\n")[0] ?? "";
+  expect(block("GHSA-failed")).toContain(`    analysis     ${note}`);
+  expect(block("GHSA-intact")).not.toContain("analysis");
+  const payload = JSON.parse(
+    JSON.stringify(
+      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true }),
+    ),
+  );
+  const rows = new Map(
+    payload.advisories.map((row: { id: string }) => [row.id, row]),
+  );
+  expect(rows.get("GHSA-failed")).toMatchObject({ analysisError });
+  expect(rows.get("GHSA-intact")).not.toHaveProperty("analysisError");
+});
+
 it("distinguishes a bound from an explicit fix and keeps independent findings", () => {
   const report = zeroVulnsFixture();
   report.package = { registry: "NPM", name: "axios", version: "1.21.0" };

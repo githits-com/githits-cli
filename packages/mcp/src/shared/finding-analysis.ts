@@ -48,6 +48,8 @@ export interface FindingAnalysisRow {
 
 export interface FindingAnalysisContext {
   verbose: boolean;
+  /** The backend failed to read this finding's analysis. */
+  unavailable?: boolean;
   /** URLs the finding block already prints, such as advisory publications. */
   listedUrls?: ReadonlySet<string>;
 }
@@ -88,10 +90,10 @@ const implied: Record<string, string> = {
   NON_AFFECTING: "not affected",
 };
 
+/** UNVERIFIED stays quiet: the boundary fact is missing, not contradicted. */
 const fixChecks: Record<string, string> = {
   CONSISTENT: "consistent with the fix boundary",
   RULED_OUT: "ruled out as the fix",
-  UNVERIFIED: "not verified as the fix",
 };
 
 /** What a claim states, in the source's own range spelling. */
@@ -354,9 +356,19 @@ const plainReasons = new Set(["SOURCES_AGREE", "EVIDENCE_INCOMPLETE"]);
  */
 export function findingAnalysisRows(
   analysis: ProjectedFindingAnalysis | null | undefined,
-  { verbose, listedUrls }: FindingAnalysisContext,
+  { verbose, unavailable, listedUrls }: FindingAnalysisContext,
 ): FindingAnalysisRow[] {
-  if (!analysis) return [];
+  // The verdict above stands without its explanation; only verbose says so.
+  if (!analysis)
+    return verbose && unavailable
+      ? [
+          {
+            label: "analysis",
+            text: "Unavailable for this finding; read the report again later.",
+            urls: [],
+          },
+        ]
+      : [];
   const unresolved = (analysis.conflicts ?? []).some(
     ({ decidedByClaimId }) => !decidedByClaimId,
   );
