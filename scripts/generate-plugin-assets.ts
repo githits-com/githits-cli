@@ -865,7 +865,7 @@ export async function generatePluginAssets(
   }
   if (lockProblems.length > 0) {
     // Release preparation bumps the version before the release lock exists.
-    const message = `${CLAUDE_PLUGIN_LOCK_PATH} ${lockProblems.join("; ")}. Run \`bun run scripts/generate-claude-plugin-lock.ts --source registry\` for a published version, or the Claude plugin lock workflow for a release.`;
+    const message = `${CLAUDE_PLUGIN_LOCK_PATH} ${lockProblems.join("; ")}. Run \`bun run scripts/generate-claude-plugin-lock.ts --source registry\` for a published version; for a release, apply the lock that CI's Build & Checks job attaches.`;
     if (options.check) throw new Error(message);
     console.warn(message);
   }
