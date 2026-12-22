@@ -255,6 +255,35 @@ removing or renaming canonical inputs. Checks also detect stale copied content.
 The obsolete standalone Claude and Gemini repositories are migration-only. They
 must be archived after legacy installation migration is verified.
 
+## ChatGPT and Codex public directory
+
+The [OpenAI directory update](https://developers.openai.com/plugins/deploy/submission#update-your-published-plugin)
+uses its own version and assigned plugin name. Keep the release ZIP and
+dashboard export outside the repository. The root Codex manifest alone lacks
+the directory identity, listing, review cases and demo link.
+
+For **1.0.19**, download the published 1.0.18 ZIP from the existing plugin.
+Fetch the Git tags and run the following from the repository root with Python 3.
+
+```sh
+git fetch origin --tags
+python scripts/package-chatgpt-plugin.py /path/to/previous.zip /path/to/githits-1.0.19.zip
+python -m zipfile -t /path/to/githits-1.0.19.zip
+```
+
+The script reads the canonical skills, references and generated Codex metadata
+from `v0.48.0` so unreleased checkout changes cannot enter the ZIP. It keeps
+the export's Codex layout, adds the onboarding link and release notes, and
+declares OAuth dynamic registration for the same hosted server. Check the
+public endpoints against [OAuth discovery](https://mcp.githits.com/.well-known/oauth-authorization-server)
+before uploading. For later updates, review the exported file set and MCP
+configuration, then update the source tag, versions and notes in the script.
+
+Upload to the existing plugin only after approval. Check Metadata & Skills
+and MCPs, verify the existing OAuth connection, and rerun the review cases
+with the dedicated test account. Enter credentials only in the dashboard.
+Uploading, submitting for review and publishing are separate actions.
+
 ## Antigravity Marketplace
 
 `plugins/antigravity/` is the native Antigravity plugin that Google packages for
