@@ -1882,6 +1882,13 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
       currentContainedChanges: current,
       targetContainedChanges: target,
     },
+    // Retained, but the target list does not confirm it.
+    {
+      id: "GHSA-unconfirmed",
+      aliases: [],
+      fixedIn: [],
+      targetContainedChanges: target,
+    },
   ];
   row.security.target!.advisories = [
     { id: "GHSA-top-1", severity: 10, aliases: [], fixedIn: [] },
@@ -1919,6 +1926,9 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
   const service = createMockPackageIntelligenceService({
     packageUpgradeReview,
   });
+  const targetSentence =
+    "npm zod 4.4.3 source (commit cccccccc) contains commit cccccccc, which GHSA-shared marks as a patch";
+  const contradiction = ", but this version still matches the advisory";
   for (const verbose of [false, true]) {
     const request = buildPackageUpgradeReviewRequest({
       registry: "npm",
@@ -1934,24 +1944,24 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
     const prose = text.replace(/\s+/g, " ");
     expect(text.includes(url)).toBe(verbose);
     if (verbose) {
-      expect(prose.match(/still being checked/g)).toHaveLength(2);
-      expect(prose.match(/contains a linked change/g)).toHaveLength(3);
-      expect(prose).toMatch(
-        /GHSA-shared Current: linked change still being checked[\s\S]*Target contains a linked change:/,
+      expect(prose).toContain(
+        `GHSA-added linked ${targetSentence}${contradiction}. ${url}`,
+      );
+      expect(prose).toContain(
+        "GHSA-shared linked Still checking whether npm zod 4.3.6 source contains the linked change. Read again after 2026-12-19T10:00:00Z. linked npm zod 4.4.3 source (commit cccccccc) contains commit cccccccc, which the advisory marks as a patch, but this version still matches the advisory.",
+      );
+      expect(prose).toContain(
+        `GHSA-unconfirmed linked ${targetSentence}. ${url}`,
+      );
+      expect(prose).toContain(
+        "GHSA-removed linked npm zod 4.3.6 source contains commit cccccccc, which GHSA-shared marks as a patch, but this version still matches the advisory.",
       );
       expect(text).toContain("GHSA-empty\n  Current direct advisories");
     } else {
-      expect(prose.match(/contains a linked change/g)).toHaveLength(1);
-      expect(prose).toContain("GHSA-added Target contains a linked change:");
-      expect(prose).toContain(
-        "Current: linked-change checks pending for 2 advisories; read again after 2026-12-19T10:00:00Z.",
-      );
-      expect(prose).toContain(
-        "Target contains linked patches for 1 more advisory (GHSA-shared).",
-      );
-      expect(prose).toContain(
-        "+1 more confirmed Current contains linked patches for 1 advisory (GHSA-removed).",
-      );
+      // Only the advisory the target does not confirm shows its change.
+      expect(prose.match(/ source /g)).toHaveLength(1);
+      expect(prose).toContain(`GHSA-unconfirmed: ${targetSentence}.`);
+      expect(prose).not.toContain("Still checking");
       expect(text).not.toContain("GHSA-empty");
     }
     const json = JSON.parse(
@@ -1972,7 +1982,7 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
         changelogView: "text",
         containedChangesView: "compact-json",
       });
-      expect(security.target.advisories[1].containedChanges).toEqual({
+      const compactTarget = {
         items: [
           {
             kind: "LINKED_COMMIT",
@@ -1981,6 +1991,15 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
             commitUrl: url,
           },
         ],
+      };
+      expect(security.target.advisories[1].containedChanges).toEqual(
+        compactTarget,
+      );
+      expect(security.target.advisories[2]).toEqual({
+        id: "GHSA-unconfirmed",
+        containedChanges: {
+          items: [{ ...compactTarget.items[0], sourceId: "GHSA-shared" }],
+        },
       });
       expect(security.current.advisories[1]).toEqual({
         id: "GHSA-shared",
@@ -1990,12 +2009,24 @@ it("shows shared, added and removed evidence on the corresponding upgrade side",
   }
 });
 
-it("keeps containment nested in its package row in compact upgrade triage", () => {
+it("keeps open-side containment nested in its package row in compact upgrade triage", () => {
   const first = formatterReview();
+  const sha = "d".repeat(40);
   first.security.notAddressed = [
     {
       id: "GHSA-triage",
-      targetContainedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+      targetContainedChanges: {
+        items: [
+          {
+            kind: "COMMIT",
+            referenceRole: "RELATED",
+            sourceId: "CVE-triage",
+            linkedCommitSha: sha,
+            containedCommitSha: sha,
+          },
+        ],
+        openChecks: [{ code: "BACKPORT_PENDING" }],
+      },
     },
   ];
   const response = formatterResponse([
@@ -2006,8 +2037,10 @@ it("keeps containment nested in its package row in compact upgrade triage", () =
     terminalWidth: 100,
   });
   expect(text).toMatch(
-    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}Target: linked-change check pending for 1 advisory[^\n]*\n {4}Unknown:[^\n]*\n {2}npm:other/,
+    /\n {2}npm:zod[^\n]*[\s\S]*?\n {4}GHSA-triage: npm zod [^ ]+ source contains commit dddddddd, which CVE-triage references\.\n {4}Unknown:[^\n]*\n {2}npm:other/,
   );
+  expect(text).not.toContain("BACKPORT_PENDING");
+  expect(text).not.toContain("Still checking");
 });
 
 it("distinguishes known target findings from fixes that could not be checked", async () => {

@@ -412,10 +412,15 @@ advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
 Contained advisory changes belong to the release on which they were observed.
-Review text names the current or target release on each direct delta observation.
-Compact text shows observations beneath displayed findings. It summarizes linked
-changes from other findings and groups open checks after the preview, separately
-for the current and target releases. Verbose text shows the per-finding details.
+Review text follows the vulnerability report rules and names the exact side,
+for example `npm tar 7.5.1 source (commit 64728e88) contains ...`. A delta row
+affects the side it binds evidence to (current for fixed and retained rows,
+target for added rows); a retained row is open on the target unless the target
+advisory list confirms it. Compact text shows a linked line only for
+observations open on their side: inline under a displayed finding, otherwise
+as `ID: ...` lines after the preview, at most two plus a verbose pointer.
+Verbose text shows every observation and per-finding open checks as `linked`
+rows under each finding, and states when that side still matches the advisory.
 In compact JSON, each side's `advisories` list contains its advisory IDs and
 the compact `containedChanges` projection used by vulnerability reports.
 Verbose JSON preserves `currentContainedChanges`

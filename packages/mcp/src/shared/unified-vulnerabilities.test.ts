@@ -640,12 +640,14 @@ describe("ordinary package and Related output", () => {
     expect(text).toContain("Go standard library 1.23.5:");
     expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
-    expect(text).not.toContain("Linked change still being checked");
+    expect(text).not.toContain("Still checking");
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       verbose: true,
       terminalWidth: 40,
     });
-    expect(verbose).toContain("\n      Linked change still being checked.\n");
+    expect(verbose).toContain(
+      "\n      linked Still checking whether npm\n             example 1 source contains\n",
+    );
     expect(
       buildPackageVulnerabilitiesSuccessPayload(report)
         .bundledAdvisoryGroups?.[0],
@@ -656,7 +658,7 @@ describe("ordinary package and Related output", () => {
     });
     // Bundled advisory titles take their own row, like direct findings.
     expect(verbose).toContain(
-      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      Linked change still being checked.\n      Read again after the check\n      finishes.\n      File: package/bin/second",
+      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      linked Still checking whether npm\n             example 1 source contains\n             the linked change. Read\n             again after the check\n             finishes.\n      File: package/bin/second",
     );
     expect(verbose).toContain(
       "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",

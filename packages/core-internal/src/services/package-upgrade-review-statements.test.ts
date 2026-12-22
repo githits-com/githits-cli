@@ -890,9 +890,11 @@ describe("assessment projection breadth", () => {
       expect(removed).toContain("currentContainedChanges");
       expect(removed).not.toContain("targetContainedChanges");
       expect(querySecurity.includes("commitUrl")).toBe(view !== "compact");
+      // Text names the inspected commit; only verbose text shows open checks.
       expect(querySecurity.includes("inspectedCommitSha")).toBe(
-        view === "json",
+        view !== "compact-json",
       );
+      expect(querySecurity.includes("openChecks")).toBe(view !== "compact");
       expect(querySecurity.includes("sourceUrl")).toBe(
         view === "verbose" || view === "json",
       );

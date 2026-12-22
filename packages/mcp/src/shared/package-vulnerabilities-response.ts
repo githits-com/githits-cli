@@ -62,9 +62,10 @@ import {
 import { colorize, dim } from "./colors.js";
 import {
   compactContainedChanges,
-  compactOpenCheckLines,
-  containedChangeLines,
-  hiddenContainedChangeLine,
+  linkedAssessment,
+  linkedChangeDetailLines,
+  linkedChangeRows,
+  linkedRelease,
   normaliseContainedChanges,
   type ProjectedContainedChanges,
 } from "./contained-changes.js";
@@ -1233,6 +1234,14 @@ export function formatPackageVulnerabilitiesTerminal(
     verbose,
   );
   const publicationLinks = new AdvisoryPublicationLinks();
+  const release =
+    payload.version == null
+      ? undefined
+      : linkedRelease(
+          lowerRegistry(payload.registry),
+          payload.name,
+          payload.version,
+        );
   const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);
   const releaseCheck =
     !!options.requestedVersion &&
@@ -1249,6 +1258,7 @@ export function formatPackageVulnerabilitiesTerminal(
         surface,
         options.terminalWidth,
         publicationLinks,
+        release,
         releaseCheck,
       )
     : undefined;
@@ -1316,6 +1326,7 @@ export function formatPackageVulnerabilitiesTerminal(
           surface,
           options.terminalWidth,
           publicationLinks,
+          release,
         ),
         report.related?.sourceDetails
           ? formatPackageSourceDetails(
@@ -1332,14 +1343,6 @@ export function formatPackageVulnerabilitiesTerminal(
         .join("\n")
     : undefined;
   const directRows = payload.advisories ?? [];
-  const checkLines = verbose
-    ? []
-    : compactOpenCheckLines(
-        [...directRows, ...(payload.related?.advisories ?? [])].filter(
-          showsCompactContainment,
-        ),
-        surface,
-      ).flatMap((line) => wrapTerminalProse(line, width));
   const visible = visibleAdvisories(directRows, verbose, surface);
   const notices: string[] = [];
   const hidden = directRows
@@ -1393,6 +1396,18 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
+    ...(gapCount && !verbose
+      ? [
+          ...formatCompactCoverageGaps(gaps, surface === "cli"),
+          ...(bundledBlock
+            ? []
+            : [
+                surface === "mcp"
+                  ? "Use verbose=true for complete evidence."
+                  : "Use --verbose for complete evidence.",
+              ]),
+        ]
+      : []),
     ...(gaps.length && verbose
       ? [
           "Advisory coverage gaps",
@@ -1413,27 +1428,6 @@ export function formatPackageVulnerabilitiesTerminal(
       : []),
   ]
     .flatMap((line) => wrapTerminalProse(line, width))
-    .join("\n");
-  const compactCoverageNotice =
-    gapCount && !verbose
-      ? [
-          ...formatCompactCoverageGaps(gaps, surface === "cli"),
-          ...(bundledBlock
-            ? []
-            : [
-                surface === "mcp"
-                  ? "Use verbose=true for complete evidence."
-                  : "Use --verbose for complete evidence.",
-              ]),
-        ]
-          .flatMap((line) => wrapTerminalProse(line, width))
-          .join("\n")
-      : "";
-  const earlyNotice = [
-    assessmentNotice,
-    checkLines.length ? "" : compactCoverageNotice,
-  ]
-    .filter(Boolean)
     .join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,
@@ -1525,7 +1519,7 @@ export function formatPackageVulnerabilitiesTerminal(
       lines.push("", lifecycleNotice, ...(corpus.length ? [""] : []));
     lines.push(...corpus);
     if (upstream) lines.push("", upstream);
-    if (earlyNotice) lines.push("", earlyNotice);
+    if (assessmentNotice) lines.push("", assessmentNotice);
     const evidence: string[] = [];
     if (excluded?.length) evidence.push("Non-affecting examples:", ...excluded);
     if (!verbose && sample?.length) {
@@ -1576,15 +1570,12 @@ export function formatPackageVulnerabilitiesTerminal(
       ...formatAssessmentLines(payload, surface, options.terminalWidth),
     );
     if (evidence.length) {
-      if (earlyNotice || (lifecycleNotice && !corpus.length)) lines.push("");
+      if (assessmentNotice || (lifecycleNotice && !corpus.length))
+        lines.push("");
       lines.push(...evidence);
     }
     if (directBlock) lines.push("", directBlock);
     if (relatedBlock) lines.push("", relatedBlock);
-    if (checkLines.length) {
-      lines.push("", ...checkLines);
-      if (compactCoverageNotice) lines.push("", compactCoverageNotice);
-    }
     if (transitiveBlock) lines.push("", transitiveBlock);
     if (publicationsBlock) lines.push("", publicationsBlock);
     if (sourceBlock) lines.push("", sourceBlock);
@@ -1616,15 +1607,10 @@ export function formatPackageVulnerabilitiesTerminal(
   headerBlock.push(...corpus);
   blocks.push(headerBlock.join("\n"));
   if (upstream) blocks.push(upstream);
-  if (earlyNotice) blocks.push(earlyNotice);
+  if (assessmentNotice) blocks.push(assessmentNotice);
 
   if (directBlock) blocks.push(directBlock);
   if (bundledBlock) blocks.push(bundledBlock.text);
-  if (checkLines.length) {
-    if (relatedBlock) blocks.push(relatedBlock);
-    blocks.push(checkLines.join("\n"));
-    if (compactCoverageNotice) blocks.push(compactCoverageNotice);
-  }
 
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (
@@ -1657,7 +1643,7 @@ export function formatPackageVulnerabilitiesTerminal(
     ].filter(Boolean);
     if (actions.length) blocks.push(actions.join("\n"));
   }
-  if (relatedBlock && !checkLines.length) blocks.push(relatedBlock);
+  if (relatedBlock) blocks.push(relatedBlock);
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
   if (sourceBlock) blocks.push(sourceBlock);
@@ -2254,8 +2240,22 @@ function compactComponent(
 function formatBundledArtifacts(
   groups: LeanBundledAdvisoryGroup[],
   publications: AdvisoryPublicationLinks,
+  payload: LeanVulnerabilityReport,
+  width: number,
 ): string[] {
   const lines: string[] = [];
+  const release =
+    payload.version == null
+      ? undefined
+      : linkedRelease(
+          lowerRegistry(payload.registry),
+          payload.name,
+          payload.version,
+        );
+  // Bundled rows carry no verdict of their own; the package finding has it.
+  const findings = new Map(
+    payload.advisories?.flatMap((row) => (row.id ? [[row.id, row]] : [])),
+  );
   const wording = (value: string): string =>
     sanitizeProse(value.replaceAll("_", " ").toLowerCase());
   for (const group of groups) {
@@ -2324,12 +2324,25 @@ function formatBundledArtifacts(
       // Titles take their own row, like direct advisory blocks.
       const summary = advisory.summary ? sanitizeProse(advisory.summary) : "";
       if (summary) lines.push(`      ${summary}`);
-      for (const detail of containedChangeLines(
-        advisory.containedChanges,
-        true,
-        advisory,
-      ))
-        lines.push(`      ${detail}`);
+      const finding = findings.get(id);
+      if (release)
+        lines.push(
+          ...linkedChangeDetailLines(
+            linkedChangeRows(advisory.containedChanges, advisory, {
+              release,
+              verbose: true,
+              assessment: linkedAssessment(
+                finding?.assessmentStatus,
+                finding?.affectsInspectedVersion,
+              ),
+              listedAdvisoryUrls: new Set(
+                advisory.advisoryPublications?.map(({ url }) => url),
+              ),
+            }),
+            "      linked ",
+            width,
+          ),
+        );
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -2500,7 +2513,7 @@ function formatBundledGroups(
       continue;
     }
     const upgrades = upgradeLines(payload.name, component, guidance);
-    lines.push(...formatBundledArtifacts(rows, publications));
+    lines.push(...formatBundledArtifacts(rows, publications, payload, width));
     const incomplete = gapLines.get(component) ?? [];
     if (!releases.length && !incomplete.length) {
       lines.push(...upgrades);
@@ -2963,6 +2976,7 @@ function formatAdvisoryList(
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
   publicationLinks: AdvisoryPublicationLinks,
+  release: string | undefined,
   releaseCheck = false,
 ): string {
   const renderedAdvisories = visibleAdvisories(advisories, verbose, surface);
@@ -2986,6 +3000,14 @@ function formatAdvisoryList(
         terminalWidth,
         publicationLinks,
         concise,
+        release
+          ? {
+              release,
+              listedAdvisoryUrls: new Set(
+                advisory.advisoryPublications?.map(({ url }) => url),
+              ),
+            }
+          : undefined,
       ),
     );
     lines.push("");
@@ -2998,29 +3020,14 @@ function formatAdvisoryList(
         normaliseTerminalWidth(terminalWidth),
       ).map((line) => dim(line, useColors)),
     );
-    const hiddenChanges = hiddenContainedChangeLine(
-      advisories
-        .slice(renderedAdvisories.length)
-        .filter(showsCompactContainment),
-    );
-    if (hiddenChanges)
-      lines.push(
-        ...wrapTerminalProse(
-          hiddenChanges,
-          normaliseTerminalWidth(terminalWidth),
-        ),
-      );
   }
   return lines.join("\n").trimEnd();
 }
 
-function showsCompactContainment(advisory: LeanAdvisory): boolean {
-  return (
-    advisory.assessmentStatus === "UNKNOWN" ||
-    advisory.assessmentStatus === "AFFECTED" ||
-    (advisory.assessmentStatus === undefined &&
-      advisory.affectsInspectedVersion === true)
-  );
+/** The inspected release and the advisory links a block already prints. */
+export interface LinkedChangeBlockContext {
+  release: string;
+  listedAdvisoryUrls?: ReadonlySet<string>;
 }
 
 /**
@@ -3037,7 +3044,7 @@ function citedAdvisoryLines(
   terminalWidth: number | undefined,
   links: AdvisoryPublicationLinks,
   concise: boolean,
-  listedAdvisoryUrls?: ReadonlySet<string>,
+  linked?: LinkedChangeBlockContext,
 ): string[] {
   const primary =
     concise && !verbose && advisory.id
@@ -3053,7 +3060,7 @@ function citedAdvisoryLines(
     terminalWidth,
     primary ? "" : links.references(advisory.id, advisory.advisoryPublications),
     concise,
-    listedAdvisoryUrls,
+    linked,
   );
   if (primary) {
     const alias =
@@ -3077,8 +3084,7 @@ export function formatAdvisoryBlocks(
   rows: readonly {
     advisory: LeanAdvisory;
     concise: boolean;
-    /** Advisory URLs the caller already prints, omitted from linked changes. */
-    listedAdvisoryUrls?: ReadonlySet<string>;
+    linked: LinkedChangeBlockContext;
   }[],
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
@@ -3090,7 +3096,7 @@ export function formatAdvisoryBlocks(
     ...rows.map(({ advisory }) => severityColumnLabel(advisory).length),
   );
   const rangeLimit = resolveAffectedRangesLimit(terminalWidth);
-  return rows.map(({ advisory, concise, listedAdvisoryUrls }) =>
+  return rows.map(({ advisory, concise, linked }) =>
     citedAdvisoryLines(
       advisory,
       labelWidth,
@@ -3101,7 +3107,7 @@ export function formatAdvisoryBlocks(
       terminalWidth,
       links,
       concise,
-      listedAdvisoryUrls,
+      linked,
     ),
   );
 }
@@ -3175,7 +3181,7 @@ function formatAdvisoryLines(
   terminalWidth: number | undefined,
   publications: string,
   concise: boolean,
-  listedAdvisoryUrls?: ReadonlySet<string>,
+  linked?: LinkedChangeBlockContext,
 ): string[] {
   const rawLabel = severityColumnLabel(advisory);
   const padded = rawLabel.padEnd(labelWidth);
@@ -3338,20 +3344,21 @@ function formatAdvisoryLines(
         : "none reported",
     );
   }
-  if (verbose || showsCompactContainment(advisory)) {
-    for (const line of containedChangeLines(
-      advisory.containedChanges,
-      verbose,
-      advisory,
-      { listedAdvisoryUrls },
-    ))
-      lines.push(
-        ...wrapTerminalProse(
-          `    ${line}`,
-          normaliseTerminalWidth(terminalWidth),
-        ),
-      );
-  }
+  if (linked)
+    lines.push(
+      ...linkedChangeDetailLines(
+        linkedChangeRows(advisory.containedChanges, advisory, {
+          ...linked,
+          verbose,
+          assessment: linkedAssessment(
+            advisory.assessmentStatus,
+            advisory.affectsInspectedVersion,
+          ),
+        }),
+        prefix("linked"),
+        width,
+      ),
+    );
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {
     lines.push(

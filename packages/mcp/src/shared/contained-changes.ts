@@ -1,6 +1,8 @@
 import type { AdvisoryContainedChanges } from "@githits/core-internal";
 import { isPublicationUrl } from "./advisory-publication-links.js";
-import { sanitizeTerminalText } from "./terminal-text.js";
+import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
+import { terminalWidth } from "./terminal-width.js";
+import { formatAdvisoryAssessment } from "./vulnerability-assessment.js";
 
 type Item = NonNullable<AdvisoryContainedChanges["items"]>[number];
 type CompactItem = Omit<Item, "sourceId" | "linkedCommitSha"> &
@@ -14,15 +16,6 @@ export interface ProjectedContainedChanges
 interface Finding {
   id?: string;
   aliases?: readonly string[];
-}
-
-interface TextContext {
-  side?: "Current" | "Target";
-  listedAdvisoryUrls?: ReadonlySet<string>;
-}
-
-interface FindingChanges extends Finding {
-  containedChanges?: ProjectedContainedChanges | null;
 }
 
 function distinctSource(
@@ -93,28 +86,85 @@ export function compactContainedChanges(
   };
 }
 
-function itemText(item: CompactItem, finding: Finding): string {
-  const contained = item.containedCommitSha.slice(0, 8);
-  const linked = item.linkedCommitSha?.slice(0, 8) ?? contained;
-  const change =
-    item.kind === "CHERRY_PICK"
-      ? `cherry-pick ${contained} of ${linked}`
-      : item.kind === "MERGED_PULL"
-        ? `pull request merge ${contained}`
-        : `commit ${contained}`;
-  const source = distinctSource(item.sourceId, finding);
-  const detail =
-    item.referenceRole === "PATCH"
-      ? [
-          source && [item.sourcePublisher, source].filter(Boolean).join(" "),
-          "marked as patch",
-        ]
-          .filter(Boolean)
-          .join(", ")
-      : source
-        ? `linked by ${source}`
-        : "";
-  return sanitizeTerminalText(detail ? `${change} (${detail})` : change);
+/** What a finding's assessment allows linked-change evidence to say. */
+export type LinkedAssessment = "affected" | "settled" | "open";
+
+/** Classify a finding the same way its advisory row labels it. */
+export function linkedAssessment(
+  status: string | undefined,
+  affectsInspectedVersion: boolean | undefined,
+): LinkedAssessment {
+  const label = formatAdvisoryAssessment(status, affectsInspectedVersion);
+  if (label === "affects this version") return "affected";
+  return label === "non-affecting" ? "settled" : "open";
+}
+
+/** Package version whose source the backend inspected, e.g. `npm tar 7.5.1`. */
+export function linkedRelease(
+  registry: string,
+  name: string,
+  version: string,
+): string {
+  return sanitizeTerminalText(`${registry} ${name} ${version}`);
+}
+
+export interface LinkedChangeContext {
+  /** Package version from {@link linkedRelease}. */
+  release: string;
+  verbose: boolean;
+  assessment: LinkedAssessment;
+  /** Advisory URLs the caller already prints for this finding. */
+  listedAdvisoryUrls?: ReadonlySet<string>;
+}
+
+/** One linked-change sentence and the links that support it. */
+export interface LinkedChangeRow {
+  text: string;
+  urls: string[];
+}
+
+const short = (sha: string): string => sanitizeTerminalText(sha.slice(0, 8));
+
+function changeText(item: CompactItem): string {
+  const contained = short(item.containedCommitSha);
+  if (item.kind === "CHERRY_PICK")
+    return `cherry-pick ${contained} of commit ${short(item.linkedCommitSha ?? item.containedCommitSha)}`;
+  return item.kind === "MERGED_PULL"
+    ? `pull request merge commit ${contained}`
+    : `commit ${contained}`;
+}
+
+function joinList(values: readonly string[]): string {
+  return values.length > 1
+    ? `${values.slice(0, -1).join(", ")} and ${values.at(-1)}`
+    : (values[0] ?? "");
+}
+
+/** Name who links the change; the finding itself reads as "the advisory". */
+function sourceClause(group: readonly CompactItem[], finding: Finding): string {
+  const name = ({ sourceId }: CompactItem): string =>
+    sanitizeTerminalText(distinctSource(sourceId, finding) ?? "the advisory");
+  const patch = [
+    ...new Set(
+      group.filter((item) => item.referenceRole === "PATCH").map(name),
+    ),
+  ];
+  const other = [
+    ...new Set(
+      group
+        .filter((item) => item.referenceRole !== "PATCH")
+        .map(name)
+        .filter((source) => !patch.includes(source)),
+    ),
+  ];
+  return `which ${[
+    patch.length &&
+      `${joinList(patch)} ${patch.length > 1 ? "mark" : "marks"} as a patch`,
+    other.length &&
+      `${joinList(other)} ${other.length > 1 ? "reference" : "references"}`,
+  ]
+    .filter(Boolean)
+    .join(" and ")}`;
 }
 
 const pendingChecks = new Set([
@@ -125,7 +175,10 @@ const pendingChecks = new Set([
 ]);
 
 const manualActions = new Map([
-  ["RELEASE_COMMIT_UNKNOWN", "the commit behind the public release"],
+  [
+    "RELEASE_COMMIT_UNKNOWN",
+    "which commit the published version was built from",
+  ],
   ["REPOSITORY_CHANGED", "the repository address and owner"],
   ["LINKED_CHANGE_UNREADABLE", "the linked pull request"],
   [
@@ -136,8 +189,11 @@ const manualActions = new Map([
     "MERGE_UNVERIFIED",
     "the pull request's access, merge status and destination",
   ],
-  ["ANCESTRY_UNCHECKED", "the linked commit against the release"],
-  ["PROVIDER_UNSUPPORTED", "the linked commit against the release locally"],
+  ["ANCESTRY_UNCHECKED", "the linked commit against the version's source"],
+  [
+    "PROVIDER_UNSUPPORTED",
+    "the linked commit against the version's source locally",
+  ],
   ["BACKPORT_UNCHECKED", "the maintenance history for a backport"],
   ["RELEASE_LINE_UNKNOWN", "the release tag and previous stable tag"],
   ["FIRST_RELEASE", "the release history"],
@@ -172,198 +228,120 @@ function openCheckText(
       );
     }
   }
-  const pendingText = retryAt
-    ? `${subject} still being checked. Read again after ${sanitizeTerminalText(retryAt)}.`
-    : `${subject} still being checked. Read again after the check finishes.`;
-  const manualActionsText = [
+  const question = `whether ${subject} contains the linked ${checks.length > 1 ? "changes" : "change"}`;
+  const manual = [
     actions.size ? `Check ${[...actions].join(" and ")}.` : undefined,
     requestSeparate
-      ? "Request this release separately to start verification."
+      ? "Request this version separately to start verification."
       : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ].filter(Boolean);
   return [
-    pending ? pendingText : undefined,
-    manualActionsText
-      ? `${subject} not verified. ${manualActionsText}`
+    pending
+      ? `Still checking ${question}. Read again after ${retryAt ? sanitizeTerminalText(retryAt) : "the check finishes"}.`
       : undefined,
+    manual.length ? `Not verified ${question}. ${manual.join(" ")}` : undefined,
   ]
     .filter(Boolean)
     .join(" ");
 }
 
-/** Count each advisory once per action, even when several sources report it. */
-export function compactOpenCheckLines(
-  findings: readonly FindingChanges[],
-  surface: "cli" | "mcp",
-  side?: TextContext["side"],
-): string[] {
-  const pending = new Set<string | FindingChanges>();
-  const manual = new Map<string, Set<string | FindingChanges>>();
-  let retryAt: string | undefined;
-  for (const finding of findings) {
-    const identity = finding.id ?? finding.aliases?.[0] ?? finding;
-    for (const check of finding.containedChanges?.openChecks ?? []) {
-      if (check.retryAt || pendingChecks.has(check.code)) {
-        pending.add(identity);
-        if (
-          check.retryAt &&
-          (!retryAt || Date.parse(check.retryAt) < Date.parse(retryAt))
-        )
-          retryAt = check.retryAt;
-      } else {
-        const action =
-          check.code === "CHECK_NOT_REQUESTED"
-            ? "request this release separately to start verification"
-            : `check ${manualActions.get(check.code) ?? "the linked change in the release history"}`;
-        const affected = manual.get(action) ?? new Set();
-        affected.add(identity);
-        manual.set(action, affected);
-      }
-    }
-  }
-  const advisories = (count: number): string =>
-    `${count} ${count === 1 ? "advisory" : "advisories"}`;
-  const linked = side ? `${side}: linked` : "Linked";
-  const details = `Details: ${surface === "mcp" ? "verbose=true" : "--verbose"}`;
-  const lines: string[] = [];
-  if (pending.size) {
-    const checks = pending.size === 1 ? "check" : "checks";
-    const completion =
-      pending.size === 1 ? "the check finishes" : "the checks finish";
-    const followUp = retryAt ? sanitizeTerminalText(retryAt) : completion;
-    lines.push(
-      `${linked}-change ${checks} pending for ${advisories(pending.size)}; read again after ${followUp}.`,
-    );
-  }
-  const actions = [...manual.entries()].sort((a, b) => b[1].size - a[1].size);
-  for (const [action, affected] of actions.slice(0, 2)) {
-    const changes = affected.size === 1 ? "change" : "changes";
-    lines.push(
-      `${linked} ${changes} not verified for ${advisories(affected.size)}${side ? ";" : ":"} ${action}. ${details}`,
-    );
-  }
-  const omitted = actions
-    .slice(2)
-    .reduce((sum, [, affected]) => sum + affected.size, 0);
-  if (omitted > 0)
-    lines.push(
-      `${side ? `${side}: ` : ""}+${omitted} other ${omitted === 1 ? "check" : "checks"}. ${details}`,
-    );
-  return lines;
-}
-
-/** Summarize evidence for findings beyond a compact preview. */
-export function hiddenContainedChangeLine(
-  findings: readonly FindingChanges[],
-  release = "Release",
-  hasPreview = true,
-): string | undefined {
-  const withItems = findings.filter(
-    (row) => row.containedChanges?.items?.length,
-  );
-  if (!withItems.length) return undefined;
-  const patches = withItems.every((row) =>
-    row.containedChanges?.items?.some((item) => item.referenceRole === "PATCH"),
-  );
-  const ids = withItems.map((row) => row.id ?? row.aliases?.[0]);
-  const locators =
-    ids.length <= 3 && ids.every(Boolean)
-      ? ` (${ids.map((id) => sanitizeTerminalText(id ?? "")).join(", ")})`
-      : "";
-  return `${release} contains linked ${patches ? "patches" : "changes"} for ${ids.length}${hasPreview ? " more" : ""} ${ids.length === 1 ? "advisory" : "advisories"}${locators}.`;
-}
-
-/** Render evidence beside the finding without changing its assessment. */
-export function containedChangeLines(
+/**
+ * Describe changes the inspected version's source contains. Compact output
+ * keeps them only on open findings: beside a settled verdict a patch-marked
+ * change reads as a fix it may not be. Verbose output keeps every observation
+ * and states when the version still matches the advisory.
+ */
+export function linkedChangeRows(
   changes: ProjectedContainedChanges | null | undefined,
-  verbose: boolean,
-  finding: Finding = {},
-  { side, listedAdvisoryUrls }: TextContext = {},
-): string[] {
-  const lines: string[] = [];
-  const items = changes?.items ?? [];
-  const release = side ?? "Release";
-  const singleItem = (item: CompactItem): string =>
-    `${release} contains a linked change: ${itemText(item, finding)}.`;
-  if (verbose) {
-    // Sources that link the same change share one entry; a patch marking wins.
-    const sameChange = new Map<string, CompactItem[]>();
-    for (const item of items) {
-      const key = `${item.kind}:${item.containedCommitSha}`;
-      sameChange.set(key, [...(sameChange.get(key) ?? []), item]);
-    }
-    for (const group of sameChange.values()) {
-      const head =
-        group.find(({ referenceRole }) => referenceRole === "PATCH") ??
-        group[0];
-      if (!head) continue;
-      const headSource = distinctSource(head.sourceId, finding);
-      const otherSources = new Set(
-        group
-          .map(({ sourceId }) => distinctSource(sourceId, finding))
-          .filter((source): source is string =>
-            Boolean(source && source !== headSource),
+  finding: Finding,
+  { release, verbose, assessment, listedAdvisoryUrls }: LinkedChangeContext,
+): LinkedChangeRow[] {
+  if (!changes || (!verbose && assessment !== "open")) return [];
+  const sha = changes.inspectedCommitSha;
+  const subject = `${release} source${sha ? ` (commit ${short(sha)})` : ""}`;
+  // Sources that link the same change share one row.
+  const groups = new Map<string, CompactItem[]>();
+  for (const item of changes.items ?? []) {
+    const key = `${item.kind}:${item.containedCommitSha}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  const sentence = (group: CompactItem[]): string => {
+    const head =
+      group.find(({ referenceRole }) => referenceRole === "PATCH") ?? group[0];
+    return head
+      ? `${subject} contains ${changeText(head)}, ${sourceClause(group, finding)}`
+      : "";
+  };
+  if (!verbose) {
+    const all = [...groups.values()];
+    if (all.length === 1 && all[0])
+      return [{ text: `${sentence(all[0])}.`, urls: [] }];
+    if (!all.length) return [];
+    const patches = all.filter((group) =>
+      group.some(({ referenceRole }) => referenceRole === "PATCH"),
+    ).length;
+    return [
+      {
+        text: `${subject} contains ${all.length} linked changes${patches ? `, ${patches} marked as a patch` : ""}.`,
+        urls: [],
+      },
+    ];
+  }
+  const contradiction =
+    assessment === "affected"
+      ? ", but this version still matches the advisory"
+      : "";
+  const rows = [...groups.values()].map((group) => {
+    const urls = new Set<string>();
+    for (const item of group)
+      for (const url of [
+        item.commitUrl,
+        item.referenceUrl,
+        item.backportUrl,
+        item.sourceUrl && !listedAdvisoryUrls?.has(item.sourceUrl)
+          ? item.sourceUrl
+          : undefined,
+      ])
+        if (url && isPublicationUrl(url)) urls.add(url);
+    return { text: `${sentence(group)}${contradiction}.`, urls: [...urls] };
+  });
+  const checks = changes.openChecks ?? [];
+  if (checks.length)
+    rows.push({
+      text: openCheckText(checks, subject),
+      urls: [
+        ...new Set(
+          checks.flatMap(({ referenceUrl }) =>
+            referenceUrl && isPublicationUrl(referenceUrl)
+              ? [referenceUrl]
+              : [],
           ),
-      );
-      lines.push(
-        otherSources.size
-          ? `${release} contains a linked change: ${itemText(head, finding)}; also linked by ${sanitizeTerminalText([...otherSources].join(", "))}.`
-          : singleItem(head),
-      );
-      const links = new Map<string, string>();
-      for (const item of group) {
-        for (const [label, url] of [
-          ["Commit", item.commitUrl],
-          ["Reference", item.referenceUrl],
-          ["Backport", item.backportUrl],
-          [
-            "Advisory",
-            item.sourceUrl && !listedAdvisoryUrls?.has(item.sourceUrl)
-              ? item.sourceUrl
-              : undefined,
-          ],
-        ] as const) {
-          if (url && isPublicationUrl(url) && !links.has(url))
-            links.set(url, label);
-        }
-      }
-      for (const [url, label] of links) lines.push(`${label}: ${url}`);
-    }
-  } else {
-    const byCommit = new Map<string, CompactItem>();
-    for (const item of items) {
-      const existing = byCommit.get(item.containedCommitSha);
-      if (
-        !existing ||
-        (existing.referenceRole !== "PATCH" && item.referenceRole === "PATCH")
-      )
-        byCommit.set(item.containedCommitSha, item);
-    }
-    const unique = [...byCommit.values()];
-    const [first] = unique;
-    if (unique.length > 1) {
-      const patches = unique.filter(
-        ({ referenceRole }) => referenceRole === "PATCH",
-      ).length;
-      lines.push(
-        `${release} contains ${unique.length} linked changes${patches ? `, ${patches} marked as patch` : ""}.`,
-      );
-    } else if (first) lines.push(singleItem(first));
-  }
-  if (verbose && changes?.openChecks?.length) {
-    const subject = side ? `${side}: linked change` : "Linked change";
-    lines.push(openCheckText(changes.openChecks, subject));
-    const references = new Set<string>();
-    for (const { sourceId, referenceUrl } of changes.openChecks) {
-      if (referenceUrl && isPublicationUrl(referenceUrl)) {
-        const source = distinctSource(sourceId, finding);
-        const advisory = source ? ` (${sanitizeTerminalText(source)})` : "";
-        references.add(`Open check reference${advisory}: ${referenceUrl}`);
-      }
-    }
-    lines.push(...references);
-  }
-  return lines;
+        ),
+      ],
+    });
+  return rows;
+}
+
+/**
+ * Lay out rows as detail rows: `prefix` holds the label, and wrapped text and
+ * each link hang under the value column.
+ */
+export function linkedChangeDetailLines(
+  rows: readonly LinkedChangeRow[],
+  prefix: string,
+  width: number,
+): string[] {
+  const hang = " ".repeat(terminalWidth(prefix));
+  return rows.flatMap(({ text, urls }) => {
+    const [first = "", ...rest] = wrapTerminalProse(
+      `${hang}${text}`,
+      width,
+      hang,
+    );
+    return [
+      `${prefix}${first.slice(hang.length)}`,
+      ...rest,
+      ...urls.map((url) => `${hang}${url}`),
+    ];
+  });
 }

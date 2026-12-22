@@ -3029,15 +3029,16 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
   expect(withFix).not.toContain("Upgrade targets unverified");
 });
 
-it("keeps contained changes beside affected and unknown package findings", () => {
+it("shows linked changes in compact text only on open findings and on every finding in verbose text", () => {
   const report = zeroVulnsFixture();
   const sha = "1".repeat(40);
   const containedChanges = {
+    inspectedCommitSha: "2".repeat(40),
     items: [
       {
         kind: "LINKED_COMMIT",
         sourceId: "GHSA-linked",
-        referenceRole: "RELATED",
+        referenceRole: "PATCH",
         linkedCommitSha: sha,
         containedCommitSha: sha,
         commitUrl: "https://example.test/commit/1",
@@ -3066,7 +3067,10 @@ it("keeps contained changes beside affected and unknown package findings", () =>
       {
         osvId: "GHSA-unknown",
         assessmentStatus: "UNKNOWN",
-        containedChanges: { openChecks: [{ code: "BACKPORT_PENDING" }] },
+        containedChanges: {
+          ...containedChanges,
+          openChecks: [{ code: "BACKPORT_PENDING" }],
+        },
       },
       {
         osvId: "GHSA-nonaffected",
@@ -3081,20 +3085,35 @@ it("keeps contained changes beside affected and unknown package findings", () =>
       },
     ],
   };
+  const sentence =
+    "npm clean 1.0.0 source (commit 22222222) contains commit 11111111, which GHSA-linked marks as a patch";
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
   const text = formatPackageVulnerabilitiesTerminal(report);
-  expect(text.match(/Release contains a linked change/g)).toHaveLength(1);
-  expect(text).toContain("GHSA-empty");
-  expect(
-    text.indexOf("Linked-change check pending for 1 advisory"),
-  ).toBeGreaterThan(text.indexOf("GHSA-empty"));
-  expect(text.replace(/\s+/g, " ")).toMatch(
-    /Linked-change check pending for 1 advisory.*Release source unavailable/i,
+  const block = (id: string, from: string): string =>
+    from.slice(from.indexOf(id)).split("\n\n")[0] ?? "";
+  // Beside an affected verdict a patch-marked change would read as a fix.
+  expect(flat(block("GHSA-affected", text))).not.toContain("linked");
+  expect(flat(block("GHSA-unknown", text))).toContain(`linked ${sentence}.`);
+  expect(flat(text).match(/contains commit/g)).toHaveLength(1);
+  // Open checks and links stay in verbose text; compact gaps keep their place.
+  expect(text).not.toContain("Still checking");
+  expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
+  expect(text.indexOf("Release evidence unavailable")).toBeLessThan(
+    text.indexOf("GHSA-affected"),
   );
   expect(text).toContain("none reported");
-  expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
-  expect(
-    formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
-  ).toContain(containedChanges.items[0]!.commitUrl);
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(flat(block("GHSA-affected", verbose))).toContain(
+    `linked ${sentence}, but this version still matches the advisory. ${containedChanges.items[0]!.commitUrl}`,
+  );
+  expect(flat(block("GHSA-unknown", verbose))).toContain(
+    "linked Still checking whether npm clean 1.0.0 source (commit 22222222) contains the linked change.",
+  );
+  expect(verbose).toContain(
+    `                 ${containedChanges.items[0]!.commitUrl}\n`,
+  );
   const payload = JSON.parse(
     JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
   );
@@ -3107,7 +3126,7 @@ it("keeps contained changes beside affected and unknown package findings", () =>
           items: [
             {
               kind: "LINKED_COMMIT",
-              referenceRole: "RELATED",
+              referenceRole: "PATCH",
               containedCommitSha: sha,
               commitUrl: containedChanges.items[0]!.commitUrl,
               sourceId: "GHSA-linked",

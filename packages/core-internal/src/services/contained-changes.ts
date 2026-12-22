@@ -62,7 +62,10 @@ export const advisoryContainedChangesSchema: z.ZodType<
   })
   .nullish();
 
-/** Select only the fields used by the text or JSON projection. */
+/**
+ * Select only the fields used by the text or JSON projection. Text names the
+ * inspected commit; compact text omits open checks, which only verbose shows.
+ */
 export function containedChangesSelection(
   field:
     | "containedChanges"
@@ -73,18 +76,22 @@ export function containedChangesSelection(
   const detailed = view === "verbose" || view === "json";
   const links = detailed || view === "compact-json";
   return `${field} {
-    ${view === "json" ? "inspectedCommitSha" : ""}
+    ${view !== "compact-json" ? "inspectedCommitSha" : ""}
     items {
       kind sourceId referenceRole linkedCommitSha containedCommitSha
       ${links ? "commitUrl backportUrl" : ""}
       ${detailed ? "sourceUrl referenceUrl" : ""}
-      ${view !== "compact-json" ? "sourcePublisher" : ""}
+      ${view === "json" ? "sourcePublisher" : ""}
     }
-    openChecks {
+    ${
+      view === "compact"
+        ? ""
+        : `openChecks {
       code retryAt
-      ${view !== "compact" ? "sourceId" : ""}
+      ${view !== "verbose" ? "sourceId" : ""}
       ${detailed ? "referenceUrl" : ""}
       ${view === "json" ? "sourcePublisher linkedCommitSha" : ""}
+    }`
     }
   }`;
 }

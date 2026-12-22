@@ -6,51 +6,54 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 
-it("renders and serializes contained changes on the matching batch finding", async () => {
+it("renders contained changes on the matching batch finding and serializes them losslessly", async () => {
   const sha = "b".repeat(40);
   const url = "https://example.test/commit/b";
   const advisoryUrl = "https://example.test/advisory";
+  const containedChanges = {
+    inspectedCommitSha: "c".repeat(40),
+    items: [
+      {
+        sourceUrl: advisoryUrl,
+        kind: "MERGED_PULL",
+        referenceRole: "PATCH",
+        sourceId: "CVE-batch",
+        linkedCommitSha: sha,
+        containedCommitSha: sha,
+        commitUrl: url,
+      },
+    ],
+    openChecks: [{ code: "FIRST_RELEASE" }, { code: "FIRST_RELEASE" }],
+  };
+  const finding = (
+    osvId: string,
+    assessmentStatus: "affected" | "unknown",
+  ) => ({
+    osvId,
+    sourceUrl: advisoryUrl,
+    severityScore: null,
+    severityType: null,
+    isMalicious: false,
+    assessmentStatus,
+    assessmentComplete: assessmentStatus === "affected",
+    advisoryPublications: [],
+    containedChanges,
+  });
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
       {
         assessment: {
           version: "1",
-          assessmentStatus: "unknown",
+          assessmentStatus: "affected",
           assessmentComplete: false,
           assessmentReasons: [],
           coverageGaps: [],
-          affectedVulnerabilityCount: 0,
+          affectedVulnerabilityCount: 1,
           unknownVulnerabilityCount: 1,
           upgradePaths: [],
           findings: [
-            {
-              osvId: "GHSA-batch",
-              sourceUrl: advisoryUrl,
-              severityScore: null,
-              severityType: null,
-              isMalicious: false,
-              assessmentStatus: "unknown",
-              assessmentComplete: false,
-              advisoryPublications: [],
-              containedChanges: {
-                inspectedCommitSha: null,
-                items: [
-                  {
-                    sourceUrl: advisoryUrl,
-                    kind: "MERGED_PULL",
-                    referenceRole: "RELATED",
-                    sourceId: "GHSA-batch",
-                    linkedCommitSha: sha,
-                    containedCommitSha: sha,
-                    commitUrl: url,
-                  },
-                ],
-                openChecks: [
-                  { code: "FIRST_RELEASE" },
-                  { code: "FIRST_RELEASE" },
-                ],
-              },
-            },
+            finding("GHSA-affected", "affected"),
+            finding("GHSA-batch", "unknown"),
           ],
         },
       },
@@ -58,32 +61,42 @@ it("renders and serializes contained changes on the matching batch finding", asy
   });
   const pins = ["npm:demo@1"];
   const options = { surface: "mcp" as const };
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+  const block = (id: string, text: string): string =>
+    flat(text.slice(text.indexOf(id)).split("\n\n")[0] ?? "");
+  const sentence =
+    "npm demo 1 source (commit cccccccc) contains pull request merge commit bbbbbbbb, which CVE-batch marks as a patch";
   const compact = await renderVulnerabilityBatch(
     service,
     prepareVulnerabilityBatch(pins, {}),
     options,
   );
   expect(compact.output).toContain("  unrated  GHSA-batch  [unknown]\n");
-  expect(compact.output).toContain("pull request merge bbbbbbbb");
-  expect(compact.output.replace(/\s+/g, " ")).toContain(
-    `${advisoryUrl} Linked change not verified for 1 advisory: check the release history. Details: verbose=true`,
-  );
+  expect(block("GHSA-batch", compact.output)).toContain(`linked ${sentence}.`);
+  expect(block("GHSA-affected", compact.output)).not.toContain("linked");
+  expect(compact.output).not.toContain("not verified");
   expect(compact.output).not.toContain(url);
   const verbose = await renderVulnerabilityBatch(
     service,
     prepareVulnerabilityBatch(pins, { verbose: true }),
     options,
   );
-  expect(verbose.output).toContain(url);
-  expect(verbose.output.split(advisoryUrl)).toHaveLength(2);
+  expect(block("GHSA-affected", verbose.output)).toContain(
+    `linked ${sentence}, but this version still matches the advisory. ${url} linked Not verified whether npm demo 1 source (commit cccccccc) contains the linked changes. Check the release history.`,
+  );
+  expect(block("GHSA-batch", verbose.output)).toContain(
+    `linked ${sentence}. ${url}`,
+  );
+  // The finding's own source link is not repeated beside the change.
+  expect(verbose.output.split(advisoryUrl)).toHaveLength(3);
   const json = await renderVulnerabilityBatch(
     service,
     prepareVulnerabilityBatch(pins, { json: true }),
     options,
   );
-  const finding = JSON.parse(json.output).results[0].assessment.findings[0];
-  expect(finding.containedChanges.items[0].containedCommitSha).toBe(sha);
-  expect(finding.containedChanges.openChecks).toHaveLength(2);
+  const [row] = JSON.parse(json.output).results[0].assessment.findings;
+  expect(row.containedChanges.items[0].containedCommitSha).toBe(sha);
+  expect(row.containedChanges.openChecks).toHaveLength(2);
 });
 
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {

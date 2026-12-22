@@ -18,7 +18,7 @@ import {
 } from "./advisory-publication-links.js";
 import {
   compactContainedChanges,
-  compactOpenCheckLines,
+  linkedRelease,
   normaliseContainedChanges,
 } from "./contained-changes.js";
 import type { MappedError } from "./mapped-error.js";
@@ -288,21 +288,10 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
-  const checkLines = verbose
-    ? []
-    : compactOpenCheckLines(
-        a.findings.map(({ osvId, containedChanges }) => ({
-          id: osvId,
-          containedChanges,
-        })),
-        surface,
-      );
   const gapLines = verbose
     ? formatVerboseCoverageGaps
     : formatCompactCoverageGaps;
-  // Open linked-change checks move compact gaps to the end of the target.
-  if (!checkLines.length)
-    lines.push(...gapLines(a.coverageGaps, surface === "cli"));
+  lines.push(...gapLines(a.coverageGaps, surface === "cli"));
   const wrap = (line: string): string[] =>
     wrapTerminalProse(sanitizeTerminalText(line), bodyWidth);
   const head = lines.map((line) => wrap(line).join("\n"));
@@ -335,12 +324,17 @@ function assessmentLines(
     a.findings.map((f) => ({
       advisory: batchAdvisory(f, !!disagreement && matches(f)),
       concise: f.assessmentStatus === "affected",
-      listedAdvisoryUrls: verbose
-        ? new Set([
-            f.sourceUrl,
-            ...f.advisoryPublications.map(({ url }) => url),
-          ])
-        : undefined,
+      linked: {
+        release: linkedRelease(
+          toPkgseerRegistryLowercase(target.registry),
+          target.name,
+          a.version ?? requested,
+        ),
+        listedAdvisoryUrls: new Set([
+          f.sourceUrl,
+          ...f.advisoryPublications.map(({ url }) => url),
+        ]),
+      },
     })),
     verbose,
     surface,
@@ -389,13 +383,6 @@ function assessmentLines(
         )
       : undefined;
   if (review) tail.push(review);
-  if (checkLines.length)
-    tail.push(
-      ...[
-        ...checkLines,
-        ...formatCompactCoverageGaps(a.coverageGaps, surface === "cli"),
-      ].flatMap(wrap),
-    );
   return [
     ...head.flatMap(indent),
     ...findings.flatMap((block) => ["", ...block]),
