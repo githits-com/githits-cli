@@ -496,11 +496,9 @@ remains usable as a patch or inventory.
 For embedded code diff, use `CodeDiffQuery::prepare_cli()` with a range or
 `CodeDiffMcpInput::prepare()` with separate endpoints, then run the prepared
 query with a `CodeDiffApi`. The tool library owns shared validation, repository
-normalization with search, and the JSON projection. Native code diff admits
-GitHub, GitLab, and Codeberg repository roots because these are the providers
-supported by the public code diff endpoint. Package comparisons use the full
-package registry list, including Pub. Launchpad, kernel.org and public
-Googlesource remain available through the wider TypeScript contract.
+normalization with search, and the JSON projection. The public code diff endpoint
+decides which repository hosts it supports. Package comparisons use the full
+package registry list, including Pub.
 `CodeDiffOutcome::json()`
 retains the selected view and coverage, and binds raw patch placeholders to the
 returned Git-quoted path. `code_diff_retry()` returns the failed side and typed

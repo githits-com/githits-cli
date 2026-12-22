@@ -14,7 +14,8 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 
 ## Human Merge Gate
 
-- Release preparation ends with an open release PR. A request to audit,
+- Release preparation ends with an open release PR and its preparation fixes,
+  such as the CI-attached Claude plugin lock, pushed. A request to audit,
   prepare, create, cut, or release a version does not authorize merging,
   enabling auto-merge, tagging, publishing, or waiting for publication.
 - Merge a release PR only after receiving separate, explicit human approval
@@ -22,8 +23,9 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
   merging and identify that PR by number, URL, or an otherwise unambiguous
   reference to the already-open PR.
 - Earlier requests for an end-to-end release do not satisfy the merge gate.
-  After opening the PR, report its URL and check status, then stop and ask for
-  merge approval. Do not enable auto-merge as a substitute for approval.
+  After opening the PR and pushing its preparation fixes (such as the
+  CI-attached Claude plugin lock), report its URL and check status, then stop
+  and ask for merge approval. Do not enable auto-merge as a substitute for approval.
 - Immediately before merging, fetch `origin/main` and tags again. Compare the
   PR head and base with the reviewed commits. If main advanced, review every
   intervening change and reconcile new fragments against the last published
@@ -45,7 +47,7 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 ## Release Checklist
 
 - Root `githits` and `@githits/mcp` have separate release flows. Bump both only when both surfaces changed.
-- For root `githits` releases, bump `package.json` and `server.json`, then run `bun run plugins:generate` to update the native CLI version in `crates/githits/Cargo.toml` and `Cargo.lock` alongside `.plugin/plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `gemini-extension.json`, the versioned portable/Antigravity `plugin.json`, and the versionless `mcp_config.json` adapter together.
+- For root `githits` releases, bump `package.json` and `server.json`, then run `bun run plugins:generate` to update the native CLI version in `crates/githits/Cargo.toml` and `Cargo.lock` alongside `.plugin/plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `gemini-extension.json`, the versioned portable/Antigravity `plugin.json`, `.antigravity-plugin/plugin.json`, the Antigravity Marketplace payload under `plugins/antigravity/`, and the versionless `mcp_config.json` adapter together. Marketplace users get a new Antigravity version only after Google rebuilds its copy; see "Antigravity Marketplace" in `docs/implementation/plugin-packaging.md`.
 - For `@githits/mcp` releases, bump `packages/mcp/package.json` and its workspace version in `bun.lock` only when MCP package API, tool behavior, instructions, schemas, MCP auth/error behavior, or remote-server-facing public types changed.
 - For coordinated CLI and MCP releases, keep the MCP minor aligned with the CLI minor for discoverability. Start the first MCP release for a CLI minor at `X.Y.0`, then bump MCP patch for later MCP-package-visible changes in that CLI minor. Do not bump MCP for CLI-only changes.
 - Neither merge nor tag push publishes packages. The two workflows publish only by manual dispatch. The MCP workflow also validates PRs and defaults to a dry run on manual dispatch.
@@ -55,6 +57,8 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 - Run or rely on package-scoped version checks to verify root plugin versions stay aligned and MCP versions are intentionally independent.
 - Reconcile the complete package-specific tag-to-HEAD delta with the files in `changes/`. Every fragment must name every public artifact and an explicit pending bump, including `none` for unaffected packages.
 - Run `bun run plugins:generate`, inspect the generated diff, and run `bun run plugins:check` before release-readiness signoff. Do not release with manually edited or stale generated assets.
+- For root `githits` releases, push the branch and open the release PR after the version bump, release-branch skill updates and generated assets. CI's `Build & Checks` job fails with the correct Claude plugin lock attached as the `claude-plugin-lock` artifact; apply it with the commands in the job summary (`gh run download <run-id> --name claude-plugin-lock --dir plugins/claude`, `bun run plugins:generate`, commit), then run the remaining checks. Follow "Claude plugin lock" in `docs/implementation/release-process.md`. Never write that lock on Windows or from a CRLF checkout. The release workflow refuses to publish a tarball that differs from it. `@githits/mcp`-only releases skip the lock.
+- Any later change to packed files (`package.json#files` plus root `package.json`, `README.md` and `LICENSE`), including reconciliation with `main` before merge, fails that CI check again with a new lock attached; apply it the same way.
 - Finalize the changelog before release. Group the fragments into a separate `## [<artifact> <version>] - YYYY-MM-DD` section for each released artifact, then delete every consumed fragment.
 - Review public skills before signoff whenever user-facing CLI/MCP behavior changed. After the behavior is released or included in the same release branch, update `skills/githits-code/SKILL.md`, `skills/githits-package/SKILL.md`, and their references so `skills.sh` users get instructions that match the released surface.
 - Keep PR titles and labels release-note friendly; GitHub release notes are generated from merged PRs and `.github/release.yml` categories.

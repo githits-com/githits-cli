@@ -175,7 +175,7 @@ pub(crate) fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
     let package = Target::parse(spec).map_err(|error| {
         let registries = REGISTRIES.join(", ");
         ToolError::argument(format!(
-            "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (approved full HTTPS URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
+            "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (full HTTPS repository URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
             error.message,
         ))
     })?;
@@ -468,8 +468,8 @@ mod tests {
                 r#"Use "github:facebook/react@main""#,
             ),
             (
-                "https://unsupported.example/owner/repo",
-                "unsupported/self-hosted hosts and nondefault ports are not accepted",
+                "https://git.example.org:8443/owner/repo",
+                "Repository URL targets must not include nondefault ports.",
             ),
             (
                 "github:owner-/repo",
