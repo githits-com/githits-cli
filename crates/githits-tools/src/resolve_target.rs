@@ -149,7 +149,7 @@ fn reject_canonical_target(name: &str) -> Result<(), ToolError> {
     let canonical = match parse_repository_target(name) {
         Some(Ok(repository)) => repository.has_canonical_identity(),
         Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) => return Err(error.into()),
-        Some(Err(RepositoryTargetError::Invalid(_))) => false,
+        Some(Err(_)) => false,
         None => Target::parse(name).is_ok() || parse_search_target(name).is_ok(),
     };
     if canonical {
@@ -313,6 +313,19 @@ mod tests {
             .unwrap();
             let query = input.prepare(ResolveTargetSyntax::Mcp).unwrap();
             assert_eq!(query.request.include_ranking, expected);
+        }
+    }
+
+    #[test]
+    fn forwards_unfamiliar_urls_to_the_resolver() {
+        for name in [
+            "https://docs.rs/tokio",
+            "https://docs.rs/tokio#examples",
+            "https://gitlab.gnome.org/GNOME/pygobject",
+        ] {
+            let input: ResolveTargetInput = serde_json::from_value(json!({"name": name})).unwrap();
+            let query = input.prepare(ResolveTargetSyntax::Mcp).unwrap();
+            assert_eq!(query.request.name, name);
         }
     }
 

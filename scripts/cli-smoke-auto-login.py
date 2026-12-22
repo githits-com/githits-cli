@@ -303,9 +303,10 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         return code, output["stdout"], output["stderr"], server.requests
 
 
+INVALID_REPO_URL = "https://git.example.org/org/repo?ref=main"
 INVALID_REQUESTS = [
-    ["read", "--repo-url", "https://unsupported.example/org/repo", "file"],
-    ["read", "--repo-url", "https://unsupported.example/org/repo", "--selector", "Router"],
+    ["read", "--repo-url", INVALID_REPO_URL, "file"],
+    ["read", "--repo-url", INVALID_REPO_URL, "--selector", "Router"],
     ["search-status", ""],
     ["read", "npm:express#Router", "--selector", "Router"],
     ["read", "npm:express", "--selector", "a\nb"],
@@ -326,9 +327,9 @@ INVALID_REQUESTS = [
     ["pkg", "vulns", "invalid"],
 ]
 TS_REQUESTS = [
-    ["code", "read", "--repo-url", "https://unsupported.example/org/repo", "file"],
-    ["code", "files", "--repo-url", "https://unsupported.example/org/repo"],
-    ["code", "grep", "--repo-url", "https://unsupported.example/org/repo", "x"],
+    ["code", "read", "--repo-url", INVALID_REPO_URL, "file"],
+    ["code", "files", "--repo-url", INVALID_REPO_URL],
+    ["code", "grep", "--repo-url", INVALID_REPO_URL, "x"],
     ["code", "files", "npm:express", "--limit", "0"],
     ["code", "read", "npm:express", "index.js", "--lines", "0"],
     ["code", "grep", "npm:express", "x", "--limit", "0"],
