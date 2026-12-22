@@ -1074,12 +1074,18 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
             .position(|line| line.contains("GHSA-gc5v"))
             .unwrap();
         assert!(lines[header].contains("[withdrawn]"));
+        // Short titles still take their own row, like wrapped ones.
         let active = lines
             .iter()
-            .find(|line| line.contains("GHSA-active"))
+            .position(|line| line.contains("GHSA-active"))
             .unwrap();
-        assert!(!active.contains("[withdrawn]"));
-        assert!(active.ends_with("Short summary"));
+        assert!(!lines[active].contains("[withdrawn]"));
+        assert!(
+            !lines[active].contains("Short summary"),
+            "{}",
+            lines[active]
+        );
+        assert_eq!(lines[active + 1], "    Short summary");
         assert_eq!(
             lines[header + 1..header + 3]
                 .iter()
@@ -1098,10 +1104,13 @@ async fn compact_text_wraps_pypi_advisory_summaries_and_identifies_withdrawn_row
             width: 180,
             ..options
         });
-        assert!(
-            wide.lines()
-                .any(|line| line.contains("GHSA-gc5v") && line.contains(description))
-        );
+        let wide: Vec<_> = wide.lines().collect();
+        let wide_header = wide
+            .iter()
+            .position(|line| line.contains("GHSA-gc5v"))
+            .unwrap();
+        assert!(!wide[wide_header].contains(description));
+        assert_eq!(wide[wide_header + 1], format!("    {description}"));
     }
 }
 
@@ -1238,7 +1247,7 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             "by_severity":{"malware":0,"critical":0,"high":5,"medium":4,"low":4,"unrated":0},
             "entries":(0..5).map(|id|json!({
                 "registry":"npm","name":"dep","version":"1.0.0","osv_id":format!("GHSA-{id}"),
-                "severity_score":if id==0 {7.5} else {7.0},"severity_type":"CVSS_V3","assessment_status":"affected",
+                "summary":"Dependency title","severity_score":if id==0 {7.5} else {7.0},"severity_type":"CVSS_V3","assessment_status":"affected",
                 "assessment_reasons":["future_Reason"],"matched_affected_version_ranges":["<1.2.0"],
                 "fixed_in_versions":["1.20.3"],"nearest_fixed_version":"1.20.3",
                 "higher_fixed_versions":if id==0 {json!(["1.20.3","2.4.0"])}else{json!(["1.20.3"])},
@@ -1323,6 +1332,14 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert_eq!(text.contains("verbose=true"), limit.is_some());
         assert!(text.contains("matched         <1.2.0"));
         assert!(text.contains("nearest fix     1.20.3"));
+        // Dependency titles take their own row under the coordinate.
+        let lines: Vec<_> = text.lines().collect();
+        let headline = lines
+            .iter()
+            .position(|line| line.contains("dep@1.0.0") && line.contains("GHSA-0"))
+            .unwrap();
+        assert!(!lines[headline].contains("Dependency title"));
+        assert_eq!(lines[headline + 1], "            Dependency title");
         assert_eq!(affected["fixedIn"], json!(["1.20.3"]));
         assert_eq!(
             affected["fixVersionsAboveResolved"],

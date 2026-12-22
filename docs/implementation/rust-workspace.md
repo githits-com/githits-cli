@@ -219,21 +219,23 @@ Every coordinate requires an exact version. Duplicates count toward the limit
 and cost one lookup per position. The API owns exact release matching and
 verified upgrade paths. The CLI requires a version before sign-in. The service
 rejects selectors such as ranges at their submitted positions so other results
-survive. The CLI accepts `--verbose` for aliases and gap details
+survive. The CLI accepts `--verbose` for full aliases, scores and gap details
 and `--json` for the full ordered `results` array. Each row identifies the input
 `target` and contains an `assessment` or the error, code, retryability and problem
 details. The required `assessment.version` is the release actually inspected,
 including any vcpkg revision, or null when unconfirmed. A finding owns its
 `osvId` and `sourceUrl`. JSON preserves the nullable `summary` and the
 `fixedInVersions` list, including an empty list. Text hides placeholder titles
-and separates source-reported fixes from verified package upgrades. Compact
-text counts multiple findings without reported fixes once per release.
-Verbose text states the absence on each finding.
+and separates source-reported fixes from verified package upgrades. Text
+uses the TypeScript batch layout: an indented body per target and the
+single-report advisory block (`batch_advisory_blocks`) for each finding, which
+states a missing fix on every finding. CLI text adds a `githits vulns` lookup
+row to unresolved advisory checks.
 Each publication retains its `originalId`,
 `sourcePublisher` and `url`. Compact text shows one publisher URL per
 finding, preferring the representative ID and then a non-OSV publication.
 Verbose text includes the source URL, distinct publication URLs, aliases and
-coverage gap reasons. Missing scores are labeled unknown. Whole scores use
+coverage gap reasons. Missing scores are labeled unrated. Whole scores use
 integer JSON numbers. Coverage gaps keep their own advisory IDs.
 The batch endpoint owns distinct advisory counts across installed versions
 of each bundled component. Text separates those summaries and candidate

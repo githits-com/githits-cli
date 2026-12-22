@@ -863,9 +863,27 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       const output = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
       });
-      expect(output.split("\n")).toContain(
+      const ids = Array.from(
+        { length: count },
+        (_, index) => `CVE-fixture-${index + 1}`,
+      );
+      const lines = output.split("\n");
+      const row = lines.indexOf(
         `  ${label}: Fix status uncertain. Check affected releases or patch history.`,
       );
+      expect(row).toBeGreaterThan(0);
+      // The CLI names every grouped advisory in one lookup on its own row.
+      expect(lines[row + 1]).toBe(`  Details: githits vulns ${ids.join(" ")}`);
+      const mcp = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+        surface: "mcp",
+      });
+      expect(mcp).not.toContain("Details:");
+      const verbose = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+        verbose: true,
+      }).split("\n");
+      expect(verbose).toContain("Details: githits vulns CVE-fixture-1");
     },
   );
 
@@ -1298,7 +1316,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const historicalLines = lines
       .slice(headlineIndex + 1)
       .filter((line) => line.startsWith(" "));
+    // Dependency titles take their own row under the coordinate too.
+    expect(lines[headlineIndex]).not.toContain("High body-parser issue");
     expect(historicalLines).toEqual([
+      "            High body-parser issue",
       "            advisory ranges >= 1.0.0, < 1.20.3",
       "            advisory fixes  1.20.3, 2.0.0",
       "            aliases         CVE-history, GHSA-history",

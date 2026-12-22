@@ -59,9 +59,9 @@ fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool) -> Vec<Strin
         })
         .collect();
     if verbose {
-        verbose_coverage_gaps(&gaps)
+        verbose_coverage_gaps(&gaps, false)
     } else {
-        compact_coverage_gaps(&gaps)
+        compact_coverage_gaps(&gaps, false)
     }
 }
 

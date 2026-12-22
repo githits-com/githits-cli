@@ -2,6 +2,7 @@ import {
   MalformedPackageIntelligenceResponseError,
   type PackageIntelligenceService,
   toPkgseerRegistry,
+  toPkgseerRegistryLowercase,
   VULNERABILITY_BATCH_LIMIT,
   type VulnerabilityBatchAssessment,
   type VulnerabilityBatchParams,
@@ -21,8 +22,12 @@ import {
 import { InvalidPackageSpecError, parsePackageSpec } from "./package-spec.js";
 import {
   batchBundledLines,
+  formatAdvisoryBlocks,
   isPlaceholderSummary,
+  type LeanAdvisory,
   OPTIONAL_BUNDLED_FEATURE,
+  upgradeReviewAction,
+  vulnSeverityLabel,
 } from "./package-vulnerabilities-response.js";
 import { serviceRequestArgs } from "./service-request-args.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
@@ -106,6 +111,98 @@ function complete(a: VulnerabilityBatchAssessment): boolean {
   );
 }
 
+type BatchFinding = VulnerabilityBatchAssessment["findings"][number];
+
+const BATCH_INDENT = "  ";
+const BREAKDOWN_ORDER = [
+  "MALWARE",
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "unrated",
+] as const;
+
+/** Batch findings carry only the facts the shared advisory block renders. */
+function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
+  const title = f.summary?.trim().replace(/\s+/g, " ");
+  const severityLabel = vulnSeverityLabel(f.severityScore);
+  const fixes = f.fixedInVersions ?? [];
+  return {
+    id: f.osvId,
+    ...(f.aliases?.length ? { aliases: f.aliases } : {}),
+    ...(title && !isPlaceholderSummary(title) ? { summary: title } : {}),
+    ...(severityLabel && f.severityScore !== null
+      ? { severity: f.severityScore, severityLabel }
+      : {}),
+    ...(f.isMalicious ? { isMalicious: true } : {}),
+    assessmentStatus: f.assessmentStatus.toUpperCase(),
+    assessmentComplete: f.assessmentComplete,
+    ...(disputed ? { assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] } : {}),
+    fixEvidence: fixes.length ? "source_reported" : "not_reported",
+    ...(fixes.length ? { fixedIn: fixes } : {}),
+  };
+}
+
+/** Compact output cites the original publication; verbose lists every source. */
+function citationLines(
+  f: BatchFinding,
+  verbose: boolean,
+  width: number,
+): string[] {
+  if (!verbose) {
+    const primary = primaryPublication(
+      f.osvId,
+      f.advisoryPublications.flatMap((p) =>
+        p.originalId
+          ? [
+              {
+                advisoryId: f.osvId,
+                originalId: p.originalId,
+                sourcePublisher: p.sourcePublisher.toUpperCase(),
+                url: p.url,
+              },
+            ]
+          : [],
+      ),
+    );
+    return [`    ${sanitizeTerminalText(primary?.url ?? f.sourceUrl)}`];
+  }
+  const lines = [`    ${sanitizeTerminalText(f.sourceUrl)}`];
+  const seen = new Set([f.sourceUrl]);
+  for (const pub of f.advisoryPublications)
+    if (!seen.has(pub.url)) {
+      seen.add(pub.url);
+      lines.push(
+        ...wrapTerminalProse(
+          `    ${pub.sourcePublisher} ${pub.url}`,
+          width,
+          "      ",
+        ),
+      );
+    }
+  return lines;
+}
+
+function findingBreakdown(findings: readonly BatchFinding[]): string {
+  if (findings.length < 2) return "";
+  const counts = new Map<string, number>();
+  for (const f of findings) {
+    const key = f.isMalicious
+      ? "MALWARE"
+      : (vulnSeverityLabel(f.severityScore) ?? "unrated");
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const parts = BREAKDOWN_ORDER.flatMap((key) =>
+    counts.get(key) ? [`${counts.get(key)} ${key}`] : [],
+  );
+  return ` | ${parts.join(", ")}`;
+}
+
+function indent(text: string): string[] {
+  return text.split("\n").map((line) => (line ? BATCH_INDENT + line : line));
+}
+
 function assessmentLines(
   a: VulnerabilityBatchAssessment,
   target: VulnerabilityBatchParams["targets"][number],
@@ -115,6 +212,8 @@ function assessmentLines(
   position: number,
   excerpts?: Map<string, number>,
 ): string[] {
+  // Target bodies indent under their heading; findings keep the report's own indent.
+  const bodyWidth = Math.max(20, width - BATCH_INDENT.length);
   const requested = target.version;
   const lines: string[] = [];
   if (a.version === null) lines.push("Inspected version unconfirmed.");
@@ -127,6 +226,7 @@ function assessmentLines(
     !a.affectedVulnerabilityCount;
   const affected = `${a.affectedVulnerabilityCount}${bundled ? " direct" : ""} affected`;
   const unknown = `${a.unknownVulnerabilityCount}${bundled ? " direct" : ""} unknown`;
+  const breakdown = findingBreakdown(a.findings);
   const incomplete = !complete(a);
   if (bundledOnly) {
     const optional = a.bundledAdvisoryGroups?.every((group) =>
@@ -143,16 +243,16 @@ function assessmentLines(
   else if (a.assessmentStatus === "not_assessed")
     lines.push("Direct vulnerability assessment unavailable.");
   else if (incomplete)
-    lines.push(`Assessment incomplete | ${affected}, ${unknown}`);
+    lines.push(`Assessment incomplete | ${affected}, ${unknown}${breakdown}`);
   else if (a.assessmentStatus === "non_affecting" && !a.findings.length)
     lines.push("No known direct vulnerabilities found.");
-  else if (!bundledOnly) lines.push(affected);
+  else if (!bundledOnly) lines.push(`${affected}${breakdown}`);
   const raw = a.lifecycle ?? undefined;
   const notice = formatVulnerabilityLifecycle(
     raw,
     buildLifecyclePayload(raw),
     a.version ?? undefined,
-    width,
+    bodyWidth,
     verbose,
   );
   const summaryEnd = lines.length;
@@ -160,9 +260,7 @@ function assessmentLines(
     ...upstreamAdvisoryLines(a.upstreamAdvisories, excerpts, position),
   );
   const disagreement = reviewedFixNotice(a.assessmentReasons);
-  const matches = (
-    finding: VulnerabilityBatchAssessment["findings"][number],
-  ): boolean =>
+  const matches = (finding: BatchFinding): boolean =>
     finding.assessmentStatus === "affected" &&
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
@@ -181,52 +279,48 @@ function assessmentLines(
   const gapLines = verbose
     ? formatVerboseCoverageGaps
     : formatCompactCoverageGaps;
-  lines.push(...gapLines(a.coverageGaps));
-  for (const f of a.findings) {
-    const facts = [f.osvId, f.assessmentStatus];
-    if (f.severityScore !== null)
-      facts.push(`${f.severityType ?? "score"} ${f.severityScore}`);
-    else facts.push("severity unknown");
-    if (f.isMalicious) facts.push("malicious");
-    lines.push(facts.join(" | "));
-    if (disagreement && matches(f)) lines.push(disagreement);
-    const title = f.summary?.trim().replace(/\s+/g, " ");
-    if (title && !isPlaceholderSummary(title)) lines.push(title);
-    lines.push(
-      f.fixedInVersions?.length
-        ? `Source-reported fixes: ${f.fixedInVersions.join(", ")}`
-        : "Fix not reported",
+  lines.push(...gapLines(a.coverageGaps, surface === "cli"));
+  const wrap = (line: string): string[] =>
+    wrapTerminalProse(sanitizeTerminalText(line), bodyWidth);
+  const head = lines.map((line) => wrap(line).join("\n"));
+  if (disagreement && !a.findings.some(matches)) {
+    head.splice(
+      summaryEnd,
+      0,
+      reviewedFixPointer(
+        { ...target, version: a.version ?? requested },
+        surface,
+        bodyWidth,
+      ),
     );
-    if (verbose && f.aliases?.length)
-      lines.push(`Aliases: ${f.aliases.join(", ")}`);
-    if (!verbose) {
-      const primary = primaryPublication(
-        f.osvId,
-        f.advisoryPublications.flatMap((p) =>
-          p.originalId
-            ? [
-                {
-                  advisoryId: f.osvId,
-                  originalId: p.originalId,
-                  sourcePublisher: p.sourcePublisher.toUpperCase(),
-                  url: p.url,
-                },
-              ]
-            : [],
-        ),
-      );
-      lines.push(primary?.url ?? f.sourceUrl);
-      continue;
-    }
-    lines.push(f.sourceUrl);
-    const seen = new Set([f.sourceUrl]);
-    for (const pub of f.advisoryPublications)
-      if (!seen.has(pub.url)) {
-        seen.add(pub.url);
-        lines.push(`${pub.sourcePublisher} ${pub.url}`);
-      }
   }
-  lines.push(...batchBundledLines(target.name, a, verbose));
+  if (notice) {
+    const separator = head.length > summaryEnd ? [""] : [];
+    head.splice(
+      summaryEnd,
+      0,
+      "",
+      ...notice
+        .split("\n")
+        .flatMap((line) =>
+          wrapTerminalProse(sanitizeTerminalText(line), bodyWidth),
+        ),
+      ...separator,
+    );
+  }
+  const findings = formatAdvisoryBlocks(
+    a.findings.map((f) => ({
+      advisory: batchAdvisory(f, !!disagreement && matches(f)),
+      concise: f.assessmentStatus === "affected",
+    })),
+    verbose,
+    surface,
+    width,
+  ).map((block, i) => [
+    ...block,
+    ...citationLines(a.findings[i] as BatchFinding, verbose, width),
+  ]);
+  const tail = batchBundledLines(target.name, a, verbose).flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
       .filter((candidate) => candidate.status.toLowerCase() === "verified")
@@ -235,36 +329,33 @@ function assessmentLines(
   const upgrades = a.upgradePaths.filter(
     (version) => !shownVerified.has(version),
   );
-  if (upgrades.length) lines.push(`Verified upgrades: ${upgrades.join(", ")}`);
-  const output = lines.map((line) =>
-    wrapTerminalProse(sanitizeTerminalText(line), width).join("\n"),
-  );
-  if (disagreement && !a.findings.some(matches)) {
-    output.splice(
-      summaryEnd,
-      0,
-      reviewedFixPointer(
-        { ...target, version: a.version ?? requested },
-        surface,
-        width,
+  if (upgrades.length)
+    tail.push(
+      ...wrap(
+        `Verified ${upgrades.length === 1 ? "upgrade" : "upgrades"}: ${upgrades.join(", ")}`,
       ),
     );
-  }
-  if (notice) {
-    const separator = output.length > summaryEnd ? [""] : [];
-    output.splice(
-      summaryEnd,
-      0,
-      "",
-      ...notice
-        .split("\n")
-        .flatMap((line) =>
-          wrapTerminalProse(sanitizeTerminalText(line), width),
-        ),
-      ...separator,
-    );
-  }
-  return output;
+  const review =
+    a.version !== null &&
+    (a.upgradePaths.length > 0 ||
+      a.findings.some((f) => f.assessmentStatus === "affected"))
+      ? upgradeReviewAction(
+          {
+            registry: toPkgseerRegistryLowercase(target.registry),
+            name: target.name,
+            version: a.version,
+            upgradePaths: a.upgradePaths,
+          },
+          surface,
+        )
+      : undefined;
+  if (review) tail.push(review);
+  return [
+    ...head.flatMap(indent),
+    ...findings.flatMap((block) => ["", ...block]),
+    ...(findings.length && tail.length ? [""] : []),
+    ...tail.flatMap(indent),
+  ];
 }
 
 interface RenderOptions {
@@ -325,7 +416,11 @@ export async function renderVulnerabilityBatch(
         };
       return [
         heading,
-        formatMappedErrorText(error, { width: options.width }),
+        ...indent(
+          formatMappedErrorText(error, {
+            width: Math.max(20, (options.width ?? 80) - BATCH_INDENT.length),
+          }),
+        ),
       ].join("\n");
     }
     const { assessment } = item;

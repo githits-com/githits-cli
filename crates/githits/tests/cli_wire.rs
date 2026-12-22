@@ -1843,7 +1843,8 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     );
                 }
             } else {
-                for output in outputs {
+                for (index, output) in outputs.into_iter().enumerate() {
+                    let cli = index == 0;
                     let flat = output.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(flat.contains("0 regular package advisories affect this version"));
                     assert!(flat.contains(&format!("{component} {component_version}")));
@@ -1887,7 +1888,12 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         ));
                         let combined = "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
                         assert!(flat.contains(combined));
-                        assert_eq!(flat.matches("CVE-2026-144970").count(), 1);
+                        // The CLI adds an advisory lookup; MCP has no lookup tool.
+                        assert_eq!(
+                            flat.matches("CVE-2026-144970").count(),
+                            if cli { 2 } else { 1 }
+                        );
+                        assert_eq!(flat.contains("Details: githits vulns CVE-2026-144970"), cli);
                         let report_wide_start = flat.find(importing_message).unwrap();
                         assert!(flat.find(combined).unwrap() < report_wide_start);
                         assert!(flat.find(new_gap_message).unwrap() < report_wide_start);
@@ -5477,7 +5483,7 @@ mod vulnerability_batch {
     }
 
     #[test]
-    fn compact_batch_reports_missing_fixes_once_per_release() {
+    fn batch_findings_state_each_missing_fix_in_the_advisory_block() {
         let mut row = result(0, "affected", Some("4.0.6"));
         let assessment = &mut row["assessment"];
         let mut second = assessment["findings"][0].clone();
@@ -5502,16 +5508,11 @@ mod vulnerability_batch {
             server.join().unwrap();
             assert!(output.status.success());
             let text = String::from_utf8(output.stdout).unwrap();
-            assert_eq!(
-                text.contains("No source-reported fix for 2 of 3 findings."),
-                !verbose
-            );
-            assert_eq!(
-                text.matches("Fix not reported").count(),
-                if verbose { 2 } else { 0 }
-            );
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(words.matches("fix none reported").count(), 2, "{text}");
             assert!(text.contains("GHSA-second") && text.contains("GHSA-third"));
-            assert!(text.contains("Source-reported fixes: 4.0.7"));
+            assert!(words.contains("fixed in 4.0.7 (source-reported)"));
+            assert!(words.contains("3 affected | 3 unrated"), "{text}");
         }
     }
 
@@ -5632,16 +5633,28 @@ mod vulnerability_batch {
                     );
                 } else {
                     assert!(
-                        text.contains("GHSA-example | unknown | severity unknown"),
+                        text.contains("  unrated  GHSA-example  [unknown]\n"),
                         "{text}"
                     );
-                    assert!(text.contains(
-                        "Request parsing error\nSource-reported fixes: 4.0.6, 4.0.7, 2.5.5\n"
-                    ));
+                    let fixes = if verbose {
+                        "    fixed in     4.0.6, 4.0.7, 2.5.5 (source-reported)\n"
+                    } else {
+                        "    fixed in 4.0.6, 4.0.7, 2.5.5 (source-reported)\n"
+                    };
                     assert!(
-                        text.contains(
-                            "GHSA-example | unknown | severity unknown\nFix not reported\n"
-                        )
+                        text.contains(&format!("  high  GHSA-example  CVE-example\n    Request parsing error\n    GitHub's reviewed advisory lists this version as fixed, but the project's\n    own advisory still lists it as affected.\n{fixes}")),
+                        "{text}"
+                    );
+                    let none = if verbose {
+                        "fix          none reported"
+                    } else {
+                        "fix      none reported"
+                    };
+                    assert!(
+                        text.contains(&format!(
+                            "    Some advisory results could not be determined.\n    {none}\n"
+                        )),
+                        "{text}"
                     );
                     assert!(text.contains("https://example.org/original"));
                     assert_eq!(
@@ -5677,7 +5690,7 @@ mod vulnerability_batch {
                         "GHSA-bundle: Another check is incomplete."
                     }));
                     assert!(
-                        words.contains("GHSA-example: GitHub's reviewed advisory"),
+                        words.contains("Request parsing error GitHub's reviewed advisory"),
                         "{words}"
                     );
                     assert_eq!(words.matches("GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.").count(),1);
@@ -5774,7 +5787,7 @@ mod vulnerability_batch {
                 "{text}"
             );
             if status == Some("verified") {
-                assert!(text.contains("Verified upgrades: 5.1.0"), "{text}");
+                assert!(text.contains("  Verified upgrade: 5.1.0\n  githits pkg upgrade-review 'npm:form-data@4.0.6' --to TARGET"), "{text}");
                 assert_eq!(text.matches("5.0.0").count(), 1, "{text}");
             }
         }
@@ -5867,6 +5880,7 @@ mod vulnerability_batch {
                 } else {
                     format!("githits pkg vulns {target}")
                 };
+                let action = format!("  {action}");
                 assert!(text.lines().any(|line| line == action), "{words}");
             }
         }
@@ -5959,7 +5973,7 @@ mod vulnerability_batch {
                     assert!(text.contains(expected), "{text}");
                 }
                 let check = text.find("1 unresolved advisory check").unwrap();
-                let finding = text.find("GHSA-example | unknown").unwrap();
+                let finding = text.find("GHSA-example  [unknown]").unwrap();
                 assert!(
                     text.find(SPECS[1]).unwrap() < check && check < finding,
                     "{text}"
@@ -6172,10 +6186,8 @@ mod vulnerability_batch {
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(text.contains("6.21.3 (+1 more)"), "{text}");
-                assert!(
-                    text.lines().any(|line| line
-                        == "Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose")
-                );
+                assert!(text.lines().any(|line| line
+                    == "  Try: githits --no-color pkg vulns npm:undici@7.20.0 --verbose"));
                 assert!(text.contains("Missing revision."));
                 assert_eq!(text.matches("Try: githits").count(), 1);
             }
@@ -6228,12 +6240,18 @@ mod vulnerability_batch {
         assert_eq!(body["targets"].as_array().unwrap().len(), 30);
         assert_eq!(body["targets"][0]["name"], "@scope/demo");
         let text = String::from_utf8(output.stdout).unwrap();
-        assert!(text.contains("Two lines\nFix not reported"));
-        assert!(text.contains("Source-reported fixes: 1.2.4"));
+        assert!(
+            text.contains("    Two lines\n    fix          none reported"),
+            "{text}"
+        );
+        assert!(
+            text.contains("fixed in     1.2.4 (source-reported)"),
+            "{text}"
+        );
         assert!(!text.contains("summary available"));
         assert_eq!(text.matches("https://example.org/source").count(), 30);
         assert_eq!(text.matches("https://example.org/advisory").count(), 28);
-        assert!(text.contains("Aliases: CVE-example"));
+        assert!(text.contains("    aliases      CVE-example"), "{text}");
     }
 
     #[test]
@@ -6364,8 +6382,8 @@ mod vulnerability_batch {
             } else {
                 let text = String::from_utf8(output.stdout).unwrap();
                 assert!(text.contains("3/4 complete, 1 incomplete"), "{text}");
-                assert!(text.contains("pypi:demo@1.2\nInspected version: 1.2.0"));
-                assert!(text.contains("vcpkg:openssl@1.1.1n\nInspected version: 1.1.1n#2"));
+                assert!(text.contains("pypi:demo@1.2\n  Inspected version: 1.2.0"));
+                assert!(text.contains("vcpkg:openssl@1.1.1n\n  Inspected version: 1.1.1n#2"));
                 assert!(text.contains("Inspected version unconfirmed"));
                 assert_eq!(text.matches("Inspected version:").count(), 2);
                 assert_eq!(text.matches("No known").count(), 3);

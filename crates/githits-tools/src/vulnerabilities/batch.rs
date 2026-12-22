@@ -1,13 +1,19 @@
 use super::{
-    VulnerabilityTextOptions, malformed,
-    text::{batch_bundled_lines, compact_coverage_gaps, verbose_coverage_gaps},
+    VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
+    project::severity_band,
+    text::{
+        batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
+        upgrade_review_action, verbose_coverage_gaps, wrap_words,
+    },
 };
+use crate::format::sanitize;
 use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
-    VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityProblem, VulnerabilityResult,
-    VulnerabilityTarget,
+    VulnerabilityAdvisory, VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityFinding,
+    VulnerabilityProblem, VulnerabilityResult, VulnerabilityTarget,
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 pub struct VulnerabilityBatchQuery<'a> {
     specs: &'a [String],
@@ -182,9 +188,14 @@ impl VulnerabilityBatchOutcome<'_> {
 
     pub fn text(
         &self,
-        options: VulnerabilityTextOptions,
+        mut options: VulnerabilityTextOptions,
         retry: impl Fn(&str) -> String,
     ) -> String {
+        options.width = if options.width == 0 {
+            80
+        } else {
+            options.width.max(20)
+        };
         let total = self.items.len();
         let complete = self
             .items
@@ -215,175 +226,284 @@ impl VulnerabilityBatchOutcome<'_> {
             output.push(wrap(&format!("[{}] {target}", index + 1)));
             let assessment = match result {
                 Err(error) => {
-                    if let Some(recovery) = version_error(target, error, &retry) {
-                        output.push(recovery.text(options.width, None));
-                        continue;
-                    }
-                    output.push(wrap(&format!("Error ({}): {}", error.code, error.detail)));
-                    if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
-                        output.push("Try again.".into());
-                    }
+                    let body_width = body_width(options);
+                    let text = if let Some(recovery) = version_error(target, error, &retry) {
+                        recovery.text(body_width, None)
+                    } else {
+                        let mut text = wrap_terminal_prose(
+                            &format!("Error ({}): {}", error.code, error.detail),
+                            body_width,
+                        );
+                        if error.retryable == Some(true) && !has_retry_guidance(&error.detail) {
+                            text.push_str("\nTry again.");
+                        }
+                        text
+                    };
+                    output.extend(indent(&text));
                     continue;
                 }
                 Ok(assessment) => assessment,
             };
-            let mut lines = Vec::new();
-            let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
-            match assessment.version.as_deref() {
-                Some(version) if Some(version) != requested => {
-                    lines.push(format!("Inspected version: {version}"));
-                }
-                None => lines.push("Inspected version unconfirmed.".into()),
-                _ => {}
-            }
-            lines.push(assessment_summary(assessment));
-            let notices = crate::format::lifecycle::release_sections(
-                assessment.lifecycle.as_ref(),
-                assessment.version.as_deref().unwrap_or_default(),
-                options.width.max(20),
-                options.verbose,
-                false,
-            );
-            let summary_end = lines.len();
-            let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
-            let matches = |finding: &githits_api::VulnerabilityFinding| {
-                finding.assessment_status == "affected"
-                    && assessment
-                        .version
-                        .as_ref()
-                        .is_some_and(|version| finding.fixed_in_versions.contains(version))
-            };
-            if options.verbose || assessment.coverage_gaps.is_empty() {
-                let reasons = assessment
-                    .assessment_reasons
-                    .iter()
-                    .filter_map(|reason| super::assessment_reason(reason))
-                    .collect::<Vec<_>>();
-                if !assessment.assessment_complete
-                    && !assessment.assessment_reasons.is_empty()
-                    && notice.is_none()
-                    && reasons.is_empty()
-                    && assessment.coverage_gaps.is_empty()
-                {
-                    lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
-                }
-                lines.extend(reasons.into_iter().map(str::to_owned));
-            }
-            lines.extend(if options.verbose {
-                verbose_coverage_gaps(&assessment.coverage_gaps)
-            } else {
-                compact_coverage_gaps(&assessment.coverage_gaps)
-            });
-            let missing_fixes = assessment
-                .findings
-                .iter()
-                .filter(|finding| finding.fixed_in_versions.is_empty())
-                .count();
-            let summarize_missing = !options.verbose && missing_fixes > 1;
-            if summarize_missing {
-                lines.push(format!(
-                    "No source-reported fix for {missing_fixes} of {} findings.",
-                    assessment.findings.len()
-                ));
-            }
-            for f in &assessment.findings {
-                let score = f
-                    .severity_score
-                    .map(|s| format!(" | {} {s}", f.severity_type.as_deref().unwrap_or("score")))
-                    .unwrap_or_else(|| " | severity unknown".into());
-                lines.push(format!(
-                    "{} | {}{}{}",
-                    f.osv_id,
-                    f.assessment_status,
-                    score,
-                    if f.is_malicious { " | malicious" } else { "" }
-                ));
-                if let Some(title) = f.summary.as_deref().map(super::text::prose)
-                    && super::visible_summary(Some(&title)).is_some()
-                {
-                    lines.push(title);
-                }
-                if !f.fixed_in_versions.is_empty() {
-                    lines.push(format!(
-                        "Source-reported fixes: {}",
-                        super::text::list(&f.fixed_in_versions)
-                    ));
-                } else if !summarize_missing {
-                    lines.push("Fix not reported".into());
-                }
-                if let Some(notice) = notice
-                    && matches(f)
-                {
-                    lines.push(format!("{}: {notice}", f.osv_id));
-                }
-                if !options.verbose {
-                    let primary = crate::publications::primary_by(
-                        &f.osv_id,
-                        f.advisory_publications
-                            .iter()
-                            .filter(|p| !p.original_id.is_empty()),
-                        |p| (&p.original_id, &p.source_publisher, &p.url),
-                    );
-                    lines.push(primary.map_or(&f.source_url, |p| &p.url).clone());
-                    continue;
-                }
-                if !f.aliases.is_empty() {
-                    lines.push(format!("Aliases: {}", f.aliases.join(", ")));
-                }
-                lines.push(f.source_url.clone());
-                let mut seen = std::collections::HashSet::from([&f.source_url]);
-                for publication in &f.advisory_publications {
-                    if seen.insert(&publication.url) {
-                        lines.push(format!(
-                            "{} {}",
-                            publication.source_publisher, publication.url
-                        ));
-                    }
-                }
-            }
-            lines.extend(batch_bundled_lines(
-                package_name,
-                assessment,
-                options.verbose,
-            ));
-            let verified: std::collections::HashSet<_> = assessment
-                .bundled_upgrade_guidance
-                .iter()
-                .flat_map(|guidance| &guidance.candidates)
-                .filter(|candidate| candidate.status == "verified")
-                .map(|candidate| candidate.version.as_str())
-                .collect();
-            let upgrades: Vec<_> = assessment
-                .upgrade_paths
-                .iter()
-                .map(String::as_str)
-                .filter(|version| !verified.contains(version))
-                .collect();
-            if !upgrades.is_empty() {
-                lines.push(format!("Verified upgrades: {}", upgrades.join(", ")));
-            }
-            let mut lines = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
-            if notice.is_some() && !assessment.findings.iter().any(matches) {
-                let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
-                    (Some((name, _)), Some(version)) => format!("{name}@{version}"),
-                    _ => target.to_string(),
-                };
-                lines.insert(
-                    summary_end,
-                    super::reviewed_fix_pointer(&inspected, options.syntax, options.width),
-                );
-            }
-            if !notices.is_empty() {
-                let separator = if lines.len() > summary_end { "\n" } else { "" };
-                lines.insert(
-                    summary_end,
-                    wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
-                );
-            }
-            output.extend(lines);
+            output.extend(target_body(target, package_name, assessment, options));
         }
         output.join("\n")
     }
+}
+
+const BATCH_INDENT: &str = "  ";
+
+/// One target's body: indented prose, then the shared advisory blocks, then guidance.
+fn target_body(
+    target: &str,
+    package_name: &str,
+    assessment: &VulnerabilityAssessment,
+    options: VulnerabilityTextOptions,
+) -> Vec<String> {
+    let body_width = body_width(options);
+    let wrap = |line: &str| wrap_terminal_prose(line, body_width);
+    let mut lines = Vec::new();
+    let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
+    match assessment.version.as_deref() {
+        Some(version) if Some(version) != requested => {
+            lines.push(format!("Inspected version: {version}"));
+        }
+        None => lines.push("Inspected version unconfirmed.".into()),
+        _ => {}
+    }
+    lines.push(assessment_summary(assessment));
+    let notices = crate::format::lifecycle::release_sections(
+        assessment.lifecycle.as_ref(),
+        assessment.version.as_deref().unwrap_or_default(),
+        body_width,
+        options.verbose,
+        false,
+    );
+    let summary_end = lines.len();
+    let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);
+    let matches = |finding: &VulnerabilityFinding| {
+        finding.assessment_status == "affected"
+            && assessment
+                .version
+                .as_ref()
+                .is_some_and(|version| finding.fixed_in_versions.contains(version))
+    };
+    if options.verbose || assessment.coverage_gaps.is_empty() {
+        let reasons = assessment
+            .assessment_reasons
+            .iter()
+            .filter_map(|reason| super::assessment_reason(reason))
+            .collect::<Vec<_>>();
+        if !assessment.assessment_complete
+            && !assessment.assessment_reasons.is_empty()
+            && notice.is_none()
+            && reasons.is_empty()
+            && assessment.coverage_gaps.is_empty()
+        {
+            lines.push(format!("{}.", super::INCOMPLETE_ASSESSMENT));
+        }
+        lines.extend(reasons.into_iter().map(str::to_owned));
+    }
+    let lookup = options.syntax == VulnerabilitySyntax::Cli;
+    lines.extend(if options.verbose {
+        verbose_coverage_gaps(&assessment.coverage_gaps, lookup)
+    } else {
+        compact_coverage_gaps(&assessment.coverage_gaps, lookup)
+    });
+    let mut head = lines.iter().map(|line| wrap(line)).collect::<Vec<_>>();
+    if notice.is_some() && !assessment.findings.iter().any(matches) {
+        let inspected = match (target.rsplit_once('@'), assessment.version.as_ref()) {
+            (Some((name, _)), Some(version)) => format!("{name}@{version}"),
+            _ => target.to_string(),
+        };
+        head.insert(
+            summary_end,
+            super::reviewed_fix_pointer(&inspected, options.syntax, body_width),
+        );
+    }
+    if !notices.is_empty() {
+        let separator = if head.len() > summary_end { "\n" } else { "" };
+        head.insert(
+            summary_end,
+            wrap(&format!("\n{}{separator}", notices.join("\n\n"))),
+        );
+    }
+    let rows: Vec<_> = assessment
+        .findings
+        .iter()
+        .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
+        .collect();
+    let findings: Vec<_> = batch_advisory_blocks(&rows, options)
+        .into_iter()
+        .zip(&assessment.findings)
+        .map(|(block, finding)| {
+            let mut block = vec![block];
+            block.extend(citation_lines(finding, options));
+            block.join("\n")
+        })
+        .collect();
+    let mut tail: Vec<_> = batch_bundled_lines(package_name, assessment, options.verbose)
+        .iter()
+        .map(|line| wrap(line))
+        .collect();
+    let verified: HashSet<_> = assessment
+        .bundled_upgrade_guidance
+        .iter()
+        .flat_map(|guidance| &guidance.candidates)
+        .filter(|candidate| candidate.status == "verified")
+        .map(|candidate| candidate.version.as_str())
+        .collect();
+    let upgrades: Vec<_> = assessment
+        .upgrade_paths
+        .iter()
+        .map(String::as_str)
+        .filter(|version| !verified.contains(version))
+        .collect();
+    if !upgrades.is_empty() {
+        tail.push(wrap(&format!(
+            "Verified {}: {}",
+            if upgrades.len() == 1 {
+                "upgrade"
+            } else {
+                "upgrades"
+            },
+            upgrades.join(", ")
+        )));
+    }
+    if let (Some(version), Ok(pin)) = (assessment.version.as_deref(), Target::parse(target))
+        && (!assessment.upgrade_paths.is_empty()
+            || assessment
+                .findings
+                .iter()
+                .any(|finding| finding.assessment_status == "affected"))
+    {
+        let review = match assessment.upgrade_paths.as_slice() {
+            [only] => Some(only.as_str()),
+            _ => None,
+        };
+        tail.push(upgrade_review_action(
+            pin.registry,
+            &pin.name,
+            version,
+            review,
+            options.syntax,
+        ));
+    }
+    let mut body: Vec<String> = head.iter().flat_map(|text| indent(text)).collect();
+    for block in &findings {
+        body.push(String::new());
+        body.push(block.clone());
+    }
+    if !findings.is_empty() && !tail.is_empty() {
+        body.push(String::new());
+    }
+    body.extend(tail.iter().flat_map(|text| indent(text)));
+    body
+}
+
+/// Target bodies indent under their heading; findings keep the report's own indent.
+fn body_width(options: VulnerabilityTextOptions) -> usize {
+    options.width.saturating_sub(BATCH_INDENT.len()).max(20)
+}
+
+fn indent(text: &str) -> Vec<String> {
+    text.split('\n')
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{BATCH_INDENT}{line}")
+            }
+        })
+        .collect()
+}
+
+/// Batch findings carry only the facts the shared advisory block renders.
+fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> VulnerabilityAdvisory {
+    VulnerabilityAdvisory {
+        assessment_complete: Some(finding.assessment_complete),
+        evidence: None,
+        advisory_publications: Vec::new(),
+        osv_id: finding.osv_id.clone(),
+        summary: finding.summary.as_deref().map(prose),
+        severity_score: finding.severity_score,
+        is_malicious: Some(finding.is_malicious),
+        aliases: finding.aliases.clone(),
+        duplicate_ids: Vec::new(),
+        affected_version_display: None,
+        affects_inspected_version: finding.assessment_status == "affected",
+        assessment_status: finding.assessment_status.clone(),
+        assessment_reasons: if disputed {
+            vec!["reviewed_fix_disagreement".into()]
+        } else {
+            Vec::new()
+        },
+        matched_affected_version_ranges: Vec::new(),
+        fixed_in_versions: finding.fixed_in_versions.clone(),
+        published_at: None,
+        modified_at: None,
+        withdrawn_at: None,
+        verified_source_fix: None,
+    }
+}
+
+/// Compact output cites the original publication; verbose lists every source.
+fn citation_lines(
+    finding: &VulnerabilityFinding,
+    options: VulnerabilityTextOptions,
+) -> Vec<String> {
+    if !options.verbose {
+        let primary = crate::publications::primary_by(
+            &finding.osv_id,
+            finding
+                .advisory_publications
+                .iter()
+                .filter(|p| !p.original_id.is_empty()),
+            |p| (&p.original_id, &p.source_publisher, &p.url),
+        );
+        let url = primary.map_or(&finding.source_url, |p| &p.url);
+        return vec![format!("    {}", sanitize(url))];
+    }
+    let mut lines = vec![format!("    {}", sanitize(&finding.source_url))];
+    let mut seen = HashSet::from([&finding.source_url]);
+    for publication in &finding.advisory_publications {
+        if seen.insert(&publication.url) {
+            lines.push(wrap_words(
+                &format!("{} {}", publication.source_publisher, publication.url),
+                options.width,
+                "    ",
+                "      ",
+            ));
+        }
+    }
+    lines
+}
+
+fn finding_breakdown(findings: &[VulnerabilityFinding]) -> String {
+    if findings.len() < 2 {
+        return String::new();
+    }
+    let mut counts = [0usize; 6];
+    for finding in findings {
+        let index = if finding.is_malicious {
+            0
+        } else {
+            match severity_band(finding.severity_score) {
+                Some("critical") => 1,
+                Some("high") => 2,
+                Some("medium") => 3,
+                Some("low") => 4,
+                _ => 5,
+            }
+        };
+        counts[index] += 1;
+    }
+    let parts: Vec<_> = ["MALWARE", "critical", "high", "medium", "low", "unrated"]
+        .iter()
+        .zip(counts)
+        .filter(|(_, count)| *count > 0)
+        .map(|(label, count)| format!("{count} {label}"))
+        .collect();
+    format!(" | {}", parts.join(", "))
 }
 
 /// Keep the indexed problem's metadata while using the single-report recovery contract.
@@ -471,11 +591,12 @@ fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
     let bundled = !assessment.bundled_advisory_groups.is_empty();
     let bundled_only = bundled && affected == 0 && assessment.assessment_status == "affected";
     let direct = if bundled { " direct" } else { "" };
+    let breakdown = finding_breakdown(&assessment.findings);
     if complete {
         if bundled_only {
             "Affected through bundled code.".into()
         } else {
-            format!("{affected}{direct} affected")
+            format!("{affected}{direct} affected{breakdown}")
         }
     } else {
         let bundled_verdict = if bundled_only {
@@ -484,7 +605,163 @@ fn assessment_summary(assessment: &VulnerabilityAssessment) -> String {
             ""
         };
         format!(
-            "{bundled_verdict}Assessment incomplete | {affected}{direct} affected, {unknown}{direct} unknown"
+            "{bundled_verdict}Assessment incomplete | {affected}{direct} affected, {unknown}{direct} unknown{breakdown}"
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VulnerabilitySyntax;
+    use githits_api::ApiError;
+
+    struct Fixture(Value);
+
+    impl VulnerabilityBatchApi for Fixture {
+        async fn package_vulnerabilities_batch(
+            &self,
+            _targets: &[VulnerabilityTarget],
+        ) -> Result<Vec<VulnerabilityResult>, ApiError> {
+            let rows = self.0["results"].as_array().unwrap();
+            Ok(rows
+                .iter()
+                .map(|row| serde_json::from_value(row.clone()).unwrap())
+                .map(Ok)
+                .collect())
+        }
+    }
+
+    fn finding(id: &str, summary: &str, score: f64) -> Value {
+        json!({
+            "osv_id": id, "summary": summary, "fixed_in_versions": [],
+            "source_url": format!("https://osv.example/{id}"), "aliases": [],
+            "severity_score": score, "severity_type": "CVSS_V3", "is_malicious": false,
+            "assessment_status": "affected", "assessment_complete": true,
+            "advisory_publications": []
+        })
+    }
+
+    /// Mirrors the TypeScript batch layout test so both hosts render the same text.
+    #[tokio::test]
+    async fn indents_each_target_and_renders_direct_findings_as_advisory_blocks() {
+        let mut high = finding(
+            "GHSA-high",
+            "Code injection through templates in a deliberately long advisory title",
+            8.1,
+        );
+        high["fixed_in_versions"] = json!(["2.0.0", "2.0.1"]);
+        high["aliases"] = json!(["CVE-high", "CVE-high-2", "CVE-high-3"]);
+        high["advisory_publications"] = json!([{"original_id": "GHSA-high",
+            "source_publisher": "github_project", "url": "https://project.example/GHSA-high"}]);
+        let base = json!({
+            "assessment_status": "affected", "assessment_reasons": [],
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null
+        });
+        let mut bundled = base.clone();
+        bundled.as_object_mut().unwrap().extend(
+            json!({
+                "version": "3.0.0", "assessment_complete": false,
+                "coverage_gaps": [{"check": "range", "reason": "invalid_events",
+                    "message": "CVE-gap — The advisory gives no usable commits.",
+                    "next_step": "Ask the publisher for ranges.", "retry_at": null,
+                    "advisory_id": "CVE-gap"}],
+                "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+                "upgrade_paths": [], "findings": [],
+                "bundled": {"groups": [{"component": "tar", "installed_versions": ["6.2.1"],
+                    "advisory_count": 1, "component_severity": {"highest_score": 9.2}}]}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let mut affected = base;
+        affected.as_object_mut().unwrap().extend(
+            json!({
+                "version": "1.0.0", "assessment_complete": true, "coverage_gaps": [],
+                "affected_vulnerability_count": 2, "unknown_vulnerability_count": 0,
+                "upgrade_paths": ["2.0.1"],
+                "findings": [high, finding("GHSA-medium", "ReDoS", 5.3)],
+                "bundled": {"groups": []}
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let api = Fixture(json!({"results": [bundled, affected]}));
+        let specs = ["npm:tool@3.0.0".to_owned(), "npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let options = |syntax, verbose| VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width: 60,
+        };
+        let cli = outcome.text(options(VulnerabilitySyntax::Cli, false), |_| String::new());
+        assert_eq!(
+            cli,
+            [
+                "Vulnerability assessments: 1/2 complete, 1 incomplete, 0",
+                "failed",
+                "",
+                "[1] npm:tool@3.0.0",
+                "  Affected through bundled code.",
+                "  Assessment incomplete | 0 direct affected, 0 direct",
+                "  unknown",
+                "  1 unresolved advisory check",
+                "    CVE-gap: The advisory gives no usable commits. Ask the",
+                "    publisher for ranges.",
+                "    Details: githits vulns CVE-gap",
+                "  Potentially affected bundled components",
+                "    tar 6.2.1: 1 advisory | highest critical 9.2",
+                "",
+                "[2] npm:lib@1.0.0",
+                "  2 affected | 1 high, 1 medium",
+                "",
+                "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
+                "    Code injection through templates in a deliberately long",
+                "    advisory title",
+                "    fixed in 2.0.0, 2.0.1 (source-reported)",
+                "    https://project.example/GHSA-high",
+                "",
+                "  medium  GHSA-medium",
+                "    ReDoS",
+                "    fix      none reported",
+                "    https://osv.example/GHSA-medium",
+                "",
+                "  Verified upgrade: 2.0.1",
+                "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+            ]
+            .join("\n"),
+        );
+        let mcp = outcome.text(options(VulnerabilitySyntax::Mcp, false), |_| String::new());
+        assert!(!mcp.contains("Details:"));
+        assert!(mcp.contains(
+            "  Verified upgrade: 2.0.1\n  pkg_upgrade_review registry=\"npm\" package_name=\"lib\" current_version=\"1.0.0\" target_version=\"2.0.1\""
+        ));
+        let verbose = outcome.text(options(VulnerabilitySyntax::Cli, true), |_| String::new());
+        let lines: Vec<_> = verbose.lines().collect();
+        assert!(lines.contains(&"  Details: githits vulns CVE-gap"));
+        let high = lines
+            .iter()
+            .position(|line| *line == "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias")
+            .unwrap();
+        assert_eq!(
+            lines[high + 1..high + 9],
+            [
+                "    Code injection through templates in a deliberately long",
+                "    advisory title",
+                "    fixed in     2.0.0, 2.0.1 (source-reported)",
+                "    aliases      CVE-high, CVE-high-2, CVE-high-3",
+                "    severity     8.1 (CVSS)",
+                "    https://osv.example/GHSA-high",
+                "    github_project https://project.example/GHSA-high",
+                "",
+            ]
+        );
     }
 }

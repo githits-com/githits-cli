@@ -50,6 +50,7 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
+  advisoryLookupCommand,
   formatAdvisoryIds,
   formatCompactCoverageGaps,
   formatVerboseCoverageGaps,
@@ -1354,7 +1355,7 @@ export function formatPackageVulnerabilitiesTerminal(
       : []),
     ...(gapCount && !verbose
       ? [
-          ...formatCompactCoverageGaps(gaps),
+          ...formatCompactCoverageGaps(gaps, surface === "cli"),
           ...(bundledBlock
             ? []
             : [
@@ -1367,7 +1368,12 @@ export function formatPackageVulnerabilitiesTerminal(
     ...(gaps.length && verbose
       ? [
           "Advisory coverage gaps",
-          ...new Set(gaps.map(({ message }) => sanitizeProse(message))),
+          ...new Set(
+            gaps.map(
+              ({ message, advisoryId }) =>
+                `${sanitizeProse(message)}${surface === "cli" && advisoryId ? `\nDetails: ${advisoryLookupCommand([advisoryId])}` : ""}`,
+            ),
+          ),
           ...new Set(
             gaps.map(({ nextStep, retryAt }) =>
               sanitizeProse(
@@ -2954,6 +2960,33 @@ function formatAdvisoryList(
   return lines.join("\n").trimEnd();
 }
 
+/** Batch findings reuse the report's advisory block and append their own citations. */
+export function formatAdvisoryBlocks(
+  rows: readonly { advisory: LeanAdvisory; concise: boolean }[],
+  verbose: boolean,
+  surface: VulnerabilitiesTextSurface,
+  terminalWidth: number,
+): string[][] {
+  const labelWidth = Math.max(
+    0,
+    ...rows.map(({ advisory }) => severityColumnLabel(advisory).length),
+  );
+  const rangeLimit = resolveAffectedRangesLimit(terminalWidth);
+  return rows.map(({ advisory, concise }) =>
+    formatAdvisoryLines(
+      advisory,
+      labelWidth,
+      verbose,
+      false,
+      rangeLimit,
+      surface,
+      terminalWidth,
+      "",
+      concise,
+    ),
+  );
+}
+
 function formatAdvisoryCapHint(
   hidden: number,
   surface: VulnerabilitiesTextSurface,
@@ -3040,8 +3073,10 @@ function formatAdvisoryLines(
         );
   if (concise && advisory.aliases?.length) {
     const aliases = advisory.aliases.slice(0, 2).map(sanitizeIdentity);
-    if (advisory.aliases.length > 2)
-      aliases.push(`+${advisory.aliases.length - 2} aliases`);
+    if (advisory.aliases.length > 2) {
+      const more = advisory.aliases.length - 2;
+      aliases.push(`+${more} ${more === 1 ? "alias" : "aliases"}`);
+    }
     parts.push(aliases.join(", "));
   }
   if (!concise && assessment !== undefined)
@@ -3051,18 +3086,16 @@ function formatAdvisoryLines(
     parts.push(sanitizeIdentity(advisory.publishedAt));
 
   const lines = [`  ${parts.join("  ")}`];
+  // Titles always get their own row so a list scans the same at any width.
   const summary = sanitizeProse(advisory.summary ?? "");
-  if (summary) {
-    const inline = `${lines[0]}  ${summary}`;
-    const width = normaliseTerminalWidth(terminalWidth);
-    if (verbose || measureTerminalWidth(inline) <= width) {
-      lines[0] = inline;
-    } else {
-      lines.push(
-        ...wrapFreeText(summary, width - 4, "").map((line) => `    ${line}`),
-      );
-    }
-  }
+  if (summary)
+    lines.push(
+      ...wrapFreeText(
+        summary,
+        normaliseTerminalWidth(terminalWidth) - 4,
+        "",
+      ).map((line) => `    ${line}`),
+    );
   const notice = reviewedFixNotice(advisory.assessmentReasons);
   if (notice)
     lines.push(
@@ -3707,6 +3740,7 @@ function formatTransitiveOccurrence(
   return lines;
 }
 
+/** Titles take their own row under the coordinate, like direct advisories. */
 function formatTransitiveHeadline(
   headline: string,
   summary: string | undefined,
@@ -3714,22 +3748,13 @@ function formatTransitiveHeadline(
 ): string[] {
   const cleanSummary = summary ? sanitizeProse(summary) : "";
   if (!cleanSummary) return [headline];
-  const words = cleanSummary.split(" ").filter(Boolean);
   const width = normaliseTerminalWidth(terminalWidth);
-  const lines: string[] = [];
-  let current = headline;
-  for (const word of words) {
-    const separator = current === headline ? "  " : " ";
-    const candidate = `${current}${separator}${word}`;
-    if (measureTerminalWidth(candidate) <= width) {
-      current = candidate;
-      continue;
-    }
-    lines.push(current.trimEnd());
-    current = `${TRANSITIVE_COORDINATE_PREFIX}${word}`;
-  }
-  lines.push(current.trimEnd());
-  return lines;
+  return [
+    headline,
+    ...wrapFreeText(cleanSummary, width - TRANSITIVE_COORDINATE_INDENT, "").map(
+      (line) => `${TRANSITIVE_COORDINATE_PREFIX}${line}`,
+    ),
+  ];
 }
 
 function formatAtomicDetail(
@@ -3845,8 +3870,11 @@ function resolveAffectedRangesLimit(terminalWidth: number | undefined): number {
 // --------------------------------------------------------------------
 
 /** Prefer explicit package paths. A sole useful bundled candidate is a review target only. */
-function upgradeReviewAction(
-  payload: LeanVulnerabilityReport,
+export function upgradeReviewAction(
+  payload: Pick<
+    LeanVulnerabilityReport,
+    "registry" | "name" | "version" | "upgradePaths"
+  >,
   surface: VulnerabilitiesTextSurface,
   reviewTarget?: string,
 ): string | undefined {

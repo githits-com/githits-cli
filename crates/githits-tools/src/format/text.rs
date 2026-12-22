@@ -408,7 +408,7 @@ fn advisory_coverage(
             .any(|gap| gap.advisory_id.is_some() || gap.retry_at.is_none())
     {
         lines.extend(
-            crate::vulnerabilities::compact_coverage_gaps(gaps)
+            crate::vulnerabilities::compact_coverage_gaps(gaps, false)
                 .iter()
                 .map(|line| wrap(line, width, true)),
         );
