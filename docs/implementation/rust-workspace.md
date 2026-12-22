@@ -256,11 +256,13 @@ Count an installed advisory as fixed only if every component clears it,
 including candidate-only comparisons that mention the installed ID.
 Upstream counts preserve conflicting results and qualify sampled gaps.
 Verbose text includes the match basis, uncertainty flags, abbreviated
-upstream commit and files. Guidance JSON retains all public comparison
-fields. Read installed versions from the bundled groups. The public
+upstream commit and files. Read installed versions from the bundled groups. The public
 guidance response omits Git fix boundaries and installed-version arrays.
-JSON preserves the corresponding fields, including the artifact path and full
-commit, and lists advisory IDs. Verbose reports can select advisory metadata from the combined affected page
+Default JSON keeps the full upstream commit when available and lists advisory
+IDs. JSON with verbose or details enabled includes bundled member paths and
+artifact locators for groups and upgrade candidates. The REST selectors return bundled groups and
+upgrade guidance as whole sections, so the shared native tool trims these
+fields when projecting compact JSON. Verbose reports can select advisory metadata from the combined affected page
 and join it by group member ID. The public API owns registry admission, distinct
 counts, group membership and row classification. It supplies each bundled
 group's highest score and advisory IDs grouped by severity band, score and

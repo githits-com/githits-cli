@@ -4283,12 +4283,29 @@ async function runVulnerabilityCliSubset(
             );
             for (const group of observed.bundledAdvisoryGroups) {
               assertRecord(group, context);
-              assert(
-                Array.isArray(group.memberPaths) &&
-                  group.memberPaths.length > 0 &&
-                  group.memberPaths.every((path) => typeof path === "string"),
-                `${context}: missing bundled member paths`,
-              );
+              if (sample.mcp.verbose) {
+                assert(
+                  Array.isArray(group.memberPaths) &&
+                    group.memberPaths.length > 0 &&
+                    group.memberPaths.every((path) => typeof path === "string"),
+                  `${context}: missing bundled member paths`,
+                );
+              } else {
+                for (const field of [
+                  "memberPaths",
+                  "artifactPath",
+                  "artifactDigest",
+                ])
+                  assert(
+                    !Object.hasOwn(group, field),
+                    `${context}: unexpected group ${field}`,
+                  );
+                assert(
+                  !Array.isArray(group.uncertaintyFlags) ||
+                    group.uncertaintyFlags.length > 0,
+                  `${context}: empty bundled uncertainty flags`,
+                );
+              }
             }
             {
               const guidance = observed.bundledUpgradeGuidance;
@@ -4300,6 +4317,16 @@ async function runVulnerabilityCliSubset(
                   Array.isArray(guidance.coverageGaps),
                 `${context}: missing bundled upgrade checks`,
               );
+              if (!sample.mcp.verbose) {
+                for (const candidate of guidance.candidates) {
+                  assertRecord(candidate, context);
+                  for (const field of ["artifactPath", "artifactDigest"])
+                    assert(
+                      !Object.hasOwn(candidate, field),
+                      `${context}: unexpected candidate ${field}`,
+                    );
+                }
+              }
             }
           }
         }
