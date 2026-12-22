@@ -27,6 +27,7 @@ export type {
   ReportLifecycle,
   UpstreamSupport,
 } from "./services/package-lifecycle.js";
+export type { PackageReleaseProvenance } from "./services/package-release-provenance.js";
 export type { VulnerabilityEvidence } from "./services/package-vulnerability-report.js";
 export * from "./services/progress-request.js";
 export * from "./services/promote-version-not-found.js";

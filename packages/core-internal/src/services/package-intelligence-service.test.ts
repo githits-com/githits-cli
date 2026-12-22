@@ -430,6 +430,11 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(parsed.query).toContain(
       "downloadsRefreshedAt @include(if: $includeVerboseFields)",
     );
+    expect(
+      parsed.query.match(
+        /releaseProvenance \{ kind repoUrl gitRef commitSha \}/g,
+      ),
+    ).toHaveLength(1);
     expect(parsed.query).not.toContain("quickstart");
     expect(parsed.query).not.toContain("installCommand");
     expect(parsed.query).not.toContain("usageExample");
@@ -462,6 +467,11 @@ describe("PackageIntelligenceServiceImpl", () => {
     expect(parsed.query).not.toMatch(
       /identifiedExpression|publisherEvidence|publishedArtifacts/,
     );
+    expect(
+      parsed.query.match(
+        /releaseProvenance \{ kind repoUrl gitRef commitSha \}/g,
+      ),
+    ).toHaveLength(1);
     expect(parsed.variables.includeVerboseFields).toBe(false);
     expect(parsed.query).toContain(
       "versionCount @include(if: $includeVerboseFields)",
@@ -3296,7 +3306,7 @@ describe("PackageIntelligenceServiceImpl — packageChangelog", () => {
     expect(parsed.query).not.toContain("statements(");
     expect(parsed.query).not.toContain("requestedVersion");
     expect(parsed.query).not.toContain("packageChangelog(");
-    expect(parsed.query).not.toContain("repoUrl");
+    expect(parsed.query.match(/\brepoUrl\b/g)).toHaveLength(1);
     expect(parsed.query).not.toContain("isLatest");
     expect(parsed.variables).toEqual({
       registry: "NPM",
@@ -4546,12 +4556,13 @@ describe("packageSummaryBatch", () => {
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
       const targets = [unpinned, exact, prefix, exact];
+      const releaseProvenance = { kind: "REGISTRY" };
       const wire = mock((_url: unknown, _init?: RequestInit) =>
         Promise.resolve(
           jsonResponse({
             data: {
               packageInfoBatch: [
-                { info: info("express", "5.2.1") },
+                { info: { ...info("express", "5.2.1"), releaseProvenance } },
                 { info: info("express", "4.21.2") },
                 { info: info("requests", "2.32.5") },
                 { info: info("express", "4.21.2") },
@@ -4611,11 +4622,16 @@ describe("packageSummaryBatch", () => {
         includeVerboseFields && !compactJson,
       );
       expect(query.includes("authority")).toBe(includeVerboseFields);
+      const provenanceSelection =
+        /releaseProvenance \{ kind repoUrl gitRef commitSha \}/g;
+      expect(query.match(provenanceSelection)).toHaveLength(1);
+      expect(results[0]).toMatchObject({ info: { releaseProvenance } });
       // Static field counts are a growth alarm, not the server's weighted cost.
       // Count this operation's selections, excluding arguments, directives,
       // fragment type conditions and aliases.
       const fields = query
         .slice(query.indexOf("{"))
+        .replace(provenanceSelection, "") // Already-resolved identity has zero server cost.
         .replace(/@include|\([^)]*\)|\.\.\. on \w+|\w+:/g, "")
         .match(/\w+/g);
       expect(

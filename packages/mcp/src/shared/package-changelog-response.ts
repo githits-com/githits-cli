@@ -35,6 +35,10 @@ import type {
   ChangelogChangesView,
   ExplicitFilterField,
 } from "./package-changelog-request.js";
+import {
+  formatReleaseProvenance,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 
 export type ChangelogMode = "latest" | "exact" | "range";
@@ -75,6 +79,7 @@ export interface LeanChangelogFilter {
 }
 
 export interface LeanChangelogEnvelope {
+  releaseProvenance?: NonNullable<ChangelogReport["releaseProvenance"]>;
   statements?: LeanChangelogStatements;
   analysis?: ChangelogAnalysisNotice[];
   /** Present for spec addressing. */
@@ -150,6 +155,8 @@ export function buildPackageChangelogSuccessPayload(
     if (analysis) envelope.analysis = analysis;
   }
   if (report.source) envelope.source = report.source;
+  const provenance = projectReleaseProvenance(report.releaseProvenance);
+  if (provenance) envelope.releaseProvenance = provenance;
 
   if (options.registry) envelope.registry = options.registry;
   if (options.name) envelope.name = options.name;
@@ -305,6 +312,8 @@ export function formatPackageChangelogTerminal(
       width,
     ).map((line) => colorize(line, "bold", options.useColors)),
   );
+  const provenance = formatReleaseProvenance(envelope.releaseProvenance);
+  if (provenance) prose(provenance);
   const statements = envelope.statements;
   if (statements) {
     lines.push("", highlight("Changelog statements", options.useColors));

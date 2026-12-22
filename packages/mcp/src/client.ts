@@ -80,6 +80,7 @@ export type {
   PackageLifecycleKind,
   PackageLifecycleRetainedWarning,
   PackageLifecycleScope,
+  PackageReleaseProvenance,
   PackageSummaryBatchFieldError,
   PackageSummaryBatchItem,
   PackageSummaryBatchParams,

@@ -3,6 +3,7 @@ import type {
   PackageUpgradeReviewResponse as BackendPackageUpgradeReviewResponse,
   ChangelogStatement,
   PackageIntelligenceService,
+  PackageReleaseProvenance,
   PackageUpgradeBundledComponent,
   PackageUpgradeChangelogRiskCoverage,
   PackageUpgradeReviewParams,
@@ -37,6 +38,10 @@ import {
   formatUpgradeSupport,
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
+import {
+  formatReleaseTagSource,
+  projectReleaseProvenance,
+} from "./package-release-provenance.js";
 import type {
   PackageUpgradeReviewOptions,
   PackageUpgradeReviewRequestBuildResult,
@@ -199,7 +204,12 @@ export interface UpgradeCompatibility {
   notes: string[];
 }
 
-export interface UpgradeReview {
+interface ReviewReleaseProvenance {
+  currentReleaseProvenance?: PackageReleaseProvenance | null;
+  targetReleaseProvenance?: PackageReleaseProvenance | null;
+}
+
+export interface UpgradeReview extends ReviewReleaseProvenance {
   lifecycle?: { current?: LeanPackageLifecycle; target?: LeanPackageLifecycle };
   registry: string;
   name: string;
@@ -488,6 +498,7 @@ function summarizeReview(
     targetVersion,
     latestVersion,
     versionDelta: versionDelta.toLowerCase(),
+    ...projectReviewReleaseProvenance(row),
     lifecycle,
     migrationGuides: migrationGuides?.length ? migrationGuides : undefined,
     security: {
@@ -683,6 +694,40 @@ function appendSeverityFilter(
     );
 }
 
+function projectReviewReleaseProvenance(
+  review: ReviewReleaseProvenance,
+): ReviewReleaseProvenance {
+  const current = projectReleaseProvenance(review.currentReleaseProvenance);
+  const target = projectReleaseProvenance(review.targetReleaseProvenance);
+  return {
+    ...(current ? { currentReleaseProvenance: current } : {}),
+    ...(target ? { targetReleaseProvenance: target } : {}),
+  };
+}
+
+function reviewReleaseLines(
+  review: ReviewReleaseProvenance,
+  width: number,
+  indent = "  ",
+): string[] {
+  const current = formatReleaseTagSource(review.currentReleaseProvenance);
+  const target = formatReleaseTagSource(review.targetReleaseProvenance);
+  if (!current && !target) return [];
+  const releases =
+    current && target
+      ? "either release"
+      : current
+        ? "the current release"
+        : "the target release";
+  const lines: string[] = [];
+  if (current) lines.push(`Current: ${current}`);
+  if (target) lines.push(`Target: ${target}`);
+  lines.push(`Go publishes no module version for ${releases}.`);
+  return lines.flatMap((line) =>
+    wrapTerminalProse(`${indent}${line}`, width, indent),
+  );
+}
+
 function compactText(
   reviews: ReturnType<typeof summarizeReview>[],
   options: FormatPackageUpgradeReviewTerminalOptions,
@@ -711,6 +756,7 @@ function compactText(
     line(
       `${reviews.length > 1 ? `#${i + 1} ` : ""}${id} ${r.currentVersion} -> ${r.targetVersion} (${r.versionDelta})`,
     );
+    lines.push(...reviewReleaseLines(r, width));
     appendSeverityFilter(lines, r, options);
     appendWrappedText(
       lines,
@@ -974,6 +1020,7 @@ function normaliseBackendUpgradeReviewResponse(
       latestVersion: review.latestVersion,
       versionDelta: lowerEnum(review.versionDelta) as VersionDelta,
       migrationGuides: review.migrationGuides,
+      ...projectReviewReleaseProvenance(review),
       ...projectLifecycle(review.lifecycle, verbose),
       security: normaliseBackendSecurity(review.security),
       changelog: normaliseBackendChangelog(
@@ -1284,6 +1331,7 @@ export function formatPackageUpgradeReviewTerminal(
         useColors,
       ),
     );
+    lines.push(...reviewReleaseLines(review, width));
     appendSection(lines, formatReviewLifecycle(review, width, options));
     if (review.unknownDetails?.length) {
       const unknownLines = [
@@ -2210,6 +2258,7 @@ function formatBatchTriage(
       `  ${safeRiskText(`${review.registry}:${review.name} ${review.currentVersion} -> ${review.targetVersion} (${review.versionDelta})`)} | ${formatRiskTierCount(c, "must_act", "act")} | ${formatRiskTierCount(c, "should_know", "know")} | ${c.riskCoverage.itemsUnclassified} too long to classify | versions: ${riskCoverageText(c)} | ${c.riskCoverage.unitsNoImpact} labeled no impact${deprecation ? ` | ${deprecation}` : ""} | ${security} | ${transitiveText} | ${review.compatibility?.peerDependencyChanges.length ?? "not checked"} peer dependency changes | ${review.compatibility?.notes.length ?? "not checked"} compatibility notes | ${dependencyCount ?? "not checked"} direct dependency changes | ${issueCount ?? "not checked"} dependency issues | ${review.unknowns.length} unknowns`,
     );
     if (!options.verbose) {
+      lines.push(...reviewReleaseLines(review, width, "    "));
       lines.push(
         ...formatReviewLifecycle(review, width - 4, options, true).map(
           (line) => `    ${line}`,

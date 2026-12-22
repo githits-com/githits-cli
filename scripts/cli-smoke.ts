@@ -5,6 +5,7 @@ import {
   shellQuoteExact,
 } from "@githits/mcp/internal";
 import {
+  assertRegistryReleaseProvenance,
   assertSinglePackageOverview,
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
@@ -6045,6 +6046,10 @@ async function assertPkgInfoCli(
     "pkg info json",
   );
   if (!publicApi) {
+    assertRegistryReleaseProvenance(
+      pkgInfoJson.releaseProvenance,
+      "pkg info selected release",
+    );
     assertRecord(pkgInfoJson.licenseInfo, "pkg info license evidence");
     assert(
       "identifiedExpression" in pkgInfoJson.licenseInfo &&
@@ -6731,6 +6736,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   );
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
+    assertRegistryReleaseProvenance(
+      row.releaseProvenance,
+      "pkg vulns batch result",
+    );
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     for (const finding of row.assessment.findings) {
@@ -6758,6 +6767,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertRegistryReleaseProvenance(
+    vulnsJson.releaseProvenance,
+    "pkg vulns selected release",
   );
   const django = assertJsonOutput(
     await runCli([
@@ -7012,6 +7025,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg changelog exact json",
   );
   assertRecord(changelogExact, "pkg changelog exact json");
+  assertRegistryReleaseProvenance(
+    changelogExact.releaseProvenance,
+    "pkg changelog exact release",
+  );
   assert(changelogExact.mode === "exact", "pkg changelog exact json mode");
   const exactEntries = changelogExact.entries as
     | { items?: Array<{ hasChangelog?: unknown; version?: unknown }> }
@@ -7110,6 +7127,14 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg upgrade-review json missing first review");
+  assertRegistryReleaseProvenance(
+    firstUpgradeReview.currentReleaseProvenance,
+    "pkg upgrade-review current release",
+  );
+  assertRegistryReleaseProvenance(
+    firstUpgradeReview.targetReleaseProvenance,
+    "pkg upgrade-review target release",
+  );
   assertRecord(firstUpgradeReview.changelog, "pkg upgrade-review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

@@ -278,7 +278,11 @@ describe("runMcpSmoke", () => {
     const calls: string[] = [];
     const caller = createCaller(async (name, args) => {
       calls.push(name);
-      return smokeResponse(name, args);
+      const response = smokeResponse(name, args);
+      if (args.target !== "npm:express@4.21.2") return response;
+      const payload = JSON.parse(resultText(response, "partial package info"));
+      delete payload.results[0].info.releaseProvenance;
+      return jsonResult(payload);
     });
     const { tools } = await caller.listTools();
     caller.listTools = async () => ({
@@ -1965,6 +1969,7 @@ function smokeJsonResponse(
               info: {
                 registry: "npm",
                 name: "express",
+                releaseProvenance: { kind: "REGISTRY" },
                 requestedVersion: "4.21.2",
                 version: "4.21.2",
                 latestVersion: "5.3.0",
@@ -2032,6 +2037,7 @@ function smokeJsonResponse(
         return jsonResult({
           results: args.targets.map((target) => ({
             target,
+            releaseProvenance: { kind: "REGISTRY" },
             assessment: { assessmentComplete: true, findings: [] },
           })),
         });
@@ -2079,6 +2085,7 @@ function smokeJsonResponse(
         });
       }
       return jsonResult({
+        releaseProvenance: { kind: "REGISTRY" },
         related: args.verbose ? { totalCount: 0, advisories: [] } : undefined,
         summary: {
           unknownVulnerabilityCount: 0,
@@ -2094,6 +2101,7 @@ function smokeJsonResponse(
       if (args.omit_bodies === true) return jsonResult({ entries: {} });
       if (args.target === "npm:express@5.2.1") {
         return jsonResult({
+          releaseProvenance: { kind: "REGISTRY" },
           mode: "exact",
           statements: { items: [], coverage: [] },
           entries: {
@@ -2121,6 +2129,8 @@ function smokeJsonResponse(
         summary: {},
         reviews: [
           {
+            currentReleaseProvenance: { kind: "REGISTRY" },
+            targetReleaseProvenance: { kind: "REGISTRY" },
             changelog: {
               statements: {
                 selection: "focused",
