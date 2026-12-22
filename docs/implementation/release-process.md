@@ -127,7 +127,8 @@ that review.
 
 Release preparation and release execution have separate authorization
 boundaries. A request to audit, prepare, create, cut, or release a version
-authorizes the work below through opening the release PR only; it does not
+authorizes the work below through opening the release PR and pushing its
+preparation fixes, such as the CI-attached Claude plugin lock; it does not
 authorize merging, enabling auto-merge, tagging, or publishing.
 
 For each artifact being released:

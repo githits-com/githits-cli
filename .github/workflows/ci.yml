@@ -251,7 +251,7 @@ jobs:
       - name: Require a current Claude plugin lock
         if: steps.claude_lock.outcome == 'failure'
         run: |
-          echo "The Claude plugin lock check failed. Its step log and the job summary say why; a stale lock is attached as the claude-plugin-lock artifact." >&2
+          echo "The Claude plugin lock check failed. See its step log and the job summary." >&2
           exit 1
 
   test:

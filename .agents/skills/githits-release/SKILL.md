@@ -14,7 +14,8 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 
 ## Human Merge Gate
 
-- Release preparation ends with an open release PR. A request to audit,
+- Release preparation ends with an open release PR and its preparation fixes,
+  such as the CI-attached Claude plugin lock, pushed. A request to audit,
   prepare, create, cut, or release a version does not authorize merging,
   enabling auto-merge, tagging, publishing, or waiting for publication.
 - Merge a release PR only after receiving separate, explicit human approval
