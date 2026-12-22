@@ -5697,6 +5697,20 @@ mod vulnerability_batch {
                     } else {
                         "GHSA-bundle: Another check is incomplete."
                     }));
+                    // Candidate gaps name the CLI advisory lookup; MCP has no such tool.
+                    assert_eq!(
+                        words.contains("Details: githits vulns GHSA-bundle"),
+                        !mcp,
+                        "{text}"
+                    );
+                    assert!(!words.contains("Details: githits vulns") || !mcp);
+                    // A bundled-only affected release still offers a review of its one candidate.
+                    let review = if mcp {
+                        "pkg_upgrade_review registry=\"npm\" package_name=\"form-data\" current_version=\"4.0.7\" target_version=\"5.0.0\""
+                    } else {
+                        "githits pkg upgrade-review 'npm:form-data@4.0.7' --to '5.0.0'"
+                    };
+                    assert!(text.contains(review), "{text}");
                     assert!(
                         words.contains("Request parsing error GitHub's reviewed advisory"),
                         "{words}"

@@ -776,6 +776,49 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
 }
 
 #[tokio::test]
+async fn narrow_detail_rows_hang_under_the_value_column() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut wide = row("GHSA-wide");
+    wide["fixed_in_versions"] = json!(["4.18.2", "5.0.0-beta.1", "5.0.1"]);
+    wide["aliases"] = json!(["CVE-2024-4242", "CVE-2024-4243", "CVE-2024-4244"]);
+    let mut regular = page(&[wide], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let text = |verbose| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose,
+            color: false,
+            width: 40,
+        })
+    };
+    let compact = text(false);
+    assert!(
+        compact
+            .contains("    fixed in 4.18.2, 5.0.0-beta.1\n             5.0.1 (source-reported)\n"),
+        "{compact}"
+    );
+    let verbose = text(true);
+    assert!(
+        verbose.contains(
+            "    fixed in     4.18.2, 5.0.0-beta.1\n                 5.0.1 (source-reported)\n"
+        ),
+        "{verbose}"
+    );
+    assert!(
+        verbose.contains(
+            "    aliases      CVE-2024-4242\n                 CVE-2024-4243\n                 CVE-2024-4244\n"
+        ),
+        "{verbose}"
+    );
+}
+
+#[tokio::test]
 async fn verbose_paths_stay_whole_and_large_groups_keep_all_paths_in_json() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let path = "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";

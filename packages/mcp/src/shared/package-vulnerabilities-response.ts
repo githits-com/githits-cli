@@ -1650,6 +1650,7 @@ export function batchBundledLines(
   name: string,
   assessment: VulnerabilityBatchAssessment,
   verbose: boolean,
+  lookup: boolean,
 ): string[] {
   const { bundledAdvisoryGroups = [], bundledUpgradeGuidance } = assessment;
   const platforms = new Set(
@@ -1746,7 +1747,7 @@ export function batchBundledLines(
     )
   )
     lines.push(`  ${bundledChecksPending}`);
-  lines.push(...gapLines(coverageGaps).map((line) => `  ${line}`));
+  lines.push(...gapLines(coverageGaps, lookup).map((line) => `  ${line}`));
   const installed = [...components.keys()];
   for (const candidate of candidates) {
     const candidateStatus = candidate.status.toLowerCase();
@@ -1790,7 +1791,7 @@ export function batchBundledLines(
       `  Upgrade: ${sanitizeIdentity(name)} ${sanitizeIdentity(candidate.version)} ${[fixes, status].filter(Boolean).join(" | ")}`,
     );
     lines.push(
-      ...gapLines(candidate.coverageGaps).map((line) => `    ${line}`),
+      ...gapLines(candidate.coverageGaps, lookup).map((line) => `    ${line}`),
     );
   }
   return lines;
@@ -3148,11 +3149,23 @@ function formatAdvisoryLines(
     );
   }
 
-  // Compact detail rows — indented 4 spaces so they "hang" under the
-  // advisory headline.
+  // Detail rows hang under the headline; wrapped values align with the
+  // value column. Lists keep each item whole; free text wraps by word.
   const detailWidth = verbose ? 12 : 8;
+  const width = normaliseTerminalWidth(terminalWidth);
+  const prefix = (label: string) => `    ${label.padEnd(detailWidth)} `;
   const pushRow = (label: string, value: string) => {
-    lines.push(`    ${label.padEnd(detailWidth)} ${value}`);
+    lines.push(
+      ...wrapDetailItems(
+        prefix(label),
+        value.split(" ").filter(Boolean),
+        " ",
+        width,
+      ),
+    );
+  };
+  const pushList = (label: string, items: readonly string[]) => {
+    lines.push(...wrapDetailItems(prefix(label), items, ", ", width));
   };
   if (
     reasons &&
@@ -3174,7 +3187,7 @@ function formatAdvisoryLines(
     advisory.affectedRanges &&
     advisory.affectedRanges.length > 0
   ) {
-    pushRow(
+    pushList(
       "affected",
       formatRangeList(
         advisory.affectedRanges.map((range) =>
@@ -3203,7 +3216,7 @@ function formatAdvisoryLines(
       matched.length !== advisory.affectedRanges?.length ||
       matched.some((range) => !advisory.affectedRanges?.includes(range)))
   ) {
-    pushRow(
+    pushList(
       "matched",
       formatRangeList(
         matched.map((range) =>
@@ -3221,10 +3234,9 @@ function formatAdvisoryLines(
     );
   }
   if (advisory.fixedIn && advisory.fixedIn.length > 0) {
-    pushRow(
-      "fixed in",
-      `${advisory.fixedIn.map(sanitizeIdentity).join(", ")} (source-reported)`,
-    );
+    const fixes = advisory.fixedIn.map(sanitizeIdentity);
+    fixes.push(`${fixes.pop()} (source-reported)`);
+    pushList("fixed in", fixes);
   } else if (advisory.fixEvidence === "not_reported") {
     pushRow(
       "fix",
@@ -3251,7 +3263,7 @@ function formatAdvisoryLines(
 
   if (verbose) {
     if (advisory.aliases && advisory.aliases.length > 0) {
-      pushRow("aliases", advisory.aliases.map(sanitizeIdentity).join(", "));
+      pushList("aliases", advisory.aliases.map(sanitizeIdentity));
     }
     if (typeof advisory.severity === "number") {
       pushRow("severity", `${advisory.severity} (CVSS)`);
@@ -3347,7 +3359,7 @@ function formatRangeList(
   surface: VulnerabilitiesTextSurface,
   totalCount: number | undefined,
   backendTruncated: boolean | undefined,
-): string {
+): string[] {
   const safeRanges = ranges.map(sanitizeIdentity);
   const actualTotal = Math.max(
     totalCount ?? safeRanges.length,
@@ -3355,29 +3367,22 @@ function formatRangeList(
   );
   const backendHidden =
     backendTruncated === true ? actualTotal - safeRanges.length : 0;
-  const appendBackendHint = (shown: string): string => {
-    if (backendHidden > 0) {
-      const hint = dim(
-        `... (+${backendHidden} ranges omitted by service)`,
-        useColors,
-      );
-      return shown.length > 0 ? `${shown}, ${hint}` : hint;
-    }
-    return shown;
-  };
-
   if (verbose || safeRanges.length <= limit) {
-    return appendBackendHint(safeRanges.join(", "));
+    return backendHidden > 0
+      ? [
+          ...safeRanges,
+          dim(`... (+${backendHidden} ranges omitted by service)`, useColors),
+        ]
+      : safeRanges;
   }
-  const shown = safeRanges.slice(0, limit).join(", ");
+  const shown = safeRanges.slice(0, limit);
   const localHidden = safeRanges.length - limit;
   const localHint = surface === "mcp" ? "use verbose=true" : "use -v";
   const hintText =
     backendHidden > 0
       ? `... (+${localHidden} more with ${localHint}; +${backendHidden} omitted by service)`
       : `... (+${localHidden} more; ${localHint})`;
-  const hint = dim(hintText, useColors);
-  return `${shown}, ${hint}`;
+  return [...shown, dim(hintText, useColors)];
 }
 
 function sanitizeIdentity(value: string): string {
@@ -3783,28 +3788,47 @@ function formatTransitiveHeadline(
   ];
 }
 
+/**
+ * Wrap a labelled detail value: the first item follows the prefix, and
+ * continuation rows align with the value column. Items are never split.
+ */
+function wrapDetailItems(
+  prefix: string,
+  items: readonly string[],
+  separator: ", " | " ",
+  width: number,
+): string[] {
+  if (items.length === 0) return [prefix.trimEnd()];
+  const continuation = " ".repeat(measureTerminalWidth(prefix));
+  const lines: string[] = [];
+  let current = prefix;
+  for (const [index, item] of items.entries()) {
+    if (
+      index === 0 ||
+      measureTerminalWidth(`${current}${separator}${item}`) <= width
+    ) {
+      current += index === 0 ? item : `${separator}${item}`;
+      continue;
+    }
+    lines.push(current.trimEnd());
+    current = `${continuation}${item}`;
+  }
+  lines.push(current.trimEnd());
+  return lines;
+}
+
 function formatAtomicDetail(
   label: string,
   values: readonly string[],
   terminalWidth: number | undefined,
 ): string[] {
-  const width = normaliseTerminalWidth(terminalWidth);
-  const prefix = `${TRANSITIVE_COORDINATE_PREFIX}${label.padEnd(TRANSITIVE_DETAIL_LABEL_WIDTH)} `;
-  const continuation = " ".repeat(prefix.length);
-  const lines: string[] = [];
-  let current = prefix;
-  for (const [index, rawValue] of values.entries()) {
-    const value = sanitizeIdentity(rawValue);
-    const addition = index === 0 ? value : `, ${value}`;
-    if (index === 0 || measureTerminalWidth(`${current}${addition}`) <= width) {
-      current += addition;
-      continue;
-    }
-    lines.push(current.trimEnd());
-    current = `${continuation}${value}`;
-  }
-  if (current !== prefix) lines.push(current.trimEnd());
-  return lines;
+  if (values.length === 0) return [];
+  return wrapDetailItems(
+    `${TRANSITIVE_COORDINATE_PREFIX}${label.padEnd(TRANSITIVE_DETAIL_LABEL_WIDTH)} `,
+    values.map(sanitizeIdentity),
+    ", ",
+    normaliseTerminalWidth(terminalWidth),
+  );
 }
 
 function formatFreeDetail(
@@ -3812,28 +3836,12 @@ function formatFreeDetail(
   value: string,
   terminalWidth: number | undefined,
 ): string[] {
-  const prefix = `${TRANSITIVE_COORDINATE_PREFIX}${label.padEnd(TRANSITIVE_DETAIL_LABEL_WIDTH)} `;
-  const width = normaliseTerminalWidth(terminalWidth);
-  const words = sanitizeProse(value).split(" ").filter(Boolean);
-  if (words.length === 0) return [prefix.trimEnd()];
-  const continuation = " ".repeat(prefix.length);
-  const lines: string[] = [];
-  let current = prefix;
-  for (const word of words) {
-    if (
-      current === prefix ||
-      measureTerminalWidth(
-        `${current}${current === prefix ? "" : " "}${word}`,
-      ) <= width
-    ) {
-      current += `${current === prefix ? "" : " "}${word}`;
-      continue;
-    }
-    lines.push(current.trimEnd());
-    current = `${continuation}${word}`;
-  }
-  lines.push(current.trimEnd());
-  return lines;
+  return wrapDetailItems(
+    `${TRANSITIVE_COORDINATE_PREFIX}${label.padEnd(TRANSITIVE_DETAIL_LABEL_WIDTH)} `,
+    sanitizeProse(value).split(" ").filter(Boolean),
+    " ",
+    normaliseTerminalWidth(terminalWidth),
+  );
 }
 
 function wrapFreeText(

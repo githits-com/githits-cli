@@ -1233,19 +1233,19 @@ fn advisory_text(
             "  ",
         ));
     }
+    // Detail rows hang under the headline; wrapped values align with the
+    // value column. Lists keep each item whole; free text wraps by word.
     let detail_width = if options.verbose { 12 } else { 8 };
+    let prefix = |name: &str| format!("    {name:<detail_width$} ");
     let detail = |lines: &mut Vec<String>, name: &str, value: String| {
-        let prefix = format!("    {name:<detail_width$}");
-        if style == AdvisoryStyle::Related {
-            lines.push(wrap_words(
-                &value,
-                options.width,
-                &prefix,
-                &" ".repeat(prefix.len() + 1),
-            ));
-        } else {
-            lines.push(format!("{prefix} {value}"));
-        }
+        let words: Vec<_> = sanitize(&value)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        lines.push(detail_items(&prefix(name), &words, " ", options.width));
+    };
+    let detail_list = |lines: &mut Vec<String>, name: &str, items: Vec<String>| {
+        lines.push(detail_items(&prefix(name), &items, ", ", options.width));
     };
     let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
     if !reasons.is_empty() && !affecting && !incomplete {
@@ -1266,7 +1266,7 @@ fn advisory_text(
         } else {
             0
         };
-        detail(
+        detail_list(
             &mut lines,
             "affected",
             range_list(&ranges.ranges, hidden, options),
@@ -1282,14 +1282,14 @@ fn advisory_text(
                 || !matched.iter().all(|range| ranges.ranges.contains(range))
         })
     {
-        detail(&mut lines, "matched", range_list(matched, 0, options));
+        detail_list(&mut lines, "matched", range_list(matched, 0, options));
     }
     if !row.fixed_in_versions.is_empty() {
-        detail(
-            &mut lines,
-            "fixed in",
-            format!("{} (source-reported)", list(&row.fixed_in_versions)),
-        );
+        let mut fixes: Vec<_> = row.fixed_in_versions.iter().map(|v| sanitize(v)).collect();
+        if let Some(last) = fixes.last_mut() {
+            last.push_str(" (source-reported)");
+        }
+        detail_list(&mut lines, "fixed in", fixes);
     } else if affecting || style == AdvisoryStyle::Batch {
         let bound = matched.iter().any(|range| {
             range
@@ -1330,7 +1330,11 @@ fn advisory_text(
     }
     if options.verbose {
         if !row.aliases.is_empty() {
-            detail(&mut lines, "aliases", list(&row.aliases));
+            detail_list(
+                &mut lines,
+                "aliases",
+                row.aliases.iter().map(|v| sanitize(v)).collect(),
+            );
         }
         if let Some(score) = row.severity_score.filter(|score| *score > 0.0) {
             detail(&mut lines, "severity", format!("{score} (CVSS)"));
@@ -1438,7 +1442,11 @@ fn evidence_lines(
     }
 }
 
-fn range_list(ranges: &[String], backend_hidden: u64, options: VulnerabilityTextOptions) -> String {
+fn range_list(
+    ranges: &[String],
+    backend_hidden: u64,
+    options: VulnerabilityTextOptions,
+) -> Vec<String> {
     let limit = if options.verbose {
         ranges.len()
     } else if options.width >= 160 {
@@ -1458,8 +1466,7 @@ fn range_list(ranges: &[String], backend_hidden: u64, options: VulnerabilityText
                 sanitize(range)
             }
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
     let hidden = ranges.len() - shown;
     let action = if options.syntax == VulnerabilitySyntax::Mcp {
         "use verbose=true"
@@ -1472,7 +1479,9 @@ fn range_list(ranges: &[String], backend_hidden: u64, options: VulnerabilityText
         (_, 0) => format!("... (+{hidden} more; {action})"),
         _ => format!("... (+{hidden} more with {action}; +{backend_hidden} omitted by service)"),
     };
-    format!("{safe}, {}", paint(&hint, 2, options.color))
+    let mut items = safe;
+    items.push(paint(&hint, 2, options.color));
+    items
 }
 
 pub(super) fn severity_label(row: &VulnerabilityAdvisory) -> String {
@@ -1580,22 +1589,28 @@ fn dependency_list<'a>(
     values: impl IntoIterator<Item = &'a String>,
     width: usize,
 ) -> String {
-    let mut line = format!("            {label:<15} ");
-    let continuation = " ".repeat(line.len());
+    let values: Vec<_> = values.into_iter().map(|value| sanitize(value)).collect();
+    detail_items(&format!("            {label:<15} "), &values, ", ", width)
+}
+
+/// Wrap a labelled detail value: the first item follows the prefix, and
+/// continuation rows align with the value column. Items are never split.
+fn detail_items(prefix: &str, items: &[String], separator: &str, width: usize) -> String {
+    let continuation = " ".repeat(prefix.width());
+    let mut line = prefix.to_owned();
     let mut rows = Vec::new();
-    for (index, value) in values.into_iter().enumerate() {
-        let value = sanitize(value);
+    for (index, item) in items.iter().enumerate() {
         if index > 0 {
-            if line.width() + 2 + value.width() > width {
-                rows.push(line);
+            if line.width() + separator.width() + item.width() > width {
+                rows.push(line.trim_end().to_owned());
                 line = continuation.clone();
             } else {
-                line.push_str(", ");
+                line.push_str(separator);
             }
         }
-        line.push_str(&value);
+        line.push_str(item);
     }
-    rows.push(line);
+    rows.push(line.trim_end().to_owned());
     rows.join("\n")
 }
 

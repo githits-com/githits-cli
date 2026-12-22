@@ -187,6 +187,22 @@ function findingBreakdown(findings: readonly BatchFinding[]): string {
   return ` | ${parts.join(", ")}`;
 }
 
+/**
+ * The one bundled candidate worth reviewing: it fixes an installed component
+ * with a verified or partial verdict and no platform requirement.
+ */
+function bundledReviewTarget(
+  guidance: VulnerabilityBatchAssessment["bundledUpgradeGuidance"],
+): string | undefined {
+  const reviewable = (guidance?.candidates ?? []).filter(
+    (candidate) =>
+      ["verified", "partial"].includes(candidate.status.toLowerCase()) &&
+      !candidate.requiredGlibcVersion &&
+      candidate.components.some((component) => component.fixesComponent),
+  );
+  return reviewable.length === 1 ? reviewable[0]?.version : undefined;
+}
+
 function indent(text: string): string[] {
   return text.split("\n").map((line) => (line ? BATCH_INDENT + line : line));
 }
@@ -310,7 +326,12 @@ function assessmentLines(
     ...block,
     ...sourceLines(a.findings[i] as BatchFinding),
   ]);
-  const tail = batchBundledLines(target.name, a, verbose).flatMap(wrap);
+  const tail = batchBundledLines(
+    target.name,
+    a,
+    verbose,
+    surface === "cli",
+  ).flatMap(wrap);
   const shownVerified = new Set(
     a.bundledUpgradeGuidance?.candidates
       .filter((candidate) => candidate.status.toLowerCase() === "verified")
@@ -325,9 +346,12 @@ function assessmentLines(
         `Verified ${upgrades.length === 1 ? "upgrade" : "upgrades"}: ${upgrades.join(", ")}`,
       ),
     );
+  const affectedBundled =
+    a.assessmentStatus === "affected" && !!a.bundledAdvisoryGroups?.length;
   const review =
     a.version !== null &&
     (a.upgradePaths.length > 0 ||
+      affectedBundled ||
       a.findings.some((f) => f.assessmentStatus === "affected"))
       ? upgradeReviewAction(
           {
@@ -337,6 +361,7 @@ function assessmentLines(
             upgradePaths: a.upgradePaths,
           },
           surface,
+          bundledReviewTarget(a.bundledUpgradeGuidance),
         )
       : undefined;
   if (review) tail.push(review);

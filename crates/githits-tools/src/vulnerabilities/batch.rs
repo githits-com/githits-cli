@@ -359,10 +359,15 @@ fn target_body(
             }
         })
         .collect();
-    let mut tail: Vec<_> = batch_bundled_lines(package_name, assessment, options.verbose)
-        .iter()
-        .map(|line| wrap(line))
-        .collect();
+    let mut tail: Vec<_> = batch_bundled_lines(
+        package_name,
+        assessment,
+        options.verbose,
+        options.syntax == VulnerabilitySyntax::Cli,
+    )
+    .iter()
+    .map(|line| wrap(line))
+    .collect();
     let verified: HashSet<_> = assessment
         .bundled_upgrade_guidance
         .iter()
@@ -387,14 +392,18 @@ fn target_body(
             upgrades.join(", ")
         )));
     }
+    let affected_bundled = assessment.assessment_status == "affected"
+        && !assessment.bundled_advisory_groups.is_empty();
     if let (Some(version), Ok(pin)) = (assessment.version.as_deref(), Target::parse(target))
         && (!assessment.upgrade_paths.is_empty()
+            || affected_bundled
             || assessment
                 .findings
                 .iter()
                 .any(|finding| finding.assessment_status == "affected"))
     {
         let review = match assessment.upgrade_paths.as_slice() {
+            [] => bundled_review_target(assessment),
             [only] => Some(only.as_str()),
             _ => None,
         };
@@ -470,6 +479,24 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
         modified_at: None,
         withdrawn_at: None,
         verified_source_fix: None,
+    }
+}
+
+/// The one bundled candidate worth reviewing: it fixes an installed component
+/// with a verified or partial verdict and no platform requirement.
+fn bundled_review_target(assessment: &VulnerabilityAssessment) -> Option<&str> {
+    let mut reviewable = assessment
+        .bundled_upgrade_guidance
+        .iter()
+        .flat_map(|guidance| &guidance.candidates)
+        .filter(|candidate| {
+            matches!(candidate.status.as_str(), "verified" | "partial")
+                && candidate.required_glibc_version.is_none()
+                && candidate.components.iter().any(|c| c.fixes_component)
+        });
+    match (reviewable.next(), reviewable.next()) {
+        (Some(only), None) => Some(only.version.as_str()),
+        _ => None,
     }
 }
 
@@ -690,12 +717,13 @@ mod tests {
             .run(&api)
             .await
             .unwrap();
-        let options = |syntax, verbose| VulnerabilityTextOptions {
+        let sized = |syntax, verbose, width| VulnerabilityTextOptions {
             syntax,
             verbose,
             color: false,
-            width: 60,
+            width,
         };
+        let options = |syntax, verbose| sized(syntax, verbose, 60);
         let cli = outcome.text(options(VulnerabilitySyntax::Cli, false), |_| String::new());
         assert_eq!(
             cli,
@@ -713,6 +741,7 @@ mod tests {
                 "    Details: githits vulns CVE-gap",
                 "  Potentially affected bundled components",
                 "    tar 6.2.1: 1 advisory | highest critical 9.2",
+                "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
                 "",
                 "[2] npm:lib@1.0.0",
                 "  2 affected | 1 high, 1 medium",
@@ -758,6 +787,43 @@ mod tests {
             ]
         );
         assert!(lines.contains(&"    https://osv.example/GHSA-medium"));
+        // Narrow terminals wrap detail values under their value column.
+        let narrow = outcome.text(sized(VulnerabilitySyntax::Cli, false, 40), |_| {
+            String::new()
+        });
+        let narrow: Vec<_> = narrow.lines().collect();
+        let high = narrow
+            .iter()
+            .position(|line| *line == "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias")
+            .unwrap();
+        assert_eq!(
+            narrow[high + 1..high + 8],
+            [
+                "    Code injection through templates in",
+                "    a deliberately long advisory title",
+                "    fixed in 2.0.0",
+                "             2.0.1 (source-reported)",
+                "    GITHUB_PROJECT",
+                "      https://project.example/GHSA-high",
+                "",
+            ]
+        );
+        let narrow = outcome.text(sized(VulnerabilitySyntax::Cli, true, 40), |_| String::new());
+        let narrow: Vec<_> = narrow.lines().collect();
+        let high = narrow
+            .iter()
+            .position(|line| *line == "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias")
+            .unwrap();
+        assert_eq!(
+            narrow[high + 3..high + 8],
+            [
+                "    fixed in     2.0.0",
+                "                 2.0.1 (source-reported)",
+                "    aliases      CVE-high, CVE-high-2",
+                "                 CVE-high-3",
+                "    severity     8.1 (CVSS)",
+            ]
+        );
         assert!(!verbose.contains("https://osv.example/GHSA-high"));
         assert!(verbose.ends_with(
             "\n\nAdvisory sources\n  [1] GHSA-high (GITHUB_PROJECT) -\n      https://project.example/GHSA-high"

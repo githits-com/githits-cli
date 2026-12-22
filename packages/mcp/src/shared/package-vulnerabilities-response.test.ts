@@ -2094,6 +2094,55 @@ describe("unrated severity column", () => {
   });
 });
 
+describe("advisory detail rows wrap at narrow widths", () => {
+  function narrowFixture(): VulnerabilityReport {
+    const fixture = structuredClone(defaultVulnerabilityReport);
+    const advisory = fixture.security?.vulnerabilities?.[1];
+    if (advisory) {
+      advisory.fixedInVersions = ["4.18.2", "5.0.0-beta.1", "5.0.1"];
+      advisory.aliases = ["CVE-2024-4242", "CVE-2024-4243", "CVE-2024-4244"];
+    }
+    return fixture;
+  }
+
+  it("hangs wrapped fixes under the value column in compact text", () => {
+    const lines = formatPackageVulnerabilitiesTerminal(narrowFixture(), {
+      useColors: false,
+      terminalWidth: 40,
+    }).split("\n");
+    const fixed = lines.findIndex((line) =>
+      line.startsWith("    fixed in 4.18.2"),
+    );
+    expect(lines.slice(fixed, fixed + 2)).toEqual([
+      "    fixed in 4.18.2, 5.0.0-beta.1",
+      "             5.0.1 (source-reported)",
+    ]);
+  });
+
+  it("hangs wrapped fixes and aliases under the value column in verbose text", () => {
+    const lines = formatPackageVulnerabilitiesTerminal(narrowFixture(), {
+      useColors: false,
+      verbose: true,
+      terminalWidth: 40,
+    }).split("\n");
+    const fixed = lines.findIndex((line) =>
+      line.startsWith("    fixed in     4.18.2"),
+    );
+    expect(lines.slice(fixed, fixed + 2)).toEqual([
+      "    fixed in     4.18.2, 5.0.0-beta.1",
+      "                 5.0.1 (source-reported)",
+    ]);
+    const aliases = lines.findIndex((line) =>
+      line.startsWith("    aliases      CVE-2024-4242"),
+    );
+    expect(lines.slice(aliases, aliases + 3)).toEqual([
+      "    aliases      CVE-2024-4242",
+      "                 CVE-2024-4243",
+      "                 CVE-2024-4244",
+    ]);
+  });
+});
+
 describe("affected-range cap adapts to terminal width", () => {
   function buildManyRangesFixture(rangeCount: number): VulnerabilityReport {
     const fixture = structuredClone(defaultVulnerabilityReport);
@@ -2210,7 +2259,10 @@ describe("direct assessment evidence", () => {
     expect(text).toContain("[unknown]");
     expect(text).not.toContain("[non-affecting]");
     expect(text).toContain("Advisory range could not be evaluated");
-    expect(text).toContain("Advisory has no affected ranges");
+    // Long reasons wrap under the value column.
+    expect(text).toContain(
+      "    reason   Advisory range could not be evaluated; Advisory has no affected\n             ranges\n",
+    );
     expect(text).not.toContain("FUTURE_REASON");
   });
   it("explains an unknown row with only an unfamiliar reason and no completeness field", () => {

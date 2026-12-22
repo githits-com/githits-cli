@@ -46,7 +46,7 @@ fn candidate_verdict(status: &str) -> Option<&'static str> {
     }
 }
 
-fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool) -> Vec<String> {
+fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool) -> Vec<String> {
     let gaps: Vec<_> = gaps
         .iter()
         .map(|gap| VulnerabilityCoverageGap {
@@ -59,9 +59,9 @@ fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool) -> Vec<Strin
         })
         .collect();
     if verbose {
-        verbose_coverage_gaps(&gaps, false)
+        verbose_coverage_gaps(&gaps, lookup)
     } else {
-        compact_coverage_gaps(&gaps, false)
+        compact_coverage_gaps(&gaps, lookup)
     }
 }
 
@@ -70,6 +70,7 @@ pub(in crate::vulnerabilities) fn batch_bundled_lines(
     name: &str,
     assessment: &VulnerabilityAssessment,
     verbose: bool,
+    lookup: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if !assessment.bundled_advisory_groups.is_empty() {
@@ -111,7 +112,7 @@ pub(in crate::vulnerabilities) fn batch_bundled_lines(
         lines.push(format!("  {CHECKS_PENDING}"));
     }
     lines.extend(
-        batch_gap_lines(&guidance.coverage_gaps, verbose)
+        batch_gap_lines(&guidance.coverage_gaps, verbose, lookup)
             .into_iter()
             .map(|line| format!("  {line}")),
     );
@@ -185,7 +186,7 @@ pub(in crate::vulnerabilities) fn batch_bundled_lines(
             detail.join(" | ")
         ));
         lines.extend(
-            batch_gap_lines(&candidate.coverage_gaps, verbose)
+            batch_gap_lines(&candidate.coverage_gaps, verbose, lookup)
                 .into_iter()
                 .map(|line| format!("    {line}")),
         );
