@@ -726,3 +726,68 @@ it("offers bundled-only releases a review and names candidate gap lookups in the
     );
   }
 });
+
+it("keeps the bundled review target open unless exactly one candidate qualifies", async () => {
+  const candidate = (
+    version: string,
+    status: string,
+    fixesComponent = true,
+    requiredGlibcVersion: string | null = null,
+  ) => ({
+    version,
+    status,
+    requiredGlibcVersion,
+    coverageGaps: [],
+    components: [{ component: "tar", fixesComponent }],
+  });
+  const cases = {
+    "several qualify": [
+      candidate("5.0.0", "verified"),
+      candidate("6.0.0", "partial"),
+    ],
+    "needs a newer glibc": [candidate("5.0.0", "partial", true, "2.28")],
+    "fixes no component": [candidate("5.0.0", "verified", false)],
+  };
+  for (const [label, candidates] of Object.entries(cases)) {
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "4.0.7",
+            assessmentStatus: "affected",
+            assessmentComplete: true,
+            assessmentReasons: [],
+            coverageGaps: [],
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+            bundledAdvisoryGroups: [
+              {
+                component: "tar",
+                componentVersion: "6.2.1",
+                platform: "any",
+                uncertaintyFlags: [],
+                advisoryIds: ["GHSA-tar"],
+                componentSeveritySummary: { highestScore: 9 },
+              },
+            ],
+            bundledUpgradeGuidance: {
+              status: "complete",
+              coverageGaps: [],
+              candidates,
+            },
+          },
+        },
+      ],
+    });
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:form-data@4.0.7"], {}),
+      { surface: "cli", width: 100 },
+    );
+    expect(output, label).toContain(
+      "  githits pkg upgrade-review 'npm:form-data@4.0.7' --to TARGET",
+    );
+  }
+});

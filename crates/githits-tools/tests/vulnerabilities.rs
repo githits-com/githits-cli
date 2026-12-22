@@ -816,6 +816,48 @@ async fn narrow_detail_rows_hang_under_the_value_column() {
         ),
         "{verbose}"
     );
+    // Styling must not change where a row wraps: the coloured range hint
+    // measures by its visible width.
+    let mut ranged = row("GHSA-ranges");
+    let ranges = json!(["<1", "<2", "<3", "<4", "<5", "<6"]);
+    ranged["matched_affected_version_ranges"] = ranges.clone();
+    ranged["affected_version_display"] = json!({"ranges":ranges,"total_count":6,"truncated":false});
+    let mut regular = page(&[ranged], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&Fixture::new([Ok(regular)]))
+        .await
+        .unwrap();
+    let styled = |color| {
+        report.text(VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color,
+            width: 50,
+        })
+    };
+    let plain = styled(false);
+    assert!(
+        plain.contains("    matched  <1, <2, <3, <4, ... (+2 more; use -v)\n"),
+        "{plain}"
+    );
+    assert_eq!(strip_styles(&styled(true)), plain);
+}
+
+/// Remove SGR sequences so coloured and plain renders compare by content.
+fn strip_styles(text: &str) -> String {
+    let mut plain = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            chars.by_ref().find(char::is_ascii_alphabetic);
+        } else {
+            plain.push(c);
+        }
+    }
+    plain
 }
 
 #[tokio::test]
@@ -1768,7 +1810,7 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
                 syntax,
                 verbose: false,
                 color: false,
-                width: 48,
+                width: 50,
             });
             assert!(text.contains(&action), "{text}");
         }

@@ -2143,6 +2143,25 @@ describe("advisory detail rows wrap at narrow widths", () => {
   });
 });
 
+it("wraps coloured and plain detail rows at the same place", () => {
+  const fixture = structuredClone(defaultVulnerabilityReport);
+  const advisory = fixture.security?.vulnerabilities?.[1];
+  if (advisory) {
+    advisory.affectedVersionRanges = ["<1", "<2", "<3", "<4", "<5", "<6"];
+    advisory.affectedVersionRangesCount = 6;
+  }
+  const render = (useColors: boolean) =>
+    formatPackageVulnerabilitiesTerminal(fixture, {
+      useColors,
+      terminalWidth: 50,
+    });
+  const plain = render(false);
+  expect(plain).toContain(
+    "    affected <1, <2, <3, <4, ... (+2 more; use -v)\n",
+  );
+  expect(stripAnsi(render(true))).toBe(plain);
+});
+
 describe("affected-range cap adapts to terminal width", () => {
   function buildManyRangesFixture(rangeCount: number): VulnerabilityReport {
     const fixture = structuredClone(defaultVulnerabilityReport);

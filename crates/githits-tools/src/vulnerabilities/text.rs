@@ -12,7 +12,7 @@ pub(super) use bundled::batch_bundled_lines;
 use githits_api::VulnerabilityCoverageGap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum VulnerabilitySyntax {
@@ -1601,7 +1601,7 @@ fn detail_items(prefix: &str, items: &[String], separator: &str, width: usize) -
     let mut rows = Vec::new();
     for (index, item) in items.iter().enumerate() {
         if index > 0 {
-            if line.width() + separator.width() + item.width() > width {
+            if visible_width(&line) + separator.width() + visible_width(item) > width {
                 rows.push(line.trim_end().to_owned());
                 line = continuation.clone();
             } else {
@@ -1883,6 +1883,25 @@ pub(super) fn prose(value: &str) -> String {
 
 fn plural<'a>(count: u64, one: &'a str, many: &'a str) -> &'a str {
     if count == 1 { one } else { many }
+}
+
+/// Terminal cells a line occupies, ignoring the SGR styling `paint` adds.
+fn visible_width(text: &str) -> usize {
+    let mut width = 0;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // Skip the escape sequence through its final letter.
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            width += c.width().unwrap_or(0);
+        }
+    }
+    width
 }
 
 fn paint(value: &str, code: u8, color: bool) -> String {

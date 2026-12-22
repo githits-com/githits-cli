@@ -664,6 +664,68 @@ mod tests {
         })
     }
 
+    /// Mirrors the TypeScript test: only a single qualifying candidate names the review target.
+    #[tokio::test]
+    async fn keeps_the_bundled_review_target_open_unless_exactly_one_candidate_qualifies() {
+        let candidate = |version: &str, status: &str, fixes: bool, glibc: Option<&str>| {
+            json!({
+                "version": version, "status": status, "required_glibc_version": glibc,
+                "coverage_gaps": [],
+                "components": [{"component": "tar", "installed_versions": ["6.2.1"],
+                    "fixes_component": fixes, "cleared_advisory_count": u8::from(fixes)}]
+            })
+        };
+        let cases = [
+            (
+                "several qualify",
+                json!([
+                    candidate("5.0.0", "verified", true, None),
+                    candidate("6.0.0", "partial", true, None)
+                ]),
+            ),
+            (
+                "needs a newer glibc",
+                json!([candidate("5.0.0", "partial", true, Some("2.28"))]),
+            ),
+            (
+                "fixes no component",
+                json!([candidate("5.0.0", "verified", false, None)]),
+            ),
+        ];
+        for (label, candidates) in cases {
+            let row = json!({
+                "version": "4.0.7", "assessment_status": "affected", "assessment_reasons": [],
+                "assessment_complete": true, "coverage_gaps": [],
+                "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+                "non_affecting_vulnerability_count": 0, "upgrade_paths": [], "findings": [],
+                "bundled": {"groups": [{"component": "tar", "installed_versions": ["6.2.1"],
+                    "advisory_count": 1, "component_severity": {"highest_score": 9.0}}]},
+                "upgrade_guidance": {"status": "complete", "coverage_gaps": [],
+                    "candidates": candidates}
+            });
+            let api = Fixture(json!({"results": [row]}));
+            let specs = ["npm:form-data@4.0.7".to_owned()];
+            let outcome = VulnerabilityBatchQuery::prepare(&specs)
+                .unwrap()
+                .run(&api)
+                .await
+                .unwrap();
+            let text = outcome.text(
+                VulnerabilityTextOptions {
+                    syntax: VulnerabilitySyntax::Cli,
+                    verbose: false,
+                    color: false,
+                    width: 100,
+                },
+                |_| String::new(),
+            );
+            assert!(
+                text.contains("  githits pkg upgrade-review 'npm:form-data@4.0.7' --to TARGET"),
+                "{label}: {text}"
+            );
+        }
+    }
+
     /// Mirrors the TypeScript batch layout test so both hosts render the same text.
     #[tokio::test]
     async fn indents_each_target_and_renders_direct_findings_as_advisory_blocks() {
