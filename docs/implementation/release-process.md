@@ -127,7 +127,8 @@ that review.
 
 Release preparation and release execution have separate authorization
 boundaries. A request to audit, prepare, create, cut, or release a version
-authorizes the work below through opening the release PR only; it does not
+authorizes the work below through opening the release PR and pushing its
+preparation fixes, such as the CI-attached Claude plugin lock; it does not
 authorize merging, enabling auto-merge, tagging, or publishing.
 
 For each artifact being released:
@@ -158,13 +159,13 @@ For each artifact being released:
    being released untouched, and never partially consume a cross-artifact
    fragment. Make release-branch skill updates, such as `githits-onboarding`,
    now, then run `bun run plugins:generate` and commit the generated copies.
-6. For a root `githits` release, lock the Claude plugin's pinned CLI after
-   every other change to packed files. See
-   [Claude plugin lock](#claude-plugin-lock). An `@githits/mcp`-only release
-   skips this step.
+6. Push the branch and open the release PR. For a root `githits` release, CI
+   builds the Claude plugin lock for the new version and attaches it; apply it
+   as described in [Claude plugin lock](#claude-plugin-lock). An
+   `@githits/mcp`-only release skips this.
 7. Run `bun run plugins:check`, the release skill checklist, package
    validation, tests, build, and the smoke or agent evaluations required by the
-   changed surfaces. Then open the release PR.
+   changed surfaces, and report the release PR with its check status.
 
 ### Claude plugin lock
 
@@ -176,26 +177,30 @@ preparation, before publication, and ships in the release commit.
 
 The tarball contains the files listed in root `package.json#files` (`dist`,
 `skills`, the plugin and registry manifests, agent guidance) plus the files npm
-always packs: root `package.json`, `README.md` and `LICENSE`. Any later commit
-that changes them changes the tarball and needs a new lock. That includes
-reconciliation with `main` before merge; if it changes what ships, it also
-needs fresh merge approval. Lock after every other change to packed files:
+always packs: root `package.json`, `README.md` and `LICENSE`. Any change to
+them changes the tarball and needs a new lock.
+
+CI's `Build & Checks` job checks the lock on every push. When the root version
+is on npm, the lock must carry npm's integrity for it. When it is not, as on a
+release PR, the job builds and packs the checkout on Linux from an LF checkout,
+as the release workflow does, and the lock must carry that tarball's
+integrity. On a mismatch the job fails, attaches the correct lock as the
+`claude-plugin-lock` artifact and prints these commands with its run ID in the
+job summary:
 
 ```bash
-git push origin <branch>
-gh workflow run claude-plugin-lock.yml --ref <branch>
-gh run list --workflow claude-plugin-lock.yml --branch <branch> --limit 1   --json databaseId,headSha
-gh run watch <run-id>
 gh run download <run-id> --name claude-plugin-lock --dir plugins/claude
 bun run plugins:generate   # README states the locked dependency count
 git add plugins/claude/package-lock.json plugins/claude/README.md
 ```
 
-Check that the run's `headSha` is the branch head you pushed. The workflow
-builds and packs on Linux from an LF checkout, as the release workflow does.
-Commit the downloaded file unchanged; never generate it on Windows or from a
-CRLF checkout. The lock commit itself changes only `plugins/claude`, which is
-not packed, so it does not invalidate the lock.
+Commit the downloaded file unchanged and push. The lock commit changes only
+`plugins/claude`, which is not packed, so the next run passes. A later change
+to packed files, including reconciliation with `main` before merge, fails the
+check again with a new lock attached; if that change alters what ships, it
+also needs fresh merge approval. Never generate a release lock on Windows or
+from a CRLF checkout. `bun run scripts/check-claude-plugin-lock.ts` runs the
+same check locally after `bun run build`.
 
 The Claude marketplace file on `main` installs the plugin from `main`. Between
 the release merge and npm publication, the lock names a version npm does not
@@ -215,8 +220,9 @@ shape during development, and require release sections for the versions
 currently declared in both public package manifests. A version bump without a
 matching changelog section must fail before release.
 
-After validation, commit and push the preparation and open the release PR.
-Report its URL and check status, then stop. Merge only after receiving separate,
+Preparation ends when the release PR is open and its preparation fixes, such
+as the CI-attached Claude plugin lock, are pushed. Report its URL and check
+status, then stop. Merge only after receiving separate,
 explicit human approval given after the release PR exists and identifying that
 PR. Earlier release requests do not count as merge approval, and auto-merge
 must not be enabled as a substitute.

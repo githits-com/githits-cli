@@ -14,7 +14,8 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 
 ## Human Merge Gate
 
-- Release preparation ends with an open release PR. A request to audit,
+- Release preparation ends with an open release PR and its preparation fixes,
+  such as the CI-attached Claude plugin lock, pushed. A request to audit,
   prepare, create, cut, or release a version does not authorize merging,
   enabling auto-merge, tagging, publishing, or waiting for publication.
 - Merge a release PR only after receiving separate, explicit human approval
@@ -22,8 +23,9 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
   merging and identify that PR by number, URL, or an otherwise unambiguous
   reference to the already-open PR.
 - Earlier requests for an end-to-end release do not satisfy the merge gate.
-  After opening the PR, report its URL and check status, then stop and ask for
-  merge approval. Do not enable auto-merge as a substitute for approval.
+  After opening the PR and pushing its preparation fixes (such as the
+  CI-attached Claude plugin lock), report its URL and check status, then stop
+  and ask for merge approval. Do not enable auto-merge as a substitute for approval.
 - Immediately before merging, fetch `origin/main` and tags again. Compare the
   PR head and base with the reviewed commits. If main advanced, review every
   intervening change and reconcile new fragments against the last published
@@ -55,8 +57,8 @@ Use this skill for GitHits changelog maintenance, release work, version-bump PRs
 - Run or rely on package-scoped version checks to verify root plugin versions stay aligned and MCP versions are intentionally independent.
 - Reconcile the complete package-specific tag-to-HEAD delta with the files in `changes/`. Every fragment must name every public artifact and an explicit pending bump, including `none` for unaffected packages.
 - Run `bun run plugins:generate`, inspect the generated diff, and run `bun run plugins:check` before release-readiness signoff. Do not release with manually edited or stale generated assets.
-- For root `githits` releases, lock the Claude plugin's pinned CLI after every other change to packed files (version bump, release-branch skill updates, generated assets), then run `plugins:check`, validation and tests and open the release PR: push the branch, run `gh workflow run claude-plugin-lock.yml --ref <branch>`, download its `claude-plugin-lock` artifact into `plugins/claude/`, rerun `bun run plugins:generate` for the README's dependency count, and commit both. Follow "Claude plugin lock" in `docs/implementation/release-process.md`. Never write that lock on Windows or from a CRLF checkout. `plugins:check` fails until it names the new version, and the release workflow refuses to publish a tarball that differs from it. `@githits/mcp`-only releases skip the lock.
-- Any commit after the lock that changes packed files (`package.json#files` plus root `package.json`, `README.md` and `LICENSE`), including reconciliation with `main` before merge, needs a new lock run on the new head. Until the lock names the new version, `plugins:check`, package validation and CI fail.
+- For root `githits` releases, push the branch and open the release PR after the version bump, release-branch skill updates and generated assets. CI's `Build & Checks` job fails with the correct Claude plugin lock attached as the `claude-plugin-lock` artifact; apply it with the commands in the job summary (`gh run download <run-id> --name claude-plugin-lock --dir plugins/claude`, `bun run plugins:generate`, commit), then run the remaining checks. Follow "Claude plugin lock" in `docs/implementation/release-process.md`. Never write that lock on Windows or from a CRLF checkout. The release workflow refuses to publish a tarball that differs from it. `@githits/mcp`-only releases skip the lock.
+- Any later change to packed files (`package.json#files` plus root `package.json`, `README.md` and `LICENSE`), including reconciliation with `main` before merge, fails that CI check again with a new lock attached; apply it the same way.
 - Finalize the changelog before release. Group the fragments into a separate `## [<artifact> <version>] - YYYY-MM-DD` section for each released artifact, then delete every consumed fragment.
 - Review public skills before signoff whenever user-facing CLI/MCP behavior changed. After the behavior is released or included in the same release branch, update `skills/githits-code/SKILL.md`, `skills/githits-package/SKILL.md`, and their references so `skills.sh` users get instructions that match the released surface.
 - Keep PR titles and labels release-note friendly; GitHub release notes are generated from merged PRs and `.github/release.yml` categories.

@@ -3,8 +3,8 @@
  *
  * `--source registry` locks an already published `githits` release.
  * `--source pack` locks the tarball this checkout packs, before publication;
- * run it on Linux from an LF checkout (the release lock workflow does), because
- * CRLF text or a missing executable bit changes the tarball bytes. The release
+ * run it on Linux from an LF checkout (CI's lock check does), because CRLF
+ * text or a missing executable bit changes the tarball bytes. The release
  * workflow later checks that npm publishes exactly the locked tarball.
  * Build `dist` first; packing skips lifecycle scripts.
  */
@@ -94,17 +94,24 @@ export function rewritePackedLock(
   return `${JSON.stringify(lock, null, 2)}\n`;
 }
 
-async function main(): Promise<void> {
-  const sourceIndex = process.argv.indexOf("--source");
-  const source = sourceIndex >= 0 ? process.argv[sourceIndex + 1] : undefined;
-  if (source !== "registry" && source !== "pack") {
-    throw new Error(
-      "Usage: generate-claude-plugin-lock --source registry|pack",
-    );
-  }
+export type ClaudePluginLockSource = "registry" | "pack";
+
+/** Read the root package version that the Claude plugin pins. */
+export async function rootVersion(): Promise<string> {
   const { version } = JSON.parse(
     await readFile(join(ROOT, "package.json"), "utf8"),
   ) as { version: string };
+  return version;
+}
+
+/**
+ * Render and validate the Claude plugin lock for `version` without writing
+ * it. For `pack`, the caller builds `dist` first.
+ */
+export async function buildClaudePluginLock(
+  source: ClaudePluginLockSource,
+  version: string,
+): Promise<string> {
   const work = await mkdtemp(join(tmpdir(), "githits-claude-lock-"));
   try {
     let lock: string;
@@ -130,13 +137,26 @@ async function main(): Promise<void> {
         `Invalid Claude plugin lock:\n- ${problems.join("\n- ")}`,
       );
     }
-    await writeFile(join(ROOT, CLAUDE_PLUGIN_LOCK_PATH), lock);
-    console.log(
-      `Locked githits@${version} and ${countLockedPackages(lock) - 1} dependencies in ${CLAUDE_PLUGIN_LOCK_PATH}.`,
-    );
+    return lock;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+async function main(): Promise<void> {
+  const sourceIndex = process.argv.indexOf("--source");
+  const source = sourceIndex >= 0 ? process.argv[sourceIndex + 1] : undefined;
+  if (source !== "registry" && source !== "pack") {
+    throw new Error(
+      "Usage: generate-claude-plugin-lock --source registry|pack",
+    );
+  }
+  const version = await rootVersion();
+  const lock = await buildClaudePluginLock(source, version);
+  await writeFile(join(ROOT, CLAUDE_PLUGIN_LOCK_PATH), lock);
+  console.log(
+    `Locked githits@${version} and ${countLockedPackages(lock) - 1} dependencies in ${CLAUDE_PLUGIN_LOCK_PATH}.`,
+  );
 }
 
 if (import.meta.main) {

@@ -27,20 +27,52 @@ export function compareLockedIntegrity(
 ): string | null {
   return locked === observed
     ? null
-    : `${source} integrity ${observed} does not match ${CLAUDE_PLUGIN_LOCK_PATH} (${locked ?? "missing"}). Regenerate the lock with the Claude plugin lock workflow.`;
+    : `${source} integrity ${observed} does not match ${CLAUDE_PLUGIN_LOCK_PATH} (${locked ?? "missing"}). Apply the lock that CI's "Check the Claude plugin lock" step attaches.`;
+}
+
+/**
+ * The registry's `dist.integrity` for `githits@version`, or null when npm
+ * reports that version as not found (E404). Other failures throw, so a
+ * network error never reads as "unpublished".
+ */
+export async function publishedIntegrity(
+  version: string,
+): Promise<string | null> {
+  const child = Bun.spawn(
+    ["npm", "view", `githits@${version}`, "dist.integrity"],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [code, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  if (code !== 0) {
+    if (/\bE404\b/.test(stderr)) return null;
+    throw new Error(`npm view githits@${version} failed:\n${stderr.trim()}`);
+  }
+  const integrity = stdout.trim();
+  // npm reports an unknown exact version as E404, so empty success is unexpected.
+  if (!integrity) {
+    throw new Error(`npm view githits@${version} returned no integrity`);
+  }
+  return integrity;
 }
 
 async function registryIntegrity(version: string): Promise<string> {
-  const child = Bun.spawn(
-    ["npm", "view", `githits@${version}`, "dist.integrity"],
-    { stdout: "pipe", stderr: "inherit" },
-  );
-  const [code, stdout] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-  ]);
-  if (code !== 0) throw new Error(`npm view githits@${version} failed`);
-  return stdout.trim();
+  const integrity = await publishedIntegrity(version);
+  if (!integrity) throw new Error(`githits@${version} is not published`);
+  return integrity;
+}
+
+/** Pack this checkout as `npm publish --ignore-scripts` will; `dist` must be built. */
+export async function packedIntegrity(): Promise<string> {
+  const work = await mkdtemp(join(tmpdir(), "githits-claude-verify-"));
+  try {
+    return (await packCheckout(work)).integrity;
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 async function main(): Promise<void> {
@@ -56,17 +88,10 @@ async function main(): Promise<void> {
   if (problems.length > 0) {
     throw new Error(`${CLAUDE_PLUGIN_LOCK_PATH} ${problems.join("; ")}`);
   }
-  let observed: string;
-  if (mode === "pack") {
-    const work = await mkdtemp(join(tmpdir(), "githits-claude-verify-"));
-    try {
-      observed = (await packCheckout(work)).integrity;
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
-  } else {
-    observed = await registryIntegrity(version);
-  }
+  const observed =
+    mode === "pack"
+      ? await packedIntegrity()
+      : await registryIntegrity(version);
   const problem = compareLockedIntegrity(
     lockedGithitsIntegrity(lock),
     observed,

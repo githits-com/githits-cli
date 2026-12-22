@@ -47,7 +47,6 @@ describe("GitHub Actions supply-chain pins", () => {
     expect(workflowNames).toEqual([
       "agent-evals.yml",
       "ci.yml",
-      "claude-plugin-lock.yml",
       "gitleaks.yml",
       "main.yml",
       "mcp-release.yml",
