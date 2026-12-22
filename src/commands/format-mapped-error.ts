@@ -15,6 +15,11 @@ const CLI_SERVER_AUTH_REMEDIATION =
 const CLI_TERMS_ERROR_MESSAGE =
   "Terms acceptance required. Run `githits settings terms accept`, then retry.";
 const CLI_TERMS_ACTION = "githits settings terms accept";
+/**
+ * MCP update errors omit an install command because the shared package also
+ * runs hosted. The CLI adds its own, in text and JSON, unless one was supplied.
+ */
+export const CLI_UPDATE_COMMAND = "npm i -g githits@latest";
 
 interface CliErrorPayload {
   error: string;
@@ -26,7 +31,9 @@ interface CliErrorPayload {
 export function formatMappedErrorForTerminal(mapped: MappedError): string {
   if (
     mapped.code === "REAUTH_REQUIRED" ||
-    ((mapped.code === "PROTOCOL_ERROR" || mapped.code === "AUTH_REQUIRED") &&
+    ((mapped.code === "PROTOCOL_ERROR" ||
+      mapped.code === "AUTH_REQUIRED" ||
+      mapped.code === "INVALID_ARGUMENT") &&
       mapped.details?.action)
   ) {
     return formatMappedErrorText(mapped, { width: process.stderr.columns });
@@ -88,7 +95,7 @@ export function formatMappedErrorForTerminal(mapped: MappedError): string {
   const updateCommand =
     typeof detail.updateCommand === "string"
       ? detail.updateCommand
-      : "npm i -g githits@latest";
+      : CLI_UPDATE_COMMAND;
   return [mapped.message, "", "Update with:", `  ${updateCommand}`].join("\n");
 }
 
@@ -113,7 +120,9 @@ export function buildCliMappedErrorPayload(
   const details =
     mapped.code === "TERMS_ACCEPTANCE_REQUIRED"
       ? { action: CLI_TERMS_ACTION, ...(mapped.details ?? {}) }
-      : mapped.details;
+      : mapped.code === "UPDATE_REQUIRED"
+        ? { updateCommand: CLI_UPDATE_COMMAND, ...(mapped.details ?? {}) }
+        : mapped.details;
   return {
     error:
       mapped.code === "TERMS_ACCEPTANCE_REQUIRED"

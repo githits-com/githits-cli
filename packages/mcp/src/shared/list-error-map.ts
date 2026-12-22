@@ -11,10 +11,11 @@ import {
 import { DEFAULT_WAIT_TIMEOUT_MS } from "./code-navigation-defaults.js";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
 import { mapCredentialError } from "./githits-service-error-map.js";
-import type {
-  MappedError,
-  MappedErrorCode,
-  MappedErrorDetails,
+import {
+  type MappedError,
+  type MappedErrorCode,
+  type MappedErrorDetails,
+  repositoryUrlValidationAction,
 } from "./mapped-error.js";
 import { formatRepositoryTarget } from "./repository-target.js";
 import { mapRequestConfigError } from "./request-config-error-map.js";
@@ -195,6 +196,9 @@ function mapGraphQLError(
     case "PACKAGE_INDEXING":
       return build("INDEXING", true);
     case "VALIDATION_ERROR": {
+      const action = repositoryUrlValidationAction(error.message);
+      if (action)
+        return build("INVALID_ARGUMENT", false, error.message, { action });
       return build(
         "INVALID_ARGUMENT",
         false,

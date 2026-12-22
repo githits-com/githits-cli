@@ -1351,6 +1351,15 @@ it("retains positives and groups repeated release limitations in overviews", () 
   );
   expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
   expect(text).not.toContain("Lengthy message");
+  // CLI readers get the advisory lookup; MCP has no such tool.
+  for (const verbose of [false, true]) {
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose, surface: "cli" }),
+    ).toContain("\nDetails: githits vulns CVE-A CVE-B\n");
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose, surface: "mcp" }),
+    ).not.toContain("Details:");
+  }
 });
 
 it("shows security support near the selected identity even for a supported release", () => {

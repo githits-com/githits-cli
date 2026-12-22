@@ -4,6 +4,7 @@ import { DEFAULT_MCP_URL } from "@githits/core-internal";
 import catalog from "../../../crates/githits/data/init-hosts.json";
 import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
+import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
 import {
   parseClaudeUserMcpState,
   resolveClaudeUserConfigPath,
@@ -153,8 +154,8 @@ export const GITHITS_MCP_INVOCATION = [
   GITHITS_MCP_COMMAND,
   ...GITHITS_MCP_ARGS,
 ] as const;
-const CLAUDE_GITHITS_PLUGIN = "githits";
-const CLAUDE_GITHITS_MARKETPLACE = "githits-plugins";
+/** Setup installs the pinned third-party Pi adapter; removal matches by name. */
+export const PI_ADAPTER_INSTALL = `${catalog.piAdapter.package}@${catalog.piAdapter.version}`;
 const BINARY_LOOKUP_TIMEOUT_MS = catalog.lookupTimeoutMs;
 const GLOBAL_BIN_PROBE_TIMEOUT_MS = catalog.globalTimeoutMs;
 const CODEX_MCP_CHECK_TIMEOUT_MS = 10_000;
@@ -271,6 +272,11 @@ export interface AgentDefinition {
   legacyDesktopConfigured?: boolean;
   remoteInstructions?: string[];
   preserveTransport?: boolean;
+  /**
+   * Enabled Claude Code plugin that already serves hosted GitHits MCP. Init
+   * reuses it: no direct MCP entry, no native CLI sign-in, plugin untouched.
+   */
+  mcpPlugin?: string;
   /** Display name shown to the user (e.g., "Claude Code") */
   name: string;
   /** Unique identifier (e.g., "claude-code") */
@@ -736,16 +742,6 @@ const claudeCode: CommandAdapter = {
     commands: [
       {
         command: catalog.hosts["claude-code"].binary,
-        args: ["plugin", "uninstall", CLAUDE_GITHITS_PLUGIN],
-        allowAlreadyAbsent: true,
-      },
-      {
-        command: catalog.hosts["claude-code"].binary,
-        args: ["plugin", "marketplace", "remove", CLAUDE_GITHITS_MARKETPLACE],
-        allowAlreadyAbsent: true,
-      },
-      {
-        command: catalog.hosts["claude-code"].binary,
         args: ["mcp", "remove", "githits", "--scope", "user"],
         precondition: getClaudeUserMcpPresenceCheck(fs),
         allowAlreadyAbsent: true,
@@ -774,16 +770,6 @@ const claudeCode: CommandAdapter = {
         command: catalog.hosts["claude-code"].binary,
         args: ["mcp", "remove", "githits", "--scope", "user"],
         precondition: getClaudeUserMcpPresenceCheck(fs),
-      },
-      {
-        command: catalog.hosts["claude-code"].binary,
-        args: ["plugin", "uninstall", CLAUDE_GITHITS_PLUGIN],
-        allowAlreadyAbsent: true,
-      },
-      {
-        command: catalog.hosts["claude-code"].binary,
-        args: ["plugin", "marketplace", "remove", CLAUDE_GITHITS_MARKETPLACE],
-        allowAlreadyAbsent: true,
       },
     ],
   }),
@@ -934,7 +920,7 @@ const pi: CommandAdapter = {
             commands: [
               {
                 command: piCommand,
-                args: ["remove", "npm:pi-mcp-adapter"],
+                args: ["remove", catalog.piAdapter.package],
               },
             ],
           },
@@ -963,7 +949,7 @@ function piSetup(
     steps: [
       {
         method: "cli",
-        commands: [{ command, args: ["install", "npm:pi-mcp-adapter"] }],
+        commands: [{ command, args: ["install", PI_ADAPTER_INSTALL] }],
         check: {
           kind: "command",
           command,
@@ -1097,6 +1083,11 @@ export interface ScanProgress {
 export interface ScanAgentsOptions {
   onProgress?: (progress: ScanProgress) => void;
   scope?: InitSetupScope;
+  /**
+   * Consult Claude Code plugins (default). Post-setup verification turns this
+   * off: it checks the entry setup just wrote, as the native client does.
+   */
+  reusePlugins?: boolean;
 }
 
 type AgentScanOutcome =
@@ -1215,11 +1206,39 @@ export async function detectAgentAvailability(
   return { detected, setupContext };
 }
 
+/** Why init leaves Claude Code to an enabled GitHits plugin. */
+export function claudePluginReason(plugin: string): string {
+  return `The ${plugin} Claude Code plugin provides the GitHits MCP server.`;
+}
+
+/** Shown instead of native CLI sign-in when a plugin provides the server. */
+export const CLAUDE_PLUGIN_AUTH_INSTRUCTION =
+  "Open /mcp in Claude Code and authenticate the GitHits plugin server.";
+
+/**
+ * Init reuses an enabled GitHits Claude Code plugin for user-level hosted MCP
+ * unless `--local` explicitly requests direct stdio. Raw definitions (used by
+ * uninstall) never reuse it, so uninstall verification checks only the
+ * direct entry it removes.
+ */
+function reusesClaudePlugin(
+  agent: AgentDefinition,
+  scope: InitSetupScope,
+): boolean {
+  return (
+    agent.id === "claude-code" &&
+    scope === "user" &&
+    agent.setupProfile !== undefined &&
+    (agent.setupProfile === "remote" || agent.preserveTransport === true)
+  );
+}
+
 async function scanSingleAgent(
   agent: AgentDefinition,
   fs: FileSystemService,
   execService: ExecService,
   scope: InitSetupScope,
+  reusePlugins: boolean,
 ): Promise<AgentScanOutcome> {
   const scanStartedAt = Date.now();
   traceInit(`agent:start agent=${agent.id} scope=${scope}`);
@@ -1250,6 +1269,33 @@ async function scanSingleAgent(
     };
   }
   const config = getAgentSetupConfig(agent, fs, scope, setupContext);
+  if (config && reusePlugins && reusesClaudePlugin(agent, scope)) {
+    const plugin = await findClaudeGitHitsPlugin(
+      execService,
+      setupContext?.command ?? catalog.hosts["claude-code"].binary,
+    );
+    if (plugin) {
+      traceInit(
+        `agent:end agent=${agent.id} status=already_configured source=plugin elapsedMs=${Date.now() - scanStartedAt}`,
+      );
+      return {
+        status: "already_configured",
+        agent: {
+          ...agent,
+          mcpPlugin: plugin,
+          setupProfile: "remote",
+          mcpTransport: "http",
+          remoteInstructions: [
+            CLAUDE_PLUGIN_AUTH_INSTRUCTION,
+            REMOTE_MCP_VERIFICATION_INSTRUCTION,
+          ],
+          resolvedSetupConfig: config,
+          resolvedSetupContext: setupContext,
+          resolvedSetupCheckStatus: "configured",
+        },
+      };
+    }
+  }
   if (!config) {
     return {
       status: "unsupported",
@@ -1508,17 +1554,21 @@ export async function scanAgents(
 
   const outcomes = await Promise.all(
     definitions.map((agent) =>
-      scanSingleAgent(agent, fs, execService, options.scope ?? "user").then(
-        (outcome) => {
-          completed += 1;
-          options.onProgress?.({
-            completed,
-            total: definitions.length,
-            agent: outcome.agent,
-          });
-          return outcome;
-        },
-      ),
+      scanSingleAgent(
+        agent,
+        fs,
+        execService,
+        options.scope ?? "user",
+        options.reusePlugins ?? true,
+      ).then((outcome) => {
+        completed += 1;
+        options.onProgress?.({
+          completed,
+          total: definitions.length,
+          agent: outcome.agent,
+        });
+        return outcome;
+      }),
     ),
   );
 

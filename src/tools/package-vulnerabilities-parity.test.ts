@@ -1855,7 +1855,10 @@ describe("unified findings parity and exit status", () => {
         }
         const mcp = await tool.handler({ target, verbose }, {});
         expect(mcp.isError).toBeUndefined();
-        for (const output of [writes.join(""), mcp.content[0]?.text ?? ""]) {
+        for (const [surface, output] of [
+          ["cli", writes.join("")],
+          ["mcp", mcp.content[0]?.text ?? ""],
+        ] as const) {
           const plain = stripVTControlCharacters(output);
           const text = plain.replace(/\s+/g, " ");
           expect(text).toContain(
@@ -1950,7 +1953,13 @@ describe("unified findings parity and exit status", () => {
               const combined =
                 "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
               expect(text).toContain(combined);
-              expect(text.match(/CVE-2026-144970/g)).toHaveLength(1);
+              // The CLI adds an advisory lookup; MCP has no lookup tool.
+              expect(text.match(/CVE-2026-144970/g)).toHaveLength(
+                surface === "cli" ? 2 : 1,
+              );
+              expect(
+                text.includes("Details: githits vulns CVE-2026-144970"),
+              ).toBe(surface === "cli");
               expect(text.indexOf(combined)).toBeLessThan(
                 text.indexOf(importingGap.message),
               );

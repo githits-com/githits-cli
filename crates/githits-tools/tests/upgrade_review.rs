@@ -77,6 +77,7 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
         "current_version":"1.0.0","target_version":"v2.0.0"});
     let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
+    npm["latest_version"] = json!("3.0.0");
     let advisory = json!({
         "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
@@ -141,10 +142,10 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     npm["migration_guides"] = json!([{"label":"Moving to v2","url":"https://example.org/v2"}]);
     npm["changelog_statements"] = json!({
         "matching_count":1,"total_count":8,
-        "coverage":[{"version":"1.5","status":"not_assessed","statements_total":8,
+        "coverage":[{"version":"1.5","status":"not_assessed","generation":{"status":"generated"},"statements_total":8,
             "statements_assessed":7,"statements_not_assessed":1,"statements_no_impact":4,
             "statements_unclassified":0}],
-        "items":[{"version":"1.5","position":2,"source_index":0,"source_position":2,
+        "items":[{"version":"1.5","commits":["abc"],"commits_omitted":1,"position":2,"source_index":0,"source_position":2,
             "source":"github_release","url":"https://example.org/1.5","heading":"Breaking",
             "text":"Remove old","text_truncated":true,"full_text":"Remove old interface.",
             "context":{"text":"Before","text_truncated":true,"full_text":"Before upgrading"},
@@ -279,14 +280,21 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
     assert_eq!(item["fullText"], "Remove old interface.");
     assert_eq!(item["classification"]["tierConfidence"], 0.95);
     assert_eq!(item["context"]["fullText"], "Before upgrading");
+    assert_eq!(
+        log["statements"]["coverage"][0]["generation"]["status"],
+        "generated"
+    );
+    assert_eq!(log["statements"]["items"][0]["commits"], json!(["abc"]));
+    assert_eq!(log["statements"]["items"][0]["commitsOmitted"], 1);
     assert_eq!(log["analysis"][0]["version"], "1.5");
     assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
-    assert!(supported.get("latestVersion").is_none());
+    assert_eq!(supported["latestVersion"], "3.0.0");
+    assert!(reviews[1].get("latestVersion").is_none());
     for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
-            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.5",
+            "githits pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "githits pkg changelog npm:@fixture/example@1.5",
         ),
         (
             UpgradeReviewSyntax::Mcp,
@@ -352,8 +360,16 @@ async fn projects_security_and_complete_range_evidence_in_backend_order() {
             detail.find("Unknown evidence").unwrap()
                 < detail.find("Migration guide available").unwrap()
         );
-        assert!(words.contains(advisory_action));
-        assert!(words.contains(changelog_action));
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Try: {advisory_action}"))
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Please retry later with {changelog_action}"))
+        );
+        assert!(words.contains("current vulnerabilities: Some checks are still running."));
+        assert!(!text.contains("vulnerability_checks_incomplete"));
         assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
         assert!(!words.contains("Use verbose for full per-package quotes and evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
@@ -402,6 +418,7 @@ fn risk(confident: u32, uncertain: u32) -> Value {
 #[tokio::test]
 async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["latest_version"] = json!("3.0.0");
     confirmed["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
     let empty = json!({"entries":[],"total_count":0,"truncated":false});
     confirmed["security"]["transitive"] = json!({
@@ -420,6 +437,7 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     confirmed["security"]["unchanged"] =
         json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
+    partial["latest_version"] = Value::Null;
     partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
     partial["security"]["target"] = json!({
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
@@ -449,6 +467,12 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
             "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
     }
     partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
+    for index in [0, 6] {
+        partial["changelog_statements"]["coverage"][index]["generation"] =
+            json!({"status":"pending","reason":"budget"});
+    }
+    partial["changelog_statements"]["coverage"][8]["generation"] =
+        json!({"status":"not_generated","reason":"unavailable"});
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
@@ -490,12 +514,14 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     assert!(text.contains("Target coverage incomplete"));
     assert!(text.contains("Check CVE-2022-24999."));
     assert!(!text.contains("vulnerability_checks_incomplete"));
-    assert!(words.contains("Target: assessment incomplete"));
+    assert!(text.contains("Target coverage incomplete\n    assessment incomplete"));
     assert!(words.contains(
         "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));
     assert!(!words.contains("deprecation unknown"));
     let payload = outcome.json();
+    assert_eq!(payload["reviews"][0]["latestVersion"], "3.0.0");
+    assert!(payload["reviews"][1].get("latestVersion").is_none());
     assert_eq!(
         payload["reviews"][0]["security"]["targetExamples"][0]["summary"],
         format!("{}...", "🐛".repeat(137))
@@ -510,7 +536,17 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         true
     );
     let analysis = &payload["reviews"][1]["changelog"]["analysis"];
-    assert_eq!(analysis.as_array().unwrap().len(), 1);
+    assert_eq!(analysis.as_array().unwrap().len(), 3);
+    assert_eq!(analysis[1]["count"], 2);
+    assert_eq!(
+        analysis[1]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert_eq!(analysis[2]["reason"], "unavailable");
+    assert!(analysis[2].get("retry").is_none());
+    assert!(words.contains("GitHits couldn't queue or confirm commit analysis."));
+    assert!(words.contains("Commit-based changelog analysis was unavailable."));
+    assert!(!words.contains("(unavailable)"));
     assert_eq!(analysis[0]["count"], 9);
     assert_eq!(analysis[0]["lastVersion"], "1");
     assert_eq!(
@@ -664,6 +700,51 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
 }
 
 #[tokio::test]
+async fn pub_uses_the_standard_upgrade_review_selection() {
+    let mut row = review("pub", "http", "1.2.0", "1.2.1");
+    row["version_delta"] = json!("patch");
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    let report = input(
+        json!({"registry":"pub","package_name":"http","current_version":"1.2.0",
+        "target_version":"1.2.1","skip_transitive_security":true}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    assert_eq!(report.json()["reviews"][0]["registry"], "pub");
+    for syntax in [UpgradeReviewSyntax::Mcp, UpgradeReviewSyntax::Cli] {
+        assert!(
+            report
+                .text(UpgradeReviewTextOptions {
+                    syntax,
+                    width: 80,
+                    color: false,
+                    verbose: false
+                })
+                .contains("pub:http 1.2.0 -> 1.2.1 (patch)")
+        );
+    }
+}
+
+#[tokio::test]
 async fn text_mode_omits_bodies_and_respects_optional_groups() {
     let mut row = review("crates", "sample", "1", "2");
     let notice = json!({"findings":[{"kind":"yanked","scope":"release","source":"registry","reason_codes":[],"reason":"Publisher warning"}],
@@ -716,6 +797,65 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
             .get("transitive")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn verbose_review_explains_filtered_generated_statements() {
+    let mut row = review("npm", "sample", "1", "3");
+    row["risk_coverage"]["versions_without_notes"] = json!(1);
+    row["risk_coverage"]["versions_unparseable"] = json!(1);
+    row["risk_coverage"]["items_no_impact"] = json!(2);
+    row["changelog_statements"] = json!({
+        "total_count":2,"matching_count":0,"items":[],
+        "coverage":[
+            {"version":"3","status":"without_notes","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0},
+            {"version":"2","status":"unparseable","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0}
+        ]
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurityAllPublications,
+            Lifecycle,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "actionable",
+        expected_severity: None,
+    };
+    let report = input(json!({
+        "registry":"npm","package_name":"sample","current_version":"1","target_version":"3",
+        "skip_transitive_security":true,"verbose":true,"changes":"actionable"
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+        });
+        assert_eq!(
+            text.matches("No statements match this filter.").count(),
+            2,
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -940,7 +1080,7 @@ fn rejects_invalid_addressing_before_request() {
     for (value, message) in [
         (
             json!({}),
-            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+            "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
         ),
         (
             override_row("registry", " FOO "),
@@ -980,7 +1120,7 @@ fn rejects_invalid_addressing_before_request() {
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
-            "Package upgrade review is unavailable for the pub registry.",
+            "Invalid target_version 'v1.2.0': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '1.2.0').",
         ),
     ] {
         let Err(error) = input(value).prepare() else {
@@ -1217,5 +1357,105 @@ async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
                 );
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn accepts_the_code_diff_style_target_form() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({
+        "target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true,
+        "packages":[{"registry":"","package_name":"","current_version":"","target_version":""}]
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn accepts_the_pkg_changelog_style_range_target() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({"target":"pub:http@1.2.0..1.2.1","skip_transitive_security":true}))
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn rejects_invalid_target_forms_with_the_shared_messages() {
+    for (value, message) in [
+        (
+            json!({"target":"npm:zod","from":"4.3.6","to":"4.4.3","registry":"npm"}),
+            "Pass one form: target, registry/package_name/current_version/target_version, or packages[].",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"zod","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6..4.4.3","from":"4.3.6"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1...2"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1@2..3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod","from":"4.3.6"}),
+            "to is required.",
+        ),
+    ] {
+        let Err(error) = input(value).prepare() else {
+            panic!("expected an argument error for {message}");
+        };
+        assert_eq!(error.message, message);
     }
 }

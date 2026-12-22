@@ -185,8 +185,9 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 }
 
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
-Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
-and --json apply to batches. Each position costs one lookup, including duplicates.
+Pass 2 to 30 exact versions for direct findings and bundled component summaries
+in one request. Only --verbose and --json apply to batches. Each position costs
+one lookup, including duplicates.
 Each finding includes its title and source-reported fixes when known. Fixes can span branches. Verified upgrades apply to the package.
 Failed lookups set exit status 1 and keep other results in order.
 Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21

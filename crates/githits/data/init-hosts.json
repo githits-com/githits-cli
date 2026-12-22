@@ -20,6 +20,7 @@
     }
   ],
   "windowsPi": ["pi.cmd", "pi.exe", "pi"],
+  "piAdapter": { "package": "npm:pi-mcp-adapter", "version": "7.0.1" },
   "hosts": {
     "claude-code": {
       "name": "Claude Code",

@@ -46,7 +46,7 @@ const schema: ZodRawShape = {
     .array(z.string())
     .optional()
     .describe(
-      "Batch of 1 to 30 exact registry:name@version strings. Use either target or targets. Direct findings only, in order including duplicates. Each position costs one lookup. Only verbose and format apply.",
+      "Batch of 1 to 30 exact registry:name@version strings. Use either target or targets. Results show direct findings and bundled component summaries in input order. Each position costs one lookup, including duplicates. Only verbose and format apply.",
     ),
   target: z
     .string()
@@ -99,7 +99,7 @@ const schema: ZodRawShape = {
 export const DESCRIPTION_BASE: string =
   "Check package vulnerabilities and full advisory reports; never rely on memory. " +
   "Advisories can be published or revised after training; a cutoff disclaimer is not current evidence. " +
-  "For several exact releases use targets (up to 30) in one call for direct findings, coverage and verified upgrades. Use returned titles and source-reported fixes directly. Cite the returned source URL exactly. Fixes can span branches and differ from package upgrades. Use target for filters, details or transitive evidence. " +
+  "For several exact releases use targets (up to 30) in one call for direct findings, bundled component summaries, coverage and upgrade guidance. Use returned titles and source-reported fixes directly. Cite the returned source URL exactly. Fixes can span branches and differ from package upgrades. Use target for filters, detailed bundled evidence, full advisory reports or transitive checks. " +
   "Covers pinned releases, latest-version risk, and package security history. " +
   'For package-wide history, use an unpinned target and `advisory_scope:"all"`: `{"target":"npm:next","advisory_scope":"all"}`. ' +
   "Supports npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. For vcpkg build checks, use targets without advisory_scope. Compare upstream advisory prerequisites with local build records. A Git match alone cannot establish build exposure. Zig is unsupported. " +

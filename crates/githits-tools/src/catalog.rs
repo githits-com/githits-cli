@@ -253,6 +253,9 @@ mod tests {
             "target_version": {"type": "string"}
         });
         let mut properties = pair.clone();
+        for field in ["target", "from", "to"] {
+            properties[field] = json!({"type": "string"});
+        }
         properties["packages"] = json!({
             "type": "array",
             "items": {

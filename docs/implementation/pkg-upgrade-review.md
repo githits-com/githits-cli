@@ -62,10 +62,15 @@ githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes all --json
 ```
 
 Batch CLI uses repeatable `--package <registry>:<name>@<current>..<target>`.
-MCP accepts either `registry`, `package_name`, `current_version`, `target_version`
-or `packages[]` containing those fields. Single and batch addressing are mutually
-exclusive. The shared builder removes blank batch rows and rejects more than
-30 upgrades before any service call. Go versions accept either spelling and
+MCP accepts one of three forms: a single-package `target`, either unversioned
+with `from` and `to` (the `code_diff` vocabulary) or a range such as
+`npm:zod@4.3.6..4.4.3` (the `pkg_changelog` vocabulary); `registry`, `package_name`,
+`current_version`, `target_version`; or `packages[]` containing those fields.
+The forms are mutually exclusive, and blank batch rows do not count as a batch.
+The shared builder removes blank batch rows and rejects more than 30 upgrades
+before any service call. A version-not-found retry action rewrites the failing
+`from` or `to` for the unversioned target form, and the range for the range
+form. Go versions accept either spelling and
 normalize to canonical lowercase `v`; other registries reject tag-style `v`
 except Swift.
 
@@ -162,7 +167,7 @@ warnings retain their `unknowns` strings. Missing values differ from measured ze
 - `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
   Single pairs add `changeExamples` and `omittedCount`. Whole-range
   `riskCoverage` and analysis notices remain separate. Summary notices group
-  equal kinds and messages. TypeScript JSON also groups by generation reason.
+  equal kinds and messages. Compact JSON also groups by generation reason.
   `count`, `version` and `lastVersion` describe the
   affected releases in source order. A retry addresses the target when affected
   or the first affected release otherwise. Verbose preserves each notice.
@@ -280,11 +285,12 @@ MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
 Summary and verbose views retain available release-specific classification
-gaps and retry targets. GraphQL also supplies generation notices and latest
-version. Compact TypeScript JSON carries the original generation reason in
-`changelog.analysis[].reason` and keeps distinct reason codes in separate
-groups. Native REST lacks generation notices and latest version. No claim
-about commit analysis can be inferred from missing evidence.
+gaps, generation notices and retry targets. Both GraphQL and native REST
+supply generation evidence through statement coverage. Compact JSON carries
+the original generation reason in `changelog.analysis[].reason` and keeps
+distinct reason codes in separate groups. Both JSON views include
+`reviews[].latestVersion` when the registry reports it. Missing evidence cannot
+establish whether commit analysis ran.
 
 ## Verbose JSON migration
 

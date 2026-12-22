@@ -1,8 +1,9 @@
 use super::{DEFAULT_LIST_WAIT_MS, ListSyntax, ListTextOptions, output};
 use crate::{
     Format, ToolError,
-    error::{source_auth, source_terms, source_transport},
-    format::{repository_name, shell_quote},
+    error::{repository_url_validation_action, source_auth, source_terms, source_transport},
+    format::{repository_name, shell_quote, source::alternatives},
+    indexing,
 };
 use githits_api::{ListError, ListRequest};
 use serde_json::json;
@@ -69,17 +70,35 @@ pub(super) fn map(
     }
     let mut message = common.detail.clone();
     match code {
-        "INVALID_ARGUMENT" => message.push_str(if request.after.is_some() {
-            " Retry once without `after`; if validation still fails, correct the request."
-        } else {
-            " Correct the request and try again."
-        }),
+        "INVALID_ARGUMENT" => {
+            if let Some(action) = repository_url_validation_action(&message) {
+                details["action"] = json!(action);
+            } else {
+                message.push_str(if request.after.is_some() {
+                    " Retry once without `after`; if validation still fails, correct the request."
+                } else {
+                    " Correct the request and try again."
+                });
+            }
+        }
         "INDEXING" => {
+            if let Some(label) = &problem.package {
+                details["package"] = json!(label);
+            }
+            if let Some(hint) = &problem.hint {
+                details["hint"] = json!(hint);
+            }
+            if let Some(rows) = &problem.available_versions {
+                details["availableVersions"] = json!(alternatives(rows));
+            }
+            if let Some(estimate) = &problem.indexing_estimate {
+                details["indexingEstimate"] = indexing::compact_duration(estimate);
+            }
             details["action"] = json!(output::retry_action(
                 options.syntax,
                 false,
                 request.after.is_some(),
-                DEFAULT_LIST_WAIT_MS
+                indexing::wait(&[], problem.indexing_estimate.as_ref())
             ))
         }
         "SOURCE_INVENTORY_SCOPE_UNAVAILABLE" => {
@@ -180,24 +199,5 @@ pub fn format_list_error(error: &ToolError, target: &str, width: usize) -> Strin
         return error.text(width, None);
     }
     let site = target.starts_with("site:");
-    let mut lines = vec![output::empty_message(site, true).into()];
-    output::append_preparing(
-        &mut lines,
-        target,
-        if site {
-            "preparing documentation"
-        } else {
-            "indexing"
-        },
-        width,
-    );
-    if let Some(action) = error
-        .details
-        .as_ref()
-        .and_then(|details| details["action"].as_str())
-    {
-        lines.push(String::new());
-        lines.push(action.to_owned());
-    }
-    lines.join("\n")
+    indexing::pending_error(error, target, width, output::empty_message(site, true))
 }

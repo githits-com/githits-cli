@@ -232,3 +232,18 @@ async fn optional_inventory_groups_belong_only_in_the_query() {
         );
     }
 }
+
+#[tokio::test]
+async fn decodes_structured_indexing_without_requiring_a_progress_ref() {
+    let (url, capture) = server(409, include_str!("fixtures/list-indexing.json")).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let Err(ListError::Problem(problem)) = client.list(&request("npm:express")).await else {
+        panic!("expected a structured problem")
+    };
+    capture.await.unwrap();
+    assert_eq!(problem.package.as_deref(), Some("npm:express"));
+    assert!(problem.indexing_ref.is_none());
+    assert_eq!(problem.indexing_estimate.unwrap().upper_seconds, Some(42));
+    assert_eq!(problem.available_versions.unwrap()[0].r#ref, "v5.2.1");
+    assert!(problem.hint.is_some());
+}

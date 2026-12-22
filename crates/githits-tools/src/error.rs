@@ -5,6 +5,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{fmt, sync::LazyLock};
 
+/// The backend reports repository URL validation under its generic validation code.
+pub(crate) fn repository_url_validation_action(message: &str) -> Option<&'static str> {
+    let unsupported_url = matches!(
+        message,
+        "Repository target must be a supported public URL."
+            | "Repository URL must be a supported public URL."
+    ) || message.ends_with(": must be a credential-free supported repository root URL without query, fragment or unsafe path segments.");
+    unsupported_url.then_some(
+        "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.",
+    )
+}
+
 /// A tool failure shared by CLI and MCP adapters. Hosts supply local
 /// authentication and command-specific recovery instructions.
 #[derive(Clone, Debug, Serialize)]
@@ -320,11 +332,20 @@ impl ToolError {
             },
             ApiError::InvalidRequest { code, detail } => Self {
                 details: code.map(|code| json!({"apiCode": code})),
-                ..Self::argument(
-                    detail
+                ..Self::argument(match (target, detail.as_deref()) {
+                    (Some(target), Some(reason))
+                        if reason.starts_with("registry: is not supported by ") =>
+                    {
+                        format!(
+                            "Registry '{}' {}",
+                            target.registry,
+                            &reason["registry: ".len()..]
+                        )
+                    }
+                    _ => detail
                         .filter(|detail| !detail.trim().is_empty())
                         .unwrap_or(message),
-                )
+                })
             },
             ApiError::InvalidConfiguration | ApiError::ClientBuild(_) => Self::argument(message),
             ApiError::AuthenticationRefreshRateLimited {
@@ -538,7 +559,7 @@ pub(crate) fn repository_details(
             .flatten()
             .next()
         && !reference.r#ref.contains('#')
-        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
+        && let Some(action) = retry(&format!("{}@{}", repo.replace('@', "%40"), reference.r#ref))
     {
         details["action"] = json!(action);
     }

@@ -48,6 +48,8 @@ pub struct Scan {
     pub available: Option<Available>,
     pub file_error: Option<FileError>,
     pub config_path: Option<std::path::PathBuf>,
+    /// Enabled Claude Code plugin that already serves hosted GitHits MCP.
+    pub plugin: Option<String>,
 }
 
 struct ProbeResult {
@@ -67,6 +69,21 @@ impl Catalog {
         requested: Option<Profile>,
         action: Action,
     ) -> Scan {
+        self.scan_host_with(id, paths, scope, requested, action, true)
+            .await
+    }
+
+    /// `reuse_plugins` is off for post-setup verification, which checks the
+    /// entry setup just wrote rather than a plugin that could mask a failed write.
+    pub(super) async fn scan_host_with(
+        &self,
+        id: &str,
+        paths: &Paths<'_>,
+        scope: Scope,
+        requested: Option<Profile>,
+        action: Action,
+        reuse_plugins: bool,
+    ) -> Scan {
         let host = &self.hosts[id];
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
@@ -79,6 +96,7 @@ impl Catalog {
             available,
             file_error: None,
             config_path: None,
+            plugin: None,
         };
         let Some(available) = &scan.available else {
             return scan;
@@ -87,6 +105,26 @@ impl Catalog {
             scan.state = State::Unsupported;
             return scan;
         };
+        // Reuse an enabled GitHits plugin unless --local asks for direct stdio.
+        // Removal never consults plugins, so uninstall checks only its own entry.
+        if reuse_plugins
+            && id == "claude-code"
+            && scope == Scope::User
+            && action == Action::Install
+            && requested != Some(Profile::Local)
+            && let Some(binary) = available
+                .command
+                .as_deref()
+                .and_then(Path::to_str)
+                .or(host.binary.as_deref())
+            && let Some(plugin) = claude_plugin(binary).await
+        {
+            scan.plugin = Some(plugin);
+            scan.profile = Profile::Remote;
+            scan.state = State::Checked(Check::Configured);
+            scan.config_path = Some(route.path);
+            return scan;
+        }
         // Pi's adapter is shared by both transports. A missing adapter
         // must not change the transport picked from a working MCP file.
         let adapter = if route.method == Method::Composite {
@@ -329,6 +367,45 @@ async fn probe(
         result.failure = None;
     }
     result
+}
+
+/// Bound for `claude plugin list --json`; a slow probe falls back to direct setup.
+const CLAUDE_PLUGIN_PROBE_TIMEOUT_MS: u64 = 10_000;
+
+pub(super) async fn claude_plugin(binary: &str) -> Option<String> {
+    let mut cmd = super::probe_command(binary);
+    cmd.args(["plugin", "list", "--json"]);
+    let output =
+        super::output("claude-code", "plugin", cmd, CLAUDE_PLUGIN_PROBE_TIMEOUT_MS).await?;
+    output
+        .status
+        .success()
+        .then(|| parse_claude_plugin(&String::from_utf8_lossy(&output.stdout)))
+        .flatten()
+}
+
+/// The id of an enabled user-scope Claude Code plugin whose MCP server is the
+/// hosted GitHits endpoint. Plugin names and marketplaces vary by install
+/// source, so the match uses the declared server URL.
+pub(super) fn parse_claude_plugin(stdout: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(stdout).ok()?;
+    value.as_array()?.iter().find_map(|plugin| {
+        let id = plugin["id"].as_str().filter(|id| !id.is_empty())?;
+        if plugin["enabled"] != true || plugin["scope"] != "user" {
+            return None;
+        }
+        plugin["mcpServers"]
+            .as_object()?
+            .values()
+            .any(|server| server["url"].as_str().is_some_and(hosted_url))
+            .then(|| id.to_owned())
+    })
+}
+
+fn hosted_url(url: &str) -> bool {
+    let expected = crate::auth::DEFAULT_MCP_URL.trim_end_matches('/');
+    url.strip_prefix(expected)
+        .is_some_and(|rest| rest.is_empty() || rest == "/")
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
@@ -614,6 +691,46 @@ mod tests {
                 stderr: stderr.as_bytes().to_vec(),
             };
             assert_eq!(codex_status(&result), expected);
+        }
+    }
+
+    #[test]
+    fn claude_plugin_requires_an_enabled_user_plugin_serving_hosted_githits() {
+        let list = |entry: serde_json::Value| serde_json::json!([entry]).to_string();
+        let plugin = |enabled: bool, scope: &str, url: &str| {
+            serde_json::json!({
+                "id": "githits@claude-plugins-official",
+                "scope": scope,
+                "enabled": enabled,
+                "mcpServers": {"renamed": {"type": "http", "url": url}},
+            })
+        };
+        for url in ["https://mcp.githits.com", "https://mcp.githits.com/"] {
+            assert_eq!(
+                parse_claude_plugin(&list(plugin(true, "user", url))).as_deref(),
+                Some("githits@claude-plugins-official")
+            );
+        }
+        for (enabled, scope, url) in [
+            (false, "user", "https://mcp.githits.com"),
+            (true, "project", "https://mcp.githits.com"),
+            (true, "local", "https://mcp.githits.com"),
+            (true, "user", "https://mcp-dev.githits.com"),
+            (true, "user", "https://mcp.githits.com.example"),
+            (true, "user", "https://mcp.githits.com/x"),
+        ] {
+            assert_eq!(
+                parse_claude_plugin(&list(plugin(enabled, scope, url))),
+                None
+            );
+        }
+        let other = serde_json::json!([
+            {"id": "agents-md@builtin", "scope": "user", "enabled": true},
+            plugin(true, "user", "https://mcp.githits.com"),
+        ]);
+        assert!(parse_claude_plugin(&other.to_string()).is_some());
+        for output in ["", "not json", "{}", "[1, null]"] {
+            assert_eq!(parse_claude_plugin(output), None);
         }
     }
 }

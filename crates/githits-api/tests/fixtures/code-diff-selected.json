@@ -1,0 +1,63 @@
+{
+  "content_coverage": "complete",
+  "content_failure": null,
+  "files": [
+    {
+      "additions": 2,
+      "content_omission_reason": null,
+      "content_safety": {
+        "filtered": false,
+        "modifications": []
+      },
+      "content_status": "patch",
+      "deletions": 1,
+      "mode_changed": false,
+      "patch": "@@ -1 +1,2 @@\n-old\n+new",
+      "path": "lib/application.js",
+      "path_encoding": "utf8",
+      "status": "modified",
+      "type_changed": false
+    }
+  ],
+  "from_resolution": {
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "ref": "refs/tags/4.21.2",
+    "ref_kind": "tag",
+    "requested": "4.21.2",
+    "resolved_version": "4.21.2",
+    "version_source": "registry",
+    "release_correspondence": null
+  },
+  "has_more_files": false,
+  "package": {
+    "name": "express",
+    "registry": "npm",
+    "repo_url": "https://github.com/expressjs/express"
+  },
+  "scope": {
+    "from_subpath": null,
+    "path_glob": null,
+    "path_prefix": null,
+    "status": "repository",
+    "to_subpath": null
+  },
+  "summary": {
+    "added": 0,
+    "deleted": 0,
+    "files_changed": 1,
+    "inventory_complete": true,
+    "mode_changed": 0,
+    "modified": 1,
+    "type_changed": 0,
+    "unprojectable_files": 0
+  },
+  "to_resolution": {
+    "commit_sha": "fedcba9876543210fedcba9876543210fedcba98",
+    "ref": "refs/tags/5.1.0",
+    "ref_kind": "tag",
+    "requested": "5.1.0",
+    "resolved_version": "5.1.0",
+    "version_source": "registry",
+    "release_correspondence": null
+  }
+}

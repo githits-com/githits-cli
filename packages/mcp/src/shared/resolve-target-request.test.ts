@@ -213,6 +213,8 @@ describe("buildResolveTargetParams", () => {
     "acme:widget",
     "https://expressjs.com/en/guide/",
     "https://docs.rs/tokio",
+    "https://docs.rs/tokio#examples",
+    "https://gitlab.gnome.org/GNOME/pygobject",
     "https://github.com/facebook/react/tree/main",
     "https://github.com/facebook/react/tree/main#readme",
   ])("preserves nearby human name %s", (name) => {

@@ -171,9 +171,10 @@ describe("ordinary package and Related output", () => {
       const lines = plain.split("\n");
       const header = lines.findIndex((line) => line.includes("GHSA-gc5v"));
       expect(lines[header]).toContain("[withdrawn]");
-      expect(lines.find((line) => line.includes("GHSA-active"))).toContain(
-        "[affects this version]  Short summary",
-      );
+      // Short titles still take their own row, like wrapped ones.
+      const active = lines.findIndex((line) => line.includes("GHSA-active"));
+      expect(lines[active]).toEndWith("[affects this version]");
+      expect(lines[active + 1]).toBe("    Short summary");
       expect(
         lines
           .slice(header + 1, header + 3)
@@ -188,9 +189,12 @@ describe("ordinary package and Related output", () => {
         useColors: true,
         terminalWidth: 180,
       });
-      expect(
-        wide.split("\n").find((line) => line.includes("GHSA-gc5v")),
-      ).toContain(summary);
+      const wideLines = wide.split("\n");
+      const wideHeader = wideLines.findIndex((line) =>
+        line.includes("GHSA-gc5v"),
+      );
+      expect(wideLines[wideHeader]).not.toContain(summary);
+      expect(wideLines[wideHeader + 1]).toBe(`    ${summary}`);
     },
   );
 
@@ -650,6 +654,10 @@ describe("ordinary package and Related output", () => {
         { containedChanges: { openChecks: [{ code: "ANCESTRY_PENDING" }] } },
       ],
     });
+    // Bundled advisory titles take their own row, like direct findings.
+    expect(verbose).toContain(
+      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      Linked change still being checked.\n      Read again after the check\n      finishes.\n      File: package/bin/second",
+    );
     expect(verbose).toContain(
       "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
     );
@@ -980,7 +988,7 @@ describe("ordinary package and Related output", () => {
       const lines = compact.split("\n");
       expect(lines.filter((line) => line.includes(guidance))).toHaveLength(1);
       const rowIndex = lines.findIndex((line) => line.includes("CVE-related"));
-      expect(lines[rowIndex + 1]?.trim()).toBe(guidance);
+      expect(lines[rowIndex + 2]?.trim()).toBe(guidance);
       expect(compact).toContain("CVE-without-proof");
       expect(compact).not.toContain(proof.candidateSourceSha);
       expect(compact).not.toContain(proof.fixSha);

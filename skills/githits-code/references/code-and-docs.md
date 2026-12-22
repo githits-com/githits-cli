@@ -1,6 +1,6 @@
 # GitHits Code And Docs CLI Reference
 
-Package target syntax requires an explicit registry: `registry:name@version`, for example `npm:express@5.2.1`; omit `@version` for the latest release. `cargo:` is accepted as an alias for `crates:`. Package targets scope to the package subpath, including within monorepos. Swift package targets use `swift:github.com/<owner>/<repo>` and Zig package targets use `zig:gh/<owner>/<repo>`. Use public repository targets for full repositories or sibling packages. Repository compact targets use `github:org/repo@ref`, `codeberg:owner/repo@ref`, `gitlab:group/subgroup/project@ref`, `github.com/org/repo@ref`, or `https://github.com/org/repo@ref`; omit `@ref` for the backend default branch. Exact standalone documentation sites use `site:<host[/path]>`. Replay the returned `target` unchanged; `canonicalKey` identifies a candidate and may not be a usable address. `code` commands also support `--repo-url <url>` with optional `--git-ref <ref>`.
+Package target syntax requires an explicit registry: `registry:name@version`, for example `npm:express@5.2.1`; omit `@version` for the latest release. `cargo:` is accepted as an alias for `crates:`. Package targets scope to the package subpath, including within monorepos. Swift package targets use `swift:github.com/<owner>/<repo>` and Zig package targets use `zig:gh/<owner>/<repo>`. Use public repository targets for full repositories or sibling packages. For a public repository, pass its full HTTPS URL, such as `https://gitlab.gnome.org/GNOME/pygobject`. GitHits checks whether the host is supported. Shorthand examples include `github:org/repo`, `codeberg:owner/repo`, and `gitlab:group/subgroup/project`. Append `@ref` to select a revision or omit it for the default branch. Refs can contain `/` and `@`. Use `#` for semantic fragments. Exact standalone documentation sites use `site:<host[/path]>`. Replay the returned `target` unchanged; `canonicalKey` identifies a candidate and may not be a usable address. `code` commands also support `--repo-url <url>` with optional `--git-ref <ref>`.
 
 ## Launchpad Git
 
@@ -197,10 +197,6 @@ MCP tool with its own schema and documented capabilities.
 - In MCP, use `search` to discover hosted pages, then `list` with an emitted `site:` target to browse that site.
 - `githits read <docs-target>` maps to MCP `read` with `target` alone.
 - `githits read <site-target> <target-relative-page-path>` maps to MCP `read` with `target` and `path`.
-
-Direct repository targets accept approved full HTTPS URLs on github.com, codeberg.org, gitlab.com, code.launchpad.net, git.launchpad.net, git.kernel.org, and public *.googlesource.com hosts. Codeberg requires exactly owner/repo; GitLab allows nested namespaces. Only GitHub supports host shorthand and HTTP compatibility. Never infer a provider from bare owner/repo. Repository refs use an @ suffix and may themselves contain / and @; # is reserved for semantic fragments. Empty refs and mixed suffixes are invalid. Credentials, queries, provider web subpaths, and unsupported/self-hosted hosts are rejected. Package targets keep registry-native coordinates, including `zig:cb/owner/repo` and `swift:gitlab.com/group/project`.
-
-GitLab web paths with `/-/` or reserved routes such as `tree`, `blob`, and `raw` are rejected. Unreserved names such as `issues` can be repository path components; without a web-route marker, the client treats the complete nested path as repository identity.
 
 ## Direct navigation
 

@@ -29,12 +29,15 @@ Hosted connections use host-managed OAuth. Cursor stays hosted even with `--loca
 
 The onboarding skill uses `npx -y githits@latest` for normal onboarding so new users get the latest published CLI behavior. Installed global `githits` binaries may be stale and are only used when the user explicitly asks to test a local, dev, or pinned CLI build. This may be slower or require network access, but the latest published onboarding behavior is the product requirement.
 
-Claude detection checks for the user-scoped stdio MCP entry installed by the
-CLI. Legacy plugin and marketplace state is actionable setup: after approval,
-init removes it, replaces any existing user-scoped GitHits MCP entry, and adds
-`npx -y githits@latest mcp start`. Already-absent cleanup steps are treated as
-safe no-ops. Direct Claude marketplace installs remain a separate, remote-MCP
-path.
+Claude detection checks for the user-scoped MCP entry installed by the CLI.
+At user scope, outside explicit `--local`, an enabled plugin listed by
+`claude plugin list --json` whose MCP server is `https://mcp.githits.com`
+reports Claude Code as `already_configured` with a `reason` naming the plugin.
+Init then adds no direct entry, runs no native Claude sign-in (the plugin's
+server is authenticated in `/mcp`), and still applies requested guidance.
+Init and uninstall never remove plugins or marketplaces. A failed or slow
+probe falls back to direct setup. Otherwise, after approval, init replaces any
+existing user-scoped GitHits MCP entry and adds the selected transport.
 
 Claude's user entry is read from `$CLAUDE_CONFIG_DIR/.claude.json` when the
 variable is non-empty or `~/.claude.json` otherwise. Inspection is limited to
@@ -83,7 +86,7 @@ The preferred setup path is:
 3. Show the install review before installation approval or browser authentication, including when no setup IDs are actionable.
 4. Show actionable tools within the requested scope. Offer detected Claude Desktop separately for manual connection via the Claude directory, even when it is the only option. `actionableIds` includes MCP setup and requested guidance-only repair, while `installableIds` remains MCP-only.
 5. Honor selected tools; offer configure-all only when the user wants setup across their detected tools.
-6. Install only approved automatic targets with the matching staged install command.
+6. Install only approved automatic targets with the matching staged install command. Approval is an explicit yes in chat for each run, naming the tools, scope, MCP server, skills and instruction files; a host's tool-permission prompt does not count.
 7. Follow staged authentication eligibility. Hosted setup, guidance repair and unchanged local connections alongside hosted setup do not trigger CLI login. Obtain consent for each host sign-in.
 8. Verify automatic configuration by detection. Verify hosted OAuth and tool discovery in each host, including Claude Desktop. Verify local sessions with `auth status`.
 

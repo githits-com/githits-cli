@@ -148,7 +148,8 @@ rerunning interactive init or choosing `--yes` without user intent.
 Host definitions list the current 19 supported agents and supported project
 paths. Claude Desktop uses https://claude.ai/directory/githits at user scope
 only; it performs no automatic MCP/skill setup and retains legacy local config.
-Cursor is hosted in both profiles. Claude Code/Gemini retain legacy cleanup;
+Cursor is hosted in both profiles. Claude Code reuses an enabled GitHits
+plugin's hosted server; Gemini retains legacy extension cleanup;
 Codex remote writes TOML before separate host OAuth. Q remote uses its existing
 global map. Entirely hosted setup avoids constructing CLI auth dependencies;
 Cursor-only JSON retains `managed_by_cursor`, other hosted-only targets use
@@ -862,9 +863,10 @@ githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
-order. Batches check direct findings only. Use `--verbose` for aliases and
-coverage details or `--json` for the full results. Run a single package
-separately for filters, bundled evidence, `--details` or `--transitive`.
+order and include direct findings, bundled component summaries and upgrade
+guidance. Use `--verbose` for aliases and coverage details or `--json` for
+structured results. Run a single package for filters, detailed bundled
+evidence, `--details` or `--transitive`.
 
 Text shows the inspected version when it differs from your request.
 In JSON, `results[].target` keeps your input and `assessment.version` identifies
@@ -958,7 +960,7 @@ that boundary.
 
 For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. The version goes to the backend with its revision suffix. A bare version and an omitted version also work. vcpkg advisory coverage is partial and transitive vulnerability analysis is unavailable for vcpkg.
 
-**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Compact summaries that exceed the terminal width wrap beneath the advisory metadata.
+**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Advisory, bundled-advisory and dependency titles always take their own indented row beneath the advisory metadata, wrapped to the terminal width, so rows scan the same at any width. Detail rows such as `fixed in`, `matched` and `aliases` wrap under their value column and break only between list items.
 
 **No direct findings.** The default report scopes the result to known direct advisories. A versioned check cites one example from up to three exclusions, preferring a source-reported fix matching this version. Verbose mode expands the sample. The release report shows local corpus results and scoped refresh times when supplied. Older endpoints leave coverage and freshness unknown. Unknown, unsupported and missing assessments retain their uncertainty. Use `--scope non_affecting` to list excluded advisories. Filtered results apply only to the requested filter.
 
@@ -1469,6 +1471,6 @@ commands in one step with a two-minute combined timeout.
 - [`mcp-cli-parity.md`](./mcp-cli-parity.md) — rules for dual-surface tools (CLI ↔ MCP)
 - `docs/guidelines/ARCHITECTURAL_GUIDELINES.md` — DI and testing patterns
 
-Direct repository targets accept approved full HTTPS URLs on github.com, codeberg.org, gitlab.com, git.launchpad.net, code.launchpad.net, git.kernel.org, and public *.googlesource.com hosts. Kernel.org requires an exact HTTPS origin under /pub/scm/ with its literal .git suffix and no port or trailing slash. Googlesource requires full HTTPS URLs without explicit ports; project case is preserved and one terminal .git/trailing slash is normalized. Launchpad HTTPS URLs accept mutable defaults and complete owner-qualified Git paths; git://git.launchpad.net requires a complete path on the default port 9418. Codeberg requires exactly owner/repo; GitLab allows nested namespaces. Only GitHub supports host shorthand and HTTP compatibility. Never infer a provider from bare owner/repo. Repository refs use an @ suffix and may themselves contain / and @; # is reserved for semantic fragments. Empty refs and mixed suffixes are invalid. Credentials, queries, provider web subpaths, and unsupported/self-hosted hosts are rejected. Package targets keep registry-native coordinates, including `zig:cb/owner/repo` and `swift:gitlab.com/group/project`. Changelog repo URL fields remain full HTTPS URLs.
+Direct repository targets accept full HTTPS URLs for public repositories. The backend decides which hosts are supported. The shared parser validates URL syntax and retains path checks and shorthands for known providers. Repository refs use an `@` suffix and may contain `/` and `@`. Package targets retain registry-native coordinates, including `zig:cb/owner/repo` and `swift:gitlab.com/group/project`.
 
-See [Repository target grammar](repository-targets.md) for the shared GitHub, Codeberg, GitLab, Launchpad Git, kernel.org, and Googlesource addressing contract and provider-preserving response identity.
+See [Repository target grammar](repository-targets.md) for the shared syntax and provider-preserving response identity.

@@ -14,6 +14,11 @@ struct Source {
 
 impl ReadApi for Source {
     async fn read(&self, request: ReadRequest) -> Result<ReadResponse, ReadError> {
+        if self.expected_target.starts_with("site:") {
+            assert!(!request.source_details);
+        } else if self.result["kind"] == "code" || self.result["kind"] == "symbol_resolution" {
+            assert!(request.source_details);
+        }
         assert_eq!(request.target, self.expected_target);
         assert_eq!(request.path.as_deref(), self.expected_path);
         assert_eq!((request.start_line, request.end_line), self.expected_range);
@@ -667,4 +672,127 @@ async fn empty_repo_docs_keep_the_locator_and_render_an_empty_range() {
         .await
         .unwrap_err();
     assert_eq!(error.code, "PROTOCOL_ERROR");
+}
+
+#[tokio::test]
+async fn selected_read_retains_nullable_release_evidence_timing_and_actions() {
+    let mut api = code_source("npm:express", Some("package.json"));
+    api.result = serde_json::from_str(include_str!(
+        "../../githits-api/tests/fixtures/read-selected.json"
+    ))
+    .unwrap();
+    let source = &mut api.result["target_resolution"];
+    source["served"]["release_correspondence"] = json!("unverified");
+    source["served"]["name"] = json!("express");
+    source["served"]["registry"] = json!("npm");
+    source["freshness"] = json!("fallback_recent");
+    source["available_versions"] = json!([{"version":"4.0","ref":"v4.0"}]);
+    source["available_refs"] = json!([{"ref":"main","version":null}]);
+    source["suggested_refs"] = json!([{"ref":"dev","version":null}]);
+    for syntax in [ReadSyntax::Mcp, ReadSyntax::Cli] {
+        api.expected_range = if syntax == ReadSyntax::Mcp {
+            (Some(1), Some(150))
+        } else {
+            (None, None)
+        };
+        let data: Value = serde_json::from_str(&read_fixture(&api, syntax, "json").await).unwrap();
+        assert_eq!(
+            data["targetResolution"]["requested"].get("releaseCorrespondence"),
+            Some(&Value::Null)
+        );
+        assert_eq!(
+            data["targetResolution"]["served"]["releaseCorrespondence"],
+            "unverified"
+        );
+        assert_eq!(
+            data["targetResolution"]["availableRefs"],
+            json!([{"ref":"main"}])
+        );
+        assert_eq!(
+            data["indexingEstimates"][0]["estimate"],
+            json!({"lowerSeconds":12,"upperSeconds":31})
+        );
+        let text = read_fixture(&api, syntax, "text")
+            .await
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for phrase in [
+            "queryable now: versions=4.0@v4.0 | refs=main",
+            "suggested refs (may need indexing): dev",
+            "match to express unconfirmed",
+            "estimated total: 12-31s",
+            "retry read with",
+            "50000",
+        ] {
+            assert!(text.contains(phrase), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn symbol_suggestions_replace_the_generic_search_action() {
+    let mut api = code_source("npm:demo#fun", None);
+    api.result = json!({"kind":"symbol_resolution","status":"NOT_FOUND","message":"Choose a nearby definition.",
+        "repo_url":"https://github.com/example/demo","git_ref":"main","code_index_state":"current","has_more":false,
+        "candidates":[],"suggestions":[{"name":"run","qualified_path":"Demo.run","arity":2,"file_path":"src/demo.ts","reason":"similar name"}]});
+    let baseline = Source {
+        result: api.result.clone(),
+        ..api
+    };
+    api.result["target_resolution"] = json!({
+        "requested":{"kind":"package","registry":"npm","name":"demo"},
+        "resolved_requested":{"registry":"npm","name":"demo","repo_url":"https://github.com/example/demo","git_ref":"main"},
+        "served":{"registry":"npm","name":"demo","repo_url":"https://github.com/example/demo","git_ref":"main"},
+        "freshness":"current","freshness_reason":"exact_current"
+    });
+    for syntax in [ReadSyntax::Cli, ReadSyntax::Mcp] {
+        for format in ["text", "json"] {
+            assert_eq!(
+                read_fixture(&api, syntax, format).await,
+                read_fixture(&baseline, syntax, format).await
+            );
+        }
+    }
+    let data: Value =
+        serde_json::from_str(&read_fixture(&api, ReadSyntax::Mcp, "json").await).unwrap();
+    assert_eq!(data["suggestions"][0]["arity"], 2);
+    assert_eq!(data["message"], "Choose a nearby definition.");
+    assert!(data.get("action").is_none());
+    let text = read_fixture(&api, ReadSyntax::Cli, "text").await;
+    assert!(text.contains(
+        "Choose a nearby definition.\nSuggestion: Demo.run | src/demo.ts | similar name"
+    ));
+}
+
+#[tokio::test]
+async fn stale_read_keeps_requested_facts_unless_preparation_shows_the_same_commit() {
+    let mut api = code_source("github:example/demo#sym", None);
+    let source = &mut api.result["target_resolution"];
+    source["requested"]["kind"] = json!("repo_head");
+    source["freshness"] = json!("fallback_recent");
+    source["freshness_reason"] = json!("requested_ref_indexing");
+    source["resolved_requested"]["commit_sha"] = json!("f".repeat(40));
+    source["resolved_requested"]["committed_at"] = json!("2026-01-01T00:00:00Z");
+    api.result["indexing_estimates"] = json!([{"kind":"repository","targets":["github:example/demo"],"repo_url":"https://github.com/example/demo","commit_sha":"f".repeat(40)}]);
+    for matching in [true, false] {
+        let text = read_fixture(&api, ReadSyntax::Mcp, "text")
+            .await
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(text.matches("observed HEAD").count(), 1, "{text}");
+        assert_eq!(text.matches("committed 2026-01-01").count(), 1, "{text}");
+        assert_eq!(
+            text.contains("Requested: github:example/demo@ffffffff"),
+            !matching,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("Requested ref is being indexed."),
+            !matching,
+            "{text}"
+        );
+        api.result["indexing_estimates"][0]["commit_sha"] = json!("e".repeat(40));
+    }
 }

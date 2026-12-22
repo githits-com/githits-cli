@@ -4,12 +4,13 @@ pub use batch::{VulnerabilityBatchOutcome, VulnerabilityBatchQuery};
 mod project;
 pub(crate) use project::severity_band;
 pub use project::{encode_uri_component, visible_summary};
+pub(crate) mod source_checks;
 mod text;
 
 pub(crate) use text::{
-    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, assessment_reason, compact_coverage_gaps,
-    no_severity_match, reviewed_fix_notice, reviewed_fix_pointer, severity_filter_hint,
-    severity_name,
+    INCOMPLETE_ASSESSMENT, NO_DEPENDENCY_MATCH, advisory_lookup_command, assessment_reason,
+    compact_coverage_gaps, no_severity_match, reviewed_fix_notice, reviewed_fix_pointer,
+    severity_filter_hint, severity_name,
 };
 pub use text::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
@@ -141,6 +142,7 @@ impl VulnerabilityQuery {
     ) -> Result<VulnerabilityOutcome, ToolError> {
         let mut fields = vec![
             Coverage,
+            VulnerabilityGroup::SourceChecks,
             Advisories,
             UpgradePaths,
             Bundled,
@@ -305,6 +307,25 @@ impl VulnerabilityQuery {
         };
         if report.filters != expected {
             return Err(malformed());
+        }
+        if let Some(page) = report
+            .vulnerabilities
+            .transitive
+            .as_ref()
+            .and_then(|graph| graph.advisories.as_ref())
+        {
+            for row in &page.entries {
+                let consistent = match &row.nearest_fixed_version {
+                    Some(nearest) => {
+                        row.assessment_status == "affected"
+                            && row.higher_fixed_versions.contains(nearest)
+                    }
+                    None => row.higher_fixed_versions.is_empty(),
+                };
+                if !consistent {
+                    return Err(malformed());
+                }
+            }
         }
         Ok(report)
     }

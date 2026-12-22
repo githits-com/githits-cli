@@ -57,8 +57,9 @@ through npm. Mark both npm packages `none` and label native-only PRs
 `skip-changelog` to exclude them from GitHub's generated npm release notes.
 For shared changes, describe the behavior the affected npm packages ship.
 
-Opening the release PR completes release preparation. A request to audit,
-prepare, create, cut, or release a version does not authorize merging or
-enabling auto-merge. Merge requires separate, explicit human approval given
+Release preparation is complete once the release PR is open and its
+preparation fixes, such as the CI-attached Claude plugin lock, are pushed. A
+request to audit, prepare, create, cut, or release a version does not authorize
+merging or enabling auto-merge. Merge requires separate, explicit human approval given
 after the release PR exists and identifying that PR; earlier release requests
 do not count as merge approval.

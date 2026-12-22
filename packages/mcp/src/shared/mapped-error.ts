@@ -141,3 +141,15 @@ export interface MappedError {
   retryable?: boolean;
   details?: MappedErrorDetails;
 }
+
+/** The backend reports repository URL validation under its generic validation code. */
+export function repositoryUrlValidationAction(
+  message: string,
+): string | undefined {
+  if (
+    message === "Repository target must be a supported public URL." ||
+    message === "Repository URL must be a supported public URL."
+  )
+    return "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.";
+  return undefined;
+}

@@ -95,11 +95,12 @@ it("reports upgrade review gaps without deleting supported JSON fields", () => {
     ],
   };
   expect(compareUpgradeReviewJson(native, expected)).toEqual({
-    known: ["reviews.0.latestVersion"],
-    unexpected: ["reviews.0.changelog.statements"],
+    known: [],
+    unexpected: ["reviews.0.latestVersion", "reviews.0.changelog.statements"],
   });
   const drift = { reviews: [{ name: "test", changelog: { totalEntries: 2 } }] };
   expect(compareUpgradeReviewJson(drift, expected).unexpected).toEqual([
+    "reviews.0.latestVersion",
     "reviews.0.changelog.totalEntries",
     "reviews.0.changelog.statements",
   ]);
@@ -239,14 +240,14 @@ it("compares wrapped upgrade rows without ignoring ranking or quoted evidence", 
   ).toEqual(["terminal text"]);
 });
 
-it("distinguishes missing commit analysis from missing classification notices", () => {
+it("requires both commit analysis and classification notices", () => {
   const report = (kind: string) => ({
     reviews: [{ changelog: { analysis: [{ kind }] } }],
   });
   const native = { reviews: [{ changelog: {} }] };
   expect(
     compareUpgradeReviewJson(native, report("commit_analysis_unavailable"))
-      .known,
+      .unexpected,
   ).toEqual(["reviews.0.changelog.analysis"]);
   expect(
     compareUpgradeReviewJson(native, report("classification_incomplete"))
@@ -254,7 +255,7 @@ it("distinguishes missing commit analysis from missing classification notices", 
   ).toEqual(["reviews.0.changelog.analysis"]);
 });
 
-it("keeps resolver replay gaps and numeric transport precision explicit", () => {
+it("requires exact resolver addresses and isolates secondary identity and numeric precision", () => {
   expect(parseCliSmokeArgs(["--case", "resolve_target"]).caseName).toBe(
     "resolve_target",
   );
@@ -281,114 +282,73 @@ it("keeps resolver replay gaps and numeric transport precision explicit", () => 
     ],
   };
   const comparison = compareResolveTargetJson(actual, expected);
-  expect(comparison.locators.get(replay)).toBe(canonical);
-  expect(comparison.known).toHaveLength(4);
-  expect(comparison.unexpected).toEqual([]);
-  expect(compareResolveTargetJson(expected, expected).known).toEqual([]);
-  const edited = structuredClone(actual);
-  if (!edited.candidates[0]) throw new Error("missing resolver fixture");
-  edited.candidates[0].stars = 10;
-  edited.candidates[0].score = 0.91;
-  expect(compareResolveTargetJson(edited, expected).unexpected).toEqual([
-    "candidates.0.score",
-    "candidates.0.stars",
+  expect(comparison.unexpected).toEqual([
+    "best",
+    "protectedMatches.0",
+    "candidates.0.target",
+    "candidates.0.canonicalKey",
   ]);
-  const referenceText = `Targets:\n  1. ${replay} [exact] · repository · repo ${replay}\n`;
-  const actualText = `Targets:\n  1. ${canonical} [exact] · repository · repo ${replay}\n`;
-  expect(
-    compareResolveTargetText(actualText, referenceText, comparison.locators)
-      .unexpected,
-  ).toEqual([]);
-  expect(
-    compareResolveTargetText(
-      actualText.trimEnd(),
-      referenceText,
-      comparison.locators,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
-  expect(
-    compareResolveTargetText(
-      actualText.replace(`repo ${replay}`, `repo ${canonical}`),
-      referenceText,
-      comparison.locators,
-    ).unexpected,
-  ).toEqual(["terminal text"]);
-});
-
-it("keeps unavailable changelog generation separate from release evidence", () => {
-  expect(parseCliSmokeArgs(["--case", "pkg_changelog"]).caseName).toBe(
-    "pkg_changelog",
-  );
-  const native = {
-    mode: "exact",
-    entries: { count: 1, items: [{ version: "1.0.0", hasChangelog: false }] },
-  };
-  const expected = {
-    ...native,
-    analysis: [{ version: "1.0.0", kind: "commit_analysis_unavailable" }],
-    statements: {
-      count: 0,
-      totalCount: 0,
-      matchingCount: 0,
-      items: [],
-      coverage: [{ version: "1.0.0", status: "without_notes" }],
-    },
-  };
-  expect(compareChangelogJson(native, expected)).toEqual({
-    known: ["analysis", "statements"],
-    unexpected: [],
-  });
-  expect(
-    compareChangelogJson(native, {
-      ...expected,
-      statements: {
-        ...expected.statements,
-        count: 1,
-        items: [{ text: "Evidence" }],
-      },
-    }),
-  ).toEqual({ known: [], unexpected: ["analysis", "statements"] });
-  expect(
-    compareChangelogJson(
-      { ...native, entries: { count: 0, items: [] } },
-      expected,
-    ),
-  ).toEqual({
-    known: ["analysis", "statements"],
-    unexpected: ["entries.count", "entries.items"],
-  });
-});
-
-it("reports the exact changelog generation text gap without ignoring a release title", () => {
-  const notes = "  Upstream release notes aren't available to this request.";
-  const native = `npm:fixture | exact 1.0.0 | 1 release\n\n1.0.0\n${notes}`;
-  const expected = [
-    "npm:fixture | exact 1.0.0 | 1 release",
-    "",
-    "Changelog statements",
-    "  0 statements of 0 parsed | versions: 0 classified | 0 not assessed | 1 without",
-    "  notes in this response | 0 without parsed statements",
-    "  Missing or unparseable notes are not evidence of no risk.",
-    "",
-    "1.0.0",
-    "  Commit-based changelog analysis was unavailable (version_not_found).",
-    notes,
-  ].join("\n");
-  const known = [
-    "empty statement coverage",
-    "commit-based changelog generation",
-  ];
-  expect(compareChangelogText(native, expected)).toEqual({
-    known,
-    unexpected: [],
-  });
-  expect(
-    compareChangelogText(native.replace("1.0.0", "2.0.0"), expected),
-  ).toEqual({ known, unexpected: ["terminal text"] });
-  expect(compareChangelogText(expected, expected)).toEqual({
+  expect(comparison.known).toEqual(["candidates.0.score (wire rounding)"]);
+  expect(compareResolveTargetJson(expected, expected)).toEqual({
     known: [],
     unexpected: [],
   });
+  const matching = {
+    ...expected,
+    candidates: [
+      { target: replay, score: 0.91, repositoryUrl: replay, stars: 10 },
+    ],
+  };
+  expect(compareResolveTargetJson(matching, expected)).toEqual({
+    known: ["candidates.0.canonicalKey"],
+    unexpected: ["candidates.0.score", "candidates.0.stars"],
+  });
+  const referenceText = `Targets:\n  1. ${replay} [exact] · repository · repo ${replay}\n`;
+  expect(
+    compareResolveTargetText(
+      referenceText.replace(replay, canonical),
+      referenceText,
+    ).unexpected,
+  ).toEqual(["terminal text"]);
+  expect(
+    compareResolveTargetText(referenceText, referenceText).unexpected,
+  ).toEqual([]);
+});
+
+it("requires changelog analysis, coverage and statement citations", () => {
+  expect(parseCliSmokeArgs(["--case", "pkg_changelog"]).caseName).toBe(
+    "pkg_changelog",
+  );
+  expect(compareChangelogJson({}, { analysis: [], statements: {} })).toEqual({
+    known: [],
+    unexpected: ["analysis", "statements"],
+  });
+  const sparse = { statements: { items: [{}], coverage: [{}] } };
+  const full = {
+    statements: {
+      items: [{ commits: ["abc"], commitsOmitted: 1 }],
+      coverage: [{ generation: { status: "generated" } }],
+    },
+  };
+  const paths = [
+    "statements.items.0.commits",
+    "statements.items.0.commitsOmitted",
+    "statements.coverage.0.generation",
+  ];
+  expect(compareChangelogJson(sparse, full).unexpected.sort()).toEqual(
+    paths.sort(),
+  );
+  const review = (changelog: unknown) => ({ reviews: [{ changelog }] });
+  expect(
+    compareUpgradeReviewJson(review(sparse), review(full)).unexpected.sort(),
+  ).toEqual(paths.map((path) => `reviews.0.changelog.${path}`));
+  const notice =
+    "    Commit-based changelog analysis was unavailable (budget).";
+  for (const compare of [compareChangelogText, compareUpgradeReviewText]) {
+    expect(compare("1.0", `1.0\n${notice}`).unexpected).toEqual([
+      "terminal text",
+    ]);
+  }
 });
 
 it("rejects missing advisory publications, report details and artifact evidence", () => {
@@ -605,7 +565,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     { verbose: true },
   );
   expect(bundledWithSource).toContain(
-    "    GO-2025-0001 [1] | unscored - Summary",
+    "    GO-2025-0001 [1] | unscored\n      Summary",
   );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: [],
@@ -655,15 +615,15 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
   ]);
 });
 
-it("reports only absent code diff correspondence and partial error identity as gaps", () => {
+it("requires code diff correspondence and partial error identity", () => {
   expect(parseCliSmokeArgs(["--case", "code_diff"]).caseName).toBe("code_diff");
   const expected = {
     from: { releaseCorrespondence: null },
     to: { releaseCorrespondence: "unverified" },
   };
   expect(compareCodeDiffJson({ from: {}, to: {} }, expected)).toEqual({
-    known: ["from.releaseCorrespondence", "to.releaseCorrespondence"],
-    unexpected: [],
+    known: [],
+    unexpected: ["from.releaseCorrespondence", "to.releaseCorrespondence"],
   });
   expect(compareCodeDiffJson(expected, expected)).toEqual({
     known: [],
@@ -681,9 +641,15 @@ it("reports only absent code diff correspondence and partial error identity as g
       { details: { side: "from", codeDiffResolution: { from: "a", to: "b" } } },
     ),
   ).toEqual({
-    known: ["details.codeDiffResolution"],
-    unexpected: ["details.side"],
+    known: [],
+    unexpected: ["details.side", "details.codeDiffResolution"],
   });
+});
+
+it("requires the dependency registry repository when supplied", () => {
+  expect(
+    compareDependencyJson({}, { registryRepository: { id: "maven:central" } }),
+  ).toEqual({ known: [], unexpected: ["registryRepository"] });
 });
 
 it("requires typed dependency alternatives and retry actions", () => {
@@ -783,8 +749,8 @@ it("compares available package evidence and reports missing observations by posi
     ],
   };
   expect(comparePkgInfoJson(actual, expected)).toEqual({
-    known: ["results.1.info.licenseInfo.publisherEvidence"],
-    unexpected: [],
+    known: [],
+    unexpected: ["results.1.info.licenseInfo.publisherEvidence"],
   });
   expect(
     comparePkgInfoJson({ results: [{ info: {} }] }, { results: [{ info }] })
@@ -814,7 +780,7 @@ it("compares available package evidence and reports missing observations by posi
   });
 });
 
-it("requires assessment and registry evidence and checks gaps on the batch route", () => {
+it("requires assessment, registry evidence and source checks on every route", () => {
   const actual = { results: [{ info: { vulnerabilities: {} } }] };
   const expected = {
     results: [
@@ -825,6 +791,7 @@ it("requires assessment and registry evidence and checks gaps on the batch route
           vulnerabilities: {
             assessmentComplete: false,
             assessmentReasons: ["INVALID_RANGE"],
+            corpusChecks: { OSV_PACKAGES: { state: "READ" } },
             coverageGaps: [{ message: "Invalid range" }],
           },
         },
@@ -837,25 +804,24 @@ it("requires assessment and registry evidence and checks gaps on the batch route
     "results.0.info.vulnerabilities.assessmentComplete",
     "results.0.info.vulnerabilities.assessmentReasons",
   ];
-  const gaps = "results.0.info.vulnerabilities.coverageGaps";
-  expect(comparePkgInfoJson(actual, expected, "single")).toEqual({
-    known: [gaps],
-    unexpected: fields,
-  });
-  expect(comparePkgInfoJson(actual, expected, "batch")).toEqual({
+  expect(comparePkgInfoJson(actual, expected)).toEqual({
     known: [],
-    unexpected: [...fields, gaps],
+    unexpected: [
+      ...fields,
+      "results.0.info.vulnerabilities.corpusChecks",
+      "results.0.info.vulnerabilities.coverageGaps",
+    ],
   });
 });
 
-it("requires recent changes and license context while reporting unsupported publisher rows", () => {
+it("requires recent changes, license context and publisher statements", () => {
   const expected =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n  Publisher license (RELEASE): MIT\n\nRecent changes\n  1.0.0";
   const native =
     "License context  MIT\nPackage registry  registry\n\nLicense evidence\n\nRecent changes\n  1.0.0";
   expect(comparePkgInfoText(native, expected)).toEqual({
-    known: ["publisher observations"],
-    unexpected: [],
+    known: [],
+    unexpected: ["terminal text"],
   });
   for (const changed of [
     native.replace("1.0.0", "2.0.0"),
@@ -867,6 +833,40 @@ it("requires recent changes and license context while reporting unsupported publ
       "terminal text",
     ]);
   }
+});
+
+it("compares archive retrieval evidence except for the reader revision", () => {
+  const digest = "a".repeat(64);
+  const title = "  Archive SHA-256:";
+  const native = `${title}\n    ${digest}`;
+  const expected = `${native}\n    (reader revision 1)`;
+  expect(comparePkgInfoText(native, expected)).toEqual({
+    known: ["archive reader revision"],
+    unexpected: [],
+  });
+  expect(
+    comparePkgInfoText(native.replace(digest, "b".repeat(64)), expected)
+      .unexpected,
+  ).toEqual(["terminal text"]);
+  const evidence = (retrieval: object) => ({
+    results: [
+      {
+        info: {
+          licenseInfo: { publishedArtifacts: [{ files: [{ retrieval }] }] },
+        },
+      },
+    ],
+  });
+  const result = comparePkgInfoJson(
+    evidence({}),
+    evidence({ archiveSha256: digest, readerRevision: 1 }),
+  );
+  expect(result.known).toEqual([
+    "results.0.info.licenseInfo.publishedArtifacts.0.files.0.retrieval.readerRevision",
+  ]);
+  expect(result.unexpected).toEqual([
+    "results.0.info.licenseInfo.publishedArtifacts.0.files.0.retrieval.archiveSha256",
+  ]);
 });
 
 describe("CLI search smoke contract", () => {
@@ -1919,8 +1919,14 @@ it("selects the grep smoke subset and reports gaps without hiding mismatches", (
   expect(
     compareGrepJson({ hits: [{ line: 13 }], nextCursor: "other" }, expected),
   ).toEqual({
-    known: ["targetResolutions", "indexingEstimates", "pathWarnings"],
-    unexpected: ["hits.0.line", "nextCursor"],
+    known: [],
+    unexpected: [
+      "hits.0.line",
+      "nextCursor",
+      "targetResolutions",
+      "indexingEstimates",
+      "pathWarnings",
+    ],
   });
   expect(compareGrepJson({ ...expected, pathWarnings: [] }, expected)).toEqual({
     known: [],
@@ -1928,7 +1934,7 @@ it("selects the grep smoke subset and reports gaps without hiding mismatches", (
   });
 });
 
-it("requires the read commit date and reports undeployed evidence as known", () => {
+it("requires read commit dates and indexing evidence", () => {
   expect(parseCliSmokeArgs(["--case", "read"]).caseName).toBe("read");
   expect(parseMcpSmokeArgs(["--case", "read"]).caseName).toBe("read");
   const expected = {
@@ -1947,8 +1953,12 @@ it("requires the read commit date and reports undeployed evidence as known", () 
       expected,
     ),
   ).toEqual({
-    known: ["indexingEstimates"],
-    unexpected: ["content", "targetResolution.served.committedAt"],
+    known: [],
+    unexpected: [
+      "content",
+      "indexingEstimates",
+      "targetResolution.served.committedAt",
+    ],
   });
   expect(compareReadJson(expected, expected)).toEqual({
     known: [],
@@ -1970,7 +1980,7 @@ it("requires the read commit date and reports undeployed evidence as known", () 
   });
 });
 
-it("reports absent read suggestions without overlooking candidate differences", () => {
+it("requires read suggestions and explanations alongside candidates", () => {
   const expected = {
     status: "NOT_FOUND",
     candidates: [],
@@ -1979,7 +1989,7 @@ it("reports absent read suggestions without overlooking candidate differences", 
   };
   expect(
     compareReadJson({ status: "NOT_FOUND", candidates: [] }, expected),
-  ).toEqual({ known: ["suggestions", "message"], unexpected: [] });
+  ).toEqual({ known: [], unexpected: ["suggestions", "message"] });
   expect(
     compareReadJson(
       { status: "NOT_FOUND", candidates: [] },
@@ -1988,7 +1998,45 @@ it("reports absent read suggestions without overlooking candidate differences", 
         candidates: [{ name: "candidate" }],
       },
     ),
-  ).toEqual({ known: ["suggestions", "message"], unexpected: ["candidates"] });
+  ).toEqual({
+    known: [],
+    unexpected: ["candidates", "suggestions", "message"],
+  });
+});
+
+it("accepts only unused read IDs and advice matching the returned choices", () => {
+  const details = {
+    availableVersions: [{ ref: "main" }],
+    hint: "Target the repository at an indexed ref for immediate results.",
+    indexingEstimate: { upperSeconds: 12 },
+  };
+  const actual = { code: "INDEXING", details };
+  const reference = {
+    code: "INDEXING",
+    details: { ...details, indexingRef: "unused", hint: "Use an indexed ref." },
+  };
+  expect(compareReadJson(actual, reference)).toEqual({
+    known: ["details.indexingRef", "details.hint (native wording)"],
+    unexpected: [],
+  });
+  expect(
+    compareReadJson(
+      {
+        code: "INDEXING",
+        details: { ...details, hint: "wrong", indexingEstimate: {} },
+      },
+      reference,
+    ).unexpected,
+  ).toEqual(["details.hint", "details.indexingEstimate.upperSeconds"]);
+  expect(
+    compareReadJson(
+      { candidates: [], suggestions: [{ name: "abc" }] },
+      { candidates: [], suggestions: [{ name: "abd", localId: "unused" }] },
+    ),
+  ).toEqual({
+    known: ["suggestions.0.localId"],
+    unexpected: ["suggestions.0.name"],
+  });
 });
 
 it("detects absent list evidence and changed cursors", () => {
@@ -2213,52 +2261,32 @@ it("requires inline publisher links and exact ranges", () => {
   ).toEqual(["terminal text"]);
 });
 
-it("checks native unknown coverage and counts when GraphQL supplies scoped checks", () => {
-  const verdict = "No known direct vulnerabilities found.";
-  const caveat = "Source coverage and feed freshness unavailable.";
-  const checks = "Empty: OSV registry, GitHub project (untracked)";
-  const wrapped =
-    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)";
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${wrapped}`).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${wrapped}`)
-      .unexpected,
-  ).toEqual([]);
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${wrapped}\n  Check a release`)
-      .unexpected,
-  ).not.toEqual([]);
-  expect(
-    compareVulnerabilityText(
-      `${verdict}\n${caveat}`,
-      `${verdict}\nOSV registry: no records, success 2026-12-01 10:15Z`,
-    ).unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(`${verdict}\n${caveat}`, `${verdict}\n${checks}`)
-      .unexpected,
-  ).toEqual([]);
-  expect(
-    compareVulnerabilityText(verdict, `${verdict}\n${checks}`).unexpected,
-  ).toEqual(["terminal text"]);
-  expect(
-    comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
-  ).toEqual([]);
-  const reference = {
-    summary: { total: 0, corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } } },
-  };
-  const native = {
-    summary: { total: 0, sourceCoverage: "unknown", feedFreshness: "unknown" },
-  };
-  expect(compareVulnerabilityJson(native, reference).unexpected).toEqual([]);
+it("requires compact and detailed source checks in both reports", () => {
+  for (const checks of [
+    "Records: OSV registry, CVE, OSV repo | Empty: GitHub project\n  (untracked)",
+    "OSV registry: no records, success 2026-12-01 10:15Z",
+  ]) {
+    expect(
+      comparePkgInfoText("Overview", `Overview\n\n${checks}`).unexpected,
+    ).toEqual(["terminal text"]);
+    expect(
+      compareVulnerabilityText(
+        "No known direct vulnerabilities found.",
+        `No known direct vulnerabilities found.\n${checks}`,
+      ).unexpected,
+    ).toEqual(["terminal text"]);
+  }
   expect(
     compareVulnerabilityJson(
-      { summary: { ...native.summary, total: 1 } },
-      reference,
+      { summary: { total: 0 } },
+      {
+        summary: {
+          total: 0,
+          corpusChecks: { OSV_PACKAGES: { state: "EMPTY" } },
+        },
+      },
     ).unexpected,
-  ).toEqual(["summary.total"]);
+  ).toEqual(["summary.corpusChecks"]);
 });
 
 it("requires related publication links and publishers", () => {

@@ -63,7 +63,7 @@ it("renders and serializes contained changes on the matching batch finding", asy
     prepareVulnerabilityBatch(pins, {}),
     options,
   );
-  expect(compact.output).toContain("GHSA-batch | unknown");
+  expect(compact.output).toContain("  unrated  GHSA-batch  [unknown]\n");
   expect(compact.output).toContain("pull request merge bbbbbbbb");
   expect(compact.output.replace(/\s+/g, " ")).toContain(
     `${advisoryUrl} Linked change not verified for 1 advisory: check the release history. Details: verbose=true`,
@@ -105,10 +105,79 @@ it("wraps narrow batch prose without splitting the single-pin retry", async () =
     { surface: "cli", width: 24 },
   );
   expect(output.split("\n")[0]?.length).toBeLessThanOrEqual(24);
+  // Failed targets indent under their heading like assessments.
   expect(output.split("\n")).toContain(
-    "Try: githits pkg vulns npm:demo@2 --verbose",
+    "  Try: githits pkg vulns npm:demo@2 --verbose",
   );
 });
+
+it.each([
+  {
+    fixed: ["brace-expansion", "diff"],
+    summary: "fixes 2 of 3 components; still affected or unresolved: tar",
+  },
+  { fixed: ["diff"], summary: "fixes 1 of 3 components: diff" },
+  { fixed: [], summary: "fixes 0 of 3 components | some advisories fixed" },
+])(
+  "summarizes bundled component fixes as $summary",
+  async ({ fixed, summary }) => {
+    const installed = ["brace-expansion", "diff", "tar"];
+    const fixedNames = new Set<string>(fixed);
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "1",
+            assessmentStatus: "affected",
+            assessmentComplete: true,
+            assessmentReasons: [],
+            coverageGaps: [],
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+            bundledAdvisoryGroups: installed.map((component) => ({
+              component,
+              componentVersion: "1",
+              platform: "any",
+              uncertaintyFlags: [],
+              advisoryIds: [`GHSA-${component}-a`, `GHSA-${component}-b`],
+              componentSeveritySummary: { highestScore: null },
+            })),
+            bundledUpgradeGuidance: {
+              status: "NO_VERIFIED_REPLACEMENT",
+              coverageGaps: [],
+              candidates: [
+                {
+                  version: "2",
+                  status: "PARTIAL",
+                  requiredGlibcVersion: null,
+                  coverageGaps: [],
+                  components: installed.map((component) => ({
+                    component,
+                    fixesComponent: fixedNames.has(component),
+                    clearedAdvisoryCount: fixedNames.has(component)
+                      ? 2
+                      : component === "tar"
+                        ? 1
+                        : 0,
+                  })),
+                },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:demo@1"], {}),
+      { surface: "mcp" },
+    );
+    expect(output).toContain(`Upgrade: demo 2 ${summary}`);
+    expect(output).not.toContain("partial fix");
+  },
+);
 
 it("keeps support with its own position even for zero findings and incomplete coverage", async () => {
   const assessment = {
@@ -226,9 +295,18 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
     prepareVulnerabilityBatch(["npm:demo@1"], {}),
     { surface: "cli" },
   );
-  expect(output).toContain("GHSA-example | unknown | severity unknown");
   expect(output).toContain(
-    "Fix not reported\nhttps://example.org/original\nVerified upgrades: 3",
+    [
+      "  unrated  GHSA-example [1]  [unknown]",
+      "    Some advisory results could not be determined.",
+      "    fix      none reported",
+      "",
+      "  Verified upgrade: 3",
+      "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
+      "",
+      "Advisory sources",
+      "  [1] GHSA-example (GITHUB_PROJECT) - https://example.org/original",
+    ].join("\n"),
   );
   expect(output).not.toMatch(/mirror|No summary/);
 });
@@ -352,8 +430,8 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
       ).toHaveLength(2);
       expect(output.split("\n")).toContain(
         surface === "cli"
-          ? "githits pkg vulns npm:glob@13.0.7"
-          : 'pkg_vulns target="npm:glob@13.0.7"',
+          ? "  githits pkg vulns npm:glob@13.0.7"
+          : '  pkg_vulns target="npm:glob@13.0.7"',
       );
       expect(text).not.toMatch(/future_reason/i);
       expect(
@@ -414,9 +492,382 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       const text = output.replace(/\s+/g, " ");
       expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
       for (const id of ["GHSA-right", "GHSA-other"])
-        expect(text).toContain(
-          id + " | affected | severity unknown GitHub's reviewed advisory",
-        );
+        expect(text).toContain(`unrated ${id} GitHub's reviewed advisory`);
       expect(text).not.toContain("See which");
     }
+});
+
+it("indents each target and renders direct findings as advisory blocks", async () => {
+  const finding = {
+    osvId: "GHSA-high",
+    summary:
+      "Code injection through templates in a deliberately long advisory title",
+    fixedInVersions: ["2.0.0", "2.0.1"],
+    sourceUrl: "https://osv.example/GHSA-high",
+    aliases: ["CVE-high", "CVE-high-2", "CVE-high-3"],
+    severityScore: 8.1,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    advisoryPublications: [
+      {
+        originalId: "GHSA-high",
+        sourcePublisher: "github_project",
+        url: "https://project.example/GHSA-high",
+      },
+    ],
+  };
+  const affected = {
+    version: "1.0.0",
+    assessmentStatus: "affected",
+    assessmentComplete: true,
+    assessmentReasons: [],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 2,
+    unknownVulnerabilityCount: 0,
+    upgradePaths: ["2.0.1"],
+    findings: [
+      finding,
+      {
+        ...finding,
+        osvId: "GHSA-medium",
+        summary: "ReDoS",
+        fixedInVersions: [],
+        aliases: [],
+        severityScore: 5.3,
+        advisoryPublications: [],
+        sourceUrl: "https://osv.example/GHSA-medium",
+      },
+    ],
+  };
+  const bundled = {
+    version: "3.0.0",
+    assessmentStatus: "affected",
+    assessmentComplete: false,
+    assessmentReasons: [],
+    coverageGaps: [
+      {
+        reason: "invalid_events",
+        message: "CVE-gap — The advisory gives no usable commits.",
+        nextStep: "Ask the publisher for ranges.",
+        advisoryId: "CVE-gap",
+      },
+    ],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    upgradePaths: [],
+    findings: [],
+    bundledAdvisoryGroups: [
+      {
+        component: "tar",
+        componentVersion: "6.2.1",
+        platform: "any",
+        uncertaintyFlags: [],
+        advisoryIds: ["GHSA-tar"],
+        componentSeveritySummary: { highestScore: 9.2 },
+      },
+    ],
+    bundledUpgradeGuidance: null,
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      { assessment: bundled },
+      { assessment: affected },
+    ],
+  });
+  const targets = ["npm:tool@3.0.0", "npm:lib@1.0.0"];
+  const render = async (surface: "cli" | "mcp", verbose = false, width = 60) =>
+    (
+      await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(targets, { verbose }),
+        { surface, width },
+      )
+    ).output;
+  const cli = await render("cli");
+  expect(cli).toBe(
+    [
+      "Vulnerability assessments: 1/2 complete, 1 incomplete, 0",
+      "failed",
+      "",
+      "[1] npm:tool@3.0.0",
+      "  Affected through bundled code.",
+      "  Assessment incomplete | 0 direct affected, 0 direct",
+      "  unknown",
+      "  1 unresolved advisory check",
+      "    CVE-gap: The advisory gives no usable commits. Ask the",
+      "    publisher for ranges.",
+      "    Details: githits vulns CVE-gap",
+      "  Potentially affected bundled components",
+      "    tar 6.2.1: 1 advisory | highest critical 9.2",
+      "  githits pkg upgrade-review 'npm:tool@3.0.0' --to TARGET",
+      "",
+      "[2] npm:lib@1.0.0",
+      "  2 affected | 1 high, 1 medium",
+      "",
+      "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
+      "    Code injection through templates in a deliberately long",
+      "    advisory title",
+      "    fixed in 2.0.0, 2.0.1 (source-reported)",
+      "    GITHUB_PROJECT  https://project.example/GHSA-high",
+      "",
+      "  medium  GHSA-medium",
+      "    ReDoS",
+      "    fix      none reported",
+      "    https://osv.example/GHSA-medium",
+      "",
+      "  Verified upgrade: 2.0.1",
+      "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+    ].join("\n"),
+  );
+  const mcp = await render("mcp");
+  expect(mcp).not.toContain("Details:");
+  expect(mcp).toContain(
+    '  Verified upgrade: 2.0.1\n  pkg_upgrade_review registry="npm" package_name="lib" current_version="1.0.0" target_version="2.0.1"',
+  );
+  const verbose = (await render("cli", true)).split("\n");
+  expect(verbose).toContain("  Details: githits vulns CVE-gap");
+  const high = verbose.indexOf(
+    "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias",
+  );
+  // Verbose blocks cite the single report's sources section instead of URLs.
+  expect(verbose.slice(high + 1, high + 7)).toEqual([
+    "    Code injection through templates in a deliberately long",
+    "    advisory title",
+    "    fixed in     2.0.0, 2.0.1 (source-reported)",
+    "    aliases      CVE-high, CVE-high-2, CVE-high-3",
+    "    severity     8.1 (CVSS)",
+    "",
+  ]);
+  expect(verbose).toContain("    https://osv.example/GHSA-medium");
+  expect(verbose).not.toContain("    https://osv.example/GHSA-high");
+  // Narrow terminals wrap detail values under their value column.
+  const narrow = (await render("cli", false, 40)).split("\n");
+  const narrowHigh = narrow.indexOf(
+    "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
+  );
+  expect(narrow.slice(narrowHigh + 1, narrowHigh + 8)).toEqual([
+    "    Code injection through templates in",
+    "    a deliberately long advisory title",
+    "    fixed in 2.0.0",
+    "             2.0.1 (source-reported)",
+    "    GITHUB_PROJECT",
+    "      https://project.example/GHSA-high",
+    "",
+  ]);
+  const narrowVerbose = (await render("cli", true, 40)).split("\n");
+  const narrowVerboseHigh = narrowVerbose.indexOf(
+    "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias",
+  );
+  expect(
+    narrowVerbose.slice(narrowVerboseHigh + 3, narrowVerboseHigh + 8),
+  ).toEqual([
+    "    fixed in     2.0.0",
+    "                 2.0.1 (source-reported)",
+    "    aliases      CVE-high, CVE-high-2",
+    "                 CVE-high-3",
+    "    severity     8.1 (CVSS)",
+  ]);
+  expect(verbose.slice(-4)).toEqual([
+    "",
+    "Advisory sources",
+    "  [1] GHSA-high (GITHUB_PROJECT) -",
+    "      https://project.example/GHSA-high",
+  ]);
+});
+
+it("names every verified upgrade and leaves the review target open", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 1,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["1.5", "2"],
+          findings: [
+            {
+              osvId: "MAL-1",
+              summary: null,
+              fixedInVersions: null,
+              sourceUrl: "https://osv.example/MAL-1",
+              severityScore: null,
+              severityType: null,
+              isMalicious: true,
+              assessmentStatus: "affected" as const,
+              assessmentComplete: true,
+              advisoryPublications: [],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli" },
+  );
+  expect(output).toContain(
+    [
+      "  1 affected",
+      "",
+      "  MALWARE  MAL-1",
+      "    fix      none reported",
+      "    https://osv.example/MAL-1",
+      "",
+      "  Verified upgrades: 1.5, 2",
+      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
+    ].join("\n"),
+  );
+});
+
+it("offers bundled-only releases a review and names candidate gap lookups in the CLI", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "4.0.7",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+          bundledAdvisoryGroups: [
+            {
+              component: "tar",
+              componentVersion: "6.2.1",
+              platform: "any",
+              uncertaintyFlags: [],
+              advisoryIds: ["GHSA-tar"],
+              componentSeveritySummary: { highestScore: 9 },
+            },
+          ],
+          bundledUpgradeGuidance: {
+            status: "checks_in_progress",
+            coverageGaps: [
+              {
+                reason: "guidance_gap",
+                message: "Guidance is incomplete.",
+                nextStep: "Try later.",
+                retryAt: null,
+                advisoryId: "GHSA-guidance",
+              },
+            ],
+            candidates: [
+              {
+                version: "5.0.0",
+                status: "partial",
+                requiredGlibcVersion: null,
+                coverageGaps: [
+                  {
+                    reason: "candidate_gap",
+                    message: "Another check is incomplete.",
+                    nextStep: "Check the candidate publication.",
+                    retryAt: null,
+                    advisoryId: "GHSA-bundle",
+                  },
+                ],
+                components: [{ component: "tar", fixesComponent: true }],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  for (const verbose of [false, true]) {
+    const render = async (surface: "cli" | "mcp") =>
+      (
+        await renderVulnerabilityBatch(
+          service,
+          prepareVulnerabilityBatch(["npm:form-data@4.0.7"], { verbose }),
+          { surface, width: 100 },
+        )
+      ).output;
+    const cli = await render("cli");
+    expect(cli).toContain("Details: githits vulns GHSA-guidance");
+    expect(cli).toContain("Details: githits vulns GHSA-bundle");
+    expect(cli).toContain(
+      "  githits pkg upgrade-review 'npm:form-data@4.0.7' --to '5.0.0'",
+    );
+    const mcp = await render("mcp");
+    expect(mcp).not.toContain("Details:");
+    expect(mcp).toContain(
+      '  pkg_upgrade_review registry="npm" package_name="form-data" current_version="4.0.7" target_version="5.0.0"',
+    );
+  }
+});
+
+it("keeps the bundled review target open unless exactly one candidate qualifies", async () => {
+  const candidate = (
+    version: string,
+    status: string,
+    fixesComponent = true,
+    requiredGlibcVersion: string | null = null,
+  ) => ({
+    version,
+    status,
+    requiredGlibcVersion,
+    coverageGaps: [],
+    components: [{ component: "tar", fixesComponent }],
+  });
+  const cases = {
+    "several qualify": [
+      candidate("5.0.0", "verified"),
+      candidate("6.0.0", "partial"),
+    ],
+    "needs a newer glibc": [candidate("5.0.0", "partial", true, "2.28")],
+    "fixes no component": [candidate("5.0.0", "verified", false)],
+  };
+  for (const [label, candidates] of Object.entries(cases)) {
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "4.0.7",
+            assessmentStatus: "affected",
+            assessmentComplete: true,
+            assessmentReasons: [],
+            coverageGaps: [],
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+            bundledAdvisoryGroups: [
+              {
+                component: "tar",
+                componentVersion: "6.2.1",
+                platform: "any",
+                uncertaintyFlags: [],
+                advisoryIds: ["GHSA-tar"],
+                componentSeveritySummary: { highestScore: 9 },
+              },
+            ],
+            bundledUpgradeGuidance: {
+              status: "complete",
+              coverageGaps: [],
+              candidates,
+            },
+          },
+        },
+      ],
+    });
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:form-data@4.0.7"], {}),
+      { surface: "cli", width: 100 },
+    );
+    expect(output, label).toContain(
+      "  githits pkg upgrade-review 'npm:form-data@4.0.7' --to TARGET",
+    );
+  }
 });

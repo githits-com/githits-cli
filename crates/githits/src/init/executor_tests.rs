@@ -21,7 +21,7 @@ fn compare_init_hosts_alias_removal() {
     for (id, binary, scenario) in [
         ("claude-code", "claude", "alias-both"),
         ("gemini-cli", "gemini", "alias-both"),
-        ("claude-code", "claude", "alias-plugin"),
+        ("claude-code", "claude", "alias-only"),
     ] {
         compare(
             &bun,
@@ -94,12 +94,8 @@ fn compare_init_hosts_commands() {
         }
     }
     for (id, binary, action, case) in [
-        ("claude-code", "claude", "install", "break-presence"),
         ("claude-code", "claude", "install", "vanished"),
         ("claude-code", "claude", "remove", "vanished"),
-        ("claude-code", "claude", "install", "cleanup-failure"),
-        ("claude-code", "claude", "install", "cleaned"),
-        ("claude-code", "claude", "remove", "cleanup-failure"),
         ("claude-code", "claude", "remove", "remove-failure"),
         ("claude-code", "claude", "remove", "wrong-scope"),
         ("claude-code", "claude", "remove", "disabled"),
@@ -229,13 +225,13 @@ fn compare(
         }
         if !matches!(
             scenario,
-            "false-absence" | "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
+            "false-absence" | "adapter-only" | "fresh" | "missing"
         ) {
             let contents = match scenario {
                 "alias-both" => {
                     r#"{"mcpServers":{"githits":{"command":"abc"},"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
                 }
-                "alias-plugin" => {
+                "alias-only" => {
                     r#"{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
                 }
                 "malformed" => "{",
@@ -453,16 +449,17 @@ fn compare(
                         "{result}"
                     );
                 }
-                if matches!(scenario, "alias-both" | "alias-plugin") {
+                if matches!(scenario, "alias-both" | "alias-only") {
                     let value: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
                     assert!(value["mcpServers"].get("githits").is_none());
                     assert!(value["mcpServers"].get("GitHits").is_some());
+                    // Removal never touches the hosted alias or Claude plugins.
                     assert_eq!(
                         result["outcome"],
-                        if id == "gemini-cli" {
-                            "verification_failed"
-                        } else {
-                            "removed"
+                        match (id, scenario) {
+                            ("gemini-cli", _) => "verification_failed",
+                            (_, "alias-only") => "not_configured",
+                            _ => "removed",
                         }
                     );
                 }
@@ -686,6 +683,7 @@ async fn plans_cover_supported_routes() {
                         available: Some(Available {
                             command: Some("stub".into()),
                         }),
+                        plugin: None,
                     };
                     for action in [Action::Remove, Action::Install] {
                         if action == Action::Remove && id == "pi" && scope == Scope::User {
