@@ -92,34 +92,19 @@ const implied: Record<string, string> = {
 
 /** UNVERIFIED stays quiet: the boundary fact is missing, not contradicted. */
 const fixChecks: Record<string, string> = {
-  CONSISTENT: "consistent with the fix boundary",
-  RULED_OUT: "ruled out as the fix",
+  CONSISTENT: "Consistent with the fix boundary",
+  RULED_OUT: "Ruled out as the fix",
 };
 
-/** What a claim states, in the source's own range spelling. */
-function claimEvidence(
+/**
+ * The backend's statement, then the fix check and containment it does not
+ * state, e.g. `Names commit 5330eb04 as a fix. Ruled out as the fix, in
+ * source commit 64728e88.`
+ */
+function claimText(
   claim: VulnerabilityClaim,
   analysis: ProjectedFindingAnalysis,
 ): string {
-  const range = claim.versionRange ? clean(claim.versionRange) : undefined;
-  const commit = claim.commitSha ? short(claim.commitSha) : undefined;
-  switch (claim.kind) {
-    case "AFFECTED_VERSIONS":
-      // "says affected: range R" already names the verdict.
-      return range
-        ? `${implied[claim.implies] ? "range" : "affected range"} ${range}`
-        : "affected versions";
-    case "FIXED_VERSION":
-      return range ? `fixed in ${range}` : "fixed version";
-    case "AFFECTED_COMMITS":
-      return commit ? `affected commit ${commit}` : "affected commits";
-  }
-  const name =
-    claim.kind === "FIX_COMMIT"
-      ? "fix commit"
-      : claim.kind === "LINKED_COMMIT"
-        ? "linked commit"
-        : clean(claim.kind.replaceAll("_", " ").toLowerCase());
   const source = sourceName(analysis);
   const contained =
     claim.containedInSource === true
@@ -129,13 +114,14 @@ function claimEvidence(
       : claim.containedInSource === false
         ? `not in ${source}`
         : undefined;
-  return [
-    [name, commit ?? range].filter(Boolean).join(" "),
-    claim.fixCheck ? (fixChecks[claim.fixCheck] ?? undefined) : undefined,
+  const facts = [
+    claim.fixCheck ? fixChecks[claim.fixCheck] : undefined,
     contained,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  ].filter((fact): fact is string => !!fact);
+  const statement = sentence(claim.statement);
+  if (!facts.length) return statement;
+  const detail = facts.join(", ");
+  return `${statement} ${detail[0]?.toUpperCase()}${detail.slice(1)}.`;
 }
 
 /** Who made a claim. Verbose names the origin; compact flags only derived ones. */
@@ -154,12 +140,8 @@ function claimHead(claim: VulnerabilityClaim, verbose: boolean): string {
   return `${claimSource(claim, verbose)}${verdict ? ` says ${verdict}` : ""}`;
 }
 
-/** Compact names the deciding claim; verbose marks it in the claim list. */
-function decision(
-  conflict: VulnerabilityConflict,
-  analysis: ProjectedFindingAnalysis,
-  verbose: boolean,
-): string {
+/** Compact names the deciding source; verbose marks it in the claim list. */
+function decision(conflict: VulnerabilityConflict, verbose: boolean): string {
   const reason = sentence(conflict.reason);
   if (!conflict.decidedByClaimId) return `Not settled. ${reason}`;
   const decider = conflict.claims.find(
@@ -167,10 +149,10 @@ function decision(
   );
   return verbose || !decider
     ? reason
-    : `Decided by ${claimSource(decider, false)} ${claimEvidence(decider, analysis)}. ${reason}`;
+    : `Decided by ${claimSource(decider, false)}. ${reason}`;
 }
 
-/** Compact: one sentence that names each source once with what it says. */
+/** Compact: each source once with what it says, then the decision. */
 function compactConflict(
   conflict: VulnerabilityConflict,
   analysis: ProjectedFindingAnalysis,
@@ -179,15 +161,15 @@ function compactConflict(
   for (const claim of conflict.claims) {
     const head = claimHead(claim, false);
     const said = groups.get(head) ?? new Set<string>();
-    said.add(claimEvidence(claim, analysis));
+    said.add(claimText(claim, analysis));
     groups.set(head, said);
   }
   const claims = [...groups].map(
-    ([head, said]) => `${head}: ${[...said].join(", ")}`,
+    ([head, said]) => `${head}: ${[...said].join(" ")}`,
   );
   return {
     label: "conflict",
-    text: `${claims.join("; ")}. ${decision(conflict, analysis, false)}`,
+    text: `${claims.join(" ")} ${decision(conflict, false)}`,
     urls: [],
   };
 }
@@ -203,28 +185,19 @@ function verboseConflict(
     printed.add(url);
     return [url];
   };
-  const items: { text: string; urls: string[] }[] = [];
-  const seen = new Set<string>();
-  for (const claim of conflict.claims) {
-    const decided = claim.id && claim.id === conflict.decidedByClaimId;
-    const text = `${claimHead(claim, true)}: ${claimEvidence(claim, analysis)}${decided ? " [decided]" : ""}`;
-    if (seen.has(text)) continue;
-    seen.add(text);
-    items.push({
-      text,
+  return {
+    label: "conflict",
+    text: decision(conflict, true),
+    urls: [],
+    items: conflict.claims.map((claim) => ({
+      text: `${claimHead(claim, true)}: ${claimText(claim, analysis)}${claim.id === conflict.decidedByClaimId ? " [decided]" : ""}`,
       urls: [
         ...link(claim.commitUrl),
         ...link(claim.containedCommitUrl),
         ...link(claim.backportUrl),
         ...link(claim.sourceUrl),
       ],
-    });
-  }
-  return {
-    label: "conflict",
-    text: decision(conflict, analysis, true),
-    urls: [],
-    items,
+    })),
   };
 }
 
@@ -271,20 +244,13 @@ function latest(checks: readonly VulnerabilityAnalysisCheck[]): string {
   return retryAt ? clean(retryAt) : "the check finishes";
 }
 
-/** Verbose: one row per linked change, merging sources that share a check. */
+/** Verbose: one row per check, naming every original that links the change. */
 function verboseChecks(
   analysis: ProjectedFindingAnalysis,
   printed: Set<string>,
 ): FindingAnalysisRow[] {
-  const groups = new Map<string, VulnerabilityAnalysisCheck[]>();
-  for (const check of analysis.openChecks ?? []) {
-    const key = `${check.code}|${check.linkedCommitSha ?? check.referenceUrl ?? ""}`;
-    groups.set(key, [...(groups.get(key) ?? []), check]);
-  }
   const about = subject(analysis);
-  return [...groups.values()].flatMap((group) => {
-    const [check] = group;
-    if (!check) return [];
+  return (analysis.openChecks ?? []).map((check) => {
     const reference = check.referenceUrl ?? undefined;
     const what = check.linkedCommitSha
       ? `linked commit ${short(check.linkedCommitSha)}`
@@ -292,14 +258,14 @@ function verboseChecks(
         ? "the linked pull request"
         : "the linked change";
     const sources = [
-      ...new Set(group.flatMap(({ sourceId }) => (sourceId ? [sourceId] : []))),
-    ].map(clean);
+      ...new Set((check.sources ?? []).map(({ sourceId }) => clean(sourceId))),
+    ];
     const by = sources.length ? ` (linked by ${joinList(sources)})` : "";
     const text =
       check.code === "PULL_NOT_MERGED"
         ? `${what[0]?.toUpperCase()}${what.slice(1)}${by} was closed without merging. Look for the replacement change in the advisory's other references.`
         : isPending(check)
-          ? `Still checking whether ${about} contains ${what}${by}. Read again after ${latest(group)}.`
+          ? `Still checking whether ${about} contains ${what}${by}. Read again after ${latest([check])}.`
           : check.code === "CHECK_NOT_REQUESTED"
             ? `Not checked whether ${about} contains ${what}${by}. Request this package version on its own to start the check.`
             : `Not verified whether ${about} contains ${what}${by}. Check ${manualActions.get(check.code) ?? "the linked change in the release history"}.`;
@@ -308,17 +274,15 @@ function verboseChecks(
         ? [reference]
         : [];
     for (const url of urls) printed.add(url);
-    return [{ label: "check" as const, text, urls }];
+    return { label: "check" as const, text, urls };
   });
 }
 
-/** Compact: one sentence; terminal unmerged pull requests are omitted. */
+/** Compact: one sentence that says when to read again or what to verify. */
 function compactChecks(
   analysis: ProjectedFindingAnalysis,
 ): FindingAnalysisRow[] {
-  const checks = (analysis.openChecks ?? []).filter(
-    ({ code }) => code !== "PULL_NOT_MERGED",
-  );
+  const checks = analysis.openChecks ?? [];
   if (!checks.length) return [];
   const pending = checks.filter(isPending);
   const manual = checks.length - pending.length;
@@ -349,10 +313,10 @@ const plainReasons = new Set(["SOURCES_AGREE", "EVIDENCE_INCOMPLETE"]);
 /**
  * Rows for one finding. Compact shows the analysis only where it changes what
  * the reader does: a conclusion the plain range verdict would not give, a
- * contained fix, or an unresolved conflict, with checks that could settle an
- * unresolved result. Ruled-out and unverified links, unmerged pull requests
- * and partial containment stay out. Verbose shows every reason that is not
- * the plain verdict, each conflict with all its claims, and every open check.
+ * contained fix, or an unresolved conflict, plus the open checks, which the
+ * backend limits to those that can change the result. Ruled-out links and
+ * partial containment stay out. Verbose shows every reason that is not the
+ * plain verdict, each conflict with its claims, and every open check.
  */
 export function findingAnalysisRows(
   analysis: ProjectedFindingAnalysis | null | undefined,
@@ -401,10 +365,9 @@ export function findingAnalysisRows(
           ),
         ]
       : []),
-    // Only an unresolved result can still change when a check completes.
-    ...(unresolved || analysis.conclusion === "UNRESOLVED"
-      ? compactChecks(analysis)
-      : []),
+    // The backend lists only checks that can change applicability or
+    // settle an undecided conflict.
+    ...compactChecks(analysis),
   ];
 }
 

@@ -26,6 +26,7 @@ function claim(overrides: Partial<VulnerabilityClaim>): VulnerabilityClaim {
     sourceUrl: GHSA_URL,
     origin: "PUBLISHED",
     kind: "AFFECTED_VERSIONS",
+    statement: "Affects versions >=7.5.1 <7.5.2.",
     versionRange: null,
     commitSha: null,
     commitUrl: null,
@@ -39,20 +40,14 @@ function claim(overrides: Partial<VulnerabilityClaim>): VulnerabilityClaim {
   };
 }
 
-/** npm tar 7.5.1 on the backend: a converted CVE names a commit already in 7.5.1 as its fix. */
+/** npm tar 7.5.1 on dev: a converted CVE names a commit already in 7.5.1 as its fix. */
 function tarAnalysis(): VulnerabilityFindingAnalysis {
   const range = claim({ id: "c1", versionRange: ">=7.5.1 <7.5.2" });
   const github = claim({
     id: "c0",
     sourcePublisher: "GITHUB_PROJECT",
+    statement: "Affects versions =7.5.1.",
     versionRange: "=7.5.1",
-  });
-  const cve = claim({
-    id: "c2",
-    sourcePublisher: "CVE_LIST",
-    sourceId: "CVE-2025-64118",
-    sourceUrl: "https://www.cve.org/CVERecord?id=CVE-2025-64118",
-    versionRange: "= 7.5.1",
   });
   const converted = claim({
     id: "c3",
@@ -60,6 +55,7 @@ function tarAnalysis(): VulnerabilityFindingAnalysis {
     sourceUrl: CONVERSION_URL,
     origin: "DERIVED",
     kind: "FIX_COMMIT",
+    statement: "Names commit 5330eb04 as a fix.",
     commitSha: RULED_OUT,
     commitUrl: COMMIT_URL,
     implies: "NON_AFFECTING",
@@ -75,15 +71,15 @@ function tarAnalysis(): VulnerabilityFindingAnalysis {
     conclusion: "AFFECTED",
     reasonCode: "LINKED_COMMIT_IS_NOT_THE_FIX",
     reason:
-      "Package version 7.5.1 at source commit 64728e88 is affected. Commit 5330eb04 named as a fix by OSV's conversion of CVE-2025-64118 was already in affected package version 7.5.1.",
-    claims: [github, range, cve, converted],
+      "Package version 7.5.1 at source commit 64728e88 is affected. Commit 5330eb04 named as a fix by OSV's conversion of CVE-2025-64118 was already in the last affected package version 7.5.1.",
+    claims: [github, range, converted],
     conflicts: [
       {
         kind: "RANGE_AND_COMMIT_DISAGREE",
-        claims: [github, range, cve, converted],
+        claims: [range, converted],
         decidedByClaimId: "c1",
         reason:
-          "Package version 7.5.1 at source commit 64728e88 is in a published affected range despite a linked fix claim in its source.",
+          "The link was already in the last affected package version 7.5.1.",
       },
     ],
     openChecks: [
@@ -94,14 +90,10 @@ function tarAnalysis(): VulnerabilityFindingAnalysis {
         sourcePublisher: "OSV",
         linkedCommitSha: null,
         retryAt: null,
-      },
-      {
-        code: "PULL_NOT_MERGED",
-        referenceUrl: PULL_URL,
-        sourceId: "GHSA-29xp-372q-xqph",
-        sourcePublisher: "OSV",
-        linkedCommitSha: null,
-        retryAt: null,
+        sources: [
+          { sourceId: "CVE-2025-64118", sourcePublisher: "OSV" },
+          { sourceId: "GHSA-29xp-372q-xqph", sourcePublisher: "OSV" },
+        ],
       },
     ],
   };
@@ -117,6 +109,7 @@ function containedFixAnalysis(): VulnerabilityFindingAnalysis {
     sourcePublisher: "PSF",
     sourceId: "PSF-2026-1",
     sourceUrl: "https://example.test/psf/PSF-2026-1",
+    statement: "Affects versions <3.14.12.",
     versionRange: "<3.14.12",
   });
   const fix = claim({
@@ -125,6 +118,7 @@ function containedFixAnalysis(): VulnerabilityFindingAnalysis {
     sourceId: "CVE-2026-8328",
     sourceUrl: "https://example.test/osv/CVE-2026-8328",
     kind: "FIX_COMMIT",
+    statement: "Names commit aaaaaaaa as a fix.",
     commitSha: BACKPORT,
     commitUrl: `https://example.test/commit/${BACKPORT}`,
     implies: "NON_AFFECTING",
@@ -147,7 +141,8 @@ function containedFixAnalysis(): VulnerabilityFindingAnalysis {
         kind: "RANGE_AND_COMMIT_DISAGREE",
         claims: [psf, fix],
         decidedByClaimId: "p2",
-        reason: "The fix commit's verified backport is in the source commit.",
+        reason:
+          "A verified backport of the fix commit is in the source commit.",
       },
     ],
     openChecks: [],
@@ -165,11 +160,34 @@ const text = (rows: ReturnType<typeof findingAnalysisRows>): string =>
 
 describe("findingAnalysisRows compact", () => {
   it("prints nothing when a linked commit was ruled out as the fix", () => {
-    expect(findingAnalysisRows(tarAnalysis(), { verbose: false })).toEqual([]);
+    expect(
+      findingAnalysisRows(
+        { ...tarAnalysis(), openChecks: [] },
+        { verbose: false },
+      ),
+    ).toEqual([]);
   });
 
-  it("prints nothing for agreeing sources, settled checks or partial containment", () => {
+  it("prints nothing for agreeing sources or partial containment", () => {
     const agree: VulnerabilityFindingAnalysis = {
+      ...tarAnalysis(),
+      reasonCode: "SOURCES_AGREE",
+      reason: "Package version 7.5.1 is affected.",
+      conflicts: [],
+      openChecks: [],
+    };
+    expect(findingAnalysisRows(agree, { verbose: false })).toEqual([]);
+    expect(
+      findingAnalysisRows(
+        { ...agree, reasonCode: "FIX_PARTLY_CONTAINED" },
+        { verbose: false },
+      ),
+    ).toEqual([]);
+    expect(findingAnalysisRows(null, { verbose: false })).toEqual([]);
+  });
+
+  it("summarises the checks the backend says can change the result", () => {
+    const checks: VulnerabilityFindingAnalysis = {
       ...tarAnalysis(),
       reasonCode: "SOURCES_AGREE",
       reason: "Package version 7.5.1 is affected.",
@@ -179,29 +197,9 @@ describe("findingAnalysisRows compact", () => {
         { code: "BACKPORT_PENDING", retryAt: "2026-12-23T00:00:00Z" },
       ],
     };
-    expect(findingAnalysisRows(agree, { verbose: false })).toEqual([]);
-    expect(
-      findingAnalysisRows(
-        { ...agree, reasonCode: "FIX_PARTLY_CONTAINED" },
-        { verbose: false },
-      ),
-    ).toEqual([]);
-    // An unresolved result keeps only the checks that could still settle it.
-    expect(
-      text(
-        findingAnalysisRows(
-          {
-            ...agree,
-            conclusion: "UNRESOLVED",
-            reasonCode: "EVIDENCE_INCOMPLETE",
-          },
-          { verbose: false },
-        ),
-      ),
-    ).toBe(
+    expect(text(findingAnalysisRows(checks, { verbose: false }))).toBe(
       "check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change; verbose output lists the checks.",
     );
-    expect(findingAnalysisRows(null, { verbose: false })).toEqual([]);
   });
 
   it("names both sources and the commit when a contained fix settles the result", () => {
@@ -211,7 +209,7 @@ describe("findingAnalysisRows compact", () => {
     expect(rendered).toBe(
       [
         "analysis: Package version 3.14.11 at source commit cccccccc is not affected. Fix commit aaaaaaaa from CVE-2026-8328 is in it as cherry-pick bbbbbbbb.",
-        "conflict: PSF-2026-1 (PSF) says affected: range <3.14.12; CVE-2026-8328 (OSV) says not affected: fix commit aaaaaaaa, consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb. Decided by CVE-2026-8328 (OSV) fix commit aaaaaaaa, consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb. The fix commit's verified backport is in the source commit.",
+        "conflict: PSF-2026-1 (PSF) says affected: Affects versions <3.14.12. CVE-2026-8328 (OSV) says not affected: Names commit aaaaaaaa as a fix. Consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb. Decided by CVE-2026-8328 (OSV). A verified backport of the fix commit is in the source commit.",
       ].join("\n"),
     );
     expect(rendered).not.toContain("https://");
@@ -251,8 +249,8 @@ describe("findingAnalysisRows compact", () => {
       text(findingAnalysisRows(unresolved, { verbose: false })).split("\n"),
     ).toEqual([
       "analysis: Package version 3.14.11 at source commit cccccccc is unresolved. PSF-2026-1 and CVE-2026-8328 disagree.",
-      "conflict: PSF-2026-1 (PSF) says affected: range <3.14.12; CVE-2026-8328 (OSV, derived) says not affected: fix commit aaaaaaaa. Not settled. The evidence does not settle which source applies.",
-      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z.",
+      "conflict: PSF-2026-1 (PSF) says affected: Affects versions <3.14.12. CVE-2026-8328 (OSV, derived) says not affected: Names commit aaaaaaaa as a fix. Not settled. The evidence does not settle which source applies.",
+      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z. Not verified whether package version 3.14.11 at source commit cccccccc contains a linked change; verbose output lists the checks.",
     ]);
   });
 });
@@ -266,13 +264,10 @@ describe("findingAnalysisRows verbose", () => {
       }),
     );
     expect(rendered.split("\n")).toEqual([
-      "analysis: Package version 7.5.1 at source commit 64728e88 is affected. Commit 5330eb04 named as a fix by OSV's conversion of CVE-2025-64118 was already in affected package version 7.5.1.",
-      "conflict: Package version 7.5.1 at source commit 64728e88 is in a published affected range despite a linked fix claim in its source.",
-      "- GHSA-29xp-372q-xqph (GITHUB_PROJECT, published) says affected: range =7.5.1",
-      "- GHSA-29xp-372q-xqph (OSV, published) says affected: range >=7.5.1 <7.5.2 [decided]",
-      "- CVE-2025-64118 (CVE_LIST, published) says affected: range = 7.5.1",
-      "https://www.cve.org/CVERecord?id=CVE-2025-64118",
-      "- CVE-2025-64118 (OSV, derived) says not affected: fix commit 5330eb04, ruled out as the fix, in source commit 64728e88",
+      "analysis: Package version 7.5.1 at source commit 64728e88 is affected. Commit 5330eb04 named as a fix by OSV's conversion of CVE-2025-64118 was already in the last affected package version 7.5.1.",
+      "conflict: The link was already in the last affected package version 7.5.1.",
+      "- GHSA-29xp-372q-xqph (OSV, published) says affected: Affects versions >=7.5.1 <7.5.2. [decided]",
+      "- CVE-2025-64118 (OSV, derived) says not affected: Names commit 5330eb04 as a fix. Ruled out as the fix, in source commit 64728e88.",
       COMMIT_URL,
       CONVERSION_URL,
       "check: The linked pull request (linked by CVE-2025-64118 and GHSA-29xp-372q-xqph) was closed without merging. Look for the replacement change in the advisory's other references.",
@@ -295,12 +290,11 @@ describe("findingAnalysisRows verbose", () => {
             sourceId: "GHSA-a",
             linkedCommitSha: "e".repeat(40),
             referenceUrl: "https://example.test/commit/e",
-          },
-          {
-            code: "FIRST_RELEASE",
-            sourceId: "CVE-a",
-            linkedCommitSha: "e".repeat(40),
-            referenceUrl: "https://example.test/commit/e",
+            sources: [
+              { sourceId: "GHSA-a", sourcePublisher: "OSV" },
+              { sourceId: "CVE-a", sourcePublisher: "OSV" },
+              { sourceId: "CVE-a", sourcePublisher: "CVE_LIST" },
+            ],
           },
           { code: "CHECK_NOT_REQUESTED" },
         ],
@@ -337,6 +331,7 @@ describe("findingAnalysisRows verbose", () => {
     const linked = claim({
       id: "c4",
       kind: "LINKED_COMMIT",
+      statement: "Links commit 5e1a8e63.",
       commitSha: "5e1a8e638600d3c3a2969b4de6a6ec44fa8d74c9",
       commitUrl: "https://github.com/isaacs/node-tar/commit/5e1a8e63",
       implies: "UNKNOWN",
@@ -358,7 +353,7 @@ describe("findingAnalysisRows verbose", () => {
       ),
     );
     expect(rendered).toContain(
-      "- GHSA-29xp-372q-xqph (OSV, published): linked commit 5e1a8e63, not in source commit 64728e88\n",
+      "- GHSA-29xp-372q-xqph (OSV, published): Links commit 5e1a8e63. Not in source commit 64728e88.\n",
     );
     expect(rendered).not.toMatch(/unverified|not verified as/i);
   });
@@ -380,7 +375,7 @@ describe("findingAnalysisRows verbose", () => {
       findingAnalysisRows(containedFixAnalysis(), { verbose: true }),
     );
     expect(rendered).toContain(
-      "- CVE-2026-8328 (OSV, published) says not affected: fix commit aaaaaaaa, consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb [decided]",
+      "- CVE-2026-8328 (OSV, published) says not affected: Names commit aaaaaaaa as a fix. Consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb. [decided]",
     );
     expect(rendered).toContain("https://example.test/pull/9");
     expect(rendered).toContain(`https://example.test/commit/${PICKED}`);
@@ -403,10 +398,10 @@ describe("findingAnalysisLines", () => {
     );
     expect(lines[1]?.startsWith(`${hang}affected.`)).toBe(true);
     expect(lines).toContain(
-      `${hang}- CVE-2025-64118 (OSV, derived) says not affected: fix`,
+      `${hang}- CVE-2025-64118 (OSV, derived) says not affected:`,
     );
     expect(lines).toContain(
-      `${hang}  commit 5330eb04, ruled out as the fix, in source`,
+      `${hang}  Names commit 5330eb04 as a fix. Ruled out as the fix,`,
     );
     expect(lines).toContain(`${hang}  ${COMMIT_URL}`);
     expect(lines).toContain(`${hang}${PULL_URL}`);
@@ -445,10 +440,11 @@ describe("normaliseFindingAnalysis", () => {
       sourceUrl: GHSA_URL,
       origin: "PUBLISHED",
       kind: "AFFECTED_VERSIONS",
+      statement: "Affects versions =7.5.1.",
       versionRange: "=7.5.1",
       implies: "AFFECTED",
     });
-    expect(normalised?.conflicts?.[0]?.claims[3]).toMatchObject({
+    expect(normalised?.conflicts?.[0]?.claims[1]).toMatchObject({
       fixCheck: "RULED_OUT",
       containedInSource: true,
     });

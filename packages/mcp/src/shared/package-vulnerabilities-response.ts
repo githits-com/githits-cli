@@ -91,6 +91,7 @@ import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import {
   assessmentExplanations,
+  disputedExclusionLines,
   formatAdvisoryAssessment,
   formatAssessmentUncertainty,
   incompleteAssessment,
@@ -226,6 +227,11 @@ export interface LeanVulnerabilitySummary {
   affectedVulnerabilityCount?: number;
   regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount?: number;
+  /**
+   * Non-affecting advisories that an active package source says are
+   * affected; listed by the `disputed` scope, which omits this count.
+   */
+  nonAffectingDisagreementCount?: number;
   allVulnerabilityCount?: number;
   affected?: boolean;
   bySeverity?: Partial<Record<VulnBucket, number>>;
@@ -579,6 +585,9 @@ function buildSummary(
         security.regularAffectedVulnerabilityCount;
     summary.nonAffectingVulnerabilityCount =
       security.nonAffectingVulnerabilityCount;
+    if (security.nonAffectingDisagreementCount !== undefined)
+      summary.nonAffectingDisagreementCount =
+        security.nonAffectingDisagreementCount;
     summary.allVulnerabilityCount = security.allVulnerabilityCount;
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
     summary.assessmentStatus = security.assessmentStatus;
@@ -1243,7 +1252,7 @@ export function formatPackageVulnerabilitiesTerminal(
     : undefined;
   const scope = payload.filter?.advisoryScope;
   const bundledBlock =
-    scope === "non_affecting" || scope === "unknown"
+    isNonAffectingScope(scope) || scope === "unknown"
       ? undefined
       : formatBundledGroups(payload, verbose, surface, width, publicationLinks);
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
@@ -1342,7 +1351,7 @@ export function formatPackageVulnerabilitiesTerminal(
         const flags: string[] = [];
         if (payload.filter?.minSeverity)
           flags.push(surface === "cli" ? "--severity" : "min_severity");
-        if (scope === "non_affecting" || scope === "unknown")
+        if (isNonAffectingScope(scope) || scope === "unknown")
           flags.push(surface === "cli" ? "--scope" : "advisory_scope");
         notices.push(
           flags.length
@@ -2645,8 +2654,15 @@ function formatFilterLines(
   return lines;
 }
 
+/** Both list exclusions; `disputed` keeps those a package source opposes. */
+function isNonAffectingScope(scope: string | undefined): boolean {
+  return scope === "non_affecting" || scope === "disputed";
+}
+
 function formatAdvisoryScope(scope: string): string {
   if (scope === "non_affecting") return "non-affecting advisories only";
+  if (scope === "disputed")
+    return "non-affecting advisories a package source disputes";
   if (scope === "all") return "all package advisories";
   return scope;
 }
@@ -2679,8 +2695,33 @@ function formatSummaryLine(
   return base;
 }
 
-/** Keep scope totals and uncertainty visible without repeating advisory detail. */
+/** Scope totals and uncertainty, then any disputed exclusions to review. */
 function formatAssessmentLines(
+  payload: LeanVulnerabilityReport,
+  surface: VulnerabilitiesTextSurface,
+  terminalWidth: number | undefined,
+): string[] {
+  const disputed = payload.summary.nonAffectingDisagreementCount ?? 0;
+  return [
+    ...formatScopeTotals(payload, surface, terminalWidth),
+    ...(disputed > 0
+      ? disputedExclusionLines(
+          disputed,
+          payload.version,
+          normaliseTerminalWidth(terminalWidth),
+          {
+            option:
+              surface === "mcp"
+                ? 'advisory_scope="disputed"'
+                : "--scope disputed",
+          },
+        )
+      : []),
+  ];
+}
+
+/** Keep scope totals and uncertainty visible without repeating advisory detail. */
+function formatScopeTotals(
   payload: LeanVulnerabilityReport,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
@@ -2804,7 +2845,7 @@ function formatNoAffectedVulnerabilitiesLine(
       return portAssessmentWarning;
     return "No confirmed vulnerabilities affect this version.";
   }
-  if (payload.filter?.advisoryScope === "non_affecting") {
+  if (isNonAffectingScope(payload.filter?.advisoryScope)) {
     if (selectedAdvisoryCount > 0) {
       return "No known direct vulnerabilities found; non-affecting advisories are listed below.";
     }
@@ -2836,6 +2877,9 @@ function formatSelectedAdvisoryCountLine(
   const noun = count === 1 ? "advisory" : "advisories";
   if (scope === "non_affecting") {
     return `  showing ${count} non-affecting ${noun}`;
+  }
+  if (scope === "disputed") {
+    return `  showing ${count} disputed non-affecting ${noun}`;
   }
   if (scope === "all") {
     return `  showing ${count} package ${noun} across affected, non-affecting and unknown scopes`;

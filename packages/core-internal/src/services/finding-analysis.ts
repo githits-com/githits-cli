@@ -16,7 +16,10 @@ export interface VulnerabilityClaim {
   sourceUrl?: string;
   /** PUBLISHED by the source or DERIVED by a converter. */
   origin: string;
-  kind: string;
+  kind?: string;
+  /** Backend-authored sentence stating what the source claims. */
+  statement: string;
+  /** Null when the claim cites no specific range or version. */
   versionRange?: string | null;
   commitSha?: string | null;
   commitUrl?: string | null;
@@ -31,20 +34,36 @@ export interface VulnerabilityClaim {
 
 export interface VulnerabilityConflict {
   kind?: string;
-  /** The disagreeing claims in full. */
+  /**
+   * A decided conflict holds the deciding claim and each distinct statement
+   * it opposed; an undecided one keeps every competing claim.
+   */
   claims: VulnerabilityClaim[];
   /** Claim in `claims` that decided the result; null when unresolved. */
   decidedByClaimId?: string | null;
+  /** Names the rule that decided, or why the conflict stays open. */
   reason: string;
 }
 
+export interface VulnerabilityCheckSource {
+  sourceId: string;
+  sourcePublisher: string;
+}
+
+/**
+ * A check whose result can change applicability or settle an undecided
+ * conflict. The backend lists each change and check code once.
+ */
 export interface VulnerabilityAnalysisCheck {
   code: string;
+  /** Earliest scheduled attempt. */
   retryAt?: string | null;
+  /** First sorted contributing original; `sources` lists them all. */
   sourceId?: string | null;
   sourcePublisher?: string | null;
   referenceUrl?: string | null;
   linkedCommitSha?: string | null;
+  sources?: VulnerabilityCheckSource[] | null;
 }
 
 /**
@@ -75,7 +94,8 @@ const claimSchema: z.ZodType<VulnerabilityClaim> = z.object({
   sourceId: z.string(),
   sourceUrl: z.string().optional(),
   origin: z.string(),
-  kind: z.string(),
+  kind: z.string().optional(),
+  statement: z.string(),
   versionRange: text,
   commitSha: text,
   commitUrl: text,
@@ -114,22 +134,33 @@ export const findingAnalysisSchema: z.ZodType<
         sourcePublisher: text,
         referenceUrl: text,
         linkedCommitSha: text,
+        sources: z
+          .array(
+            z.object({ sourceId: z.string(), sourcePublisher: z.string() }),
+          )
+          .nullish(),
       }),
     ),
   })
   .nullish();
 
 const CLAIM_FIELDS =
-  "id sourcePublisher sourceId sourceUrl origin kind versionRange commitSha commitUrl implies fixCheck containedInSource containedCommitSha containedCommitUrl backportUrl";
+  "id sourcePublisher sourceId sourceUrl origin kind statement versionRange commitSha commitUrl implies fixCheck containedInSource containedCommitSha containedCommitUrl backportUrl";
 
-const CHECK_FIELDS =
-  "code retryAt sourceId sourcePublisher referenceUrl linkedCommitSha";
+/** Text renders a claim from its statement plus the fix check it lacks. */
+const TEXT_CLAIM_FIELDS =
+  "id sourcePublisher sourceId origin statement commitSha implies fixCheck containedInSource containedCommitSha";
+
+const SOURCES = "sources { sourceId sourcePublisher }";
+
+const CHECK_FIELDS = `code retryAt sourceId sourcePublisher referenceUrl linkedCommitSha ${SOURCES}`;
 
 /**
  * Select only what each projection renders. Compact text names each
  * conflicting source and what it says; verbose text adds claim links and
- * every open check. Compact JSON keeps the conclusion, conflicts and checks
- * without the per-finding claim list, which full JSON preserves.
+ * the sources behind each open check. Compact JSON keeps the conclusion,
+ * conflicts and checks without the per-finding claim list, which full JSON
+ * preserves.
  */
 export function findingAnalysisSelection(
   view: "compact" | "verbose" | "compact-json" | "json",
@@ -146,11 +177,11 @@ export function findingAnalysisSelection(
       openChecks { ${CHECK_FIELDS} } }`;
     case "verbose":
       return `analysis { packageVersion sourceCommitSha conclusion reasonCode reason
-      conflicts { decidedByClaimId reason claims { ${CLAIM_FIELDS} } }
-      openChecks { code retryAt sourceId referenceUrl linkedCommitSha } }`;
+      conflicts { decidedByClaimId reason claims { ${TEXT_CLAIM_FIELDS} sourceUrl commitUrl containedCommitUrl backportUrl } }
+      openChecks { code retryAt referenceUrl linkedCommitSha ${SOURCES} } }`;
     case "compact":
       return `analysis { packageVersion sourceCommitSha conclusion reasonCode reason
-      conflicts { decidedByClaimId reason claims { id sourcePublisher sourceId origin kind versionRange commitSha implies fixCheck containedInSource containedCommitSha } }
+      conflicts { decidedByClaimId reason claims { ${TEXT_CLAIM_FIELDS} } }
       openChecks { code retryAt } }`;
   }
 }
@@ -161,13 +192,14 @@ export function findingAnalysisSelection(
  */
 export interface FindingAnalysisError extends PkgseerErrorDetails {
   message: string;
-  code?: string;
-  retryable?: boolean;
+  code: "UPSTREAM_ERROR";
+  retryable: true;
 }
 
 /**
- * Accept an error only at an exact selected `analysis` field whose value is
- * null; return its lossless description, or undefined for any other error.
+ * Accept only the backend's retryable `UPSTREAM_ERROR` at an exact selected
+ * `analysis` field whose value is null; return its lossless description, or
+ * undefined for any other error.
  */
 export function analysisFieldError(
   error: {
@@ -184,14 +216,15 @@ export function analysisFieldError(
     finding.analysis !== null ||
     path?.length !== findingPath.length + 1 ||
     path.at(-1) !== "analysis" ||
-    findingPath.some((key, i) => path[i] !== key)
+    findingPath.some((key, i) => path[i] !== key) ||
+    error.extensions?.code !== "UPSTREAM_ERROR" ||
+    error.extensions.retryable !== true
   )
     return undefined;
-  const { code, retryable } = error.extensions ?? {};
   return {
     message: error.message,
-    ...(typeof code === "string" && { code }),
-    ...(typeof retryable === "boolean" && { retryable }),
+    code: "UPSTREAM_ERROR",
+    retryable: true,
     ...parsePkgseerErrorDetails(error.extensions),
   };
 }

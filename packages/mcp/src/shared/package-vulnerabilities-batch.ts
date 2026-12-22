@@ -40,6 +40,8 @@ import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import { withVersionRefRecovery } from "./version-ref-recovery.js";
 import {
   assessmentExplanations,
+  disputedExclusionCall,
+  disputedExclusionLines,
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
@@ -301,6 +303,17 @@ function assessmentLines(
         surface,
         bodyWidth,
       ),
+    );
+  }
+  const disputed = a.nonAffectingDisagreementCount ?? 0;
+  if (disputed > 0) {
+    const version = a.version ?? requested;
+    head.splice(
+      summaryEnd,
+      0,
+      disputedExclusionLines(disputed, version, bodyWidth, {
+        call: disputedExclusionCall({ ...target, version }, surface),
+      }).join("\n"),
     );
   }
   if (notice) {

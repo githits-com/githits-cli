@@ -336,6 +336,11 @@ export interface PackageVulnerabilitiesParams {
   includeTransitiveAdvisoryDetails?: boolean;
   /** Advisory rows to return. Summary counts always include all scopes. */
   advisoryScope?: VulnerabilityScope;
+  /**
+   * With `advisoryScope: "NON_AFFECTING"`, list only exclusions an active
+   * package source disputes by saying the version is affected.
+   */
+  disputedOnly?: boolean;
 }
 
 export type VulnerabilityScope =
@@ -441,6 +446,11 @@ export interface VulnerabilitySecurityDetails {
   /** Count from the affected page excluding findings supported only by bundled evidence. */
   regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount: number;
+  /**
+   * Non-affecting findings that an active package source says are affected;
+   * selected only where a report renders it.
+   */
+  nonAffectingDisagreementCount?: number;
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];

@@ -9,6 +9,7 @@ export * from "./services/execute-with-token-refresh.js";
 export type {
   FindingAnalysisError,
   VulnerabilityAnalysisCheck,
+  VulnerabilityCheckSource,
   VulnerabilityClaim,
   VulnerabilityConflict,
   VulnerabilityFindingAnalysis,

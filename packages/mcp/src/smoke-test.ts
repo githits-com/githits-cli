@@ -116,6 +116,37 @@ function assertRecord(
  * the per-finding claim list and source commit; full JSON keeps both. Every
  * conflict names its claims, and a deciding claim must be one of them.
  */
+/** Every default report and batch assessment counts disputed exclusions. */
+export function assertDisagreementCount(value: unknown, context: string): void {
+  assert(
+    Number.isInteger(value) && (value as number) >= 0,
+    `${context}: missing disputed exclusion count`,
+  );
+}
+
+/** The disputed listing holds only exclusions and echoes its scope. */
+export function assertDisputedListing(value: unknown, context: string): void {
+  assertRecord(value, context);
+  assertRecord(value.filter, `${context} filter`);
+  assert(
+    value.filter.advisoryScope === "disputed",
+    `${context}: missing disputed scope echo`,
+  );
+  assertRecord(value.summary, `${context} summary`);
+  assert(
+    !("nonAffectingDisagreementCount" in value.summary),
+    `${context}: disputed listing repeats its own count`,
+  );
+  for (const row of (value.advisories ?? []) as unknown[]) {
+    assertRecord(row, `${context} advisory`);
+    assert(
+      row.assessmentStatus === "NON_AFFECTING",
+      `${context}: affected row in disputed listing`,
+    );
+  }
+  assertFindingAnalysis(value.advisories);
+}
+
 export function assertFindingAnalysis(rows: unknown, full = false): void {
   if (rows === undefined) return;
   assert(Array.isArray(rows), "expected advisory findings");
@@ -125,7 +156,9 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
     if (row.analysisError !== undefined) {
       assertRecord(row.analysisError, "analysis error");
       assert(
-        typeof row.analysisError.message === "string" && !analysis,
+        typeof row.analysisError.message === "string" &&
+          row.analysisError.code === "UPSTREAM_ERROR" &&
+          !analysis,
         "analysis: unavailable marker without message or beside an analysis",
       );
     }
@@ -168,8 +201,10 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
           typeof claim.sourceId === "string" &&
             typeof claim.sourcePublisher === "string" &&
             typeof claim.origin === "string" &&
-            typeof claim.implies === "string",
-          "analysis: claim without source or implication",
+            typeof claim.implies === "string" &&
+            typeof claim.statement === "string" &&
+            claim.statement.length > 0,
+          "analysis: claim without source, statement or implication",
         );
         return claim.id;
       });
@@ -182,6 +217,11 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
     for (const check of (analysis.openChecks ?? []) as unknown[]) {
       assertRecord(check, "analysis check");
       assert(typeof check.code === "string", "analysis: check without code");
+      assert(
+        check.sources === undefined ||
+          (Array.isArray(check.sources) && check.sources.length > 0),
+        "analysis: check with empty sources",
+      );
     }
   }
 }
@@ -1517,6 +1557,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     assertFindingAnalysis(row.assessment.findings);
+    assertDisagreementCount(
+      row.assessment.nonAffectingDisagreementCount,
+      "batch assessment",
+    );
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -1546,6 +1590,10 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertDisagreementCount(
+    vulnsJson.summary.nonAffectingDisagreementCount,
+    "pkg_vulns json",
   );
   const django = assertJsonResult(
     await callTool(caller, "pkg_vulns", {
@@ -1639,6 +1687,17 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   assert(
     scopedVulnsJson.filter.advisoryScope === "non_affecting",
     "pkg_vulns scoped json missing advisory scope echo",
+  );
+  assertDisputedListing(
+    assertJsonResult(
+      await callTool(caller, "pkg_vulns", {
+        target: "npm:tar@7.5.1",
+        advisory_scope: "disputed",
+        format: "json",
+      }),
+      "pkg_vulns disputed json",
+    ),
+    "pkg_vulns disputed json",
   );
 
   const unknownVulnsText = assertDefaultText(

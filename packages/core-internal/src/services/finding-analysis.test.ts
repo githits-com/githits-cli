@@ -35,17 +35,27 @@ describe("findingAnalysisSelection", () => {
     expect(topLevel(compactJson)).toBe(
       "conclusion reasonCode reason conflicts openChecks",
     );
-    // Compact text names claims but never prints links or check provenance.
+    // Text renders claims from their statements, never from range or kind.
+    for (const view of [compact, verbose]) {
+      expect(view).toContain("statement");
+      expect(view).not.toMatch(/\b(kind|versionRange)\b/);
+    }
+    // Compact text never prints links or check provenance.
     expect(compact).not.toMatch(/Url\b/);
     expect(compact).toMatch(/openChecks \{ code retryAt \}/);
-    expect(compact).not.toContain("kind decidedByClaimId");
-    // Verbose text links each claim and check.
+    // Verbose text links each claim and names every source behind a check.
     for (const field of ["sourceUrl", "commitUrl", "backportUrl"])
       expect(verbose).toContain(field);
-    expect(verbose).toMatch(/openChecks \{[^}]*referenceUrl linkedCommitSha/);
-    expect(json).toMatch(
-      /openChecks \{ code retryAt sourceId sourcePublisher referenceUrl linkedCommitSha \}/,
+    expect(verbose).toContain(
+      "openChecks { code retryAt referenceUrl linkedCommitSha sources { sourceId sourcePublisher } }",
     );
+    // JSON keeps every claim and check field.
+    for (const view of [compactJson, json]) {
+      expect(view).toContain("kind statement versionRange");
+      expect(view).toContain(
+        "openChecks { code retryAt sourceId sourcePublisher referenceUrl linkedCommitSha sources { sourceId sourcePublisher } }",
+      );
+    }
   });
 });
 
@@ -58,7 +68,13 @@ describe("findingAnalysisSchema", () => {
       reasonCode: "SOURCES_AGREE",
       reason: "Package version 7.5.1 is affected.",
       conflicts: [],
-      openChecks: [{ code: "FIRST_RELEASE", retryAt: null }],
+      openChecks: [
+        {
+          code: "FIRST_RELEASE",
+          retryAt: null,
+          sources: [{ sourceId: "GHSA-a", sourcePublisher: "OSV" }],
+        },
+      ],
     };
     expect(findingAnalysisSchema.parse(compact)).toEqual(compact);
     expect(findingAnalysisSchema.parse(null)).toBeNull();

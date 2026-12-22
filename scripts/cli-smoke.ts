@@ -5,6 +5,8 @@ import {
   shellQuoteExact,
 } from "@githits/mcp/internal";
 import {
+  assertDisagreementCount,
+  assertDisputedListing,
   assertFindingAnalysis,
   assertSinglePackageOverview,
   isResolveDirectTargetUnwarned,
@@ -6735,6 +6737,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
     assertFindingAnalysis(row.assessment.findings);
+    assertDisagreementCount(
+      row.assessment.nonAffectingDisagreementCount,
+      "batch assessment",
+    );
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -6761,6 +6767,10 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertDisagreementCount(
+    vulnsJson.summary.nonAffectingDisagreementCount,
+    "pkg vulns json",
   );
   const django = assertJsonOutput(
     await runCli([
@@ -6889,6 +6899,20 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   assert(
     scopedVulnsJson.filter.advisoryScope === "non_affecting",
     "pkg vulns scoped json missing advisory scope echo",
+  );
+  assertDisputedListing(
+    assertJsonOutput(
+      await runCli([
+        "pkg",
+        "vulns",
+        "npm:tar@7.5.1",
+        "--scope",
+        "disputed",
+        "--json",
+      ]),
+      "pkg vulns disputed json",
+    ),
+    "pkg vulns disputed json",
   );
 
   const unknownVulnsText = assertTerminalOutput(

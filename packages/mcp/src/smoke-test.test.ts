@@ -5,6 +5,8 @@ import { formatGrepText } from "./shared/grep-text.js";
 import {
   assertCleanErrorEnvelope,
   assertDefaultText,
+  assertDisagreementCount,
+  assertDisputedListing,
   assertFindingAnalysis,
   assertHttpUnauthorizedChallenge,
   callToolText,
@@ -2033,7 +2035,11 @@ function smokeJsonResponse(
         return jsonResult({
           results: args.targets.map((target) => ({
             target,
-            assessment: { assessmentComplete: true, findings: [] },
+            assessment: {
+              assessmentComplete: true,
+              findings: [],
+              nonAffectingDisagreementCount: 0,
+            },
           })),
         });
       if (args.include_transitive === true) {
@@ -2085,6 +2091,9 @@ function smokeJsonResponse(
           unknownVulnerabilityCount: 0,
           assessmentStatus: "AFFECTED",
           assessmentComplete: true,
+          ...(args.advisory_scope === "disputed"
+            ? {}
+            : { nonAffectingDisagreementCount: 0 }),
         },
         filter: {
           minSeverity: args.min_severity,
@@ -2306,6 +2315,7 @@ describe("assertFindingAnalysis", () => {
     sourcePublisher: "OSV",
     origin: "PUBLISHED",
     implies: "AFFECTED",
+    statement: "Affects versions <2.",
   };
   const analysis = {
     conclusion: "AFFECTED",
@@ -2325,11 +2335,15 @@ describe("assertFindingAnalysis", () => {
     ).not.toThrow();
     expect(() => assertFindingAnalysis(undefined)).not.toThrow();
     expect(() =>
-      assertFindingAnalysis([{ analysisError: { message: "Unavailable." } }]),
+      assertFindingAnalysis([
+        { analysisError: { message: "Unavailable.", code: "UPSTREAM_ERROR" } },
+      ]),
     ).not.toThrow();
-    expect(() =>
-      assertFindingAnalysis([{ analysis, analysisError: { message: "x" } }]),
-    ).toThrow("unavailable marker");
+    for (const row of [
+      { analysis, analysisError: { message: "x", code: "UPSTREAM_ERROR" } },
+      { analysisError: { message: "x", code: "INTERNAL_ERROR" } },
+    ])
+      expect(() => assertFindingAnalysis([row])).toThrow("unavailable marker");
   });
   it("rejects a full claim list in compact JSON, nulls and foreign deciders", () => {
     expect(() =>
@@ -2353,5 +2367,55 @@ describe("assertFindingAnalysis", () => {
     expect(() =>
       assertFindingAnalysis([{ analysis: { ...analysis, conclusion: "NO" } }]),
     ).toThrow("conclusion");
+    expect(() =>
+      assertFindingAnalysis([
+        {
+          analysis: {
+            ...analysis,
+            conflicts: [
+              {
+                ...analysis.conflicts[0],
+                claims: [{ ...claim, statement: "" }],
+              },
+            ],
+          },
+        },
+      ]),
+    ).toThrow("statement");
+    expect(() =>
+      assertFindingAnalysis([
+        { analysis: { ...analysis, openChecks: [{ code: "X", sources: [] }] } },
+      ]),
+    ).toThrow("empty sources");
+  });
+});
+
+describe("disputed exclusion smoke assertions", () => {
+  it("requires a count and a disputed listing of exclusions only", () => {
+    expect(() => assertDisagreementCount(0, "report")).not.toThrow();
+    expect(() => assertDisagreementCount(undefined, "report")).toThrow(
+      "disputed exclusion count",
+    );
+    const listing = {
+      filter: { advisoryScope: "disputed" },
+      summary: { total: 0 },
+      advisories: [{ id: "GHSA-a", assessmentStatus: "NON_AFFECTING" }],
+    };
+    expect(() => assertDisputedListing(listing, "listing")).not.toThrow();
+    expect(() =>
+      assertDisputedListing(
+        { ...listing, advisories: [{ assessmentStatus: "AFFECTED" }] },
+        "listing",
+      ),
+    ).toThrow("affected row");
+    expect(() =>
+      assertDisputedListing(
+        { ...listing, summary: { nonAffectingDisagreementCount: 1 } },
+        "listing",
+      ),
+    ).toThrow("repeats its own count");
+    expect(() =>
+      assertDisputedListing({ ...listing, filter: {} }, "listing"),
+    ).toThrow("scope echo");
   });
 });
