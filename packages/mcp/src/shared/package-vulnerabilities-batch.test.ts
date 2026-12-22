@@ -217,13 +217,15 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
   );
   expect(output).toContain(
     [
-      "  unrated  GHSA-example  [unknown]",
+      "  unrated  GHSA-example [1]  [unknown]",
       "    Some advisory results could not be determined.",
       "    fix      none reported",
-      "    https://example.org/original",
       "",
       "  Verified upgrade: 3",
       "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
+      "",
+      "Advisory sources",
+      "  [1] GHSA-example (GITHUB_PROJECT) - https://example.org/original",
     ].join("\n"),
   );
   expect(output).not.toMatch(/mirror|No summary/);
@@ -527,7 +529,7 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "    Code injection through templates in a deliberately long",
       "    advisory title",
       "    fixed in 2.0.0, 2.0.1 (source-reported)",
-      "    https://project.example/GHSA-high",
+      "    GITHUB_PROJECT  https://project.example/GHSA-high",
       "",
       "  medium  GHSA-medium",
       "    ReDoS",
@@ -546,17 +548,24 @@ it("indents each target and renders direct findings as advisory blocks", async (
   const verbose = (await render("cli", true)).split("\n");
   expect(verbose).toContain("  Details: githits vulns CVE-gap");
   const high = verbose.indexOf(
-    "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
+    "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias",
   );
-  expect(verbose.slice(high + 1, high + 9)).toEqual([
+  // Verbose blocks cite the single report's sources section instead of URLs.
+  expect(verbose.slice(high + 1, high + 7)).toEqual([
     "    Code injection through templates in a deliberately long",
     "    advisory title",
     "    fixed in     2.0.0, 2.0.1 (source-reported)",
     "    aliases      CVE-high, CVE-high-2, CVE-high-3",
     "    severity     8.1 (CVSS)",
-    "    https://osv.example/GHSA-high",
-    "    github_project https://project.example/GHSA-high",
     "",
+  ]);
+  expect(verbose).toContain("    https://osv.example/GHSA-medium");
+  expect(verbose).not.toContain("    https://osv.example/GHSA-high");
+  expect(verbose.slice(-4)).toEqual([
+    "",
+    "Advisory sources",
+    "  [1] GHSA-high (GITHUB_PROJECT) -",
+    "      https://project.example/GHSA-high",
   ]);
 });
 

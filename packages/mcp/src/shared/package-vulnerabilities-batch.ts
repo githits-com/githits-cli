@@ -1,4 +1,5 @@
 import {
+  type AdvisoryPublication,
   MalformedPackageIntelligenceResponseError,
   type PackageIntelligenceService,
   toPkgseerRegistry,
@@ -11,7 +12,10 @@ import {
   formatCompactCoverageGaps,
   formatVerboseCoverageGaps,
 } from "./advisory-coverage.js";
-import { primaryPublication } from "./advisory-publication-links.js";
+import {
+  AdvisoryPublicationLinks,
+  primaryPublication,
+} from "./advisory-publication-links.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
@@ -141,47 +145,31 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
     ...(disputed ? { assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] } : {}),
     fixEvidence: fixes.length ? "source_reported" : "not_reported",
     ...(fixes.length ? { fixedIn: fixes } : {}),
+    advisoryPublications: publications(f),
   };
 }
 
-/** Compact output cites the original publication; verbose lists every source. */
-function citationLines(
-  f: BatchFinding,
-  verbose: boolean,
-  width: number,
-): string[] {
-  if (!verbose) {
-    const primary = primaryPublication(
-      f.osvId,
-      f.advisoryPublications.flatMap((p) =>
-        p.originalId
-          ? [
-              {
-                advisoryId: f.osvId,
-                originalId: p.originalId,
-                sourcePublisher: p.sourcePublisher.toUpperCase(),
-                url: p.url,
-              },
-            ]
-          : [],
-      ),
-    );
-    return [`    ${sanitizeTerminalText(primary?.url ?? f.sourceUrl)}`];
-  }
-  const lines = [`    ${sanitizeTerminalText(f.sourceUrl)}`];
-  const seen = new Set([f.sourceUrl]);
-  for (const pub of f.advisoryPublications)
-    if (!seen.has(pub.url)) {
-      seen.add(pub.url);
-      lines.push(
-        ...wrapTerminalProse(
-          `    ${pub.sourcePublisher} ${pub.url}`,
-          width,
-          "      ",
-        ),
-      );
-    }
-  return lines;
+/** The single report's publication shape, keyed to the finding's own ID. */
+function publications(f: BatchFinding): AdvisoryPublication[] {
+  return f.advisoryPublications.flatMap((p) =>
+    p.originalId
+      ? [
+          {
+            advisoryId: f.osvId,
+            originalId: p.originalId,
+            sourcePublisher: p.sourcePublisher.toUpperCase(),
+            url: p.url,
+          },
+        ]
+      : [],
+  );
+}
+
+/** The shared block cites every publication; the source URL covers findings without one. */
+function sourceLines(f: BatchFinding): string[] {
+  return primaryPublication(f.osvId, publications(f))
+    ? []
+    : [`    ${sanitizeTerminalText(f.sourceUrl)}`];
 }
 
 function findingBreakdown(findings: readonly BatchFinding[]): string {
@@ -210,6 +198,7 @@ function assessmentLines(
   verbose: boolean,
   width: number,
   position: number,
+  links: AdvisoryPublicationLinks,
   excerpts?: Map<string, number>,
 ): string[] {
   // Target bodies indent under their heading; findings keep the report's own indent.
@@ -316,9 +305,10 @@ function assessmentLines(
     verbose,
     surface,
     width,
+    links,
   ).map((block, i) => [
     ...block,
-    ...citationLines(a.findings[i] as BatchFinding, verbose, width),
+    ...sourceLines(a.findings[i] as BatchFinding),
   ]);
   const tail = batchBundledLines(target.name, a, verbose).flatMap(wrap);
   const shownVerified = new Set(
@@ -388,6 +378,8 @@ export async function renderVulnerabilityBatch(
   let failed = 0;
   let checked = 0;
   const excerpts = json || verbose ? undefined : new Map<string, number>();
+  // One numbered sources section for the batch, as in single reports.
+  const links = new AdvisoryPublicationLinks();
   const results = items.map((item, i) => {
     const target = labels[i] as string;
     const heading = `[${i + 1}] ${sanitizeTerminalText(target)}`;
@@ -442,6 +434,7 @@ export async function renderVulnerabilityBatch(
         verbose,
         options.width ?? 80,
         i + 1,
+        links,
         excerpts,
       ),
     ].join("\n");
@@ -450,10 +443,13 @@ export async function renderVulnerabilityBatch(
     failed === total
       ? `Vulnerability assessments incomplete: all ${total} lookups failed.`
       : `Vulnerability assessments: ${checked}/${total} complete, ${total - checked - failed} incomplete, ${failed} failed`;
+  const sources = links.format(options.width ?? 80);
   const output = json
     ? JSON.stringify({ results })
-    : [wrapTerminalProse(summary, options.width).join("\n"), ...results].join(
-        "\n\n",
-      );
+    : [
+        wrapTerminalProse(summary, options.width).join("\n"),
+        ...results,
+        ...(sources.length ? [sources.join("\n")] : []),
+      ].join("\n\n");
   return { output, failed };
 }

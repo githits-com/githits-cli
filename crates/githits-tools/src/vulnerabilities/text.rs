@@ -348,17 +348,8 @@ impl VulnerabilityOutcome {
         if self.query.include_transitive {
             blocks.push(self.transitive_text(options, &mut links));
         }
-        if !links.0.is_empty() {
-            let mut sources = vec!["Advisory sources".to_owned()];
-            for (i, link) in links.0.iter().enumerate() {
-                sources.push(wrap_words(
-                    &format!("{} - {}", link.originals.join(", "), link.url),
-                    options.width,
-                    &format!("  [{}]", i + 1),
-                    "      ",
-                ));
-            }
-            blocks.push(sources.join("\n"));
+        if let Some(sources) = advisory_sources(&links, options.width) {
+            blocks.push(sources);
         }
         if self.query.details {
             self.sources.append_direct(&mut blocks, options.width);
@@ -723,7 +714,8 @@ impl VulnerabilityOutcome {
                         .bundled_advisories
                         .get(id)
                         .and_then(advisory_summary)
-                        .map_or_else(String::new, |value| format!(" {}", prose(value)));
+                        .map(prose)
+                        .filter(|value| !value.is_empty());
                     let score = scores.get(id.as_str()).map_or_else(String::new, |row| {
                         let band = prose(&row.band).to_ascii_lowercase().replace('_', " ");
                         let value = row
@@ -736,20 +728,16 @@ impl VulnerabilityOutcome {
                         };
                         format!(" | {band}{value}{label}")
                     });
-                    let separator = if score.is_empty() || summary.is_empty() {
-                        ""
-                    } else {
-                        " -"
-                    };
                     let refs = self
                         .bundled_advisories
                         .get(id)
                         .map(|row| links.references(row.advisory_publications.iter(), usize::MAX))
                         .unwrap_or_default();
-                    lines.push(format!(
-                        "    {}{refs}{score}{separator}{summary}",
-                        sanitize(id)
-                    ));
+                    lines.push(format!("    {}{refs}{score}", sanitize(id)));
+                    // Titles take their own row, like direct advisory blocks.
+                    if let Some(summary) = summary {
+                        lines.push(format!("      {summary}"));
+                    }
                 }
             }
             if let Some(guidance) = &self.guidance {
@@ -1083,8 +1071,26 @@ fn advisory_list(
     blocks.join("\n\n")
 }
 
-/// Batch findings reuse the report's advisory block; the batch appends its own citations.
+/// The numbered section that headline references point to.
+pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
+    if links.0.is_empty() {
+        return None;
+    }
+    let mut sources = vec!["Advisory sources".to_owned()];
+    for (i, link) in links.0.iter().enumerate() {
+        sources.push(wrap_words(
+            &format!("{} - {}", link.originals.join(", "), link.url),
+            width,
+            &format!("  [{}]", i + 1),
+            "      ",
+        ));
+    }
+    Some(sources.join("\n"))
+}
+
+/// Batch findings reuse the report's advisory blocks and publication links.
 pub(super) fn batch_advisory_blocks(
+    links: &mut Links,
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
 ) -> Vec<String> {
@@ -1094,7 +1100,7 @@ pub(super) fn batch_advisory_blocks(
         .zip(labels)
         .map(|(row, label)| {
             advisory_text(
-                &mut Links::default(),
+                links,
                 row,
                 &label,
                 label_width,
@@ -1156,7 +1162,8 @@ fn advisory_text(
     };
     let concise = matches!(style, AdvisoryStyle::Release | AdvisoryStyle::Batch)
         && row.assessment_status == "affected";
-    let citation = concise
+    // Compact concise blocks name their primary publication; others cite the sources section.
+    let citation = (concise && !options.verbose)
         .then(|| primary(&row.osv_id, &row.advisory_publications))
         .flatten();
     let mut id = sanitize(&row.osv_id);

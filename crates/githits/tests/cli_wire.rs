@@ -5641,8 +5641,10 @@ mod vulnerability_batch {
                     } else {
                         "    fixed in 4.0.6, 4.0.7, 2.5.5 (source-reported)\n"
                     };
+                    // Verbose headlines cite the shared sources section; compact names the primary.
+                    let refs = if verbose { " [1,2,3]" } else { "" };
                     assert!(
-                        text.contains(&format!("  high  GHSA-example  CVE-example\n    Request parsing error\n    GitHub's reviewed advisory lists this version as fixed, but the project's\n    own advisory still lists it as affected.\n{fixes}")),
+                        text.contains(&format!("  high  GHSA-example{refs}  CVE-example\n    Request parsing error\n    GitHub's reviewed advisory lists this version as fixed, but the project's\n    own advisory still lists it as affected.\n{fixes}")),
                         "{text}"
                     );
                     let none = if verbose {
@@ -5656,13 +5658,19 @@ mod vulnerability_batch {
                         )),
                         "{text}"
                     );
-                    assert!(text.contains("https://example.org/original"));
+                    let primary = if verbose {
+                        "  [3] GHSA-example (GITHUB_PROJECT) - https://example.org/original"
+                    } else {
+                        "    GITHUB_PROJECT  https://example.org/original\n"
+                    };
+                    assert!(text.contains(primary), "{text}");
+                    // The unknown finding has no citable publication, so its source URL stays.
                     assert_eq!(
                         text.matches("https://example.org/source").count(),
                         if verbose { 2 } else { 1 }
                     );
                     assert_eq!(text.contains("https://example.org/alias"), verbose);
-                    assert_eq!(text.contains("https://example.org/no-id"), verbose);
+                    assert!(!text.contains("https://example.org/no-id"));
                     assert_eq!(
                         text.contains("unresolved: GHSA-example. Uncertain range Check upstream"),
                         verbose
@@ -5973,7 +5981,7 @@ mod vulnerability_batch {
                     assert!(text.contains(expected), "{text}");
                 }
                 let check = text.find("1 unresolved advisory check").unwrap();
-                let finding = text.find("GHSA-example  [unknown]").unwrap();
+                let finding = text.find("GHSA-example [1]  [unknown]").unwrap();
                 assert!(
                     text.find(SPECS[1]).unwrap() < check && check < finding,
                     "{text}"
@@ -6249,8 +6257,12 @@ mod vulnerability_batch {
             "{text}"
         );
         assert!(!text.contains("summary available"));
-        assert_eq!(text.matches("https://example.org/source").count(), 30);
-        assert_eq!(text.matches("https://example.org/advisory").count(), 28);
+        // Each publication is listed once in the batch's sources section; a finding
+        // without one keeps its own source URL.
+        assert_eq!(text.matches("https://example.org/source").count(), 2);
+        assert_eq!(text.matches("https://example.org/advisory").count(), 1);
+        assert_eq!(text.matches("GHSA-example [1]  CVE-example").count(), 1);
+        assert_eq!(text.matches("GHSA-example [2]  CVE-example").count(), 28);
         assert!(text.contains("    aliases      CVE-example"), "{text}");
     }
 

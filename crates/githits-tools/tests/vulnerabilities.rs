@@ -227,7 +227,7 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         None,
         true,
     );
-    let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
+    let api = Fixture::new([Ok(regular.clone()), Ok(combined.clone())]);
     let mut expanded = input("npm:fixture@2", Format::Json);
     expanded.verbose = Some(true);
     let report = expanded.prepare().unwrap().run(&api).await.unwrap().json();
@@ -282,6 +282,22 @@ async fn separates_regular_and_bundled_rows_and_joins_only_group_ids() {
         assert_eq!(calls[1].bundled_only, Some(true));
         assert_eq!(calls[1].version.as_deref(), Some("2.0.0"));
     }
+    let api = Fixture::new([Ok(regular.clone()), Ok(combined)]);
+    let mut text = input("npm:fixture@2", Format::Text);
+    text.verbose = Some(true);
+    let text = text.prepare().unwrap().run(&api).await.unwrap().text(
+        githits_tools::VulnerabilityTextOptions {
+            syntax: githits_tools::VulnerabilitySyntax::Cli,
+            verbose: true,
+            color: false,
+            width: 80,
+        },
+    );
+    // Bundled advisory titles take their own row, like direct findings.
+    assert!(
+        text.contains("    bundled | unscored\n      Finding summary\n"),
+        "{text}"
+    );
 
     let compact = Fixture::new([Ok(regular)]);
     let report = input("npm:fixture@2", Format::Json)

@@ -565,7 +565,7 @@ it("keeps vulnerability comparison gaps separate from changed package evidence",
     { verbose: true },
   );
   expect(bundledWithSource).toContain(
-    "    GO-2025-0001 [1] | unscored - Summary",
+    "    GO-2025-0001 [1] | unscored\n      Summary",
   );
   expect(compareVulnerabilityText(bundled, bundledWithSource)).toEqual({
     known: [],

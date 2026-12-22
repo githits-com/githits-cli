@@ -643,6 +643,10 @@ describe("ordinary package and Related output", () => {
       verbose: true,
       terminalWidth: 40,
     });
+    // Bundled advisory titles take their own row, like direct findings.
+    expect(verbose).toContain(
+      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      File: package/bin/second",
+    );
     expect(verbose).toContain(
       "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
     );

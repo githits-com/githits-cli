@@ -229,13 +229,15 @@ including any vcpkg revision, or null when unconfirmed. A finding owns its
 and separates source-reported fixes from verified package upgrades. Text
 uses the TypeScript batch layout: an indented body per target and the
 single-report advisory block (`batch_advisory_blocks`) for each finding, which
-states a missing fix on every finding. CLI text adds a `githits vulns` lookup
+states a missing fix on every finding and shares one publication `Links`
+section across the batch. CLI text adds a `githits vulns` lookup
 row to unresolved advisory checks.
 Each publication retains its `originalId`,
-`sourcePublisher` and `url`. Compact text shows one publisher URL per
-finding, preferring the representative ID and then a non-OSV publication.
-Verbose text includes the source URL, distinct publication URLs, aliases and
-coverage gap reasons. Missing scores are labeled unrated. Whole scores use
+`sourcePublisher` and `url`. Compact affected findings name one publication,
+preferring the representative ID and then a non-OSV publication. Other
+findings, and every finding in verbose text, reference the batch's
+`Advisory sources` section. The source URL appears only for a finding without
+a citable publication. Verbose text adds aliases and coverage gap reasons. Missing scores are labeled unrated. Whole scores use
 integer JSON numbers. Coverage gaps keep their own advisory IDs.
 The batch endpoint owns distinct advisory counts across installed versions
 of each bundled component. Text separates those summaries and candidate

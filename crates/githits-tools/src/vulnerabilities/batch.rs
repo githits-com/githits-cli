@@ -2,15 +2,16 @@ use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     project::severity_band,
     text::{
-        batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
-        upgrade_review_action, verbose_coverage_gaps, wrap_words,
+        advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
+        upgrade_review_action, verbose_coverage_gaps,
     },
 };
 use crate::format::sanitize;
+use crate::publications::{Links, primary};
 use crate::{Target, ToolError, has_retry_guidance, wrap_terminal_prose};
 use githits_api::{
     VulnerabilityAdvisory, VulnerabilityAssessment, VulnerabilityBatchApi, VulnerabilityFinding,
-    VulnerabilityProblem, VulnerabilityResult, VulnerabilityTarget,
+    VulnerabilityProblem, VulnerabilityPublication, VulnerabilityResult, VulnerabilityTarget,
 };
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -213,6 +214,8 @@ impl VulnerabilityBatchOutcome<'_> {
         };
         let wrap = |line: &str| wrap_terminal_prose(line, options.width);
         let mut output = vec![wrap(&summary)];
+        // One numbered sources section for the batch, as in single reports.
+        let mut links = Links::default();
         for (
             index,
             BatchItem {
@@ -244,7 +247,17 @@ impl VulnerabilityBatchOutcome<'_> {
                 }
                 Ok(assessment) => assessment,
             };
-            output.extend(target_body(target, package_name, assessment, options));
+            output.extend(target_body(
+                &mut links,
+                target,
+                package_name,
+                assessment,
+                options,
+            ));
+        }
+        if let Some(sources) = advisory_sources(&links, options.width) {
+            output.push(String::new());
+            output.push(sources);
         }
         output.join("\n")
     }
@@ -254,6 +267,7 @@ const BATCH_INDENT: &str = "  ";
 
 /// One target's body: indented prose, then the shared advisory blocks, then guidance.
 fn target_body(
+    links: &mut Links,
     target: &str,
     package_name: &str,
     assessment: &VulnerabilityAssessment,
@@ -332,13 +346,17 @@ fn target_body(
         .iter()
         .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
         .collect();
-    let findings: Vec<_> = batch_advisory_blocks(&rows, options)
+    let findings: Vec<_> = batch_advisory_blocks(links, &rows, options)
         .into_iter()
+        .zip(&rows)
         .zip(&assessment.findings)
-        .map(|(block, finding)| {
-            let mut block = vec![block];
-            block.extend(citation_lines(finding, options));
-            block.join("\n")
+        .map(|((block, row), finding)| {
+            // The shared block cites every publication; the source URL covers the rest.
+            if primary(&row.osv_id, &row.advisory_publications).is_some() {
+                block
+            } else {
+                format!("{block}\n    {}", sanitize(&finding.source_url))
+            }
         })
         .collect();
     let mut tail: Vec<_> = batch_bundled_lines(package_name, assessment, options.verbose)
@@ -422,7 +440,16 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
     VulnerabilityAdvisory {
         assessment_complete: Some(finding.assessment_complete),
         evidence: None,
-        advisory_publications: Vec::new(),
+        advisory_publications: finding
+            .advisory_publications
+            .iter()
+            .filter(|p| !p.original_id.is_empty())
+            .map(|p| VulnerabilityPublication {
+                advisory_id: p.original_id.clone(),
+                source: p.source_publisher.clone(),
+                advisory_url: p.url.clone(),
+            })
+            .collect(),
         osv_id: finding.osv_id.clone(),
         summary: finding.summary.as_deref().map(prose),
         severity_score: finding.severity_score,
@@ -444,38 +471,6 @@ fn batch_advisory(finding: &VulnerabilityFinding, disputed: bool) -> Vulnerabili
         withdrawn_at: None,
         verified_source_fix: None,
     }
-}
-
-/// Compact output cites the original publication; verbose lists every source.
-fn citation_lines(
-    finding: &VulnerabilityFinding,
-    options: VulnerabilityTextOptions,
-) -> Vec<String> {
-    if !options.verbose {
-        let primary = crate::publications::primary_by(
-            &finding.osv_id,
-            finding
-                .advisory_publications
-                .iter()
-                .filter(|p| !p.original_id.is_empty()),
-            |p| (&p.original_id, &p.source_publisher, &p.url),
-        );
-        let url = primary.map_or(&finding.source_url, |p| &p.url);
-        return vec![format!("    {}", sanitize(url))];
-    }
-    let mut lines = vec![format!("    {}", sanitize(&finding.source_url))];
-    let mut seen = HashSet::from([&finding.source_url]);
-    for publication in &finding.advisory_publications {
-        if seen.insert(&publication.url) {
-            lines.push(wrap_words(
-                &format!("{} {}", publication.source_publisher, publication.url),
-                options.width,
-                "    ",
-                "      ",
-            ));
-        }
-    }
-    lines
 }
 
 fn finding_breakdown(findings: &[VulnerabilityFinding]) -> String {
@@ -726,7 +721,7 @@ mod tests {
                 "    Code injection through templates in a deliberately long",
                 "    advisory title",
                 "    fixed in 2.0.0, 2.0.1 (source-reported)",
-                "    https://project.example/GHSA-high",
+                "    GITHUB_PROJECT  https://project.example/GHSA-high",
                 "",
                 "  medium  GHSA-medium",
                 "    ReDoS",
@@ -748,20 +743,24 @@ mod tests {
         assert!(lines.contains(&"  Details: githits vulns CVE-gap"));
         let high = lines
             .iter()
-            .position(|line| *line == "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias")
+            .position(|line| *line == "  high    GHSA-high [1]  CVE-high, CVE-high-2, +1 alias")
             .unwrap();
+        // Verbose blocks cite the single report's sources section instead of URLs.
         assert_eq!(
-            lines[high + 1..high + 9],
+            lines[high + 1..high + 7],
             [
                 "    Code injection through templates in a deliberately long",
                 "    advisory title",
                 "    fixed in     2.0.0, 2.0.1 (source-reported)",
                 "    aliases      CVE-high, CVE-high-2, CVE-high-3",
                 "    severity     8.1 (CVSS)",
-                "    https://osv.example/GHSA-high",
-                "    github_project https://project.example/GHSA-high",
                 "",
             ]
         );
+        assert!(lines.contains(&"    https://osv.example/GHSA-medium"));
+        assert!(!verbose.contains("https://osv.example/GHSA-high"));
+        assert!(verbose.ends_with(
+            "\n\nAdvisory sources\n  [1] GHSA-high (GITHUB_PROJECT) -\n      https://project.example/GHSA-high"
+        ));
     }
 }

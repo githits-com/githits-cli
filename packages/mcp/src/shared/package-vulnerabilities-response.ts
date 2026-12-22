@@ -2259,13 +2259,13 @@ function formatBundledArtifacts(
         id,
         advisory.advisoryPublications,
       );
-      const summary = advisory.summary
-        ? `${advisory.severityBand ? " - " : "  "}${sanitizeProse(advisory.summary)}`
-        : "";
       const score = advisory.severityBand
         ? ` | ${wording(advisory.severityBand)}${advisory.severityScore == null ? "" : ` ${advisory.severityScore}`}${advisory.severityType === "SEVERITY_LABEL" ? " (publisher label)" : ""}`
         : "";
-      lines.push(`    ${sanitizeIdentity(id)}${reference}${score}${summary}`);
+      lines.push(`    ${sanitizeIdentity(id)}${reference}${score}`);
+      // Titles take their own row, like direct advisory blocks.
+      const summary = advisory.summary ? sanitizeProse(advisory.summary) : "";
+      if (summary) lines.push(`      ${summary}`);
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -2911,12 +2911,8 @@ function formatAdvisoryList(
       releaseCheck &&
       !!advisory.fixEvidence &&
       advisory.assessmentComplete !== false;
-    const primary =
-      concise && advisory.id
-        ? primaryPublication(advisory.id, advisory.advisoryPublications)
-        : undefined;
     lines.push(
-      ...formatAdvisoryLines(
+      ...citedAdvisoryLines(
         advisory,
         labelWidth,
         verbose,
@@ -2924,28 +2920,10 @@ function formatAdvisoryList(
         rangeLimit,
         surface,
         terminalWidth,
-        primary
-          ? ""
-          : publicationLinks.references(
-              advisory.id,
-              advisory.advisoryPublications,
-            ),
+        publicationLinks,
         concise,
       ),
     );
-    if (primary) {
-      const alias =
-        primary.originalId !== advisory.id
-          ? ` ${sanitizeIdentity(primary.originalId)}`
-          : "";
-      lines.push(
-        ...wrapTerminalProse(
-          `    ${sanitizeIdentity(primary.sourcePublisher)}${alias}  ${primary.url}`,
-          normaliseTerminalWidth(terminalWidth),
-          "      ",
-        ),
-      );
-    }
     lines.push("");
   }
   const hidden = advisories.length - renderedAdvisories.length;
@@ -2960,12 +2938,60 @@ function formatAdvisoryList(
   return lines.join("\n").trimEnd();
 }
 
-/** Batch findings reuse the report's advisory block and append their own citations. */
+/**
+ * One advisory block with its sources: a compact concise block names its
+ * primary publication; any other block cites the shared sources section.
+ */
+function citedAdvisoryLines(
+  advisory: LeanAdvisory,
+  labelWidth: number,
+  verbose: boolean,
+  useColors: boolean,
+  rangeLimit: number,
+  surface: VulnerabilitiesTextSurface,
+  terminalWidth: number | undefined,
+  links: AdvisoryPublicationLinks,
+  concise: boolean,
+): string[] {
+  const primary =
+    concise && !verbose && advisory.id
+      ? primaryPublication(advisory.id, advisory.advisoryPublications)
+      : undefined;
+  const lines = formatAdvisoryLines(
+    advisory,
+    labelWidth,
+    verbose,
+    useColors,
+    rangeLimit,
+    surface,
+    terminalWidth,
+    primary ? "" : links.references(advisory.id, advisory.advisoryPublications),
+    concise,
+  );
+  if (primary) {
+    const alias =
+      primary.originalId !== advisory.id
+        ? ` ${sanitizeIdentity(primary.originalId)}`
+        : "";
+    // The URL keeps the line when it fits; otherwise it takes its own row.
+    const label = `    ${sanitizeIdentity(primary.sourcePublisher)}${alias}`;
+    const line = `${label}  ${primary.url}`;
+    lines.push(
+      ...(measureTerminalWidth(line) <= normaliseTerminalWidth(terminalWidth)
+        ? [line]
+        : [label, `      ${primary.url}`]),
+    );
+  }
+  return lines;
+}
+
+/** Batch findings reuse the report's advisory blocks and publication links. */
 export function formatAdvisoryBlocks(
   rows: readonly { advisory: LeanAdvisory; concise: boolean }[],
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number,
+  links: AdvisoryPublicationLinks,
 ): string[][] {
   const labelWidth = Math.max(
     0,
@@ -2973,7 +2999,7 @@ export function formatAdvisoryBlocks(
   );
   const rangeLimit = resolveAffectedRangesLimit(terminalWidth);
   return rows.map(({ advisory, concise }) =>
-    formatAdvisoryLines(
+    citedAdvisoryLines(
       advisory,
       labelWidth,
       verbose,
@@ -2981,7 +3007,7 @@ export function formatAdvisoryBlocks(
       rangeLimit,
       surface,
       terminalWidth,
-      "",
+      links,
       concise,
     ),
   );
