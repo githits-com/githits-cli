@@ -2973,6 +2973,157 @@ it.each([
   },
 );
 
+it("shows the backend analysis only where it changes the reading, in full when verbose", () => {
+  const report = zeroVulnsFixture();
+  const claim = {
+    sourcePublisher: "OSV",
+    origin: "PUBLISHED",
+    kind: "AFFECTED_VERSIONS",
+    implies: "AFFECTED",
+    commitSha: null,
+    commitUrl: null,
+    fixCheck: null,
+    containedInSource: null,
+  };
+  const ruledOut = {
+    ...claim,
+    id: "fix",
+    sourceId: "CVE-ruled",
+    sourceUrl: "https://example.test/cve-ruled.json",
+    origin: "DERIVED",
+    kind: "FIX_COMMIT",
+    commitSha: "5".repeat(40),
+    commitUrl: "https://example.test/commit/5",
+    implies: "NON_AFFECTING",
+    fixCheck: "RULED_OUT",
+    containedInSource: true,
+  };
+  const range = {
+    ...claim,
+    id: "range",
+    sourceId: "GHSA-ruled",
+    sourceUrl: "https://example.test/ghsa-ruled",
+    versionRange: ">=1.0.0 <1.0.1",
+  };
+  const backport = {
+    ...ruledOut,
+    id: "backport",
+    sourceId: "CVE-backport",
+    origin: "PUBLISHED",
+    fixCheck: "CONSISTENT",
+    commitSha: "7".repeat(40),
+    commitUrl: "https://example.test/commit/7",
+  };
+  const psf = {
+    ...range,
+    id: "psf",
+    sourcePublisher: "PSF",
+    sourceId: "PSF-1",
+    sourceUrl: "https://example.test/psf-1",
+    versionRange: "<1.0.2",
+  };
+  const subject = {
+    packageVersion: "1.0.0",
+    sourceCommitSha: "6".repeat(40),
+    sourceCommitUrl: "https://example.test/commit/6",
+  };
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 1,
+    nonAffectingVulnerabilityCount: 1,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-ruled",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+        analysis: {
+          ...subject,
+          conclusion: "AFFECTED",
+          reasonCode: "LINKED_COMMIT_IS_NOT_THE_FIX",
+          reason:
+            "Package version 1.0.0 at source commit 66666666 is affected. Commit 55555555 was already in it.",
+          claims: [range, ruledOut],
+          conflicts: [
+            {
+              kind: "RANGE_AND_COMMIT_DISAGREE",
+              claims: [range, ruledOut],
+              decidedByClaimId: "range",
+              reason: "The published range includes package version 1.0.0.",
+            },
+          ],
+          openChecks: [],
+        },
+      },
+      {
+        osvId: "CVE-backport",
+        assessmentStatus: "NON_AFFECTING",
+        affectsInspectedVersion: false,
+        analysis: {
+          ...subject,
+          conclusion: "NOT_AFFECTED",
+          reasonCode: "FIX_COMMIT_CONTAINED",
+          reason:
+            "Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it.",
+          claims: [psf, backport],
+          conflicts: [
+            {
+              kind: "RANGE_AND_COMMIT_DISAGREE",
+              claims: [psf, backport],
+              decidedByClaimId: "backport",
+              reason: "The fix commit is in the source commit.",
+            },
+          ],
+          openChecks: [],
+        },
+      },
+    ],
+  };
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+  const block = (id: string, from: string): string =>
+    flat(from.slice(from.indexOf(`${id}`)).split("\n\n")[0] ?? "");
+  const compact = formatPackageVulnerabilitiesTerminal(report);
+  // A ruled-out link beside an affected verdict adds nothing to act on.
+  expect(block("GHSA-ruled", compact)).not.toMatch(
+    /analysis|conflict|55555555/,
+  );
+  expect(block("CVE-backport", compact)).toContain(
+    "analysis Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it. conflict PSF-1 (PSF) says affected: range <1.0.2; CVE-backport (OSV) says not affected: fix commit 77777777, consistent with the fix boundary, in source commit 66666666. Decided by CVE-backport (OSV) fix commit 77777777",
+  );
+  expect(compact).not.toContain("https://example.test/commit/");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(block("GHSA-ruled", verbose)).toContain(
+    "- CVE-ruled (OSV, derived) says not affected: fix commit 55555555, ruled out as the fix, in source commit 66666666 https://example.test/commit/5 https://example.test/cve-ruled.json",
+  );
+  expect(block("GHSA-ruled", verbose)).toContain(
+    "- GHSA-ruled (OSV, published) says affected: range >=1.0.0 <1.0.1 [decided]",
+  );
+  const payload = JSON.parse(
+    JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
+  );
+  const ruled = payload.advisories.find(
+    (row: { id: string }) => row.id === "GHSA-ruled",
+  );
+  // JSON keeps every value and drops only nulls and empty lists.
+  expect(ruled.analysis.claims[1]).toEqual({
+    id: "fix",
+    sourcePublisher: "OSV",
+    sourceId: "CVE-ruled",
+    sourceUrl: "https://example.test/cve-ruled.json",
+    origin: "DERIVED",
+    kind: "FIX_COMMIT",
+    commitSha: "5".repeat(40),
+    commitUrl: "https://example.test/commit/5",
+    implies: "NON_AFFECTING",
+    fixCheck: "RULED_OUT",
+    containedInSource: true,
+  });
+  expect(ruled.analysis).not.toHaveProperty("openChecks");
+  expect(ruled.analysis.conflicts[0].decidedByClaimId).toBe("range");
+});
+
 it("distinguishes a bound from an explicit fix and keeps independent findings", () => {
   const report = zeroVulnsFixture();
   report.package = { registry: "NPM", name: "axios", version: "1.21.0" };
@@ -3027,118 +3178,6 @@ it("distinguishes a bound from an explicit fix and keeps independent findings", 
   const withFix = formatPackageVulnerabilitiesTerminal(report);
   expect(withFix).toContain("1.22.0 (source-reported)");
   expect(withFix).not.toContain("Upgrade targets unverified");
-});
-
-it("shows linked changes in compact text only on open findings and on every finding in verbose text", () => {
-  const report = zeroVulnsFixture();
-  const sha = "1".repeat(40);
-  const containedChanges = {
-    inspectedCommitSha: "2".repeat(40),
-    items: [
-      {
-        kind: "LINKED_COMMIT",
-        sourceId: "GHSA-linked",
-        referenceRole: "PATCH",
-        linkedCommitSha: sha,
-        containedCommitSha: sha,
-        commitUrl: "https://example.test/commit/1",
-      },
-    ],
-    openChecks: [],
-  };
-  report.security = {
-    ...report.security!,
-    coverageGaps: [
-      {
-        check: "release_source",
-        reason: "source_unavailable",
-        message: "Release evidence unavailable",
-        nextStep: "Check the advisories.",
-      },
-    ],
-    affectedVulnerabilityCount: 1,
-    vulnerabilities: [
-      {
-        osvId: "GHSA-affected",
-        assessmentStatus: "AFFECTED",
-        affectsInspectedVersion: true,
-        containedChanges,
-      },
-      {
-        osvId: "GHSA-unknown",
-        assessmentStatus: "UNKNOWN",
-        containedChanges: {
-          ...containedChanges,
-          openChecks: [{ code: "BACKPORT_PENDING" }],
-        },
-      },
-      {
-        osvId: "GHSA-nonaffected",
-        assessmentStatus: "NON_AFFECTING",
-        affectsInspectedVersion: false,
-        containedChanges,
-      },
-      {
-        osvId: "GHSA-empty",
-        assessmentStatus: "UNKNOWN",
-        containedChanges: null,
-      },
-    ],
-  };
-  const sentence =
-    "npm clean 1.0.0 source (commit 22222222) contains commit 11111111, which GHSA-linked marks as a patch";
-  const flat = (text: string): string => text.replace(/\s+/g, " ");
-  const text = formatPackageVulnerabilitiesTerminal(report);
-  const block = (id: string, from: string): string =>
-    from.slice(from.indexOf(id)).split("\n\n")[0] ?? "";
-  // Beside an affected verdict a patch-marked change would read as a fix.
-  expect(flat(block("GHSA-affected", text))).not.toContain("linked");
-  expect(flat(block("GHSA-unknown", text))).toContain(`linked ${sentence}.`);
-  expect(flat(text).match(/contains commit/g)).toHaveLength(1);
-  // Open checks and links stay in verbose text; compact gaps keep their place.
-  expect(text).not.toContain("Still checking");
-  expect(text).not.toContain(containedChanges.items[0]!.commitUrl);
-  expect(text.indexOf("Release evidence unavailable")).toBeLessThan(
-    text.indexOf("GHSA-affected"),
-  );
-  expect(text).toContain("none reported");
-  const verbose = formatPackageVulnerabilitiesTerminal(report, {
-    verbose: true,
-  });
-  expect(flat(block("GHSA-affected", verbose))).toContain(
-    `linked ${sentence}, but this version still matches the advisory. ${containedChanges.items[0]!.commitUrl}`,
-  );
-  expect(flat(block("GHSA-unknown", verbose))).toContain(
-    "linked Still checking whether npm clean 1.0.0 source (commit 22222222) contains the linked change.",
-  );
-  expect(verbose).toContain(
-    `                 ${containedChanges.items[0]!.commitUrl}\n`,
-  );
-  const payload = JSON.parse(
-    JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
-  );
-  expect(payload.advisories).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        id: "GHSA-affected",
-        fixEvidence: "not_reported",
-        containedChanges: {
-          items: [
-            {
-              kind: "LINKED_COMMIT",
-              referenceRole: "PATCH",
-              containedCommitSha: sha,
-              commitUrl: containedChanges.items[0]!.commitUrl,
-              sourceId: "GHSA-linked",
-            },
-          ],
-        },
-      }),
-    ]),
-  );
-  expect(
-    payload.advisories.find((row: { id: string }) => row.id === "GHSA-empty"),
-  ).not.toHaveProperty("containedChanges");
 });
 
 it("does not turn a missing security object into a negative assessment", () => {

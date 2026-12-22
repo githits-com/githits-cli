@@ -111,126 +111,72 @@ function assertRecord(
   );
 }
 
-/** Validate optional containment evidence on any visible finding. */
-export function assertContainedChangeFindings(
-  rows: unknown,
-  verbose = false,
-): void {
+/**
+ * Validate the backend analysis on any visible finding. Compact JSON omits
+ * the per-finding claim list and source commit; full JSON keeps both. Every
+ * conflict names its claims, and a deciding claim must be one of them.
+ */
+export function assertFindingAnalysis(rows: unknown, full = false): void {
   if (rows === undefined) return;
   assert(Array.isArray(rows), "expected advisory findings");
-  const isSha = (value: unknown): boolean =>
-    typeof value === "string" && /^(?:[\da-f]{40}|[\da-f]{64})$/i.test(value);
   for (const row of rows) {
     assertRecord(row, "advisory finding");
-    for (const field of [
-      "containedChanges",
-      "currentContainedChanges",
-      "targetContainedChanges",
-    ]) {
-      const changes = row[field];
-      if (changes === undefined) continue;
-      assertRecord(changes, field);
-      assert(Object.keys(changes).length > 0, `${field}: empty evidence`);
-      if (changes.inspectedCommitSha !== undefined)
+    const analysis = row.analysis;
+    if (analysis === undefined) continue;
+    assertRecord(analysis, "finding analysis");
+    assert(
+      ["AFFECTED", "NOT_AFFECTED", "UNRESOLVED"].includes(
+        String(analysis.conclusion),
+      ) &&
+        typeof analysis.reasonCode === "string" &&
+        typeof analysis.reason === "string" &&
+        analysis.reason.length > 0,
+      "analysis: missing conclusion or reason",
+    );
+    assert(
+      !JSON.stringify(analysis).includes(":null"),
+      "analysis: null field in JSON",
+    );
+    if (!full)
+      assert(
+        !("claims" in analysis) && !("sourceCommitUrl" in analysis),
+        "analysis: compact JSON carries the full claim list",
+      );
+    else if (analysis.claims !== undefined)
+      assert(
+        Array.isArray(analysis.claims) && analysis.claims.length > 0,
+        "analysis: empty claims",
+      );
+    for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
+      assertRecord(conflict, "analysis conflict");
+      assert(
+        Array.isArray(conflict.claims) &&
+          conflict.claims.length > 0 &&
+          typeof conflict.reason === "string",
+        "analysis: conflict without claims or reason",
+      );
+      const ids = conflict.claims.map((claim: unknown) => {
+        assertRecord(claim, "conflict claim");
         assert(
-          verbose && isSha(changes.inspectedCommitSha),
-          `${field}: invalid inspected commit`,
+          typeof claim.sourceId === "string" &&
+            typeof claim.sourcePublisher === "string" &&
+            typeof claim.origin === "string" &&
+            typeof claim.implies === "string",
+          "analysis: claim without source or implication",
         );
-      if (changes.items !== undefined) {
-        assert(
-          Array.isArray(changes.items) && changes.items.length > 0,
-          `${field}: empty items`,
-        );
-        for (const item of changes.items) {
-          assertRecord(item, `${field} item`);
-          assert(
-            isSha(item.containedCommitSha) &&
-              (verbose
-                ? isSha(item.linkedCommitSha)
-                : item.linkedCommitSha === undefined ||
-                  (isSha(item.linkedCommitSha) &&
-                    item.linkedCommitSha !== item.containedCommitSha)),
-            `${field}: invalid item revisions`,
-          );
-          for (const key of ["kind", "referenceRole", "commitUrl"])
-            assert(typeof item[key] === "string", `${field}: missing ${key}`);
-          for (const key of ["sourcePublisher", "sourceUrl", "referenceUrl"])
-            assert(
-              verbose ? typeof item[key] === "string" : item[key] === undefined,
-              `${field}: unexpected ${key} projection`,
-            );
-          assert(
-            verbose
-              ? typeof item.sourceId === "string"
-              : item.sourceId === undefined ||
-                  (typeof item.sourceId === "string" &&
-                    item.sourceId !== (row.osvId ?? row.id)),
-            `${field}: unexpected source ID projection`,
-          );
-          assert(
-            item.backportUrl === undefined ||
-              typeof item.backportUrl === "string",
-            `${field}: invalid backportUrl`,
-          );
-        }
-      }
-      if (changes.openChecks !== undefined) {
-        assert(
-          Array.isArray(changes.openChecks) && changes.openChecks.length > 0,
-          `${field}: empty checks`,
-        );
-        for (const check of changes.openChecks) {
-          assertRecord(check, `${field} check`);
-          assert(
-            typeof check.code === "string",
-            `${field}: missing check code`,
-          );
-          assert(
-            verbose
-              ? typeof check.sourcePublisher === "string"
-              : check.sourcePublisher === undefined,
-            `${field}: unexpected check publisher projection`,
-          );
-          assert(
-            verbose
-              ? typeof check.sourceId === "string"
-              : check.sourceId === undefined ||
-                  (typeof check.sourceId === "string" &&
-                    check.sourceId !== (row.osvId ?? row.id)),
-            `${field}: unexpected check source ID projection`,
-          );
-          assert(
-            check.linkedCommitSha === undefined ||
-              (verbose && isSha(check.linkedCommitSha)),
-            `${field}: invalid check revision`,
-          );
-          assert(
-            check.referenceUrl === undefined ||
-              (verbose && typeof check.referenceUrl === "string"),
-            `${field}: unexpected check reference projection`,
-          );
-          assert(
-            check.retryAt === undefined || typeof check.retryAt === "string",
-            `${field}: invalid check retryAt`,
-          );
-        }
-      }
+        return claim.id;
+      });
+      assert(
+        conflict.decidedByClaimId === undefined ||
+          ids.includes(conflict.decidedByClaimId),
+        "analysis: deciding claim is not in its conflict",
+      );
+    }
+    for (const check of (analysis.openChecks ?? []) as unknown[]) {
+      assertRecord(check, "analysis check");
+      assert(typeof check.code === "string", "analysis: check without code");
     }
   }
-}
-
-/** Review JSON nests observations on the version sides and detailed deltas. */
-export function assertUpgradeContainedChangeFindings(
-  security: unknown,
-  verbose = false,
-): void {
-  assertRecord(security, "upgrade review security");
-  for (const side of [security.current, security.target]) {
-    if (side && typeof side === "object" && "advisories" in side)
-      assertContainedChangeFindings(side.advisories, verbose);
-  }
-  for (const section of ["added", "removed", "notAddressed"])
-    assertContainedChangeFindings(security[section], verbose);
 }
 
 function assertTransitiveVulnerabilityText(
@@ -1563,7 +1509,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
-    assertContainedChangeFindings(row.assessment.findings);
+    assertFindingAnalysis(row.assessment.findings);
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -1588,7 +1534,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns json",
   );
   assertRecord(vulnsJson, "pkg_vulns json");
-  assertContainedChangeFindings(vulnsJson.advisories);
+  assertFindingAnalysis(vulnsJson.advisories);
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
@@ -1627,7 +1573,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
-  assertContainedChangeFindings(verboseVulns.advisories, true);
+  assertFindingAnalysis(verboseVulns.advisories, true);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -1999,7 +1945,6 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   const compactRow = compactUpgrade.reviews[0];
   assertRecord(compactRow, "compact review");
-  assertUpgradeContainedChangeFindings(compactRow.security);
   assertRecord(compactRow.changelog, "compact changes");
   const compactStatements = compactRow.changelog.statements;
   assertRecord(compactStatements, "compact statements");
@@ -2032,7 +1977,6 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     | Record<string, unknown>
     | undefined;
   assert(firstUpgradeReview, "pkg_upgrade_review json missing first review");
-  assertUpgradeContainedChangeFindings(firstUpgradeReview.security, true);
   assertRecord(firstUpgradeReview.changelog, "pkg_upgrade_review changelog");
   assert(
     !("riskItems" in firstUpgradeReview.changelog),

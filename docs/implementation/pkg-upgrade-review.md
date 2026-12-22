@@ -411,23 +411,6 @@ advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
 Security page bounds are independent of statement selection.
 
-Contained advisory changes belong to the release on which they were observed.
-Review text follows the vulnerability report rules and names the exact side,
-for example `npm tar 7.5.1 source (commit 64728e88) contains ...`. A delta row
-affects the side it binds evidence to (current for fixed and retained rows,
-target for added rows); a retained row is open on the target unless the target
-advisory list confirms it. Compact text shows a linked line only for
-observations open on their side: inline under a displayed finding, otherwise
-as `ID: ...` lines after the preview, at most two plus a verbose pointer.
-Verbose text shows every observation and per-finding open checks as `linked`
-rows under each finding, and states when that side still matches the advisory.
-In compact JSON, each side's `advisories` list contains its advisory IDs and
-the compact `containedChanges` projection used by vulnerability reports.
-Verbose JSON preserves `currentContainedChanges`
-and `targetContainedChanges` on the corresponding version and delta rows.
-Shared advisories can carry observations for both releases. These observations
-leave the comparison's affectedness and fix assessment independent.
-
 Verbose review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's

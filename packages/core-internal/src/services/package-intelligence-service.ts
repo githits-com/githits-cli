@@ -54,13 +54,8 @@ import {
   isGraphQLSchemaMismatchError,
 } from "./client-update-required-error.js";
 import type { CodeIndexState } from "./code-navigation-service.js";
-import {
-  type AdvisoryContainedChanges,
-  advisoryContainedChangesSchema,
-  containedChangesSelection,
-  isUnavailableContainedChange,
-} from "./contained-changes.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
+import type { VulnerabilityFindingAnalysis } from "./finding-analysis.js";
 import {
   AuthenticationError,
   isTokenRefreshableError,
@@ -313,8 +308,6 @@ export interface PackageSummary {
 }
 
 export interface PackageVulnerabilitiesParams {
-  /** Compact containment while fetching full source reports. */
-  containedChangesView?: "compact-json";
   /** Select upstream evidence for the single-report host projection. */
   bundledGuidanceView?: "text" | "json";
   /** Opt in to full current OSV explanations on bounded direct advisory pages. */
@@ -358,7 +351,8 @@ export interface PackageVersionIdentity {
 }
 
 export interface VulnerabilityDetail {
-  containedChanges?: AdvisoryContainedChanges | null;
+  /** Backend conclusion for an inspected package version; null otherwise. */
+  analysis?: VulnerabilityFindingAnalysis | null;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -544,8 +538,6 @@ export interface PackageUpgradeReviewPackageParams {
 
 export interface PackageUpgradeReviewParams {
   verbose?: boolean;
-  /** Evidence projection for a compact JSON review using the detailed provider. */
-  containedChangesView?: "compact-json";
   /** Host projection; compact batch text skips statement retrieval entirely. */
   changelogView?: "text" | "json" | "triage";
   /** CLI and MCP always supply the effective selection. */
@@ -560,8 +552,6 @@ export interface PackageUpgradeReviewParams {
 }
 
 export interface PackageUpgradeAdvisorySummary {
-  currentContainedChanges?: AdvisoryContainedChanges | null;
-  targetContainedChanges?: AdvisoryContainedChanges | null;
   advisoryPublications?: AdvisoryPublication[];
   assessmentStatus?: string;
   assessmentReasons?: string[];
@@ -748,10 +738,6 @@ export interface PackageUpgradeReview {
   unknownDetails?: PackageUpgradeUnknownEvidence[];
 }
 
-type PackageUpgradeSummaryAdvisory<
-  Side extends "currentContainedChanges" | "targetContainedChanges",
-> = Pick<PackageUpgradeAdvisorySummary, "id" | Side> & { aliases?: string[] };
-
 /** Reduced aggregate. Omitted collections were not fetched, never inferred empty. */
 export interface PackageUpgradeSummaryResponse {
   summary: PackageUpgradeReviewResponse["summary"];
@@ -769,11 +755,9 @@ export interface PackageUpgradeSummaryResponse {
           PackageUpgradeVersionVulnerabilitySummary,
           "advisories" | "nonAffectingCount"
         > & { advisories: Omit<PackageUpgradeAdvisorySummary, "aliases">[] };
-        added: PackageUpgradeSummaryAdvisory<"targetContainedChanges">[];
-        removed: PackageUpgradeSummaryAdvisory<"currentContainedChanges">[];
-        notAddressed: PackageUpgradeSummaryAdvisory<
-          "currentContainedChanges" | "targetContainedChanges"
-        >[];
+        added: { id?: string }[];
+        removed: { id?: string }[];
+        notAddressed: { id?: string }[];
         bundledComponents?: PackageUpgradeBundledComponent[];
         transitive?: Pick<
           PackageUpgradeTransitiveSecurity,
@@ -2673,8 +2657,6 @@ query PackageUpgradeDependencyProbe(
 // --------------------------------------------------------------------
 
 const packageUpgradeAdvisorySchema = z.object({
-  currentContainedChanges: advisoryContainedChangesSchema,
-  targetContainedChanges: advisoryContainedChangesSchema,
   advisoryPublications: advisoryPublicationsSchema,
   assessmentStatus: z.string().nullable().optional(),
   assessmentReasons: z.array(z.string()).nullable().optional(),
@@ -2991,20 +2973,7 @@ const summaryVersion = packageUpgradeVersionVulnerabilitySummarySchema
 const summaryPage = packageUpgradeTransitivePackagePageSchema.omit({
   entries: true,
 });
-const currentDeltaRow = packageUpgradeAdvisorySchema
-  .pick({
-    id: true,
-    aliases: true,
-    currentContainedChanges: true,
-  })
-  .partial({ aliases: true });
-const targetDeltaRow = packageUpgradeAdvisorySchema
-  .pick({
-    id: true,
-    aliases: true,
-    targetContainedChanges: true,
-  })
-  .partial({ aliases: true });
+const deltaRows = z.array(packageUpgradeAdvisorySchema.pick({ id: true }));
 const dependencyRows = z.array(z.object({ name: z.string() }));
 const summaryEvidence = changelogEvidenceSchema.partial({ items: true });
 const summaryReview = packageUpgradeReviewSchema.extend({
@@ -3017,9 +2986,9 @@ const summaryReview = packageUpgradeReviewSchema.extend({
         ),
       })
       .nullish(),
-    added: z.array(targetDeltaRow),
-    removed: z.array(currentDeltaRow),
-    notAddressed: z.array(currentDeltaRow.extend(targetDeltaRow.shape)),
+    added: deltaRows,
+    removed: deltaRows,
+    notAddressed: deltaRows,
     bundledComponents,
     transitive: z
       .object({
@@ -3065,15 +3034,6 @@ export function packageUpgradeSummaryQuery(
   includeTargetReasons = false,
 ): string {
   const lifecycle = lifecycleFields("json");
-  const changesView = includeTargetReasons ? "compact" : "compact-json";
-  const currentChanges = containedChangesSelection(
-    "currentContainedChanges",
-    changesView,
-  );
-  const targetChanges = containedChangesSelection(
-    "targetContainedChanges",
-    changesView,
-  );
   const version =
     "version deprecated deprecationReason affectedCount unknownVulnerabilityCount assessmentStatus allCount";
   return `query PackageUpgradeReview($packages:[PackageUpgradeReviewPackageInput!]!, $selection:UpgradeEvidenceSelection!,
@@ -3087,7 +3047,7 @@ export function packageUpgradeSummaryQuery(
  security {
  current { ${version} }
  target { ${version} advisories { id summary severity severityLabel fixedIn isMalicious ${includeTargetReasons ? "assessmentReasons" : ""} ${ADVISORY_PUBLICATIONS_FIELDS} } }
- added { id aliases ${targetChanges} } removed { id aliases ${currentChanges} } notAddressed { id aliases ${currentChanges} ${targetChanges} }
+ added { id } removed { id } notAddressed { id }
  ${bundledComponentFields}
  transitive @include(if:$includeTransitiveSecurity) {
  currentAffected targetAffected
@@ -3215,17 +3175,6 @@ export function packageUpgradeReviewQuery(
   params: PackageUpgradeReviewParams,
 ): string {
   const view = params.changelogView ?? "text";
-  const changesView =
-    params.containedChangesView ??
-    (view === "json" ? "json" : params.verbose ? "verbose" : "compact");
-  const currentChanges = containedChangesSelection(
-    "currentContainedChanges",
-    changesView,
-  );
-  const targetChanges = containedChangesSelection(
-    "targetContainedChanges",
-    changesView,
-  );
   const statements =
     view === "triage"
       ? ""
@@ -3281,7 +3230,6 @@ query PackageUpgradeReview(
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
-            ${view === "json" ? currentChanges : ""}
           }
         }
         target {
@@ -3297,23 +3245,19 @@ query PackageUpgradeReview(
           lastModifiedAt
           advisories {
             ...PackageUpgradeAdvisoryFields
-            ${view === "json" ? targetChanges : ""}
             ${view === "triage" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
           }
         }
         added {
           ...PackageUpgradeAdvisoryFields
-          ${targetChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         removed {
           ...PackageUpgradeAdvisoryFields
-          ${currentChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         notAddressed {
           ...PackageUpgradeAdvisoryFields
-          ${currentChanges} ${targetChanges}
           ${view === "text" ? ADVISORY_PUBLICATIONS_FIELDS : ""}
         }
         ${bundledComponentFields}
@@ -4104,14 +4048,6 @@ export class PackageIntelligenceServiceImpl
           throw malformedPackageBatch();
         const failures = new Map<number, Error>();
         for (const error of errors) {
-          if (
-            isUnavailableContainedChange(
-              error,
-              "packageVulnerabilitiesBatch",
-              rows,
-            )
-          )
-            continue;
           const mapped = this.createGraphQLError([error]);
           const [root, index, field] = error.path ?? [];
           if (
@@ -4771,21 +4707,13 @@ export class PackageIntelligenceServiceImpl
       options,
     );
     const parsed = summaryGraphQL.safeParse(response.parsedBody);
-    if (!parsed.success)
+    if (parsed.success && parsed.data.errors?.length)
+      throw this.createGraphQLError(parsed.data.errors);
+    if (!parsed.success || !parsed.data.data?.packageUpgradeReview)
       throw new MalformedPackageIntelligenceResponseError(
         "Malformed upgrade summary response.",
       );
-    const data = parsed.data.data?.packageUpgradeReview;
-    const errors = parsed.data.errors?.filter(
-      (error) =>
-        !isUnavailableContainedChange(error, "packageUpgradeReview", data),
-    );
-    if (errors?.length) throw this.createGraphQLError(errors);
-    if (!data)
-      throw new MalformedPackageIntelligenceResponseError(
-        "Malformed upgrade summary response.",
-      );
-    return parseUpgradeSummary(data, params);
+    return parseUpgradeSummary(parsed.data.data.packageUpgradeReview, params);
   }
   private async fetchUpgradeReview(
     params: PackageUpgradeReviewParams,
@@ -4869,12 +4797,11 @@ export class PackageIntelligenceServiceImpl
       );
     }
 
+    if (parsed.data.errors && parsed.data.errors.length > 0) {
+      throw this.createGraphQLError(parsed.data.errors);
+    }
+
     const data = parsed.data.data?.packageUpgradeReview;
-    const errors = parsed.data.errors?.filter(
-      (error) =>
-        !isUnavailableContainedChange(error, "packageUpgradeReview", data),
-    );
-    if (errors?.length) throw this.createGraphQLError(errors);
     if (!data) {
       throw new MalformedPackageIntelligenceResponseError(
         "Empty response from the package-intelligence service.",

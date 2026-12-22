@@ -5,6 +5,7 @@ import { formatGrepText } from "./shared/grep-text.js";
 import {
   assertCleanErrorEnvelope,
   assertDefaultText,
+  assertFindingAnalysis,
   assertHttpUnauthorizedChallenge,
   callToolText,
   EXPECTED_MCP_TOOLS,
@@ -2111,22 +2112,6 @@ function smokeJsonResponse(
           view: "summary",
           reviews: [
             {
-              security: {
-                current: {
-                  advisories: [
-                    {
-                      id: "GHSA-fixture",
-                      containedChanges: {
-                        openChecks: [
-                          {
-                            code: "BACKPORT_PENDING",
-                          },
-                        ],
-                      },
-                    },
-                  ],
-                },
-              },
               changelog: {
                 statements: { matchingCount: 1, changeExamples: [{}] },
               },
@@ -2137,7 +2122,6 @@ function smokeJsonResponse(
         summary: {},
         reviews: [
           {
-            security: {},
             changelog: {
               statements: {
                 selection: "focused",
@@ -2312,5 +2296,56 @@ describe("search MCP footer structure", () => {
     await expect(runMcpSmoke(caller)).rejects.toThrow(
       "status action must be in Follow-up",
     );
+  });
+});
+
+describe("assertFindingAnalysis", () => {
+  const claim = {
+    id: "a",
+    sourceId: "GHSA-a",
+    sourcePublisher: "OSV",
+    origin: "PUBLISHED",
+    implies: "AFFECTED",
+  };
+  const analysis = {
+    conclusion: "AFFECTED",
+    reasonCode: "SOURCES_DISAGREE",
+    reason: "Package version 1 is affected.",
+    conflicts: [{ claims: [claim], decidedByClaimId: "a", reason: "Range." }],
+  };
+  it("accepts compact and full projections", () => {
+    expect(() =>
+      assertFindingAnalysis([{ analysis }, { id: "without" }]),
+    ).not.toThrow();
+    expect(() =>
+      assertFindingAnalysis(
+        [{ analysis: { ...analysis, claims: [claim], packageVersion: "1" } }],
+        true,
+      ),
+    ).not.toThrow();
+    expect(() => assertFindingAnalysis(undefined)).not.toThrow();
+  });
+  it("rejects a full claim list in compact JSON, nulls and foreign deciders", () => {
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, claims: [claim] } }]),
+    ).toThrow("compact JSON");
+    expect(() =>
+      assertFindingAnalysis([
+        { analysis: { ...analysis, sourceCommitSha: null } },
+      ]),
+    ).toThrow("null field");
+    expect(() =>
+      assertFindingAnalysis([
+        {
+          analysis: {
+            ...analysis,
+            conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: "x" }],
+          },
+        },
+      ]),
+    ).toThrow("deciding claim");
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, conclusion: "NO" } }]),
+    ).toThrow("conclusion");
   });
 });

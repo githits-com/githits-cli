@@ -6,99 +6,6 @@ import {
   renderVulnerabilityBatch,
 } from "./package-vulnerabilities-batch.js";
 
-it("renders contained changes on the matching batch finding and serializes them losslessly", async () => {
-  const sha = "b".repeat(40);
-  const url = "https://example.test/commit/b";
-  const advisoryUrl = "https://example.test/advisory";
-  const containedChanges = {
-    inspectedCommitSha: "c".repeat(40),
-    items: [
-      {
-        sourceUrl: advisoryUrl,
-        kind: "MERGED_PULL",
-        referenceRole: "PATCH",
-        sourceId: "CVE-batch",
-        linkedCommitSha: sha,
-        containedCommitSha: sha,
-        commitUrl: url,
-      },
-    ],
-    openChecks: [{ code: "FIRST_RELEASE" }, { code: "FIRST_RELEASE" }],
-  };
-  const finding = (
-    osvId: string,
-    assessmentStatus: "affected" | "unknown",
-  ) => ({
-    osvId,
-    sourceUrl: advisoryUrl,
-    severityScore: null,
-    severityType: null,
-    isMalicious: false,
-    assessmentStatus,
-    assessmentComplete: assessmentStatus === "affected",
-    advisoryPublications: [],
-    containedChanges,
-  });
-  const service = createMockPackageIntelligenceService({
-    packageVulnerabilitiesBatch: async () => [
-      {
-        assessment: {
-          version: "1",
-          assessmentStatus: "affected",
-          assessmentComplete: false,
-          assessmentReasons: [],
-          coverageGaps: [],
-          affectedVulnerabilityCount: 1,
-          unknownVulnerabilityCount: 1,
-          upgradePaths: [],
-          findings: [
-            finding("GHSA-affected", "affected"),
-            finding("GHSA-batch", "unknown"),
-          ],
-        },
-      },
-    ],
-  });
-  const pins = ["npm:demo@1"];
-  const options = { surface: "mcp" as const };
-  const flat = (text: string): string => text.replace(/\s+/g, " ");
-  const block = (id: string, text: string): string =>
-    flat(text.slice(text.indexOf(id)).split("\n\n")[0] ?? "");
-  const sentence =
-    "npm demo 1 source (commit cccccccc) contains pull request merge commit bbbbbbbb, which CVE-batch marks as a patch";
-  const compact = await renderVulnerabilityBatch(
-    service,
-    prepareVulnerabilityBatch(pins, {}),
-    options,
-  );
-  expect(compact.output).toContain("  unrated  GHSA-batch  [unknown]\n");
-  expect(block("GHSA-batch", compact.output)).toContain(`linked ${sentence}.`);
-  expect(block("GHSA-affected", compact.output)).not.toContain("linked");
-  expect(compact.output).not.toContain("not verified");
-  expect(compact.output).not.toContain(url);
-  const verbose = await renderVulnerabilityBatch(
-    service,
-    prepareVulnerabilityBatch(pins, { verbose: true }),
-    options,
-  );
-  expect(block("GHSA-affected", verbose.output)).toContain(
-    `linked ${sentence}, but this version still matches the advisory. ${url} linked Not verified whether npm demo 1 source (commit cccccccc) contains the linked changes. Check the release history.`,
-  );
-  expect(block("GHSA-batch", verbose.output)).toContain(
-    `linked ${sentence}. ${url}`,
-  );
-  // The finding's own source link is not repeated beside the change.
-  expect(verbose.output.split(advisoryUrl)).toHaveLength(3);
-  const json = await renderVulnerabilityBatch(
-    service,
-    prepareVulnerabilityBatch(pins, { json: true }),
-    options,
-  );
-  const [row] = JSON.parse(json.output).results[0].assessment.findings;
-  expect(row.containedChanges.items[0].containedCommitSha).toBe(sha);
-  expect(row.containedChanges.openChecks).toHaveLength(2);
-});
-
 it("wraps narrow batch prose without splitting the single-pin retry", async () => {
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
@@ -883,4 +790,96 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
       "  githits pkg upgrade-review 'npm:form-data@4.0.7' --to TARGET",
     );
   }
+});
+
+it("renders an unresolved analysis under its finding and keeps it in JSON", async () => {
+  const analysis = {
+    packageVersion: "1",
+    sourceCommitSha: "9".repeat(40),
+    conclusion: "UNRESOLVED",
+    reasonCode: "SOURCES_DISAGREE",
+    reason: "Package version 1 at source commit 99999999 is unresolved.",
+    conflicts: [
+      {
+        decidedByClaimId: null,
+        reason: "The sources disagree.",
+        claims: [
+          {
+            id: "a",
+            sourcePublisher: "GITHUB_PROJECT",
+            sourceId: "GHSA-example",
+            origin: "PUBLISHED",
+            kind: "AFFECTED_VERSIONS",
+            versionRange: "<2",
+            implies: "AFFECTED",
+          },
+          {
+            id: "b",
+            sourcePublisher: "CVE_LIST",
+            sourceId: "CVE-example",
+            origin: "PUBLISHED",
+            kind: "AFFECTED_VERSIONS",
+            versionRange: "<1",
+            implies: "NON_AFFECTING",
+          },
+        ],
+      },
+    ],
+    openChecks: [{ code: "ANCESTRY_PENDING", retryAt: null }],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 1,
+          upgradePaths: [],
+          findings: [
+            {
+              osvId: "GHSA-example",
+              analysis,
+              sourceUrl: "https://example.org/mirror",
+              summary: "Example",
+              fixedInVersions: null,
+              severityScore: null,
+              severityType: null,
+              isMalicious: false,
+              assessmentStatus: "unknown",
+              assessmentComplete: false,
+              advisoryPublications: [],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli", width: 200 },
+  );
+  expect(output).toContain(
+    [
+      "    analysis Package version 1 at source commit 99999999 is unresolved.",
+      "    conflict GHSA-example (GITHUB_PROJECT) says affected: range <2; CVE-example (CVE_LIST) says not affected: range <1. Not settled. The sources disagree.",
+      "    check    Still checking whether package version 1 at source commit 99999999 contains a linked change. Read again after the check finishes.",
+    ].join("\n"),
+  );
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true }),
+    { surface: "cli" },
+  );
+  const [finding] = JSON.parse(json.output).results[0].assessment.findings;
+  expect(finding.analysis).toEqual({
+    ...analysis,
+    conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: undefined }],
+    openChecks: [{ code: "ANCESTRY_PENDING" }],
+  });
+  expect(finding.analysis.conflicts[0]).not.toHaveProperty("decidedByClaimId");
 });

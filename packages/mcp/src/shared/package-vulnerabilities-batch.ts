@@ -16,11 +16,7 @@ import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
-import {
-  compactContainedChanges,
-  linkedRelease,
-  normaliseContainedChanges,
-} from "./contained-changes.js";
+import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
@@ -137,9 +133,10 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
   const title = f.summary?.trim().replace(/\s+/g, " ");
   const severityLabel = vulnSeverityLabel(f.severityScore);
   const fixes = f.fixedInVersions ?? [];
-  const containedChanges = normaliseContainedChanges(f.containedChanges);
+  const analysis = normaliseFindingAnalysis(f.analysis);
   return {
     id: f.osvId,
+    ...(analysis ? { analysis } : {}),
     ...(f.aliases?.length ? { aliases: f.aliases } : {}),
     ...(title && !isPlaceholderSummary(title) ? { summary: title } : {}),
     ...(severityLabel && f.severityScore !== null
@@ -152,7 +149,6 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
     fixEvidence: fixes.length ? "source_reported" : "not_reported",
     ...(fixes.length ? { fixedIn: fixes } : {}),
     advisoryPublications: publications(f),
-    ...(containedChanges ? { containedChanges } : {}),
   };
 }
 
@@ -324,17 +320,6 @@ function assessmentLines(
     a.findings.map((f) => ({
       advisory: batchAdvisory(f, !!disagreement && matches(f)),
       concise: f.assessmentStatus === "affected",
-      linked: {
-        release: linkedRelease(
-          toPkgseerRegistryLowercase(target.registry),
-          target.name,
-          a.version ?? requested,
-        ),
-        listedAdvisoryUrls: new Set([
-          f.sourceUrl,
-          ...f.advisoryPublications.map(({ url }) => url),
-        ]),
-      },
     })),
     verbose,
     surface,
@@ -460,23 +445,18 @@ export async function renderVulnerabilityBatch(
     }
     const { assessment } = item;
     if (json) {
-      const { lifecycle: raw, findings, ...facts } = assessment;
+      const { lifecycle: raw, findings, ...rest } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
+      const facts = {
+        ...rest,
+        findings: findings.map(({ analysis, ...finding }) => {
+          const normalised = normaliseFindingAnalysis(analysis);
+          return normalised ? { ...finding, analysis: normalised } : finding;
+        }),
+      };
       return {
         target,
-        assessment: {
-          ...facts,
-          lifecycle,
-          findings: findings.map(({ containedChanges, ...finding }) => ({
-            ...finding,
-            containedChanges: verbose
-              ? normaliseContainedChanges(containedChanges)
-              : compactContainedChanges(containedChanges, {
-                  id: finding.osvId,
-                  aliases: finding.aliases,
-                }),
-          })),
-        },
+        assessment: lifecycle ? { ...facts, lifecycle } : facts,
       };
     }
     if (complete(assessment)) checked++;
