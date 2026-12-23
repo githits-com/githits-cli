@@ -86,13 +86,21 @@ describe("app config paths", () => {
     );
   });
 
-  it.each(["", "   "])(
+  it("preserves trailing spaces in a nonblank config directory", () => {
+    const fs = createPlatformMockFileSystemService("linux");
+    const env = { XDG_CONFIG_HOME: "/xdg/config " };
+    expect(getAppConfigDirForEnv(fs, env, "linux")).toBe(
+      "/xdg/config /githits",
+    );
+  });
+
+  it.each(["", "   ", "\t", "\uFEFF"])(
     "treats XDG_CONFIG_HOME=%j as unset on linux and macOS",
-    (value) => {
+    (value: string): void => {
       for (const platform of ["linux", "darwin"] as const) {
         expect(
           getAppConfigDirForEnv(
-            createMockFileSystemService(),
+            createPlatformMockFileSystemService(platform),
             { XDG_CONFIG_HOME: value },
             platform,
           ),
@@ -101,12 +109,15 @@ describe("app config paths", () => {
     },
   );
 
-  it.each(["", "   "])("treats APPDATA=%j as unset on Windows", (value) => {
-    const fs = createPlatformMockFileSystemService("win32");
-    expect(
-      getAppConfigDirForEnv(fs, { APPDATA: value }, "win32", "C:\\Users\\test"),
-    ).toBe(win32.join("C:\\Users\\test", "AppData", "Roaming", "githits"));
-  });
+  it.each(["", "   ", "\t", "\uFEFF"])(
+    "treats APPDATA=%j as unset on Windows",
+    (value: string): void => {
+      const fs = createPlatformMockFileSystemService("win32");
+      expect(getAppConfigDirForEnv(fs, { APPDATA: value }, "win32")).toBe(
+        win32.join("C:\\Users\\test", "AppData", "Roaming", "githits"),
+      );
+    },
+  );
 
   it("keeps legacy auth storage under ~/.githits", () => {
     expect(getLegacyAuthStorageDir(createMockFileSystemService())).toBe(

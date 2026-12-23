@@ -21,16 +21,23 @@ pub(crate) fn toml_location(contents: &str, error: &toml::de::Error) -> String {
 }
 
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    let root = if cfg!(windows) {
-        env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join("AppData/Roaming")))
+    let (key, fallback) = if cfg!(windows) {
+        ("APPDATA", "AppData/Roaming")
     } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join(".config")))
+        ("XDG_CONFIG_HOME", ".config")
     };
-    Some(root?.join("githits"))
+    let root = env::var_os(key)
+        .filter(|value| !value.to_str().is_some_and(is_blank))
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(fallback)))?;
+    Some(root.join("githits"))
+}
+
+// Match JavaScript trim for the blank check only. Never rewrite a path.
+fn is_blank(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 pub(crate) fn mac_legacy_config_dir() -> Option<PathBuf> {

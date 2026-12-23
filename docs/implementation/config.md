@@ -345,6 +345,11 @@ Platform roots:
 | macOS | `$XDG_CONFIG_HOME/githits`, or `~/.config/githits` |
 | Windows | `%APPDATA%\githits`, or `~/AppData/Roaming/githits` |
 
+For config and file-based authentication, an empty or whitespace-only override
+uses the platform default. Nonblank paths keep their original whitespace.
+GitHits does not look in the working directory to migrate files created by a
+blank override.
+
 Legacy `~/.githits/auth.json`, `~/.githits/client.json`, and the old macOS `~/Library/Application Support/githits` auth/config paths are still read for migration and cleared by logout where applicable, but new plaintext writes use the canonical config auth path.
 
 When writing config or auth files, use `FileSystemService` rather than `node:fs` directly — this enables testing via mock implementations from `src/services/test-helpers.ts`. Auth-associated rewrites must pass a 0600 maximum to `atomicWriteFile()` to avoid preserving permissive modes and to prevent readers from observing truncated JSON.

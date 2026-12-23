@@ -26,16 +26,13 @@ export function getAppConfigDirForEnv(
   platform: NodeJS.Platform,
   home = getHomeDirForEnv(fs, env, platform),
 ): string {
-  if (platform === "win32") {
-    return fs.joinPath(
-      env.APPDATA?.trim() || fs.joinPath(home, "AppData", "Roaming"),
-      APP_DIR,
-    );
-  }
-  return fs.joinPath(
-    env.XDG_CONFIG_HOME?.trim() || fs.joinPath(home, ".config"),
-    APP_DIR,
-  );
+  const windows = platform === "win32";
+  const root = windows ? env.APPDATA : env.XDG_CONFIG_HOME;
+  // Test for blank overrides without changing a real directory name.
+  if (root?.trim()) return fs.joinPath(root, APP_DIR);
+  return windows
+    ? fs.joinPath(home, "AppData", "Roaming", APP_DIR)
+    : fs.joinPath(home, ".config", APP_DIR);
 }
 
 export function getAuthConfigPath(fs: FileSystemService): string {
