@@ -1686,7 +1686,7 @@ async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline(
             text.contains(concat!(
                 "  high      dep@1.0.0  GHSA-fixed  fix 1.2.0\n",
                 "            Dependency title\n",
-                "  high      dep@1.0.0  GHSA-open  affected <1.2.0, no fix known\n",
+                "  high      dep@1.0.0  GHSA-open  affected <1.2.0, no fix reported\n",
                 "            Dependency title"
             )),
             "{text}"
@@ -1703,7 +1703,7 @@ async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline(
             "  high      dep@1.0.0  GHSA-open\n",
             "            Dependency title\n",
             "            matched         <1.2.0\n",
-            "            nearest fix     no higher fixed version known"
+            "            nearest fix     no higher fix reported"
         )),
         "{narrow}"
     );
@@ -1747,10 +1747,10 @@ async fn compact_transitive_headline_fits_at_exactly_the_width() {
         title: "Dependency title",
         ranges: &[">=1.0.0 <1.2.0", ">=2.0.0 <2.3.0"],
         nearest: None,
-        tail: "affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix known",
+        tail: "affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix reported",
         fallback: [
             "matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
-            "nearest fix     no higher fixed version known",
+            "nearest fix     no higher fix reported",
         ],
     };
     for Case {
@@ -2144,16 +2144,14 @@ async fn compact_text_offers_full_source_reports_with_the_surface_option() {
         let lines: Vec<_> = text.lines().collect();
         let hint = lines
             .iter()
-            .position(|line| {
-                *line == format!("Full reports: add {option} for selected package advisories.")
-            })
+            .position(|line| *line == format!("Details: {option}"))
             .unwrap_or_else(|| panic!("{text}"));
         assert!(
             lines[hint - 1].starts_with("Candidate fix version"),
             "{text}"
         );
         assert!(lines[hint + 1].contains("upgrade"), "{text}");
-        assert!(!text.contains("Details: "), "{text}");
+        assert!(!text.contains("Full reports:"), "{text}");
     }
 }
 

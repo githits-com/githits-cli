@@ -944,7 +944,7 @@ there is no graph payload, occurrence cap, or partial direct-only fallback.
 CLI and MCP compact text render every selected transitive row; there is no
 advisory-row cap, and verbose text adds detail. A compact affected transitive row is the headline (severity,
 `package@version`, ID, citation marker, then `fix <nearest>` or, without a
-higher fix, `affected <ranges>, no fix known`) and the title; when that
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
 headline does not fit, the `matched` and `nearest fix` rows stay. For transitive verbose text, detail labels align beneath
 the package coordinate. Affected rows show `matched`, `nearest fix`, and only
 non-redundant `higher fixes`, then verbose aliases. Non-affecting verbose rows show

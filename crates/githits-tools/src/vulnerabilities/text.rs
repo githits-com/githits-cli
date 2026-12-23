@@ -297,14 +297,13 @@ impl VulnerabilityOutcome {
                 }
             }
             if inline_details {
-                let flag = match options.syntax {
-                    VulnerabilitySyntax::Cli => "--details",
-                    VulnerabilitySyntax::Mcp => "details=true",
-                };
-                guidance.push(wrap_terminal_prose(
-                    &format!("Full reports: add {flag} for selected package advisories."),
-                    options.width,
-                ));
+                guidance.push(
+                    match options.syntax {
+                        VulnerabilitySyntax::Cli => "Details: --details",
+                        VulnerabilitySyntax::Mcp => "Details: details=true",
+                    }
+                    .into(),
+                );
             }
             if let Some(version) = &package.version {
                 let target = match paths.as_slice() {
@@ -899,8 +898,8 @@ impl VulnerabilityOutcome {
                     .collect();
                 let fix = match (&row.nearest_fixed_version, ranges.is_empty()) {
                     (Some(version), _) => format!("fix {}", sanitize(version)),
-                    (None, false) => format!("affected {}, no fix known", ranges.join(", ")),
-                    (None, true) => "no fix known".to_owned(),
+                    (None, false) => format!("affected {}, no fix reported", ranges.join(", ")),
+                    (None, true) => "no fix reported".to_owned(),
                 };
                 let candidate = format!("{title}  {fix}");
                 if candidate.width() <= width {
@@ -937,7 +936,7 @@ impl VulnerabilityOutcome {
                         "nearest fix",
                         row.nearest_fixed_version
                             .as_deref()
-                            .unwrap_or("no higher fixed version known"),
+                            .unwrap_or("no higher fix reported"),
                     ));
                 }
                 if options.verbose && row.higher_fixed_versions.len() > 1 {

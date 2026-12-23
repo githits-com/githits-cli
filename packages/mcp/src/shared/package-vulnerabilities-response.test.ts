@@ -1206,9 +1206,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       ]);
       expect(section.join("\n")).not.toMatch(/^ +(matched|nearest fix) /m);
       const unfixed = section.find(
-        (line) => line.includes("affected") && line.includes("no fix known"),
+        (line) => line.includes("affected") && line.includes("no fix reported"),
       );
-      expect(unfixed).toMatch(/ {2}affected .+, no fix known$/);
+      expect(unfixed).toMatch(/ {2}affected .+, no fix reported$/);
     }
     // Without room, the matched and nearest fix rows stay.
     const narrow = formatPackageVulnerabilitiesTerminal(
@@ -1317,7 +1317,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         ">=2.0.0 <2.3.0",
       ]);
       const headline =
-        "  high      edge-pkg@1.0.0  GHSA-edge  affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix known";
+        "  high      edge-pkg@1.0.0  GHSA-edge  affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix reported";
       const width = measureTerminalWidth(headline);
       expect(section(report, width).slice(0, 2)).toEqual([
         headline,
@@ -1327,7 +1327,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         "  high      edge-pkg@1.0.0  GHSA-edge",
         "            Edge title",
         "            matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
-        "            nearest fix     no higher fixed version known",
+        "            nearest fix     no higher fix reported",
       ]);
     });
   });
@@ -1389,7 +1389,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(highBlock.indexOf("higher fixes")).toBeLessThan(
       highBlock.indexOf("aliases"),
     );
-    expect(output).toContain("no higher fixed version known");
+    expect(output).toContain("no higher fix reported");
     expect(output).not.toContain("+2 more; use -v");
   });
 
@@ -1518,9 +1518,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(historicalLines.join("\n")).not.toContain("matched");
     expect(historicalLines.join("\n")).not.toContain("nearest fix");
     expect(historicalLines.join("\n")).not.toContain("higher fixes");
-    expect(historicalLines.join("\n")).not.toContain(
-      "no higher fixed version known",
-    );
+    expect(historicalLines.join("\n")).not.toContain("no higher fix reported");
   });
 
   it("states transitive withdrawn-advisory semantics once", () => {
@@ -2143,14 +2141,12 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         requestedVersion: "4.18.0",
         surface,
       }).split("\n");
-      const hint = lines.indexOf(
-        `Full reports: add ${option} for selected package advisories.`,
-      );
+      const hint = lines.indexOf(`Details: ${option}`);
       expect(hint).toBeGreaterThan(
         lines.findIndex((line) => line.startsWith("Candidate fix version")),
       );
       expect(lines[hint + 1]).toMatch(/upgrade-review|pkg_upgrade_review/);
-      expect(lines.join("\n")).not.toContain("Details: ");
+      expect(lines.join("\n")).not.toContain("Full reports:");
     }
   });
 

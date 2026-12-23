@@ -243,7 +243,7 @@ unavailable and remain distinct from those occurrence-specific fields. JSON is
 complete and lossless. CLI and MCP compact text show every selected direct
 and transitive row. Verbose text changes detail, not row completeness. A compact affected transitive row is the headline (severity,
 `package@version`, ID, citation marker, then `fix <nearest>` or, without a
-higher fix, `affected <ranges>, no fix known`) and the title; when that
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
 headline does not fit, the `matched` and `nearest fix` rows stay. Transitive
 detail labels align at the package coordinate: affected rows show `matched`,
 `nearest fix`, non-redundant `higher fixes`, then aliases; historical verbose

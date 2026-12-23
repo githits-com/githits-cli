@@ -1615,10 +1615,7 @@ export function formatPackageVulnerabilitiesTerminal(
     const actions = [
       repeated ? undefined : upgradeFooter,
       inlineDetails
-        ? wrapTerminalProse(
-            `Full reports: add ${surface === "cli" ? "--details" : "details=true"} for selected package advisories.`,
-            width,
-          ).join("\n")
+        ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
         : undefined,
       upgradeReviewAction(payload, surface, bundledBlock?.reviewTarget),
     ].filter(Boolean);
@@ -3866,8 +3863,8 @@ function formatTransitiveOccurrence(
     const fix = occurrence.nearestFixedVersion
       ? `fix ${sanitizeIdentity(occurrence.nearestFixedVersion)}`
       : ranges.length
-        ? `affected ${ranges.join(", ")}, no fix known`
-        : "no fix known";
+        ? `affected ${ranges.join(", ")}, no fix reported`
+        : "no fix reported";
     const candidate = `${headline}${TRANSITIVE_COLUMN_SEPARATOR}${fix}`;
     if (
       measureTerminalWidth(candidate) <=
@@ -3915,7 +3912,7 @@ function formatTransitiveOccurrence(
     );
     const nearest = occurrence.nearestFixedVersion
       ? sanitizeIdentity(occurrence.nearestFixedVersion)
-      : "no higher fixed version known";
+      : "no higher fix reported";
     lines.push(
       ...formatFreeDetail("nearest fix", nearest, options.terminalWidth),
     );
