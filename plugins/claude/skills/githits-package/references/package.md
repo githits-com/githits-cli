@@ -99,6 +99,11 @@ Reuse a well-sourced answer. Open a citation only for a specific gap or conflict
   specific release. Use `--scope all` to include additional historical and
   unknown assessments, or `--scope unknown` for unresolved rows.
   `--include-withdrawn` adds withdrawn direct advisories.
+- When a source says a release is affected but GitHits excludes the advisory,
+  use `--scope disputed` on that single release without `--transitive`.
+  Check the finding analysis for the deciding source or fix commit. Use
+  `--verbose` for conflicting claims and remaining checks. If a finding has
+  `analysisError`, report the gap for that finding and retain the other results.
 - `--transitive` adds advisories for GitHits' resolved graph. Verify which
   versions and paths actually occur in the local lockfile. An advisory found
   for a related package requires applicability evidence before attribution.

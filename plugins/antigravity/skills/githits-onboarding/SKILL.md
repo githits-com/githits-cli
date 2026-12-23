@@ -150,6 +150,10 @@ For selected Claude Desktop, direct the user to https://claude.ai/directory/gith
 to connect, sign in and verify tools in a new conversation. For Desktop alone,
 skip staged writes and CLI login. Continue only for other approved tools.
 
+For project setup, relay any warning that creating `.mcp.json` changes which
+file Copilot CLI reads. Confirm this change before setup because it can hide
+other servers in `.github/mcp.json`.
+
 Allow the user to skip configuration or stop onboarding. Honor already selected
 tools and scope without expanding them to all detected tools.
 
@@ -207,6 +211,12 @@ npx -y githits@latest init --install-agents <comma-separated-approved-ids> --jso
 Treat `success` and `already_configured` outcomes as usable. Report each `failed` outcome and retain sign-in steps for working connections. Interactive setup leaves disabled entries unchecked. Ask before re-enabling or removing one, then retry only that tool with the same scope and profile. Ask before repairing malformed entries. Keep configuration contents private. For project-level setup, remind the user that project-local MCP files may be committed.
 
 Claude Code with the GitHits plugin enabled at user scope reports `already_configured`: setup keeps the plugin, adds no separate MCP entry and still installs requested skills and instructions. Sign in by opening `/mcp` in Claude Code and authenticating the plugin's server. Uninstall leaves the plugin; remove it with `/plugin` in Claude Code if requested.
+
+When user-level setup reports an enabled GitHits plugin in Codex, follow
+the ChatGPT sign-in instructions. Keep the plugin and avoid adding a second
+MCP connection. If setup reports that `AGENTS.override.md` takes precedence,
+explain that Codex skips the adjacent `AGENTS.md`. Leave the override file
+alone unless the user asks to copy the GitHits block into it.
 
 Cursor is configured with the remote MCP at `https://mcp.githits.com`, not a local stdio command. An existing Cursor entry that runs `npx ... githits ... mcp start` is legacy and should become `needs_setup`; installing it migrates the entry to the remote URL.
 

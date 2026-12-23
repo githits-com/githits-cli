@@ -5,28 +5,41 @@ changes use independent files under [`changes/`](changes/README.md) and are
 consolidated here only during release preparation. Dated, versioned sections
 are historical records and change only to correct blatant factual errors.
 
-## [githits 0.49.0] - 2026-12-22
+## [githits 0.49.0] - 2026-12-23
 
 ### Added
 
 - **Self-hosted GitLab repository targets** - Use full repository URLs from supported self-hosted GitLab instances. GitHits also accepts SSH clone URLs from supported hosts and resolves them to HTTPS.
+- **More setup targets** - Configure GitHits for GitHub Copilot CLI, VS Code Insiders and Devin CLI or Devin Local with `githits init`. VS Code and Insiders share guidance. Copilot CLI setup follows the active project file. Devin setup respects personal overrides. When creating `.mcp.json`, setup preserves an active hosted GitHits connection from `.github/mcp.json` even when Copilot is absent.
+- **Vulnerability finding analysis** - `githits pkg vulns` now explains which evidence settled a direct advisory or why sources still disagree. Single and batch reports identify decisive fix commits. Verbose output shows conflicting source claims, links and remaining checks. JSON adds `analysis` to findings and reports unavailable explanations with `analysisError` on the affected finding. Upgrade reviews and bundled components are unchanged.
+- **Disputed exclusions** - Single and batch reports flag direct advisories that GitHits excluded even though a source says the checked release is affected. Use `githits pkg vulns <package@version> --scope disputed` on one release to review those findings. JSON includes `nonAffectingDisagreementCount` in the summary and each batch assessment.
 
 ### Changed
 
 - **Vulnerability report layout** - Batch reports group each package's findings and upgrade guidance under its heading. Advisory titles use their own lines in single and batch reports, and long fix, range and alias lists wrap in narrow terminals. Batch reports show advisory sources next to the finding or in a numbered source list. Unresolved checks in `githits pkg vulns` and `githits pkg info` end with a `githits vulns` command for their advisories. Compact output names up to three advisories in that command and says how many it leaves out; `--verbose` gives a command for every advisory.
 - **Pinned CLI in the Claude plugin** - The Claude Code plugin's CLI skills run the GitHits CLI at the plugin's own version (`npx -y githits@<version>`) instead of the latest release. The plugin ships a lockfile, so Claude Code installs that exact CLI and its dependencies, with install scripts disabled, when the plugin is installed or updated. Other agents' skills are unchanged.
 - **Claude plugin lock check in CI** - CI checks the Claude plugin's lockfile against the published CLI or the tarball prepared for release. If the lock is stale, the build fails and attaches the corrected lockfile with instructions for applying it.
+- **Codex plugin detection** - User-level `githits init` now reuses the official GitHits plugin when Codex reports it installed and enabled, avoiding a duplicate MCP entry. Existing direct settings, project setup and explicit `--local` keep their usual behavior.
+- **Pi setup and uninstall** - `githits init` uses the MCP support built into Pi 0.99 and later when `pi-mcp-adapter` is not installed. Older versions and existing adapter setups work as before. `githits uninstall` now removes only the GitHits entry and leaves `pi-mcp-adapter` installed, since other MCP servers may use it.
 
 ### Fixed
 
 - **Bundled vulnerabilities in batch results** - `githits pkg vulns` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
 - **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
+- **Antigravity CLI detection** - `githits init` now offers Google Antigravity when it finds `agy` on PATH or the CLI settings directory, even without the desktop app.
+- **Codex global instructions under `CODEX_HOME`** - `githits init` and `githits uninstall` now write, repair, and remove Codex CLI user-level `AGENTS.md` instructions under `CODEX_HOME` (including relative paths) when set, matching Codex `config.toml` resolution while leaving shared skills and project-level paths unchanged.
+- **Codex guidance overrides** - `githits init` now tells you when Codex reads `AGENTS.override.md` in place of the `AGENTS.md` file where setup installs GitHits guidance. Setup leaves your override file alone.
+- **Codex cleanup** - Uninstall can remove a direct GitHits entry from the active Codex configuration after you remove the Codex executable.
+- **CLI detection** - Setup recognizes Kiro CLI, Cline CLI and Hermes Agent before their settings directories exist.
+- **Existing MCP configuration** - Setup follows OpenCode, Kilo, Cline and Zed configuration directories. OpenCode instructions now follow its active settings. Unrelated settings files can coexist. Conflicting GitHits entries block guidance for the affected tool. Uninstall checks all supported locations in the selected scope, including previous Windows MCP paths for OpenCode and Zed. It reports unreadable files and continues cleanup in readable ones.
 
-## [@githits/mcp 0.49.0] - 2026-12-22
+## [@githits/mcp 0.49.0] - 2026-12-23
 
 ### Added
 
 - **Self-hosted GitLab repository targets** - Use full repository URLs from supported self-hosted GitLab instances. GitHits also accepts SSH clone URLs from supported hosts and resolves them to HTTPS.
+- **Vulnerability finding analysis** - `pkg_vulns` now explains which evidence settled a direct advisory or why sources still disagree. Single and batch reports identify decisive fix commits. Verbose output shows conflicting source claims, links and remaining checks. JSON adds `analysis` to findings and reports unavailable explanations with `analysisError` on the affected finding. Upgrade reviews and bundled components are unchanged.
+- **Disputed exclusions** - Single and batch reports flag direct advisories that GitHits excluded even though a source says the checked release is affected. Use `pkg_vulns` with `advisory_scope: "disputed"` on one release to review those findings. JSON includes `nonAffectingDisagreementCount` in the summary and each batch assessment.
 
 ### Changed
 
