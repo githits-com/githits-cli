@@ -501,7 +501,7 @@ impl VulnerabilityOutcome {
             blocks.push(
                 summary
                     .iter()
-                    .map(|line| wrap_indented(line, options.width))
+                    .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, options.width)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -529,7 +529,7 @@ impl VulnerabilityOutcome {
             blocks.push(
                 lines
                     .iter()
-                    .map(|line| wrap_indented(line, options.width))
+                    .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, options.width)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -760,7 +760,7 @@ impl VulnerabilityOutcome {
                 if line.starts_with("    File: ") {
                     line
                 } else {
-                    wrap_indented(&line, options.width)
+                    keep_lookup_whole(&line, |line| wrap_indented(line, options.width))
                 }
             })
             .collect::<Vec<_>>()
@@ -1257,15 +1257,21 @@ fn advisory_text(
         })
         .collect();
     // A row carries its fix, or without one the matched range, on the headline
-    // when it fits.
+    // when it fits. A range never stands alone, so a bound is not read as a fix.
+    let reports_no_fix = affecting || style == AdvisoryStyle::Batch;
     let row_fix = layout
         .row
         .then(|| {
             if !fixes.is_empty() {
                 Some(format!("fixed in {}", fixes.join(", ")))
             } else if !row_ranges.is_empty() {
-                Some(format!("affected {}", row_ranges.join(", ")))
-            } else if affecting || style == AdvisoryStyle::Batch {
+                let qualifier = if reports_no_fix {
+                    ", no fix reported"
+                } else {
+                    ""
+                };
+                Some(format!("affected {}{qualifier}", row_ranges.join(", ")))
+            } else if reports_no_fix {
                 Some(format!(
                     "no fix reported{}",
                     &no_fix["none reported".len()..]
@@ -1374,20 +1380,22 @@ fn advisory_text(
     {
         detail_list(&mut lines, "matched", range_list(matched, 0, options));
     }
-    if row_fix.is_some() {
-        // The headline already names the fix or the matched range.
-    } else if layout.row && fixes.is_empty() && !row_ranges.is_empty() {
-        detail_list(&mut lines, "affected", row_ranges);
-    } else if !fixes.is_empty() {
-        let mut fixes = fixes;
-        if !layout.row
-            && let Some(last) = fixes.last_mut()
-        {
-            last.push_str(" (source-reported)");
+    // Otherwise the headline already names the fix or the matched range.
+    if row_fix.is_none() {
+        if layout.row && fixes.is_empty() && !row_ranges.is_empty() {
+            detail_list(&mut lines, "affected", row_ranges);
         }
-        detail_list(&mut lines, "fixed in", fixes);
-    } else if affecting || style == AdvisoryStyle::Batch {
-        detail(&mut lines, "fix", no_fix.into());
+        if !fixes.is_empty() {
+            let mut fixes = fixes;
+            if !layout.row
+                && let Some(last) = fixes.last_mut()
+            {
+                last.push_str(" (source-reported)");
+            }
+            detail_list(&mut lines, "fixed in", fixes);
+        } else if reports_no_fix {
+            detail(&mut lines, "fix", no_fix.into());
+        }
     }
     if style == AdvisoryStyle::Related
         && let Some(fix) = &row.verified_source_fix
@@ -1791,7 +1799,17 @@ pub(crate) fn advisory_lookup_command(ids: &[&str]) -> String {
     format!("githits vulns {separator}{ids}")
 }
 
-/// A separate row keeps the command whole on wide terminals; it names every ID.
+/// Callers never wrap an advisory lookup row, as with `File:` rows, so the
+/// command pastes as one line however many IDs it names.
+pub(crate) fn keep_lookup_whole(line: &str, wrap: impl FnOnce(&str) -> String) -> String {
+    if line.trim_start().starts_with("Details: githits vulns ") {
+        sanitize(line)
+    } else {
+        wrap(line)
+    }
+}
+
+/// A separate row keeps the command whole; it names every ID.
 fn lookup_line(ids: &[&str], lookup: bool, indent: &str) -> Vec<String> {
     if !lookup || ids.is_empty() {
         return Vec::new();

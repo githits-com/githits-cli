@@ -1019,6 +1019,7 @@ it.each([1, 3, 4, 10])(
     const cli = await render("cli");
     const row = cli.indexOf(`    ${guidance}`);
     expect(row).toBeGreaterThan(0);
+    // One unwrapped lookup names every ID.
     expect(cli.slice(row + 1)).toEqual([
       `    Details: githits vulns ${ids.join(" ")}`,
     ]);
@@ -1037,12 +1038,10 @@ it.each([1, 3, 4, 10])(
   },
 );
 
-it("wraps a batch lookup between IDs and keeps the separator", async () => {
+it("keeps a long batch lookup on one line and keeps the separator", async () => {
   const ids = [
     "-GHSA-dash",
-    "CVE-2026-100001",
-    "CVE-2026-100002",
-    "CVE-2026-100003",
+    ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
   ];
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
@@ -1070,17 +1069,16 @@ it("wraps a batch lookup between IDs and keeps the separator", async () => {
     await renderVulnerabilityBatch(
       service,
       prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose: false }),
-      { surface: "cli", width: 40 },
+      { surface: "cli", width: 80 },
     )
   ).output.split("\n");
-  const row = lines.indexOf("  4 unresolved advisory checks");
-  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+  const row = lines.indexOf("  10 unresolved advisory checks");
+  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+  const command = `    Details: githits vulns -- ${ids.join(" ")}`;
+  expect(command.length).toBeGreaterThan(80);
   expect(lines.slice(row + 1)).toEqual([
-    "    Fix status uncertain. Check affected",
-    "    releases or patch history.",
-    "    Details: githits vulns -- -GHSA-dash",
-    "    CVE-2026-100001 CVE-2026-100002",
-    "    CVE-2026-100003",
+    "    Fix status uncertain. Check affected releases or patch history.",
+    command,
   ]);
 });
 

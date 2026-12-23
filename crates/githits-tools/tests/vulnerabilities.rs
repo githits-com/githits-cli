@@ -1036,14 +1036,25 @@ async fn compact_text_lists_every_finding_as_a_row_on_both_surfaces() {
     };
     let mcp = report12.text(options);
     assert!(mcp.contains("12 vulnerabilities affect this version"));
-    // Each row: headline with its fix, or without one the matched range, then
-    // the title; other ranges stay in verbose output.
+    // Each row: headline with its fix, or without one the matched range and
+    // the missing fix, then the title; other ranges stay in verbose output.
     assert!(mcp.contains(
-        "  high  advisory-000  legacy-alias  affected <2.1.0\n    Finding summary\n  high  advisory-001"
+        "  high  advisory-000  legacy-alias  affected <2.1.0, no fix reported\n    Finding summary\n  high  advisory-001"
     ));
     assert!(mcp.contains("  high  advisory-001  legacy-alias  fixed in 2.1.0\n"));
+    // Without room on the headline, the range and the missing fix get rows.
+    let narrow = report12.text(VulnerabilityTextOptions {
+        width: 60,
+        ..options
+    });
+    assert!(
+        narrow.contains(
+            "  high  advisory-000  legacy-alias\n    Finding summary\n    affected <2.1.0\n    fix      none reported (upper bound only)\n"
+        ),
+        "{narrow}"
+    );
     assert!(!mcp.contains("matched") && !mcp.contains("(source-reported)"));
-    assert!(!mcp.contains("no fix reported"));
+    assert_eq!(mcp.matches("no fix reported").count(), 1);
     assert!(!mcp.contains("Range bounds do not verify a fix or target"));
     assert_eq!(
         report12.json()["advisories"][0]["fixEvidence"],
@@ -2850,24 +2861,22 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
 }
 
 #[tokio::test]
-async fn narrow_lookup_wraps_between_ids_and_keeps_the_separator() {
+async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[], 0, None, false);
     summary(&mut report, 0, &[]);
-    let gaps: Vec<_> = [
-        "-GHSA-dash",
-        "CVE-2026-100001",
-        "CVE-2026-100002",
-        "CVE-2026-100003",
-    ]
-    .into_iter()
-    .map(|id| {
-        json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
+    let ids = std::iter::once("-GHSA-dash".to_owned())
+        .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+        .collect::<Vec<_>>();
+    let gaps: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
                 "message":"The fix status is uncertain.",
                 "next_step":"Check affected releases or patch history.",
                 "advisory_id":id,"retry_at":null})
-    })
-    .collect();
+        })
+        .collect();
     report["vulnerabilities"]["summary"]["coverage_gaps"] = json!(gaps);
     let api = Fixture::new([Ok(report)]);
     let outcome = input("npm:fixture@2.0.0", Format::Text)
@@ -2880,22 +2889,22 @@ async fn narrow_lookup_wraps_between_ids_and_keeps_the_separator() {
         syntax: VulnerabilitySyntax::Cli,
         verbose: false,
         color: false,
-        width: 40,
+        width: 80,
     });
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "4 unresolved advisory checks")
+        .position(|line| *line == "10 unresolved advisory checks")
         .unwrap_or_else(|| panic!("{text}"));
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    let command = format!("  Details: githits vulns -- {}", ids.join(" "));
+    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 6],
+        lines[row + 1..row + 4],
         [
-            "  Fix status uncertain. Check affected",
-            "  releases or patch history.",
-            "  Details: githits vulns -- -GHSA-dash",
-            "  CVE-2026-100001 CVE-2026-100002",
-            "  CVE-2026-100003",
+            "  Fix status uncertain. Check affected releases or patch history.",
+            command.as_str(),
+            "Use --verbose for complete evidence.",
         ],
         "{text}"
     );

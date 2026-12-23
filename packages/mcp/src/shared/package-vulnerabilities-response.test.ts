@@ -891,16 +891,11 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       }).split("\n");
       const row = lines.indexOf(`  ${guidance}`);
       expect(row).toBeGreaterThan(0);
-      // The lookup names every ID; wrapped rows hang under it without a label.
-      const end = lines.indexOf("Use --verbose for complete evidence.", row);
-      const command = lines.slice(row + 1, end);
-      expect(command[0]).toStartWith("  Details: githits vulns ");
-      expect(command.slice(1).every((line) => /^ {2}CVE-/.test(line))).toBe(
-        true,
-      );
-      expect(command.map((line) => line.trim()).join(" ")).toBe(
-        `Details: githits vulns ${ids.join(" ")}`,
-      );
+      // One unwrapped lookup names every ID.
+      expect(lines.slice(row + 1, row + 3)).toEqual([
+        `  Details: githits vulns ${ids.join(" ")}`,
+        "Use --verbose for complete evidence.",
+      ]);
       const text = lines.join("\n");
       expect(text.match(/CVE-fixture-/g)).toHaveLength(count);
       expect(text).not.toContain("not shown");
@@ -926,12 +921,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     },
   );
 
-  it("wraps a lookup between IDs and keeps the separator", () => {
+  it("keeps a long lookup on one line and keeps the separator", () => {
     const ids = [
       "-GHSA-dash",
-      "CVE-2026-100001",
-      "CVE-2026-100002",
-      "CVE-2026-100003",
+      ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
     ];
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = ids.map((advisoryId) => ({
@@ -942,16 +935,16 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       advisoryId,
     }));
     const lines = formatPackageVulnerabilitiesTerminal(report, {
-      terminalWidth: 40,
+      terminalWidth: 80,
     }).split("\n");
-    const row = lines.indexOf("4 unresolved advisory checks");
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-    expect(lines.slice(row + 1, row + 6)).toEqual([
-      "  Fix status uncertain. Check affected",
-      "  releases or patch history.",
-      "  Details: githits vulns -- -GHSA-dash",
-      "  CVE-2026-100001 CVE-2026-100002",
-      "  CVE-2026-100003",
+    const row = lines.indexOf("10 unresolved advisory checks");
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    const command = `  Details: githits vulns -- ${ids.join(" ")}`;
+    expect(command.length).toBeGreaterThan(80);
+    expect(lines.slice(row + 1, row + 4)).toEqual([
+      "  Fix status uncertain. Check affected releases or patch history.",
+      command,
+      "Use --verbose for complete evidence.",
     ]);
     expect(lines.join("\n")).not.toContain("not shown");
   });
@@ -1990,7 +1983,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       // Every finding is named; none is hidden below the cap.
       expect(lines.join("\n")).toContain("GHSA-nnnn-nnnn-nnnn");
       expect(lines.join("\n")).not.toContain("not shown");
-      expect(lines.join("\n")).not.toMatch(/^ +(affected|matched) /m);
+      // Only the malware row, which has no fix, lists its range.
+      expect(
+        lines.filter((line) => /^ +(affected|matched) /.test(line)),
+      ).toEqual(["    affected >= 4.17.0, < 4.18.1"]);
       expect(lines.join("\n")).not.toContain("Advisory sources");
     }
   });
@@ -2050,23 +2046,45 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("shows the matched range on a row without a fix", () => {
-    const lines = formatPackageVulnerabilitiesTerminal(cloneFixture(), {
-      useColors: false,
-      requestedVersion: "4.18.0",
-    }).split("\n");
-    const row = lines.findIndex((line) => line.includes("GHSA-mmmm-mmmm-mmmm"));
-    expect(lines[row]).toEndWith("  affected >= 4.17.0, < 4.18.1");
-    expect(lines[row + 1]).toBe(
-      "    Malicious package impersonating express helper",
+  it("shows the matched range and the missing fix on a row without a fix", () => {
+    const render = (terminalWidth: number, surface: "cli" | "mcp" = "cli") =>
+      formatPackageVulnerabilitiesTerminal(cloneFixture(), {
+        useColors: false,
+        requestedVersion: "4.18.0",
+        terminalWidth,
+        surface,
+      }).split("\n");
+    for (const surface of ["cli", "mcp"] as const) {
+      const wide = render(100, surface);
+      const headline = wide.findIndex((line) =>
+        line.includes("GHSA-mmmm-mmmm-mmmm"),
+      );
+      // A bound never stands alone, so it is not read as a fix.
+      expect(wide[headline]).toEndWith(
+        "  affected >= 4.17.0, < 4.18.1, no fix reported",
+      );
+      expect(wide[headline + 1]).toBe(
+        "    Malicious package impersonating express helper",
+      );
+    }
+    // When the headline has no room, the range and the missing fix get rows.
+    const narrow = render(80);
+    const row = narrow.findIndex((line) =>
+      line.includes("GHSA-mmmm-mmmm-mmmm"),
     );
-    expect(lines[row]).not.toContain("no fix");
+    expect(narrow.slice(row, row + 4)).toEqual([
+      "  MALWARE | critical  GHSA-mmmm-mmmm-mmmm",
+      "    Malicious package impersonating express helper",
+      "    affected >= 4.17.0, < 4.18.1",
+      "    fix      none reported (upper bound only)",
+    ]);
+    const lines = render(100);
     // A row with a fix names it, without ranges or publisher links.
     const fixed = lines.findIndex((line) =>
       line.includes("GHSA-cccc-cccc-cccc"),
     );
     expect(lines[fixed]).toEndWith("fixed in 4.18.2");
-    expect(lines.join("\n")).not.toMatch(/^ +(matched|affected) /m);
+    expect(lines.join("\n")).not.toMatch(/^ +(matched|affected|fix) /m);
     expect(lines.join("\n")).not.toContain("https://");
   });
 

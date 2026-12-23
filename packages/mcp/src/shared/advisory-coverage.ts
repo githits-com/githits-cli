@@ -16,7 +16,27 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
   return `githits vulns ${separator}${ids.map(quoteCliArg).join(" ")}`;
 }
 
-/** A separate row keeps the command whole on wide terminals; it names every ID. */
+/**
+ * Callers never wrap a lookup row, as with `File:` rows, so the command
+ * pastes as one line however many IDs it names.
+ */
+export function isAdvisoryLookupRow(line: string): boolean {
+  return line.trimStart().startsWith("Details: githits vulns ");
+}
+
+/** Wrap guidance lines but keep every lookup row whole. */
+export function wrapCoverageLines(
+  text: string,
+  wrap: (line: string) => string[],
+): string[] {
+  return text
+    .split("\n")
+    .flatMap((line) =>
+      isAdvisoryLookupRow(line) ? [sanitizeTerminalText(line)] : wrap(line),
+    );
+}
+
+/** A separate row keeps the command whole; it names every ID. */
 function lookupLines(
   ids: readonly string[],
   lookup: boolean,

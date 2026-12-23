@@ -1393,10 +1393,8 @@ it.each([1, 3, 4, 10])(
     const cli = render("cli");
     const row = cli.findIndex((line) => line.trim() === guidance);
     expect(row).toBeGreaterThan(0);
-    expect(cli[row + 1]).toStartWith("Details: githits vulns CVE-01");
-    expect(cli.join(" ").replace(/\s+/g, " ")).toContain(
-      `${guidance} Details: githits vulns ${ids.join(" ")}`,
-    );
+    // One unwrapped lookup names every ID.
+    expect(cli[row + 1]).toBe(`Details: githits vulns ${ids.join(" ")}`);
     expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
     expect(cli.join("\n")).not.toContain("not shown");
     const mcp = render("mcp").join("\n");
@@ -1412,7 +1410,7 @@ it.each([1, 3, 4, 10])(
   },
 );
 
-it("wraps an overview lookup between IDs and keeps the separator", () => {
+it("keeps a long overview lookup on one line and keeps the separator", () => {
   const fixture = happyFixture();
   fixture.security = {
     vulnerabilityCount: 0,
@@ -1420,9 +1418,7 @@ it("wraps an overview lookup between IDs and keeps the separator", () => {
     assessmentStatus: "UNKNOWN",
     coverageGaps: [
       "-GHSA-dash",
-      "CVE-2026-100001",
-      "CVE-2026-100002",
-      "CVE-2026-100003",
+      ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
     ].map((advisoryId) => ({
       advisoryId,
       check: "shipped_components",
@@ -1433,16 +1429,18 @@ it("wraps an overview lookup between IDs and keeps the separator", () => {
   };
   const lines = formatPackageSummaryTerminal(fixture, {
     surface: "cli",
-    terminalWidth: 40,
+    terminalWidth: 80,
   }).split("\n");
-  const row = lines.indexOf("4 unresolved advisory checks");
-  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-  expect(lines.slice(row + 1, row + 6)).toEqual([
-    "Fix status uncertain. Check affected",
-    "releases or patch history.",
-    "Details: githits vulns -- -GHSA-dash",
-    "CVE-2026-100001 CVE-2026-100002",
-    "CVE-2026-100003",
+  const row = lines.indexOf("10 unresolved advisory checks");
+  // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+  const command = `Details: githits vulns -- -GHSA-dash ${Array.from(
+    { length: 9 },
+    (_, index) => `CVE-2026-10000${index + 1}`,
+  ).join(" ")}`;
+  expect(command.length).toBeGreaterThan(80);
+  expect(lines.slice(row + 1, row + 3)).toEqual([
+    "Fix status uncertain. Check affected releases or patch history.",
+    command,
   ]);
   expect(lines.join("\n")).not.toContain("not shown");
 });

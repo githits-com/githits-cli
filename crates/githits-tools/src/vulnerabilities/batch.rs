@@ -2,8 +2,8 @@ use super::{
     VulnerabilitySyntax, VulnerabilityTextOptions, malformed,
     project::severity_band,
     text::{
-        advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
-        upgrade_review_action, verbose_coverage_gaps, verbose_flag,
+        advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps,
+        keep_lookup_whole, prose, upgrade_review_action, verbose_coverage_gaps, verbose_flag,
     },
 };
 use crate::format::sanitize;
@@ -274,7 +274,7 @@ fn target_body(
     options: VulnerabilityTextOptions,
 ) -> Vec<String> {
     let body_width = body_width(options);
-    let wrap = |line: &str| wrap_terminal_prose(line, body_width);
+    let wrap = |line: &str| keep_lookup_whole(line, |line| wrap_terminal_prose(line, body_width));
     let mut lines = Vec::new();
     let requested = target.rsplit_once('@').map(|(_, version)| version.trim());
     match assessment.version.as_deref() {
@@ -760,15 +760,12 @@ mod tests {
         }
     }
 
-    /// Mirrors the TypeScript test: a narrow lookup wraps between IDs.
+    /// Mirrors the TypeScript test: a long lookup stays on one line.
     #[tokio::test]
-    async fn narrow_lookup_wraps_between_ids_and_keeps_the_separator() {
-        let ids = [
-            "-GHSA-dash",
-            "CVE-2026-100001",
-            "CVE-2026-100002",
-            "CVE-2026-100003",
-        ];
+    async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
+        let ids = std::iter::once("-GHSA-dash".to_owned())
+            .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+            .collect::<Vec<_>>();
         let gaps = ids
             .iter()
             .map(|id| {
@@ -796,23 +793,22 @@ mod tests {
             syntax: VulnerabilitySyntax::Cli,
             verbose: false,
             color: false,
-            width: 40,
+            width: 80,
         };
         let text = outcome.text(options, |_| String::new());
         let lines: Vec<_> = text.lines().collect();
         let row = lines
             .iter()
-            .position(|line| *line == "  4 unresolved advisory checks")
+            .position(|line| *line == "  10 unresolved advisory checks")
             .unwrap_or_else(|| panic!("{text}"));
-        // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+        // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+        let command = format!("    Details: githits vulns -- {}", ids.join(" "));
+        assert!(command.len() > 80);
         assert_eq!(
             lines[row + 1..],
             [
-                "    Fix status uncertain. Check affected",
-                "    releases or patch history.",
-                "    Details: githits vulns -- -GHSA-dash",
-                "    CVE-2026-100001 CVE-2026-100002",
-                "    CVE-2026-100003",
+                "    Fix status uncertain. Check affected releases or patch history.",
+                command.as_str(),
             ],
             "{text}"
         );

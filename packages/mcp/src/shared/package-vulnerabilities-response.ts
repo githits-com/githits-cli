@@ -56,6 +56,7 @@ import {
   formatAdvisoryIds,
   formatCompactCoverageGaps,
   formatVerboseCoverageGaps,
+  wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -1406,7 +1407,9 @@ export function formatPackageVulnerabilitiesTerminal(
         ]
       : []),
   ]
-    .flatMap((line) => wrapTerminalProse(line, width))
+    .flatMap((line) =>
+      wrapCoverageLines(line, (part) => wrapTerminalProse(part, width)),
+    )
     .join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,
@@ -2540,7 +2543,7 @@ function formatBundledGroups(
     .flatMap((line) =>
       line.startsWith("    File: ") || line.startsWith("      File: ")
         ? [line]
-        : wrapTerminalProse(line, width),
+        : wrapCoverageLines(line, (part) => wrapTerminalProse(part, width)),
     )
     .join("\n");
   const sources = payload.bundledSourceDetails?.length
@@ -3227,7 +3230,7 @@ function formatAdvisoryLines(
   const width = normaliseTerminalWidth(terminalWidth);
   let headline = `  ${parts.join("  ")}`;
   // A row carries its fix, or without one the matched range, on the headline
-  // when it fits.
+  // when it fits. A range never stands alone, so a bound is not read as a fix.
   const matched = advisory.matchedAffectedVersionRanges?.map((range) =>
     range.startsWith("osv-invalid:")
       ? "(unevaluable source range)"
@@ -3238,7 +3241,7 @@ function formatAdvisoryLines(
     const fix = fixedIn.length
       ? `fixed in ${fixedIn.join(", ")}`
       : matched?.length
-        ? `affected ${matched.join(", ")}`
+        ? `affected ${matched.join(", ")}${advisory.fixEvidence === "not_reported" ? ", no fix reported" : ""}`
         : advisory.fixEvidence === "not_reported"
           ? "no fix reported"
           : undefined;
@@ -3370,21 +3373,22 @@ function formatAdvisoryLines(
       ),
     );
   }
-  if (rowFix) {
-    // The headline already names the fix or the matched range.
-  } else if (row && !fixedIn.length && matched?.length) {
-    pushList("affected", matched);
-  } else if (fixedIn.length > 0) {
-    const fixes = [...fixedIn];
-    if (!row) fixes.push(`${fixes.pop()} (source-reported)`);
-    pushList("fixed in", fixes);
-  } else if (advisory.fixEvidence === "not_reported") {
-    pushRow(
-      "fix",
-      matched?.some((range) => /<\s*\d/.test(range))
-        ? "none reported (upper bound only)"
-        : "none reported",
-    );
+  // Otherwise the headline already names the fix or the matched range.
+  if (!rowFix) {
+    if (row && !fixedIn.length && matched?.length)
+      pushList("affected", matched);
+    if (fixedIn.length > 0) {
+      const fixes = [...fixedIn];
+      if (!row) fixes.push(`${fixes.pop()} (source-reported)`);
+      pushList("fixed in", fixes);
+    } else if (advisory.fixEvidence === "not_reported") {
+      pushRow(
+        "fix",
+        matched?.some((range) => /<\s*\d/.test(range))
+          ? "none reported (upper bound only)"
+          : "none reported",
+      );
+    }
   }
   const sourceFix = advisory.verifiedSourceFix;
   if (sourceFix) {

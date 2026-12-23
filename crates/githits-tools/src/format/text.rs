@@ -415,7 +415,12 @@ fn advisory_coverage(
         lines.extend(
             crate::vulnerabilities::compact_coverage_gaps(gaps, cli)
                 .iter()
-                .map(|line| wrap(line, width, true)),
+                // Overview rows are flush left, as wrap leaves them.
+                .map(|line| {
+                    crate::vulnerabilities::keep_lookup_whole(line.trim_start(), |line| {
+                        wrap(line, width, true)
+                    })
+                }),
         );
         return lines;
     }

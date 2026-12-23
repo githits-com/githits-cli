@@ -11,6 +11,7 @@ import {
 import {
   formatCompactCoverageGaps,
   formatVerboseCoverageGaps,
+  wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -293,7 +294,9 @@ function assessmentLines(
     : formatCompactCoverageGaps;
   lines.push(...gapLines(a.coverageGaps, surface === "cli"));
   const wrap = (line: string): string[] =>
-    wrapTerminalProse(sanitizeTerminalText(line), bodyWidth);
+    wrapCoverageLines(line, (part) =>
+      wrapTerminalProse(sanitizeTerminalText(part), bodyWidth),
+    );
   const head = lines.map((line) => wrap(line).join("\n"));
   if (disagreement && !a.findings.some(matches)) {
     head.splice(

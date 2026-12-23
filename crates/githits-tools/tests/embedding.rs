@@ -933,21 +933,19 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 }
 
 #[tokio::test]
-async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
+async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
-    let gaps: Vec<_> = [
-        "-GHSA-dash",
-        "CVE-2026-100001",
-        "CVE-2026-100002",
-        "CVE-2026-100003",
-    ]
-    .into_iter()
-    .map(|id| {
-        json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
+    let ids = std::iter::once("-GHSA-dash".to_owned())
+        .chain((1..=9).map(|index| format!("CVE-2026-10000{index}")))
+        .collect::<Vec<_>>();
+    let gaps: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
                 "advisory_id":id,"message":"The fix status is uncertain.",
                 "next_step":"Check affected releases or patch history.","retry_at":null})
-    })
-    .collect();
+        })
+        .collect();
     fixture["security"] = json!({
         "selected_version_affected":false,"affected_vulnerability_count":0,
         "assessment_status":"unknown","unknown_vulnerability_count":0,
@@ -969,7 +967,7 @@ async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
     let text = format_text(
         &report,
         TextOptions {
-            width: 40,
+            width: 80,
             vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
             ..Default::default()
         },
@@ -977,17 +975,16 @@ async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
     let lines: Vec<_> = text.lines().collect();
     let row = lines
         .iter()
-        .position(|line| *line == "4 unresolved advisory checks")
+        .position(|line| *line == "10 unresolved advisory checks")
         .unwrap_or_else(|| panic!("{text}"));
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    let command = format!("Details: githits vulns -- {}", ids.join(" "));
+    assert!(command.len() > 80);
     assert_eq!(
-        lines[row + 1..row + 6],
+        lines[row + 1..row + 3],
         [
-            "Fix status uncertain. Check affected",
-            "releases or patch history.",
-            "Details: githits vulns -- -GHSA-dash",
-            "CVE-2026-100001 CVE-2026-100002",
-            "CVE-2026-100003",
+            "Fix status uncertain. Check affected releases or patch history.",
+            command.as_str(),
         ],
         "{text}"
     );
