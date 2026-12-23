@@ -117,6 +117,13 @@ mod tests {
     use crate::auth::keychain::{READ_TIMEOUT_CODE, READ_TIMEOUT_MESSAGE};
 
     #[test]
+    fn auto_login_preserves_the_sign_in_retry_window() {
+        let error = sign_in_failure(Failure::rate_limited("Too many requests.", Some(17)));
+        assert_eq!(error.code, "RATE_LIMITED");
+        assert_eq!(error.details.unwrap()["retryAfterSeconds"], 17);
+    }
+
+    #[test]
     fn auto_login_preserves_invalid_proxy_configuration() {
         let error = sign_in_failure(crate::configuration("Invalid HTTP_PROXY"));
         assert_eq!(error.code, "INVALID_ARGUMENT");

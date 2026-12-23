@@ -24,6 +24,7 @@ pub struct DependencyRequest<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DependencyGroup {
+    RegistryRepository,
     Direct,
     Groups,
     Transitive,
@@ -35,6 +36,7 @@ pub enum DependencyGroup {
 impl DependencyGroup {
     fn selector(self) -> &'static str {
         match self {
+            Self::RegistryRepository => "package.registry_repository",
             Self::Direct => "dependencies.direct",
             Self::Groups => "dependencies.groups",
             Self::Transitive => "dependencies.transitive",
@@ -71,9 +73,16 @@ impl DependencyLifecycle {
 
 #[derive(Debug, Deserialize)]
 pub struct DependencyReport {
-    pub package: DependencyIdentity,
+    pub package: DependencyPackage,
     pub analysis: DependencyAnalysis,
     pub dependencies: DependencyEvidence,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DependencyPackage {
+    #[serde(flatten)]
+    pub identity: DependencyIdentity,
+    pub registry_repository: Option<crate::RegistryRepository>,
 }
 
 #[derive(Debug, Deserialize)]

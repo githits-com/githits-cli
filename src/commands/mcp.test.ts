@@ -16,6 +16,7 @@ import {
 import {
   createMcpServer,
   getMcpToolDescriptors,
+  MCP_SERVER_INSTRUCTIONS,
   type McpToolExecutionHook,
   RelayReceiver,
   registerMcpTools,
@@ -91,7 +92,7 @@ async function withConfigHome<T>(
   process.env[configHomeEnvKey] = configHome;
   delete process.env[alternateConfigHomeEnvKey];
   try {
-    return await fn();
+    return await withTestEnvVar("GEMINI_CLI_HOME", undefined, fn);
   } finally {
     homeSpy.mockRestore();
     process.chdir(previousCwd);
@@ -189,7 +190,7 @@ describe("createMcpServer", () => {
     expect(server).toBeDefined();
   });
 
-  it("omits default server instructions", () => {
+  it("publishes default server instructions", () => {
     const services = createTestServices();
     const server = createMcpServer({
       services,
@@ -198,7 +199,7 @@ describe("createMcpServer", () => {
 
     expect(
       (server.server as unknown as { _instructions?: string })._instructions,
-    ).toBeUndefined();
+    ).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 
   it("preserves explicit caller-owned server instructions", () => {
@@ -213,7 +214,7 @@ describe("createMcpServer", () => {
     ).toBe("caller guidance");
   });
 
-  it("configures quick_start without publishing server instructions", async () => {
+  it("configures quick_start without changing server instructions", async () => {
     const server = createMcpServer({
       services: createTestServices(),
       metadata: TEST_MCP_SERVER_METADATA,
@@ -227,7 +228,7 @@ describe("createMcpServer", () => {
     expect(result.content[0]?.text).not.toContain("External-content posture");
     expect(
       (server.server as unknown as { _instructions?: string })._instructions,
-    ).toBeUndefined();
+    ).toBe(MCP_SERVER_INSTRUCTIONS);
   });
 
   it("exposes descriptors without concrete services", () => {
@@ -944,16 +945,27 @@ describe("createMcpCommandStartup", () => {
     const skillDir = join(isolated, ".agents", "skills", "githits-mcp");
     await mkdir(skillDir, { recursive: true });
     const target = join(skillDir, "SKILL.md");
+    const profile = join(isolated, "gemini-profile");
+    const customDir = join(profile, ".agents", "skills", "githits-mcp");
+    await mkdir(customDir, { recursive: true });
+    const custom = join(customDir, "SKILL.md");
+    await writeFile(custom, history[0]?.content ?? "");
     await writeFile(target, history[0]?.content ?? "");
     try {
       await withTestEnvVar("GITHITS_API_TOKEN", "test-startup-token", () =>
         withTestEnvVar("GITHITS_DISABLE_SKILL_UPDATE", undefined, () =>
           withConfigHome(isolated, async () => {
-            const startup = await createMcpCommandStartup();
+            const startup = await withTestEnvVar(
+              "GEMINI_CLI_HOME",
+              profile,
+              () => createMcpCommandStartup(),
+            );
             expect(startup.services).toBeDefined();
-            expect(
-              inspectSkillContent(await readFile(target, "utf8")),
-            ).toMatchObject({ kind: "managed" });
+            for (const path of [target, custom]) {
+              expect(
+                inspectSkillContent(await readFile(path, "utf8")),
+              ).toMatchObject({ kind: "managed" });
+            }
           }),
         ),
       );
@@ -1188,15 +1200,18 @@ describe("createMcpCommandStartup", () => {
       expect(lines).toContain("  npx githits@latest init");
       expect(lines).toContain("  User: ~/.cursor/mcp.json");
       expect(lines).toContain("  Project: .cursor/mcp.json");
-      expect(lines).toContain("  Sign in under Customize > MCPs.");
+      expect(lines).toContain("  Sign in on desktop under Customize > MCPs.");
+      expect(lines).toContain(
+        "  For the TUI, check `grok inspect` for the server source before using /mcps.",
+      );
       expect(lines).toContain(
         "  claude mcp add --transport stdio githits -- npx -y githits@latest mcp start",
       );
-      expect(example("Cursor")).toEqual({
+      expect(example("Grok Build (Cursor)")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
       });
       for (const [id, label] of [
-        ["cursor", "Cursor"],
+        ["cursor", "Grok Build (Cursor)"],
         ["vscode", "VS Code"],
       ] as const) {
         const agent = agentDefinitions.find((entry) => entry.id === id);

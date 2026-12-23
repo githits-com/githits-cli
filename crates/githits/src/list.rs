@@ -5,6 +5,10 @@ use std::io::{Write, stdout};
 use std::process::ExitCode;
 
 #[derive(Args)]
+#[command(
+    after_help = "Limit recursion to the paths you need. Reuse the returned target-relative
+paths with read. If you already know the file or symbol, read it directly."
+)]
 pub(crate) struct ListArgs {
     /// Package, repository, or hosted-documentation site.
     target: String,
@@ -71,6 +75,7 @@ impl ListArgs {
             }
             Err(mut error) => {
                 crate::auth::add_terms_action(&mut error);
+                crate::ref_retry::cli(&mut error);
                 if json {
                     eprintln!("{}", error.json());
                 } else if error.code == "INDEXING" {

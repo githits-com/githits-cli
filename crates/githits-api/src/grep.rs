@@ -1,4 +1,4 @@
-use crate::{ApiError, PublicProblem};
+use crate::{ApiError, RepositoryProblem};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 use thiserror::Error;
@@ -13,8 +13,17 @@ pub trait GrepApi: Send + Sync {
 
 pub const MAX_GREP_WAIT_TIMEOUT_MS: u32 = 210_000;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GrepGroup {
+    ResolutionDetails,
+    PathWarnings,
+    IndexingEstimates,
+}
+
 #[derive(Debug, Serialize)]
 pub struct GrepRequest {
+    #[serde(skip)]
+    pub fields: Vec<GrepGroup>,
     pub targets: Vec<GrepTarget>,
     pub pattern: String,
     pub pattern_type: GrepPatternType,
@@ -69,12 +78,38 @@ pub enum GrepSelectorKind {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct GrepResponse {
+    #[serde(skip_serializing)]
+    pub target_resolutions: Option<Vec<GrepInputResolution>>,
+    #[serde(skip_serializing)]
+    pub path_warnings: Option<Vec<GrepPathWarning>>,
+    #[serde(skip_serializing)]
+    pub indexing_estimates: Option<Vec<crate::IndexingWorkEstimate>>,
     pub hits: Vec<GrepHit>,
     pub targets: Vec<GrepTargetStatus>,
     pub unavailable_targets: Vec<GrepUnavailableTarget>,
     pub traversal: String,
     pub next_cursor: Option<String>,
     pub total_matches: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrepInputResolution {
+    pub input_index: u64,
+    pub target: String,
+    pub target_resolution: crate::ListTargetResolution,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrepPathWarning {
+    pub target: String,
+    pub repository_subpath: String,
+    pub suggestions: Vec<GrepPathSuggestion>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrepPathSuggestion {
+    pub target: String,
+    pub path: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -217,10 +252,10 @@ pub enum GrepError {
 
 /// A public search failure with the source diagnostic and preparation evidence.
 #[derive(Debug, Deserialize, Error)]
-#[error("{common}")]
+#[error("{repository}")]
 pub struct GrepProblem {
     #[serde(flatten)]
-    pub common: PublicProblem,
+    pub repository: RepositoryProblem,
     #[serde(default)]
     pub target_issues: Vec<GrepPreparationIssue>,
 }

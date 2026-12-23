@@ -24,12 +24,16 @@ import {
 } from "../commands/format-mapped-error.js";
 import { AuthConfigError } from "../services/auth-config.js";
 import { OAuthResponseError } from "../services/auth-service.js";
+import { LogoutError } from "../services/auth-storage.js";
 import { ExperimentalConfigError } from "../services/experimental-config.js";
 import { KeychainReadTimeoutError } from "../services/keyring-service.js";
 import { AuthStorageLockTimeoutError } from "../services/locked-auth-storage.js";
 import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { SettingsError } from "../services/settings-service.js";
-import { authEnvironmentReminder } from "../shared/auth-namespace.js";
+import {
+  authEnvironmentReminder,
+  logoutRetry,
+} from "../shared/auth-namespace.js";
 import { isDebugAreaEnabled } from "../shared/debug-log.js";
 
 import { BlankArgumentError } from "./arguments.js";
@@ -108,6 +112,16 @@ export function handleCliError(
   if (error instanceof AuthenticationError && error.source === "server") {
     const mapped = mapGitHitsServiceError("authenticate", error, "cli");
     deps.stderr.write(`${formatCliMappedError(mapped, deps.json ?? false)}\n`);
+    deps.exit(1);
+  }
+
+  if (error instanceof LogoutError) {
+    const [instruction, command] = logoutRetry(error.needsKeychain).split(
+      "\n\n",
+    );
+    const prose = `${error.message.replace(/\.$/, "")}, ${instruction}`;
+    const text = wrapTerminalProse(prose, deps.stderr.columns).join("\n");
+    deps.stderr.write(command ? `${text}\n\n${command}\n` : `${text}\n`);
     deps.exit(1);
   }
 

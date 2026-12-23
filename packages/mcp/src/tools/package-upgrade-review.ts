@@ -4,12 +4,11 @@ import { z } from "zod";
 import { mapPackageIntelligenceError } from "../shared/package-intelligence-error-map.js";
 import {
   buildPackageUpgradeReviewRequest,
+  expandUpgradeReviewTarget,
+  hasUpgradeReviewRows,
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES,
 } from "../shared/package-upgrade-review-request.js";
-import {
-  buildPackageUpgradeReview,
-  formatPackageUpgradeReviewTerminal,
-} from "../shared/package-upgrade-review-response.js";
+import { renderUpgradeReview } from "../shared/package-upgrade-review-response.js";
 import { PKG_UPGRADE_REVIEW_GUARDRAIL } from "./guardrails.js";
 import { mcpMappedErrorResult, throwIfCallerCancellation } from "./shared.js";
 import {
@@ -20,6 +19,9 @@ import {
 } from "./types.js";
 
 export interface PackageUpgradeReviewArgs {
+  target?: string;
+  from?: string;
+  to?: string;
   registry?: string;
   package_name?: string;
   current_version?: string;
@@ -48,6 +50,14 @@ const packageSchema = z.object({
 });
 
 const schema: ZodRawShape = {
+  target: z
+    .string()
+    .optional()
+    .describe(
+      "Package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3. An alternative to registry/package_name/current_version/target_version.",
+    ),
+  from: z.string().optional().describe("Current version, with target."),
+  to: z.string().optional().describe("Target version, with target."),
   registry: z
     .string()
     .optional()
@@ -88,30 +98,33 @@ const schema: ZodRawShape = {
     .string()
     .optional()
     .describe(
-      "Minimum direct-advisory severity: low, medium, high, or critical.",
+      "Minimum severity for direct and dependency findings. Use medium, high, or critical. Set low or omit the filter to include unrated findings.",
     ),
   changes: z
     .string()
     .optional()
     .describe(
-      "Filter detailed statement quotes only: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
+      "Filter statement previews and detailed quotes: actionable (MUST_ACT), important (MUST_ACT + SHOULD_KNOW), or all parsed units, including no-impact and unclassified. Omit or pass blank to use focused (MUST_ACT + SHOULD_KNOW + too-long-to-classify and unclassified statements). Whole-range counters and batch ranking do not change.",
     ),
   verbose: z
     .boolean()
     .optional()
     .describe(
-      "Text output only. Batches default to triage rows; verbose adds full per-package reports, expands statement quotes up to backend bounds, and expands dependency change examples.",
+      "Omit for comparisons. Single reviews preview two prioritized changes and batches show counts. Set true only for full reports, which can be very large.",
     ),
   format: z
     .enum(["text", "json"])
     .default("text")
     .describe(
-      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON includes selected statement pages, source positions/context and classifier provenance.",
+      "Omit for text. Use json only when code consumes raw fields or text lacks a required field. JSON defaults to a summary. Set verbose=true for full JSON with statement sources and classifier provenance.",
     ),
 };
 
 const DESCRIPTION =
-  "Review a package upgrade: vulnerabilities, releases, peers, dependency changes. Compares current and target versions, including target deprecation and optional transitive evidence diffs. Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Batches default to triage rows; verbose expands per-package evidence. Single mode: registry/package_name/current_version/target_version; batch: packages[] (at most " +
+  "Compare package releases for advisories, breaking changes and upstream support. " +
+  "Start with one summary call. Compare current and target releases for direct exposure, action counts and evidence gaps without verbose. Text warns on ended support. Summary JSON also includes ordinary support schedules when available. " +
+  "Review vulnerabilities, deprecation, peer requirements, dependency changes and optional transitive evidence. " +
+  "Reports facts only: changelog statements in source order with nearby URLs and coverage, not package-level risk or an accept decision. Use this instead of inferring acceptability from semver, including patch bumps; start assessments here and add pkg_changelog or code_diff only for missing details. If GitHits hasn't finished checking the notes or commits, keep any returned unclassified statements and retry pkg_changelog with the exact target. Keep commit-based analysis and its availability distinct from publisher notes. Only expand individual pairs with verbose=true when you need all matching quotes or detailed findings. Single mode: target with from/to (as in code_diff), a target range (as in pkg_changelog), or registry/package_name/current_version/target_version; batch: packages[] (at most " +
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES +
   ")." +
   `\n\n${PKG_UPGRADE_REVIEW_GUARDRAIL}`;
@@ -126,36 +139,46 @@ export function createPackageUpgradeReviewTool(
     annotations: OPEN_WORLD_READ_ONLY_TOOL_ANNOTATIONS,
     handler: async (args, context) => {
       try {
-        const request = buildPackageUpgradeReviewRequest({
+        const targeted = expandUpgradeReviewTarget({
+          target: args.target,
+          from: args.from,
+          to: args.to,
           registry: args.registry,
           packageName: args.package_name,
           currentVersion: args.current_version,
           targetVersion: args.target_version,
-          packages: args.packages?.map((pkg) => ({
-            registry: pkg.registry,
-            packageName: pkg.package_name,
-            currentVersion: pkg.current_version,
-            targetVersion: pkg.target_version,
-          })),
-          includeTransitiveSecurity: args.skip_transitive_security !== true,
-          includeDependencyIssues: args.include_dependency_issues,
-          minSeverity: args.min_severity,
-          changes: args.changes,
-          format: args.format,
-          verbose: args.verbose === true,
+          hasPackages: hasUpgradeReviewRows(args.packages),
         });
-        const response = await buildPackageUpgradeReview(
-          service,
-          request.packages,
-          request.options,
-          context?.signal,
-        );
-        if (args.format === "json") return textResult(JSON.stringify(response));
-        return textResult(
-          formatPackageUpgradeReviewTerminal(response, {
-            surface: "mcp",
+        const request = buildPackageUpgradeReviewRequest(
+          {
+            ...(targeted ?? {
+              registry: args.registry,
+              packageName: args.package_name,
+              currentVersion: args.current_version,
+              targetVersion: args.target_version,
+            }),
+            packages: args.packages?.map((pkg) => ({
+              registry: pkg.registry,
+              packageName: pkg.package_name,
+              currentVersion: pkg.current_version,
+              targetVersion: pkg.target_version,
+            })),
+            includeTransitiveSecurity: args.skip_transitive_security !== true,
+            includeDependencyIssues: args.include_dependency_issues,
+            minSeverity: args.min_severity,
+            changes: args.changes,
+            format: args.format,
             verbose: args.verbose === true,
-          }).trimEnd(),
+          },
+          targeted ? { current: "from", target: "to" } : undefined,
+        );
+        return textResult(
+          await renderUpgradeReview(
+            service,
+            request,
+            { json: args.format === "json", surface: "mcp" },
+            context?.signal,
+          ),
         );
       } catch (error) {
         throwIfCallerCancellation(error, context?.signal);

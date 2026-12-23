@@ -509,8 +509,9 @@ describe("loginFlow", () => {
     const consoleSpy = spyOn(console, "log").mockImplementation(() => {});
     const close = mock(() => Promise.resolve());
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.resolve({
             type: "success",
             code: "test-code",
@@ -615,8 +616,71 @@ describe("loginFlow", () => {
     });
   }
 
+  it.each([false, true])(
+    "replaces a denied saved port (replacement fails: %s)",
+    async (failReplacement) => {
+      const start = createMockAuthService().startCallbackServer;
+      const authService = createMockAuthService({
+        startCallbackServer: mock(async (port: number, state: string) => {
+          if (port !== 0)
+            throw Object.assign(new Error("Permission denied"), {
+              code: "EACCES",
+            });
+          if (failReplacement) throw new Error("System port unavailable");
+          return start(port, state);
+        }),
+      });
+      const result = await loginFlow(
+        { force: true },
+        {
+          authService,
+          authStorage: createMockAuthStorage({
+            loadTokens: mock(async () => createValidTokenData()),
+            loadClient: mock(async () => existingClient),
+          }),
+          browserService: createMockBrowserService(),
+          mcpUrl,
+        },
+        silentLoginOutput,
+      );
+      expect(authService.startCallbackServer).toHaveBeenCalledTimes(2);
+      expect(authService.startCallbackServer).toHaveBeenNthCalledWith(
+        1,
+        8080,
+        "test-state",
+      );
+      expect(authService.startCallbackServer).toHaveBeenNthCalledWith(
+        2,
+        0,
+        "test-state",
+      );
+      if (failReplacement) {
+        expect(result).toEqual({
+          status: "failed",
+          message: "Failed to start callback server: System port unavailable",
+        });
+        expect(authService.registerClient).not.toHaveBeenCalled();
+      } else {
+        expect(result.status).toBe("success");
+        expect(authService.registerClient).toHaveBeenCalledWith(
+          expect.objectContaining({
+            redirectUris: expect.arrayContaining([
+              "http://127.0.0.1:49152/callback",
+            ]),
+          }),
+        );
+      }
+    },
+  );
+
   it("returns a failed result when new-client registration rejects", async () => {
+    const close = mock(async () => {});
     const authService = createMockAuthService({
+      startCallbackServer: mock(async () => ({
+        port: 49152,
+        result: new Promise<never>(() => {}),
+        close,
+      })),
       registerClient: mock(() =>
         Promise.reject(new Error("registration unavailable")),
       ),
@@ -624,7 +688,7 @@ describe("loginFlow", () => {
     const browserService = createMockBrowserService();
 
     const result = await loginFlow(
-      { port: 8080 },
+      {},
       {
         authService,
         authStorage: createMockAuthStorage(),
@@ -638,6 +702,18 @@ describe("loginFlow", () => {
       status: "failed",
       message: "Could not start sign-in: registration unavailable",
     });
+    expect(authService.startCallbackServer).toHaveBeenCalledWith(
+      0,
+      "test-state",
+    );
+    expect(authService.registerClient).toHaveBeenCalledWith(
+      expect.objectContaining({
+        redirectUris: expect.arrayContaining([
+          "http://127.0.0.1:49152/callback",
+        ]),
+      }),
+    );
+    expect(close).toHaveBeenCalledTimes(1);
     expect(browserService.open).not.toHaveBeenCalled();
   });
 
@@ -747,6 +823,10 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
+      recovery: {
+        kind: "unsaved",
+        reason: "GitHits could not write the sign-in file.",
+      },
       message:
         "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.\nkeychain write failed",
     });
@@ -812,8 +892,9 @@ describe("loginFlow", () => {
       });
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.resolve({
             type: "success" as const,
             code: "test-code",
@@ -879,8 +960,9 @@ describe("loginFlow", () => {
     const close = mock(() => new Promise<void>(() => {}));
     const authStorage = createMockAuthStorage();
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),
@@ -908,8 +990,9 @@ describe("loginFlow", () => {
     const close = mock(() => new Promise<void>(() => {}));
     const authStorage = createMockAuthStorage();
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: new Promise<never>(() => {}),
           close,
         }),
@@ -939,6 +1022,7 @@ describe("loginFlow", () => {
         "Authentication timed out after 5 minutes",
       );
       expect(result.message).toContain("Run the same command again");
+      expect(result.recovery).toEqual({ kind: "expired" });
       expect(close).toHaveBeenCalledTimes(1);
       expect(authStorage.clearActiveClient).not.toHaveBeenCalled();
       expect(authStorage.saveAuthSession).not.toHaveBeenCalledWith(
@@ -968,8 +1052,9 @@ describe("loginFlow", () => {
       ),
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),
@@ -1008,8 +1093,9 @@ describe("loginFlow", () => {
       ),
     });
     const authService = createMockAuthService({
-      startCallbackServer: mock(() =>
+      startCallbackServer: mock((port: number) =>
         Promise.resolve({
+          port: port || 49152,
           result: Promise.reject(new Error("callback failed")),
           close,
         }),
@@ -1036,9 +1122,7 @@ describe("loginFlow", () => {
     const browserService = createMockBrowserService();
     const authService = createMockAuthService({
       startCallbackServer: mock(() =>
-        Promise.reject(
-          new Error("Failed to start callback server: EADDRINUSE"),
-        ),
+        Promise.reject(new Error("Permission denied")),
       ),
     });
 
@@ -1055,8 +1139,12 @@ describe("loginFlow", () => {
 
     expect(result).toEqual({
       status: "failed",
-      message: "Failed to start callback server: EADDRINUSE",
+      message: "Could not use port 8080 for sign-in: Permission denied",
+      action:
+        "Choose a different --port or omit it to let GitHits choose a free port.",
     });
+    expect(authService.startCallbackServer).toHaveBeenCalledTimes(1);
+    expect(authService.registerClient).not.toHaveBeenCalled();
     expect(browserService.open).not.toHaveBeenCalled();
   });
 

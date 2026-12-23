@@ -21,7 +21,13 @@ pub struct ChangelogTextOptions {
 }
 
 impl ChangelogTextOptions {
-    fn full_statement_hint(self) -> &'static str {
+    fn full_statement_hint(self, upgrade: bool) -> &'static str {
+        if upgrade {
+            return match self.syntax {
+                ChangelogSyntax::Cli => "use --verbose --json for full text",
+                ChangelogSyntax::Mcp => "use verbose=true with format=\"json\" for full text",
+            };
+        }
         match self.syntax {
             ChangelogSyntax::Cli => "use --json for full text",
             ChangelogSyntax::Mcp => "pass format=\"json\" for full text",
@@ -91,21 +97,7 @@ impl ChangelogOutcome {
                 .iter()
                 .filter(|notice| Some(notice.version) == version)
             {
-                prose(&mut lines, notice.message, "  ", options.width);
-                if let Some(retry) = &notice.retry {
-                    let command = match options.syntax {
-                        ChangelogSyntax::Cli => retry.cli.clone(),
-                        ChangelogSyntax::Mcp => {
-                            format!("{} {}", retry.mcp.tool, retry.mcp.arguments)
-                        }
-                    };
-                    prose(
-                        &mut lines,
-                        &format!("Please retry later with {command}"),
-                        "  ",
-                        options.width,
-                    );
-                }
+                render_notice(&mut lines, notice, options, upstream_missing);
             }
             let items = self.statements.as_ref().map(|block| {
                 block
@@ -114,7 +106,7 @@ impl ChangelogOutcome {
                     .filter(|item| Some(item.version.as_str()) == version)
             });
             if let Some(items) = items.filter(|items| items.clone().next().is_some()) {
-                render_statements(&mut lines, items, options);
+                render_statements(&mut lines, items, options, false);
                 continue;
             }
             if let Some(url) = entry.html_url.as_deref().filter(|url| !url.is_empty()) {
@@ -125,16 +117,9 @@ impl ChangelogOutcome {
             {
                 original_notes(&mut lines, body, self.query.body_preview_lines(), options);
             } else if let Some(coverage) = coverage {
-                let message = if coverage.statements_total > 0 {
-                    "No statements match this filter."
-                } else if upstream_missing {
-                    UPSTREAM_NOTES_UNAVAILABLE
-                } else if coverage.status == "unparseable" {
-                    "Upstream notes contain no parsed statements."
-                } else {
-                    "No statements match this filter."
-                };
-                prose(&mut lines, message, "  ", options.width);
+                if let Some(message) = empty_release_message(coverage, upstream_missing) {
+                    prose(&mut lines, message, "  ", options.width);
+                }
             } else if upstream_missing {
                 prose(&mut lines, UPSTREAM_NOTES_UNAVAILABLE, "  ", options.width);
             }
@@ -195,7 +180,7 @@ fn statement_summary(
         options.width,
     );
     if statements.items.iter().any(|item| {
-        matches!(&item.classification, ChangelogClassification::Assessed(label) if label.tier != ChangelogTier::Unclassified)
+        matches!(&item.classification, ChangelogClassification::Assessed(label) if !matches!(label.tier, ChangelogTier::Unclassified | ChangelogTier::Unknown))
     }) {
         prose(
             lines,
@@ -234,10 +219,54 @@ fn statement_summary(
     }
 }
 
-fn render_statements<'a>(
+/// Explain an empty selection after any generation notice has been rendered.
+pub(crate) fn empty_release_message(
+    release: &super::ChangelogVersionCoverage,
+    upstream_missing: bool,
+) -> Option<&'static str> {
+    if release.statements_total > 0 {
+        return Some("No statements match this filter.");
+    }
+    match release.generation.as_ref().map(|g| g.status.as_str()) {
+        Some("generated") => Some("No actionable statements (generated from commits)."),
+        Some("pending") if upstream_missing => None,
+        _ if upstream_missing => Some(UPSTREAM_NOTES_UNAVAILABLE),
+        _ if release.status == "unparseable" => {
+            Some("Upstream notes contain no parsed statements.")
+        }
+        _ => Some("No statements match this filter."),
+    }
+}
+
+pub(crate) fn render_notice(
+    lines: &mut Vec<String>,
+    notice: &super::project::Notice<'_>,
+    options: ChangelogTextOptions,
+    missing: bool,
+) {
+    if missing && notice.kind == "commit_analysis_incomplete" {
+        prose(
+            lines,
+            &format!(
+                "Upstream release notes aren't available to this request and {}",
+                notice.message
+            ),
+            "  ",
+            options.width,
+        );
+    } else {
+        prose(lines, &notice.message, "  ", options.width);
+    }
+    if let Some(command) = notice.retry_command(options.syntax) {
+        lines.push(format!("  Please retry later with {command}"));
+    }
+}
+
+pub(crate) fn render_statements<'a>(
     lines: &mut Vec<String>,
     items: impl Iterator<Item = &'a ChangelogStatement>,
     options: ChangelogTextOptions,
+    upgrade: bool,
 ) {
     let mut source_index = None;
     let mut heading = None;
@@ -276,7 +305,10 @@ fn render_statements<'a>(
             if context.text_truncated {
                 prose(
                     lines,
-                    &format!("Context truncated; {}.", options.full_statement_hint()),
+                    &format!(
+                        "Context truncated; {}.",
+                        options.full_statement_hint(upgrade)
+                    ),
                     "      ",
                     options.width,
                 );
@@ -310,7 +342,10 @@ fn render_statements<'a>(
         if item.text_truncated {
             prose(
                 lines,
-                &format!("Statement truncated; {}.", options.full_statement_hint()),
+                &format!(
+                    "Statement truncated; {}.",
+                    options.full_statement_hint(upgrade)
+                ),
                 "      ",
                 options.width,
             );
@@ -334,6 +369,7 @@ fn annotation(label: &ChangelogClassification) -> (Option<String>, &'static str,
         _ => None,
     };
     let (marker, style) = match label.tier {
+        ChangelogTier::Unknown => (Some("[unclassified]".into()), "2"),
         ChangelogTier::NoImpact => (None, "36"),
         ChangelogTier::Unclassified => (Some("[too long to classify - read it]".into()), "36"),
         ChangelogTier::MustAct => (Some(format!("[!{}]", kind.unwrap_or_default())), "31"),
@@ -434,7 +470,7 @@ fn source_label(source: Option<&str>) -> &str {
     }
 }
 
-fn date_label(value: &str) -> &str {
+pub(crate) fn date_label(value: &str) -> &str {
     let bytes = value.as_bytes();
     if bytes.len() >= 10
         && bytes[..10].iter().enumerate().all(|(index, byte)| {

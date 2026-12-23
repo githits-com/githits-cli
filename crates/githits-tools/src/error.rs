@@ -41,7 +41,7 @@ impl ToolError {
         }
     }
 
-    fn refresh_timeout(message: String, timeout_ms: Option<u64>) -> Self {
+    fn retryable_timeout(message: String, timeout_ms: Option<u64>) -> Self {
         Self {
             details: timeout_ms.map(|ms| json!({"timeoutMs": ms})),
             ..Self::new("TIMEOUT", message, true)
@@ -122,8 +122,23 @@ impl ToolError {
         // can be complete shell invocations or MCP arguments and must stay intact.
         let host_recovery = recovery.is_some();
         let recovery = recovery.or_else(|| self.details.as_ref()?.get("action")?.as_str());
-        let mut lines = if let Some((package, requested, suggestions)) = self.version_details() {
-            let mut lines = vec![format!("Version not found: {package}@{requested}.")];
+        let lookup = self
+            .version_details()
+            .map(|(package, requested, suggestions)| {
+                (
+                    format!("Version not found: {package}@{requested}."),
+                    suggestions,
+                )
+            })
+            .or_else(|| {
+                let (repo, requested, suggestions) = self.ref_details()?;
+                Some((
+                    format!("Repository {repo} has no ref {requested}."),
+                    suggestions,
+                ))
+            });
+        let mut lines = if let Some((message, suggestions)) = lookup {
+            let mut lines = vec![message];
             if suggestions.len() > 1 || recovery.is_none() {
                 let shown = suggestions.len().min(5);
                 let mut summary = suggestions[..shown].join(", ");
@@ -185,6 +200,48 @@ impl ToolError {
         text
     }
 
+    /// The caller can replay only an operand that identifies the failed repository and ref.
+    pub fn corrected_ref_target(&self, operand: &str) -> Option<String> {
+        let (repo, requested, suggestions) = self.ref_details()?;
+        let operand = operand.trim();
+        let (base, fragment) = operand.split_at(operand.find('#').unwrap_or(operand.len()));
+        let parsed = crate::repository_target::parse_repository_target(base)?.ok()?;
+        if parsed.url != repo
+            || parsed.git_ref.as_deref() != Some(requested)
+            || suggestions[0].contains('#')
+        {
+            return None;
+        }
+        Some(format!(
+            "{}{}{fragment}",
+            base.strip_suffix(requested)?,
+            suggestions[0]
+        ))
+    }
+
+    fn ref_details(&self) -> Option<(&str, &str, Vec<&str>)> {
+        if self.code != "REF_NOT_FOUND" {
+            return None;
+        }
+        let d = self.details.as_ref()?;
+        if d["apiCode"] == "AMBIGUOUS_REF" {
+            return None;
+        }
+        let repo = d["repoUrl"].as_str()?;
+        let requested = d["requestedRef"].as_str()?;
+        let refs = ["suggestedRefs", "availableRefs"]
+            .into_iter()
+            .filter_map(|key| d[key].as_array())
+            .find(|items| !items.is_empty())?;
+        let names = refs
+            .iter()
+            .filter_map(|entry| entry["ref"].as_str())
+            .filter(|name| !name.is_empty() && !name.contains('\0'))
+            .collect::<Vec<_>>();
+        (!names.is_empty() && !repo.is_empty() && !requested.is_empty())
+            .then_some((repo, requested, names))
+    }
+
     fn version_details(&self) -> Option<(&str, &str, Vec<&str>)> {
         if self.code != "VERSION_NOT_FOUND" {
             return None;
@@ -235,6 +292,10 @@ impl ToolError {
             },
             ApiError::Forbidden => Self::new("ACCESS_DENIED", message, false),
             ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
+            ApiError::RegistryWithdrawn { detail } => Self {
+                details: Some(json!({"reason":"registry_withdrawn"})),
+                ..Self::new("NOT_FOUND", detail.unwrap_or(message), false)
+            },
             ApiError::PackageNotFound => {
                 let message = target.map_or(message, |target| {
                     format!(
@@ -259,11 +320,20 @@ impl ToolError {
             },
             ApiError::InvalidRequest { code, detail } => Self {
                 details: code.map(|code| json!({"apiCode": code})),
-                ..Self::argument(
-                    detail
+                ..Self::argument(match (target, detail.as_deref()) {
+                    (Some(target), Some(reason))
+                        if reason.starts_with("registry: is not supported by ") =>
+                    {
+                        format!(
+                            "Registry '{}' {}",
+                            target.registry,
+                            &reason["registry: ".len()..]
+                        )
+                    }
+                    _ => detail
                         .filter(|detail| !detail.trim().is_empty())
                         .unwrap_or(message),
-                )
+                })
             },
             ApiError::InvalidConfiguration | ApiError::ClientBuild(_) => Self::argument(message),
             ApiError::AuthenticationRefreshRateLimited {
@@ -277,6 +347,9 @@ impl ToolError {
                 ..Self::new("RATE_LIMITED", message, true)
             },
             ApiError::Timeout => Self::new("TIMEOUT", message, true),
+            ApiError::RequestDeadline(duration) => {
+                Self::retryable_timeout(message, Some(duration.as_millis() as u64))
+            }
             ApiError::MissingSignInDetails { action, .. } => {
                 ToolError::missing_sign_in(message, action)
             }
@@ -284,7 +357,7 @@ impl ToolError {
                 ToolError::refresh_protocol(message, action)
             }
             ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
-                Self::refresh_timeout(message, timeout_ms)
+                Self::retryable_timeout(message, timeout_ms)
             }
             ApiError::KeychainReadTimeout { .. } => Self::new("KEYCHAIN_TIMEOUT", message, true),
             ApiError::CredentialStorage { .. } => Self::new("UNKNOWN", message, false),
@@ -377,6 +450,9 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
         ApiError::Forbidden => ToolError::new("ACCESS_DENIED", message, false),
         ApiError::TermsAcceptanceRequired(problem) => source_terms(&problem, false),
         ApiError::Timeout => ToolError::new("TIMEOUT", message, true),
+        ApiError::RequestDeadline(duration) => {
+            ToolError::retryable_timeout(message, Some(duration.as_millis() as u64))
+        }
         ApiError::MissingSignInDetails { action, .. } => {
             ToolError::missing_sign_in(message, action)
         }
@@ -384,7 +460,7 @@ pub(crate) fn source_transport(error: ApiError, malformed: &str) -> ToolError {
             ToolError::refresh_protocol(message, action)
         }
         ApiError::AuthenticationRefreshTimeout { timeout_ms, .. } => {
-            ToolError::refresh_timeout(message, timeout_ms)
+            ToolError::retryable_timeout(message, timeout_ms)
         }
         ApiError::KeychainReadTimeout { .. } => ToolError::new("KEYCHAIN_TIMEOUT", message, true),
         ApiError::CredentialStorage { .. } => ToolError::new("UNKNOWN", message, false),
@@ -459,17 +535,19 @@ pub(crate) fn repository_details(
     if let Some(refs) = &problem.suggested_refs {
         details["suggestedRefs"] = json!(refs);
     }
-    if matches!(
-        problem.common.code.as_str(),
-        "REF_NOT_FOUND" | "AMBIGUOUS_REF"
-    ) && let Some(repo) = &problem.repo_url
+    if problem.common.code == "AMBIGUOUS_REF" {
+        details["apiCode"] = json!("AMBIGUOUS_REF");
+    }
+    if problem.common.code == "REF_NOT_FOUND"
+        && let Some(repo) = &problem.repo_url
         && let Some(reference) = problem
             .suggested_refs
             .iter()
             .chain(&problem.available_refs)
             .flatten()
             .next()
-        && let Some(action) = retry(&format!("{repo}@{}", reference.r#ref))
+        && !reference.r#ref.contains('#')
+        && let Some(action) = retry(&format!("{}@{}", repo.replace('@', "%40"), reference.r#ref))
     {
         details["action"] = json!(action);
     }
@@ -479,6 +557,33 @@ pub(crate) fn repository_details(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_deadlines_survive_batch_and_source_errors_but_gateways_have_no_duration() {
+        for failure in [
+            ToolError::from_batch_api(ApiError::RequestDeadline(std::time::Duration::from_millis(
+                154321,
+            ))),
+            source_transport(
+                ApiError::RequestDeadline(std::time::Duration::from_millis(154321)),
+                "invalid response",
+            ),
+        ] {
+            assert_eq!(failure.code, "TIMEOUT");
+            assert!(failure.retryable);
+            assert_eq!(failure.details, Some(json!({"timeoutMs":154321})));
+        }
+        assert!(
+            ToolError::from_batch_api(ApiError::Timeout)
+                .details
+                .is_none()
+        );
+        assert!(
+            source_transport(ApiError::Timeout, "invalid response")
+                .details
+                .is_none()
+        );
+    }
 
     #[test]
     fn only_local_refresh_deadlines_include_a_duration_in_both_tool_mappings() {

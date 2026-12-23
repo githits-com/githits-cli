@@ -1,5 +1,14 @@
 # Open backlog
 
+## Native package license evidence
+
+Before native cutover, close the package license evidence gap. The shared
+`pkg_info` descriptor advertises license evidence, while the native REST
+adapter currently models only the release license string. Verify the public
+API can supply [release evidence](../implementation/tools.md#pkg_info-response-shape)
+and add the native projection and parity checks. Preserve unresolved expressions,
+publisher URLs, pinned reads and verbose-only archive retrieval in ordered batches.
+
 ## Preserve rotated OAuth sessions across credential reads
 
 The cold review of PR #683 found that both clients can lose a rotated refresh
@@ -103,7 +112,8 @@ with `bun run plugins:check`.
 
 The API deprecated the keyword heuristic in favour of classified changelog
 statements. Once the removal ships, update `skills/githits-package/references/package.md`
-to remove the keyword-hint promise and refer to classified statements, then run
+to remove the keyword-hint promise, explain compact upgrade defaults and show
+verbose JSON for selected statements. Then run
 `bun run plugins:generate` and `bun run plugins:check`. Public skills describe
 released behavior, so this update waits for release. Acceptance: the package
 skill and generated copies match the released upgrade-review output contract in
@@ -111,9 +121,9 @@ skill and generated copies match the released upgrade-review output contract in
 
 ## Upgrade review evidence completeness
 
-The new aggregate `changelog.statements` contract exposes per-version coverage
-membership and complete pages beyond the legacy risk-item cap. Client adoption
-is documented in [upgrade review](../implementation/pkg-upgrade-review.md).
+The aggregate `changelog.evidence` field returns per-version coverage and
+the complete selection beyond the legacy risk-item cap. See the
+[upgrade review contract](../implementation/pkg-upgrade-review.md).
 
 Structured supersession/revert relationships remain unavailable. That requires
 backend API design, not client heuristics, and stays outside this migration.
@@ -135,83 +145,66 @@ package verdict. This needs backend/domain design and remains outside the
 completed statement migration. Private-code applicability still requires local
 usage inspection and before/after checks by the caller.
 
-### Single-call statement evidence
+## MCP output size for large upgrade reviews
 
-Detailed TypeScript reviews currently fetch statement pages with sequential
-continuations: a warm Django review takes 7 requests and 5.5 to 6.9 seconds.
-The backend plans an additive
-`PackageUpgradeChangelog.evidence(selection: UpgradeEvidenceSelection! = FOCUSED)`
-field. It returns `totalCount`, `matchingCount`, `coverage` and `items`, using the
-existing statement types, for 1 to 30 ordered reviews in one aggregate request.
-It has no offsets, no cap and no partial results. If the backend cannot deliver
-a complete response, that becomes a product decision before any limit is added.
+On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
+dependency issues returned 41,280 statements. JSON occupied 32,189,853 bytes
+on one stdio line. The MCP client SDK rejected it at its 10 MiB limit, although
+the raw response decoded and matched the CLI. The same request used 25,709
+bytes in compact text and 8,590,884 bytes in verbose text.
 
-- `FOCUSED` drops only statements classified as no impact. `ACTIONABLE` keeps
-  must-act statements, `IMPORTANT` adds should-know statements, and `ALL` keeps
-  everything. These map one-to-one onto the existing `focused`, `actionable`,
-  `important` and `all` filters. One selection applies to every review in the
-  request.
-- Coverage separates unassessed statements (null classification) from oversized
-  unclassified ones. Both stay visible, so a partly assessed review never reads
-  as clean.
-- `items(detail: UpgradeEvidenceDetail! = FULL)` returns one JSON-array scalar
-  without a child selection, which keeps backend memory bounded. `TEXT` matches
-  today's text projection (positions, heading, source, URL, bounded text and
-  context, classification tier, kind and ambiguity). `FULL` adds commits,
-  `sourcePosition`, full statement and context text, confidences, model,
-  formulation, and nullable classification `fix` and `security` flags (additive
-  keys kept in parity fixtures; no rendering change). Clients always pass `detail` explicitly and validate every item
-  with the existing statement schema; unknown keys are ignored, and missing
-  required keys, wrong types or unknown enum values are protocol errors. The
-  backend documents the keys in the schema and covers them with a contract test.
-- Compact triage selects counts and coverage only, never `items`. Wire-selection
-  tests assert this for compact and detailed views, including the `detail`
-  value for text and JSON views.
-- `riskCoverage` and `migrationGuides` remain sibling fields. Legacy statement
-  fields are unchanged.
+Default summaries omit full statement lists. Replay the full case with
+`verbose: true` when testing transport. The client line limit applies independently of GraphQL fetching. Establish how
+MCP clients can receive the complete selection and verify this batch through
+the SDK against CLI JSON without truncation or lost coverage. Verify hosted
+MCP result handling with the same 30-review request.
 
-Client adoption replaces the `changelog.statements` page loop and the per-package
-continuations in TypeScript and in the public API. Rust already makes one public
-aggregate request. Statement evidence reaches it when the public API adds its
-planned statement selection on top of this field.
-Measured development envelope for detailed JSON (statement items only):
+## Native upgrade-review JSON memory
 
-| Range | `all` | `focused` |
-| --- | --- | --- |
-| Django 3.2 to 5.2.1 | 1,376 items, 1.06 MB | 600 items, 485 KB |
-| Biome 2.4.2 to 2.4.15 | 875 items, 820 KB | 8 items, 6 KB |
+The same 30 Django reviews with all statements and dependency issues produced
+41,280 items and 27.9 MB of CLI JSON from a 41.8 MB public API response.
+Moving the projected array into the envelope reduced median peak RSS from
+403 to 292 MB for the native CLI and from 426 to 293 MB for raw stdio MCP
+([release replay](https://github.com/githits-com/githits-cli/pull/821)).
+Both hosts still hold the typed batch, the full projected JSON tree and the
+output string together during serialization.
 
-With full item arrays, security and dependency issues, the estimated full
-response for 30 identical Django reviews is 38.6 MB under `all` and 21.2 MB
-under `focused` (Biome: 31.4 MB and 7.0 MB). One Django review is about 1.3 MB.
-No fixed byte maximum applies while statements carry full text.
-
-Acceptance:
-
-- One request per review batch in every host, compared with the 7-request
-  Django baseline.
-- A rich 30-review response under `all` completes inside the existing timeout
-  chain, with backend memory verified by the backend plan. A development
-  prototype of the scalar served three overlapping 30-review Django `all`
-  requests at 1,881 to 1,904 MiB of 2,048 MiB; real application qualification
-  is still required.
-- Consumers decode it: the TypeScript CLI and local MCP, the public API relay,
-  and the Rust CLI and MCP each complete a 30-review `all` request within the
-  timeout chain, with peak memory measured. The hosted MCP server's result
-  handling is verified with the same request.
-- Compact and text views stay small because they never select full text or
-  items beyond their view.
-
-Start once the field exists in the development backend.
+To reduce peak memory further, have the shared upgrade-review formatter
+serialize one projected review at a time into the output buffer. This bounds
+temporary JSON trees by the largest review while preserving a single result.
+Replay the same input in fresh release processes and demonstrate lower peak
+RSS on both hosts with byte-identical JSON, including key order, duplicate
+reviews, complete statement text and coverage. This leaves the MCP client
+line limit above unchanged.
 
 ## MCP upgrade-review package coordinates
 
-`pkg_upgrade_review` still accepts structured package and version fields for
-single and batch requests. Decide whether one compact package input using the
-CLI's existing `@current..target` syntax improves both MCP call shapes. A change
-needs a product decision on the input and migration, equivalent single and batch
-normalization, and actionable errors for invalid endpoints. The MCP schema owns
-the input contract. See the [current tool arguments](../implementation/tools.md#current-tools).
+`pkg_upgrade_review` accepts one package as `target` with `from` and `to`, or as
+a `target` range such as `npm:zod@4.3.6..4.4.3`, besides the structured fields
+and `packages[]`. Package evals also showed agents passing `targets` with
+`pkg@from..to` ranges for batches, which is still rejected; `packages[]` stays
+the batch form. Decide whether a compact batch input is worth a second batch
+shape. A change needs equivalent single and batch normalization and actionable
+errors for invalid endpoints. See the [current tool arguments](../implementation/tools.md#current-tools).
+
+## Packagist v-prefixed versions
+
+The TypeScript package tools reject a `v` prefix on Packagist versions
+(`packages/mcp/src/shared/package-version.ts`), while the native client accepts
+it (`crates/githits-tools/src/pkg_info.rs`). Decide the Packagist rule, apply it
+on both clients, and cover it in parity tests.
+
+## Package guidance in the MCP guide
+
+The CLI package skill (`skills/githits-package`) is not part of the MCP guide.
+Three candidate package sections (548, 265 and 550 words) were evaluated against
+main's short package text on the 13 `package-*` workloads (Codex, 5 repeats per
+build): none reduced calls, time or cost, and high-confidence answers dropped.
+Those workloads are package questions; none is a project dependency review, so
+the review guidance was not measured. Before adding review guidance to the MCP
+guide, add review-type workloads and require no regression on the package
+workloads. Repeat runs of one build differed by about 15%, so compare builds
+with several repeats run concurrently.
 
 ## Exact runtime advisory coverage in upgrade review
 
@@ -310,30 +303,3 @@ backend. Revert the dependency for rollback; roll back forwarding clients before
 removing backend admission. Exact artifact and future deployed state remain
 unknown. No merge, release, publication, deployment or other repository edit is
 authorized by this client handoff.
-
-## Verify Gemini custom-home guidance discovery
-
-Observed while reviewing remote init: Gemini CLI `76e4d7c0` computes global
-`.gemini` and `.agents/skills` roots from `GEMINI_CLI_HOME`
-([home resolver](https://github.com/google-gemini/gemini-cli/blob/76e4d7c0/packages/core/src/utils/paths.ts#L20-L26),
-[storage paths](https://github.com/google-gemini/gemini-cli/blob/76e4d7c0/packages/core/src/config/storage.ts#L50-L75)).
-The native settings probe follows that override. Existing guidance builders use
-the OS home. This source evidence does **not** establish that Gemini excludes
-the standard OS-home guidance location: other discovery paths may include it.
-No missed-guidance behavior has been reproduced.
-
-User direction on 2026-10-20: keep remote init bounded and verify whether Gemini
-actually reads the standard location before changing guidance paths. First use
-a disposable native Gemini environment with distinct standard/custom-home
-fixtures and inspect actual skill/instruction discovery; do not change paths
-from the helper's return value alone. If standard discovery still works, close
-this item without a path change.
-
-Only if a missed-guidance case is reproduced, propose the smallest consistent
-correction across install/check/repair, target labels, shared-root uninstall
-protection, and local startup skill updater discovery. Reuse existing host and
-guidance declarations; no new framework or persistent setting is proposed.
-Acceptance for any verified correction: native discovery works, reruns are
-idempotent, project guidance stays unchanged, updater/uninstall touch only
-eligible owned files, and retained hosts' shared guidance is preserved. Do not
-delete existing OS-home guidance merely because an override is present.

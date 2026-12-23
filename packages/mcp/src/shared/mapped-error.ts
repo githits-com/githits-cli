@@ -7,6 +7,7 @@ import type {
   IndexingDurationEstimate,
   PkgseerErrorDetails,
   RecoveryRef,
+  RepositoryUrlRejection,
   TargetResolution,
 } from "@githits/core-internal";
 
@@ -140,4 +141,21 @@ export interface MappedError {
    */
   retryable?: boolean;
   details?: MappedErrorDetails;
+}
+
+/**
+ * Next step for a repository URL the backend rejected. An unsupported host
+ * means the URL itself may be correct, so do not ask the caller to check it.
+ */
+export function repositoryUrlValidationAction(
+  rejection: RepositoryUrlRejection | undefined,
+): string | undefined {
+  switch (rejection) {
+    case "unsupported_host":
+      return "If the repository has a public mirror on a supported host, use the mirror's URL.\nTo request support for this host, contact support@githits.com.";
+    case "invalid_url":
+      return "Check the repository's public HTTPS clone URL.\nIf it is correct, contact support@githits.com.";
+    default:
+      return undefined;
+  }
 }

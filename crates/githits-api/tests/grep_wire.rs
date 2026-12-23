@@ -12,6 +12,7 @@ const PREPARATION: &str = include_str!("fixtures/grep-preparation.json");
 
 fn request(wait_timeout_ms: u32) -> GrepRequest {
     GrepRequest {
+        fields: vec![],
         targets: vec![
             GrepTarget {
                 target: "npm:example@1.2.3".into(),
@@ -137,14 +138,20 @@ async fn preserves_preparation_reasons_and_recovery_metadata() {
     };
 
     assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 0);
-    assert_eq!(problem.common.status, 409);
-    assert_eq!(problem.common.code, "GREP_TARGET_PREPARATION_REQUIRED");
+    assert_eq!(problem.repository.common.status, 409);
     assert_eq!(
-        problem.common.instance.as_deref(),
+        problem.repository.common.code,
+        "GREP_TARGET_PREPARATION_REQUIRED"
+    );
+    assert_eq!(
+        problem.repository.common.instance.as_deref(),
         Some("urn:request:fixture")
     );
-    assert_eq!(problem.common.detail, "Some targets could not be searched.");
-    assert_eq!(problem.common.retryable, Some(true));
+    assert_eq!(
+        problem.repository.common.detail,
+        "Some targets could not be searched."
+    );
+    assert_eq!(problem.repository.common.retryable, Some(true));
 
     let issue = &problem.target_issues[0];
     assert_eq!(issue.input_index, Some(0));
@@ -179,9 +186,9 @@ async fn distinguishes_wait_expiry_from_a_preparation_problem() {
     };
 
     assert_eq!(body(&wire.await.unwrap())["wait_timeout_ms"], 30_000);
-    assert_eq!(problem.common.status, 504);
-    assert_eq!(problem.common.code, "GREP_TIMEOUT");
-    assert_eq!(problem.common.retryable, Some(true));
+    assert_eq!(problem.repository.common.status, 504);
+    assert_eq!(problem.repository.common.code, "GREP_TIMEOUT");
+    assert_eq!(problem.repository.common.retryable, Some(true));
     assert!(problem.target_issues.is_empty());
 }
 
@@ -225,14 +232,14 @@ async fn retains_public_admission_failures_and_rate_limit_information() {
         let GrepError::Problem(problem) = client.grep(input).await.unwrap_err() else {
             panic!("expected typed public problem");
         };
-        assert_eq!(problem.common.status, status);
-        assert_eq!(problem.common.code, code);
-        assert_eq!(problem.common.retry_after_seconds, retry_after);
+        assert_eq!(problem.repository.common.status, status);
+        assert_eq!(problem.repository.common.code, code);
+        assert_eq!(problem.repository.common.retry_after_seconds, retry_after);
         if status == 429 {
-            assert_eq!(problem.common.pool.as_deref(), Some("requests"));
-            assert_eq!(problem.common.limit, Some(200));
+            assert_eq!(problem.repository.common.pool.as_deref(), Some("requests"));
+            assert_eq!(problem.repository.common.limit, Some(200));
             assert_eq!(
-                problem.common.resets_at.as_deref(),
+                problem.repository.common.resets_at.as_deref(),
                 Some("2030-01-01T00:00:00Z")
             );
         }
@@ -253,14 +260,14 @@ async fn retains_public_terms_recovery_links() {
     let GrepError::Problem(problem) = client.grep(request(0)).await.unwrap_err() else {
         panic!("expected typed terms problem");
     };
-    assert_eq!(problem.common.status, 403);
-    assert_eq!(problem.common.code, "TERMS_ACCEPTANCE_REQUIRED");
+    assert_eq!(problem.repository.common.status, 403);
+    assert_eq!(problem.repository.common.code, "TERMS_ACCEPTANCE_REQUIRED");
     assert_eq!(
-        problem.common.terms_url.as_deref(),
+        problem.repository.common.terms_url.as_deref(),
         Some("https://example.test/terms")
     );
     assert_eq!(
-        problem.common.acceptance_url.as_deref(),
+        problem.repository.common.acceptance_url.as_deref(),
         Some("https://example.test/settings")
     );
     wire.await.unwrap();
@@ -275,4 +282,52 @@ async fn reports_a_malformed_success_response() {
         Err(GrepError::Transport(ApiError::MalformedResponse))
     ));
     wire.await.unwrap();
+}
+
+// Recorded public contract example, with the opaque cursor replaced.
+#[tokio::test]
+async fn selects_grep_evidence_in_the_query_even_on_continuation() {
+    use githits_api::GrepGroup::*;
+    let (url, capture) = server(200, include_str!("fixtures/grep-selected.json")).await;
+    let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+    let mut query = request(0);
+    query.fields = vec![ResolutionDetails, PathWarnings, IndexingEstimates];
+    query.cursor = Some("previous".to_owned());
+    let page = client.grep(query).await.unwrap();
+    let wire = capture.await.unwrap();
+    assert!(wire.starts_with(
+        "POST /v1/grep?fields=resolution_details%2Cpath_warnings%2Cindexing_estimates HTTP/1.1"
+    ));
+    let payload: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(payload.get("fields").is_none());
+    assert_eq!(payload["cursor"], "previous");
+    let rows = page.target_resolutions.unwrap();
+    assert_eq!(
+        rows[0]
+            .target_resolution
+            .served
+            .as_ref()
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("5.2.1")
+    );
+    assert!(page.path_warnings.unwrap().is_empty());
+    assert!(page.indexing_estimates.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn missing_selected_evidence_is_not_an_empty_array() {
+    use githits_api::GrepGroup::*;
+    for field in [ResolutionDetails, PathWarnings, IndexingEstimates] {
+        let (url, capture) = server(200, MIXED).await;
+        let client = ApiClient::new(url, || BearerToken::new(LOCAL_TOKEN), |_| {}).unwrap();
+        let mut query = request(0);
+        query.fields = vec![field];
+        assert!(matches!(
+            client.grep(query).await,
+            Err(GrepError::Transport(ApiError::MalformedResponse))
+        ));
+        capture.await.unwrap();
+    }
 }

@@ -6,6 +6,14 @@ export * from "./services/client-update-required-error.js";
 export * from "./services/code-navigation-service.js";
 export * from "./services/config.js";
 export * from "./services/execute-with-token-refresh.js";
+export type {
+  FindingAnalysisError,
+  VulnerabilityAnalysisCheck,
+  VulnerabilityCheckSource,
+  VulnerabilityClaim,
+  VulnerabilityConflict,
+  VulnerabilityFindingAnalysis,
+} from "./services/finding-analysis.js";
 export * from "./services/githits-service.js";
 export { KeychainReadTimeoutError } from "./services/githits-service-errors.js";
 export * from "./services/grep-service.js";
@@ -37,6 +45,7 @@ export * from "./services/resolve-target-service.js";
 export * from "./services/runtime-diagnostics.js";
 export * from "./services/service-request-options.js";
 export * from "./services/token-provider.js";
+export type { UpstreamAdvisories } from "./services/upstream-advisories.js";
 export * from "./services/version-ref-recovery.js";
 export {
   VULNERABILITY_BATCH_LIMIT,

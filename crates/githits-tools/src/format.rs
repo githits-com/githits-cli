@@ -1,3 +1,6 @@
+mod license;
+pub(crate) mod lifecycle;
+mod overview;
 pub(crate) mod source;
 mod text;
 
@@ -11,6 +14,16 @@ use std::{borrow::Cow, fmt::Write as _};
 use time::format_description::well_known::Rfc3339;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, UtcOffset};
+
+/// Match JavaScript integer spelling without rounding fractional scores.
+pub(crate) fn json_score(value: f64) -> Value {
+    // Only convert integers that are safe in both Rust and JavaScript.
+    if value.fract() == 0.0 && value.abs() < 2_f64.powi(53) {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
 
 /// Fit a plain, single-line label into terminal cells without cutting a grapheme.
 pub fn truncate_terminal_label(label: &str, width: usize) -> String {
@@ -98,24 +111,22 @@ pub fn format_json(result: &PackageResult) -> Value {
     let package = &report.package;
     let release = &report.selected_version;
     let explicit = release.requested_version.is_some();
-    let vulnerabilities = report.security.as_ref().map(|security| {
-        let affects_key = if explicit {
-            "affectsSelectedVersion"
-        } else {
-            "affectsLatest"
-        };
-        json!({
-            "total": security.affected_vulnerability_count,
-            (affects_key): security.selected_version_affected,
-            "assessmentStatus": security.assessment_status.to_ascii_uppercase(),
-            "unknownVulnerabilityCount": security.unknown_vulnerability_count,
-        })
-    });
-    let advisory_history = report
+    let recent = overview::advisories(report);
+    let mut vulnerabilities = report
         .security
         .as_ref()
-        .and_then(|security| security.package_vulnerability_count)
-        .map(|total| json!({"total": total}));
+        .map(|security| overview::assessment_json(security, release, result.verbose));
+    if !explicit
+        && !recent.is_empty()
+        && let Some(data) = &mut vulnerabilities
+    {
+        data["recent"] = json!(recent);
+    }
+    let advisory_history = report.advisory_history.as_ref().map(|history| {
+        without_nulls(
+            json!({"total": history.total, "recent": (!recent.is_empty()).then_some(recent)}),
+        )
+    });
     let downloads = package.downloads.as_ref().and_then(|data| {
         nonempty_object(json!({
             "lastMonth": data.last_month,
@@ -144,29 +155,9 @@ pub fn format_json(result: &PackageResult) -> Value {
                 "entry": changelog_entry(notes, &release.resolved_version)
             })
         });
-    let lifecycle = release
-        .lifecycle
-        .as_ref()
-        .filter(|data| !data.findings.is_empty() || !data.retained_warnings.is_empty())
-        .map(|data| {
-            let findings = data
-                .findings
-                .iter()
-                .map(|finding| finding_json(finding, result.verbose))
-                .collect::<Vec<_>>();
-            let warnings = data
-                .retained_warnings
-                .iter()
-                .map(|warning| warning_json(warning, result.verbose))
-                .collect::<Vec<_>>();
-            without_nulls(json!({
-                "findings": (!findings.is_empty()).then_some(findings),
-                "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
-                "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),
-            }))
-        });
+    let lifecycle = lifecycle_json(release.lifecycle.as_ref(), result.verbose);
 
-    without_nulls(json!({
+    let mut data = without_nulls(json!({
         "registry": package.registry,
         "name": package.name,
         "requestedVersion": release.requested_version,
@@ -175,9 +166,15 @@ pub fn format_json(result: &PackageResult) -> Value {
         "latestVersionPublishedAt": date(package.latest_version_published_at.as_deref()),
         "versionCount": package.version_count,
         "description": package.description,
-        "license": release.license,
+        "license": overview::license(release),
+        "licenseInfo": release.license_info.as_ref().map(license::project),
+        "recentChanges": overview::changes(release),
         "homepage": package.homepage,
         "repository": package.repository_url,
+        "registryRepository": release.registry_repository,
+        "registryLatestDifference": release.registry_latest_difference.as_ref().map(|diff| json!({
+            "version": diff.version, "reason": diff.reason.to_ascii_uppercase(),
+        })),
         "publishedAt": date(release.published_at.as_deref()),
         "downloads": downloads,
         "github": github,
@@ -185,6 +182,48 @@ pub fn format_json(result: &PackageResult) -> Value {
         "vulnerabilities": vulnerabilities,
         "lifecycle": lifecycle,
         "selectedChangelog": changelog,
+    }));
+    for failure in &report.facet_errors {
+        let field = match failure.facet.as_str() {
+            "package.github_repository" => "githubError",
+            "selected_version.registry_repository" => "provenanceError",
+            "security" => "securityError",
+            "advisory_history" => "advisoryHistoryError",
+            "selected_version.changelog" | "selected_version.recent_changelogs" => "changelogError",
+            other => other,
+        };
+        let error = without_nulls(
+            json!({"code":failure.code,"message":failure.detail,"retryable":failure.retryable}),
+        );
+        if field == failure.facet {
+            data["facetErrors"][field] = error;
+        } else {
+            data[field] = error;
+        }
+    }
+    data
+}
+
+pub(crate) fn lifecycle_json(raw: Option<&githits_api::Lifecycle>, verbose: bool) -> Option<Value> {
+    let data = raw?;
+    if data.upstream_support.is_none() && !lifecycle::has_notice(data) {
+        return None;
+    }
+    let findings = data
+        .findings
+        .iter()
+        .map(|finding| finding_json(finding, verbose))
+        .collect::<Vec<_>>();
+    let warnings = data
+        .retained_warnings
+        .iter()
+        .map(|warning| warning_json(warning, verbose))
+        .collect::<Vec<_>>();
+    nonempty_object(json!({
+        "upstreamSupport": data.upstream_support.as_ref().map(|support|lifecycle::support_json(support,verbose)),
+        "findings": (!findings.is_empty()).then_some(findings),
+        "retainedWarnings": (!warnings.is_empty()).then_some(warnings),
+        "contentSafety": data.content_safety.filtered.then(|| json!({"filtered": true})),
     }))
 }
 
@@ -344,6 +383,7 @@ pub(crate) fn repository_name(repo: &str) -> String {
                 {
                     "launchpad"
                 }
+                _ if url.scheme() == "https" => return Some(repo.replace('@', "%40")),
                 _ => return None,
             };
             Some(format!("{prefix}:{}", path.replace('@', "%40")))
@@ -351,11 +391,48 @@ pub(crate) fn repository_name(repo: &str) -> String {
         .unwrap_or_else(|| repo.into())
 }
 
+/// Escape controls and backslashes while keeping ordinary path text literal.
+pub(crate) fn escape_line_value(value: &str) -> String {
+    let mut out = String::new();
+    for character in value.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
+                write!(out, "\\u{:04x}", character as u32).unwrap();
+            }
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
+/// JSON operands must retain DEL and C1 characters through terminal sanitization.
+pub(crate) fn quote_operand(value: &str) -> String {
+    format!("\"{}\"", escape_line_value(value).replace('"', "\\\""))
+}
+
 pub(crate) fn shell_control(character: char) -> bool {
     matches!(character, '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
-pub(crate) fn shell_quote(value: &str) -> String {
+pub fn quote_cli_arg(argument: &str) -> String {
+    if !argument.is_empty()
+        && argument
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
+    {
+        argument.to_owned()
+    } else {
+        shell_quote(argument)
+    }
+}
+
+pub fn shell_quote(value: &str) -> String {
     if !value.chars().any(shell_control) {
         return format!("'{}'", value.replace('\'', "'\"'\"'"));
     }
@@ -374,4 +451,15 @@ pub(crate) fn shell_quote(value: &str) -> String {
     }
     quoted.push('\'');
     quoted
+}
+
+#[test]
+fn json_scores_use_integer_spelling_only_for_safe_whole_numbers() {
+    assert_eq!(json_score(0.92), json!(0.92));
+    assert_eq!(
+        json_score(9_007_199_254_740_991.0),
+        json!(9_007_199_254_740_991_i64)
+    );
+    assert_eq!(json_score(-11.0), json!(-11));
+    assert!(json_score(9_007_199_254_740_992.0).is_f64());
 }

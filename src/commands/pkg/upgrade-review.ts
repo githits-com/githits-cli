@@ -1,11 +1,10 @@
 import type { PackageIntelligenceService } from "@githits/core-internal";
 import {
-  buildPackageUpgradeReview,
   buildPackageUpgradeReviewRequest,
-  formatPackageUpgradeReviewTerminal,
   InvalidPackageSpecError,
   PACKAGE_UPGRADE_REVIEW_MAX_PACKAGES,
   parsePackageSpec,
+  renderUpgradeReview,
   requireAuth,
   shouldUseColors,
 } from "@githits/mcp/internal";
@@ -55,23 +54,16 @@ export async function pkgUpgradeReviewAction(
     }
 
     const request = preparePkgUpgradeReview(spec, options);
-    const response = await buildPackageUpgradeReview(
+    const report = await renderUpgradeReview(
       deps.packageIntelligenceService,
-      request.packages,
-      request.options,
-    );
-
-    if (options.json) {
-      process.stdout.write(`${JSON.stringify(response)}\n`);
-      return;
-    }
-    process.stdout.write(
-      formatPackageUpgradeReviewTerminal(response, {
-        verbose: options.verbose === true,
+      request,
+      {
+        json: !!options.json,
         useColors: shouldUseColors(),
         terminalWidth: process.stdout.columns,
-      }),
+      },
     );
+    process.stdout.write(`${report}\n`);
   } catch (error) {
     handlePkgUpgradeReviewCommandError(error, options.json ?? false);
   }
@@ -318,7 +310,7 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
     .option("--dependency-issues", "Diff transitive dependency issue summaries")
     .option(
       "--min-severity <label>",
-      "Minimum direct advisory severity: low, medium, high, critical",
+      "Minimum severity for direct and dependency findings. Use medium, high, or critical. Set low or omit the filter to include unrated findings.",
     )
     .option(
       "--changes <view>",
@@ -326,9 +318,12 @@ export function registerPkgUpgradeReviewCommand(pkgCommand: Command): Command {
     )
     .option(
       "-v, --verbose",
-      "Show full batch reports, expand statement quotes and dependency change examples",
+      "Show all matching statements, full batch reports and expanded dependency examples",
     )
-    .option("--json", "Emit the JSON envelope")
+    .option(
+      "--json",
+      "Emit summary JSON. Combine with --verbose for full evidence",
+    )
     .action(
       async (
         spec: string | undefined,

@@ -16,6 +16,8 @@ pub struct UpgradeReviewRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_severity: Option<VulnerabilitySeverity>,
     #[serde(skip)]
+    pub changes: Option<&'a str>,
+    #[serde(skip)]
     pub fields: &'a [UpgradeReviewGroup],
 }
 
@@ -29,7 +31,9 @@ pub struct UpgradeReviewPackage<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpgradeReviewGroup {
-    DirectSecurity,
+    Lifecycle,
+    DirectSecurityAllPublications,
+    TransitiveSecurityPublications,
     DirectSecurityPublications,
     TransitiveSecurity,
     DirectDependencies,
@@ -38,12 +42,19 @@ pub enum UpgradeReviewGroup {
     Compatibility,
     Changelog,
     ChangelogBody,
+    StatementClassification,
+    StatementFullText,
+    StatementCoverage,
+    RiskCoverage,
+    MigrationGuides,
 }
 
 impl UpgradeReviewGroup {
     fn selector(self) -> &'static str {
         match self {
-            Self::DirectSecurity => "security.direct",
+            Self::Lifecycle => "lifecycle",
+            Self::DirectSecurityAllPublications => "security.direct.all_publications",
+            Self::TransitiveSecurityPublications => "security.transitive.publications",
             Self::DirectSecurityPublications => "security.direct.publications",
             Self::TransitiveSecurity => "security.transitive",
             Self::DirectDependencies => "dependencies.direct",
@@ -52,6 +63,11 @@ impl UpgradeReviewGroup {
             Self::Compatibility => "compatibility",
             Self::Changelog => "changelog",
             Self::ChangelogBody => "changelog.body",
+            Self::StatementClassification => "changelog.statements.classification",
+            Self::StatementFullText => "changelog.statements.full_text",
+            Self::StatementCoverage => "changelog.statements.coverage",
+            Self::RiskCoverage => "risk_coverage",
+            Self::MigrationGuides => "migration_guides",
         }
     }
 }
@@ -63,11 +79,19 @@ pub struct UpgradeReviewBatch {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpgradeLifecycle {
+    pub current: Option<crate::Lifecycle>,
+    pub target: Option<crate::Lifecycle>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UpgradeReview {
+    pub lifecycle: Option<UpgradeLifecycle>,
     pub registry: String,
     pub name: String,
     pub current_version: String,
     pub target_version: String,
+    pub latest_version: Option<String>,
     pub version_delta: String,
     pub unknown_details: Vec<UpgradeUnknownEvidence>,
     pub security: Option<UpgradeSecurity>,
@@ -75,6 +99,40 @@ pub struct UpgradeReview {
     pub dependency_issues: Option<UpgradeDependencyIssues>,
     pub compatibility: Option<UpgradeCompatibility>,
     pub changelog: Option<UpgradeChangelog>,
+    pub changelog_statements: Option<UpgradeChangelogStatements>,
+    pub risk_coverage: Option<UpgradeRiskCoverage>,
+    pub migration_guides: Option<Vec<UpgradeMigrationGuide>>,
+}
+
+/// Complete range, independent of the sampled release entries.
+#[derive(Debug, Deserialize)]
+pub struct UpgradeChangelogStatements {
+    pub total_count: u32,
+    pub matching_count: u32,
+    pub coverage: Vec<crate::ChangelogVersionCoverage>,
+    pub items: Option<Vec<crate::ChangelogStatement>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+pub struct UpgradeRiskCoverage {
+    pub versions_classified: u32,
+    pub versions_not_assessed: u32,
+    pub versions_without_notes: u32,
+    pub versions_unparseable: u32,
+    #[serde(rename(serialize = "unitsNoImpact"))]
+    pub items_no_impact: u32,
+    pub items_must_act_confident: u32,
+    pub items_must_act_ambiguous: u32,
+    pub items_should_know_confident: u32,
+    pub items_should_know_ambiguous: u32,
+    pub items_unclassified: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct UpgradeMigrationGuide {
+    pub url: String,
+    pub label: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,12 +145,24 @@ pub struct UpgradeUnknownEvidence {
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeSecurity {
+    pub bundled_components: Option<Vec<UpgradeBundledComponent>>,
     pub current: Option<UpgradeVersionSecurity>,
     pub target: Option<UpgradeVersionSecurity>,
     pub introduced: Option<Vec<UpgradeAdvisory>>,
     pub fixed: Option<Vec<UpgradeAdvisory>>,
     pub unchanged: Option<Vec<UpgradeAdvisory>>,
     pub transitive: Option<UpgradeTransitiveSecurity>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpgradeBundledComponent {
+    pub component: String,
+    pub current_versions: Option<Vec<String>>,
+    pub target_versions: Option<Vec<String>>,
+    pub fixed_count: u64,
+    pub unchanged_count: u64,
+    pub introduced_count: u64,
+    pub target_affected_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +181,7 @@ pub struct UpgradeVersionSecurity {
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeAdvisory {
+    pub assessment_reasons: Option<Vec<String>>,
     pub id: Option<String>,
     pub aliases: Vec<String>,
     pub summary: Option<String>,
@@ -122,13 +193,8 @@ pub struct UpgradeAdvisory {
     pub advisory_publications: Vec<UpgradeAdvisoryPublication>,
 }
 
-/// Link and attribution for one original advisory in the target finding.
-#[derive(Debug, Deserialize)]
-pub struct UpgradeAdvisoryPublication {
-    pub advisory_id: String,
-    pub source: String,
-    pub advisory_url: String,
-}
+/// Link and attribution for one original advisory in a finding.
+pub type UpgradeAdvisoryPublication = crate::VulnerabilityPublication;
 
 #[derive(Debug, Deserialize)]
 pub struct UpgradeTransitiveSecurity {
@@ -149,7 +215,16 @@ pub struct UpgradeTransitivePage {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UpgradeTransitivePublication {
+    pub finding_id: String,
+    #[serde(flatten)]
+    pub publication: UpgradeAdvisoryPublication,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UpgradeTransitivePackage {
+    #[serde(default)]
+    pub advisory_publications: Vec<UpgradeTransitivePublication>,
     pub id: String,
     pub registry: String,
     pub name: String,
@@ -237,6 +312,9 @@ impl UpgradeReviewApi for ApiClient {
                 .collect::<Vec<_>>()
                 .join(",");
             http_request = http_request.query(&[("fields", selectors)]);
+        }
+        if let Some(changes) = request.changes {
+            http_request = http_request.query(&[("changes", changes)]);
         }
         let response = self.send(http_request, "POST", url.path()).await?;
         if !response.status.is_success() {

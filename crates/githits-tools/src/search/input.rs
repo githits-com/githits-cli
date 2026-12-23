@@ -40,9 +40,13 @@ impl SearchStatusInput {
     pub fn prepare(self, syntax: SearchSyntax) -> Result<SearchStatusQuery, ToolError> {
         let wait_timeout_ms = wait(self.wait_timeout_ms, syntax)?;
         if matches!(self.search_ref.as_str(), "" | "." | "..") {
-            return Err(ToolError::argument(
-                "search_ref must be a nonempty path segment.",
-            ));
+            return Err(ToolError::argument(match syntax {
+                SearchSyntax::Cli if self.search_ref.is_empty() => {
+                    "Provide a non-empty <search-ref>."
+                }
+                SearchSyntax::Cli => "<search-ref> must not be '.' or '..'.",
+                SearchSyntax::Mcp => "search_ref must be a nonempty path segment.",
+            }));
         }
         Ok(SearchStatusQuery {
             search_ref: self.search_ref,
@@ -169,17 +173,12 @@ pub(crate) fn parse_target(spec: &str) -> Result<SearchTarget, ToolError> {
         });
     }
     let package = Target::parse(spec).map_err(|error| {
-        let registries = REGISTRIES.iter().copied().filter(|registry| *registry != "pub").collect::<Vec<_>>().join(", ");
+        let registries = REGISTRIES.join(", ");
         ToolError::argument(format!(
-            "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (approved full HTTPS URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
+            "{} Expected package target <registry>:<name>[@<version>] (public search registries: {registries}) or repository target github:owner/repo, codeberg:owner/repo, gitlab:group[/subgroup...]/project, lp:PROJECT, or launchpad:~owner/+git/repo with optional @ref (full HTTPS repository URLs also accepted; GitHub additionally supports github.com/owner/repo and HTTP).",
             error.message,
         ))
     })?;
-    if package.registry == "pub" {
-        return Err(ToolError::argument(
-            "The public search API does not support the pub registry.",
-        ));
-    }
     Ok(SearchTarget::Package {
         registry: package.registry.into(),
         name: package.name,
@@ -324,6 +323,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn search_status_rejects_empty_and_dot_segments_with_host_operand_names() {
+        for (reference, cli_message) in [
+            ("", "Provide a non-empty <search-ref>."),
+            (".", "<search-ref> must not be '.' or '..'."),
+            ("..", "<search-ref> must not be '.' or '..'."),
+        ] {
+            for (syntax, message) in [
+                (SearchSyntax::Cli, cli_message),
+                (
+                    SearchSyntax::Mcp,
+                    "search_ref must be a nonempty path segment.",
+                ),
+            ] {
+                let error = SearchStatusInput {
+                    search_ref: reference.into(),
+                    wait_timeout_ms: None,
+                }
+                .prepare(syntax)
+                .err()
+                .unwrap();
+                assert_eq!(error.code, "INVALID_ARGUMENT");
+                assert_eq!(error.message, message);
+            }
+        }
+    }
+
+    #[test]
     fn kernel_org_keeps_origins_and_opaque_refs_in_multi_target_search() {
         let origin = "https://git.kernel.org/pub/scm/Team.A/Sub_1-2/Foo.git.git";
         let values = [
@@ -442,8 +468,8 @@ mod tests {
                 r#"Use "github:facebook/react@main""#,
             ),
             (
-                "https://unsupported.example/owner/repo",
-                "unsupported/self-hosted hosts and nondefault ports are not accepted",
+                "https://git.example.org:8443/owner/repo",
+                "Repository URL targets must not include nondefault ports.",
             ),
             (
                 "github:owner-/repo",

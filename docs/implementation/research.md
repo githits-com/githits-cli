@@ -99,8 +99,14 @@ For denied Research access, confirm that your project has Research access.
 Check for pending terms with `githits settings terms` using a personal token
 or a sign-in for the same account. Project keys cannot check personal terms.
 
-A proven connection failure permits retry. After a response interruption,
-client deadline, unreadable success response or ambiguous gateway failure,
+A proven connection failure permits retry. TypeScript uses
+`connectionFailureCode` in `packages/core-internal/src/shared/fetch-timeout.ts`
+to recognize pre-submission failures. Preserve only allowlisted connection
+codes on sanitized proxy errors. Never infer delivery from exception text or
+expose the original proxy cause.
+
+After a response interruption, client deadline, unreadable success response
+or ambiguous gateway failure,
 the run may have completed and may still use credits. Running it again may
 use more credits. Include any run and thread IDs when contacting
 support@githits.com. These IDs cannot retrieve the answer. A follow-up
@@ -189,7 +195,8 @@ the response through EOF. Trailing bytes are discarded and counted in the
 `GITHITS_DEBUG=http-request` diagnostic. A complete terminal also survives a
 transport failure during close.
 
-Ctrl-C during initial sign-in or refresh after rejection exits silently.
+Ctrl-C during initial sign-in or refresh after rejection gives no credit warning.
+An exchange already sent finishes saving and reports any storage failure before exit.
 After dispatch, Ctrl-C exits the native CLI with status 130 and warns on
 stderr that the request may still use credits. JSON reports `CANCELLED` with `retryable: false` for a pending answer
 and preserves known rejection codes. Until successful response headers or run IDs arrive, receipt is
@@ -200,8 +207,10 @@ draining a complete result or error, Ctrl-C returns that event with its
 normal exit status.
 
 Each native HTTP attempt allows 250 seconds. A local deadline reports
-`details.timeoutMs`. A server TIMEOUT in an HTTP problem or stream event
-allows retry only with explicit `retryable: true` confirming rollback.
+`details.timeoutMs`. An HTTP 504 also maps to `TIMEOUT` but has no local
+duration. An interrupted response maps to `NETWORK` and other untyped
+gateway failures map to `BACKEND_ERROR`. A server TIMEOUT in an HTTP
+problem or stream event allows retry only with explicit `retryable: true` confirming rollback.
 Missing rollback evidence, a lost or malformed success response and untyped
 server failures warn that work may have completed. Running it again may use
 more credits. The CLI and MCP show the available IDs for support. A run ID

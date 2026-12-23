@@ -25,11 +25,20 @@ import {
   detectAgents,
   getAgentSetupConfig,
   getInitAgentDefinitions,
+  PI_ADAPTER_INSTALL,
   type SetupConfig,
   scanAgents,
 } from "./agent-definitions.js";
 
 import { getCliCheckStatus } from "./setup-handlers.js";
+
+import { isolateInitHomes } from "./test-helpers.js";
+
+let restoreHomes: () => void;
+beforeEach(() => {
+  restoreHomes = isolateInitHomes();
+});
+afterEach(() => restoreHomes());
 
 const REMOTE_MCP_URL = "https://mcp.githits.com";
 
@@ -99,7 +108,7 @@ function expectRemoteConfigCase(
     }
     expect(setup.steps[0]).toMatchObject({
       method: "cli",
-      commands: [{ command: "pi", args: ["install", "npm:pi-mcp-adapter"] }],
+      commands: [{ command: "pi", args: ["install", PI_ADAPTER_INSTALL] }],
     });
   }
 }
@@ -401,8 +410,8 @@ function lookupCommandFor(platform: string = process.platform): string {
 }
 
 describe("agentDefinitions", () => {
-  it("defines 19 agents", () => {
-    expect(agentDefinitions).toHaveLength(19);
+  it("defines 22 agents", () => {
+    expect(agentDefinitions).toHaveLength(22);
   });
 
   it("has unique ids", () => {
@@ -449,6 +458,51 @@ describe("detection configuration", () => {
     expect(paths).toEqual(["/home/test/.codeium/windsurf"]);
   });
 
+  it("uses Cline and editor overrides with Windows path semantics", async () => {
+    await withTestPlatform("win32", () => {
+      const fs = createPlatformMockFileSystemService("win32");
+      const config = (id: string): string | undefined =>
+        getConfigFileSteps(
+          getAgentSetupConfig(
+            getAgentDefinition(agentDefinitions, id),
+            fs,
+            "user",
+          ),
+        )[0]?.configPath;
+      process.env.CLINE_DIR = "profile";
+      process.env.CLINE_DATA_DIR = " data ";
+      process.env.CLINE_MCP_SETTINGS_PATH = "  ";
+      process.env.VSCODE_CWD = "launcher";
+      process.env.VSCODE_APPDATA = "editors";
+      expect(config("cline")).toBe(
+        win32.join(fs.getCwd(), "data", "settings", "cline_mcp_settings.json"),
+      );
+      expect(config("vscode-insiders")).toBe(
+        win32.join(
+          fs.getCwd(),
+          "launcher",
+          "editors",
+          "Code - Insiders",
+          "User",
+          "mcp.json",
+        ),
+      );
+      process.env.CLINE_MCP_SETTINGS_PATH = "override.json";
+      process.env.VSCODE_PORTABLE = "portable";
+      expect(config("cline")).toBe(win32.join(fs.getCwd(), "override.json"));
+      expect(config("vscode")).toBe(
+        win32.join(
+          fs.getCwd(),
+          "launcher",
+          "portable",
+          "user-data",
+          "User",
+          "mcp.json",
+        ),
+      );
+    });
+  });
+
   it("cline uses ~/.cline/", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
@@ -471,14 +525,17 @@ describe("detection configuration", () => {
     expect(agent.detectPaths).toBeUndefined();
   });
 
-  it("google-antigravity uses ~/.gemini/antigravity/", () => {
+  it("google-antigravity falls back to the app and CLI directories", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
       joinPath: mock((...segments: string[]) => segments.join("/")),
     });
     const agent = agentDefinitions.find((a) => a.id === "google-antigravity")!;
     const paths = agent.detectPaths?.(fs);
-    expect(paths).toEqual(["/home/test/.gemini/antigravity"]);
+    expect(paths).toEqual([
+      "/home/test/.gemini/antigravity",
+      "/home/test/.gemini/antigravity-cli",
+    ]);
   });
 
   it("opencode uses hybrid detection", () => {
@@ -614,7 +671,7 @@ describe("detection configuration", () => {
           "C:\\Users\\test\\AppData\\Roaming",
           "ai.opencode.desktop.dev",
         ),
-        win32.join("C:\\Users\\test\\AppData\\Roaming", "opencode"),
+        win32.join("C:\\Users\\test", ".config", "opencode"),
       ]);
     } finally {
       Object.defineProperty(process, "platform", {
@@ -979,40 +1036,27 @@ describe("detection configuration", () => {
 });
 
 describe("getSetupConfig", () => {
-  it("claude-code returns CLI setup with stdio MCP migration commands", () => {
+  it("claude-code replaces its direct entry with stdio MCP and keeps plugins", () => {
     const fs = createMockFileSystemService();
     const agent = agentDefinitions.find((a) => a.id === "claude-code")!;
     const config = agent.getSetupConfig(fs);
     expect(config.method).toBe("cli");
     if (config.method === "cli") {
-      expect(config.commands).toHaveLength(4);
+      expect(config.commands).toHaveLength(2);
       expect(config.commands[0]!.command).toBe("claude");
       expect(config.commands[0]!.args).toEqual([
-        "plugin",
-        "uninstall",
-        "githits",
-      ]);
-      expect(config.commands[0]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[1]!.args).toEqual([
-        "plugin",
-        "marketplace",
-        "remove",
-        "githits-plugins",
-      ]);
-      expect(config.commands[1]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[2]!.args).toEqual([
         "mcp",
         "remove",
         "githits",
         "--scope",
         "user",
       ]);
-      expect(config.commands[2]!.precondition).toMatchObject({
+      expect(config.commands[0]!.precondition).toMatchObject({
         kind: "file",
         path: "/home/test/.claude.json",
       });
-      expect(config.commands[2]!.allowAlreadyAbsent).toBe(true);
-      expect(config.commands[3]!.args).toEqual([
+      expect(config.commands[0]!.allowAlreadyAbsent).toBe(true);
+      expect(config.commands[1]!.args).toEqual([
         "mcp",
         "add",
         "--transport",
@@ -1034,7 +1078,7 @@ describe("getSetupConfig", () => {
     }
   });
 
-  it("claude-code removes stdio MCP and legacy plugin state", () => {
+  it("claude-code uninstall removes only its direct MCP entry", () => {
     const fs = createMockFileSystemService();
     const agent = agentDefinitions.find((a) => a.id === "claude-code")!;
     const config = agent.getUninstallConfig?.(fs);
@@ -1051,11 +1095,7 @@ describe("getSetupConfig", () => {
       kind: "file",
       path: "/home/test/.claude.json",
     });
-    expect(config.commands[2]).toEqual({
-      command: "claude",
-      args: ["plugin", "marketplace", "remove", "githits-plugins"],
-      allowAlreadyAbsent: true,
-    });
+    expect(config.commands).toHaveLength(1);
   });
 
   it("treats a disabled Claude user entry as present for uninstall", () => {
@@ -1478,7 +1518,7 @@ describe("getSetupConfig", () => {
       expect(installStep.method).toBe("cli");
       if (installStep.method === "cli") {
         expect(installStep.commands).toEqual([
-          { command: "pi", args: ["install", "npm:pi-mcp-adapter"] },
+          { command: "pi", args: ["install", PI_ADAPTER_INSTALL] },
         ]);
         expect(installStep.check).toEqual(
           expect.objectContaining({
@@ -1553,57 +1593,50 @@ describe("getSetupConfig", () => {
     }
   });
 
-  it("pi returns composite uninstall for Pi-owned config and adapter removal", () => {
+  it("pi uninstall edits only the Pi-owned config", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
       joinPath: mock((...segments: string[]) => segments.join("/")),
     });
     const agent = agentDefinitions.find((a) => a.id === "pi")!;
-    const config = agent.getUninstallConfig?.(fs);
-    expect(config?.method).toBe("composite");
-    if (config?.method !== "composite") {
-      throw new Error("expected pi composite uninstall");
-    }
-    expect(config.steps).toHaveLength(2);
-    const configStep = config.steps[0]!.step;
-    const removeStep = config.steps[1]!.step;
-    expect(config.steps[0]!.failureMode).toBe("required");
-    expect(config.steps[1]!.failureMode).toBe("required");
-    expect(configStep.method).toBe("config-file");
-    if (configStep.method === "config-file") {
-      expect(configStep.configPath).toBe("/home/test/.pi/agent/mcp.json");
-      expect(configStep.serversKey).toBe("mcpServers");
-      expect(configStep.serverName).toBe("GitHits");
-    }
-    expect(removeStep.method).toBe("cli");
-    if (removeStep.method === "cli") {
-      expect(removeStep.commands).toEqual([
-        { command: "pi", args: ["remove", "npm:pi-mcp-adapter"] },
-      ]);
-    }
+    expect(agent.getUninstallConfig?.(fs)).toMatchObject({
+      method: "config-file",
+      configPath: "/home/test/.pi/agent/mcp.json",
+      serversKey: "mcpServers",
+      serverName: "GitHits",
+    });
   });
 
-  it("pi uninstall uses resolved command context", () => {
-    const fs = createMockFileSystemService({
-      getHomeDir: mock(() => "/home/test"),
-      joinPath: mock((...segments: string[]) => segments.join("/")),
+  for (const scope of ["user", "project"] as const) {
+    it(`pi uses its built-in MCP file for native ${scope} setup`, () => {
+      const fs = createMockFileSystemService({
+        getHomeDir: mock(() => "/home/test"),
+        getCwd: mock(() => "/repo"),
+        joinPath: mock((...segments: string[]) => segments.join("/")),
+      });
+      for (const [mode, entry] of [
+        [
+          "local",
+          { command: "npx", args: ["-y", "githits@latest", "mcp", "start"] },
+        ],
+        ["remote", { url: REMOTE_MCP_URL }],
+      ] as const) {
+        const agent = getInitAgentDefinitions(mode).find((a) => a.id === "pi")!;
+        expect(
+          getAgentSetupConfig(agent, fs, scope, { piNative: true }),
+        ).toEqual({
+          method: "config-file",
+          configPath:
+            scope === "user"
+              ? "/home/test/.pi/agent/mcp.json"
+              : "/repo/.pi/mcp.json",
+          serversKey: "mcpServers",
+          serverName: "GitHits",
+          serverConfig: { ...entry, exposure: "direct" },
+        });
+      }
     });
-    const agent = agentDefinitions.find((a) => a.id === "pi")!;
-    const config = agent.getUninstallConfig?.(fs, {
-      command: "/npm-global/bin/pi",
-    });
-    if (config?.method !== "composite") {
-      throw new Error("expected pi composite uninstall");
-    }
-    const removeStep = config.steps[1]!.step;
-    if (removeStep.method !== "cli") {
-      throw new Error("expected pi cli uninstall step");
-    }
-    expect(removeStep.commands[0]).toEqual({
-      command: "/npm-global/bin/pi",
-      args: ["remove", "npm:pi-mcp-adapter"],
-    });
-  });
+  }
 
   it("pi uninstall respects PI_CODING_AGENT_DIR for MCP config path", () => {
     const originalPiDir = process.env.PI_CODING_AGENT_DIR;
@@ -1615,14 +1648,10 @@ describe("getSetupConfig", () => {
       });
       const agent = agentDefinitions.find((a) => a.id === "pi")!;
       const config = agent.getUninstallConfig?.(fs);
-      if (config?.method !== "composite") {
-        throw new Error("expected pi composite uninstall");
-      }
-      const configStep = config.steps[0]!.step;
-      if (configStep.method !== "config-file") {
-        throw new Error("expected config-file uninstall step");
-      }
-      expect(configStep.configPath).toBe("/home/test/custom-pi/mcp.json");
+      expect(config).toMatchObject({
+        method: "config-file",
+        configPath: "/home/test/custom-pi/mcp.json",
+      });
     } finally {
       if (originalPiDir !== undefined) {
         process.env.PI_CODING_AGENT_DIR = originalPiDir;
@@ -1696,7 +1725,7 @@ describe("getSetupConfig", () => {
     });
   });
 
-  it("opencode uses APPDATA on win32 for config path", () => {
+  it("opencode uses the home config directory on win32", () => {
     const originalPlatform = process.platform;
     const originalAppdata = process.env.APPDATA;
     Object.defineProperty(process, "platform", {
@@ -1711,11 +1740,7 @@ describe("getSetupConfig", () => {
       expect(config.method).toBe("config-file");
       if (config.method === "config-file") {
         expect(config.configPath).toBe(
-          win32.join(
-            "C:\\Users\\test\\AppData\\Roaming",
-            "opencode",
-            "opencode.json",
-          ),
+          win32.join("C:\\Users\\test", ".config", "opencode", "opencode.json"),
         );
       }
     } finally {
@@ -1811,7 +1836,9 @@ describe("getSetupConfig", () => {
               args: ["-y", "githits@latest", "mcp", "start"],
             },
           });
-        } else if (agent.id === "vscode") {
+        } else if (
+          ["vscode", "vscode-insiders", "github-copilot-cli"].includes(agent.id)
+        ) {
           expect(config.serverConfig).toEqual({
             type: "stdio",
             command: "npx",
@@ -1838,15 +1865,17 @@ describe("getSetupConfig", () => {
 describe("remote MCP native configuration", () => {
   const remoteDefinitions = getInitAgentDefinitions("remote");
 
-  it("selects all 18 automatic agents for remote setup", () => {
+  it("selects all 21 automatic agents for remote setup", () => {
     const expectedAgentIds = [
       "amazon-q-cli",
       "claude-code",
       "cline",
       "codex-cli",
       "cursor",
+      "devin",
       "factory-droid",
       "gemini-cli",
+      "github-copilot-cli",
       "google-antigravity",
       "hermes-agent",
       "junie",
@@ -1856,6 +1885,7 @@ describe("remote MCP native configuration", () => {
       "pi",
       "qwen-code",
       "vscode",
+      "vscode-insiders",
       "windsurf",
       "zed",
     ];
@@ -1912,7 +1942,7 @@ describe("remote MCP native configuration", () => {
     });
   }
 
-  it("claude-code user adds HTTP MCP after legacy cleanup", () => {
+  it("claude-code user replaces its direct entry with HTTP MCP and keeps plugins", () => {
     withRemoteNativeTestEnvironment(() => {
       const fs = createMockFileSystemService({
         getHomeDir: mock(() => "/home/test"),
@@ -1929,11 +1959,6 @@ describe("remote MCP native configuration", () => {
       expect(
         setup.commands.map(({ command, args }) => ({ command, args })),
       ).toEqual([
-        { command: "claude", args: ["plugin", "uninstall", "githits"] },
-        {
-          command: "claude",
-          args: ["plugin", "marketplace", "remove", "githits-plugins"],
-        },
         {
           command: "claude",
           args: ["mcp", "remove", "githits", "--scope", "user"],
@@ -2293,10 +2318,11 @@ describe("detectAgents", () => {
       getHomeDir: mock(() => "/home/test"),
       joinPath: mock((...segments: string[]) => segments.join("/")),
       isDirectory: mock(() => Promise.resolve(true)),
+      exists: mock(async () => true),
     });
     const detected = await detectAgents(agentDefinitions, fs);
     // detectAgents (deprecated) checks path and hybrid agents
-    expect(detected).toHaveLength(14);
+    expect(detected).toHaveLength(17);
     expect(detected).not.toContain("claude-code");
     expect(detected).not.toContain("codex-cli");
     expect(detected).not.toContain("pi");
@@ -2307,16 +2333,6 @@ describe("detectAgents", () => {
 });
 
 describe("scanAgents", () => {
-  let originalCodexHome: string | undefined;
-  beforeEach(() => {
-    originalCodexHome = process.env.CODEX_HOME;
-    delete process.env.CODEX_HOME;
-  });
-  afterEach(() => {
-    if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
-    else process.env.CODEX_HOME = originalCodexHome;
-  });
-
   function createPathOnlyAgent(id: string): AgentDefinition {
     return {
       id,
@@ -2377,6 +2393,106 @@ describe("scanAgents", () => {
     });
     return { fs, execService };
   }
+
+  describe("Claude Code with an enabled GitHits plugin", () => {
+    const pluginList = (enabled: boolean): ExecResult => ({
+      exitCode: 0,
+      stdout: JSON.stringify([
+        {
+          id: "githits@claude-plugins-official",
+          scope: "user",
+          enabled,
+          mcpServers: {
+            githits: { type: "http", url: "https://mcp.githits.com" },
+          },
+        },
+      ]),
+      stderr: "",
+    });
+    const claudeMocks = (enabled: boolean) =>
+      createScanMocks({
+        execResults: {
+          [`${lookupCommandFor()} claude`]: {
+            exitCode: 0,
+            stdout: "/usr/bin/claude\n",
+            stderr: "",
+          },
+          "claude plugin list --json": pluginList(enabled),
+        },
+      });
+    const pluginProbes = (exec: { exec: unknown }): number =>
+      (exec.exec as ReturnType<typeof mock>).mock.calls.filter(
+        ([, args]) => (args as string[]).join(" ") === "plugin list --json",
+      ).length;
+
+    for (const mode of ["preserve", "remote"] as const) {
+      it(`reuses the plugin MCP server in ${mode} mode`, async () => {
+        const { fs, execService } = claudeMocks(true);
+        const result = await scanAgents(
+          [getAgentDefinition(getInitAgentDefinitions(mode), "claude-code")],
+          fs,
+          execService,
+          { scope: "user" },
+        );
+        expect(result.needsSetup).toHaveLength(0);
+        expect(result.alreadyConfigured[0]).toMatchObject({
+          id: "claude-code",
+          mcpPlugin: "githits@claude-plugins-official",
+          setupProfile: "remote",
+          mcpTransport: "http",
+          resolvedSetupCheckStatus: "configured",
+        });
+        expect(result.alreadyConfigured[0]?.remoteInstructions?.[0]).toContain(
+          "/mcp",
+        );
+      });
+    }
+
+    it("sets up the direct entry when the plugin is disabled", async () => {
+      const { fs, execService } = claudeMocks(false);
+      const result = await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("remote"), "claude-code")],
+        fs,
+        execService,
+        { scope: "user" },
+      );
+      expect(result.alreadyConfigured).toHaveLength(0);
+      expect(result.needsSetup[0]).toMatchObject({ id: "claude-code" });
+      expect(result.needsSetup[0]?.mcpPlugin).toBeUndefined();
+    });
+
+    it("keeps explicit --local setup direct without probing plugins", async () => {
+      const { fs, execService } = claudeMocks(true);
+      const result = await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("local"), "claude-code")],
+        fs,
+        execService,
+        { scope: "user" },
+      );
+      expect(result.needsSetup[0]).toMatchObject({ id: "claude-code" });
+      expect(pluginProbes(execService)).toBe(0);
+    });
+
+    it("does not consult plugins for project scope or uninstall scans", async () => {
+      const project = claudeMocks(true);
+      await scanAgents(
+        [getAgentDefinition(getInitAgentDefinitions("remote"), "claude-code")],
+        project.fs,
+        project.execService,
+        { scope: "project" },
+      );
+      expect(pluginProbes(project.execService)).toBe(0);
+
+      const raw = claudeMocks(true);
+      const result = await scanAgents(
+        [getAgentDefinition(agentDefinitions, "claude-code")],
+        raw.fs,
+        raw.execService,
+      );
+      expect(pluginProbes(raw.execService)).toBe(0);
+      expect(result.alreadyConfigured).toHaveLength(0);
+    });
+  });
 
   for (const scope of ["user", "project"] as const) {
     it(`preserves exact hosted values with differently cased keys for every ${scope} file route`, async () => {
@@ -2831,6 +2947,42 @@ describe("scanAgents", () => {
     expect(result.notDetected.some((a) => a.id === "hermes-agent")).toBe(false);
   });
 
+  it.each([
+    ["hermes", "hermes-agent"],
+    ["kiro-cli", "kiro"],
+  ])("detects the %s CLI before first launch", async (binary, id) => {
+    const { fs, execService } = createScanMocks({
+      detectedDirs: [],
+      execResults: {
+        [`${lookupCommandFor()} ${binary}`]: {
+          exitCode: 0,
+          stdout: binary,
+          stderr: "",
+        },
+        "hermes --version": {
+          exitCode: 0,
+          stdout: "Hermes Agent v1.0.0 (2026-01-01)",
+          stderr: "",
+        },
+      },
+    });
+    const scan = await scanAgents(agentDefinitions, fs, execService);
+    expect(scan.needsSetup.some((agent) => agent.id === id)).toBe(true);
+  });
+
+  it("ignores a Copilot folder created only for VS Code instructions", async () => {
+    const { fs, execService } = createScanMocks({
+      detectedDirs: ["/home/test/.copilot"],
+      existingFiles: [
+        "/home/test/.copilot/instructions/githits.instructions.md",
+      ],
+    });
+    const result = await scanAgents(agentDefinitions, fs, execService);
+    expect(
+      result.notDetected.some((agent) => agent.id === "github-copilot-cli"),
+    ).toBe(true);
+  });
+
   it("does not detect Hermes Agent from generic hermes binary alone", async () => {
     const lookupCmd = lookupCommandFor();
     const { fs, execService } = createScanMocks({
@@ -3160,7 +3312,11 @@ describe("scanAgents", () => {
           },
         },
       });
-      const result = await scanAgents(agentDefinitions, fs, execService);
+      const result = await scanAgents(
+        getInitAgentDefinitions("local"),
+        fs,
+        execService,
+      );
       const piAgent = result.needsSetup.find((a) => a.id === "pi");
       expect(piAgent).toBeDefined();
       const config = piAgent?.resolvedSetupConfig;
@@ -3214,7 +3370,11 @@ describe("scanAgents", () => {
         },
       },
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
+    const result = await scanAgents(
+      getInitAgentDefinitions("local"),
+      fs,
+      execService,
+    );
     const piAgent = result.needsSetup.find((a) => a.id === "pi");
     expect(piAgent).toBeDefined();
     const config = piAgent?.resolvedSetupConfig;
@@ -3252,7 +3412,11 @@ describe("scanAgents", () => {
         },
       },
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
+    const result = await scanAgents(
+      getInitAgentDefinitions("local"),
+      fs,
+      execService,
+    );
     const piAgent = result.needsSetup.find((a) => a.id === "pi");
     expect(piAgent).toBeDefined();
     const config = piAgent?.resolvedSetupConfig;
@@ -3314,7 +3478,11 @@ describe("scanAgents", () => {
           },
         },
       });
-      const result = await scanAgents(agentDefinitions, fs, execService);
+      const result = await scanAgents(
+        getInitAgentDefinitions("local"),
+        fs,
+        execService,
+      );
       const piAgent = result.needsSetup.find((a) => a.id === "pi");
       expect(piAgent).toBeDefined();
       const config = piAgent?.resolvedSetupConfig;
@@ -3358,7 +3526,11 @@ describe("scanAgents", () => {
         },
       });
 
-      const result = await scanAgents(agentDefinitions, fs, execService);
+      const result = await scanAgents(
+        getInitAgentDefinitions("local"),
+        fs,
+        execService,
+      );
       const piAgent = result.needsSetup.find((a) => a.id === "pi");
       const config = piAgent?.resolvedSetupConfig;
       if (config?.method !== "composite") {
@@ -3417,7 +3589,11 @@ describe("scanAgents", () => {
         },
       },
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
+    const result = await scanAgents(
+      getInitAgentDefinitions("local"),
+      fs,
+      execService,
+    );
     expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(true);
     expect(result.needsSetup.some((a) => a.id === "pi")).toBe(false);
   });
@@ -3462,7 +3638,11 @@ describe("scanAgents", () => {
           },
         },
       });
-      const result = await scanAgents(agentDefinitions, fs, execService);
+      const result = await scanAgents(
+        getInitAgentDefinitions("local"),
+        fs,
+        execService,
+      );
       expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(
         expected,
       );
@@ -3527,10 +3707,166 @@ describe("scanAgents", () => {
           resolvedSetupCheckStatus: expected,
           resolvedSetupConfig: { method: "composite" },
         });
-        expect(execService.exec).toHaveBeenCalledTimes(2);
+        // Only a missing adapter needs the version check.
+        expect(execService.exec).toHaveBeenCalledTimes(
+          adapter === "absent" ? 3 : 2,
+        );
+      });
+    }
+
+    for (const [mode, entry, adapter, version, profile, status, method] of [
+      ["local", undefined, false, "0.99.0", "local", "not_configured", "file"],
+      [
+        "remote",
+        undefined,
+        false,
+        "pi 1.2.3",
+        "remote",
+        "not_configured",
+        "file",
+      ],
+      [
+        "preserve",
+        undefined,
+        false,
+        "0.99.0",
+        "local",
+        "not_configured",
+        "file",
+      ],
+      ["preserve", "native", false, "0.99.0", "remote", "configured", "file"],
+      [
+        "preserve",
+        "adapter",
+        false,
+        "0.99.0",
+        "remote",
+        "non_canonical",
+        "file",
+      ],
+      [
+        "local",
+        undefined,
+        false,
+        "0.98.9",
+        "local",
+        "not_configured",
+        "composite",
+      ],
+      [
+        "local",
+        undefined,
+        false,
+        "unknown",
+        "local",
+        "not_configured",
+        "composite",
+      ],
+      [
+        "remote",
+        undefined,
+        true,
+        "1.0.0",
+        "remote",
+        "not_configured",
+        "composite",
+      ],
+    ] as const) {
+      it(`selects ${method} setup for Pi ${version} at ${scope} scope in ${mode} mode with ${entry ?? "no"} entry and adapter=${adapter}`, async () => {
+        const path =
+          scope === "project"
+            ? "/current/dir/.pi/mcp.json"
+            : "/home/test/.pi/agent/mcp.json";
+        const { fs, execService } = createScanMocks({
+          configFiles: entry && {
+            [path]: JSON.stringify({
+              mcpServers: {
+                GitHits: {
+                  url: REMOTE_MCP_URL,
+                  ...(entry === "native"
+                    ? { exposure: "direct" }
+                    : { lifecycle: "eager", directTools: true }),
+                },
+              },
+            }),
+          },
+          execResults: {
+            [`${lookupCommandFor()} pi`]: {
+              exitCode: 0,
+              stdout: "pi",
+              stderr: "",
+            },
+            "pi list": {
+              exitCode: 0,
+              stdout: adapter ? "npm:pi-mcp-adapter" : "",
+              stderr: "",
+            },
+            "pi --version": { exitCode: 0, stdout: version, stderr: "" },
+          },
+        });
+        const scan = await scanAgents(
+          getInitAgentDefinitions(mode).filter((a) => a.id === "pi"),
+          fs,
+          execService,
+          { scope },
+        );
+        const [agent] = [...scan.alreadyConfigured, ...scan.needsSetup];
+        const native = method === "file";
+        expect(agent).toMatchObject({
+          setupProfile: profile,
+          resolvedSetupCheckStatus: status,
+          resolvedSetupConfig: native
+            ? { method: "config-file", configPath: path }
+            : { method: "composite" },
+        });
+        expect(agent?.remoteInstructions?.[0]).toBe(
+          native
+            ? "Run `pi mcp login GitHits`."
+            : "Run `/mcp-auth GitHits` in Pi.",
+        );
+        expect(agent?.projectSharedConfigNotice === undefined).toBe(native);
       });
     }
   }
+
+  it("keeps a hosted native Pi entry when the adapter is installed", async () => {
+    const { fs, execService } = createScanMocks({
+      configFiles: {
+        "/home/test/.pi/agent/mcp.json": JSON.stringify({
+          mcpServers: { GitHits: { url: REMOTE_MCP_URL, exposure: "direct" } },
+        }),
+      },
+      execResults: {
+        [`${lookupCommandFor()} pi`]: { exitCode: 0, stdout: "pi", stderr: "" },
+        "pi list": { exitCode: 0, stdout: "npm:pi-mcp-adapter", stderr: "" },
+      },
+    });
+    const scan = await scanAgents(
+      getInitAgentDefinitions("preserve").filter((a) => a.id === "pi"),
+      fs,
+      execService,
+    );
+    expect(scan.needsSetup[0]).toMatchObject({
+      setupProfile: "remote",
+      resolvedSetupCheckStatus: "non_canonical",
+      resolvedSetupConfig: { method: "composite" },
+    });
+  });
+
+  it("scans Pi for uninstall without running Pi", async () => {
+    const { fs, execService } = createScanMocks({
+      execResults: {
+        [`${lookupCommandFor()} pi`]: { exitCode: 0, stdout: "pi", stderr: "" },
+      },
+    });
+    const scan = await scanAgents(
+      agentDefinitions.filter((a) => a.id === "pi"),
+      fs,
+      execService,
+    );
+    expect(scan.needsSetup[0]?.resolvedSetupConfig?.method).toBe("config-file");
+    expect(execService.exec).toHaveBeenCalledTimes(1);
+  });
 
   it("does not categorize pi as configured for similarly named adapter output", async () => {
     const lookupCmd = lookupCommandFor();
@@ -3560,7 +3896,11 @@ describe("scanAgents", () => {
         },
       },
     });
-    const result = await scanAgents(agentDefinitions, fs, execService);
+    const result = await scanAgents(
+      getInitAgentDefinitions("local"),
+      fs,
+      execService,
+    );
     expect(result.needsSetup.some((a) => a.id === "pi")).toBe(true);
     expect(result.alreadyConfigured.some((a) => a.id === "pi")).toBe(false);
   });
@@ -3809,14 +4149,16 @@ describe("scanAgents", () => {
     const joinPath = (...segments: string[]) =>
       isWin32 ? win32.join(...segments) : segments.join("/");
 
-    // Platform-independent detect dirs for path-detected agents
+    const zedPath = isWin32
+      ? joinPath(appDataPrefix, "Zed")
+      : joinPath(homeDir, ".config", "zed");
     const homeDirs = [
       joinPath(homeDir, ".cursor"),
       joinPath(homeDir, ".codeium", "windsurf"),
       joinPath(homeDir, ".cline"),
       joinPath(homeDir, ".gemini", "antigravity"),
       joinPath(homeDir, ".hermes"),
-      joinPath(homeDir, ".config", "zed"),
+      zedPath,
       joinPath(homeDir, ".junie"),
       joinPath(homeDir, ".qwen"),
       joinPath(homeDir, ".kiro"),
@@ -3826,11 +4168,16 @@ describe("scanAgents", () => {
     // Platform-dependent detect dirs
     const vscodePath = joinPath(appDataPrefix, "Code");
     const claudeDesktopPath = joinPath(appDataPrefix, "Claude");
-    const opencodePath =
-      platform === "win32"
-        ? joinPath(appDataPrefix, "opencode")
-        : joinPath(homeDir, ".config", "opencode");
+    const opencodePath = joinPath(homeDir, ".config", "opencode");
+    const insiders = joinPath(appDataPrefix, "Code - Insiders");
+    const devin = isWin32
+      ? joinPath(appDataPrefix, "devin")
+      : joinPath(homeDir, ".config", "devin");
+    const copilot = joinPath(homeDir, ".copilot");
     const allDetectDirs = [
+      insiders,
+      devin,
+      copilot,
       ...homeDirs,
       vscodePath,
       claudeDesktopPath,
@@ -3838,7 +4185,21 @@ describe("scanAgents", () => {
     ];
 
     // Config files for all config-file agents with GitHits configured
+    const localServer = {
+      command: "npx",
+      args: ["-y", "githits@latest", "mcp", "start"],
+    };
+    const typed = { GitHits: { type: "stdio", ...localServer } };
     const allConfiguredFiles: Record<string, string> = {
+      [joinPath(insiders, "User", "mcp.json")]: JSON.stringify({
+        servers: typed,
+      }),
+      [joinPath(devin, "mcp_config.json")]: JSON.stringify({
+        mcpServers: { GitHits: localServer },
+      }),
+      [joinPath(copilot, "mcp-config.json")]: JSON.stringify({
+        mcpServers: typed,
+      }),
       [joinPath(homeDir, ".gemini", "settings.json")]: JSON.stringify({
         mcpServers: {
           githits: {
@@ -3947,7 +4308,7 @@ describe("scanAgents", () => {
         '    args: ["-y", "githits@latest", "mcp", "start"]',
         "",
       ].join("\n"),
-      [joinPath(homeDir, ".config", "zed", "settings.json")]: JSON.stringify({
+      [joinPath(zedPath, "settings.json")]: JSON.stringify({
         context_servers: {
           GitHits: {
             source: "custom",
@@ -4089,6 +4450,7 @@ describe("scanAgents", () => {
       it("all agents configured", async () => {
         const { fs, execService } = createScenarioScanMocks({
           detectedDirs: allDetectDirs,
+          existingFiles: [joinPath(copilot, "config.json")],
           configFiles: allConfiguredFiles,
           execResults: allCliConfigured,
         });
@@ -4099,7 +4461,7 @@ describe("scanAgents", () => {
             status: agent.resolvedSetupCheckStatus,
           })),
         ).toEqual([]);
-        expect(result.alreadyConfigured).toHaveLength(19);
+        expect(result.alreadyConfigured).toHaveLength(22);
         expect(result.needsSetup).toHaveLength(0);
         expect(result.notDetected).toHaveLength(0);
       });
@@ -4132,8 +4494,9 @@ describe("scanAgents", () => {
             mcp: {},
           }),
           [joinPath(homeDir, ".hermes", "config.yaml")]: "mcp_servers: {}\n",
-          [joinPath(homeDir, ".config", "zed", "settings.json")]:
-            JSON.stringify({ context_servers: {} }),
+          [joinPath(zedPath, "settings.json")]: JSON.stringify({
+            context_servers: {},
+          }),
           [joinPath(homeDir, ".junie", "mcp", "mcp.json")]: JSON.stringify({
             mcpServers: {},
           }),
@@ -4152,6 +4515,7 @@ describe("scanAgents", () => {
         };
         const { fs, execService } = createScenarioScanMocks({
           detectedDirs: allDetectDirs,
+          existingFiles: [joinPath(copilot, "config.json")],
           configFiles: unconfiguredFiles,
           execResults: {
             [`${whichCmd} claude`]: {
@@ -4194,7 +4558,7 @@ describe("scanAgents", () => {
         });
         const result = await scanAgents(agentDefinitions, fs, execService);
         expect(result.alreadyConfigured).toHaveLength(0);
-        expect(result.needsSetup).toHaveLength(19);
+        expect(result.needsSetup).toHaveLength(22);
         expect(result.notDetected).toHaveLength(0);
       });
 
@@ -4205,7 +4569,7 @@ describe("scanAgents", () => {
         const result = await scanAgents(agentDefinitions, fs, execService);
         expect(result.alreadyConfigured).toHaveLength(0);
         expect(result.needsSetup).toHaveLength(0);
-        expect(result.notDetected).toHaveLength(19);
+        expect(result.notDetected).toHaveLength(22);
       });
 
       it("mixed: 3 configured, 4 unconfigured, 5 not detected", async () => {
@@ -4272,7 +4636,7 @@ describe("scanAgents", () => {
         const result = await scanAgents(agentDefinitions, fs, execService);
         expect(result.alreadyConfigured).toHaveLength(3);
         expect(result.needsSetup).toHaveLength(4);
-        expect(result.notDetected).toHaveLength(12);
+        expect(result.notDetected).toHaveLength(15);
 
         expect(result.alreadyConfigured.map((a) => a.id).sort()).toEqual(
           ["claude-code", "claude-desktop", "cursor"].sort(),
@@ -4283,6 +4647,9 @@ describe("scanAgents", () => {
         expect(result.notDetected.map((a) => a.id).sort()).toEqual(
           [
             "cline",
+            "devin",
+            "github-copilot-cli",
+            "vscode-insiders",
             "gemini-cli",
             "google-antigravity",
             "hermes-agent",
@@ -4489,6 +4856,83 @@ it("keeps unsupported project rows on one 80-column line", () => {
 });
 
 describe("agent availability without MCP probes", () => {
+  it.each([
+    ["Visual Studio Code 1.151.0", "--user-data-dir", true],
+    ["Visual Studio Code 1.151.0", "--folder-uri", false],
+    ["Code - OSS 1.151.0", "--user-data-dir", false],
+    ["Visual Studio Code - Insiders 1.152.0-insider", "--user-data-dir", false],
+  ] as const)(
+    "checks the desktop product and options for %s %s",
+    async (banner, option, expected) => {
+      const exec = createMockExecService({
+        exec: mock(async () => ({
+          exitCode: 0,
+          stdout: `${banner}\r\n  ${option} <dir>\r\n`,
+          stderr: "",
+        })),
+      });
+      const editor = getAgentDefinition(agentDefinitions, "vscode");
+      expect(await editor.detectBinary?.(exec)).toBe(expected);
+      expect(exec.exec).toHaveBeenCalledWith(
+        "code",
+        ["--help"],
+        expect.objectContaining({
+          cwd:
+            process.platform === "win32"
+              ? process.env.SystemRoot || "C:\\Windows"
+              : "/",
+        }),
+      );
+    },
+  );
+  it("recognizes desktop Insiders help", async () => {
+    const exec = createMockExecService({
+      exec: mock(async () => ({
+        exitCode: 0,
+        stdout:
+          "Visual Studio Code - Insiders 1.152.0-insider\n  --user-data-dir <dir>",
+        stderr: "",
+      })),
+    });
+    const editor = getAgentDefinition(agentDefinitions, "vscode-insiders");
+    expect(await editor.detectBinary?.(exec)).toBe(true);
+  });
+
+  it("skips launcher probes for missing portable directories", async () => {
+    process.env.VSCODE_PORTABLE = "missing";
+    const fs = createMockFileSystemService({
+      isDirectory: mock(async () => false),
+    });
+    const exec = createMockExecService();
+    const editor = getAgentDefinition(agentDefinitions, "vscode");
+    expect((await detectAgentAvailability(editor, fs, exec)).detected).toBe(
+      false,
+    );
+    expect(exec.exec).not.toHaveBeenCalled();
+  });
+
+  it.each(["WSL_DISTRO_NAME", "WSL_INTEROP"])(
+    "uses existing profiles only under %s without launching VS Code",
+    async (key) => {
+      await withTestPlatform("linux", async () => {
+        process.env[key] = "present";
+        const exec = createMockExecService();
+        for (const id of ["vscode", "vscode-insiders"]) {
+          const editor = getAgentDefinition(agentDefinitions, id);
+          for (const exists of [true, false]) {
+            const fs = createMockFileSystemService({
+              isDirectory: mock(async () => exists),
+            });
+            expect(
+              (await detectAgentAvailability(editor, fs, exec)).detected,
+            ).toBe(exists);
+          }
+        }
+        expect(exec.exec).not.toHaveBeenCalled();
+      });
+    },
+  );
+
   for (const detectionMethod of ["binary", "path", "hybrid"] as const) {
     it(`detects ${detectionMethod} availability without resolving setup`, async () => {
       const fs = createMockFileSystemService({

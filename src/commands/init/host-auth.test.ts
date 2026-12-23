@@ -236,6 +236,20 @@ describe("guided native host authentication", () => {
     );
     expect(f.order.filter((line) => line.includes("get"))).toHaveLength(2);
   });
+  it("leaves a plugin-provided Claude server to /mcp without native checks", async () => {
+    const plugin = fixture(["claude-code"]);
+    plugin.agents[0] = {
+      ...plugin.agents[0]!,
+      mcpPlugin: "githits@claude-plugins-official",
+      remoteInstructions: ["Open /mcp in Claude Code."],
+    };
+    const result = await plugin.run();
+    expect(plugin.exec.exec).not.toHaveBeenCalled();
+    expect(result.remaining.map((agent) => agent.id)).toEqual(["claude-code"]);
+    expect(result.remaining[0]?.remoteInstructions).toEqual([
+      "Open /mcp in Claude Code.",
+    ]);
+  });
   it("Claude project and managed-exclusive cases remain manual", async () => {
     const project = fixture(["claude-code"]);
     await project.run("project");
@@ -246,46 +260,55 @@ describe("guided native host authentication", () => {
     expect(managed.exec.exec).not.toHaveBeenCalled();
   });
   for (const platform of ["linux", "win32"] as const)
-    it(`normalizes relative home override for ${platform} without changing the parent`, async () => {
-      const oldHome = process.env.CODEX_HOME;
-      const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
-      process.env.CODEX_HOME = "codex-home";
-      Object.defineProperty(process, "platform", {
-        configurable: true,
-        value: platform,
-      });
-      const nativePaths = platform === "win32" ? win32 : posix;
-      const original =
-        platform === "win32"
-          ? win32.join("C:/", "original", "repo", "sub")
-          : "/original/repo/sub";
-      try {
-        const f = fixture();
-        f.fs.getCwd = () => original;
-        f.fs.joinPath = nativePaths.join;
-        f.fs.createTempDir = mock(async () =>
+    for (const [id, binary, key] of [
+      ["codex-cli", "codex", "CODEX_HOME"],
+      ["opencode", "opencode", "OPENCODE_CONFIG_DIR"],
+      ["kilo-code", "kilo", "KILO_CONFIG_DIR"],
+    ] as const)
+      it(`normalizes relative ${key} for ${platform} without changing the parent`, async () => {
+        const oldHome = process.env[key];
+        const descriptor = Object.getOwnPropertyDescriptor(
+          process,
+          "platform",
+        )!;
+        process.env[key] = "host-home";
+        Object.defineProperty(process, "platform", {
+          configurable: true,
+          value: platform,
+        });
+        const nativePaths = platform === "win32" ? win32 : posix;
+        const original =
           platform === "win32"
-            ? win32.join("C:/", "isolated", "auth")
-            : "/isolated/auth",
-        );
-        await f.run();
-        const expected = nativePaths.join(original, "codex-home");
-        expect(f.exec.execInteractive).toHaveBeenCalledWith(
-          "codex",
-          expect.any(Array),
-          expect.objectContaining({
-            env: expect.objectContaining({ CODEX_HOME: expected }),
-          }),
-        );
-        for (const call of (f.exec.exec as ReturnType<typeof mock>).mock.calls)
-          expect(call[2]?.env?.CODEX_HOME).toBe(expected);
-        expect(process.env.CODEX_HOME).toBe("codex-home");
-      } finally {
-        Object.defineProperty(process, "platform", descriptor);
-        if (oldHome === undefined) delete process.env.CODEX_HOME;
-        else process.env.CODEX_HOME = oldHome;
-      }
-    });
+            ? win32.join("C:/", "original", "repo", "sub")
+            : "/original/repo/sub";
+        try {
+          const f = fixture([id]);
+          f.fs.getCwd = () => original;
+          f.fs.joinPath = nativePaths.join;
+          f.fs.createTempDir = mock(async () =>
+            platform === "win32"
+              ? win32.join("C:/", "isolated", "auth")
+              : "/isolated/auth",
+          );
+          await f.run();
+          const expected = nativePaths.join(original, "host-home");
+          expect(f.exec.execInteractive).toHaveBeenCalledWith(
+            binary,
+            expect.any(Array),
+            expect.objectContaining({
+              env: expect.objectContaining({ [key]: expected }),
+            }),
+          );
+          for (const call of (f.exec.exec as ReturnType<typeof mock>).mock
+            .calls)
+            expect(call[2]?.env?.[key]).toBe(expected);
+          expect(process.env[key]).toBe("host-home");
+        } finally {
+          Object.defineProperty(process, "platform", descriptor);
+          if (oldHome === undefined) delete process.env[key];
+          else process.env[key] = oldHome;
+        }
+      });
   it.each([-1073741510, 3221225786])(
     "stops after a Windows Ctrl-C status of %i",
     async (exitCode) => {
@@ -302,13 +325,81 @@ describe("guided native host authentication", () => {
     },
   );
 
+  it.each(["--help", "list"])(
+    "honors a queued interrupt when the %s check exits first",
+    async (step) => {
+      const f = fixture(["opencode", "kilo-code"]);
+      const listeners = process.listeners("SIGINT");
+      const exec = f.exec.exec;
+      f.exec.exec = mock(async (command, args, options) => {
+        if (command === "opencode" && args.includes(step)) {
+          // Deliver the signal on the next turn, after the current turn's
+          // immediate callbacks. The child has already returned by then.
+          const handler = process
+            .listeners("SIGINT")
+            .find((fn) => !listeners.includes(fn));
+          setImmediate(() => {
+            setImmediate(() => {
+              if (handler && process.listeners("SIGINT").includes(handler))
+                handler("SIGINT");
+            });
+          });
+          return { exitCode: 1, stdout: "", stderr: "" };
+        }
+        return exec(command, args, options);
+      });
+      const result = await f.run();
+      expect(result.cancelled).toBe(true);
+      expect(f.exec.exec).toHaveBeenCalledTimes(step === "--help" ? 1 : 2);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(process.listeners("SIGINT")).toEqual(listeners);
+    },
+  );
+
+  it.each(["--help", "list"])(
+    "stops at the second host's %s check and keeps the first signed in",
+    async (step) => {
+      const f = fixture(["claude-code", "codex-cli", "opencode"]);
+      const listeners = process.listeners("SIGINT");
+      const exec = f.exec.exec;
+      let interrupted = false;
+      f.exec.exec = mock(async (command, args, options) => {
+        if (command === "claude" && args.includes("get"))
+          return { exitCode: 0, stdout: claude("✔ Connected"), stderr: "" };
+        if (command === "codex" && args.includes(step)) {
+          const handler = process
+            .listeners("SIGINT")
+            .find((fn) => !listeners.includes(fn));
+          handler?.("SIGINT");
+          interrupted = options?.signal?.aborted === true;
+          throw new Error("private status data");
+        }
+        return exec(command, args, options);
+      });
+      const result = await f.run();
+      expect(interrupted).toBe(true);
+      expect(process.listeners("SIGINT")).toEqual(listeners);
+      expect(f.fs.deleteDirIfEmpty).toHaveBeenCalledWith(ISOLATED_CWD);
+      expect(result.cancelled).toBe(true);
+      expect(result.authenticatedIds).toEqual(["claude-code"]);
+      expect(result.remaining.map((agent) => agent.id)).toEqual([
+        "codex-cli",
+        "opencode",
+      ]);
+      expect(f.exec.exec).toHaveBeenCalledTimes(step === "--help" ? 3 : 4);
+      expect(f.prompts.select).not.toHaveBeenCalled();
+      expect(f.exec.execInteractive).not.toHaveBeenCalled();
+    },
+  );
+
   it("cancels the recheck, restores listeners and leaves both sign-ins unresolved", async () => {
     const f = fixture(["claude-code", "codex-cli"], ["sign_in", "run", "run"]);
     const listeners = process.listeners("SIGINT");
     const exec = f.exec.exec;
     let interrupted = false;
     f.exec.exec = mock(async (command, args, options) => {
-      if (!options?.signal) return exec(command, args, options);
+      if (!options?.signal || !f.order.some((call) => call.startsWith("RUN ")))
+        return exec(command, args, options);
       const handler = process
         .listeners("SIGINT")
         .find((fn) => !listeners.includes(fn));

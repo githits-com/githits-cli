@@ -5,6 +5,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::fs;
 use std::process::Command as Process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn test_bun() -> PathBuf {
     env::split_paths(&env::var_os("PATH").unwrap())
@@ -20,7 +21,7 @@ fn compare_init_hosts_alias_removal() {
     for (id, binary, scenario) in [
         ("claude-code", "claude", "alias-both"),
         ("gemini-cli", "gemini", "alias-both"),
-        ("claude-code", "claude", "alias-plugin"),
+        ("claude-code", "claude", "alias-only"),
     ] {
         compare(
             &bun,
@@ -38,45 +39,19 @@ fn compare_init_hosts_alias_removal() {
 #[ignore = "requires Bun and the TypeScript workspace"]
 fn compare_init_hosts_commands() {
     let bun = test_bun();
+    let catalog = Catalog::load();
+    let mut cases = Vec::new();
     for scenario in ["failed-inspection", "settings-warning", "project-adapter"] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "install",
-            scenario,
-        );
+        cases.push(("pi", "pi", Profile::Local, Scope::User, "install", scenario));
     }
-    compare(
-        &bun,
+    cases.push((
         "pi",
         "pi",
         Profile::Local,
         Scope::Project,
         "install",
         "project-adapter",
-    );
-    for scenario in [
-        "project-adapter",
-        "settings-warning",
-        "colored",
-        "false-absence",
-        "failed-verification",
-        "failed-inspection",
-    ] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "remove",
-            scenario,
-        );
-    }
-    let catalog = Catalog::load();
+    ));
     for (id, host) in &catalog.hosts {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths {
@@ -103,18 +78,14 @@ fn compare_init_hosts_commands() {
                     ("remove", "missing"),
                     ("remove", "stale"),
                 ] {
-                    compare(&bun, id, binary, profile, scope, action, scenario);
+                    cases.push((id, binary, profile, scope, action, scenario));
                 }
             }
         }
     }
     for (id, binary, action, case) in [
-        ("claude-code", "claude", "install", "break-presence"),
         ("claude-code", "claude", "install", "vanished"),
         ("claude-code", "claude", "remove", "vanished"),
-        ("claude-code", "claude", "install", "cleanup-failure"),
-        ("claude-code", "claude", "install", "cleaned"),
-        ("claude-code", "claude", "remove", "cleanup-failure"),
         ("claude-code", "claude", "remove", "remove-failure"),
         ("claude-code", "claude", "remove", "wrong-scope"),
         ("claude-code", "claude", "remove", "disabled"),
@@ -128,17 +99,9 @@ fn compare_init_hosts_commands() {
         ("amazon-q-cli", "qchat", "install", "fresh"),
         ("amazon-q-cli", "qchat", "remove", "replace"),
     ] {
-        compare(&bun, id, binary, Profile::Local, Scope::User, action, case);
+        cases.push((id, binary, Profile::Local, Scope::User, action, case));
     }
-    compare(
-        &bun,
-        "pi",
-        "pi",
-        Profile::Local,
-        Scope::User,
-        "install",
-        "global",
-    );
+    cases.push(("pi", "pi", Profile::Local, Scope::User, "install", "global"));
     for profile in [Profile::Local, Profile::Remote] {
         for scope in [Scope::User, Scope::Project] {
             for scenario in [
@@ -150,60 +113,56 @@ fn compare_init_hosts_commands() {
                 "disabled",
                 "malformed",
                 "lost-probe",
+                "native",
+                "native-adapter",
             ] {
-                compare(&bun, "pi", "pi", profile, scope, "install", scenario);
+                cases.push(("pi", "pi", profile, scope, "install", scenario));
             }
-            compare(&bun, "pi", "pi", profile, scope, "remove", "both");
+            for scenario in ["both", "native"] {
+                cases.push(("pi", "pi", profile, scope, "remove", scenario));
+            }
         }
         for order in ["pi-first", "claude-first"] {
-            compare(&bun, "pi", "pi", profile, Scope::Project, "install", order);
+            cases.push(("pi", "pi", profile, Scope::Project, "install", order));
         }
         for (id, binary) in [
             ("claude-code", "claude"),
             ("codex-cli", "codex"),
             ("gemini-cli", "gemini"),
         ] {
-            compare(
-                &bun,
-                id,
-                binary,
-                profile,
-                Scope::Project,
-                "install",
-                "fresh",
-            );
+            cases.push((id, binary, profile, Scope::Project, "install", "fresh"));
         }
     }
     for (id, binary) in [("amazon-q-cli", "qchat"), ("codex-cli", "codex")] {
-        compare(
-            &bun,
-            id,
-            binary,
-            Profile::Remote,
-            Scope::User,
-            "install",
-            "fresh",
-        );
+        cases.push((id, binary, Profile::Remote, Scope::User, "install", "fresh"));
     }
     for scenario in [
-        "file-only",
         "adapter-only",
-        "still-installed",
-        "remove-failure",
+        "failed-inspection",
         "no-pi",
         "bad-entry",
         "lost-probe",
     ] {
-        compare(
-            &bun,
-            "pi",
-            "pi",
-            Profile::Local,
-            Scope::User,
-            "remove",
-            scenario,
-        );
+        cases.push(("pi", "pi", Profile::Local, Scope::User, "remove", scenario));
     }
+    // Each case has its own home and keeps two Bun processes busy: the CLI and
+    // the stub it probes. One case per two cores stays within the 5 s probe limit.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism()
+            .unwrap()
+            .get()
+            .div_ceil(2)
+        {
+            scope.spawn(|| {
+                while let Some((id, binary, profile, scope, action, scenario)) =
+                    cases.get(next.fetch_add(1, Ordering::Relaxed))
+                {
+                    compare(&bun, id, binary, *profile, *scope, action, scenario);
+                }
+            });
+        }
+    });
 }
 
 fn compare(
@@ -235,36 +194,27 @@ fn compare(
             variable: &|_| None,
         };
         let target = catalog
-            .route(&catalog.hosts[id], &paths, scope, profile)
+            .scanned_route(
+                &catalog.hosts[id],
+                &paths,
+                scope,
+                profile,
+                scenario == "native",
+            )
             .unwrap()
             .path;
         fs::create_dir_all(target.parent().unwrap()).unwrap();
-        if matches!(
-            scenario,
-            "false-absence"
-                | "project-adapter"
-                | "settings-warning"
-                | "failed-verification"
-                | "failed-inspection"
-                | "adapter-only"
-                | "both"
-                | "still-installed"
-                | "remove-failure"
-                | "bad-entry"
-        ) && id == "pi"
-            && (action == "remove" || scenario == "adapter-only")
+        if id == "pi"
+            && (action == "remove" || matches!(scenario, "adapter-only" | "native-adapter"))
         {
             fs::write(project.join("adapter"), "").unwrap();
         }
-        if !matches!(
-            scenario,
-            "false-absence" | "adapter-only" | "fresh" | "missing" | "cleaned" | "break-presence"
-        ) {
+        if !matches!(scenario, "adapter-only" | "fresh" | "missing") {
             let contents = match scenario {
                 "alias-both" => {
                     r#"{"mcpServers":{"githits":{"command":"abc"},"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
                 }
-                "alias-plugin" => {
+                "alias-only" => {
                     r#"{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
                 }
                 "malformed" => "{",
@@ -444,27 +394,25 @@ fn compare(
                     assert_eq!(result["changes"], json!([]));
                     assert!(result["error"].as_str().unwrap().contains("`pi list`"));
                 }
-                if action == "remove"
-                    && matches!(
-                        scenario,
-                        "lost-probe" | "failed-inspection" | "settings-warning"
-                    )
-                {
-                    assert_eq!(result["outcome"], "failed", "{result}");
-                    assert_eq!(result["changes"].as_array().unwrap().len(), 1);
-                    let summary = result["error"].as_str().unwrap();
-                    assert!(summary.ends_with("\n\n  githits uninstall --yes"));
-                    if scenario == "settings-warning" {
-                        assert!(summary.contains("settings.json`"));
-                    } else {
-                        assert!(summary.contains("`pi list` failed."));
+                if id == "pi" && scenario.starts_with("native") && action == "install" {
+                    assert_eq!(result["outcome"], "success", "{result}");
+                    assert!(!fs::read_to_string(&calls).unwrap().contains("install"));
+                    let direct = fs::read_to_string(&target).unwrap().contains("exposure");
+                    assert_eq!(direct, scenario == "native");
+                    if direct && scope == Scope::Project {
+                        assert!(!project.join(".mcp.json").exists());
                     }
-                    assert!(!fs::read_to_string(&target).unwrap().contains("old"));
-                    assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
-                if scope == Scope::Project && action == "remove" {
+                // Other MCP servers may use the adapter, so removal never runs Pi.
+                if id == "pi" && action == "remove" {
                     assert!(project.join("adapter").exists());
-                    assert_eq!(result["outcome"], "removed");
+                    assert!(shared || fs::read_to_string(&calls).unwrap().is_empty());
+                    let expected = if scenario == "adapter-only" {
+                        "not_configured"
+                    } else {
+                        "removed"
+                    };
+                    assert_eq!(result["outcome"], expected, "{result}");
                 }
                 if scenario == "vanished" {
                     assert!(
@@ -475,16 +423,17 @@ fn compare(
                         "{result}"
                     );
                 }
-                if matches!(scenario, "alias-both" | "alias-plugin") {
+                if matches!(scenario, "alias-both" | "alias-only") {
                     let value: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
                     assert!(value["mcpServers"].get("githits").is_none());
                     assert!(value["mcpServers"].get("GitHits").is_some());
+                    // Removal never touches the hosted alias or Claude plugins.
                     assert_eq!(
                         result["outcome"],
-                        if id == "gemini-cli" {
-                            "verification_failed"
-                        } else {
-                            "removed"
+                        match (id, scenario) {
+                            ("gemini-cli", _) => "verification_failed",
+                            (_, "alias-only") => "not_configured",
+                            _ => "removed",
                         }
                     );
                 }
@@ -591,7 +540,7 @@ async fn isolated_commands() {
         ) {
             fs::rename("../agent & tools", "../gone").unwrap();
         }
-        catalog.plan(&id, &paths, scope, &scan, action).await
+        catalog.plan(&id, &paths, scope, &scan, action)
     };
     let result = if let Some(plan) = plan {
         let mut preview = plan.preview().map(|step| match step {
@@ -613,17 +562,6 @@ async fn isolated_commands() {
                 after: false,
             } => {
                 summary = report::check_failure(&catalog.hosts[&id].name, &paths, source, None);
-                ("failed", Some(summary.as_str()))
-            }
-            Outcome::PiUnchecked { binary, settings } => {
-                let row;
-                (row, summary) = report::text::pi_unchecked(
-                    &catalog,
-                    binary,
-                    settings.as_deref(),
-                    "githits uninstall --yes",
-                );
-                assert_eq!(row, "pi-mcp-adapter left unchanged");
                 ("failed", Some(summary.as_str()))
             }
             Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
@@ -679,8 +617,8 @@ async fn isolated_commands() {
     fs::write("result.json", serde_json::to_vec(&result).unwrap()).unwrap();
 }
 
-#[tokio::test]
-async fn plans_cover_supported_routes() {
+#[test]
+fn plans_cover_supported_routes() {
     let catalog = Catalog::load();
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths {
@@ -710,11 +648,10 @@ async fn plans_cover_supported_routes() {
                         available: Some(Available {
                             command: Some("stub".into()),
                         }),
+                        plugin: None,
+                        pi_native: false,
                     };
                     for action in [Action::Remove, Action::Install] {
-                        if action == Action::Remove && id == "pi" && scope == Scope::User {
-                            continue;
-                        }
                         let eligible = route.as_ref().is_some_and(|r| match action {
                             Action::Install => {
                                 r.directory_url.is_none() && check == Check::NotConfigured
@@ -729,19 +666,80 @@ async fn plans_cover_supported_routes() {
                                         != Method::Cli
                             }
                         });
-                        assert_eq!(
-                            catalog
-                                .plan(id, &paths, scope, &scan, action)
-                                .await
-                                .is_some(),
-                            eligible,
-                            "{id} {profile:?} {check:?}"
-                        );
+                        let plan = catalog.plan(id, &paths, scope, &scan, action);
+                        assert_eq!(plan.is_some(), eligible, "{id} {profile:?} {check:?}");
+                        if id == "pi"
+                            && action == Action::Remove
+                            && let Some(plan) = plan
+                        {
+                            assert_eq!(plan.windows_commands(), Vec::<String>::new());
+                        }
                     }
                 }
             }
         }
     }
+}
+
+#[tokio::test]
+async fn native_pi_setup_and_project_removal_only_edit_its_file() {
+    let catalog = Catalog::load();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        home: temp.path(),
+        cwd: temp.path(),
+        variable: &|_| None,
+    };
+    for (scope, file) in [
+        (Scope::User, ".pi/agent/mcp.json"),
+        (Scope::Project, ".pi/mcp.json"),
+    ] {
+        for profile in [Profile::Local, Profile::Remote] {
+            let scan = Scan {
+                command_alias: None,
+                local_alias: None,
+                failed_check: None,
+                file_error: None,
+                config_path: None,
+                profile,
+                state: State::Checked(Check::NotConfigured),
+                available: Some(Available {
+                    command: Some("pi".into()),
+                }),
+                plugin: None,
+                pi_native: true,
+            };
+            assert_eq!(
+                scan.sign_in().as_deref(),
+                Some("Run `pi mcp login GitHits`.")
+            );
+            let plan = catalog
+                .plan("pi", &paths, scope, &scan, Action::Install)
+                .unwrap();
+            assert_eq!(plan.windows_commands(), Vec::<String>::new());
+            assert_eq!(plan.route.path, join(temp.path(), file));
+            let entry = if profile == Profile::Remote {
+                json!({"url":"https://mcp.githits.com","exposure":"direct"})
+            } else {
+                json!({"command":"npx","args":["-y","githits@latest","mcp","start"],"exposure":"direct"})
+            };
+            assert_eq!(plan.route.shape.entry(), entry);
+        }
+    }
+    let project = temp.path().join(".pi/mcp.json");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, r#"{"mcpServers":{"GitHits":{},"other":{}}}"#).unwrap();
+    let removals = catalog.project_removals(&paths);
+    let removal = removals
+        .iter()
+        .find(|plan| plan.route.path == project)
+        .unwrap();
+    let result = removal.execute(super::config::Selection::Migrate).await;
+    assert!(matches!(result.outcome, Outcome::Removed));
+    assert_eq!(
+        fs::read_to_string(project).unwrap(),
+        r#"{"mcpServers":{"other":{}}}"#
+    );
 }
 
 #[tokio::test]

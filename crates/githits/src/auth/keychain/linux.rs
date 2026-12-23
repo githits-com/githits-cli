@@ -205,9 +205,7 @@ fn only_match<T>(found: SearchItemsResult<T>) -> Result<Option<T>> {
     let mut items = found.unlocked.into_iter().chain(found.locked);
     let item = items.next();
     if items.next().is_some() {
-        return Err(Error::PlatformFailure(
-            "Multiple matching Secret Service credentials".into(),
-        ));
+        return Err(Error::PlatformFailure(super::DUPLICATE_ENTRIES.into()));
     }
     Ok(item)
 }

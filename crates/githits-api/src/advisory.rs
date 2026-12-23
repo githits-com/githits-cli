@@ -1,7 +1,9 @@
 //! Advisory evidence by source ID, independent of package-version assessments.
 
 use crate::{ApiClient, ApiError, PublicProblem};
-use serde::Deserialize;
+mod result;
+pub use result::*;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
@@ -16,6 +18,7 @@ pub trait AdvisoryApi: Send + Sync {
 #[derive(Debug)]
 pub struct AdvisoryRequest<'a> {
     id: &'a str,
+    source_only: bool,
     /// Request original source metadata on the first page of a verbose report.
     pub detailed: bool,
     pub limit: Option<u8>,
@@ -49,8 +52,19 @@ impl<'a> AdvisoryRequest<'a> {
         Ok(Self {
             id,
             detailed: false,
+            source_only: false,
             limit: None,
             after: None,
+        })
+    }
+
+    /// Full OSV record for a package finding. Only the standard first package group is needed.
+    pub fn source(id: &'a str) -> Result<Self, ApiError> {
+        Ok(Self {
+            source_only: true,
+            detailed: true,
+            limit: Some(1),
+            ..Self::new(id)?
         })
     }
 
@@ -90,7 +104,7 @@ impl AdvisoryApi for ApiClient {
         request: AdvisoryRequest<'_>,
     ) -> Result<AdvisoryReport, AdvisoryError> {
         let first = request.after.is_none();
-        let projects = first && request.id.starts_with("GHSA-");
+        let projects = first && !request.source_only && request.id.starts_with("GHSA-");
         let metadata = first && request.detailed;
         let max = if projects { 7 } else { 8 };
         if request.limit.is_some_and(|n| !(1..=max).contains(&n)) {
@@ -174,6 +188,8 @@ impl AdvisoryApi for ApiClient {
 #[derive(Debug, Deserialize)]
 pub struct AdvisoryReport {
     pub requested_id: String,
+    /// Absent on the pre-migration REST route; malformed supplied data is rejected.
+    pub advisory_result: Option<AdvisoryResult>,
     /// A selected empty array is a checked result. A failed read has a project diagnostic.
     pub github_project_records: Option<Vec<ProjectRecord>>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -212,7 +228,7 @@ pub struct SourceMetadata {
     pub credits: Vec<Credit>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Credit {
     pub name: String,
     pub contact: Vec<String>,
@@ -248,7 +264,7 @@ pub struct ProjectPackage {
     pub name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Severity {
     pub r#type: String,
     pub score: String,
@@ -256,7 +272,7 @@ pub struct Severity {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Reference {
     pub r#type: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -273,7 +289,7 @@ pub struct Affected {
     pub versions: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Package {
     pub name: String,
     pub ecosystem: String,
@@ -281,7 +297,7 @@ pub struct Package {
     pub purl: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Range {
     pub r#type: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -289,7 +305,8 @@ pub struct Range {
     pub events: Vec<RangeEvent>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct RangeEvent {
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub introduced: Option<String>,
@@ -301,7 +318,7 @@ pub struct RangeEvent {
     pub limit: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct ContentSafety {
     pub filtered: bool,
     pub modifications: Vec<String>,

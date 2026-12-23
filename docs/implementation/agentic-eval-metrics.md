@@ -10,7 +10,7 @@ replace the raw terminal output or `tool-calls.json`.
 This is local maintainer tooling plus the repository's dedicated Luna CI
 workflow and its Braintrust persistence boundary. It is not a deterministic CI
 gate or quality judge. Named Luna suites, local paired/offline comparisons,
-daily, temporary per-main-push, or explicitly authorized pull-request
+release-merge, manual or explicitly authorized pull-request
 execution, and normalized per-workload history are implemented here;
 answer-quality scoring remains a later phase.
 
@@ -171,8 +171,8 @@ prompt-json and Codex 0.154.0. The repository provides only
 example; no OpenRouter model is selected by default. Operators fill its exact
 model ID and supported effort on a trial PR and keep the active config out of
 main (leave the trial PR unmerged or remove it before merging). Keep its provider
-`env_key` as `OPENROUTER_API_KEY`, the provider credential wired by CI. Schedule,
-main push, manual-main and `agent-eval` PR runs retain Luna/low/json-schema and
+`env_key` as `OPENROUTER_API_KEY`, the provider credential wired by CI. Release-merge,
+manual-main and `agent-eval` PR runs retain Luna/low/json-schema and
 current Codex. The old DeepSeek label no longer triggers a run; the measured
 DeepSeek comparison below remains historical evidence.
 
@@ -471,7 +471,7 @@ detached suite requires `--branch`.
 The experiment metadata and allowlisted tags retain source (`local` or
 `github`), channel (`local`, `main`, or `pr`), branch, optional PR number, full
 SHA, run identity, and evaluated-target `repoInfo` including dirty state. The
-workflow passes `channel=main` for push/schedule/manual runs on `main` and
+workflow passes `channel=main` for release-merge and manual runs on `main` and
 `channel=pr` with the head branch and numeric PR number for the trusted
 same-repository label event. Manual dispatch on a non-main ref is rejected
 before either paid scenario job can start.
@@ -851,7 +851,7 @@ access was needed for this diagnostic; the normal temporary-workspace trust
 prompt required human approval. Two earlier stable intent attempts that waited
 at an unattended macOS Keychain approval prompt are invalid/excluded evidence,
 not a harness timeout defect. Local subscription/keychain-backed runs can
-require operator presence. The daily CI workflow uses separately provisioned
+require operator presence. The CI workflow uses separately provisioned
 non-interactive API credentials without copying or reading credentials into
 artifacts.
 
@@ -994,15 +994,17 @@ reporter into three independent matrix entries on GitHub-hosted Ubuntu:
 | intent    | `stable-full` | `intent`    |                    4 | 40 min  |
 | full      | `stable-full` | `full`      |                    4 | 40 min  |
 
-It triggers on every push to `main`, at `03:00` UTC from the default branch, on
+It triggers on a push to `main` that changes `CHANGELOG.md`, on
 `workflow_dispatch`, and on `pull_request` events of type `labeled` targeting
-`main`. The push trigger is temporary data-collection policy for measuring
-run-to-run variance and selecting workloads to optimize; daily/manual/label
-coverage remains available and the workflow remains advisory. The paid jobs run
+`main`. Only release preparation changes the changelog, so each release merge
+runs once and Braintrust compares it with the latest earlier main run, normally
+the previous release. The workflow remains advisory. Each run costs model
+credit, so do not restore per-merge or scheduled runs unless someone reviews
+the results. The paid jobs run
 for a pull request only when the event label is exactly `agent-eval` (Luna) or
 `agent-eval-openrouter` (explicit candidate) and the
 head repository is the current repository. They check out the immutable
-labeled head SHA; scheduled and manual runs use `github.sha`. A later
+labeled head SHA; release and manual runs use `github.sha`. A later
 `synchronize` event does not rerun while the label remains. Removing and
 re-adding the label authorizes a newer SHA. Applying the label is an explicit
 maintainer review of the workflow and all code at that SHA, including any
@@ -1032,7 +1034,7 @@ or judges answer quality. Partial/failed/timeout execution, unknown or missing
 cells, zero selected workloads or zero expected executions, CLI fallback,
 isolation violations, and missing evidence fail after the summary is rendered.
 Zero-call discovery and ordinary telemetry warnings stay advisory. No cross-run
-concurrency group is configured, so independent schedule, dispatch, and label
+concurrency group is configured, so independent release, dispatch, and label
 runs may overlap.
 
 ### Live CI validation evidence

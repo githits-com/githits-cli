@@ -8,6 +8,7 @@ import {
   MalformedGrepResponseError,
   parseIndexingDurationEstimate,
   parsePkgseerErrorDetails,
+  parseRepositoryUrlRejection,
   parseVersionRefRecovery,
 } from "@githits/core-internal";
 import { buildUpdateRequiredError } from "./code-navigation-error-map.js";
@@ -17,10 +18,11 @@ import {
   grepPreparationReason,
 } from "./grep-preparation-text.js";
 import { InvalidGrepRequestError } from "./grep-request.js";
-import type {
-  MappedError,
-  MappedErrorCode,
-  MappedErrorDetails,
+import {
+  type MappedError,
+  type MappedErrorCode,
+  type MappedErrorDetails,
+  repositoryUrlValidationAction,
 } from "./mapped-error.js";
 import { mapRequestConfigError } from "./request-config-error-map.js";
 import { AuthRequiredError } from "./require-auth.js";
@@ -159,6 +161,12 @@ export function mapGrepError(error: unknown): MappedError {
         return text ? [`${target ? `${target}: ` : ""}${text}`] : [];
       });
       if (hints.length) details.hint = hints.join("\n");
+    }
+    if (code === "INVALID_ARGUMENT") {
+      const action = repositoryUrlValidationAction(
+        parseRepositoryUrlRejection(ext),
+      );
+      if (action) details.action = action;
     }
     if (graphqlCode === "GREP_CURSOR_INVALID")
       details.hint =

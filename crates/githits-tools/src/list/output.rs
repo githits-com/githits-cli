@@ -1,13 +1,12 @@
 use super::{ListSyntax, ListTextOptions};
 use crate::format::{
-    shell_quote,
+    escape_line_value, shell_quote,
     source::{SourceResolution, effective_width, source_bullet},
     wrap,
 };
 use crate::indexing;
 use githits_api::{ListAvailableVersion, ListEntry, ListResponse, ListTargetResolution};
 use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 pub(super) fn json(result: &ListResponse) -> Value {
     let entries: Vec<_> = result.entries.iter().map(|entry| {
@@ -181,16 +180,17 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
             lines.push(source_bullet(
                 &format!(
                     "{} (indexing, {})",
-                    escape(&result.requested_target),
+                    escape_line_value(&result.requested_target),
                     indexing::timing(Some(single), None)
                 ),
                 options.width,
             ));
         } else {
-            append_preparing(
+            indexing::append_preparing(
                 &mut lines,
                 &result.requested_target,
                 "indexing",
+                &[],
                 options.width,
             );
         }
@@ -199,8 +199,12 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
         && let (Some(provenance), Some(resolution)) = (provenance, &result.target_resolution)
         && provenance.freshness != Some("current")
     {
-        let mut details = provenance.freshness_details();
-        details.extend(recovery_details(resolution));
+        let mut details = provenance.freshness_details(&result.indexing_estimates);
+        details.extend(crate::format::source::recovery_details(
+            &resolution.available_versions,
+            &resolution.available_refs,
+            &resolution.suggested_refs,
+        ));
         if !details.is_empty() {
             lines.push(String::new());
             lines.extend(details.iter().map(|line| {
@@ -236,46 +240,6 @@ pub(super) fn text(result: &ListResponse, has_after: bool, options: ListTextOpti
     lines.join("\n")
 }
 
-fn recovery_details(resolution: &ListTargetResolution) -> Vec<String> {
-    let labels = |versions: &[ListAvailableVersion]| {
-        versions
-            .iter()
-            .map(|value| {
-                match value
-                    .version
-                    .as_deref()
-                    .filter(|version| !version.is_empty())
-                {
-                    Some(version) => format!("{version}@{}", value.r#ref),
-                    None => value.r#ref.clone(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let mut parts = Vec::new();
-    if !resolution.available_versions.is_empty() {
-        parts.push(format!(
-            "versions={}",
-            labels(&resolution.available_versions)
-        ));
-    }
-    if !resolution.available_refs.is_empty() {
-        parts.push(format!("refs={}", labels(&resolution.available_refs)));
-    }
-    let mut details = Vec::new();
-    if !parts.is_empty() {
-        details.push(format!("queryable now: {}", parts.join(" | ")));
-    }
-    if !resolution.suggested_refs.is_empty() {
-        details.push(format!(
-            "suggested refs (may need indexing): {}",
-            labels(&resolution.suggested_refs)
-        ));
-    }
-    details
-}
-
 pub(super) fn retry_action(
     syntax: ListSyntax,
     refresh: bool,
@@ -292,15 +256,6 @@ pub(super) fn retry_action(
         ListSyntax::Mcp => (format!("wait_timeout_ms={wait_ms}"), " Omit after."),
     };
     format!("{retry} with {wait}.{}", if has_after { after } else { "" })
-}
-
-pub(super) fn append_preparing(lines: &mut Vec<String>, target: &str, state: &str, width: usize) {
-    lines.push(String::new());
-    lines.push("Preparing:".into());
-    lines.push(source_bullet(
-        &format!("{} ({state}, no estimate available)", escape(target)),
-        width,
-    ));
 }
 
 pub(super) fn empty_message(site: bool, pending: bool) -> &'static str {
@@ -341,13 +296,13 @@ fn entry_path(entry: &ListEntry, site: bool) -> String {
     if entry.kind == "page"
         && let Some(action) = &entry.read
     {
-        return escape(if site && page_site_target(entry).is_some() {
+        return escape_line_value(if site && page_site_target(entry).is_some() {
             action.path.as_deref().expect("scoped page path")
         } else {
             &action.target
         });
     }
-    let mut path = escape(&entry.path);
+    let mut path = escape_line_value(&entry.path);
     if entry.kind == "directory" && !entry.path.ends_with('/') {
         path.push('/');
     }
@@ -360,23 +315,4 @@ fn dim(text: &str, color: bool) -> String {
     } else {
         text.into()
     }
-}
-
-fn escape(value: &str) -> String {
-    let mut out = String::new();
-    for character in value.chars() {
-        match character {
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            '\r' => out.push_str("\\r"),
-            '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' => {
-                write!(out, "\\u{:04x}", character as u32).unwrap();
-            }
-            _ => out.push(character),
-        }
-    }
-    out
 }

@@ -152,10 +152,7 @@ impl LoginArgs {
             let parsed = parse_port(port).ok()?;
             (port == parsed.to_string()).then_some(parsed)
         });
-        let port = match self.port.or(saved_port) {
-            Some(port) => port,
-            None => random_port()?,
-        };
+        let (listener, port) = Callback::bind(self.port, saved_port).await?;
         let redirect = format!("http://127.0.0.1:{port}/callback");
         let mut attributed = Url::parse(&redirect).expect("validated loopback redirect URI");
         set_query(
@@ -193,7 +190,7 @@ impl LoginArgs {
                 ("code_challenge_method", "S256"),
             ],
         );
-        let callback = Callback::start(port, state).await?;
+        let callback = Callback::start(listener, state);
         if self.no_browser {
             write("Open this URL in your browser:\n");
         } else {
@@ -238,19 +235,9 @@ impl LoginArgs {
                     return Err(error);
                 }
                 if matches!(error.failure.code, "TIMEOUT" | "NETWORK") {
-                    let reason = if error.failure.code == "NETWORK" {
-                        "The GitHits sign-in service could not be reached."
-                    } else {
-                        &error.failure.message
-                    };
-                    return Err(finish_failure(Failure {
-                        details: Some(serde_json::json!({
-                            "action": "Check your connection and proxy settings, then try again."
-                        })),
-                        ..protocol_error(reason)
-                    }));
+                    return Err(exchange_transport_failure(*error.failure));
                 }
-                if login_action(&error.failure).is_some() {
+                if error.failure.code == "RATE_LIMITED" || login_action(&error.failure).is_some() {
                     return Err(finish_failure(*error.failure));
                 }
                 return Err(protocol_error(format!(
@@ -309,10 +296,6 @@ fn random<const N: usize>() -> Result<[u8; N], Failure> {
     Ok(bytes)
 }
 
-fn random_port() -> Result<u16, Failure> {
-    Ok(8000 + u16::from_ne_bytes(random()?) % 2000)
-}
-
 pub(super) fn final_save_failure(error: Failure) -> Failure {
     let message = format!(
         "{FINAL_SAVE_FAILURE_MESSAGE}\n{}",
@@ -324,7 +307,7 @@ pub(super) fn final_save_failure(error: Failure) -> Failure {
     protocol_error(message)
 }
 
-fn storage_failure(error: Failure) -> Failure {
+pub(super) fn storage_failure(error: Failure) -> Failure {
     if error.code == super::keychain::READ_TIMEOUT_CODE {
         return error;
     }
@@ -334,13 +317,32 @@ fn storage_failure(error: Failure) -> Failure {
     ))
 }
 
+fn exchange_transport_failure(mut error: Failure) -> Failure {
+    if error.code == "NETWORK" {
+        error.message = "The GitHits sign-in service could not be reached.".into();
+    }
+    error.details = Some(
+        serde_json::json!({"action":"Check your connection and proxy settings, then try again."}),
+    );
+    finish_failure(error)
+}
+
+#[test]
+fn exchange_transport_failures_keep_the_retry_action() {
+    for code in ["TIMEOUT", "NETWORK"] {
+        let failure = exchange_transport_failure(Failure::new(code, "fixture", true));
+        assert!(failure.retryable);
+        assert!(login_action(&failure).is_some());
+    }
+}
+
 fn finish_failure(mut error: Failure) -> Failure {
     error.message = format!("Could not finish sign-in: {}", error.message);
     error
 }
 
 fn start_failure(mut error: Failure) -> Failure {
-    if login_action(&error).is_some() {
+    if error.code == "RATE_LIMITED" || login_action(&error).is_some() {
         error.message = format!("Could not start sign-in: {}", error.message);
         return error;
     }
@@ -364,6 +366,10 @@ fn login_action(error: &Failure) -> Option<&str> {
 }
 
 pub(super) fn write_login_failure(error: &Failure, recovery: fn(&str)) {
+    if error.code == "RATE_LIMITED" {
+        super::write_stderr(crate::error_text(error, crate::terminal::stderr_width(80)));
+        return;
+    }
     if let Some(action) = login_action(error) {
         use std::io::IsTerminal;
         let text = format!("{}\n\n{action}", error.message);
@@ -395,8 +401,14 @@ fn write_login_error(message: &str) {
 pub(super) fn needs_login_recovery(error: &Failure) -> bool {
     !matches!(
         error.code,
-        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT"
+        super::keychain::READ_TIMEOUT_CODE | "INVALID_ARGUMENT" | "RATE_LIMITED"
     )
+}
+
+pub(super) fn storage_reason(message: &str) -> Option<&str> {
+    message
+        .strip_prefix(STORAGE_FAILURE_PREFIX)?
+        .strip_prefix(": ")
 }
 
 pub(super) fn final_save_reason(message: &str) -> Option<&str> {

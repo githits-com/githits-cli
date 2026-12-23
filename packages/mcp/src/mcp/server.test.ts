@@ -1,6 +1,5 @@
 import { describe, expect, it, mock } from "bun:test";
 import { z } from "zod";
-import { QUICK_START_PREREQUISITE } from "../tools/quick-start.js";
 import type { McpToolServices } from "../tools/tool-services.js";
 import {
   READ_ONLY_TOOL_ANNOTATIONS,
@@ -174,9 +173,9 @@ const DESCRIPTION_ROUTING: Record<
     ],
   },
   pkg_info: {
-    prefix: /^Assess package health and adoption/,
+    prefix: /^Assess package health, adoption and upstream security support/,
     exactPrefix:
-      "Assess package health and adoption for a default or specified release. Provide a",
+      "Assess package health, adoption and upstream security support for each release. ",
     body: [
       "optional exact version or numeric prefix",
       "default selected release",
@@ -225,15 +224,15 @@ const DESCRIPTION_ROUTING: Record<
     ],
   },
   pkg_upgrade_review: {
-    prefix: /^Review a package upgrade/,
+    prefix: /^Compare package releases for advisories, breaking changes/,
     exactPrefix:
-      "Review a package upgrade: vulnerabilities, releases, peers, dependency changes. ",
+      "Compare package releases for advisories, breaking changes and upstream support. ",
     body: [
       "facts only",
       "not package-level risk or an accept decision",
       "changelog statements in source order with nearby URLs and coverage",
       "keep any returned unclassified statements",
-      "triage rows",
+      "Start with one summary call",
       "at most 30",
       "start assessments here",
       "pkg_changelog or code_diff",
@@ -395,11 +394,9 @@ describe("MCP tool description catalog", () => {
         expect(descriptor.description).not.toContain("code_grep");
       }
 
-      if (descriptor.name === "quick_start") {
-        expect(descriptor.description).not.toContain(QUICK_START_PREREQUISITE);
-      } else {
-        expect(descriptor.description).toEndWith(QUICK_START_PREREQUISITE);
-      }
+      expect(descriptor.description).not.toContain(
+        "Load the GitHits guide once per session",
+      );
     }
 
     expect(

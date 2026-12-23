@@ -11,6 +11,8 @@ import {
   httpRateLimitError,
   type PkgseerErrorDetails,
   parsePkgseerErrorDetails,
+  parseRepositoryUrlRejection,
+  type RepositoryUrlRejection,
 } from "../shared/pkgseer-error-details.js";
 import {
   type PkgseerGraphqlResponse,
@@ -239,6 +241,9 @@ export class ListGraphQLError extends Error {
       | undefined = undefined,
     public readonly recovery: VersionRefRecovery | undefined = undefined,
     public readonly metadata: PkgseerErrorDetails | undefined = undefined,
+    public readonly repositoryUrlRejection:
+      | RepositoryUrlRejection
+      | undefined = undefined,
   ) {
     super(message);
     this.name = "ListGraphQLError";
@@ -802,5 +807,6 @@ function createListGraphQLError(
     },
     parseVersionRefRecovery(extensions),
     parsePkgseerErrorDetails(extensions),
+    parseRepositoryUrlRejection(extensions),
   );
 }

@@ -9,16 +9,11 @@ import {
   getInitAgentDefinitions,
   scanAgents,
 } from "../src/commands/init/agent-definitions.js";
-import {
-  checkFailure,
-  inspectCompositeRemoval,
-} from "../src/commands/init/init.js";
-import { formatPiInspectionSummary } from "../src/commands/init/setup-format.js";
+import { checkFailure } from "../src/commands/init/init.js";
 import {
   executeCliSetup,
   executeCliUninstall,
   executeCompositeSetup,
-  executeCompositeUninstall,
   executeConfigFileSetup,
   executeConfigFileUninstall,
   type SetupCheckStatus,
@@ -41,9 +36,13 @@ const definition = (
   action === "remove" ? agentDefinitions : getInitAgentDefinitions(profile)
 ).find((a) => a.id === id);
 
-async function scan(): Promise<AgentDefinition> {
+// Post-setup verification checks the written entry, never a Claude plugin.
+async function scan(reusePlugins = true): Promise<AgentDefinition> {
   if (!definition) throw new Error(id);
-  const result = await scanAgents([definition], fs, exec, { scope });
+  const result = await scanAgents([definition], fs, exec, {
+    scope,
+    reusePlugins,
+  });
   const agent =
     result.needsSetup[0] ??
     result.alreadyConfigured[0] ??
@@ -57,7 +56,10 @@ async function run(): Promise<unknown> {
   if (!agent) throw new Error(id);
   const status = agent.resolvedSetupCheckStatus;
   const setup =
-    agent.resolvedSetupConfig ?? getAgentSetupConfig(agent, fs, scope);
+    agent.resolvedSetupConfig ??
+    getAgentSetupConfig(agent, fs, scope, {
+      piNative: process.env.INIT_FIXTURE === "native",
+    });
   if (!setup) throw new Error("Missing setup");
   const fileOnly =
     projectRemoval ||
@@ -100,36 +102,6 @@ async function run(): Promise<unknown> {
         commands = removal.commands;
         result = await executeCliUninstall(removal, fs, exec);
         break;
-      case "composite": {
-        if (setup.method !== "composite") throw new Error("Missing adapter");
-        const inspection = await inspectCompositeRemoval(
-          agent,
-          setup,
-          fs,
-          exec,
-        );
-        if (inspection.status === "probe_failed" && inspection.piFailure) {
-          if (!inspection.verifiedFile) return null;
-          const partial = await executeConfigFileUninstall(
-            inspection.verifiedFile,
-            fs,
-          );
-          result = {
-            ...partial,
-            status: "failed",
-            message: formatPiInspectionSummary(
-              inspection.piFailure,
-              "githits uninstall --yes",
-            ),
-          };
-          break;
-        }
-        commands = removal.steps.flatMap(({ step }) =>
-          step.method === "cli" ? step.commands : [],
-        );
-        result = await executeCompositeUninstall(removal, fs, exec);
-        break;
-      }
       case "config-file":
         result = await executeConfigFileUninstall(removal, fs);
         break;
@@ -140,19 +112,8 @@ async function run(): Promise<unknown> {
   const { status: outcome, changes } = result;
   let verification: SetupCheckStatus | undefined;
   if (outcome !== "failed") {
-    if (
-      action === "remove" &&
-      removal?.method === "composite" &&
-      setup.method === "composite"
-    ) {
-      verification = (await inspectCompositeRemoval(agent, setup, fs, exec))
-        .status;
-    } else if (
-      action === "install" ||
-      (removal?.method === "cli" &&
-        (outcome === "removed" || id === "codex-cli"))
-    ) {
-      verification = (await scan()).resolvedSetupCheckStatus;
+    if (action === "install" || removal?.method === "cli") {
+      verification = (await scan(false)).resolvedSetupCheckStatus;
     }
   }
   const mismatch =

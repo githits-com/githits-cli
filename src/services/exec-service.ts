@@ -224,6 +224,15 @@ export class ExecServiceImpl implements ExecService {
 
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
+      // Spawn stops watching the signal at exit, but a launcher can leave
+      // inherited capture pipes open until well after its exit.
+      const closePipes = (): void => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      };
+      if (options.signal?.aborted) closePipes();
+      else
+        options.signal?.addEventListener("abort", closePipes, { once: true });
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -232,6 +241,7 @@ export class ExecServiceImpl implements ExecService {
           return;
         }
         settled = true;
+        options.signal?.removeEventListener("abort", closePipes);
         if (timeout) {
           clearTimeout(timeout);
         }
@@ -243,6 +253,9 @@ export class ExecServiceImpl implements ExecService {
         timeout = setTimeout(() => {
           settle(() => {
             child.kill("SIGTERM");
+            // A Windows launcher's descendant can keep the pipes open after
+            // the kill; release them so the caller is not held until it exits.
+            closePipes();
             reject(new ExecTimeoutError(command, args, timeoutMs));
           });
         }, timeoutMs);
@@ -253,22 +266,15 @@ export class ExecServiceImpl implements ExecService {
 
       // Spawn reports an abort before the process has released its cwd.
       // Keep the timeout active and let close finish cancellation.
-      let abortError: Error | undefined;
       child.on("error", (error) => {
-        if (options.signal?.aborted && error.name === "AbortError") {
-          abortError = error;
-          // A launcher can leave a descendant holding the capture pipes.
-          child.stdout.destroy();
-          child.stderr.destroy();
-          return;
-        }
+        if (options.signal?.aborted && error.name === "AbortError") return;
         settle(() => reject(error));
       });
 
       child.on("close", (code) => {
         settle(() => {
-          if (abortError) {
-            reject(abortError);
+          if (options.signal?.aborted) {
+            reject(options.signal.reason);
             return;
           }
           const exitCode = code ?? 1;

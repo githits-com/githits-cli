@@ -20,6 +20,7 @@ pub(crate) use keychain::read::{CredentialNotice, KEYCHAIN_WAIT_NOTICE, WAIT_MES
 pub(crate) use login::{LoginArgs, PORT_REQUIREMENT, parse_port};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub(crate) use session::finish_rotation;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -124,6 +125,12 @@ fn supplied_bearer(token: &str) -> Result<BearerToken, &'static str> {
     })
 }
 
+pub(crate) fn invalid_override(reason: &str) -> String {
+    format!(
+        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
+    )
+}
+
 fn override_status() -> Option<StagedStatus> {
     match env_api_token() {
         Err(_) => Some(StagedStatus::InvalidOverride(
@@ -199,7 +206,7 @@ pub(crate) async fn credential_for_request(scope: &str) -> Result<Credential, Fa
 #[derive(Clone)]
 enum RefreshSource {
     Environment,
-    Local(Arc<LocalAuth>),
+    Local(Arc<LocalAuth>, std::time::Instant),
     Throttled(Failure),
     // A proactive exchange spent the refresh token still on disk.
     Unsaved(StorageMode),
@@ -231,14 +238,14 @@ impl Credential {
     }
 
     async fn force_refresh(&self) -> Result<Option<session::Refreshed>, Failure> {
-        let store = match &self.refresh {
+        let (store, started) = match &self.refresh {
             RefreshSource::Environment | RefreshSource::Unsaved(_) => return Ok(None),
             RefreshSource::Throttled(error) => return Err(error.clone()),
-            RefreshSource::Local(store) => store,
+            RefreshSource::Local(store, started) => (store, *started),
         };
         session::refresh(
             store.clone(),
-            session::RefreshWhen::Rejected(self.bearer().clone()),
+            session::RefreshWhen::Rejected(self.bearer().clone(), started),
             session::SaveWarning::Immediate,
         )
         .await
@@ -479,11 +486,14 @@ impl StorageMode {
         match value.trim().to_ascii_lowercase().as_str() {
             "keychain" | "" => Ok(Self::Keychain),
             "file" => Ok(Self::File),
-            _ => Err(configuration(&format!(
-                r#"{} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#,
-                source(),
-            ))),
+            _ => Err(Self::invalid(source())),
         }
+    }
+
+    fn invalid(source: String) -> Failure {
+        configuration(&format!(
+            r#"{source} must be "keychain" or "file". With "file", your GitHits sign-in is stored unencrypted on disk."#,
+        ))
     }
 }
 
@@ -493,12 +503,54 @@ fn env_storage_mode() -> Option<String> {
         .filter(|mode| !mode.trim().is_empty())
 }
 
-fn storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
-    match env_storage_mode() {
-        Some(mode) => {
-            let mode = StorageMode::parse(&mode, || "`GITHITS_AUTH_STORAGE`".into())?;
-            Ok((mode, default_config_path()?))
+fn storage_override() -> Result<Option<StorageMode>, Failure> {
+    env_storage_mode()
+        .map(|value| StorageMode::parse(&value, || "`GITHITS_AUTH_STORAGE`".into()))
+        .transpose()
+}
+
+// Keep the invalid setting distinct until setup has chosen its recovery.
+// Other commands still receive the original configuration diagnostic.
+enum StorageError {
+    InvalidOverride(Failure),
+    Config(PathBuf, Box<AuthConfigError>),
+    Other(Failure),
+}
+
+impl StorageError {
+    fn invalid_setting(&self) -> Option<String> {
+        match self {
+            Self::InvalidOverride(_) => Some("`GITHITS_AUTH_STORAGE`".into()),
+            Self::Config(path, error)
+                if matches!(
+                    **error,
+                    AuthConfigError::Mode(_)
+                        | AuthConfigError::Shape(AuthConfigShape::StorageString)
+                ) =>
+            {
+                Some(storage_setting(path))
+            }
+            _ => None,
         }
+    }
+
+    fn into_failure(self) -> Failure {
+        match self {
+            Self::InvalidOverride(error) | Self::Other(error) => error,
+            Self::Config(path, error) => error.into_failure(&path),
+        }
+    }
+}
+
+impl From<Failure> for StorageError {
+    fn from(error: Failure) -> Self {
+        Self::Other(error)
+    }
+}
+
+fn storage_mode() -> Result<(StorageMode, PathBuf), StorageError> {
+    match storage_override().map_err(StorageError::InvalidOverride)? {
+        Some(mode) => Ok((mode, default_config_path()?)),
         None => read_configured_storage_mode(),
     }
 }
@@ -522,6 +574,10 @@ fn settings_path(path: &Path) -> PathBuf {
         return Path::new("~").join(relative);
     }
     path.to_owned()
+}
+
+fn storage_setting(path: &Path) -> String {
+    format!("`auth.storage` in `{}`", settings_path(path).display())
 }
 
 fn parse_auth_storage_mode(
@@ -552,10 +608,7 @@ fn parse_auth_storage_mode(
     storage
         .filter(|mode| !mode.trim().is_empty())
         .map(|mode| {
-            StorageMode::parse(mode, || {
-                format!("`auth.storage` in `{}`", settings_path(path).display())
-            })
-            .map_err(AuthConfigError::Mode)
+            StorageMode::parse(mode, || storage_setting(path)).map_err(AuthConfigError::Mode)
         })
         .transpose()
 }
@@ -594,12 +647,12 @@ impl AuthConfigShape {
     }
 }
 
-fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
+fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), StorageError> {
     let ConfigFile { path, contents, .. } = read_config_file()?;
     match contents {
         Ok(contents) => Ok((
             parse_auth_storage_mode(&contents, &path)
-                .map_err(|error| error.into_failure(&path))?
+                .map_err(|error| StorageError::Config(path.clone(), Box::new(error)))?
                 .unwrap_or(StorageMode::Keychain),
             path,
         )),
@@ -607,15 +660,15 @@ fn read_configured_storage_mode() -> Result<(StorageMode, PathBuf), Failure> {
             Ok((StorageMode::Keychain, path))
         }
         Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-            Err(configuration(&format!(
+            Err(StorageError::Other(configuration(&format!(
                 "Your GitHits settings file `{}` is not valid UTF-8 text. Save it as UTF-8, then run the command again.",
                 settings_path(&path).display(),
-            )))
+            ))))
         }
-        Err(_) => Err(configuration(&format!(
+        Err(_) => Err(StorageError::Other(configuration(&format!(
             "Could not read your GitHits settings file `{}`. Check that the path points to a file you can read, then run the command again.",
             settings_path(&path).display(),
-        ))),
+        )))),
     }
 }
 
@@ -719,7 +772,7 @@ mod tests {
         let observed = submitted.clone();
         let credential = Credential {
             bearer: BearerToken::new("fake-access").unwrap(),
-            refresh: RefreshSource::Local(store),
+            refresh: RefreshSource::Local(store, std::time::Instant::now()),
         };
         let client = credential
             .provide(Url::parse(&url).unwrap(), move |_| {

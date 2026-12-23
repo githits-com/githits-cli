@@ -12,11 +12,18 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { targets } from "../src/cli/native-targets.mjs";
+import {
+  checkNotices,
+  isNotice,
+  noticesFile,
+  stdNotices,
+} from "./native-npm/notices.ts";
+import { withCleanup } from "./smoke-cleanup.ts";
 import { stageLauncher } from "./stage-native-npm.ts";
 
 it("launches the matching optional package locally with unchanged streams, argv, caller and exit", async () => {
   const root = await mkdtemp(join(tmpdir(), "native cli "));
-  try {
+  async function checkLauncher(): Promise<void> {
     const manifest = await stageLauncher(root);
     const target = targets.find(
       (t) => t.os === process.platform && t.cpu === process.arch,
@@ -106,6 +113,11 @@ it("launches the matching optional package locally with unchanged streams, argv,
     });
     await copyFile(node, join(dir, target.executable));
     if (process.platform !== "win32") {
+      execFileSync(
+        "python3",
+        [join(import.meta.dir, "native-npm/launcher_signals.py"), node, entry],
+        { cwd: root, env: { HOME: root, PATH: process.env.PATH } },
+      );
       const link = join(root, "consumer", "node_modules", ".bin", "githits");
       await mkdir(join(root, "consumer", "node_modules", ".bin"), {
         recursive: true,
@@ -128,14 +140,18 @@ it("launches the matching optional package locally with unchanged streams, argv,
     const child = launch(
       entry,
       "-e",
-      `console.error("stderr");console.log(JSON.stringify([require("fs").readFileSync(0,"utf8"),process.argv.slice(1),process.env.npm_lifecycle_event,process.env.GITHITS_LAUNCHER_PIDS,process.ppid,process.cwd()]));process.exitCode=23`,
+      `console.error("stderr");console.log(JSON.stringify([require("fs").readFileSync(0,"utf8"),process.argv.slice(1),process.env.npm_lifecycle_event,process.env.GITHITS_LAUNCHER_PIDS,process.ppid,process.cwd(),process.pid]));process.exitCode=23`,
       "--",
       ...args,
     );
     expect(child.stderr.trim()).toBe("stderr");
     expect(child.status).toBe(23);
-    const [input, argv, event, pids, parent, dirName] = JSON.parse(
+    const [input, argv, event, pids, parent, dirName, pid] = JSON.parse(
       child.stdout,
+    );
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
     );
     expect([input, argv, event, pids, dirName]).toEqual([
       "from stdin",
@@ -147,10 +163,54 @@ it("launches the matching optional package locally with unchanged streams, argv,
         encoding: "utf8",
       }).trim(),
     ]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
+  await withCleanup(checkLauncher, async () => {
+    if (process.platform !== "win32")
+      return rm(root, { recursive: true, force: true });
+    // Windows reported EBUSY here. Separate traced launches left no child.
+    // Bun 1.4.4 ignored recursive rm retries on a locked directory. Node
+    // honored the same bounds and still failed when the lock persisted.
+    execFileSync("node", [
+      "--unhandled-rejections=strict",
+      "-e",
+      'require("node:fs/promises").rm(process.argv[1], {recursive: true, force: true, maxRetries: 3, retryDelay: 100})',
+      root,
+    ]);
+  });
 }, 20000);
+
+it("includes inherited licenses named after their authors", () => {
+  expect(isNotice(".licenses/ChenYuheng-MIT")).toBe(true);
+  expect(isNotice("vendor/licenses/Ethiraric-Apache")).toBe(true);
+  expect(isNotice("src/lib.rs")).toBe(false);
+});
+
+const cdla =
+  "webpki-root-certs v1.0.12 (CDLA-Permissive-2.0) — LICENSE\n\n" +
+  (await Bun.file(
+    join(import.meta.dir, "native-npm/CDLA-Permissive-2.0.txt"),
+  ).text());
+const roots =
+  cdla +
+  "\n" +
+  (await Bun.file(
+    join(import.meta.dir, "native-npm/musl-1.2.5-COPYRIGHT.txt"),
+  ).text());
+it("requires the Linux root attribution, license text and musl copyright", () => {
+  const linux = targets.find((t) => t.os === "linux")!;
+  expect(() => checkNotices(linux, cdla)).toThrow("Missing musl copyright");
+  expect(() => checkNotices(linux, "fixture".repeat(30000))).toThrow(
+    new Error(`Missing webpki-root-certs attribution for ${linux.triple}`),
+  );
+  expect(() => checkNotices(linux, roots.split("\n")[0]!)).toThrow();
+  expect(() => checkNotices(linux, roots.split("\n")[2]!)).toThrow();
+  expect(() =>
+    checkNotices(linux, roots.split("\n").slice(0, 3).join("\n")),
+  ).toThrow();
+  expect(() =>
+    checkNotices(targets.find((t) => t.os === "win32")!, "  "),
+  ).toThrow();
+});
 
 it.skipIf(process.platform === "win32")(
   "packs only the launcher and restricted platform payloads outside the workspace",
@@ -165,8 +225,24 @@ it.skipIf(process.platform === "win32")(
       for (const target of targets) {
         const dir = join(input, target.triple);
         await mkdir(join(dir, "bin"), { recursive: true });
+        await writeFile(
+          join(dir, stdNotices),
+          "<title>Copyright notices for The Rust Standard Library</title></html>",
+        );
         await writeFile(join(dir, target.executable), target.triple);
+        await writeFile(
+          join(dir, noticesFile),
+          target.os === "linux" ? roots : `${target.triple} notices`,
+        );
       }
+      const linux = targets.find((t) => t.os === "linux")!;
+      const notice = join(input, linux.triple, noticesFile);
+      await writeFile(notice, roots.split("\n").slice(0, 3).join("\n"));
+      await expect(stageNativePackages(input, out)).rejects.toThrow(
+        "Missing full CDLA",
+      );
+      expect(await readdir(root)).toEqual(["input"]);
+      await writeFile(notice, roots);
       const last = targets.at(-1)!;
       const path = join(input, last.triple, last.executable);
       await rm(path);
@@ -206,7 +282,9 @@ it.skipIf(process.platform === "win32")(
             .split("\n")
             .sort(),
         ).toEqual([
+          `package/${stdNotices}`,
           "package/LICENSE",
+          `package/${noticesFile}`,
           `package/${target.executable}`,
           "package/package.json",
         ]);
@@ -217,6 +295,11 @@ it.skipIf(process.platform === "win32")(
             { encoding: "utf8" },
           ),
         ).toBe(target.triple);
+        expect(
+          execFileSync("tar", ["-xOf", archive, `package/${noticesFile}`], {
+            encoding: "utf8",
+          }),
+        ).toBe(target.os === "linux" ? roots : `${target.triple} notices`);
       }
     } finally {
       await rm(root, { recursive: true, force: true });

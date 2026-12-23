@@ -18,13 +18,31 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         return;
     }
     let init = argv.get(1).is_some_and(|s| s == "init");
+    let uninstall = argv.get(1).is_some_and(|s| s == "uninstall");
     let settings = argv.get(1).is_some_and(|s| s == "settings");
     let login = argv.get(1).is_some_and(|s| s == "login");
     let port_error = login
         && error
             .get(ContextKind::InvalidArg)
             .is_some_and(|arg| arg.to_string() == "--port <port>");
-    if !json && !init && !settings && !port_error {
+    if !json
+        && error.kind() == ErrorKind::InvalidSubcommand
+        && argv
+            .get(1)
+            .and_then(|arg| arg.to_str())
+            .is_some_and(|name| {
+                root.find_subcommand(name).is_none() && name != "help" && !name.starts_with('-')
+            })
+    {
+        let name = argv[1].to_string_lossy();
+        let hint = suggestion(&name, root.get_subcommands().map(Command::get_name), "");
+        let _ = writeln!(
+            io::stderr().lock(),
+            "error: unknown command '{name}'{hint}\n\nUsage: githits [OPTIONS] <COMMAND>\n\nFor help, run\n  githits --help"
+        );
+        return;
+    }
+    if !json && !init && !uninstall && !settings && !port_error {
         let _ = error.print();
         return;
     }
@@ -44,8 +62,8 @@ pub(super) fn print(root: &Command, argv: &[OsString], error: &Error) {
         }
     }
     let message = match error.kind() {
-        // Init accepts a list of actions, so clap cannot have stopped at an excess operand.
-        ErrorKind::UnknownArgument if !init && !command.has_subcommands() => {
+        // Setup and removal count excess operands after parsing all flags.
+        ErrorKind::UnknownArgument if !init && !uninstall && !command.has_subcommands() => {
             option_or_excess(command, args)
         }
         ErrorKind::InvalidSubcommand

@@ -1620,6 +1620,33 @@ describe("agent eval harness", () => {
     expect(command).toContain('mcp_servers.githits.command="bun"');
   });
 
+  it("hides host-installed GitHits skills from descriptor-only Codex runs", () => {
+    const options = {
+      server: "local",
+      surface: "mcp",
+      repoRoot: "/repo/githits-cli",
+      publishedPackage: "githits@latest",
+    } as const;
+    const disabled =
+      'skills.config=[{name="githits-code",enabled=false},{name="githits-mcp",enabled=false},{name="githits-onboarding",enabled=false},{name="githits-package",enabled=false}]';
+    const build = (
+      extra: Partial<Parameters<typeof buildCodexCommand>[4]>,
+    ): string[] =>
+      buildCodexCommand(
+        "prompt",
+        "/tmp/work",
+        "/tmp/final.txt",
+        "/tmp/schema.json",
+        { ...options, ...extra },
+      );
+
+    const descriptors = build({});
+    expect(descriptors[descriptors.indexOf(disabled) - 1]).toBe("-c");
+    expect(build({ guidanceProfile: "descriptors" })).toContain(disabled);
+    expect(build({ guidanceProfile: "full" })).not.toContain(disabled);
+    expect(build({ surface: "skills" })).not.toContain(disabled);
+  });
+
   it("builds agent commands without GitHits MCP config in skills mode", () => {
     const claude = buildClaudeCommand(
       "prompt",
@@ -1652,7 +1679,7 @@ describe("agent eval harness", () => {
     expect(codex).toContain('model_reasoning_effort="high"');
   });
 
-  it("uses the same Codex external-surface disables for descriptors, full, and skills", () => {
+  it("disables shell access only for descriptor-only Codex runs", () => {
     const expected: string[] = ["apps", "plugins", "remote_plugin"];
     const commands = [
       buildCodexCommand(
@@ -1699,7 +1726,9 @@ describe("agent eval harness", () => {
       const disabled = command.flatMap((arg, index) =>
         arg === "--disable" ? [command[index + 1] ?? ""] : [],
       );
-      expect(disabled).toEqual(expected);
+      expect(disabled).toEqual(
+        command === commands[0] ? [...expected, "shell_tool"] : expected,
+      );
       expect(command.indexOf("--disable")).toBeGreaterThan(
         command.indexOf("exec"),
       );
@@ -2896,6 +2925,73 @@ describe("agent eval harness", () => {
       rmSync(outDir, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    {
+      stdout: JSON.stringify({
+        type: "turn.failed",
+        error: { message: "Quota exceeded." },
+      }),
+      stderr: "secondary warning",
+      expected: "exit 1: Quota exceeded.",
+    },
+    {
+      stdout: "",
+      stderr: "Error: MCP failed fixture-secret Bearer fixture-value",
+      expected: "exit 1: Error: MCP failed <redacted> <redacted>",
+    },
+    {
+      stdout: "",
+      stderr:
+        "Reading additional input from stdin. Close stdin to start the turn.",
+      expected: "exit 1",
+    },
+  ])(
+    "persists the safe zero-call Codex failure reason $expected",
+    async ({ stdout, stderr, expected }) => {
+      const root = mkdtempSync(join(tmpdir(), "codex-failure-"));
+      const out = join(root, "run");
+      try {
+        await runAgentEval(
+          parseArgs(
+            [
+              "--agent",
+              "codex",
+              "--out",
+              out,
+              "--workload",
+              "eval/agentic/workloads/express-router.md",
+            ],
+            process.cwd(),
+          ),
+          {
+            baseEnv: { CODEX_HOME: root, GITHITS_API_TOKEN: "fixture-secret" },
+            assertAgentAvailable: async () => {},
+            collectAgentVersions: async () => [
+              undefined,
+              "codex-test",
+              undefined,
+            ],
+            runCommand: async () => ({
+              stdout,
+              stderr,
+              exitCode: 1,
+              timedOut: false,
+            }),
+          },
+        );
+        for (const file of ["run.json", "report.json"]) {
+          const run = JSON.parse(readFileSync(join(out, file), "utf8"));
+          expect(run.workloads[0]).toMatchObject({
+            status: "failed",
+            startupError: expected,
+          });
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("persists streamed observation timestamps in raw and normalized artifacts", async () => {
     const codexHome = mkdtempSync(join(tmpdir(), "agent-eval-codex-home-"));

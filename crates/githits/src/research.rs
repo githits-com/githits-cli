@@ -18,7 +18,7 @@ use std::{
 #[command(
     about = "Research a public repository or package to answer a question",
     override_usage = "githits research [options] [target] <question>\n       githits research --thread <UUID> <question>",
-    long_about = "Answer a question about an open-source package or repository. Quote multi-word questions. Ask for missing information. Sources are included. Use and cite a sufficient answer directly. Open sources only for a specific missing detail, contradiction, or explicit source-inspection request. Prefer direct reads or package commands when sufficient. Omit the target to identify the project from the question. Research covers package and repository targets, including their docs. Use direct lookup for site: targets.",
+    long_about = "Answer a question about an open-source package or repository. Quote multi-word questions. Ask for missing information. Sources are included. Use and cite a sufficient answer directly. Open sources only for a specific missing detail, contradiction, or explicit source-inspection request. Prefer direct reads or package commands when sufficient. Supply a package or repository target or omit it for identification. Research covers package and repository targets, including their docs. Use direct lookup for site: targets.",
     after_help = "If Research returns candidates, retry with the one matching established context. Reuse --thread for follow-ups and name scope changes in the question. Respect retry delays and daily resets. After a failure, use a direct lookup for a specific gap."
 )]
 pub(crate) struct ResearchArgs {
@@ -29,8 +29,8 @@ pub(crate) struct ResearchArgs {
     /// Continue an existing Research thread.
     #[arg(long, value_name = "UUID")]
     thread: Option<String>,
-    /// Source pointers as CLI read commands (default) or upstream URLs.
-    #[arg(long, value_parser = ["cli", "url"], value_name = "FORMAT")]
+    /// Source pointers as CLI read commands (default) or upstream URLs (choices: "cli", "url").
+    #[arg(long, value_parser = ["cli", "url"], value_name = "format", hide_possible_values = true)]
     source_format: Option<String>,
     /// Output the response as JSON.
     #[arg(long)]
@@ -112,11 +112,12 @@ impl ResearchArgs {
                 {
                     return exit;
                 }
-                // Keep the default SIGINT behavior through login and credential refresh.
+                // The host protects a sent refresh. Credit warnings start only after submission.
                 // Prefer a completed answer over an interrupt in the same poll.
                 match authenticated_client().await {
                     Err(error) => Err(error.into()),
                     Ok(client) => {
+                        crate::interrupt::command_handles_interrupts();
                         let mut state = ResearchState::Idle;
                         let display = tokio::select! {
                             biased;

@@ -5,6 +5,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import root from "../../package.json";
 import { dependencies } from "./control.ts";
+import { noticesFile, stdNotices, writeNotices } from "./notices.ts";
 import { prepare, versions } from "./versions.ts";
 
 export interface Target {
@@ -31,7 +32,10 @@ export async function packageBinary(
     execFileSync(path, ["--version"], { encoding: "utf8" }).trim(),
     `githits ${release.candidate}`,
   );
+  await writeNotices(dir, target);
   const manifest = {
+    stdNoticesSha256: await digest(join(dir, stdNotices)),
+    noticesSha256: await digest(join(dir, noticesFile)),
     target: target.triple,
     commit,
     version: release.candidate,
@@ -40,7 +44,14 @@ export async function packageBinary(
   await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest));
   execFileSync(
     "tar",
-    ["-czf", `${target.triple}.tar.gz`, "manifest.json", target.executable],
+    [
+      "-czf",
+      `${target.triple}.tar.gz`,
+      "manifest.json",
+      target.executable,
+      noticesFile,
+      stdNotices,
+    ],
     { cwd: dir },
   );
 }
@@ -67,11 +78,13 @@ export async function collect(
         .trim()
         .split(/\r?\n/)
         .sort(),
-      [target.executable, "manifest.json"].sort(),
+      [target.executable, "manifest.json", noticesFile, stdNotices].sort(),
     );
     execFileSync("tar", ["-xzf", file, "-C", dir], { cwd: archives });
     const manifest = await Bun.file(join(dir, "manifest.json")).json();
     assert.deepEqual(manifest, {
+      stdNoticesSha256: await digest(join(dir, stdNotices)),
+      noticesSha256: await digest(join(dir, noticesFile)),
       target: target.triple,
       commit,
       version: release.candidate,

@@ -33,10 +33,14 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(tool.name).toBe("pkg_upgrade_review");
     const firstSentence = tool.description.match(/^[^.]+\./)?.[0] ?? "";
     expect(firstSentence).toBe(
-      "Review a package upgrade: vulnerabilities, releases, peers, dependency changes.",
+      "Compare package releases for advisories, breaking changes and upstream support.",
     );
     expect(firstSentence.length).toBeLessThanOrEqual(79);
     expect(tool.description.slice(0, 80)).toBe(`${firstSentence} `);
+    expect(tool.description).toContain("current and target releases");
+    expect(tool.description).toContain(
+      "direct exposure, action counts and evidence gaps without verbose",
+    );
     expect(tool.description).toContain("Reports facts only");
     expect(tool.description).toContain("start assessments here");
     expect(tool.description).toContain("pkg_changelog or code_diff");
@@ -51,17 +55,23 @@ describe("createPackageUpgradeReviewTool", () => {
       "changes",
       "current_version",
       "format",
+      "from",
       "include_dependency_issues",
       "min_severity",
       "package_name",
       "packages",
       "registry",
       "skip_transitive_security",
+      "target",
       "target_version",
+      "to",
       "verbose",
     ]);
 
     const inputSchema = z.toJSONSchema(z.object(tool.schema));
+    expect(inputSchema.properties?.min_severity).toMatchObject({
+      description: expect.stringContaining("direct and dependency findings"),
+    });
     expect(inputSchema.properties?.packages).toMatchObject({
       description: expect.stringContaining("at most 30 upgrades"),
     });
@@ -79,7 +89,7 @@ describe("createPackageUpgradeReviewTool", () => {
         target_version: "5.0.0",
       },
       "text",
-      undefined,
+      "focused",
     ],
     [
       "verbose single",
@@ -92,7 +102,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "  AcTiOnAbLe  ",
       },
       "text",
-      ["MUST_ACT"],
+      "actionable",
     ],
     [
       "batch triage",
@@ -113,8 +123,8 @@ describe("createPackageUpgradeReviewTool", () => {
         ],
         changes: "important",
       },
-      "triage",
-      ["MUST_ACT", "SHOULD_KNOW"],
+      "text",
+      "important",
     ],
     [
       "verbose batch",
@@ -137,7 +147,7 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "all",
       },
       "text",
-      undefined,
+      "all",
     ],
     [
       "batch JSON",
@@ -159,8 +169,8 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "   ",
         format: "json",
       },
-      "json",
-      undefined,
+      "text",
+      "focused",
     ],
     [
       "single JSON",
@@ -172,12 +182,12 @@ describe("createPackageUpgradeReviewTool", () => {
         changes: "all",
         format: "json",
       },
-      "json",
-      undefined,
+      "text",
+      "all",
     ],
   ] as const)(
     "selects MCP upgrade changelog host projection: %s",
-    async (_case, args, changelogView, statementTiers) => {
+    async (_case, args, changelogView, changesSelection) => {
       const packageUpgradeReview = mock((params) =>
         Promise.resolve({
           summary: {
@@ -216,7 +226,7 @@ describe("createPackageUpgradeReviewTool", () => {
 
       expect(result.isError).toBeUndefined();
       expect(packageUpgradeReview).toHaveBeenCalledWith(
-        expect.objectContaining({ changelogView, statementTiers }),
+        expect.objectContaining({ changelogView, changesSelection }),
       );
     },
   );
@@ -343,9 +353,9 @@ describe("createPackageUpgradeReviewTool", () => {
       {},
     );
     expect(text.isError).toBeUndefined();
-    expect(text.content[0]?.text).toStartWith("Upgrade review - 1 package");
-    expect(text.content[0]?.text).toContain("Security");
-    expect(text.content[0]?.text).toContain("Changelog statements");
+    expect(text.content[0]?.text).toStartWith("npm:express");
+    expect(text.content[0]?.text).toContain("Direct:");
+    expect(text.content[0]?.text).toContain("Releases:");
     expect(text.content[0]?.text).not.toContain("pkg_upgrade_review");
     expect(text.content[0]?.text).not.toContain("\x1b[");
     expect(() => JSON.parse(text.content[0]?.text ?? "")).toThrow();
@@ -363,6 +373,141 @@ describe("createPackageUpgradeReviewTool", () => {
     expect(
       (parseText(json) as { summary?: { total?: number } }).summary?.total,
     ).toBe(1);
+  });
+
+  it("accepts the code_diff-style target/from/to form", async () => {
+    const packageUpgradeReview = mock((params) =>
+      Promise.resolve({
+        summary: {
+          total: params.packages.length,
+          withUnknowns: 0,
+          withAddedAdvisories: 0,
+          withDirectDependencyChanges: 0,
+          withTransitiveVulnerabilityAdditions: 0,
+        },
+        reviews: [],
+      }),
+    );
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: packageUpgradeReview as never,
+      }),
+    );
+
+    await tool.handler(
+      {
+        target: "npm:@scope/pkg",
+        from: "1.2.0",
+        to: "1.3.0",
+        packages: [
+          {
+            registry: "",
+            package_name: "",
+            current_version: "",
+            target_version: "",
+          },
+        ],
+        format: "json",
+      },
+      {},
+    );
+
+    expect(packageUpgradeReview.mock.calls[0]?.[0]).toMatchObject({
+      packages: [
+        {
+          registry: "NPM",
+          name: "@scope/pkg",
+          currentVersion: "1.2.0",
+          targetVersion: "1.3.0",
+        },
+      ],
+    });
+  });
+
+  it("accepts a pkg_changelog-style range target", async () => {
+    const packageUpgradeReview = mock((params) =>
+      Promise.resolve({
+        summary: {
+          total: params.packages.length,
+          withUnknowns: 0,
+          withAddedAdvisories: 0,
+          withDirectDependencyChanges: 0,
+          withTransitiveVulnerabilityAdditions: 0,
+        },
+        reviews: [],
+      }),
+    );
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService({
+        packageUpgradeReview: packageUpgradeReview as never,
+      }),
+    );
+
+    await tool.handler(
+      { target: "npm:@scope/pkg@1.2.0..1.3.0", format: "json" },
+      {},
+    );
+
+    expect(packageUpgradeReview.mock.calls[0]?.[0]).toMatchObject({
+      packages: [
+        {
+          registry: "NPM",
+          name: "@scope/pkg",
+          currentVersion: "1.2.0",
+          targetVersion: "1.3.0",
+        },
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "mixed forms",
+      { target: "npm:zod", from: "4.3.6", to: "4.4.3", registry: "npm" },
+      "Pass one form: target, registry",
+    ],
+    [
+      "a range with from and to",
+      { target: "npm:zod@4.3.6..4.4.3", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a triple-dot range",
+      { target: "npm:zod@1...2" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "an extra @ in the name",
+      { target: "npm:zod@1@2..3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a single version in target",
+      { target: "npm:zod@4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a versioned target",
+      { target: "npm:zod@4.3.6", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    [
+      "a target without a registry",
+      { target: "zod", from: "4.3.6", to: "4.4.3" },
+      "target must be a package such as npm:zod with from and to",
+    ],
+    ["a missing to", { target: "npm:zod", from: "4.3.6" }, "to is required."],
+  ])("rejects %s in the target form", async (_label, args, message) => {
+    const tool = createPackageUpgradeReviewTool(
+      createMockPackageIntelligenceService(),
+    );
+
+    const result = await tool.handler({ ...args, format: "json" }, {});
+
+    expect(result.isError).toBe(true);
+    const payload = parseText(result) as { code: string; error: string };
+    expect(payload.code).toBe("INVALID_ARGUMENT");
+    expect(payload.error).toContain(message);
   });
 
   it("returns INVALID_ARGUMENT for incomplete args", async () => {

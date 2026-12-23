@@ -171,9 +171,10 @@ describe("ordinary package and Related output", () => {
       const lines = plain.split("\n");
       const header = lines.findIndex((line) => line.includes("GHSA-gc5v"));
       expect(lines[header]).toContain("[withdrawn]");
-      expect(lines.find((line) => line.includes("GHSA-active"))).toContain(
-        "[affects this version]  Short summary",
-      );
+      // Short titles still take their own row, like wrapped ones.
+      const active = lines.findIndex((line) => line.includes("GHSA-active"));
+      expect(lines[active]).toEndWith("[affects this version]");
+      expect(lines[active + 1]).toBe("    Short summary");
       expect(
         lines
           .slice(header + 1, header + 3)
@@ -188,9 +189,12 @@ describe("ordinary package and Related output", () => {
         useColors: true,
         terminalWidth: 180,
       });
-      expect(
-        wide.split("\n").find((line) => line.includes("GHSA-gc5v")),
-      ).toContain(summary);
+      const wideLines = wide.split("\n");
+      const wideHeader = wideLines.findIndex((line) =>
+        line.includes("GHSA-gc5v"),
+      );
+      expect(wideLines[wideHeader]).not.toContain(summary);
+      expect(wideLines[wideHeader + 1]).toBe(`    ${summary}`);
     },
   );
 
@@ -230,7 +234,9 @@ describe("ordinary package and Related output", () => {
     const output = formatPackageVulnerabilitiesTerminal(report, {
       terminalWidth: 80,
     });
-    expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
+    expect(output.split("\n")).toContain(
+      bundledRanking.expected_ranked_line.replace("Top advisories:", "Top:"),
+    );
     const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
       compactJson: true,
     });
@@ -249,10 +255,306 @@ describe("ordinary package and Related output", () => {
     expect(compact.bundledAdvisoryGroups?.[0]).not.toHaveProperty("advisories");
   });
 
+  it("distinguishes package upgrade verdicts from component fixes", () => {
+    const report = fixture();
+    const security = report.security!;
+    const component = {
+      component: "SQLite",
+      candidateVersions: ["3.54.1"],
+      clearedAdvisoryCount: 2,
+      remainingAdvisoryIds: [] as string[],
+      unresolvedAdvisoryIds: [] as string[],
+      introducedAdvisoryIds: [] as string[],
+    };
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.51.0",
+      platform: "linux-x64",
+      artifactPath: "a.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      uncertaintyFlags: [],
+      upstreamCommit: "0123456789abcdef",
+      advisoryCount: 2,
+      componentAdvisories: ["A", "B"].map((advisoryId) => ({
+        advisoryId,
+        severityScore: null,
+      })),
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 2,
+      },
+    };
+    security.bundledAdvisoryGroups = [group, { ...group, platform: "macOS" }];
+    const candidate = {
+      version: "2",
+      status: "VERIFIED",
+      requiredGlibcVersion: null as string | null,
+      components: [component],
+    };
+    security.bundledUpgradeGuidance = {
+      status: "VERIFIED_REPLACEMENT_AVAILABLE",
+      candidates: [candidate],
+      upstreamReleases: [
+        {
+          component: "SQLite",
+          advisoryIds: ["A", "B"],
+          newestRelease: "3.55",
+          fixedRelease: "3.54.1",
+          checkedAt: "2026-12-15T00:00:00Z",
+        },
+      ],
+      coverageGaps: [],
+    };
+    const render = (verbose = false, surface: "cli" | "mcp" = "cli") =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose,
+        terminalWidth: 40,
+      }).replace(/\s+/g, " ");
+    for (const surface of ["cli", "mcp"] as const) {
+      for (const verbose of [false, true]) {
+        const text = render(verbose, surface);
+        expect(
+          text.match(
+            verbose
+              ? /Upgrade: example 2 bundles SQLite 3.54.1, fixes 2 of 2/g
+              : /Upgrade: example 2 \(SQLite 3.54.1\) fixes 2 of 2/g,
+          ),
+        ).toHaveLength(1);
+        if (!verbose) expect(text).not.toContain("Upstream:");
+        expect(text.includes("upstream commit 0123456789ab")).toBe(verbose);
+        expect(text).not.toContain("once this package ships");
+        expect(text).not.toContain("Candidate fix version:");
+        expect(text).toContain(
+          surface === "cli" ? "pkg upgrade-review" : "pkg_upgrade_review",
+        );
+      }
+    }
+    const guidance = security.bundledUpgradeGuidance;
+    const original = security.bundledAdvisoryGroups;
+    security.bundledAdvisoryGroups = [
+      ...original,
+      {
+        ...group,
+        component: "Other",
+        platform: "windows",
+        uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+        componentAdvisories: [
+          { advisoryId: "B", severityScore: null },
+          { advisoryId: "C", severityScore: null },
+        ],
+      },
+    ];
+    guidance.candidates = [
+      {
+        ...candidate,
+        status: "PARTIAL",
+        components: [
+          component,
+          {
+            ...component,
+            component: "Other",
+            clearedAdvisoryCount: 1,
+            remainingAdvisoryIds: ["B"],
+          },
+        ],
+      },
+      { ...candidate, version: "3", status: "INCOMPATIBLE_PLATFORM" },
+    ];
+    expect(render()).toContain("Upgrade: example 2 fixes 2 of 3");
+    expect(render()).toContain("Vendor patches not checked for Other.");
+    expect(render()).not.toContain("example 3");
+    guidance.candidates[1]!.status = "CHECKS_IN_PROGRESS";
+    expect(render()).toContain("Upgrade: example 3 checks in progress");
+    guidance.candidates[0]!.components[1]!.unresolvedCandidateAdvisoryIds = [
+      "A",
+      "D",
+    ];
+    expect(render()).toContain(
+      "Upgrade: example 2 fixes 1 of 3 (1 unresolved)",
+    );
+    guidance.candidates = [candidate];
+    expect(render()).toContain("comparison incomplete");
+    expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
+    security.bundledAdvisoryGroups = original;
+    guidance.candidates = [
+      { ...candidate, status: "PARTIAL", packageCheck: "AFFECTED" },
+    ];
+    expect(render()).toContain("fixes 2 of 2 (package itself affected)");
+    guidance.candidates = [candidate];
+    security.upgradePaths = [];
+    const helpful = {
+      ...candidate,
+      status: "PARTIAL",
+      packageCheck: "NON_AFFECTING",
+      components: [
+        { ...component, clearedAdvisoryCount: 1, remainingAdvisoryIds: ["B"] },
+      ],
+    };
+    guidance.candidates = [helpful];
+    for (const verbose of [false, true]) {
+      expect(render(verbose)).toContain("--to '2'");
+      expect(render(verbose, "mcp")).toContain('target_version="2"');
+    }
+    const regular = security.vulnerabilities;
+    security.vulnerabilities = [];
+    expect(render()).toContain("--to '2'");
+    expect(render(false, "mcp")).toContain('target_version="2"');
+    security.vulnerabilities = regular;
+    for (const blocked of [
+      { packageCheck: "AFFECTED" },
+      { packageCheck: "UNKNOWN" },
+      { status: "UNVERIFIED" },
+      { requiredGlibcVersion: "2.30" },
+    ]) {
+      guidance.candidates = [{ ...helpful, ...blocked }];
+      expect(render()).toContain("--to TARGET");
+    }
+    guidance.candidates = [helpful, { ...helpful, version: "3" }];
+    expect(render()).toContain("--to TARGET");
+    security.upgradePaths = ["4"];
+    expect(render()).toContain("--to '4'");
+    security.upgradePaths = [];
+    guidance.candidates = [candidate];
+    candidate.status = "CONDITIONAL_PLATFORM";
+    candidate.requiredGlibcVersion = "2.28";
+    expect(render()).toContain("fixes 2 of 2, requires glibc 2.28+");
+    candidate.status = "PARTIAL";
+    candidate.requiredGlibcVersion = null;
+    expect(render()).toContain("other checks failed or incomplete");
+    component.clearedAdvisoryCount = 1;
+    component.unresolvedAdvisoryIds = ["B"];
+    expect(render()).toContain("fixes 1 of 2 (1 unresolved)");
+    component.clearedAdvisoryCount = 0;
+    component.remainingAdvisoryIds = ["A"];
+    component.introducedAdvisoryIds = ["C", "D"];
+    candidate.status = "STILL_AFFECTED";
+    expect(render()).toContain(
+      "Upgrade: example 2 does not help (1 still applies, 2 new, 1 unresolved)",
+    );
+    component.remainingAdvisoryIds = [];
+    component.introducedAdvisoryIds = [];
+    component.unresolvedAdvisoryIds = ["A", "B"];
+    for (const verbose of [false, true]) {
+      expect(render(verbose)).toContain(
+        verbose
+          ? "Upgrade: example 2 still affected, SQLite fixes unverified (2 unresolved)"
+          : "Upgrade: example 2 no confirmed fixes (2 unresolved, still affected)",
+      );
+      expect(render(verbose)).not.toContain("does not help");
+    }
+    candidate.components = [];
+    for (const [status, label] of [
+      ["INCOMPATIBLE_PLATFORM", "has no compatible build"],
+      ["CHECKS_IN_PROGRESS", "checks in progress"],
+      ["UNVERIFIED", "unverified"],
+      ["FUTURE", "verdict unknown"],
+    ] as const) {
+      candidate.status = status;
+      expect(render()).toContain(`Upgrade: example 2 ${label}`);
+    }
+    security.bundledUpgradeGuidance.candidates = [];
+    security.bundledUpgradeGuidance.status = "NO_NEWER_STABLE_RELEASE";
+    expect(render()).toContain("Upgrade: no newer stable example release");
+    security.bundledUpgradeGuidance.status = "NO_FIXED_UPSTREAM_RELEASE";
+    expect(render()).toContain("Upstream: 2 fixed in 3.54.1");
+  });
+
+  it("omits paths from compact text and lists all paths in JSON", () => {
+    const report = fixture();
+    const path =
+      "package/native libraries/_sqlite3.cpython-311-x86_64-linux-gnu.so";
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.46.1",
+      platform: "linux-x64",
+      artifactPath: "/fixture.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      upstreamCommit: null,
+      uncertaintyFlags: ["DOWNSTREAM_PATCH_STATE"],
+      memberPaths: [path, "package/bind\ting.so"],
+      advisoryCount: 1,
+      componentAdvisories: [
+        {
+          advisoryId: "CVE-example",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+    };
+    const other = {
+      ...group,
+      uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+      memberPaths: ["lib/one.so", "lib/two.so", "lib/three.so"],
+    };
+    report.security!.bundledAdvisoryGroups = [group, other];
+    const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(
+      compact.bundledAdvisoryGroups?.map((row) => row.memberPaths),
+    ).toEqual([group.memberPaths, other.memberPaths]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        terminalWidth: 40,
+      });
+      expect(text).not.toContain("File:");
+      expect(text).not.toContain("lib/one.so");
+      expect(text).not.toContain("optional feature");
+      expect(text).toContain("1 advisory, 1 unscored");
+    }
+    report.security!.bundledUpgradeGuidance = {
+      candidates: [],
+      status: "CHECKS_IN_PROGRESS",
+      coverageGaps: [],
+      upstreamReleases: [
+        {
+          component: "SQLite",
+          advisoryIds: ["CVE-example"],
+          newestRelease: "3.55.0",
+          fixedRelease: null,
+          checkedAt: "2026-12-15T20:01:00Z",
+        },
+      ],
+    };
+    report.security!.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        platform: "macOS",
+        memberPaths: [...group.memberPaths].reverse(),
+      },
+      { ...group, platform: "windows", memberPaths: ["lib/other.dll"] },
+    ];
+    const merged = formatPackageVulnerabilitiesTerminal(report);
+    expect(merged).toContain("(Linux x64, macOS, windows)");
+    expect(merged).not.toContain("File:");
+    expect(merged.match(/No fix yet:/g)).toHaveLength(1);
+    report.security!.bundledAdvisoryGroups = [other];
+    expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+      "Requires an optional feature",
+    );
+  });
+
   it("keeps independent package and overlapping bundled counts separate", () => {
     const report = fixture();
     const security = report.security!;
     security.regularAffectedVulnerabilityCount = 1;
+    const first = "package/native libraries/first\\build\\bin\\app\tfile";
     const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
     const group = {
       component: "Go standard library",
@@ -262,7 +564,7 @@ describe("ordinary package and Related output", () => {
       artifactDigest: "sha512:example",
       ...proof,
       upstreamCommit: null,
-      memberPaths: ["package/bin/first"],
+      memberPaths: [first],
       advisoryCount: 1,
       componentAdvisories: [
         {
@@ -309,7 +611,7 @@ describe("ordinary package and Related output", () => {
                 platform: group.platform,
                 members: [
                   {
-                    path: "package/bin/first",
+                    path: first,
                     version: "1.22.10",
                     symbols: ["net/http.First"],
                     upstreamCommit: null,
@@ -333,10 +635,21 @@ describe("ordinary package and Related output", () => {
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain("1 regular package advisory affects this version");
     expect(text).toContain("GHSA-package");
-    expect(text).toContain("Go standard library 1.22.10 (Linux x64)");
-    expect(text).toContain("Go standard library 1.23.5 (Linux x64)");
-    expect(text.match(/1 advisory: 1 unscored/g)).toHaveLength(2);
+    expect(text).toContain("Go standard library 1.22.10:");
+    expect(text).toContain("Go standard library 1.23.5:");
+    expect(text.match(/1 advisory, 1 unscored/g)).toHaveLength(2);
     expect(text).not.toContain("2 vulnerabilities");
+    const verbose = formatPackageVulnerabilitiesTerminal(report, {
+      verbose: true,
+      terminalWidth: 40,
+    });
+    // Bundled advisory titles take their own row, like direct findings.
+    expect(verbose).toContain(
+      "    GHSA-package | unscored\n      Canonical package severity and\n      summary\n      File: package/bin/second",
+    );
+    expect(verbose).toContain(
+      "      File: package/native libraries/first\\\\build\\\\bin\\\\app\\tfile (1 matching symbol)",
+    );
     const payload = buildPackageVulnerabilitiesSuccessPayload(report);
     expect(
       payload.bundledAdvisoryGroups?.map((row) =>
@@ -346,7 +659,7 @@ describe("ordinary package and Related output", () => {
       [
         {
           sourceId: "GO-original",
-          members: [{ path: "package/bin/first", symbols: ["net/http.First"] }],
+          members: [{ path: first, symbols: ["net/http.First"] }],
         },
       ],
       [
@@ -358,6 +671,285 @@ describe("ordinary package and Related output", () => {
         },
       ],
     ]);
+  });
+  it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
+    const report = fixture();
+    const security = report.security!;
+    const release = {
+      component: "SQLite",
+      advisoryIds: ["CVE-a"],
+      newestRelease: "3.55.0",
+      fixedRelease: null,
+      checkedAt: "2026-12-15T20:01:00Z",
+    };
+    const group = {
+      component: "SQLite",
+      componentVersion: "3.51.0",
+      platform: "linux-x64",
+      artifactPath: "a.whl",
+      matchBasis: "VERIFIED_NATIVE_IDENTITY",
+      uncertaintyFlags: [],
+      upstreamCommit: null,
+      advisoryCount: 1,
+      componentAdvisories: [{ advisoryId: "CVE-a", severityScore: null }],
+      componentSeveritySummary: {
+        highestScore: null,
+        high: 0,
+        critical: 0,
+        low: 0,
+        medium: 0,
+        unscored: 1,
+      },
+    };
+    security.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        platform: "macOS",
+        artifactPath: "b.whl",
+        componentAdvisories: [{ advisoryId: "CVE-b", severityScore: null }],
+      },
+    ];
+    const gap = {
+      message: "Tags unavailable.",
+      nextStep: "Retry.",
+      advisoryId: "CVE-b",
+      advisoryCount: null,
+      sampleAdvisoryIds: null,
+      retryAt: null,
+    };
+    security.bundledUpgradeGuidance = {
+      candidates: [],
+      status: "CHECKS_IN_PROGRESS",
+      upstreamReleases: [
+        release,
+        { ...release, advisoryIds: ["CVE-c", "CVE-a"] },
+      ],
+      coverageGaps: [
+        gap,
+        {
+          ...gap,
+          advisoryId: null,
+          message: "Catalog unavailable.",
+          retryAt: "2026-12-16T01:00:00Z",
+        },
+      ],
+    };
+    const render = (terminalWidth: number, verbose = false) =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth,
+        verbose,
+      }).replace(/\s+/g, " ");
+    for (const width of [40, 80]) {
+      const text = render(width);
+      expect(text).toContain("Upstream: 1 not fixed through 3.55.0, 1 unknown");
+      expect(text).toContain("Top: CVE-a, CVE-b");
+      expect(text).not.toContain("CVE-c");
+      expect(text).not.toContain("Tags unavailable");
+      expect(text).not.toContain("Catalog unavailable");
+
+      expect(text).toContain(
+        "GitHits has not finished checking newer package releases for these fixes.",
+      );
+      expect(text.match(/CVE-[ab]/g)).toEqual(["CVE-a", "CVE-b"]);
+      const verbose = render(width, true);
+      expect(verbose).toContain(
+        "Not determined: CVE-b. Tags unavailable. Retry.",
+      );
+      expect(verbose).toContain(
+        "Incomplete check: Catalog unavailable. Retry. Scheduled retry: 2026-12-16T01:00:00Z.",
+      );
+    }
+    for (const [reason, message] of [
+      [
+        "artifact_reader_refresh_pending",
+        "GitHits still needs to recheck the files shipped in this package version.",
+      ],
+      [
+        "upgrade_catalog_unavailable",
+        "GitHits could not check which newer versions of this package are available.",
+      ],
+    ] as const) {
+      security.bundledUpgradeGuidance.coverageGaps = [
+        { ...gap, advisoryId: null, reason },
+      ];
+      const compact = render(40);
+      expect(compact).toContain(message);
+      expect(compact).not.toContain("Upstream fix unknown");
+      expect(compact).not.toContain("has not finished");
+      expect(compact).not.toContain("Retry.");
+      expect(render(80, true)).toContain("Tags unavailable. Retry.");
+      expect(render(80, true)).not.toContain("has not finished");
+    }
+    const ids = ["CVE-a", "CVE-c", "CVE-d", "CVE-e", "CVE-f", "CVE-other"];
+    const first = {
+      ...group,
+      advisoryCount: ids.length,
+      componentAdvisories: ids.map((advisoryId) => ({
+        advisoryId,
+        severityScore: null,
+      })),
+      componentSeveritySummary: {
+        ...group.componentSeveritySummary,
+        unscored: ids.length,
+      },
+    };
+    const second = {
+      ...first,
+      platform: "macOS arm64",
+      artifactPath: "mac.whl",
+      componentAdvisories: [...first.componentAdvisories].reverse(),
+    };
+    const guidance = security.bundledUpgradeGuidance;
+    guidance.upstreamReleases = [
+      { ...release, advisoryIds: ids.slice(0, 4) },
+      { ...release, advisoryIds: ["CVE-f"], fixedRelease: "3.54.1" },
+    ];
+    guidance.coverageGaps = [];
+    security.bundledAdvisoryGroups = [
+      first,
+      second,
+      {
+        ...group,
+        componentVersion: "3.50.0",
+        componentAdvisories: [{ advisoryId: "CVE-f", severityScore: null }],
+      },
+    ];
+    const merged = render(80);
+    expect(merged).toContain("SQLite 3.51.0 (Linux x64, macOS arm64)");
+    expect(merged).toContain(
+      "Upstream: 1 fixed in 3.54.1, 4 not fixed through 3.55.0, 1 unknown",
+    );
+    expect(merged).toContain("Top: CVE-a, CVE-c, CVE-d +3 more");
+    for (const terminalWidth of [40, 50, 51, 52, 53, 54, 80]) {
+      const raw = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth,
+      });
+      expect(raw).toContain("+3 more");
+    }
+    const older = merged.split("SQLite 3.50.0")[1];
+    expect(older).toContain("Upstream: 1 fixed in 3.54.1");
+    expect(older).not.toContain("CVE-a");
+    expect(older).not.toContain("CVE-other");
+    // Neither the producer's release order nor the advisory ranking sets status order.
+    const original = guidance.upstreamReleases;
+    guidance.upstreamReleases = [
+      { ...release, advisoryIds: ["CVE-a"], fixedRelease: "3.10.0" },
+      { ...release, advisoryIds: ["CVE-d"], fixedRelease: "3.9.0" },
+      { ...release, advisoryIds: ["CVE-f"] },
+    ];
+    guidance.coverageGaps = [{ ...gap, advisoryId: "CVE-c" }];
+    for (const width of [40, 80]) {
+      expect(render(width)).toContain(
+        "1 fixed in 3.9.0, 1 in 3.10.0, 1 not fixed through 3.55.0, 3 unknown",
+      );
+    }
+    guidance.upstreamReleases.push({
+      ...release,
+      advisoryIds: ["CVE-a"],
+      fixedRelease: "3.9.0",
+    });
+    expect(render(80)).toContain("1 with differing results");
+    expect(render(80).match(/CVE-a\b/g)).toHaveLength(1);
+    guidance.upstreamReleases.push({ ...release, advisoryIds: ["CVE-d"] });
+    for (const width of [40, 80]) {
+      expect(render(width)).toContain(
+        "1 not fixed through 3.55.0, 2 with differing results, 3 unknown",
+      );
+    }
+    guidance.coverageGaps = [{ ...gap, advisoryId: "CVE-a" }];
+    expect(render(80)).toContain(
+      "2 with differing results, 3 unknown (incomplete check)",
+    );
+    const scored = {
+      ...second,
+      componentAdvisories: second.componentAdvisories.map((row) => ({
+        ...row,
+        severityScore: row.advisoryId === "CVE-f" ? 8 : null,
+      })),
+    };
+    security.bundledAdvisoryGroups = [first, scored];
+    const distinct = render(80);
+    expect(distinct).toContain("Linux x64, macOS arm64");
+    expect(distinct).toContain("1 high, 5 unscored");
+    expect(distinct).toContain("Top: CVE-f, CVE-a, CVE-c +3 more");
+    security.bundledAdvisoryGroups = [first, second];
+    guidance.upstreamReleases = original;
+    guidance.coverageGaps = [];
+    guidance.upstreamReleases[1]!.checkedAt = "2026-12-16T00:01:00Z";
+    const mixed = render(40, true);
+    expect(mixed).toContain("checked 2026-12-15");
+    expect(mixed).toContain("checked 2026-12-16");
+    security.bundledAdvisoryGroups.push({ ...group, component: "Other" });
+    const grouped = {
+      ...gap,
+      advisoryId: null,
+      advisoryCount: 2,
+      sampleAdvisoryIds: ["CVE-a", "CVE-other"],
+      message:
+        "2 unresolved advisories (CVE-a, CVE-other). SQLite tags unavailable.",
+    };
+    guidance.coverageGaps = [grouped];
+    expect(render(80)).toContain("1 unknown");
+    const complete = render(80, true);
+    expect(complete).toContain("Incomplete check: 2 unresolved advisories");
+    expect(complete.indexOf(grouped.message)).toBeLessThan(
+      complete.indexOf("Other 3.51.0"),
+    );
+    grouped.advisoryCount = 4;
+    grouped.message = "4 unresolved advisories (including CVE-a, CVE-other).";
+    const truncated = render(80, true);
+    expect(truncated.indexOf(grouped.message)).toBeGreaterThan(
+      truncated.indexOf("Other 3.51.0"),
+    );
+    expect(render(80)).toContain("1 unknown");
+    grouped.sampleAdvisoryIds = ["CVE-a"];
+    expect(render(80)).toContain(
+      "4 not fixed through 3.55.0, 1 unknown (incomplete check)",
+    );
+    const savedReleases = guidance.upstreamReleases;
+    guidance.upstreamReleases = [
+      { ...release, advisoryIds: ids, fixedRelease: "3.55.1" },
+    ];
+    for (const sample of [["CVE-a"], ids.slice(0, 3)]) {
+      grouped.sampleAdvisoryIds = sample;
+      expect(render(80)).toContain(
+        "Upstream: 6 fixed in 3.55.1 (incomplete check)",
+      );
+    }
+    guidance.upstreamReleases = savedReleases;
+    // The sample is shorter than the gap. Every ID lacking a result still
+    // needs a status in each group where it occurs.
+    grouped.sampleAdvisoryIds = ["CVE-c", "CVE-d", "CVE-e"];
+    grouped.advisoryCount = 5;
+    guidance.upstreamReleases = [{ ...release, advisoryIds: ["CVE-a"] }];
+    const previousGroups = security.bundledAdvisoryGroups;
+    const overlapping = {
+      ...first,
+      advisoryCount: 4,
+      uncertaintyFlags: ["OPTIONAL_FEATURE_APPLICABILITY"],
+      componentSeveritySummary: {
+        ...first.componentSeveritySummary,
+        unscored: 4,
+      },
+      componentAdvisories: first.componentAdvisories.slice(0, 4),
+    };
+    security.bundledAdvisoryGroups = [first, overlapping];
+    for (const width of [40, 80]) {
+      const output = render(width);
+      expect(output.match(/Top: CVE-a, CVE-c, CVE-d \+3 more/g)).toHaveLength(
+        1,
+      );
+      expect(output).toContain("1 not fixed through 3.55.0, 5 unknown");
+      expect(output).not.toContain("optional feature");
+    }
+    security.bundledAdvisoryGroups = previousGroups;
+    guidance.upstreamReleases = [];
+    guidance.coverageGaps = [];
+    const noChecks = render(80);
+    expect(noChecks.match(/Top:/g)).toHaveLength(2);
+    expect(noChecks).not.toContain("Upstream SQLite");
+    expect(noChecks).toContain("Linux x64, macOS");
   });
   it("shows verified vcpkg source guidance only for the Related row carrying proof", () => {
     const report = fixture();
@@ -385,7 +977,7 @@ describe("ordinary package and Related output", () => {
       const lines = compact.split("\n");
       expect(lines.filter((line) => line.includes(guidance))).toHaveLength(1);
       const rowIndex = lines.findIndex((line) => line.includes("CVE-related"));
-      expect(lines[rowIndex + 1]?.trim()).toBe(guidance);
+      expect(lines[rowIndex + 2]?.trim()).toBe(guidance);
       expect(compact).toContain("CVE-without-proof");
       expect(compact).not.toContain(proof.candidateSourceSha);
       expect(compact).not.toContain(proof.fixSha);
@@ -431,7 +1023,7 @@ describe("ordinary package and Related output", () => {
     const mcp = formatPackageVulnerabilitiesTerminal(report, {
       surface: "mcp",
     });
-    expect(cli).toContain("githits vulns --verbose -- 'CVE-related'");
+    expect(cli).toContain("githits vulns --verbose --json -- 'CVE-related'");
     expect(cli).toContain("add --details");
     expect(mcp).toContain("use details=true");
     for (const text of [cli, mcp]) {
@@ -646,3 +1238,87 @@ it.each(["cli", "mcp"] as const)(
     expect(payload.advisories?.[0]?.evidence).toEqual(before);
   },
 );
+
+it("shows upstream unknowns apart from package counts including zero affected", () => {
+  const report = fixture();
+  report.package.registry = "VCPKG";
+  const security = report.security!;
+  security.upstreamAdvisories = {
+    truncated: true,
+    entries: [
+      {
+        osvId: "CVE-example",
+        ghsaId: "GHSA-example",
+        sourceUrl: "https://example.org/advisory",
+        summary: "Optional component",
+        descriptionExcerpt: null,
+        descriptionTruncated: false,
+        repositoryUrl: "https://example.org/project",
+        commitSha: "a".repeat(40),
+        commitStatus: "UNKNOWN",
+        complete: false,
+        components: [
+          {
+            name: "codec",
+            ecosystem: null,
+            vulnerableVersionRange: null,
+            patchedVersions: null,
+          },
+        ],
+      },
+    ],
+  };
+  for (const count of [1, 0]) {
+    security.affectedVulnerabilityCount = count;
+    if (!count) security.vulnerabilities = [];
+    const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+      compactJson: true,
+    });
+    expect(payload.summary.total).toBe(count);
+    expect(payload.upstreamAdvisories).toEqual(security.upstreamAdvisories);
+    const text = formatPackageVulnerabilitiesTerminal(report);
+    expect(text).toContain("Git commit: unknown (incomplete)");
+    expect(text).toContain(
+      "codec | affected: unknown | source patches: not reported",
+    );
+    expect(text).toContain("Upstream advisory list truncated");
+  }
+  Object.assign(security, {
+    assessmentStatus: "UNKNOWN",
+    currentVersionAffected: false,
+    allVulnerabilityCount: 0,
+  });
+  report.related = undefined;
+  const filtered = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(filtered).toContain(
+    "Port assessment incomplete. Check upstream evidence against your build.",
+  );
+  expect(filtered).toContain(
+    "No affected finding matches the severity filter.",
+  );
+  security.upstreamAdvisories = null;
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "Upstream advisory evidence unavailable",
+  );
+  expect(
+    buildPackageVulnerabilitiesSuccessPayload(report).upstreamAdvisories,
+  ).toBeNull();
+});
+
+it("qualifies a filtered zero alongside Related matches", () => {
+  const report = fixture();
+  Object.assign(report.security!, {
+    assessmentStatus: "NON_AFFECTING",
+    affectedVulnerabilityCount: 0,
+    allVulnerabilityCount: 0,
+    currentVersionAffected: false,
+    vulnerabilities: [],
+  });
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { minSeverity: "high" },
+  }).replace(/\s+/g, " ");
+  expect(text).toContain("No affected finding matches the severity filter.");
+  expect(text).toContain("CVE-related");
+});

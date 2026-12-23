@@ -118,7 +118,7 @@ describe("vulns formatter", () => {
     row.affectedVersionDisplay = null;
     const output = formatVulns([item], { verbose: true, width: 120 });
     expect(output).toContain(
-      "Affected versions/tags: release2, release10, v2.0.0, v10.0.0",
+      "Affected versions/tags: release10, v2.0.0, v10.0.0",
     );
     expect(output).toContain("Source fixes: 2.0.0, 10.0.0");
     expect(output).toContain("Affected [1]: >=2.0.0 <3.0.0; >=10.0.0 <11.0.0");
@@ -215,7 +215,7 @@ describe("vulns formatter", () => {
     expect(output.match(/Original affected: npm:minimatch/g)).toHaveLength(1);
     expect(output.match(/Purl: pkg:npm\/minimatch/g)).toHaveLength(1);
     expect(output).toContain(
-      "SEMVER: introduced: ffff; fixed: aaaa; last affected: zzzz; limit: *",
+      "SEMVER: introduced: ffff; fixed: aaaa; last affected: zzzz",
     );
     expect(output).toContain("SEMVER: introduced: next-branch;");
     expect(output.match(/SEMVER: introduced: ffff/g)).toHaveLength(1);
@@ -231,7 +231,7 @@ describe("vulns formatter", () => {
       "A long source explanation that should remain one paragraph. ".repeat(6);
     const output = formatVulns([item], { verbose: true, width: 48 });
     const prose = output
-      .split("Details: OSV-example\n")[1]!
+      .split("  Advisory text:\n")[1]!
       .split("  CVSS v4 vector:")[0]!;
     expect(
       prose
@@ -337,7 +337,7 @@ describe("vulns formatter", () => {
     expect(formatVulns([item])).toContain("Affected: none reported");
   });
 
-  it("verbose raw evidence does not recommend verbose again for a large fallback", () => {
+  it("bounds human raw fallback evidence while preserving detailed JSON", () => {
     const item = result();
     const local = item.lookup!.affectedPackages!.entries[0]!.advisories[0]!;
     local.affectedVersionRanges = Array.from(
@@ -346,14 +346,14 @@ describe("vulns formatter", () => {
     );
     local.affectedVersionDisplay = null;
     const output = formatVulns([item], { verbose: true });
-    expect(output).toContain("raw evidence follows");
+    expect(output).toContain("complete raw evidence: --verbose --json.");
     expect(output).toContain("==19");
-    expect(output).toContain("Raw affected: ==0; ==1; ==2;");
+    expect(output).toContain("Raw affected: ==17; ==18; ==19");
     expect(
       buildVulnsResponse([item], { verbose: true }).results[0]!.packages![0]!
         .evidence[0]!.details![0]!.rawAffected,
     ).toEqual(local.affectedVersionRanges);
-    expect(output).not.toContain("--verbose");
+    expect(output).toContain("--verbose --json");
   });
 
   it("keeps unfamiliar ecosystem identity without fabricated links or actions", () => {
@@ -484,7 +484,7 @@ describe("vulns formatter", () => {
     expect(formatVulns([item])).not.toContain(
       "missing evidence does not establish safety",
     );
-    expect(formatVulns([item])).toContain(
+    expect(formatVulns([item])).not.toContain(
       "Full advisory report: add --verbose.",
     );
     expect(formatVulns([item], { verbose: true })).not.toContain(
@@ -689,7 +689,7 @@ describe("vulns formatter", () => {
   });
 });
 
-it("preserves complete source Markdown structure through final verbose output", () => {
+it("previews source Markdown without changing the complete detailed JSON", () => {
   const item = result();
   const markdown =
     "## Impact\r\n\r\n```go\r\n\tif affected {\r\n\t\treturn err\r\n\t}\r\n```\r\n\r\n| A | B |\r| --- | --- |\r| value | more |\r\n" +
@@ -700,9 +700,8 @@ it("preserves complete source Markdown structure through final verbose output", 
   expect(output).toContain(
     "  ## Impact\n\n  ```go\n      if affected {\n          return err\n      }\n  ```\n\n  | A | B |\n  | --- | --- |\n  | value | more |\n",
   );
-  expect(output).toContain(
-    `${"Long source paragraph. ".repeat(500)}END-OF-SOURCE`,
-  );
+  expect(output).not.toContain("END-OF-SOURCE");
+  expect(output).toContain("Text preview; use --verbose --json");
   expect(output).not.toContain("\u001b");
   expect(
     buildVulnsResponse([item], { verbose: true }).results[0]!.advisory!
@@ -710,9 +709,11 @@ it("preserves complete source Markdown structure through final verbose output", 
   ).toBe(markdown);
 });
 
-it("advertises the full report only on compact resolved advisory output", () => {
+it("keeps routine verbose guidance out of advisory reports", () => {
   const item = result();
-  expect(formatVulns([item])).toContain("Full advisory report: add --verbose.");
+  expect(formatVulns([item])).not.toContain(
+    "Full advisory report: add --verbose.",
+  );
   expect(formatVulns([item], { verbose: true })).not.toContain(
     "Full advisory report: add --verbose.",
   );
@@ -722,12 +723,57 @@ it("advertises the full report only on compact resolved advisory output", () => 
   );
 });
 
-it("shows one full-report hint for a multi-ID invocation including partial results", () => {
+it("omits routine full-report hints even with partial multi-ID results", () => {
   const partial = result();
   partial.status = "partial";
   expect(
     formatVulns([result(), partial]).match(
       /Full advisory report: add --verbose\./g,
     ),
-  ).toHaveLength(1);
+  ).toBeNull();
+});
+
+it("bounds legacy OSV metadata, severity and references without reducing JSON", () => {
+  const item = result();
+  const advisory = item.lookup!.advisory!;
+  advisory.references = Array.from({ length: 8 }, (_, i) => ({
+    type: "WEB",
+    url: `https://example.test/ref-${i}`,
+  }));
+  advisory.severity = Array.from({ length: 8 }, (_, i) => ({
+    type: "CVSS_V3",
+    score: `CVSS:3.1/unique-${i}`,
+    source: null,
+  }));
+  advisory.credits = Array.from({ length: 8 }, (_, i) => ({
+    name: `Reporter-${i}`,
+    type: null,
+    contact: [],
+  }));
+  advisory.credits[0]!.contact = [
+    "contact-0",
+    "contact-1",
+    "contact-2",
+    "contact-3",
+  ];
+  advisory.affected![0]!.severity = Array.from({ length: 4 }, (_, i) => ({
+    type: "CVSS_V3",
+    score: `CVSS:3.1/nested-${i}`,
+    source: null,
+  }));
+  const output = formatVulns([item], { verbose: true, width: 120 });
+  for (const prefix of ["ref", "unique", "Reporter"]) {
+    expect(output).toContain(`${prefix}-2`);
+    expect(output).not.toContain(`${prefix}-3`);
+  }
+  expect(output).toContain("3 of 8 references");
+  const json = buildVulnsResponse([item], { verbose: true }).results[0]!
+    .advisory!;
+  expect(json.references).toHaveLength(8);
+  expect(json.severity).toHaveLength(8);
+  expect(json.credits).toHaveLength(8);
+  expect(output).toContain("1 more contacts; use --verbose --json");
+  expect(output).toContain("1 more severity reports; use --verbose --json");
+  expect(json.credits![0]!.contact).toHaveLength(4);
+  expect(json.originalAffected![0]!.severity).toHaveLength(4);
 });

@@ -157,14 +157,18 @@ describe("auth config", () => {
     ["[auth]\nstorage = 123", "Expected auth.storage to be a string."],
   ])("rejects invalid auth configuration types", async (contents, message) => {
     await withEnv(undefined, async () => {
-      await expect(
-        loadAuthConfig(
-          createMockFileSystemService({
-            exists: mock(() => Promise.resolve(true)),
-            readFile: mock(() => Promise.resolve(contents)),
-          }),
-        ),
-      ).rejects.toThrow(message);
+      const config = loadAuthConfig(
+        createMockFileSystemService({
+          exists: mock(() => Promise.resolve(true)),
+          readFile: mock(() => Promise.resolve(contents)),
+        }),
+      );
+      await expect(config).rejects.toThrow(message);
+      await expect(config).rejects.toMatchObject({
+        invalidStorageSetting: contents.includes("storage")
+          ? expect.stringContaining("`auth.storage` in")
+          : undefined,
+      });
     });
   });
 

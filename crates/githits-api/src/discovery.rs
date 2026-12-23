@@ -42,23 +42,43 @@ pub struct IndexingWorkEstimate {
 pub struct RepositoryProblem {
     #[serde(flatten)]
     pub common: crate::PublicProblem,
+    #[serde(default, deserialize_with = "optional_field")]
     pub repo_url: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
     pub git_ref: Option<String>,
-    #[serde(default, deserialize_with = "ref_inventory")]
+    #[serde(default, deserialize_with = "optional_field")]
     pub available_refs: Option<Vec<SourceAlternative>>,
-    #[serde(default, deserialize_with = "ref_inventory")]
+    #[serde(default, deserialize_with = "optional_field")]
     pub suggested_refs: Option<Vec<SourceAlternative>>,
     pub indexing_ref: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub indexing_estimates: Option<Vec<IndexingWorkEstimate>>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub package: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub hint: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub available_versions: Option<Vec<SourceAlternative>>,
+    #[serde(default, deserialize_with = "optional_field")]
+    pub indexing_estimate: Option<IndexingDuration>,
     pub commit_sha: Option<String>,
     pub reason: Option<String>,
     pub exclusion_reason: Option<String>,
 }
 
-/// A malformed optional inventory must not discard the backend problem
+/// A malformed optional field must not discard the backend problem
 /// or the other independently supplied alternatives.
-fn ref_inventory<'de, D: serde::Deserializer<'de>>(
+fn optional_field<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     deserializer: D,
-) -> Result<Option<Vec<SourceAlternative>>, D::Error> {
+) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+// A selected but unassessed release is explicit null. An unselected field
+// must stay absent, including on partial failures.
+pub(crate) fn selected_release<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
 }

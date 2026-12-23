@@ -104,7 +104,7 @@ describe("AuthSessionMetadataStorage", () => {
 
     await expect(
       storage.clear(BASE_URL, { confirmPlaintextRemoval: true }),
-    ).rejects.toThrow(/metadata.json.* retry logout/);
+    ).rejects.toThrow(/metadata.json.*valid and writable/);
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(fs.deleteFile).not.toHaveBeenCalled();
   });

@@ -30,6 +30,9 @@ Each fragment contains:
 3. User impact, compatibility, migration, or operational action, identifying
    the affected artifact when the scope is not obvious.
 
+The bullet is the final public release note. A pull request that makes another
+pending fragment wrong corrects it. `changes/README.md` has the writing rules.
+
 Keep `none` explicit for unaffected artifacts; that is the signal that an
 independent package release is not required. When another public package is
 added, add it to `changes/README.md`, fragment validation, and every new
@@ -124,7 +127,8 @@ that review.
 
 Release preparation and release execution have separate authorization
 boundaries. A request to audit, prepare, create, cut, or release a version
-authorizes the work below through opening the release PR only; it does not
+authorizes the work below through opening the release PR and pushing its
+preparation fixes, such as the CI-attached Claude plugin lock; it does not
 authorize merging, enabling auto-merge, tagging, or publishing.
 
 For each artifact being released:
@@ -140,9 +144,10 @@ For each artifact being released:
    `server.json` and run `bun run plugins:generate`. The canonical npm version
    in root `package.json` drives every plugin/assistant manifest and the native
    CLI package version in `crates/githits/Cargo.toml` and `Cargo.lock`.
-   Run `bun run plugins:check` to detect drift. CI also verifies the resolved
-   host version with locked Cargo metadata before compiling. The tools crate
-   keeps its own version.
+   CI also verifies the resolved host version with locked Cargo metadata before
+   compiling. The tools crate keeps its own version. For a root release,
+   `plugins:check`, package validation (`npm pack` runs it) and CI fail until
+   step 6 locks the new version; generation only warns.
 4. Group each affected artifact's fragment entries by category into its own
    `## [<artifact> <version>] - YYYY-MM-DD` section. Keep separate sections for
    coordinated releases so each package tag has unambiguous notes. Exclude an
@@ -152,21 +157,166 @@ For each artifact being released:
    release range carry `skip-changelog`.
 5. Delete every consumed fragment. Leave fragments unrelated to the artifacts
    being released untouched, and never partially consume a cross-artifact
-   fragment.
-6. Run the release skill checklist, package validation, tests, build, and the
-   smoke or agent evaluations required by the changed surfaces.
+   fragment. Make release-branch skill updates, such as `githits-onboarding`,
+   now, then run `bun run plugins:generate` and commit the generated copies.
+6. Push the branch and open the release PR. For a root `githits` release, CI
+   builds the Claude plugin lock for the new version and attaches it; apply it
+   as described in [Claude plugin lock](#claude-plugin-lock). An
+   `@githits/mcp`-only release skips this.
+7. Run `bun run plugins:check`, the release skill checklist, package
+   validation, tests, build, and the smoke or agent evaluations required by the
+   changed surfaces, and report the release PR with its check status.
 
-After validation, commit and push the preparation and open the release PR.
-Report its URL and check status, then stop. Merge only after receiving separate,
-explicit human approval given after the release PR exists and identifying that
-PR. Earlier release requests do not count as merge approval, and auto-merge
-must not be enabled as a substitute. Once the separately approved PR merges,
-the successful `Main` workflow triggers the root and MCP publication workflows.
+### Claude plugin lock
+
+The Claude plugin installs the exact `githits` release from
+`plugins/claude/package-lock.json` (see
+[plugin packaging](plugin-packaging.md)). The lock records the sha512 integrity
+of the release tarball and of every dependency, so it is written during release
+preparation, before publication, and ships in the release commit.
+
+The tarball contains the files listed in root `package.json#files` (`dist`,
+`skills`, the plugin and registry manifests, agent guidance) plus the files npm
+always packs: root `package.json`, `README.md` and `LICENSE`. Any change to
+them changes the tarball and needs a new lock.
+
+CI's `Build & Checks` job checks the lock on every push. When the root version
+is on npm, the lock must carry npm's integrity for it. When it is not, as on a
+release PR, the job builds and packs the checkout on Linux from an LF checkout,
+as the release workflow does, and the lock must carry that tarball's
+integrity. On a mismatch the job fails, attaches the correct lock as the
+`claude-plugin-lock` artifact and prints these commands with its run ID in the
+job summary:
+
+```bash
+gh run download <run-id> --name claude-plugin-lock --dir plugins/claude
+bun run plugins:generate   # README states the locked dependency count
+git add plugins/claude/package-lock.json plugins/claude/README.md
+```
+
+Commit the downloaded file unchanged and push. The lock commit changes only
+`plugins/claude`, which is not packed, so the next run passes. A later change
+to packed files, including reconciliation with `main` before merge, fails the
+check again with a new lock attached; if that change alters what ships, it
+also needs fresh merge approval. Never generate a release lock on Windows or
+from a CRLF checkout. `bun run scripts/check-claude-plugin-lock.ts` runs the
+same check locally after `bun run build`.
+
+The Claude marketplace file on `main` installs the plugin from `main`. Between
+the release merge and npm publication, the lock names a version npm does not
+have yet: the plugin still loads, but installing its CLI dependency fails until
+publication, and users then update the plugin to retry. Keep the window short by
+publishing once the `Main` run, tag and publication approvals allow it.
+
+The release workflow then requires the built tree to pack to the locked
+integrity, publishes that tree with `--ignore-scripts` (no rebuild, `gitHead`
+kept) and checks the registry copy against the lock. A mismatch stops the
+release before or after upload; after upload, the version is spent and the
+fix is a new patch release. `bun run scripts/verify-claude-plugin-lock.ts
+registry` repeats the registry check locally.
 
 The release-boundary tests validate fragment names, front matter, and body
 shape during development, and require release sections for the versions
 currently declared in both public package manifests. A version bump without a
 matching changelog section must fail before release.
+
+Preparation ends when the release PR is open and its preparation fixes, such
+as the CI-attached Claude plugin lock, are pushed. Report its URL and check
+status, then stop. Merge only after receiving separate,
+explicit human approval given after the release PR exists and identifying that
+PR. Earlier release requests do not count as merge approval, and auto-merge
+must not be enabled as a substitute.
+
+Immediately before merging, fetch `origin/main` and tags. Check that the PR
+head is the reviewed commit and compare its merge base with current main.
+If main advanced, inspect the intervening commits and fragments, including
+changes without fragments. Reconcile the release from the last published
+versions, update the PR and rerun affected checks. Do not bump the prepared
+versions a second time.
+
+If reconciliation changes what ships or any release version, summarize the
+changes, report the revised PR head SHA and obtain fresh merge approval
+before merging. Unrelated changes on main do not invalidate approval.
+Verify the actual merge against the reviewed delta.
+
+## Tag the tested release
+
+Neither a merge nor a tag push starts publication. Record the approved PR's
+merge commit as `SHA` and the workflow run URL on that PR. Wait for the
+`Main` push run on that exact SHA to succeed. Check the actual merge tree
+against the release notes and pending fragments again. If intervening work
+changed the release, reconcile it through a PR and verify the resulting SHA
+before asking to tag it. Never substitute the newest green commit.
+
+The release merge also starts `Agent Evals`. Read its summary and the Braintrust
+comparison with the previous release before asking to tag. Report failed
+workloads and material changes in tool choice, cost or duration with the tagging
+request. The evaluation is advisory and does not judge answer quality.
+
+Obtain explicit tagging approval naming the SHA and applicable packages.
+Use the full 40-character merge SHA. Fetch first and stop if fetching fails.
+Check for existing tags before creating any. The read-only preparation command
+verifies ancestry, the successful Main run and the package manifest at that
+SHA. It stops if the remote tag already exists and prints a tag name for creation
+only if the npm version lookup returns HTTP 404.
+A 404 alone cannot rule out a staged upload. Resolve any prior publication
+attempt before tagging.
+
+```sh
+git fetch origin main --tags
+```
+
+For an approved CLI tag only, run the push conditionally on verification.
+
+```sh
+CLI_TAG=$(bash scripts/verify-release-tag.sh githits --prepare "$SHA") &&
+  git push origin "${SHA}:refs/tags/$CLI_TAG" &&
+  git ls-remote --exit-code origin "refs/tags/$CLI_TAG"
+```
+
+For an approved MCP tag only, use its own manifest and tag.
+
+```sh
+MCP_TAG=$(bash scripts/verify-release-tag.sh @githits/mcp --prepare "$SHA") &&
+  git push origin "${SHA}:refs/tags/$MCP_TAG" &&
+  git ls-remote --exit-code origin "refs/tags/$MCP_TAG"
+```
+
+Compare the returned remote SHA to the approved SHA before publication.
+If a tag exists, verify it instead of creating it again. Never force, move
+or delete a release tag. Stop on any mismatch. Obtain separate publication
+approval per package after verifying the tag. CLI publication includes npm,
+the MCP Registry and a GitHub release. MCP publication includes npm and its
+own GitHub release. Hosted MCP adoption and deployment remain separate.
+
+## Publish the approved tag
+
+Use the exact tag from the publication approval. Replace `X.Y.Z` with that
+package's approved version, even if you are resuming in a new shell.
+Dispatch from the tag so npm provenance identifies the approved commit
+even if main has advanced. Tags predating these workflows cannot use this
+procedure.
+
+For CLI publication only, run the following command.
+
+```sh
+gh workflow run release.yml --ref vX.Y.Z
+```
+
+For MCP publication only, explicitly disable the default dry run.
+MCP PR validation cannot publish.
+
+```sh
+gh workflow run mcp-release.yml --ref mcp-vX.Y.Z -f dry_run=false
+```
+
+Each workflow runs one dispatch at a time per tag. A repeat dispatch waits
+for the active run to finish. GitHub keeps only the newest pending run for
+that workflow and tag.
+
+Check the run's `headSha` against the approved SHA. Follow publication through
+the public npm version and its `gitHead`, GitHub release and, for the CLI,
+the versioned MCP Registry entry. Record the links and verification on the PR.
 
 ## Documentation Changelog
 
@@ -179,17 +329,19 @@ release PR merge supplies the changelog change that starts the run.
 
 CI and package-release workflows default to `permissions: {}`. Agent evals
 grant `contents: read` at workflow scope. CI jobs explicitly grant
-`contents: read`. Publishing jobs grant `contents: write` for tags and
-releases and `id-token: write` for npm trusted publishing and Azure login.
+`contents: read`. MCP validation also gets `actions: read` to check Main before
+building on a publish dispatch. Publishing jobs grant `actions: read` to verify the Main run,
+`contents: write` for GitHub releases and `id-token: write` for npm trusted
+publishing and Azure login.
 Third-party actions are pinned to full commit SHAs with version comments, and
 these workflows install Bun 1.4.4. Dependabot's `github-actions` updates
 refresh the SHA pins.
 
-The MCP release workflow also supports manual dispatch: `dry_run` defaults to
-`true` for validation only. Set it to `false` on `main` for publication or
-recovery; publishing dispatches from other refs are rejected. The workflow
-suppresses Checkov `CKV_GHA_7` with a written justification because this boolean
-controls publication, not build inputs or commands.
+The repository rulesets `release-tag-creation` and `release-tag-immutability`
+cover `v*` and `mcp-v*`. Only repository admins may create these tags. No
+actor has a bypass for updates or deletions. Keep both rules active. The
+`production` environment permits the `main` branch and CLI tags matching
+`v[0-9]*.[0-9]*.[0-9]*`. MCP package publication does not use this environment.
 
 Both release workflows use `scripts/publish-npm.ts` from the package's working
 directory. It runs `npm publish --access public` with the existing trusted
@@ -197,12 +349,16 @@ publishing configuration, then verifies that the exact package name and version
 are publicly readable from `registry.npmjs.org`. Successful upload alone does
 not complete the step. The root workflow waits before MCP registry registration;
 both workflows wait before creating their GitHub release.
-Both workflows create a new release tag at their checked-out commit before npm
-publication. A rerun can therefore finish a partial release without assigning
-its published version to a later `main` commit. If npm has a version but the
-matching tag is missing, the workflow stops for provenance recovery rather than
-creating a new tag. Before npm publication, a rerun also stops if an existing
-tag points away from the checked-out commit.
+Before installing dependencies in a publishing job,
+`scripts/verify-release-tag.sh` checks the package identity and version,
+the existing package tag, the checkout and the dispatch SHA. The commit
+must belong to main and have a successful `Main` push run on that SHA.
+The workflows never create tags. For a transient failure, verify the
+original tag and rerun the original job after approval. A fix on main
+cannot change the workflow or scripts on an immutable tag. If publication
+requires a code fix, land it on main and prepare a new patch release.
+If npm already has a version but its tag is missing, stop for provenance
+recovery.
 
 npm scans new uploads before making them available. Its
 [publish-time scanning announcement](https://github.blog/changelog/2026-07-28-npm-publish-time-malware-scanning-and-dual-use-metadata/)
@@ -232,7 +388,7 @@ Inspect npm's package status and any maintainer notifications: a public 404
 cannot distinguish pending scanning, manual review, or a blocked package. Do not
 bump the version or republish repeatedly to bypass this state. Once npm makes
 the version public, rerun the failed release job to finish the remaining
-artifacts. A rerun that publishes registry entries or creates tags/releases
+artifacts. A rerun that publishes registry entries or creates GitHub releases
 still requires the normal explicit human authorization.
 
 The availability deadline is an operational bound, not a promise that npm will
@@ -248,10 +404,10 @@ These are test builds without publisher signatures or notarization. Checksums
 detect corruption, they do not establish publisher identity.
 
 ```sh
-case "$(uname -s)" in
-  Linux) archive=githits-x86_64-unknown-linux-musl.tar.gz
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-aarch64) archive="githits-$(uname -m)-unknown-linux-musl.tar.gz"
          sha256sum -c "$archive.sha256" ;;
-  Darwin) archive=githits-aarch64-apple-darwin.tar.gz
+  Darwin-*) archive=githits-aarch64-apple-darwin.tar.gz
           shasum -a 256 -c "$archive.sha256" ;;
   *) false ;;
 esac &&
@@ -273,8 +429,30 @@ bin="$HOME/.local/githits-preview/githits"
 "$bin" pkg info npm:express
 ```
 
-The preview shares existing credentials and settings. Run `"$bin" login` if
-needed, including when a recovery message suggests npm login. Disable
+On Windows, run PowerShell 7 from the download directory. This selects the
+native architecture even in an emulated shell.
+
+```powershell
+$cpu = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+  "X64" { "x86_64" }
+  "Arm64" { "aarch64" }
+  default { throw "Unsupported architecture" }
+}
+$archive = "githits-$cpu-pc-windows-msvc.tar.gz"
+$expected = ((Get-Content "$archive.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch" }
+$dir = Join-Path $HOME "githits-preview"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+tar.exe -xzf $archive -C $dir
+if ($LASTEXITCODE) { throw "Extraction failed" }
+$bin = Join-Path $dir "githits.exe"
+& $bin --version
+& $bin pkg info npm:express
+```
+
+The preview shares existing credentials and settings. If you need to sign in,
+use the preview executable even when a recovery message suggests npm login.
+Run `"$bin" login` on POSIX or `& $bin login` in PowerShell. Disable
 other GitHits servers for the test session and restart the agent after
 setup. For Claude Code, run this from the test project to keep the absolute
 path in your local settings.
@@ -283,12 +461,19 @@ path in your local settings.
 claude mcp add --scope local githits-preview -- "$bin" mcp
 ```
 
-For Codex, add this to `~/.codex/config.toml`, replacing `/path/githits`
-with the absolute path printed by `"$bin" mcp` in a terminal.
+In PowerShell use the executable path stored in `$bin`.
+
+```powershell
+claude mcp add --scope local githits-preview -- $bin mcp
+```
+
+For Codex, add the following to `~/.codex/config.toml`. Replace `/path/githits`
+with the absolute path printed by `"$bin" mcp` on POSIX or `& $bin mcp` in
+PowerShell. Keep the single quotes so Windows backslashes stay literal.
 
 ```toml
 [mcp_servers.githits-preview]
-command = "/path/githits"
+command = '/path/githits'
 args = ["mcp"]
 ```
 
@@ -303,7 +488,10 @@ and package vulnerability reports can lack per-artifact evidence. See the
 ### Creating a preview
 
 Run **Native preview** on main with **publish** unchecked for Actions artifacts
-only. PRs changing the workflow, setup smoke test or target table also run
+only. This dispatch can populate the dependency cache used by PR previews.
+PRs compile from scratch when there is no compatible cache entry.
+PRs changing the workflow, notice generator or license inputs,
+setup smoke test or target table also run
 these read-only checks. For each publication, obtain the repository owner's explicit approval
 in the release conversation for the main commit and its tag and prerelease.
 Check **publish** only for that approved dispatch. The run records the actor
@@ -313,11 +501,16 @@ Native-only fragments stay pending until the npm cutover.
 
 ## Unsigned native package staging
 
+See [native distribution checks](native-distribution.md) for the artifact,
+platform and launch requirements shared by the build and verification jobs.
+
 The published bunup build still ships the TypeScript CLI. For a local
 rehearsal on a POSIX collection host, run
 `bun scripts/stage-native-npm.ts <collected> <tarballs>` with a verified
-executable at `<collected>/<triple>/bin/githits[.exe]` per target and an
-empty output directory. The script stages outside the workspace and packs
+executable at `<collected>/<triple>/bin/githits[.exe]` and its matching
+`THIRD-PARTY-NOTICES.txt` and `COPYRIGHT-library.html` in each target
+folder. Supply an empty output directory. The script stages outside the
+workspace and packs
 offline with lifecycle scripts disabled. It compares extracted file lists,
 bytes and executable permissions with the staged inputs. It never publishes.
 
@@ -328,15 +521,32 @@ running Node OS and CPU and requires an exact version match. The child
 inherits arguments, streams and environment, including the private
 [session handoff](config.md#request-session-identifiers).
 
+On POSIX with terminal stdin, the terminal delivers Ctrl-C to the foreground
+group. The launcher waits for the native process and propagates its exit
+status or signal. Forwarding the same key again produced two deliveries in
+1,495 of 3,000 Linux pseudoterminal trials and cancelled 16 subsequent
+sign-in checks. With this policy a SIGINT sent only to the launcher PID with
+terminal stdin does not reach the child. Supervisors can signal the group
+or use SIGTERM. The launcher forwards SIGINT with piped stdin and SIGTERM
+regardless of stdin. Windows continues to rely on console Ctrl-C delivery.
+
+For example, GNU `timeout --foreground --signal=INT` with terminal stdin
+sends SIGINT to the launcher PID alone. Use SIGTERM or signal the group
+to stop the child too. Conversely, a foreground job can still receive a
+terminal Ctrl-C with stdin redirected from a file, pipe or `/dev/null`.
+The launcher keeps forwarding SIGINT in that case, so one key can still
+reach the child twice. Redirected stdin cannot enter guided prompts.
+
 Run **Unsigned native npm rehearsal** manually from the default branch with
 the full 40-character commit SHA to test. The workflow checks out that SHA
-with read-only access. It exports disposable build trees, verifies the
-committed version and derives two successive patch versions for the native
-candidate and TypeScript rollback. It never pushes these versions or uses
-registry credentials.
+with read-only access. It uses the selected revision’s `packaged` profile,
+or `release` for revisions that predate it. It exports disposable build trees,
+verifies the committed version and derives two successive patch versions for
+the native candidate and TypeScript rollback. It never pushes these versions
+or uses registry credentials.
 
-Each build uploads an executable and its manifest in a tar archive. The
-collector validates the target set, revision, version and binary hashes
+Each build uploads its executable, third-party notices and manifest in a tar archive. The
+collector validates the target set, revision, version, binary and notice hashes
 before packing. It fetches the TypeScript dependencies anonymously and
 checks the bytes against `bun.lock`. The `local-registry` artifact contains
 the tarballs and `manifest.json` with versions, build digests and sizes.
@@ -349,3 +559,10 @@ They include process statuses and cold and warm time to MCP initialization.
 The workflow exercises all approved targets with the pinned Node version,
 plus the Node engine floor on Linux and Windows x64. These are unsigned
 test artifacts for validating installation, upgrade and rollback.
+
+The concurrent cold npx check starts two commands against one empty cache.
+On Windows x64 with Node 20.18.1, either launch can fail with or without
+an npm tar `EPERM` warning. Successful launches can also show the warning.
+The report records both exit codes, whether each version matched and
+whether npm logged the tar warning. A failed pair on that target is informational. Every other target
+and Node version must pass the pair, and all other checks remain required.

@@ -32,7 +32,7 @@ impl GrepApi for MockApi<'_> {
             Ok(fixture) => Ok(serde_json::from_str(fixture).unwrap()),
             Err((status, fixture)) => {
                 let mut problem: githits_api::GrepProblem = serde_json::from_str(fixture).unwrap();
-                problem.common.status = status;
+                problem.repository.common.status = status;
                 Err(Box::new(problem).into())
             }
         }
@@ -109,7 +109,7 @@ async fn host_produces_typed_hit_json_with_no_synthetic_public_gap_fields() {
     assert_eq!(result["hits"][1]["__typename"], "GrepSiteHit");
     assert_eq!(result["hits"][1]["read"]["path"], Value::Null);
     for gap in ["targetResolutions", "pathWarnings", "indexingEstimates"] {
-        assert!(result.get(gap).is_none());
+        assert_eq!(result[gap], json!([]));
     }
 }
 
@@ -694,5 +694,84 @@ async fn repository_labels_preserve_names_and_non_repository_urls() {
         .await
         .unwrap();
         assert!(text.contains(&format!("  - {label}@01234567")), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn top_level_ref_failure_keeps_ordered_alternatives_and_original_message() {
+    let fixture = r#"{"code":"REF_NOT_FOUND","detail":"Original message.","repo_url":"https://github.com/x/y","git_ref":"bad","suggested_refs":[],"available_refs":[{"ref":"main"},{"ref":"v2"}]}"#;
+    let error = input(json!({}))
+        .prepare(GrepSyntax::Mcp)
+        .unwrap()
+        .run(
+            &MockApi {
+                result: Err((404, fixture)),
+                wait: 30000,
+                cursor: None,
+            },
+            options(GrepSyntax::Mcp),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "REF_NOT_FOUND");
+    assert_eq!(error.message, "Original message.");
+    assert_eq!(
+        error.details.as_ref().unwrap()["availableRefs"],
+        json!([{"ref":"main","version":null},{"ref":"v2","version":null}])
+    );
+    assert_eq!(
+        error.text(80, None),
+        "Repository https://github.com/x/y has no ref bad.\nDid you mean main, v2?"
+    );
+}
+
+#[tokio::test]
+async fn grep_ref_evidence_handles_ambiguity_and_partial_metadata() {
+    for fixture in [
+        r#"{"code":"REF_NOT_FOUND","repo_url":42,"git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
+        r#"{"code":"AMBIGUOUS_REF","repo_url":"https://github.com/x/y","git_ref":"bad","detail":"Original message.","available_refs":[{"ref":"main"}]}"#,
+    ] {
+        let error =
+            input(json!({"targets":[{"target":"npm:example@1.2.3"},{"target":"github:x/y@bad"}]}))
+                .prepare(GrepSyntax::Mcp)
+                .unwrap()
+                .run(
+                    &MockApi {
+                        result: Err((404, fixture)),
+                        wait: 30000,
+                        cursor: None,
+                    },
+                    options(GrepSyntax::Mcp),
+                )
+                .await
+                .unwrap_err();
+        assert_eq!(error.code, "REF_NOT_FOUND");
+        assert_eq!(error.corrected_ref_target("github:x/y@bad"), None);
+        assert_eq!(error.text(80, None), "Original message.");
+    }
+}
+
+#[tokio::test]
+async fn path_warnings_use_matching_suggestions_once_in_both_formats() {
+    let mut page: Value = serde_json::from_str(MIXED).unwrap();
+    let warning = json!({"target":"npm:example@1.2.3","path":"packages/example/src/","repository_subpath":"packages/example","requested_input_indices":[0],"suggestions":[
+        {"target":"github:example/example","path":"ignore"},
+        {"target":"npm:example@1.2.3","path":"src/"}
+    ]});
+    page["path_warnings"] = json!([warning, warning]);
+    let body = page.to_string();
+    let expected = r#"Path is prefixed with package path "packages/example". Did you mean "src/"?"#;
+    for format in ["text", "json"] {
+        let output=input(json!({"format":format,"wait_timeout_ms":0,"targets":[{"target":"npm:example@1.2.3","path_selectors":[{"kind":"prefix","value":"packages/example/src/"}]}]}))
+            .prepare(GrepSyntax::Mcp).unwrap()
+            .run(&MockApi{result:Ok(&body),wait:0,cursor:None},options(GrepSyntax::Mcp)).await.unwrap();
+        if format == "text" {
+            assert_eq!(output.matches(&format!("Warning: {expected}")).count(), 1);
+        } else {
+            assert_eq!(
+                serde_json::from_str::<Value>(&output).unwrap()["pathWarnings"],
+                json!([expected])
+            );
+        }
     }
 }

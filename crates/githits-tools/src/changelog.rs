@@ -2,8 +2,11 @@ mod project;
 mod statements;
 mod text;
 
-pub use statements::{ChangelogStatements, ChangelogVersionCoverage};
+pub use githits_api::ChangelogVersionCoverage;
+pub(crate) use project::{Notice, analysis_notices, incomplete_notice, project_statement};
+pub use statements::ChangelogStatements;
 pub use text::{ChangelogSyntax, ChangelogTextOptions};
+pub(crate) use text::{date_label, empty_release_message, render_notice, render_statements};
 
 use crate::{ApiError, Format, PackageApi, PackageRequest, Target, ToolError};
 use githits_api::{
@@ -11,9 +14,6 @@ use githits_api::{
     ChangelogTimeline, ChangelogTimelineMode, DataGroup,
 };
 use serde::Deserialize;
-
-const EXACT_STATEMENTS_UNAVAILABLE: &str =
-    "Exact-version statements aren't available from the public changelog API for this release.";
 
 #[derive(Debug, Deserialize)]
 pub struct ChangelogInput {
@@ -281,8 +281,6 @@ impl ChangelogQuery {
         self.body_preview_lines
     }
 
-    /// Keep exact release metadata from package inspection. Only use timeline
-    /// statements when the public responses identify the very same note.
     pub async fn run(
         self,
         api: &(impl ChangelogApi + PackageApi),
@@ -320,17 +318,12 @@ impl ChangelogQuery {
         self,
         api: &(impl ChangelogApi + PackageApi),
     ) -> Result<ChangelogOutcome, ToolError> {
-        let allow_composition =
-            self.view == ChangelogView::Statements && self.target.registry != "pub";
-        let group = if self.view == ChangelogView::Verbatim || allow_composition {
+        let group = if self.view == ChangelogView::Verbatim {
             DataGroup::ChangelogBody
         } else {
             DataGroup::ChangelogMetadata
         };
-        let mut groups = vec![group, DataGroup::VersionRecovery];
-        if allow_composition {
-            groups.push(DataGroup::RecentChangelogs);
-        }
+        let groups = [group, DataGroup::VersionRecovery];
         let report = api
             .package_info(PackageRequest {
                 registry: self.target.registry,
@@ -348,54 +341,26 @@ impl ChangelogQuery {
             .and_then(clean_source);
         let has_changelog = exact.as_ref().map(|value| value.has_changelog);
         let mut entry = exact.map_or_else(empty_entry, |value| value.entry);
-        let mut statements = None;
-        let github_url = entry.html_url.as_deref().and_then(github_note_url);
-        let release_notes = source.as_deref() == Some("releases")
-            && entry.body.as_deref().and_then(nonblank).is_some()
-            && github_url.as_ref().is_some_and(github_release_url);
-        let immutable_notes = source.as_deref() == Some("changelog_file")
-            && github_url.as_ref().is_some_and(immutable_note_url);
-        if allow_composition
-            && has_changelog == Some(true)
-            && entry.version.as_deref() == Some(resolved_version.as_str())
-            && (release_notes || immutable_notes)
-            && report
-                .selected_version
-                .recent_changelogs
-                .as_ref()
-                .is_some_and(|recent| recent.iter().any(|candidate| same_note(&entry, candidate)))
-        {
-            let mut groups = self.timeline_groups();
-            if release_notes {
-                groups[0] = ChangelogGroup::EntryBodies;
-            }
+        let statements = if self.view == ChangelogView::Statements {
+            let groups = self.timeline_groups();
             let request = ChangelogRequest {
-                to_version: Some(&resolved_version),
-                limit: Some(1),
+                version: Some(&resolved_version),
                 ..self.request(&groups)
             };
             let mut timeline = self.fetch(api, request).await?;
             let candidates = timeline.entries.take().ok_or_else(malformed)?;
-            if timeline.mode == ChangelogTimelineMode::Latest
-                && timeline.package.registry == report.package.registry
-                && timeline.package.name == report.package.name
-                && timeline
-                    .source
-                    .as_deref()
-                    .and_then(nonblank)
-                    .is_some_and(|value| {
-                        source
-                            .as_deref()
-                            .is_some_and(|expected| value.eq_ignore_ascii_case(expected))
-                    })
-                && matches!(candidates.as_slice(), [candidate]
-                    if same_note(&entry, candidate) && (!release_notes || candidate.body == entry.body))
+            if timeline.mode != ChangelogTimelineMode::Exact
+                || timeline.package.registry != report.package.registry
+                || timeline.package.name != report.package.name
+                || timeline.package.to_version.as_ref() != Some(&resolved_version)
+                || !matches!(candidates.as_slice(), [candidate] if candidate.version.as_ref() == Some(&resolved_version))
             {
-                statements = Some(
-                    statements::collect(&self, api, request, &mut timeline, &candidates).await?,
-                );
+                return Err(malformed());
             }
-        }
+            Some(statements::collect(&self, api, request, &mut timeline, &candidates).await?)
+        } else {
+            None
+        };
 
         entry.version = Some(resolved_version);
         Ok(ChangelogOutcome {
@@ -429,6 +394,7 @@ impl ChangelogQuery {
         ChangelogRequest {
             registry: self.target.registry,
             name: &self.target.name,
+            version: None,
             from_version: self.from_version.as_deref(),
             to_version: self.to_version.as_deref(),
             limit: self.limit,
@@ -452,41 +418,6 @@ impl ChangelogQuery {
             ToolError::from_package_report(error, &self.target)
         })
     }
-}
-
-fn same_note(exact: &ChangelogEntry, candidate: &ChangelogEntry) -> bool {
-    exact.version == candidate.version
-        && exact.normalized_version.is_some()
-        && exact.normalized_version == candidate.normalized_version
-        && exact.html_url == candidate.html_url
-}
-
-fn github_note_url(value: &str) -> Option<crate::Url> {
-    let url = crate::Url::parse(value).ok()?;
-    (url.scheme() == "https"
-        && url.host_str() == Some("github.com")
-        && url.username().is_empty()
-        && url.password().is_none())
-    .then_some(url)
-}
-
-fn github_release_url(url: &crate::Url) -> bool {
-    url.path_segments().is_some_and(|mut parts| {
-        parts.nth(2) == Some("releases")
-            && parts.next() == Some("tag")
-            && parts.next().is_some_and(|tag| !tag.is_empty())
-    })
-}
-
-// Public GitHub blob links pinned to full object IDs identify immutable notes.
-fn immutable_note_url(url: &crate::Url) -> bool {
-    url.path_segments().is_some_and(|mut parts| {
-        parts.nth(2) == Some("blob")
-            && parts.next().is_some_and(|sha| {
-                sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-            })
-            && parts.next().is_some_and(|name| !name.is_empty())
-    })
 }
 
 fn empty_entry() -> ChangelogEntry {

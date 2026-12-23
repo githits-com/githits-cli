@@ -18,6 +18,52 @@ import { digest, type Target } from "./collect.ts";
 import { createInstall, type Install } from "./launch.ts";
 import { startRegistry } from "./registry.ts";
 
+interface ConcurrentReport {
+  check: "concurrent-cold-npx";
+  status: "passed" | "failed";
+  launches: { code: number; versionMatches: boolean; tarEperm: boolean }[];
+  note?: string;
+}
+
+export async function checkConcurrentNpx(
+  concurrent: Pick<Install, "run">,
+  target: Pick<Target, "os" | "cpu">,
+  nodeVersion: string,
+  candidate: string,
+  record: (report: ConcurrentReport) => void,
+): Promise<void> {
+  const results = await Promise.all([
+    concurrent.run(["--version"]),
+    concurrent.run(["--version"]),
+  ]);
+  const informational =
+    target.os === "win32" && target.cpu === "x64" && nodeVersion === "20.18.1";
+  const expected = `githits ${candidate}`;
+  const launches = results.map(({ code, stdout, stderr }) => ({
+    code,
+    versionMatches: stdout.trim() === expected,
+    tarEperm: /tar TAR_ENTRY_ERROR EPERM/.test(stderr),
+  }));
+  record({
+    check: "concurrent-cold-npx",
+    status: launches.every(
+      ({ code, versionMatches }) => code === 0 && versionMatches,
+    )
+      ? "passed"
+      : "failed",
+    launches,
+    note: informational
+      ? "On Windows x64 with Node 20.18.1, two npx commands sharing an empty cache can fail with or without an npm tar EPERM warning. The warning can also appear on success. Only this concurrent check is informational."
+      : undefined,
+  });
+  if (!informational) {
+    for (const result of results) {
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.stdout.trim(), expected);
+    }
+  }
+}
+
 async function seed(
   install: Install,
   version: string,
@@ -112,6 +158,7 @@ export async function verify(
     GITHITS_PUBLIC_API_URL: api.url.origin,
     GITHITS_API_URL: api.url.origin,
     GITHITS_MCP_URL: api.url.origin,
+    GITHITS_ACCOUNTS_URL: api.url.origin,
     GITHITS_API_TOKEN: "synthetic-session-smoke-token",
     GITHITS_AGENT: "rehearsal/1",
     CODEX_THREAD_ID: "npm-fixture",
@@ -257,6 +304,7 @@ export async function verify(
           }
           if (label === "upgrade" && version !== rollback) {
             const windows = process.platform === "win32";
+            const before = requests.length;
             const life = await install.invoke([
               windows ? "python" : "python3",
               resolve("scripts/native-npm/lifecycle.py"),
@@ -266,12 +314,15 @@ export async function verify(
               ...install.command,
             ]);
             assert.equal(life.code, 0, life.stderr);
+            assert.equal(
+              requests.length,
+              before,
+              "Unexpected request during prompt or shutdown",
+            );
             const statuses = JSON.parse(life.stdout);
             console.log(JSON.stringify({ version, kind, statuses }));
-            // The JS prompt handles Ctrl-C in raw mode. Compare process signals
-            // during MCP separately from that host-specific prompt status.
             // The outer npm process can finish normally on EOF before SIGTERM arrives.
-            const { promptInterrupt, outer, ...processStatuses } = statuses;
+            const { outer, ...processStatuses } = statuses;
             if (native) assert.deepEqual(processStatuses, controlStatuses);
             else controlStatuses = processStatuses;
             await withMcpClient(
@@ -385,13 +436,13 @@ export async function verify(
       "npx",
     );
     Object.assign(concurrent.env, env);
-    for (const result of await Promise.all([
-      concurrent.run(["--version"]),
-      concurrent.run(["--version"]),
-    ])) {
-      assert.equal(result.code, 0, result.stderr);
-      assert.equal(result.stdout.trim(), `githits ${candidate}`);
-    }
+    await checkConcurrentNpx(
+      concurrent,
+      target,
+      nodeVersion,
+      candidate,
+      (report) => console.log(JSON.stringify(report)),
+    );
     for (const version of [control, candidate]) {
       registry.setLatest(version);
       const timed = await createInstall(

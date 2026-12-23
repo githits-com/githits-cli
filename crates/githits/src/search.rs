@@ -9,7 +9,17 @@ use std::process::ExitCode;
 
 #[derive(Args)]
 #[command(
-    after_help = "Repeat --in to search multiple targets. Use @ref for repository revisions and site:<host[/path]> for hosted docs. Check retained searches with search-status."
+    after_help = "Repeat --in to search multiple targets. Use @ref for repository revisions and site:<host[/path]> for hosted docs. Follow a returned
+search-status action for PENDING, INDEXING or SEARCHING when you need updates.
+Use visible hits immediately. Keep returned paths, selectors and line bounds.
+
+Query terms use implicit AND. Use uppercase OR, parentheses, quoted phrases
+or a leading minus to exclude terms. Flags further restrict the query.
+
+Examples:
+  githits search router --in npm:express
+  githits search --in npm:express -- '-deprecated router'
+  githits search middleware --source docs --in site:expressjs.com"
 )]
 pub(crate) struct SearchArgs {
     /// Focused query, with optional boolean operators and search qualifiers.
@@ -94,7 +104,7 @@ impl SearchArgs {
             return exit;
         }
         let result = match search_client().await {
-            Ok(api) => query.run(&api, SearchSyntax::Cli).await,
+            Ok(api) => query.run(&api, format, options).await,
             Err(error) => Err(error),
         };
         print_result(result, format, options, false)
@@ -137,7 +147,7 @@ impl SearchStatusArgs {
         if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &query).await {
             return exit;
         }
-        let result = async { query?.run(&search_client().await?, SearchSyntax::Cli).await }.await;
+        let result = async { query?.run(&search_client().await?, format, options).await }.await;
         print_result(result, format, options, true)
     }
 }
@@ -191,6 +201,7 @@ fn print_result(
         }
         Err(mut error) => {
             crate::auth::add_terms_action(&mut error);
+            crate::ref_retry::cli(&mut error);
             if format == Format::Json {
                 eprintln!("{}", error.json());
             } else {
@@ -206,14 +217,29 @@ fn print_result(
     }
 }
 
-pub(crate) async fn execute(input: SearchInput) -> Result<SearchOutcome, Failure> {
+pub(crate) async fn execute(input: SearchInput, format: Format) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client().await?, SearchSyntax::Mcp).await
+    query
+        .run(
+            &search_client().await?,
+            format,
+            SearchTextOptions::default(),
+        )
+        .await
 }
 
-pub(crate) async fn execute_status(input: SearchStatusInput) -> Result<SearchOutcome, Failure> {
+pub(crate) async fn execute_status(
+    input: SearchStatusInput,
+    format: Format,
+) -> Result<SearchOutcome, Failure> {
     let query = input.prepare(SearchSyntax::Mcp)?;
-    query.run(&search_client().await?, SearchSyntax::Mcp).await
+    query
+        .run(
+            &search_client().await?,
+            format,
+            SearchTextOptions::default(),
+        )
+        .await
 }
 
 pub(crate) fn render(

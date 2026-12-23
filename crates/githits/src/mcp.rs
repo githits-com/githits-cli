@@ -4,7 +4,7 @@ use githits_tools::{
     ListInput, ListSyntax, ListTextOptions, PkgInfoInput, ReadInput, ReadSyntax, ReadTextOptions,
     ResearchInput, ResolveTargetInput, SearchInput, SearchStatusInput, SearchTextOptions,
     TextOptions, code_diff_retry, definitions, format_code_diff_error, format_grep_error,
-    format_list_error, mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition,
+    format_list_error, mcp_server_instructions, mcp_skill, quick_start_guide, search_definition,
     tool_definition,
 };
 use rmcp::model::{
@@ -29,6 +29,7 @@ mod protocol_tests;
 struct McpServer<F> {
     package_handler: F,
     log_threshold: Arc<AtomicU8>,
+    save_warning_sent: Arc<AtomicBool>,
 }
 
 impl<F> McpServer<F> {
@@ -36,6 +37,7 @@ impl<F> McpServer<F> {
         Self {
             package_handler,
             log_threshold: Arc::default(),
+            save_warning_sent: Arc::default(),
         }
     }
 }
@@ -108,6 +110,7 @@ where
                 .build(),
         )
         .with_server_info(server_info())
+        .with_instructions(mcp_server_instructions())
     }
 
     #[allow(deprecated)] // Modern clients set the threshold in request metadata.
@@ -254,15 +257,7 @@ where
         let tools = std::iter::once(quick_start)
             .chain(definitions())
             .map(|definition| {
-                let description = if definition.name == "quick_start" {
-                    Cow::Borrowed(definition.description)
-                } else {
-                    Cow::Owned(format!(
-                        "{}\n\n{}",
-                        definition.description.trim_end(),
-                        mcp_session_prerequisite()
-                    ))
-                };
+                let description = Cow::Borrowed(definition.description);
                 let Value::Object(schema) = definition.input_schema else {
                     unreachable!("tool catalog schemas are objects");
                 };
@@ -274,8 +269,10 @@ where
                     Some(hints.idempotent),
                     Some(hints.open_world),
                 );
-                Tool::new_with_raw(definition.name, Some(description), schema)
-                    .with_annotations(annotations)
+                let mut tool = Tool::new_with_raw(definition.name, Some(description), schema)
+                    .with_annotations(annotations);
+                tool.meta = definition.meta.cloned().map(model::MetaObject::from);
+                tool
             })
             .collect();
         Ok(ListToolsResult::with_all_items(tools))
@@ -294,6 +291,7 @@ where
             &context,
             progress.clone(),
             self.log_threshold.clone(),
+            self.save_warning_sent.clone(),
             attribution::MCP_AGENT.scope(agent, self.dispatch_tool(request, progress.as_ref())),
         );
         // rmcp drops the response to a cancelled request. Dropping this
@@ -365,6 +363,7 @@ async fn with_credential_notices<T>(
     context: &RequestContext<RoleServer>,
     progress: Option<RequestProgress>,
     log_threshold: Arc<AtomicU8>,
+    save_warning_sent: Arc<AtomicBool>,
     tool: impl Future<Output = T>,
 ) -> T {
     let peer = context.peer.clone();
@@ -403,10 +402,17 @@ async fn with_credential_notices<T>(
         );
         let peer = peer.clone();
         let message = message.to_owned();
+        let save_warning_sent = save_warning_sent.clone();
         let _ = sender.try_send(async move {
             if let Some(progress) = progress {
                 progress.send(None, message).await;
             } else if (!modern || request_level.is_some()) && level as u8 >= threshold {
+                // Only an eligible, still-running request can claim the warning.
+                if level == model::LoggingLevel::Warning
+                    && save_warning_sent.swap(true, Ordering::Relaxed)
+                {
+                    return;
+                }
                 let _ = peer
                     .notify_logging_message(
                         model::LoggingMessageNotificationParam::new(level, json!(message))
@@ -643,6 +649,7 @@ async fn call_grep(mut arguments: Value) -> CallToolResult {
     match output {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "grep", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -704,9 +711,15 @@ async fn call_read(mut arguments: Value) -> CallToolResult {
     match crate::read::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "read", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
+                Format::Text if error.code == "INDEXING" => githits_tools::format_read_indexing(
+                    &error,
+                    arguments["target"].as_str().unwrap_or_default(),
+                    80,
+                ),
                 Format::Text => error.text(80, None),
             };
             CallToolResult::error(vec![ContentBlock::text(output)])
@@ -736,6 +749,7 @@ async fn call_list(mut arguments: Value) -> CallToolResult {
     match crate::list::execute(input, options).await {
         Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, "list", &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -877,12 +891,12 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
     };
     let result = if name == "search_status" {
         match SearchStatusInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute_status(input).await,
+            Ok(input) => crate::search::execute_status(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     } else {
         match SearchInput::deserialize(&arguments) {
-            Ok(input) => crate::search::execute(input).await,
+            Ok(input) => crate::search::execute(input, format).await,
             Err(error) => return invalid_tool_input(name, &error.to_string()),
         }
     };
@@ -893,6 +907,7 @@ async fn call_search(name: &str, mut arguments: Value) -> CallToolResult {
             SearchTextOptions::default(),
         ))]),
         Err(mut error) => {
+            crate::ref_retry::mcp(&mut error, name, &arguments);
             add_access_recovery(&mut error);
             let output = match format {
                 Format::Json => error.json(),
@@ -1152,6 +1167,8 @@ pub async fn serve_stdio() -> Result<(), Failure> {
     }
     let server = McpServer::new(|input: PkgInfoInput| async move {
         let options = TextOptions {
+            read_syntax: ReadSyntax::Mcp,
+            vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Mcp),
             unresolved_advisory_action: Some(|target| {
                 format!(
                     "pkg_vulns target={} advisory_scope=\"unknown\"",
@@ -1586,6 +1603,7 @@ mod tests {
                     assert!(result["capabilities"]["tools"].is_object());
                     assert_eq!(result["serverInfo"]["name"], "githits");
                     assert_eq!(result["serverInfo"]["version"], crate::CLIENT_VERSION);
+                    assert_eq!(result["instructions"], mcp_server_instructions());
                 }
                 2 => {
                     let tools = result["tools"].as_array().unwrap();
@@ -1611,6 +1629,8 @@ mod tests {
                     };
                     assert_eq!(quick_start["name"], "quick_start");
                     assert_eq!(quick_start["annotations"]["openWorldHint"], false);
+                    assert_eq!(quick_start["_meta"], json!({"anthropic/alwaysLoad": true}));
+                    assert!(tools[1..].iter().all(|tool| tool.get("_meta").is_none()));
                     assert_eq!(grep["name"], "grep");
                     let descriptor = tool_definition("research").unwrap();
                     assert_eq!(research["name"], "research");
@@ -1643,14 +1663,7 @@ mod tests {
                     assert_eq!(list["annotations"]["readOnlyHint"], true);
                     let descriptor = tool_definition("code_diff").unwrap();
                     assert_eq!(diff["name"], "code_diff");
-                    assert_eq!(
-                        diff["description"],
-                        format!(
-                            "{}\n\n{}",
-                            descriptor.description,
-                            mcp_session_prerequisite()
-                        ),
-                    );
+                    assert_eq!(diff["description"], descriptor.description);
                     assert_eq!(diff["inputSchema"], descriptor.input_schema);
                     assert_eq!(
                         diff["annotations"],
@@ -1698,11 +1711,9 @@ mod tests {
                         package["inputSchema"]["properties"]["targets"]["type"],
                         "array"
                     );
-                    assert!(
-                        package["description"]
-                            .as_str()
-                            .unwrap()
-                            .ends_with(mcp_session_prerequisite())
+                    assert_eq!(
+                        package["description"],
+                        tool_definition("pkg_info").unwrap().description
                     );
                 }
                 3 => {

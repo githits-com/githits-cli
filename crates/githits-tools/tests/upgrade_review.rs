@@ -6,14 +6,17 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use UpgradeReviewGroup::{
-    Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies, DirectSecurity,
-    DirectSecurityPublications, TransitiveDependencies, TransitiveSecurity,
+    Changelog, ChangelogBody, Compatibility, DependencyIssues, DirectDependencies,
+    DirectSecurityAllPublications, DirectSecurityPublications, Lifecycle, MigrationGuides,
+    RiskCoverage, StatementClassification, StatementCoverage, StatementFullText,
+    TransitiveDependencies, TransitiveSecurity, TransitiveSecurityPublications,
 };
 
 struct Fixture {
     calls: AtomicUsize,
     response: Value,
     expected_pairs: Vec<(&'static str, &'static str, &'static str, &'static str)>,
+    expected_changes: &'static str,
     expected_fields: &'static [UpgradeReviewGroup],
     expected_severity: Option<VulnerabilitySeverity>,
 }
@@ -37,6 +40,7 @@ impl UpgradeReviewApi for Fixture {
             })
             .collect::<Vec<_>>();
         assert_eq!(pairs, self.expected_pairs);
+        assert_eq!(request.changes, Some(self.expected_changes));
         assert_eq!(request.fields, self.expected_fields);
         assert_eq!(request.min_severity, self.expected_severity);
         Ok(serde_json::from_value(self.response.clone()).unwrap())
@@ -52,6 +56,12 @@ fn review(registry: &str, name: &str, from: &str, to: &str) -> Value {
         "registry":registry,"name":name,"current_version":from,"target_version":to,
         "version_delta":"major",
         "unknown_details":[],
+        "changelog_statements":{"total_count":0,"matching_count":0,"coverage":[],"items":[]},
+        "risk_coverage":{"versions_classified":0,"versions_not_assessed":0,"versions_without_notes":0,
+            "versions_unparseable":0,"items_no_impact":0,"items_must_act_confident":0,
+            "items_must_act_ambiguous":0,"items_should_know_confident":0,
+            "items_should_know_ambiguous":0,"items_unclassified":0},
+        "migration_guides":[],
         "security":{"introduced":[],"fixed":[],"unchanged":[]},
         "changelog":{"source":"changelog_file","fallback":null,"entries":[],
             "total_entries":0,"total_entries_with_bodies":0,"truncated":false,
@@ -60,30 +70,47 @@ fn review(registry: &str, name: &str, from: &str, to: &str) -> Value {
 }
 
 #[tokio::test]
-async fn projects_security_and_changelog_evidence_without_synthesizing_classification() {
+async fn projects_security_and_complete_range_evidence_in_backend_order() {
     let pair = json!({"registry":" NPM ", "package_name":" @fixture/example ",
         "current_version":"1.0.0","target_version":"2.0.0"});
     let go = json!({"registry":"go","package_name":"example.org/project",
         "current_version":"1.0.0","target_version":"v2.0.0"});
     let blank = json!({"registry":" ","package_name":"","current_version":"","target_version":""});
     let mut npm = review("npm", "@fixture/example", "1.0.0", "2.0.0");
+    npm["latest_version"] = json!("3.0.0");
     let advisory = json!({
+        "assessment_reasons":["reviewed_fix_disagreement","future_reason"],
         "id":"FIXTURE-1","aliases":["ALIAS-1"],"summary":"Example advisory","severity":7.5,
-        "severity_label":"high","fixed_in":[],"is_malicious":false
+        "severity_label":"high","fixed_in":[],"is_malicious":false,
+        "advisory_publications":[
+            {"advisory_id":"ORIGINAL","source":"osv","advisory_url":"https://example.org/advisory/1"},
+            {"advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"}]
     });
     let package = json!({
-        "id":"npm:indirect","registry":"npm","name":"indirect","versions":["3.0.0"],
-        "affected_count":1,"max_severity_score":7.5,"max_severity_label":"high",
-        "advisory_ids":["FIXTURE-1"]
+        "id":"npm:工具箱","registry":"npm","name":"工具箱","versions":["3.0.0"],
+        "affected_count":2,"max_severity_score":8.0,"max_severity_label":"high",
+        "advisory_ids":["FIXTURE-1","OTHER"],
+        "advisory_publications":[
+            {"finding_id":"OTHER","advisory_id":"THIRD","source":"custom","advisory_url":"https://example.org/advisory/1"},
+            {"finding_id":"FIXTURE-1","advisory_id":"ALIAS","source":"cve_list","advisory_url":"https://example.org/2"},
+            {"finding_id":"HIDDEN","advisory_id":"HIDDEN","source":"custom","advisory_url":"https://example.org/3"}]
+    });
+    npm["security"]["target"] = json!({
+        "version":"2.0.0","assessment_status":"affected","affected_count":1,"unknown_count":0,
+        "non_affecting_count":0,"all_count":1,"advisories":[advisory]
     });
     npm["security"]["introduced"] = json!([advisory]);
+    npm["security"]["introduced"][0]["assessment_reasons"] = json!([]);
+    npm["security"]["fixed"] = json!([{"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"]}]);
     npm["security"]["current"] = json!({
         "version":"1.0.0","published_at":null,"deprecated":false,"deprecation_reason":null,
-        "assessment_status":"unknown","affected_count":0,"unknown_count":1,
-        "non_affecting_count":0,"all_count":1,"advisories":[]
+        "assessment_status":"unknown","affected_count":1,"unknown_count":1,
+        "non_affecting_count":0,"all_count":2,"advisories":[
+            {"id":"FIXED-1","aliases":[],"fixed_in":["2.0.0"],"assessment_reasons":["reviewed_fix_disagreement"]}
+        ]
     });
     npm["security"]["transitive"] = json!({
-        "current_affected":0,"target_affected":3,"introduced_packages":["npm:indirect"],
+        "current_affected":0,"target_affected":3,"introduced_packages":["npm:工具箱"],
         "fixed_packages":[],
         "introduced_package_details":{"entries":[package],"total_count":3,"truncated":true},
         "fixed_package_details":{"entries":[],"total_count":0,"truncated":false},
@@ -111,7 +138,23 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         "section":"current_vulnerabilities","code":"vulnerability_checks_incomplete",
         "message":"Some checks are still running.","retryable":true
     }]);
-    let go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    npm["risk_coverage"] = risk(1, 2);
+    npm["migration_guides"] = json!([{"label":"Moving to v2","url":"https://example.org/v2"}]);
+    npm["changelog_statements"] = json!({
+        "matching_count":1,"total_count":8,
+        "coverage":[{"version":"1.5","status":"not_assessed","generation":{"status":"generated"},"statements_total":8,
+            "statements_assessed":7,"statements_not_assessed":1,"statements_no_impact":4,
+            "statements_unclassified":0}],
+        "items":[{"version":"1.5","commits":["abc"],"commits_omitted":1,"position":2,"source_index":0,"source_position":2,
+            "source":"github_release","url":"https://example.org/1.5","heading":"Breaking",
+            "text":"Remove old","text_truncated":true,"full_text":"Remove old interface.",
+            "context":{"text":"Before","text_truncated":true,"full_text":"Before upgrading"},
+            "classification":{"tier":"must_act","kind":"removes_or_renames_api","tier_confidence":0.95,
+                "model":"fixture","formulation":"v1","ambiguous":false}}]
+    });
+    npm["risk_coverage"]["versions_not_assessed"] = json!(1);
+    let mut go_response = review("go", "example.org/project", "v1.0.0", "v2.0.0");
+    go_response["security"] = Value::Null;
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":3,"reviews":[npm,go_response,npm]}),
@@ -121,26 +164,41 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
             ("npm", "@fixture/example", "1.0.0", "2.0.0"),
         ],
         expected_fields: &[
-            DirectSecurity,
+            DirectSecurityAllPublications,
+            Lifecycle,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
             ChangelogBody,
-            TransitiveSecurity,
+            StatementClassification,
+            StatementFullText,
+            RiskCoverage,
+            MigrationGuides,
+            TransitiveSecurityPublications,
             DependencyIssues,
         ],
+        expected_changes: "important",
         expected_severity: Some(VulnerabilitySeverity::High),
     };
-    let outcome = input(json!({"packages":[pair,blank,go,pair],"format":"json",
-        "changes":" IMPORTANT ","min_severity":" HIGH ","include_dependency_issues":true}))
+    let outcome = input(
+        json!({"packages":[pair,blank,go,pair],"format":"json","verbose":true,
+        "changes":" IMPORTANT ","min_severity":" HIGH ","include_dependency_issues":true}),
+    )
     .prepare()
     .unwrap()
     .run(&api)
     .await
     .unwrap();
     let rendered = outcome.json();
+    assert_eq!(
+        rendered.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["summary", "reviews", "filter"]
+    );
     assert_eq!(api.calls.load(Ordering::Relaxed), 1);
-    assert_eq!(rendered["filter"], json!({"changes":"important"}));
+    assert_eq!(
+        rendered["filter"],
+        json!({"changes":"important","minSeverity":"high"})
+    );
     assert_eq!(
         rendered["summary"],
         json!({"total":3,"withUnknowns":2,"withAddedAdvisories":2,
@@ -150,6 +208,22 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
     assert_eq!(reviews[0], reviews[2]);
     assert_eq!(reviews[1]["registry"], "go");
     let supported = &reviews[0];
+    assert_eq!(
+        supported["security"]["added"][0]["advisoryPublications"][0],
+        json!({
+            "advisoryId":"FIXTURE-1","originalId":"ORIGINAL","sourcePublisher":"OSV","url":"https://example.org/advisory/1"
+        })
+    );
+    let links =
+        &supported["security"]["transitive"]["introducedPackageDetails"][0]["advisoryPublications"];
+    assert_eq!(
+        supported["security"]["transitive"]["introducedPackageDetails"][0]["maxSeverityScore"]
+            .to_string(),
+        "8"
+    );
+    assert_eq!(supported["security"]["added"][0]["severity"], 7.5);
+    assert_eq!(links[0]["advisoryId"], "OTHER");
+    assert_eq!(links[2]["originalId"], "HIDDEN");
     assert_eq!(
         supported["unknowns"],
         json!(["Some checks are still running."])
@@ -180,7 +254,7 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
     );
     assert_eq!(
         supported["security"]["transitive"]["introducedPackageDetails"][0]["id"],
-        "npm:indirect"
+        "npm:工具箱"
     );
     assert_eq!(
         supported["dependencyIssues"]["introducedDuplicates"],
@@ -198,58 +272,127 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
         supported["changelog"]["entries"][0],
         json!({"version":null,"detailSource":"changelog_file","body":"Original notes","headline":"Notes"})
     );
-    for absent in ["statements", "riskCoverage", "sampledEntries", "analysis"] {
-        assert!(supported["changelog"].get(absent).is_none());
-    }
-    assert!(supported.get("latestVersion").is_none());
-    assert!(
-        supported["security"]["introduced"][0]
-            .get("advisoryPublications")
-            .is_none()
+    let log = &supported["changelog"];
+    assert_eq!(log["riskCoverage"]["unitsNoImpact"], 4);
+    assert_eq!(log["statements"]["selection"], "important");
+    assert_eq!(log["statements"]["coverage"][0]["statementsNotAssessed"], 1);
+    let item = &log["statements"]["items"][0];
+    assert_eq!(item["fullText"], "Remove old interface.");
+    assert_eq!(item["classification"]["tierConfidence"], 0.95);
+    assert_eq!(item["context"]["fullText"], "Before upgrading");
+    assert_eq!(
+        log["statements"]["coverage"][0]["generation"]["status"],
+        "generated"
     );
-
+    assert_eq!(log["statements"]["items"][0]["commits"], json!(["abc"]));
+    assert_eq!(log["statements"]["items"][0]["commitsOmitted"], 1);
+    assert_eq!(log["analysis"][0]["version"], "1.5");
+    assert_eq!(supported["migrationGuides"][0]["label"], "Moving to v2");
+    assert_eq!(supported["latestVersion"], "3.0.0");
+    assert!(reviews[1].get("latestVersion").is_none());
     for (syntax, advisory_action, changelog_action) in [
         (
             UpgradeReviewSyntax::Cli,
-            "pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
-            "pkg changelog npm:@fixture/example@1.0.0..2.0.0 --changes important",
+            "githits pkg vulns npm:@fixture/example@1.0.0 --scope unknown",
+            "githits pkg changelog npm:@fixture/example@1.5",
         ),
         (
             UpgradeReviewSyntax::Mcp,
             r#"pkg_vulns target="npm:@fixture/example@1.0.0" advisory_scope="unknown""#,
-            r#"pkg_changelog target="npm:@fixture/example@1.0.0..2.0.0" changes="important""#,
+            r#"pkg_changelog {"target":"npm:@fixture/example@1.5"}"#,
         ),
     ] {
+        for width in [40, 80] {
+            let text = outcome.text(UpgradeReviewTextOptions {
+                syntax,
+                width,
+                color: false,
+                verbose: true,
+            });
+            let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
+            for version in ["1.0.0", "2.0.0"] {
+                assert_eq!(
+                    words.matches(&format!("{version}: {sentence}")).count(),
+                    2,
+                    "{text}"
+                );
+            }
+            assert!(
+                words.contains("FIXED-1: 1.0.0: GitHub's reviewed advisory"),
+                "{words}"
+            );
+            assert!(!words.contains("future_reason"));
+            assert!(
+                words.contains("direct matches:") && words.contains("transitive matches:"),
+                "{words}"
+            );
+            assert!(
+                words.contains("Filter severity >= high Security assessment unavailable"),
+                "{words}"
+            );
+        }
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,
             color: false,
             verbose: true,
-            changelog_action: true,
         });
         let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(text.starts_with("Upgrade review - 3 packages\n"));
         assert!(!text.contains('\x1b'));
-        assert!(words.contains(
-            "Classification coverage and ranking are unavailable. Rows follow input order."
-        ));
-        assert!(words.contains("Statement evidence and classification coverage are unavailable."));
-        assert!(words.contains(advisory_action));
-        assert!(words.contains(&format!(
-            "See {changelog_action} for standalone changelog evidence."
-        )));
-        assert!(words.contains("Changes filter: important (statement evidence unavailable)."));
-        assert!(!words.contains("Use verbose for full per-package evidence."));
+        assert!(words.contains("FIXTURE-1 high(7.5) [1,2]"));
+        assert!(words.contains("Advisories: FIXTURE-1 [2], OTHER [1]"));
+        assert_eq!(text.matches("https://example.org/advisory/1").count(), 1);
+        assert!(words.contains("ORIGINAL (OSV), THIRD (custom)"));
+        assert!(words.contains("HIDDEN [3]"));
+        assert_eq!(text.matches("https://example.org/3").count(), 1);
+        assert!(words.contains("1 require action (+2 uncertain)"));
+        assert!(words.contains("[!removal] Remove old"));
+        assert!(
+            words.contains("Migration guide available at https://example.org/v2 (Moving to v2)")
+        );
+        let detail = text
+            .rsplit("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
+            .next()
+            .unwrap();
+        assert!(
+            detail.find("Unknown evidence").unwrap()
+                < detail.find("Migration guide available").unwrap()
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Try: {advisory_action}"))
+        );
+        assert!(
+            text.lines()
+                .any(|line| line == format!("    Please retry later with {changelog_action}"))
+        );
+        assert!(words.contains("current vulnerabilities: Some checks are still running."));
+        assert!(!text.contains("vulnerability_checks_incomplete"));
+        assert!(words.contains("Selection: important | 1 matching statements of 8 parsed."));
+        assert!(!words.contains("Use verbose for full per-package quotes and evidence."));
         let compact = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 54,
             color: false,
             verbose: false,
-            changelog_action: false,
         });
-        assert!(compact.contains("  Use verbose for full per-package evidence."));
-        assert!(!compact.contains(changelog_action));
-        assert!(text.contains("    - npm:indirect@3.0.0 affected=1 high(7.5)\n"));
+        let compact_words = compact.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(compact_words.contains("Full evidence:"));
+        assert!(!compact.contains("Remove old"));
+        assert!(compact_words.contains(advisory_action));
+        assert!(compact_words.contains("GitHits hasn't checked"));
+        assert!(compact_words.contains("Migration guide available"));
+        assert!(compact_words.contains("1 of 8 match important"));
+        assert!(text.contains("    - npm:工具箱@3.0.0 | 2 affected, highest 8 high\n"));
+        let narrow = outcome.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 48,
+            color: false,
+            verbose: true,
+        });
+        assert!(narrow.contains("    - npm:工具箱@3.0.0\n      2 affected, highest 8 high\n"));
         assert!(text.contains("    - ... +2 more not returned by backend page"));
         assert_eq!(
             text.matches("npm:@fixture/example 1.0.0 -> 2.0.0 (major)")
@@ -265,37 +408,86 @@ async fn projects_security_and_changelog_evidence_without_synthesizing_classific
     }
 }
 
+fn risk(confident: u32, uncertain: u32) -> Value {
+    json!({"versions_classified":1,"versions_not_assessed":0,"versions_without_notes":0,
+        "versions_unparseable":0,"items_no_impact":4,"items_must_act_confident":confident,
+        "items_must_act_ambiguous":uncertain,"items_should_know_confident":0,
+        "items_should_know_ambiguous":0,"items_unclassified":0})
+}
+
 #[tokio::test]
 async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
     let mut confirmed = review("pypi", "sample", "1", "2");
+    confirmed["latest_version"] = json!("3.0.0");
+    confirmed["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    confirmed["security"]["transitive"] = json!({
+        "current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty
+    });
     confirmed["security"]["target"] = json!({
         "version": "2", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3,
         "advisories": [
             {"id": "MEDIUM-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": []},
-            {"id": "HIGH-ON-TARGET", "aliases": [], "severity_label": "high", "fixed_in": []},
-            {"id": "MALICIOUS-ON-TARGET", "aliases": [], "is_malicious": true, "fixed_in": []}
+            {"id": "HIGH-ON-TARGET", "assessment_reasons":["reviewed_fix_disagreement"], "aliases": [], "severity":null, "severity_label": "high", "fixed_in": []},
+            {"id": "MALICIOUS-ON-TARGET", "summary":"🐛".repeat(141), "aliases": [], "is_malicious": true, "fixed_in": []}
         ]
     });
     confirmed["security"]["unchanged"] =
         json!([{"id": "UNVERIFIED-ON-TARGET", "aliases": [], "severity": 10, "fixed_in": []}]);
     let mut partial = review("pypi", "sample", "1", "3");
+    partial["latest_version"] = Value::Null;
+    partial["unknown_details"] = json!([{"section":"target_vulnerabilities","code":"vulnerability_checks_incomplete","message":"Check CVE-2022-24999."}]);
     partial["security"]["target"] = json!({
         "version": "3", "assessment_status": "unknown", "affected_count": 0,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 0, "advisories": []
     });
+    partial["lifecycle"] = json!({"current":null,"target":{
+        "upstream_support":{"product":"Sample","line":"3","version":"3","scope":"Security",
+        "status":"unknown","ends_on":null,"stale":false,"security_evidence":[],
+        "gaps":[{"source":"https://example.org/support","reason":"schedule_unavailable"}]},
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false}
+    }});
+    let reason = "The publisher recommends ".repeat(8);
+    for side in ["current", "target"] {
+        confirmed["lifecycle"][side] = json!({
+            "findings":[], "content_safety":{"filtered":false},
+            "retained_warnings":[{"classification":"legacy_unclassified","reason":format!("{reason}{side}")}]
+        });
+    }
+    confirmed["risk_coverage"] = risk(0, 5);
+    partial["risk_coverage"] = risk(1, 0);
+    partial["risk_coverage"]["versions_without_notes"] = json!(1);
+    partial["migration_guides"] =
+        json!([{"url":"https://example.org/guide","label":"Migration guide"}]);
+    for row in [&mut confirmed, &mut partial] {
+        row["changelog_statements"] = json!({"total_count":9,"matching_count":5,"coverage":[
+            {"version":"2","status":"classified","statements_total":9,"statements_assessed":9,
+            "statements_not_assessed":0,"statements_no_impact":4,"statements_unclassified":0}]});
+    }
+    partial["changelog_statements"]["coverage"]=json!((1..=9).rev().map(|n|json!({"version":n.to_string(),"status":"not_assessed","statements_total":1,"statements_assessed":0,"statements_not_assessed":1,"statements_no_impact":0,"statements_unclassified":0})).collect::<Vec<_>>());
+    for index in [0, 6] {
+        partial["changelog_statements"]["coverage"][index]["generation"] =
+            json!({"status":"pending","reason":"budget"});
+    }
+    partial["changelog_statements"]["coverage"][8]["generation"] =
+        json!({"status":"not_generated","reason":"unavailable"});
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total": 2, "reviews": [confirmed, partial]}),
         expected_pairs: vec![("pypi", "sample", "1", "2"), ("pypi", "sample", "1", "3")],
         expected_fields: &[
             DirectSecurityPublications,
+            Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
-            Changelog,
+            StatementCoverage,
+            RiskCoverage,
+            MigrationGuides,
             TransitiveSecurity,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let outcome = input(json!({"packages": [
@@ -307,15 +499,73 @@ async fn compact_text_ranks_confirmed_target_advisories_and_keeps_coverage() {
         width: 72,
         color: false,
         verbose: false,
-        changelog_action: false,
     };
     let text = outcome.text(options);
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains(&format!(
+        "Open on target: MALICIOUS-ON-TARGET malicious {}... HIGH-ON-TARGET high GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected. +1 more confirmed",
+        "🐛".repeat(137)
+    )));
+    assert!(words.find("sample 1 -> 3").unwrap() < words.find("sample 1 -> 2").unwrap());
+    assert!(words.contains("Migration guide available at https://example.org/guide"));
+    assert!(words.contains("0 require action (+5 uncertain)"));
+    assert!(words.contains("1 without notes"));
+    assert!(words.contains("1 not confirmed fixed"));
+    assert!(text.contains("Target coverage incomplete"));
+    assert!(text.contains("Check CVE-2022-24999."));
+    assert!(!text.contains("vulnerability_checks_incomplete"));
+    assert!(text.contains("Target coverage incomplete\n    assessment incomplete"));
     assert!(words.contains(
-        "Open on target: MALICIOUS-ON-TARGET malicious, HIGH-ON-TARGET high (+1 more confirmed)"
+        "Current: unconfirmed Target: Sample 3 schedule unavailable Source: example.org"
     ));
-    assert!(words.contains("1 without a verified fix"));
-    assert!(words.contains("target: assessment incomplete"));
+    assert!(!words.contains("deprecation unknown"));
+    let payload = outcome.json();
+    assert_eq!(payload["reviews"][0]["latestVersion"], "3.0.0");
+    assert!(payload["reviews"][1].get("latestVersion").is_none());
+    assert_eq!(
+        payload["reviews"][0]["security"]["targetExamples"][0]["summary"],
+        format!("{}...", "🐛".repeat(137))
+    );
+    assert!(words.contains("Transitive: incomplete | 0 -> 0 confirmed affected packages"));
+    assert_eq!(
+        payload["reviews"][0]["security"]["transitive"]["coverageIncomplete"],
+        true
+    );
+    assert_eq!(
+        payload["reviews"][1]["security"]["target"]["coverageIncomplete"],
+        true
+    );
+    let analysis = &payload["reviews"][1]["changelog"]["analysis"];
+    assert_eq!(analysis.as_array().unwrap().len(), 3);
+    assert_eq!(analysis[1]["count"], 2);
+    assert_eq!(
+        analysis[1]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert_eq!(analysis[2]["reason"], "unavailable");
+    assert!(analysis[2].get("retry").is_none());
+    assert!(words.contains("GitHits couldn't queue or confirm commit analysis."));
+    assert!(words.contains("Commit-based changelog analysis was unavailable."));
+    assert!(!words.contains("(unavailable)"));
+    assert_eq!(analysis[0]["count"], 9);
+    assert_eq!(analysis[0]["lastVersion"], "1");
+    assert_eq!(
+        analysis[0]["retry"]["mcp"]["arguments"]["target"],
+        "pypi:sample@3"
+    );
+    assert!(words.contains("9 releases"));
+    assert!(words.contains("Releases:"));
+
+    assert!(text.contains("Current registry notice"));
+    assert!(text.contains("Target registry notice"));
+    assert!(!text.contains("Registry notice for both releases"));
+    let pair = &payload["reviews"][1]["lifecycle"];
+    assert!(pair.get("current").is_none());
+    assert_eq!(pair["target"]["upstreamSupport"]["endsOn"], Value::Null);
+    assert_eq!(
+        pair["target"]["upstreamSupport"]["gaps"][0]["reason"],
+        "SCHEDULE_UNAVAILABLE"
+    );
     assert_eq!(text.matches("Open on target:").count(), 1);
     assert!(!text.contains("MEDIUM-ON-TARGET"));
     assert!(!text.contains("UNVERIFIED-ON-TARGET"));
@@ -338,18 +588,18 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         "version": "3.1.23", "assessment_status": "affected", "affected_count": 3,
         "unknown_count": 0, "non_affecting_count": 0, "all_count": 3, "deprecated": false,
         "advisories": [
-            {"id": "THIRD-ON-TARGET", "aliases": [], "severity_label": "low", "fixed_in": [],
+            {"id": "THIRD-ON-TARGET", "summary":"Hidden title", "aliases": [], "severity_label": "low", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": "THIRD-ON-TARGET", "source": "osv", "advisory_url": "https://example.test/hidden"}
              ]},
-            {"id": ID, "aliases": [], "severity_label": "high", "fixed_in": [],
+            {"id": ID, "summary":" Multipart\nparser \x1b[31mDoS\x1b[0m ", "aliases": [], "severity_label": "high", "fixed_in": [],
              "advisory_publications": [
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://fixture@example.test/invalid"},
                 {"advisory_id": ID, "source": "github_project", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": URL},
                 {"advisory_id": ID, "source": "osv", "advisory_url": "https://example.test/alternate"}
              ]},
-            {"id": "SECOND-ON-TARGET", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
+            {"id": "SECOND-ON-TARGET", "summary":"No summary available", "aliases": [], "severity": 6.9, "severity_label": "medium", "fixed_in": [],
              "advisory_publications": [{"advisory_id": "SECOND-ORIGINAL", "source": "custom", "advisory_url": URL}]}
         ]
     });
@@ -368,11 +618,14 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         ],
         expected_fields: &[
             DirectSecurityPublications,
+            Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
-            Changelog,
+            StatementCoverage,
+            RiskCoverage,
+            MigrationGuides,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let mut batch = json!({"skip_transitive_security": true, "packages": [
@@ -385,26 +638,39 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
         .run(&api)
         .await
         .unwrap();
+    let payload = outcome.json();
+    let examples = &payload["reviews"][0]["security"]["targetExamples"];
+    assert_eq!(examples[0]["summary"], "Multipart parser DoS");
+    assert_eq!(examples[0]["severityLabel"], "high");
+    assert!(examples[0].get("severity").is_none());
+    assert!(examples[1].get("summary").is_none());
+    assert_eq!(examples.as_array().unwrap().len(), 2);
     for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
         let text = outcome.text(UpgradeReviewTextOptions {
             syntax,
             width: 72,
             color: false,
             verbose: false,
-            changelog_action: false,
         });
         let (body, footer) = text.split_once("Advisory sources\n").unwrap();
         let (first, second) = body.split_once("rubygems:rack 3.1.22 -> 3.1.24").unwrap();
-        let preview = first.split_once("Open on target: ").unwrap().1;
+        let preview = first.split_once("Open on target:").unwrap().1;
         let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert_eq!(
-            preview,
-            format!("{ID} high [1], SECOND-ON-TARGET medium(6.9) [1] (+1 more confirmed)")
-        );
+        assert!(preview.starts_with(&format!(
+            "{ID} high [1] Multipart parser DoS SECOND-ON-TARGET medium(6.9) [1] +1 more confirmed"
+        )));
+        assert!(!text.contains("Hidden title"));
+        assert!(!text.contains("No summary available"));
         assert!(!second.contains("Open on target:"));
         assert_eq!(text.matches(URL).count(), 1);
         assert_eq!(
-            footer.split_whitespace().collect::<Vec<_>>().join(" "),
+            footer
+                .split("Full evidence:")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
             format!("[1] {ID} (GITHUB_PROJECT), SECOND-ORIGINAL (custom) - {URL}"),
         );
     }
@@ -413,11 +679,15 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
     let verbose_api = Fixture {
         calls: AtomicUsize::new(0),
         expected_fields: &[
-            DirectSecurity,
+            DirectSecurityAllPublications,
+            Lifecycle,
             DirectDependencies,
             TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
         ],
         ..api
     };
@@ -430,18 +700,72 @@ async fn compact_rack_batch_links_only_confirmed_target_advisories() {
 }
 
 #[tokio::test]
-async fn text_mode_omits_bodies_and_respects_optional_groups() {
+async fn pub_uses_the_standard_upgrade_review_selection() {
+    let mut row = review("pub", "http", "1.2.0", "1.2.1");
+    row["version_delta"] = json!("patch");
     let api = Fixture {
         calls: AtomicUsize::new(0),
-        response: json!({"total":1,"reviews":[review("crates","sample","1","2")]}),
-        expected_pairs: vec![("crates", "sample", "1", "2")],
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
         expected_fields: &[
-            DirectSecurity,
+            DirectSecurityPublications,
+            Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
         ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    let report = input(
+        json!({"registry":"pub","package_name":"http","current_version":"1.2.0",
+        "target_version":"1.2.1","skip_transitive_security":true}),
+    )
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    assert_eq!(report.json()["reviews"][0]["registry"], "pub");
+    for syntax in [UpgradeReviewSyntax::Mcp, UpgradeReviewSyntax::Cli] {
+        assert!(
+            report
+                .text(UpgradeReviewTextOptions {
+                    syntax,
+                    width: 80,
+                    color: false,
+                    verbose: false
+                })
+                .contains("pub:http 1.2.0 -> 1.2.1 (patch)")
+        );
+    }
+}
+
+#[tokio::test]
+async fn text_mode_omits_bodies_and_respects_optional_groups() {
+    let mut row = review("crates", "sample", "1", "2");
+    let notice = json!({"findings":[{"kind":"yanked","scope":"release","source":"registry","reason_codes":[],"reason":"Publisher warning"}],
+        "retained_warnings":[],"content_safety":{"filtered":true}});
+    row["lifecycle"] = json!({"current":notice,"target":notice});
+    row["security"]["target"] = json!({"version":"2","deprecated":true,"assessment_status":"unknown","affected_count":0,"unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]});
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("crates", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let projected = input(
@@ -458,9 +782,13 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
         width: 54,
         color: false,
         verbose: false,
-        changelog_action: false,
     });
-    assert!(text.contains("Statement evidence and classification coverage"));
+    assert!(text.contains("Registry notice for both releases"));
+    assert_eq!(text.matches("Yanked: Publisher warning").count(), 1);
+    assert!(text.contains("Publisher text filtered."));
+    assert!(!text.contains("Deprecation"));
+    assert!(text.contains("Direct: unknown -> 0 affected"));
+    assert!(text.contains("No release coverage available"));
     assert!(!text.contains("pkg_changelog"));
     let projected = projected.json();
     assert!(projected.get("filter").is_none());
@@ -472,19 +800,257 @@ async fn text_mode_omits_bodies_and_respects_optional_groups() {
 }
 
 #[tokio::test]
+async fn verbose_review_explains_filtered_generated_statements() {
+    let mut row = review("npm", "sample", "1", "3");
+    row["risk_coverage"]["versions_without_notes"] = json!(1);
+    row["risk_coverage"]["versions_unparseable"] = json!(1);
+    row["risk_coverage"]["items_no_impact"] = json!(2);
+    row["changelog_statements"] = json!({
+        "total_count":2,"matching_count":0,"items":[],
+        "coverage":[
+            {"version":"3","status":"without_notes","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0},
+            {"version":"2","status":"unparseable","generation":{"status":"generated"},
+                "statements_total":1,"statements_assessed":1,"statements_not_assessed":0,
+                "statements_no_impact":1,"statements_unclassified":0}
+        ]
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "3")],
+        expected_fields: &[
+            DirectSecurityAllPublications,
+            Lifecycle,
+            DirectDependencies,
+            TransitiveDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "actionable",
+        expected_severity: None,
+    };
+    let report = input(json!({
+        "registry":"npm","package_name":"sample","current_version":"1","target_version":"3",
+        "skip_transitive_security":true,"verbose":true,"changes":"actionable"
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let text = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 54,
+            color: false,
+            verbose: true,
+        });
+        assert_eq!(
+            text.matches("No statements match this filter.").count(),
+            2,
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn verifies_selected_items_and_excerpts_only_non_action_quotes() {
+    let quote = "界".repeat(241);
+    let mut row = review("npm", "sample", "1", "2");
+    row["risk_coverage"] = risk(1, 0);
+    row["risk_coverage"]["items_no_impact"] = json!(0);
+    row["risk_coverage"]["items_should_know_confident"] = json!(1);
+    row["changelog_statements"] = json!({"total_count":2,"matching_count":2,"coverage":[
+        {"version":"2","status":"classified","statements_total":2,"statements_assessed":2,
+        "statements_not_assessed":0,"statements_no_impact":0,"statements_unclassified":0}],
+        "items":[]});
+    let request = json!({"registry":"npm","package_name":"sample","current_version":"1",
+        "target_version":"2","skip_transitive_security":true,"changes":"all"});
+    let fixture = |row: &Value| Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("npm", "sample", "1", "2")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "all",
+        expected_severity: None,
+    };
+    for (position, tier) in ["must_act", "should_know"].iter().enumerate() {
+        let item = json!({"version":"2","source":"changelog_file","url":"https://example.test/notes","position":position,"source_index":0,"source_position":position,
+            "heading":"Storage","context":{"heading":"Connections","text":"Upgrade first","text_truncated":false},
+            "text":quote,"text_truncated":true,"classification":{"tier":tier,"ambiguous":true,
+                "model":"fixture","formulation":"v1"}});
+        row["changelog_statements"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(item);
+    }
+    let report = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&row))
+        .await
+        .unwrap();
+    let options = UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Cli,
+        width: 80,
+        color: false,
+        verbose: false,
+    };
+    let text = report.text(options);
+    assert!(
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Storage Connections Upgrade first")
+    );
+    for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+        let nested = report.text(UpgradeReviewTextOptions {
+            syntax,
+            width: 40,
+            verbose: true,
+            ..options
+        });
+        assert!(
+            nested.contains("\n    Changelog:\n    https://example.test/notes\n      Storage\n")
+                && nested.contains("\n      * "),
+            "{nested}"
+        );
+    }
+
+    assert_eq!(text.matches(&quote).count(), 1);
+    assert!(text.contains(&format!("{}...", "界".repeat(240))));
+    assert!(text.contains("Excerpt; use verbose"));
+    assert!(text.contains("--verbose --json"));
+    assert_eq!(
+        report
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .matches(&quote)
+            .count(),
+        2
+    );
+    let mut narrow = row.clone();
+    narrow["changelog_statements"]["items"][0]["classification"] =
+        json!({"tier":"no_impact","ambiguous":false,"model":"fixture","formulation":"v1"});
+    narrow["changelog_statements"]["items"][0]["text"] = json!("Authentication changed.");
+    let narrow = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&narrow))
+        .await
+        .unwrap();
+    let smallest = narrow.text(UpgradeReviewTextOptions {
+        width: 20,
+        verbose: true,
+        ..options
+    });
+    assert!(smallest.contains("    * Authentication\n"), "{smallest}");
+    let mut long = row.clone();
+    long["risk_coverage"]["items_should_know_confident"] = json!(6);
+    let block = &mut long["changelog_statements"];
+    for field in ["total_count", "matching_count"] {
+        block[field] = json!(7);
+    }
+    for field in ["statements_total", "statements_assessed"] {
+        block["coverage"][0][field] = json!(7);
+    }
+    block["items"] = Value::Array(
+        (0..7)
+            .map(|pos| {
+                let mut item = row["changelog_statements"]["items"][usize::from(pos != 6)].clone();
+                item["position"] = json!(pos);
+                item["source_position"] = json!(pos);
+                item["text"] = json!(format!("Evidence {pos}"));
+                item
+            })
+            .collect(),
+    );
+    let larger = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&long))
+        .await
+        .unwrap();
+    let preview = larger.text(options);
+    assert!(preview.contains("+5 more matching changes"));
+    assert!(preview.contains("Evidence 6"));
+    assert!(!preview.contains("Evidence 5"));
+    assert_eq!(preview.matches("Evidence ").count(), 2);
+    assert!(
+        larger
+            .text(UpgradeReviewTextOptions {
+                verbose: true,
+                ..options
+            })
+            .contains("Evidence 5")
+    );
+    row["changelog_statements"]["items"][1]["classification"]["tier"] = json!("unknown");
+    let unknown = input(request.clone())
+        .prepare()
+        .unwrap()
+        .run(&fixture(&row))
+        .await
+        .unwrap();
+    assert!(unknown.text(options).contains("[unknown, uncertain]"));
+    assert_eq!(
+        unknown.json()["reviews"][0]["changelog"]["statements"]["changeExamples"][1]["classification"]
+            ["tier"],
+        "unknown"
+    );
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!([
+            row["changelog_statements"]["items"][0],
+            row["changelog_statements"]["items"][0]
+        ]),
+    ] {
+        row["changelog_statements"]["items"] = invalid;
+        let error = input(request.clone())
+            .prepare()
+            .unwrap()
+            .run(&fixture(&row))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code, "PROTOCOL_ERROR");
+    }
+}
+
+#[tokio::test]
 async fn rejects_an_inconsistent_batch_count() {
     let api = Fixture {
         calls: AtomicUsize::new(0),
         response: json!({"total":2,"reviews":[review("npm","sample","1","2")]}),
         expected_pairs: vec![("npm", "sample", "1", "2")],
         expected_fields: &[
-            DirectSecurity,
+            DirectSecurityPublications,
+            Lifecycle,
             DirectDependencies,
-            TransitiveDependencies,
             Compatibility,
             Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
             TransitiveSecurity,
         ],
+        expected_changes: "focused",
         expected_severity: None,
     };
     let outcome = input(
@@ -514,7 +1080,7 @@ fn rejects_invalid_addressing_before_request() {
     for (value, message) in [
         (
             json!({}),
-            "Package upgrade review requires either packages[] or registry, package_name, current_version, and target_version.",
+            "Package upgrade review requires target (with from and to, or a range such as npm:zod@4.3.6..4.4.3); registry, package_name, current_version and target_version; or packages[].",
         ),
         (
             override_row("registry", " FOO "),
@@ -554,13 +1120,342 @@ fn rejects_invalid_addressing_before_request() {
         ),
         (
             json!({"registry":"pub","package_name":"http","current_version":"1.1.0","target_version":"v1.2.0"}),
-            "Package upgrade review is unavailable for the pub registry.",
+            "Invalid target_version 'v1.2.0': it looks like a git tag. Use the canonical package version without a leading 'v' (for example '1.2.0').",
         ),
     ] {
         let Err(error) = input(value).prepare() else {
             panic!("expected rejection")
         };
         assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(error.message, message);
+    }
+}
+
+#[tokio::test]
+async fn upgrade_support_ignores_terminal_controls_during_layout() {
+    let mut row = review("crates", "sample", "1", "2");
+    let product = "\x1b[31mSample\x1b[0m";
+    row["lifecycle"]["current"] = json!({
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":product,"line":"1","version":"1","scope":"Security",
+            "status":"end_of_life","ends_on":"2025-01-01","stale":false,"gaps":[],"security_evidence":[]}
+    });
+    row["lifecycle"]["target"] = json!({
+        "findings":[],"retained_warnings":[],"content_safety":{"filtered":false},
+        "upstream_support":{"product":"Sample","line":"2","version":"2","scope":"Security",
+        "status":"supported","ends_on":null,"stale":false,"gaps":[],"security_evidence":[],
+        "status_evidence":[{"status":"supported","source":"https://example.org/info","observed_at":"2026-12-16","authority":"publisher","method":"manual"}]}
+    });
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[row]}),
+        expected_pairs: vec![("crates", "sample", "1", "2")],
+        expected_changes: "focused",
+        expected_severity: None,
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+            TransitiveSecurity,
+        ],
+    };
+    let report=input(json!({"registry":"crates","package_name":"sample","current_version":"1","target_version":"2"}))
+        .prepare().unwrap().run(&api).await.unwrap();
+    let text = report.text(UpgradeReviewTextOptions {
+        syntax: UpgradeReviewSyntax::Cli,
+        width: 40,
+        color: false,
+        verbose: false,
+    });
+    assert_eq!(
+        report.json()["reviews"][0]["lifecycle"]["current"]["upstreamSupport"]["product"],
+        product
+    );
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Target: Sample 2 supported"), "{words}");
+    assert!(words.contains("Source: example.org"));
+    assert!(!words.contains("observed 2026-12-16"));
+    assert!(!words.contains("date unknown"));
+    assert!(words.contains("for the current release."));
+    assert!(text.contains("  Current: Sample 1 ended 2025-01-01\n"));
+}
+
+#[tokio::test]
+async fn bundled_software_uses_direct_security_and_keeps_unknowns() {
+    let pair = json!({"registry":"pypi","package_name":"sample","current_version":"1","target_version":"2"});
+    let mut row = review("pypi", "sample", "1", "2");
+    row["security"]["bundled_components"] = json!([
+        {"component":"OpenSSL","current_versions":["3.3.1"],"target_versions":["3.5.10"],"fixed_count":22,"unchanged_count":0,"introduced_count":0,"target_affected_count":0},
+        {"component":"Other","current_versions":["1"],"target_versions":null,"fixed_count":0,"unchanged_count":11,"introduced_count":0,"target_affected_count":null},
+        {"component":"Mixed","current_versions":["1"],"target_versions":["2"],"fixed_count":0,"unchanged_count":1,"introduced_count":1,"target_affected_count":1},
+        {"component":"New","current_versions":[],"target_versions":["2","3"],"fixed_count":0,"unchanged_count":0,"introduced_count":1,"target_affected_count":12},
+        {"component":"Removed","current_versions":["1"],"target_versions":[],"fixed_count":0,"unchanged_count":1,"introduced_count":0,"target_affected_count":0}
+    ]);
+    let mut other = review("npm", "other", "1", "2");
+    for verbose in [false, true] {
+        other["security"]["bundled_components"] = if verbose { json!([]) } else { Value::Null };
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":2,"reviews":[row,other]}),
+            expected_pairs: vec![("pypi", "sample", "1", "2"), ("npm", "other", "1", "2")],
+            expected_fields: if verbose {
+                &[
+                    DirectSecurityAllPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    TransitiveDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                ]
+            } else {
+                &[
+                    DirectSecurityPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    Compatibility,
+                    StatementCoverage,
+                    RiskCoverage,
+                    MigrationGuides,
+                ]
+            },
+            expected_changes: "focused",
+            expected_severity: None,
+        };
+        let outcome=input(json!({"packages":[pair,{"registry":"npm","package_name":"other","current_version":"1","target_version":"2"}],"skip_transitive_security":true,"verbose":verbose})).prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        let rows = &data["reviews"][0]["security"]["bundledComponents"];
+        assert_eq!(
+            rows[1],
+            json!({"component":"Other","currentVersions":["1"],"targetVersions":null,"fixedCount":0,"notAddressedCount":11,"introducedCount":0,"targetAffectedCount":null})
+        );
+        assert_eq!(rows[3]["targetAffectedCount"], 12);
+        let other_security = &data["reviews"][1]["security"];
+        if verbose {
+            assert_eq!(other_security["bundledComponents"], json!([]));
+        } else {
+            assert!(other_security.get("bundledComponents").is_none());
+        }
+        for syntax in [UpgradeReviewSyntax::Cli, UpgradeReviewSyntax::Mcp] {
+            let text = outcome.text(UpgradeReviewTextOptions {
+                syntax,
+                width: 100,
+                color: false,
+                verbose,
+            });
+            assert_eq!(text.matches("Bundled:").count(), 5);
+            assert!(text.contains("Bundled: OpenSSL 3.3.1 -> 3.5.10: 0 affected | 22 fixed"));
+            assert!(text.contains("New none found -> 2, 3: 12 affected | 1 added"));
+            assert!(text.contains("Removed 1 -> none found: 0 affected | 1 not confirmed fixed"));
+            assert!(
+                text.contains(
+                    "Other 1 -> unknown: affected count unknown | 11 not confirmed fixed"
+                )
+            );
+            assert!(text.contains("Mixed 1 -> 2: 1 affected | 1 added | 1 not confirmed fixed"));
+            assert!(!text.contains("0 introduced"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn filtered_upgrade_qualifies_direct_and_dependency_counts() {
+    let mut row = review("npm", "ws", "8.20.0", "8.20.1");
+    row["unknown_details"] = json!([{"section":"transitive_security","code":"transitive_dependencies_unresolved","message":"Dependency graph incomplete."}]);
+    for (side, version, status) in [
+        ("current", "8.20.0", "affected"),
+        ("target", "8.20.1", "non_affecting"),
+    ] {
+        row["security"][side] = json!({"version":version,"assessment_status":status,"affected_count":0,
+          "unknown_count":0,"non_affecting_count":0,"all_count":0,"advisories":[]});
+    }
+    let empty = json!({"entries":[],"total_count":0,"truncated":false});
+    row["security"]["target"]["all_count"] = json!(1);
+    row["security"]["target"]["non_affecting_count"] = json!(1);
+    row["security"]["transitive"] = json!({"current_affected":0,"target_affected":0,"introduced_packages":[],"fixed_packages":[],
+        "introduced_package_details":empty,"fixed_package_details":empty,"still_affected_package_details":empty});
+    for verbose in [false, true] {
+        let api = Fixture {
+            calls: AtomicUsize::new(0),
+            response: json!({"total":1,"reviews":[row]}),
+            expected_pairs: vec![("npm", "ws", "8.20.0", "8.20.1")],
+            expected_fields: if verbose {
+                &[
+                    DirectSecurityAllPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    TransitiveDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurityPublications,
+                ]
+            } else {
+                &[
+                    DirectSecurityPublications,
+                    Lifecycle,
+                    DirectDependencies,
+                    Compatibility,
+                    Changelog,
+                    StatementClassification,
+                    RiskCoverage,
+                    MigrationGuides,
+                    TransitiveSecurity,
+                ]
+            },
+            expected_changes: "focused",
+            expected_severity: Some(VulnerabilitySeverity::Critical),
+        };
+        let outcome = input(json!({"registry":"npm","package_name":"ws","current_version":"8.20.0","target_version":"8.20.1","min_severity":"critical","verbose":verbose})).prepare().unwrap().run(&api).await.unwrap();
+        let data = outcome.json();
+        assert_eq!(
+            data[if verbose { "filter" } else { "checks" }]["minSeverity"],
+            "critical"
+        );
+        let security = &data["reviews"][0]["security"];
+        assert_eq!(security["current"]["assessmentStatus"], "AFFECTED");
+        assert!(security["target"].get("assessmentStatus").is_none());
+        for (syntax, flag) in [
+            (UpgradeReviewSyntax::Cli, "--min-severity"),
+            (UpgradeReviewSyntax::Mcp, "min_severity"),
+        ] {
+            for width in [40, 80] {
+                let text = outcome.text(UpgradeReviewTextOptions {
+                    syntax,
+                    width,
+                    verbose,
+                    color: false,
+                });
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains("Current: This version is affected, but no finding matches the severity filter."),"{text}");
+                assert!(
+                    text.contains("Target: No affected finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(
+                    text.contains("Dependency check incomplete. No confirmed dependency finding matches the severity filter."),
+                    "{text}"
+                );
+                assert!(text.contains(&format!(
+                    "Lower {flag} to see lower ratings, or omit it to include unrated findings."
+                )));
+                assert!(
+                    !text.contains("0 affected")
+                        && !text.contains("0 confirmed affected")
+                        && !text.contains("Current: AFFECTED")
+                        && !text.contains("0 still affected"),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn accepts_the_code_diff_style_target_form() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({
+        "target":"pub:http","from":"1.2.0","to":"1.2.1","skip_transitive_security":true,
+        "packages":[{"registry":"","package_name":"","current_version":"","target_version":""}]
+    }))
+    .prepare()
+    .unwrap()
+    .run(&api)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn accepts_the_pkg_changelog_style_range_target() {
+    let api = Fixture {
+        calls: AtomicUsize::new(0),
+        response: json!({"total":1,"reviews":[review("pub", "http", "1.2.0", "1.2.1")]}),
+        expected_pairs: vec![("pub", "http", "1.2.0", "1.2.1")],
+        expected_fields: &[
+            DirectSecurityPublications,
+            Lifecycle,
+            DirectDependencies,
+            Compatibility,
+            Changelog,
+            StatementClassification,
+            RiskCoverage,
+            MigrationGuides,
+        ],
+        expected_changes: "focused",
+        expected_severity: None,
+    };
+    input(json!({"target":"pub:http@1.2.0..1.2.1","skip_transitive_security":true}))
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn rejects_invalid_target_forms_with_the_shared_messages() {
+    for (value, message) in [
+        (
+            json!({"target":"npm:zod","from":"4.3.6","to":"4.4.3","registry":"npm"}),
+            "Pass one form: target, registry/package_name/current_version/target_version, or packages[].",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"zod","from":"4.3.6","to":"4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.3.6..4.4.3","from":"4.3.6"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1...2"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@1@2..3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod@4.4.3"}),
+            "target must be a package such as npm:zod with from and to, or a range such as npm:zod@4.3.6..4.4.3.",
+        ),
+        (
+            json!({"target":"npm:zod","from":"4.3.6"}),
+            "to is required.",
+        ),
+    ] {
+        let Err(error) = input(value).prepare() else {
+            panic!("expected an argument error for {message}");
+        };
         assert_eq!(error.message, message);
     }
 }

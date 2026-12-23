@@ -28,7 +28,7 @@ pub(crate) struct CodeDiffArgs {
     second: Option<String>,
     /// Repository-relative glob after --.
     third: Option<String>,
-    /// Public GitHub, GitLab, or Codeberg repository URL.
+    /// Full HTTPS URL for a public repository.
     #[arg(long)]
     repo_url: Option<String>,
     /// Emit bounded patches (default).
@@ -70,7 +70,16 @@ impl CodeDiffArgs {
             let query = query?;
             let environment = Environment::from_env()?;
             let credential = environment.credential().await?;
-            query.run(&client(environment, credential)?).await
+            query
+                .run_for(
+                    &client(environment, credential)?,
+                    if self.json {
+                        Format::Json
+                    } else {
+                        Format::Text
+                    },
+                )
+                .await
         }
         .await;
         match result {
@@ -83,6 +92,7 @@ impl CodeDiffArgs {
             }
             Ok(result) => {
                 let output = result.terminal(CodeDiffTerminalOptions {
+                    width: crate::terminal::stderr_width(80),
                     color: crate::terminal::stdout_color(),
                     verbose: self.verbose,
                 });
@@ -194,7 +204,9 @@ pub(crate) async fn execute(input: CodeDiffMcpInput) -> Result<String, Failure> 
     let query = input.prepare()?;
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
-    let result = query.run(&client(environment, credential)?).await?;
+    let result = query
+        .run_for(&client(environment, credential)?, format)
+        .await?;
     Ok(match format {
         Format::Json => result.json().to_string(),
         Format::Text => result.mcp_text(),

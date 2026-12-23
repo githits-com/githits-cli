@@ -3,7 +3,9 @@
 use super::config::Inspection::{self, Status};
 use super::config::Selection;
 use super::config::file::Error as FileError;
-use super::{Action, Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
+use super::{
+    Action, Available, Catalog, Host, Method, Paths, Profile, Route, Scope, Shape, config,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::io;
@@ -32,6 +34,9 @@ pub enum State {
 #[derive(Debug)]
 pub enum FailedCheck {
     Codex,
+    CodexPluginTimeout {
+        marketplace: String,
+    },
     Pi(PathBuf, Scope),
     File {
         path: PathBuf,
@@ -48,6 +53,45 @@ pub struct Scan {
     pub available: Option<Available>,
     pub file_error: Option<FileError>,
     pub config_path: Option<std::path::PathBuf>,
+    /// Enabled host plugin that already provides GitHits.
+    pub plugin: Option<String>,
+    /// Setup uses Pi's built-in MCP client instead of pi-mcp-adapter.
+    pub pi_native: bool,
+}
+
+impl Scan {
+    /// Keep discovery and transport, but take all diagnostics from the active file.
+    pub(super) fn recheck_project_file(
+        &self,
+        id: &str,
+        route: &Route<'_>,
+        mode: Selection,
+    ) -> Self {
+        let result = inspect_file(id, route, Some(mode));
+        Self {
+            profile: self.profile,
+            available: self.available.clone(),
+            state: State::Checked(result.inspection.check()),
+            failed_check: result.failure,
+            file_error: result.issue,
+            config_path: Some(route.path.clone()),
+            local_alias: None,
+            command_alias: None,
+            plugin: None,
+            pi_native: false,
+        }
+    }
+
+    /// The sign-in step for Pi's built-in MCP client. Other setups use their
+    /// host's standard step.
+    pub(super) fn sign_in(&self) -> Option<String> {
+        if !self.pi_native {
+            return None;
+        }
+        let command = self.available.as_ref()?.command.as_ref()?;
+        let pi = super::report::pi_executable(&command.to_string_lossy());
+        Some(format!("Run `{pi} mcp login GitHits`."))
+    }
 }
 
 struct ProbeResult {
@@ -67,6 +111,21 @@ impl Catalog {
         requested: Option<Profile>,
         action: Action,
     ) -> Scan {
+        self.scan_host_with(id, paths, scope, requested, action, true)
+            .await
+    }
+
+    /// `reuse_plugins` is off for post-setup verification, which checks the
+    /// entry setup just wrote rather than a plugin that could mask a failed write.
+    pub(super) async fn scan_host_with(
+        &self,
+        id: &str,
+        paths: &Paths<'_>,
+        scope: Scope,
+        requested: Option<Profile>,
+        action: Action,
+        reuse_plugins: bool,
+    ) -> Scan {
         let host = &self.hosts[id];
         let profile = requested.unwrap_or(Profile::Local);
         let available = self.availability(id, paths).await;
@@ -79,30 +138,68 @@ impl Catalog {
             available,
             file_error: None,
             config_path: None,
+            plugin: None,
+            pi_native: false,
         };
         let Some(available) = &scan.available else {
             return scan;
         };
-        let Some(route) = self.route(host, paths, scope, profile) else {
+        let Some(mut route) = self.route(host, paths, scope, profile) else {
             scan.state = State::Unsupported;
             return scan;
         };
+        if let Some(other) = route.conflicting_path {
+            scan.failed_check = Some(FailedCheck::File {
+                path: route.path.clone(),
+                detail: Some(config::file::Diagnostic::Locations(other.clone())),
+            });
+            scan.config_path = Some(route.path);
+            scan.file_error = Some(FileError::Locations(other));
+            scan.state = State::Checked(Check::ProbeFailed);
+            return scan;
+        }
+        // Reuse an enabled GitHits plugin unless --local asks for direct stdio.
+        // Removal never consults plugins, so uninstall checks only its own entry.
+        let consult_plugins = reuse_plugins
+            && scope == Scope::User
+            && action == Action::Install
+            && requested != Some(Profile::Local);
+        if consult_plugins
+            && id == "claude-code"
+            && let Some(binary) = available
+                .command
+                .as_deref()
+                .and_then(Path::to_str)
+                .or(host.binary.as_deref())
+            && let Some(plugin) = claude_plugin(binary).await
+        {
+            scan.plugin = Some(plugin);
+            scan.profile = Profile::Remote;
+            scan.state = State::Checked(Check::Configured);
+            scan.config_path = Some(route.path);
+            return scan;
+        }
         // Pi's adapter is shared by both transports. A missing adapter
         // must not change the transport picked from a working MCP file.
-        let adapter = if route.method == Method::Composite {
-            Some(
-                pi_adapter(
-                    available
-                        .command
-                        .as_deref()
-                        .expect("Pi discovery resolves its command"),
-                    scope,
-                )
-                .await,
-            )
-        } else {
-            None
-        };
+        // Uninstall only edits the file, so it never runs Pi.
+        let mut adapter = None;
+        if action == Action::Install && route.method == Method::Composite {
+            let command = available
+                .command
+                .as_deref()
+                .expect("Pi discovery resolves its command");
+            let check = pi_adapter(command, scope).await;
+            // An installed adapter keeps its config. Without one, newer Pi needs
+            // only a config entry; older versions still get the adapter.
+            if check == Check::NotConfigured && self.pi_native.available(command).await {
+                scan.pi_native = true;
+                route = self
+                    .scanned_route(host, paths, scope, profile, true)
+                    .expect("same scope as adapter route");
+            } else {
+                adapter = Some(check);
+            }
+        }
         let mode = (action == Action::Install).then_some(if requested.is_none() {
             Selection::Preserve
         } else {
@@ -110,6 +207,28 @@ impl Catalog {
         });
         let mut result = probe(id, host, paths, &route, mode).await;
         let initial = result.inspection.check();
+        // The checkout file shadows Copilot's committed entry for teammates,
+        // even when the host isn't installed on this machine.
+        if action == Action::Install
+            && requested.is_none()
+            && scope == Scope::Project
+            && matches!(id, "claude-code" | "pi")
+            && !scan.pi_native
+            && initial == Check::NotConfigured
+            && result.issue.is_none()
+            && let Some(host) = self.hosts.get("github-copilot-cli")
+            && let Some(copilot) = self.route(host, paths, scope, Profile::Remote)
+            && matches!(
+                inspect_file("github-copilot-cli", &copilot, mode).inspection,
+                Status(Check::Configured)
+                    | Inspection::Alias {
+                        exact_hosted: true,
+                        ..
+                    }
+            )
+        {
+            scan.profile = Profile::Remote;
+        }
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(
@@ -138,7 +257,7 @@ impl Catalog {
                 || (requested.is_none() && (initial == Check::NonCanonical || codex_lookup)))
         {
             let remote = self
-                .route(host, paths, scope, Profile::Remote)
+                .scanned_route(host, paths, scope, Profile::Remote, scan.pi_native)
                 .expect("same scope as local route");
             let alternate = probe(id, host, paths, &remote, mode).await;
             if (requested.is_none()
@@ -152,6 +271,20 @@ impl Catalog {
                 ))
                 || (!codex_lookup && alternate.inspection == Status(Check::Configured))
             {
+                scan.profile = Profile::Remote;
+                result = alternate;
+            } else if id == "pi"
+                && (scope == Scope::User || scan.pi_native)
+                && alternate.inspection.check() == Check::NonCanonical
+                && file(
+                    id,
+                    &Route {
+                        shape: Shape::Url,
+                        ..remote
+                    },
+                ) == Check::Configured
+            {
+                // The adapter and native forms add different options to a hosted entry.
                 scan.profile = Profile::Remote;
                 result = alternate;
             } else if (codex_miss
@@ -193,6 +326,28 @@ impl Catalog {
             (Some(Check::NotConfigured), Check::Configured) => Check::NotConfigured,
             (_, check) => check,
         });
+        // A direct entry or diagnostic takes priority over the account plugin.
+        if consult_plugins
+            && id == "codex-cli"
+            && scan.file_error.is_none()
+            && scan.state == State::Checked(Check::NotConfigured)
+        {
+            match self.codex_plugin.enabled(host, paths).await {
+                Ok(true) => {
+                    scan.plugin = Some("GitHits".into());
+                    scan.profile = Profile::Remote;
+                    scan.state = State::Checked(Check::Configured);
+                }
+                Err(super::ProbeError::Timeout) => {
+                    scan.failed_check = Some(FailedCheck::CodexPluginTimeout {
+                        marketplace: self.codex_plugin.marketplace.clone(),
+                    });
+                    scan.state = State::Checked(Check::ProbeFailed);
+                }
+                // Older Codex versions may not support plugin inventory.
+                Ok(false) | Err(super::ProbeError::Unavailable) => {}
+            }
+        }
         scan
     }
 }
@@ -307,17 +462,121 @@ async fn probe(
         };
     }
 
-    inspect_file(id, route, mode.filter(|_| route.directory_url.is_none()))
+    let mut result = inspect_file(id, route, mode.filter(|_| route.directory_url.is_none()));
+    // A lossy read can prove absence for removal, never authorize a write.
+    // Use the command's own name matching (in particular Claude's exact key).
+    if mode.is_none()
+        && route.method == Method::Cli
+        && matches!(result.issue, Some(FileError::InvalidUtf8))
+        && let Ok(bytes) = std::fs::read(&route.path)
+        && matches!(
+            config::inspect(
+                id == "claude-code",
+                route,
+                &String::from_utf8_lossy(&bytes),
+                None
+            ),
+            Ok(Status(Check::NotConfigured))
+        )
+    {
+        result.inspection = Status(Check::NotConfigured);
+        result.issue = None;
+        result.failure = None;
+    }
+    result
+}
+
+/// Bound for `claude plugin list --json`; a slow probe falls back to direct setup.
+const CLAUDE_PLUGIN_PROBE_TIMEOUT_MS: u64 = 10_000;
+
+pub(super) async fn claude_plugin(binary: &str) -> Option<String> {
+    let mut cmd = super::probe_command(binary);
+    cmd.args(["plugin", "list", "--json"]);
+    let output =
+        super::output("claude-code", "plugin", cmd, CLAUDE_PLUGIN_PROBE_TIMEOUT_MS).await?;
+    output
+        .status
+        .success()
+        .then(|| parse_claude_plugin(&String::from_utf8_lossy(&output.stdout)))
+        .flatten()
+}
+
+/// The id of an enabled user-scope Claude Code plugin whose MCP server is the
+/// hosted GitHits endpoint. Plugin names and marketplaces vary by install
+/// source, so the match uses the declared server URL.
+pub(super) fn parse_claude_plugin(stdout: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(stdout).ok()?;
+    value.as_array()?.iter().find_map(|plugin| {
+        let id = plugin["id"].as_str().filter(|id| !id.is_empty())?;
+        if plugin["enabled"] != true || plugin["scope"] != "user" {
+            return None;
+        }
+        plugin["mcpServers"]
+            .as_object()?
+            .values()
+            .any(|server| server["url"].as_str().is_some_and(hosted_url))
+            .then(|| id.to_owned())
+    })
+}
+
+fn hosted_url(url: &str) -> bool {
+    let expected = crate::auth::DEFAULT_MCP_URL.trim_end_matches('/');
+    url.strip_prefix(expected)
+        .is_some_and(|rest| rest.is_empty() || rest == "/")
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
+    let args = ["mcp", "get", route.server_name, "--json"];
+    Some(codex_status(
+        &codex_probe(host, paths, &args, "check", 10_000)
+            .await
+            .ok()?,
+    ))
+}
+
+impl super::CodexPlugin {
+    async fn enabled(&self, host: &Host, paths: &Paths<'_>) -> Result<bool, super::ProbeError> {
+        let args = [
+            "plugin",
+            "list",
+            "--marketplace",
+            &self.marketplace,
+            "--json",
+        ];
+        let output = codex_probe(host, paths, &args, "plugin", 5_000).await?;
+        Ok(output.status.success() && self.matches_inventory(&output.stdout))
+    }
+
+    fn matches_inventory(&self, stdout: &[u8]) -> bool {
+        let Ok(value) = serde_json::from_slice::<Value>(stdout) else {
+            return false;
+        };
+        value["installed"].as_array().is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry["marketplaceName"] == self.marketplace
+                    && entry["source"]["source"] == "remote"
+                    && entry["source"]["id"] == self.source_id
+                    && entry["installed"] == true
+                    && entry["enabled"] == true
+            })
+        })
+    }
+}
+
+async fn codex_probe(
+    host: &Host,
+    paths: &Paths<'_>,
+    args: &[&str],
+    phase: &str,
+    timeout_ms: u64,
+) -> Result<Output, super::ProbeError> {
+    use super::ProbeError::Unavailable;
     let cwd = tempfile::Builder::new()
         .prefix("githits-init-probe-")
         .tempdir()
-        .ok()?;
-    let mut cmd = super::probe_command(host.binary.as_deref()?);
-    cmd.args(["mcp", "get", route.server_name, "--json"])
-        .current_dir(cwd.path());
+        .map_err(|_| Unavailable)?;
+    let mut cmd = super::probe_command(host.binary.as_deref().ok_or(Unavailable)?);
+    cmd.args(args).current_dir(cwd.path());
     if let Some(home) = (paths.variable)("CODEX_HOME").filter(|s| !s.is_empty()) {
         cmd.env(
             "CODEX_HOME",
@@ -328,10 +587,29 @@ async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Chec
             },
         );
     }
-    let output = super::output("codex-cli", "check", cmd, 10_000).await;
+    let output = super::probe_output("codex-cli", phase, codex_output(cmd), timeout_ms).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
-    Some(codex_status(&output?))
+    output
+}
+
+async fn codex_output(mut cmd: Command) -> io::Result<Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // Dropping cmd.exe alone leaves the shim's child holding the output
+        // pipes open. Tokio waits for those blocking reads during shutdown.
+        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = CommandWrap::from(cmd)
+            .wrap(JobObject)
+            .wrap(KillOnDrop)
+            .spawn()?;
+        Box::into_pin(child.wait_with_output()).await
+    }
+    #[cfg(not(windows))]
+    cmd.kill_on_drop(true).output().await
 }
 
 fn codex_status(output: &Output) -> Check {
@@ -376,33 +654,48 @@ pub(super) fn pi_command(command: &Path) -> Command {
     }
 }
 
-const GLOBAL_SETTINGS_WARNING: &str = "Warning (package command, global settings):";
-
-pub(super) enum PiListFailure {
-    Command,
-    Settings,
-}
-
 pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
-    inspect_pi(command, scope)
-        .await
-        .unwrap_or(Check::ProbeFailed)
-}
-
-pub(super) async fn inspect_pi(command: &Path, scope: Scope) -> Result<Check, PiListFailure> {
     let mut cmd = pi_command(command);
     cmd.arg("list");
-    let output = super::output("pi", "check", cmd, 5_000)
+    super::output("pi", "check", cmd, 5_000)
         .await
-        .ok_or(PiListFailure::Command)?;
-    match pi_status(&output, cfg!(windows), scope) {
-        Check::ProbeFailed
-            if String::from_utf8_lossy(&output.stderr).contains(GLOBAL_SETTINGS_WARNING) =>
-        {
-            Err(PiListFailure::Settings)
-        }
-        Check::ProbeFailed => Err(PiListFailure::Command),
-        status => Ok(status),
+        .map_or(Check::ProbeFailed, |output| {
+            pi_status(&output, cfg!(windows), scope)
+        })
+}
+
+impl super::PiNative {
+    /// Unknown versions report false, so setup keeps the adapter used for older Pi.
+    async fn available(&self, command: &Path) -> bool {
+        let mut cmd = pi_command(command);
+        cmd.arg("--version");
+        super::output("pi", "version", cmd, 5_000)
+            .await
+            .is_some_and(|output| {
+                output.status.success()
+                    && self.supports(&format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    ))
+            })
+    }
+
+    /// Whether `pi --version` output names a release with built-in MCP support.
+    fn supports(&self, output: &str) -> bool {
+        static ESCAPE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+        static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^(?:pi\s+)?v?([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+]\S+)?$").unwrap()
+        });
+        ESCAPE
+            .replace_all(output, "")
+            .lines()
+            .find_map(|line| VERSION.captures(line.trim()))
+            .is_some_and(|version| {
+                let part = |index: usize| version[index].parse::<u64>().unwrap_or(u64::MAX);
+                (part(1), part(2)) >= self.since
+            })
     }
 }
 
@@ -431,7 +724,7 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
         .lines()
         .take_while(|line| scope == Scope::Project || *line != "Project packages:")
         .any(|line| ADAPTER.is_match(line));
-    let global_error = stderr.contains(GLOBAL_SETTINGS_WARNING);
+    let global_error = stderr.contains("Warning (package command, global settings):");
     let project_error = stderr.contains("Warning (package command, project settings):");
     if listed {
         Check::Configured
@@ -495,6 +788,30 @@ mod tests {
     }
 
     #[test]
+    fn native_pi_mcp_requires_a_known_release() {
+        let native = Catalog::load().pi_native;
+        for output in [
+            "0.99.0",
+            "pi 0.99.1\n",
+            "v1.0.0",
+            "\x1b[1m0.100.0\x1b[0m",
+            "Update available\n0.99.0-beta.1",
+        ] {
+            assert!(native.supports(output), "{output}");
+        }
+        for output in [
+            "",
+            "0.98.9",
+            "0.9.99",
+            "node 22.1.0",
+            "0.98.0\n1.0.0",
+            "0.99",
+        ] {
+            assert!(!native.supports(output), "{output}");
+        }
+    }
+
+    #[test]
     fn project_settings_error_does_not_hide_the_user_list() {
         let mut output = Output {
             status: std::process::ExitStatus::from_raw(0),
@@ -525,6 +842,30 @@ mod tests {
         assert!(super::windows_command_missing(&output));
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
         assert_eq!(pi_status(&output, true, Scope::User), Configured);
+    }
+
+    #[test]
+    fn codex_requires_an_enabled_install_from_the_official_remote_source() {
+        let plugin = Catalog::load().codex_plugin;
+        let entry = serde_json::json!({
+            "marketplaceName": "openai-curated-remote",
+            "source": {"source":"remote","id":"plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"},
+            "installed": true, "enabled": true
+        });
+        let matches = |entry: &Value| {
+            let list = serde_json::json!({"installed":[null,entry]});
+            plugin.matches_inventory(list.to_string().as_bytes())
+        };
+        assert!(matches(&entry));
+        for field in ["enabled", "installed", "marketplaceName", "source"] {
+            let mut other = entry.clone();
+            other[field] = Value::Bool(false);
+            assert!(!matches(&other));
+        }
+        let mut other = entry;
+        other["source"]["id"] = Value::String("githits".into());
+        assert!(!matches(&other));
+        assert!(!plugin.matches_inventory(b"invalid"));
     }
 
     #[test]
@@ -593,6 +934,46 @@ mod tests {
                 stderr: stderr.as_bytes().to_vec(),
             };
             assert_eq!(codex_status(&result), expected);
+        }
+    }
+
+    #[test]
+    fn claude_plugin_requires_an_enabled_user_plugin_serving_hosted_githits() {
+        let list = |entry: serde_json::Value| serde_json::json!([entry]).to_string();
+        let plugin = |enabled: bool, scope: &str, url: &str| {
+            serde_json::json!({
+                "id": "githits@claude-plugins-official",
+                "scope": scope,
+                "enabled": enabled,
+                "mcpServers": {"renamed": {"type": "http", "url": url}},
+            })
+        };
+        for url in ["https://mcp.githits.com", "https://mcp.githits.com/"] {
+            assert_eq!(
+                parse_claude_plugin(&list(plugin(true, "user", url))).as_deref(),
+                Some("githits@claude-plugins-official")
+            );
+        }
+        for (enabled, scope, url) in [
+            (false, "user", "https://mcp.githits.com"),
+            (true, "project", "https://mcp.githits.com"),
+            (true, "local", "https://mcp.githits.com"),
+            (true, "user", "https://mcp-dev.githits.com"),
+            (true, "user", "https://mcp.githits.com.example"),
+            (true, "user", "https://mcp.githits.com/x"),
+        ] {
+            assert_eq!(
+                parse_claude_plugin(&list(plugin(enabled, scope, url))),
+                None
+            );
+        }
+        let other = serde_json::json!([
+            {"id": "agents-md@builtin", "scope": "user", "enabled": true},
+            plugin(true, "user", "https://mcp.githits.com"),
+        ]);
+        assert!(parse_claude_plugin(&other.to_string()).is_some());
+        for output in ["", "not json", "{}", "[1, null]"] {
+            assert_eq!(parse_claude_plugin(output), None);
         }
     }
 }

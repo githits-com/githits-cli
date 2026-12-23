@@ -118,17 +118,23 @@ impl DiscoveryError {
     }
 }
 
+// A throttled response can have a stalled or incomplete body.
+fn check_throttle(response: &reqwest::Response) -> Result<(), Failure> {
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        return Err(crate::rate_limited(
+            "Too many GitHits sign-in requests.",
+            response,
+        ));
+    }
+    Ok(())
+}
+
 pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, DiscoveryError> {
     let discovery = discovery_url(mcp_url).map_err(DiscoveryError::Failed)?;
     let started = Instant::now();
     let request_error = |error| DiscoveryError::Failed(network_error(error, started));
     let response = http.get(discovery).send().await.map_err(request_error)?;
-    if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        return Err(DiscoveryError::Failed(crate::rate_limited(
-            "Too many GitHits sign-in requests.",
-            &response,
-        )));
-    }
+    check_throttle(&response).map_err(DiscoveryError::Failed)?;
     if !response.status().is_success() {
         return Err(DiscoveryError::Status(response.status()));
     }
@@ -153,32 +159,34 @@ pub(super) async fn discover(http: &Client, mcp_url: &str) -> Result<Endpoints, 
     })
 }
 
-pub(super) async fn refresh(
+pub(super) async fn prepare_refresh(
     mcp_url: &str,
     client: &ClientRegistration,
     refresh_token: &str,
-) -> Result<RefreshedToken, RefreshError> {
+) -> Result<reqwest::RequestBuilder, RefreshError> {
     let http = transport()?;
     let endpoint = discover(&http, mcp_url)
         .await
         .map_err(DiscoveryError::refresh_failure)?
         .token;
+    Ok(http.post(endpoint).form(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", client.client_id.as_str()),
+        ("client_secret", client.client_secret.as_str()),
+        ("refresh_token", refresh_token),
+    ]))
+}
+
+pub(super) async fn refresh(
+    request: reqwest::RequestBuilder,
+) -> Result<RefreshedToken, RefreshError> {
     let started = Instant::now();
-    let response = http
-        .post(endpoint)
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", client.client_id.as_str()),
-            ("client_secret", client.client_secret.as_str()),
-            ("refresh_token", refresh_token),
-        ])
+    let response = request
         .send()
         .await
         .map_err(|error| network_error(error, started))?;
     let status = response.status();
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(crate::rate_limited("Too many GitHits sign-in requests.", &response).into());
-    }
+    check_throttle(&response)?;
     if status == StatusCode::GATEWAY_TIMEOUT {
         return Err(timeout_error().into());
     }
@@ -239,6 +247,7 @@ impl Endpoints {
             .send()
             .await
             .map_err(|error| network_error(error, started))?;
+        check_throttle(&response)?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();
@@ -289,6 +298,7 @@ impl Endpoints {
             .send()
             .await
             .map_err(|error| network_error(error, started))?;
+        check_throttle(&response)?;
         let status = response.status();
         if !status.is_success() {
             let bytes = response.bytes().await.unwrap_or_default();

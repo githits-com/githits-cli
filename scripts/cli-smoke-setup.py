@@ -13,6 +13,11 @@ import threading
 from contextlib import ExitStack
 from pathlib import Path
 
+_PI = json.loads((Path(__file__).resolve().parents[1] / "crates/githits/data/init-hosts.json").read_text())["piAdapter"]
+PI_ADAPTER_INSTALL = f"{_PI['package']}@{_PI['version']}"
+
+from parallel_cases import each_case, run_groups
+
 
 def exchange(writer, reader, tty_input):
     def send(method, params, request_id=None):
@@ -136,9 +141,11 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
         home = Path(root)
         agent = home / (".codeium/windsurf" if "--local" in args else ".cursor")
         agent.mkdir(parents=True)
-        config = home / ".mcp.json"
+        cwd = home / "project" if "--project" in args else home
+        config = cwd / ".mcp.json"
         original = '{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}'
         if "--project" in args:
+            cwd.mkdir()
             config.write_text(original)
         env = {
             "HOME": root, "PATH": root, "XDG_CONFIG_HOME": root,
@@ -149,13 +156,13 @@ def cancel_prompt(cli, args, prompts, expected, status=0, telemetry=False):
         if telemetry:
             env["GITHITS_TELEMETRY"] = "1"
         master, slave = terminal(stack)
-        with subprocess.Popen([*cli, *args], cwd=root, env=env, stdin=slave,
+        with subprocess.Popen([*cli, *args], cwd=cwd, env=env, stdin=slave,
                               stdout=slave, stderr=subprocess.PIPE) as child:
             slave.close()
             try:
                 output = b""
                 for prompt, answer in [*prompts, (expected, None)]:
-                    while prompt not in output:
+                    while prompt not in (output if answer is not None else b" ".join(output.split())):
                         assert select.select([master], [], [], 10)[0], prompt
                         chunk = master.read(4096)
                         assert chunk, prompt
@@ -334,11 +341,27 @@ def compare_init(commands):
             compare("--detect-agents " + flags)
             return json.loads(compare("--detect-agents --json " + flags))
 
+        before_version = snapshot()
+        for cli in commands:
+            # Native root --version includes the binary name. Both clients
+            # print just the version when invoked through setup or removal.
+            version = subprocess.check_output([*cli, "--version"], env=env, cwd=project).strip().removeprefix(b"githits ")
+            for command in ("init", "init uninstall", "uninstall"):
+                for flags in ("--version", "-V", "-Vy", "-Vh", "--bad -V", "--yes --version", "--port --version"):
+                    args = [*cli, *command.split(), *flags.split()]
+                    assert subprocess.check_output(args, env=env, cwd=project).strip() == version, args
+                    assert snapshot() == before_version, args
+            for command in ("init uninstall", "uninstall"):
+                help_text = subprocess.check_output([*cli, *command.split(), "extra", "--help"], env=env, cwd=project)
+                assert b"--keep-guidance" in help_text and b"diagnostic" not in help_text
+        for flags in ("-- --version", "-- --local --json", "uninstall -- --json", "--install-agents --json bad more"):
+            compare(flags)
+
         for flags in ("", "--project --local --no-guidance", "--yes", "-y --remote --project",
                       "--json", "--remote --local --json", "--yes --detect-agents",
                       "--detect-agents --install-agents cursor --json", "--install-agents",
                       "--detect-agents --port x --json", "--bad --json", "bad",
-                      "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
+                      "--project uninstal --yes", "bad --detect-agents --json", "bad --json", "bad extra --json", "--detect-agents --remot", "--detect-agents --remote=1 --json",
                       "--detect-agents --foo=bar", "--detect-agents --port --json",
                       "--bad -- --json", "--bad --port", "--bad --json --port",
                       "--detect-agents --bad --install-agents", "--verison", "-yxz",
@@ -355,10 +378,13 @@ def compare_init(commands):
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
         cursor = home / ".cursor/mcp.json"
-        if os.name != "nt":
-            write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
-            unchanged = compare("--install-agents cursor --no-guidance", tty=True)
+        write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+        for tty in ([False] if os.name == "nt" else [False, True]):
+            unchanged = compare("--install-agents cursor --no-guidance", tty=tty)
             assert b"No MCP changes were needed" in unchanged
+            assert b"Grok Build (Cursor)" in unchanged and b"/mcps" in unchanged, unchanged
+            assert b"grok inspect" in unchanged, unchanged
+            assert b"agent mcp login GitHits" in unchanged, unchanged
         write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--no-guidance")
@@ -514,14 +540,11 @@ def compare_init(commands):
         print(f"PASS native init comparisons ({count} cases)")
 
 
-    compare_install(commands)
-
-
 def compare_install(commands):
     """Run each side from its own empty agent home, including repeated calls."""
     import difflib
 
-    def run_install(cli, ids, flags, scenario, structured):
+    def run_install(cli, ids, flags, scenario, structured, now):
         with tempfile.TemporaryDirectory() as root:
             base = Path(root).resolve()
             home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
@@ -561,6 +584,7 @@ def compare_install(commands):
             if scenario in ("pi-warning", "pi-recheck"):
                 path = binaries / "pi"
                 path.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.98.0; exit 0; fi
 if [ "$1" != list ]; then echo unexpected > "$HOME/installed"; exit 1; fi
 if [ -f "$HOME/listed" ]; then
     echo 'Warning (package command, global settings): read failed' >&2
@@ -572,6 +596,19 @@ echo checked > "$HOME/listed"
                 path.chmod(0o755)
                 if scenario == "pi-warning":
                     (home / "listed").touch()
+            if scenario == "pi-native":
+                stub = binaries / "pi"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.99.0; fi
+if [ "$1" = install ]; then echo unexpected > "$HOME/installed"; fi
+exit 0
+""")
+                stub.chmod(0o755)
+                if selected == home:
+                    # Hosted entry left by an earlier adapter setup.
+                    config = home / ".pi/agent/mcp.json"
+                    config.parent.mkdir(parents=True)
+                    config.write_text('{"mcpServers":{"other":{},"GitHits":{"url":"https://mcp.githits.com","lifecycle":"eager","directTools":true}}}')
             if scenario in ("pi-file", "pi-late-file", "pi-late-encoding"):
                 config = home / ".pi/agent/mcp.json"
                 config.parent.mkdir(parents=True)
@@ -667,7 +704,7 @@ fi
                 stub_pi_project(binaries)
             if scenario == "probe":
                 env["CODEX_HOME"] = ".codex-dev"
-            if scenario in ("probe", "codex", "verify-codex", "late-cursor"):
+            if scenario in ("probe", "codex", "verify-codex", "codex-missing", "late-cursor"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
 if [ "$1" = --version ]; then echo "codex fixture"; exit 0; fi
@@ -684,6 +721,8 @@ fi
                     stub.write_text(stub.read_text().replace("then echo configured", """then echo '{private-sentinel' > "$HOME/.cursor/mcp.json"; echo configured"""))
                 if scenario == "verify-codex":
                     stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if [ -f "$HOME/installed" ]; then exit 2;'))
+                if scenario == "codex-missing":
+                    stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if false; then'))
                 stub.chmod(0o755)
             if scenario == "alternate-codex":
                 (home / ".codex").mkdir()
@@ -710,6 +749,12 @@ echo '{"name":"githits","transport":{"type":"streamable_http"}}'
                 env["GITHITS_API_TOKEN"] = "   "
             if scenario == "line-break":
                 env["GITHITS_API_TOKEN"] = "x\ny"
+            if scenario in ("blank", "line-break") and structured:
+                status = subprocess.run([*cli, "auth", "status"], env=env, cwd=cwd,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+                assert status.returncode == 1 and not status.stdout, scenario
+                reason = "is set but empty" if scenario == "blank" else "contains a line break"
+                assert f"GITHITS_API_TOKEN {reason}" in " ".join(status.stderr.decode().split()), scenario
             if scenario == "invalid-utf8":
                 env["GITHITS_API_TOKEN"] = b"\xff"
             if scenario == "proxy":
@@ -762,6 +807,37 @@ if [ "$2" = add ]; then printf '\\377' > "$HOME/.claude.json"; fi
 exit 0
 """)
                 stub.chmod(0o755)
+            if scenario == "agy":
+                stub = binaries / ("agy.cmd" if os.name == "nt" else "agy")
+                stub.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
+                stub.chmod(0o755)
+            if scenario in ("codex-plugin", "codex-project", "codex-disabled", "codex-link"):
+                if scenario == "codex-link":
+                    (home / ".codex").mkdir()
+                    (home / ".codex/config.toml").symlink_to("missing.toml")
+                listing = json.dumps({"installed": [{
+                    "marketplaceName": "openai-curated-remote", "enabled": scenario != "codex-disabled", "installed": True,
+                    "source": {"source": "remote", "id": "plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"},
+                }]})
+                stub = binaries / ("codex.cmd" if os.name == "nt" else "codex")
+                missing = "Error: No MCP server named 'githits' found."
+                if os.name == "nt":
+                    stub.write_text('@echo off\nif "%~1"=="--version" exit /b 0\n'
+                                    f'if "%~2"=="get" (echo {missing} & exit /b 1)\n'
+                                    f'if "%~1"=="plugin" echo {listing}\n')
+                else:
+                    stub.write_text(f'#!/bin/sh\nif [ "$2" = get ]; then echo "{missing}"; exit 1; fi\n'
+                                    f'if [ "$1" = plugin ]; then echo \'{listing}\'; fi\n')
+                stub.chmod(0o755)
+            if scenario == "claude-plugin":
+                # An enabled plugin serves hosted GitHits; init must reuse it untouched.
+                stub = binaries / "claude"
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude.log"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             if scenario in ("verify", "command", "multiline"):
                 for agent in ("gemini", "claude"):
                     path = binaries / agent
@@ -804,6 +880,10 @@ from pathlib import Path
 args = sys.argv[1:]
 home, path = Path(os.environ["HOME"]), Path(os.environ["TARGET"])
 scenario = os.environ["CASE"]
+if args[:2] == ["plugin", "list"]:
+    # Init only reads Claude plugins; no fixture installs one.
+    print("[]")
+    sys.exit(0)
 with (home / "calls").open("a") as log:
     print(" ".join(args), file=log)
 servers = json.loads(path.read_text())["mcpServers"] if path.read_text().strip() else {}
@@ -812,7 +892,7 @@ if args[0] != "mcp":
         servers.pop("GitHits", None)
     if scenario == "alias-changed":
         servers["GitHits"]["timeout"] = 42
-    if scenario == "alias-unreadable" and (args[0] == "extensions" or args[1] == "marketplace"):
+    if scenario == "alias-unreadable" and args[0] == "extensions":
         path.unlink()
         path.mkdir()
         sys.exit(0)
@@ -853,8 +933,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
 """)
                 stub.chmod(0o755)
                 retry = None
-                cleanup = (["plugin uninstall githits", "plugin marketplace remove githits-plugins"]
-                           if claude else ["extensions uninstall githits"])
+                # Claude plugins are never removed; Gemini keeps legacy extension cleanup.
+                cleanup = [] if claude else ["extensions uninstall githits"]
                 remove = "mcp remove GitHits --scope user" if claude else "mcp remove --scope user GitHits"
             def snapshot():
                 return {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
@@ -862,6 +942,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
             runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2, "local-alias": 2, "custom-alias": 2}
+            if scenario == "codex-plugin" and "--no-guidance" not in flags:
+                runs[scenario] = 2
             if scenario in ("alias-repair", "alias-legacy", "alias-add-failure", "alias-exists", "alias-vanished"):
                 runs[scenario] = 2
             for run in range(runs.get(scenario, 1)):
@@ -975,11 +1057,17 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         assert (b"mcp remove" in proc.stdout) == removed
                     else:
                         changes = json.loads(proc.stdout)["outcomes"][0]["changes"]
-                        assert changes[2]["change"] == ("ran" if removed else "unchanged")
+                        assert changes[0]["change"] == ("ran" if removed else "unchanged")
                 if scenario in ("pi-warning", "pi-recheck"):
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario == "pi-native":
+                    config = cwd / ".pi/mcp.json" if selected == cwd else home / ".pi/agent/mcp.json"
+                    entry = json.loads(config.read_text())["mcpServers"]["GitHits"]
+                    assert entry == {"url": "https://mcp.githits.com", "exposure": "direct"}, entry
+                    assert proc.returncode == 0 and b"pi mcp login GitHits" in proc.stdout, proc.stdout
+                    assert not (home / "installed").exists() and not (cwd / ".mcp.json").exists()
                 if scenario in ("disabled-alias", "invalid-alias"):
                     assert proc.returncode == 1 and before == after
                     expected = b"Re-enable" if scenario == "disabled-alias" else b"Could not check Codex CLI"
@@ -989,7 +1077,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     if structured:
                         assert json.loads(proc.stdout)["guidance"]["message"] == "no selected tools need guidance"
                 if scenario in ("local-alias", "custom-alias"):
-                    assert proc.returncode == 0 and not (home / "added").exists()
+                    assert proc.returncode == 0 and not (home / "added").exists(), (
+                        ids, flags, scenario, run, proc.returncode, proc.stdout[-600:], proc.stderr[-300:])
                     data = config.read_text()
                     if codex:
                         assert data.count("[mcp_servers.") == 1 and '[mcp_servers.githits]' in data and 'command = "npx"' in data
@@ -1007,7 +1096,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 if scenario == "mixed-keys" and not structured:
                     assert proc.returncode == 0
                     lines = " ".join(proc.stdout.decode().split())
-                    for key, agent in [("GitHits", "Cursor"), ("githits", "Codex CLI")]:
+                    for key, agent in [("GitHits", "Grok Build (Cursor)"), ("githits", "Codex CLI")]:
                         assert f'Configured MCP server "{key}": remote MCP at https://mcp.githits.com for {agent}' in lines, lines
                 if scenario in ("repeated", "variants", "masked"):
                     if scenario == "variants" and ("--remote" in flags or "--local" in flags):
@@ -1041,10 +1130,42 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         if structured:
                             assert all(o["status"] == "already_configured" for o in json.loads(proc.stdout)["outcomes"])
                 if scenario in ("adapter", "adapter-key"):
-                    assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install npm:pi-mcp-adapter"]
+                    assert proc.returncode == 0 and (home / "installed").read_text().splitlines() == ["install " + PI_ADAPTER_INSTALL]
                     assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
                     path = str(config.relative_to(base))
                     assert (before[path] == after[path]) == (scenario == "adapter" or run == 1)
+                if scenario == "agy":
+                    config = cwd / ".agents/mcp_config.json"
+                    assert b"`/mcp` in agy" in proc.stdout
+                    assert proc.returncode == 0 and json.loads(config.read_text()) == {
+                        "mcpServers": {"GitHits": {"serverUrl": "https://mcp.githits.com"}}}
+                    assert set(after) - set(before) == {str(p.relative_to(base)) for p in (config.parent, config)}
+                if scenario in ("codex-project", "codex-disabled"):
+                    assert proc.returncode == 0 and b"ChatGPT" not in proc.stdout
+                    assert "https://mcp.githits.com" in (selected / ".codex/config.toml").read_text()
+                if scenario == "codex-link" and "--remote" in flags:
+                    assert proc.returncode == 1 and before == after
+                    assert b"missing.toml" in proc.stdout and b"ChatGPT" not in proc.stdout
+                elif scenario == "codex-link":
+                    # Preserve mode trusts a clean Codex CLI miss. The secondary
+                    # file read only checks for duplicate or repairable keys.
+                    assert proc.returncode == 0 and before == after and b"ChatGPT" in proc.stdout
+                if scenario == "codex-missing":
+                    calls = (home / "codex.log").read_text().splitlines()
+                    # Preserve mode checks plugins only before adding a direct server.
+                    assert proc.returncode == 1 and (home / "installed").exists(), calls
+                    assert sum(call.startswith("plugin list") for call in calls) == 1, calls
+                    assert calls[-1].startswith("mcp get"), calls
+                if scenario == "codex-plugin" and not structured:
+                    banner = b"GitHits MCP was already configured.\n\n"
+                    heading = b"  Complete sign-in in ChatGPT:"
+                    assert banner in proc.stdout and b"\n\n" + heading in proc.stdout
+                    assert b"\n\n\n" + heading not in proc.stdout
+                    if "--no-guidance" not in flags:
+                        assert banner + b"  GitHits skills in " in proc.stdout
+                        if run:
+                            assert before == after
+                    assert b"remote MCP at" not in proc.stdout
                 if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):
                     assert before == after and proc.returncode == 1
                 elif structured:
@@ -1079,6 +1200,19 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         message = value["outcomes"][0]["message"]
                         assert proc.returncode == 1 and "line 1, column" in message, message
                         assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
+                    if scenario == "codex-plugin":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 0 and outcome["status"] == "already_configured", value
+                        assert outcome["changes"] == [] and "GitHits plugin" in outcome["reason"]
+                        assert b"ChatGPT" in proc.stdout and b"codex mcp login" not in proc.stdout
+                        assert not (home / ".codex/config.toml").exists()
+                    if scenario == "claude-plugin":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 0 and outcome["status"] == "already_configured", value
+                        assert outcome["changes"] == [] and "githits@githits-plugins" in outcome["reason"]
+                    if scenario == "claude-plugin":
+                        calls = (home / "claude.log").read_text().splitlines()
+                        assert calls == ["plugin list --json"], calls
                     if scenario in ("blocked", "disabled", "verify", "probe", "command", "multiline", "verify-codex"):
                         assert proc.returncode == 1 and any(o["status"] == "failed" for o in value["outcomes"])
                 results.append((proc.returncode, normalize(proc.stdout), normalize(proc.stderr), after))
@@ -1097,6 +1231,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
         ("kiro", "--project --local --no-guidance", "variants"),
         ("kiro", "--project --remote --no-guidance", "variants"),
         ("kiro", "--project --local --no-guidance", "key"),
+        ("google-antigravity", "--project --remote --no-guidance", "agy"),
+        ("codex-cli", "--remote --no-guidance", "codex-plugin"),
+        ("codex-cli", "--remote", "codex-plugin"),
+        ("codex-cli", "--no-guidance", "codex-plugin"),
+        ("codex-cli", "--project --remote --no-guidance", "codex-project"),
+        ("codex-cli", "--remote --no-guidance", "codex-disabled"),
         ("kiro", "--project --remote --no-guidance", "key"),
         ("cursor", "--project --guidance", "guidance"),
         ("cursor", "--no-guidance --remote", "encoding"),
@@ -1116,6 +1256,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
     ]
     if os.name != "nt":
         cases.extend([("cline", "--no-guidance", "auth-file"),
+                      ("codex-cli", "--remote --no-guidance", "codex-link"),
+                      ("codex-cli", "--no-guidance", "codex-link"),
+                      ("codex-cli", "--no-guidance", "codex-missing"),
                       ("cline", "--no-guidance", "refresh-url"),
                       ("cline", "--no-guidance", "refresh-invalid-url"),
                       ("cline,cursor", "--no-guidance", "refresh-proxy"),
@@ -1140,6 +1283,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("amazon-q-cli", "", "q-conflict"),
                       ("cursor,codex-cli", "--remote --no-guidance", "mixed-keys"),
                       ("gemini-cli,claude-code", "--no-guidance", "verify"),
+                      ("claude-code", "--no-guidance", "claude-plugin"),
+                      ("claude-code", "--remote --no-guidance", "claude-plugin"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "command"),
                       ("gemini-cli,claude-code", "--no-guidance --remote", "multiline"),
                       ("codex-cli", "--no-guidance --local", "verify-codex"),
@@ -1153,6 +1298,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("pi", "--no-guidance", "pi-late-encoding"),
                       ("pi", "--local --no-guidance", "pi-warning"),
                       ("pi", "--local --no-guidance", "pi-recheck"),
+                      ("pi", "--no-guidance", "pi-native"),
+                      ("pi", "--project --remote --no-guidance", "pi-native"),
                       ("cursor", "--no-guidance", "symlink"),
                       ("cursor", "--no-guidance", "dangling"),
                       ("cursor", "--project --guidance", "guidance-link"),
@@ -1161,9 +1308,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("codex-cli", "--no-guidance --local", "codex")])
         for agent in ("claude-code", "gemini-cli"):
             cases.extend((agent, "--no-guidance", case) for case in (
-                "alias-repair", "alias-changed", "alias-stale", "alias-remove-failure", "alias-unreadable",
+                "alias-repair", "alias-stale", "alias-remove-failure",
                 "alias-add-failure", "alias-exists", "alias-extra", "alias-post-unreadable",
-                "alias-vanished", "alias-duplicate", "alias-conflict",
+                "alias-duplicate", "alias-conflict",
                 "alias-custom", "alias-local", "alias-disabled", "alias-malformed"))
             cases.extend([(agent, "--remote", "alias-custom"), (agent, "--local", "alias-local"),
                           (agent, "--remote --no-guidance", "alias-conflict"),
@@ -1172,6 +1319,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
                           (agent, "--remote --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-repair"),
                           (agent, "--local --no-guidance", "alias-add-failure")])
+        # These change the config during legacy cleanup, which only Gemini still runs.
+        cases.extend(("gemini-cli", "--no-guidance", case) for case in (
+            "alias-changed", "alias-unreadable", "alias-vanished"))
         cases.extend([("claude-code", "--no-guidance", "alias-post-invalid"),
                       ("gemini-cli", "--no-guidance", "alias-post-link"),
                       ("gemini-cli", "--no-guidance", "alias-post-encoding"),
@@ -1179,59 +1329,399 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("gemini-cli", "--no-guidance", "alias-blank")])
     # Node replaces invalid bytes before setup can inspect the environment.
     if os.name != "nt":
-        raw = run_install(commands[1], "cline", "--no-guidance", "invalid-utf8", True)[0]
+        raw = run_install(commands[1], "cline", "--no-guidance", "invalid-utf8", True, datetime.now(timezone.utc))[0]
         assert "not valid UTF-8" in json.loads(raw[1])["auth"]["reason"]
 
-    for ids, flags, scenario in cases:
-        for structured in (False, True):
-            now = datetime.now(timezone.utc)
-            expected, actual = [run_install(cli, ids, flags, scenario, structured) for cli in commands]
-            for i, (left, right) in enumerate(zip(expected, actual)):
-                label = (ids, flags, scenario, structured, i)
-                assert left[0] == right[0], (label, left[0], right[0])
-                if scenario == "manual" and not structured:
-                    assert "Claude Desktop  configured" not in left[1] and "https://claude.ai/directory/githits" in left[1]
-                if scenario in ("blocked", "unchanged-cursor") and ids.startswith("cursor,cline"):
-                    assert left[0] == 1 and "agent mcp login GitHits" in left[1]
-                    if structured and scenario == "blocked":
-                        assert json.loads(left[1])["auth"]["status"] == "managed_by_cursor"
-                    if scenario == "unchanged-cursor":
-                        failure = "Cline and Kiro were not set up." if "kiro" in ids else "Cline was not set up."
-                        assert failure in left[1]
-                        if structured:
-                            result = json.loads(left[1])
-                            assert result["auth"]["reason"] in result["instructions"]
-                if scenario in ("blank", "line-break"):
-                    reason = "is set but empty" if scenario == "blank" else "contains a line break"
-                    assert reason in " ".join(left[1].split())
+    def check(ids, flags, scenario, structured):
+        now = datetime.now(timezone.utc)
+        expected, actual = [run_install(cli, ids, flags, scenario, structured, now) for cli in commands]
+        for i, (left, right) in enumerate(zip(expected, actual)):
+            label = (ids, flags, scenario, structured, i)
+            assert left[0] == right[0], (label, left[0], right[0])
+            if scenario == "manual" and not structured:
+                assert "Claude Desktop  configured" not in left[1] and "https://claude.ai/directory/githits" in left[1]
+            if scenario in ("blocked", "unchanged-cursor") and ids.startswith("cursor,cline"):
+                assert left[0] == 1 and "agent mcp login GitHits" in left[1]
+                if structured and scenario == "blocked":
+                    assert json.loads(left[1])["auth"]["status"] == "managed_by_cursor"
+                if scenario == "unchanged-cursor":
+                    failure = "Cline CLI and Kiro were not set up." if "kiro" in ids else "Cline CLI was not set up."
+                    assert failure in left[1]
                     if structured:
-                        auth = json.loads(left[1])["auth"]
-                        assert auth["status"] == "not_checked" and "command" not in auth
-                if scenario in ("environment", "malformed", "auth-file", "refresh-url", "refresh-invalid-url", "refresh-proxy", "refresh-proactive") and ids != "cursor":
-                    command = "npx -y githits@latest auth status"
-                    assert left[0] == 0 and "githits@latest login" not in left[1]
-                    if structured:
-                        report = json.loads(left[1])
-                        reason = report["auth"]["reason"]
-                        assert report["auth"] == {"required": None, "status": "not_checked", "reason": reason}
-                        assert reason.endswith("\n" + command) and reason in report["instructions"]
-                        assert "run the command again" not in reason
-                        if "cursor" in ids:
-                            assert "agent mcp login GitHits" in left[1]
-                    else:
-                        assert "\n\n    " + command + "\n" in left[1]
-                if scenario == "refresh-fresh" and structured:
-                    assert json.loads(left[1])["auth"]["status"] == "authenticated"
-                if scenario == "proxy" and structured:
-                    assert json.loads(left[1])["auth"]["status"] == "required"
-                for a, b in zip(left[1:3], right[1:3]):
-                    if a != b:
-                        raise AssertionError((label, "".join(difflib.unified_diff(
-                            a.splitlines(True), b.splitlines(True), n=1))[:1200]))
-                changes = [p for p in left[3].keys() | right[3].keys()
-                           if left[3].get(p, False) != right[3].get(p, False)]
-                assert not changes, (label, changes)
+                        result = json.loads(left[1])
+                        assert result["auth"]["reason"] in result["instructions"]
+            if scenario in ("blank", "line-break"):
+                reason = "is set but empty" if scenario == "blank" else "contains a line break"
+                assert reason in " ".join(left[1].split())
+                if structured:
+                    auth = json.loads(left[1])["auth"]
+                    assert auth["status"] == "not_checked" and "command" not in auth
+            if scenario in ("environment", "malformed", "auth-file", "refresh-url", "refresh-invalid-url", "refresh-proxy", "refresh-proactive") and ids != "cursor":
+                command = "npx -y githits@latest auth status"
+                assert left[0] == 0 and "githits@latest login" not in left[1]
+                if structured:
+                    report = json.loads(left[1])
+                    reason = report["auth"]["reason"]
+                    assert report["auth"] == {"required": None, "status": "not_checked", "reason": reason}
+                    assert reason.endswith("\n" + command) and reason in report["instructions"]
+                    assert "run the command again" not in reason
+                    if "cursor" in ids:
+                        assert "agent mcp login GitHits" in left[1]
+                else:
+                    assert "\n\n    " + command + "\n" in left[1]
+            if scenario == "refresh-fresh" and structured:
+                assert json.loads(left[1])["auth"]["status"] == "authenticated"
+            if scenario == "proxy" and structured:
+                assert json.loads(left[1])["auth"]["status"] == "required"
+            for a, b in zip(left[1:3], right[1:3]):
+                if a != b:
+                    raise AssertionError((label, "".join(difflib.unified_diff(
+                        a.splitlines(True), b.splitlines(True), n=1))[:1200]))
+            changes = [p for p in left[3].keys() | right[3].keys()
+                       if left[3].get(p, False) != right[3].get(p, False)]
+            assert not changes, (label, changes)
+
+    each_case(check, [(*case, structured) for case in cases for structured in (False, True)])
     print(f"PASS staged init comparisons ({len(cases)} scenarios in text and JSON)")
+
+
+def check_uninstall_terminal(commands):
+    import select
+    import termios
+    import time
+    from compare_uninstall import snapshot
+
+    def execute(cli, args, steps, scenario="files"):
+        with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
+            base = Path(root).resolve()
+            home, cwd, binaries = (base / key for key in ("home", "project", "bin"))
+            for folder in (home, cwd, binaries):
+                folder.mkdir()
+            env = dict(HOME=str(home), PATH=str(binaries), XDG_CONFIG_HOME=str(home),
+                       NO_COLOR="1", TERM="xterm", npm_lifecycle_event="npx",
+                       GITHITS_AUTH_STORAGE="file")
+            (binaries / "which").symlink_to("/usr/bin/which")
+            skill_failure = scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder")
+            last_tool = scenario == "last-tool" or skill_failure
+            configs = () if last_tool else (home / cursor, home / windsurf)
+            for path in (*configs, cwd / ".mcp.json"):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"},"other":{}}}\n')
+            if scenario in ("gemini", "claude"):
+                path = home / (".gemini/settings.json" if scenario == "gemini" else ".claude.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(home / cursor)
+                if scenario == "claude":
+                    (home / cursor).write_text('{"mcpServers":{"githits":{"command":42}}}')
+                    stub = binaries / "claude"
+                    stub.write_bytes(b"#!/bin/sh\nexit 0\n")
+                    stub.chmod(0o755)
+            if scenario == "cross-reverse":
+                (cwd / ".cursor").mkdir()
+                (home / cursor).rename(cwd / cursor)
+                (home / cursor).symlink_to(cwd / cursor)
+            if scenario == "cross-invalid":
+                (home / cursor).write_bytes(b'{"other":"\xff","mcpServers":{"githits":{}}}')
+            if scenario in ("cross", "cross-invalid"):
+                (cwd / ".cursor").mkdir()
+                (cwd / cursor).symlink_to(home / cursor)
+            if scenario == "home":
+                cwd = home
+            if scenario == "shared":
+                (home / cursor).rename(home / "shared.json")
+                (home / cursor).symlink_to("../shared.json")
+                (home / windsurf).unlink()
+                (home / windsurf).symlink_to("../../shared.json")
+            if last_tool or scenario in ("guidance", "permission", "mixed"):
+                for path in configs:
+                    path.unlink()
+                config = home / ".kiro/settings/mcp.json"
+                config.parent.mkdir(parents=True)
+                config.write_bytes(b'{"mcpServers":{"githits":{"command":"custom"}}}')
+                block = home / ".kiro/steering/AGENTS.md"
+                block.parent.mkdir()
+                block.write_bytes(b"\xff\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "permission":
+                    block.write_bytes(b"<!-- githits -->\nold\n<!-- githits -->\n")
+                    block.parent.chmod(0o555)
+                    stack.callback(block.parent.chmod, 0o755)
+                if scenario == "mixed":
+                    broken = home / ".qwen/settings.json"
+                    broken.parent.mkdir(parents=True)
+                    broken.write_bytes(b"{")
+                if skill_failure:
+                    block.unlink()
+                    root = home / ".kiro/skills"
+                    root.mkdir()
+                    folder = root / "githits-code"
+                    if scenario == "skill-link":
+                        (home / "shared").mkdir()
+                        folder.symlink_to(home / "shared", target_is_directory=True)
+                    else:
+                        folder.mkdir()
+                    (folder / "SKILL.md").write_bytes(b"old")
+                    locked = root
+                    if scenario.startswith("reference-"):
+                        refs = folder / "references"
+                        refs.mkdir()
+                        (refs / "code-and-docs.md").write_text("reference")
+                        locked = refs if scenario == "reference-file" else folder
+                    locked.chmod(0o555)
+                    stack.callback(locked.chmod, 0o755)
+                if scenario == "last-tool":
+                    guidance = json.loads((Path(__file__).resolve().parents[1] / "crates/githits/data/init-guidance.json").read_text())["block"]
+                    block.write_bytes(b"\xff\n<!-- githits -->\nuser notes\n<!-- githits -->\n" + guidance.encode() + b"\n<!-- githits -->\n")
+                if not last_tool:
+                    kept = home / ".cline/skills/githits-mcp/SKILL.md"
+                    kept.parent.mkdir(parents=True)
+                    kept.write_bytes(b"old")
+            if scenario == "broken":
+                broken = home / ".kiro/settings/mcp.json"
+                broken.parent.mkdir(parents=True)
+                broken.write_bytes(b"{private-sentinel")
+            for path in {home / skill, cwd / skill}:
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"cli")
+            if scenario == "mcp-only":
+                (home / skill).unlink()
+            if scenario in ("partial-reference", "partial-folder"):
+                folder = (cwd / skill).parent
+                refs = folder / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("remove")
+                locked = folder if scenario == "partial-reference" else folder.parent
+                locked.chmod(0o555)
+                stack.callback(locked.chmod, 0o755)
+            if scenario == "protected-only":
+                (cwd / ".mcp.json").unlink()
+                (cwd / skill).unlink()
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                (cwd / "CLAUDE.md").symlink_to(agent)
+            if scenario == "references":
+                refs = (home / skill).parent / "references"
+                refs.mkdir()
+                (refs / "code-and-docs.md").write_text("keep")
+                ((cwd / skill).parent / "references").symlink_to(refs)
+            if scenario in ("linked-guidance", "reverse-guidance"):
+                (cwd / skill).unlink()
+                (cwd / skill).parent.rmdir()
+                (cwd / ".agents/skills").rmdir()
+                (cwd / ".agents/skills").symlink_to(home / ".agents/skills")
+                agent = home / ".claude/CLAUDE.md"
+                agent.parent.mkdir()
+                agent.write_bytes(b"keep\n<!-- githits -->\nold\n<!-- githits -->\n")
+                if scenario == "linked-guidance":
+                    (cwd / "CLAUDE.md").symlink_to(agent)
+                else:
+                    agent.rename(cwd / "CLAUDE.md")
+                    agent.symlink_to(cwd / "CLAUDE.md")
+            before = snapshot(base)
+            master, slave = terminal(stack)
+            output = bytearray()
+            with subprocess.Popen([*cli, *args], cwd=cwd, env=env,
+                                  stdin=slave if steps else subprocess.DEVNULL,
+                                  stdout=slave, stderr=subprocess.PIPE) as child:
+                try:
+                    for prompt, answer in steps:
+                        start = len(output)
+                        deadline = time.monotonic() + 10
+                        while prompt not in output[start:]:
+                            assert time.monotonic() < deadline and child.poll() is None, (prompt, output[-500:])
+                            if select.select([master], [], [], 0.1)[0]:
+                                output.extend(master.read(8192))
+                        while termios.tcgetattr(slave)[3] & termios.ICANON:
+                            assert time.monotonic() < deadline, (prompt, output[-500:])
+                            time.sleep(0.001)
+                        master.write(answer)
+                    deadline = time.monotonic() + 10
+                    while child.poll() is None or select.select([master], [], [], 0)[0]:
+                        assert time.monotonic() < deadline, output[-500:]
+                        if select.select([master], [], [], 0.1)[0]:
+                            output.extend(master.read(8192))
+                    assert not child.stderr.read(), args
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+            return child.returncode, bytes(output).replace(b"\r", b""), before, snapshot(base)
+
+    cursor = ".cursor/mcp.json"
+    windsurf = ".codeium/windsurf/mcp_config.json"
+    skill = ".agents/skills/githits-code/SKILL.md"
+    scope = b"What should GitHits be removed from?"
+    tools = b"Select which tools"
+    project = b"Remove GitHits MCP config"
+    user = [(scope, b"\r")]
+    cases = [
+        ("uninstall --keep-guidance", [], 0, []),
+        ("uninstall", user + [(tools, b"\r")], 0, [cursor, windsurf, skill]),
+        ("init uninstall", user + [(tools, b" \r")], 0, [windsurf]),
+        ("uninstall --keep-guidance", user + [(tools, b"\r")], 0, [cursor, windsurf]),
+        ("uninstall", user + [(tools, b"a\r")], 0, []),
+        ("uninstall --no-color", user + [(tools, b" \r")], 1, [windsurf]),
+        ("init --project uninstall", [(project, b"\r")], 0, []),
+        ("init uninstall --project --keep-guidance", [(project, b"y\r")], 0, [".mcp.json"]),
+        ("uninstall", [(scope, b"\x1b[B\r"), (project, b"y\r")], 0, [".mcp.json", skill]),
+    ]
+    for erase in (b"\x15", b"\x17", b"\x1b\x7f"):
+        cases.append(("uninstall --project", [(project, b"yes" + erase + b"\r")], 0, []))
+    for key, status in [(b"\x04", 0), (b"\x03", -signal.SIGINT)]:
+        cases += [("uninstall", [(scope, key)], status, []),
+                  ("uninstall", user + [(tools, key)], status, []),
+                  ("uninstall --project", [(project, key)], status, [])]
+    for cli in commands:
+        if os.geteuid() != 0:
+            for case in ("partial-reference", "partial-folder"):
+                code, output, before, after = execute(cli, ["uninstall", "--project", "--yes"], [], case)
+                text = b" ".join(output.split())
+                assert code == 1 and b"code-and-docs.md" in text, text
+                assert not any(path.name == "code-and-docs.md" for path in after)
+                kept = Path("project") / skill in after
+                assert kept == (case == "partial-reference")
+                assert (b"no longer see these skills" in text) == (not kept), text
+                if cli == commands[0]:
+                    # One config entry plus one skill, even after a partial cleanup.
+                    assert b"Removed 2 items." in text, text
+        for args, steps in [(["uninstall", "--project"], []),
+                            (["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(cli, args, steps, "protected-only")
+            assert code == 0 and before == after, output
+            text = b" ".join(output.split())
+            assert b"from this project?" not in text and b"needs confirmation" not in text and b"Config:" not in text, text
+            assert text.endswith(b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`. Nothing to uninstall in this project."), text
+        code, output, _, _ = execute(cli, ["uninstall", "--project", "--yes"], [])
+        assert code == 0 and b"Config:" not in output and b"./.mcp.json" in output, output
+        if cli == commands[0]:
+            text = b" ".join(output.split())
+            assert b"Project:" in text and b"Skipped" not in text and b"guidance unchanged" not in text
+            assert b"`./.agents/skills` is shared, so other tools that read it no longer see these skills." in text
+            assert text.endswith(b"Done! Removed 2 items from this project."), text
+            rows = output.decode().splitlines()
+            assert next(row.index("updated") for row in rows if "updated" in row) == next(
+                row.index("removed") for row in rows if "GitHits guidance" in row
+            )
+
+    def check(flags, steps, status, changed):
+        results = [execute(cli, flags.split(), steps, "broken" if status == 1 else "files") for cli in commands]
+        for code, output, before, after in results:
+            assert code == status, (flags, steps, code, output[-500:])
+            if steps and steps[-1][0] == project:
+                preview = output.split(b"from this project?")[0]
+                assert b"Config: ./.mcp.json" in preview and preview.count(b"Config:") == 1, preview
+            if not changed:
+                assert before == after, (flags, steps)
+            for path in changed:
+                key = Path("project" if ".mcp.json" in changed else "home") / path
+                assert key in before and (key not in after if path == skill else
+                                          json.loads(after[key])["mcpServers"] == {"other": {}}), (flags, path)
+        assert results[0][3] == results[1][3], (flags, steps)
+        native = results[1][1]
+        assert b"private-sentinel" not in native
+        if changed == [windsurf]:
+            assert b"Kept GitHits guidance in 1 place other tools may still use." in b" ".join(native.split()), native
+            assert after[Path("home") / skill] == before[Path("home") / skill]
+        if status == 1:
+            assert b"Kiro (cannot inspect config)" in native, native
+            assert b"Fix the file, then run this again:" in b" ".join(native.split()), native
+            assert b"\n      npx -y githits@latest uninstall\n" in native and b"--yes" not in native, native
+        if steps and steps[-1][1] in (b"\x03", b"\x04"):
+            assert b"Uninstall cancelled. No changes made." in native, native
+        if steps and steps[-1][0] == project and steps[-1][1].endswith(b"\r") and not changed:
+            assert b"Project uninstall skipped. No changes made." in native, native
+        if not steps:
+            assert all(len(line) <= 48 or line.startswith(b"    npx ") for line in native.splitlines())
+            assert b"    npx -y githits@latest uninstall --project --yes --keep-guidance" in results[1][1]
+
+    each_case(check, cases)
+    for cli in commands:
+        code, output, before, after = execute(cli, ["uninstall"], user + [(tools, b"\r")], "guidance")
+        assert code == 1 and b"npx -y githits@latest uninstall" not in output, output
+        assert b"<!-- githits -->" in output and b"AGENTS.md" in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+        code, output, _, after = execute(cli, ["uninstall", "--yes"], [], "shared")
+        assert code == 0 and json.loads(after[Path("home/shared.json")])["mcpServers"] == {"other": {}}, output
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "shared")
+    assert code == 1 and before == after, output
+    text = b" ".join(output.split())
+    assert b"Windsurf and Grok Build (Cursor) share the GitHits entry in `~/shared.json`." in text, text
+    assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
+    assert b"completed with errors" not in text and b"--yes" not in text, text
+    for text in (b"not today", b"yes please"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project"],
+            [(project, text + b"\r"), (b"Type y or n, then press Enter.", b"\x04")])
+        assert code == 0 and before == after, output
+        assert b"Uninstall cancelled. No changes made." in output, output
+    for scenario, name in [("gemini", b"Gemini CLI"), ("claude", b"Claude Code")]:
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and before == after, output
+        assert b"Grok Build (Cursor) and " + name + b" share the GitHits entry" in b" ".join(output.split())
+    code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
+    assert code == 0 and b"Kept GitHits guidance" not in output, output
+    for scenario in ("linked-guidance", "reverse-guidance", "references"):
+        code, output, before, after = execute(commands[1], ["uninstall", "--project", "--yes"], [], scenario)
+        assert code == 0 and {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {Path("project/.mcp.json")}, output
+        text = b" ".join(output.split())
+        if scenario == "references":
+            assert b"Kept `./.agents/skills/githits-code/references`: it links to your user folder `~/.agents/skills/githits-code/references`." in text, text
+            continue
+        if scenario == "linked-guidance":
+            assert b"Kept `./CLAUDE.md`: it links to your user file `~/.claude/CLAUDE.md`." in text, text
+        else:
+            assert b"Kept `./CLAUDE.md`: your user file `~/.claude/CLAUDE.md` links to it." in text, text
+        assert b"Kept `./.agents/skills`: it links to your user folder `~/.agents/skills`." in text, text
+    for scenario in ("cross", "cross-invalid", "cross-reverse", "home"):
+        for args, steps in [(["uninstall", "--project", "--yes"], []),
+                            (["uninstall"], [(scope, b"\x1b[B\r")])]:
+            code, output, before, after = execute(commands[1], args, steps, scenario)
+            assert code == 1 and before == after, output
+            text = b" ".join(output.split())
+            assert text.endswith(b"No changes made."), text
+            assert b"run in a terminal:" in text, text
+            if scenario != "home":
+                assert b"Grok Build (Cursor) config is the same file as your user Grok Build (Cursor) config" in text, text
+                assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
+            else:
+                assert b"Your home folder is not a project" in text and b"--project" not in text, text
+    # No other detected tool protects the orphaned skill. After the last
+    # configured entry is gone, a second uninstall would clean all guidance.
+    code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], "last-tool")
+    text = b" ".join(output.split())
+    assert code == 1 and b"AGENTS.md" in text and b"<!-- githits -->" in text, text
+    assert b"Keep all other text." in text, text
+    assert b"npx -y githits@latest uninstall" not in output, output
+    assert b"githits" not in after[Path("home/.kiro/settings/mcp.json")].lower()
+    assert before[Path("home") / skill] == after[Path("home") / skill]
+    if os.geteuid() != 0:
+        for scenario in ("skill-link", "skill-folder", "reference-file", "reference-folder"):
+            code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+            text = b" ".join(output.split())
+            assert code == 1 and b"npx -y githits@latest uninstall" not in text, text
+            if scenario == "skill-link":
+                assert b"remove only the link. Keep its destination." in text, text
+                assert before[Path("home/shared/SKILL.md")] == after[Path("home/shared/SKILL.md")]
+            elif scenario == "skill-folder":
+                assert b"remove the folder only if it is empty." in text, text
+                assert Path("home/.kiro/skills/githits-code/SKILL.md") not in after
+            else:
+                assert b"Could not clean up GitHits guidance in `~/.kiro/skills/githits-code`." in text, text
+                folder = Path("home/.kiro/skills/githits-code")
+                assert after[folder / "SKILL.md"] == b"old"
+                assert ((folder / "references/code-and-docs.md") in after) == (scenario == "reference-file")
+    for scenario in ("permission", "mixed"):
+        if scenario == "permission" and os.geteuid() == 0:
+            continue
+        code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
+        assert code == 1 and b"AGENTS.md" in output, output
+        if scenario == "mixed":
+            assert b"npx -y githits@latest uninstall --keep-guidance" in output, output
+        else:
+            assert b"npx -y githits@latest uninstall" not in output, output
+        kept = Path("home/.cline/skills/githits-mcp/SKILL.md")
+        assert before[kept] == after[kept]
+    print(f"PASS interactive uninstall ({len(cases)+26+(6 if os.geteuid() != 0 else 0)} cases)")
 
 
 def compare_terminal_yes(commands):
@@ -1261,11 +1751,11 @@ def compare_terminal_yes(commands):
                 (cwd / ".mcp.json").write_text('{"mcpServers":{"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}')
             if case in ("manual", "manual-mixed"):
                 folder("Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude")
-            if case in ("mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
+            if case in ("mixed", "invalid-mixed", "manual-mixed", "hosted", "partial", "alias", "guidance"):
                 cursor = folder(".cursor") / "mcp.json"
                 if case == "alias":
                     cursor.write_text('{"mcpServers":{"githits":{"url":"https://mcp.githits.com"}}}')
-            if case in ("mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL", "mixed", "invalid-mixed", "partial", "disabled", "local", "color", "migrate", "guidance-failure", "token", "invalid-token", "invalid-env", "invalid-storage", "proxy"):
                 cline = folder(".cline/data/settings") / "cline_mcp_settings.json"
                 if case == "color":
                     del env["NO_COLOR"]
@@ -1285,8 +1775,8 @@ def compare_terminal_yes(commands):
             if case in ("command", "probe", "verify", "failed"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
-if [ "$1" = --version ]; then echo fixture; exit 0; fi
 echo "$@" >> "$HOME/commands"
+if [ "$1" = --version ]; then echo fixture; exit 0; fi
 if [ "$2" = add ]; then
     if [ "$CASE" = failed ]; then echo failure >&2; exit 1; fi
     echo installed > "$HOME/installed"; exit 0
@@ -1300,8 +1790,20 @@ fi
 """)
                 stub.chmod(0o755)
                 env["CASE"] = case
+            if case == "claude-plugin":
+                # Guidance-only setup beside an enabled plugin that serves hosted GitHits.
+                listing = json.dumps([{"id": "githits@githits-plugins", "scope": "user", "enabled": True,
+                                       "mcpServers": {"githits": {"type": "http", "url": "https://mcp.githits.com"}}}])
+                stub = binaries / "claude"
+                stub.write_text("#!/bin/sh\n"
+                                'echo "$@" >> "$HOME/claude-calls"\n'
+                                f"if [ \"$1 $2\" = 'plugin list' ]; then echo '{listing}'; fi\n")
+                stub.chmod(0o755)
             args = ["init", "-y" if case == "local" else "--yes", *flags.split()]
-            if case in ("token", "invalid-token"):
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
+                env["GITHITS_API_TOKEN"] = "fixture"
+                env[case] = "invalid"
+            elif case in ("token", "invalid-token", "invalid-mixed"):
                 env["GITHITS_API_TOKEN"] = "fixture" if case == "token" else "   "
             elif case == "invalid-storage":
                 env["GITHITS_AUTH_STORAGE"] = "private-sentinel"
@@ -1321,8 +1823,15 @@ fi
                     args.remove("--no-guidance")
                 if case == "guidance" and run_number:
                     (home / ".agents/skills/githits-mcp/SKILL.md").unlink()
+                if case == "failed":
+                    (home / "commands").write_text("")
                 with ExitStack() as stack:
                     master, slave = terminal(stack)
+                    # Inspect the CLI's actual bytes. macOS can expand a single
+                    # LF to CR CR LF in a PTY with output processing enabled.
+                    mode = termios.tcgetattr(slave)
+                    mode[1] &= ~termios.ONLCR
+                    termios.tcsetattr(slave, termios.TCSANOW, mode)
                     termios.tcsetwinsize(slave, (24, width))
                     with subprocess.Popen([*cli, *args], env=env, cwd=cwd,
                                           stdin=slave, stdout=slave, stderr=subprocess.PIPE) as child:
@@ -1334,6 +1843,13 @@ fi
                 # Progress is erased, and scan completions arrive in arbitrary order.
                 assert "Scanning " in text, (case, run_number, status, error[:240])
                 text = re.sub(r"[^\n]*\r\x1b\[2K", "", text)
+                if case == "failed":
+                    calls = (home / "commands").read_text().splitlines()
+                    phases = ["version" if c == "--version" else "get" if c.startswith("mcp get ")
+                              else "add" if c.startswith("mcp add ") else "other" for c in calls]
+                    assert phases.count("add") == 1 and status == 1, (
+                        case, Path(cli[0]).name, run_number, status, phases,
+                        "no tools" if "No supported AI coding tools" in text else "scan completed")
                 snapshot = {str(p.relative_to(base)): os.readlink(p) if p.is_symlink() else
                             p.read_bytes() if p.is_file() else None
                             for tree in (home, cwd) for p in tree.rglob("*")}
@@ -1352,11 +1868,13 @@ fi
         ("command", 80, "--no-guidance"), ("failed", 80, "--no-guidance"),
         ("probe", 80, "--no-guidance"), ("verify", 80, "--no-guidance"),
         ("guidance-failure", 80, "--no-guidance"),
-        ("invalid-token", 80, "--no-guidance"),
+        ("invalid-token", 80, "--no-guidance"), ("invalid-mixed", 48, "--no-guidance"),
+        ("GITHITS_API_URL", 80, "--no-guidance"), ("GITHITS_CODE_NAV_URL", 80, "--no-guidance"),
         ("token", 80, "--no-guidance"), ("invalid-env", 80, "--no-guidance"),
         ("invalid-storage", 80, "--no-guidance"), ("proxy", 80, "--no-guidance"),
+        ("claude-plugin", 80, ""),
     ]
-    for case, width, flags in cases:
+    def check(case, width, flags):
         expected, actual = [execute(cli, case, width, flags) for cli in commands]
         for i, (left, right) in enumerate(zip(expected, actual)):
             label = (case, width, flags, i)
@@ -1364,31 +1882,38 @@ fi
             if case in ("proxy", "invalid-env"):
                 assert left[0] == 1 and not any(p.endswith(".json") for p in left[3]), label
             if case == "shared":
-                assert left[3].get("home/installed") == b"install npm:pi-mcp-adapter\n", label
+                assert left[3].get("home/installed") == f"install {PI_ADAPTER_INSTALL}\n".encode(), label
                 assert b"https://mcp.githits.com" in left[3]["work/.mcp.json"], label
-            if case == "token" and not i:
+            if case in ("GITHITS_API_URL", "GITHITS_CODE_NAV_URL"):
+                assert left[0] == 0 and "home/.cline/data/settings/cline_mcp_settings.json" in left[3], label
+            if case in ("token", "GITHITS_API_URL", "GITHITS_CODE_NAV_URL") and not i:
                 assert "Already signed in" in left[1] and "Ready" in left[1], label
+            if case == "claude-plugin":
+                assert left[0] == 0 and "authenticate githits." not in left[1], label
+                if not i:
+                    assert "authenticate the GitHits plugin server" in left[1], label
+                calls = left[3]["home/claude-calls"].decode().splitlines()
+                assert calls and all(call == "plugin list --json" for call in calls), (label, calls)
             if case == "manual-mixed" and i:
                 assert "Claude Desktop" in left[1] and "Open a new coding agent session" not in left[1], label
             if case == "guidance-failure" and i:
-                # The paired TS correction will exclude guidance from the MCP count.
                 assert left[0] == 1 and "Setup completed with errors." in right[1], label
-                assert "tool failed to configure" not in right[1], label
-                left = (left[0], left[1].replace("  1 tool failed to configure.\n", ""), *left[2:])
+                assert "failed to configure." not in right[1], label
+            if case == "invalid-mixed" and not i:
+                assert "GitHits CLI (local integrations)\n    Fix GITHITS_API_TOKEN" in right[1], label
+                assert "\n      npx -y githits@latest auth status" in right[1], label
             if case == "invalid-token" and not i:
-                # Interim until the paired TS correction. TS treats an invalid
-                # override and a refresh held only in memory as ready. The latter
-                # is exercised with a refused storage write in native tests.
-                assert "Ready" in left[1] and "Ready" not in right[1], label
+                assert "Ready" not in right[1], label
                 assert "GITHITS_API_TOKEN is set but empty." in right[1], label
                 assert "npx -y githits@latest auth status" in right[1] and "login" not in right[1], label
-                left = (left[0], right[1], *left[2:])
             for a, b in zip(left[1:3], right[1:3]):
                 assert a == b, (label, "".join(difflib.unified_diff(
                     a.splitlines(True), b.splitlines(True), n=1))[:1200])
             changes = [p for p in left[3].keys() | right[3].keys()
                        if left[3].get(p, False) != right[3].get(p, False)]
             assert not changes, (label, changes)
+
+    each_case(check, cases)
     print(f"PASS terminal --yes first and repeat runs ({len(cases)} scenarios)")
 
 
@@ -1397,12 +1922,24 @@ def main():
         raise RuntimeError("Run setup comparisons with Python assertions enabled")
     native = [str(Path(sys.argv[1]).resolve(strict=True))]
     if sys.argv[2:] == ["--preview"]:
-        setup = run(native, ["mcp"], True, True)
-        assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
-        assert b"npx" not in setup and b"https://" not in setup
+        version = os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
+        assert subprocess.check_output([*native, "--version"], text=True).strip() == f"githits {version}"
+        if os.name == "nt":
+            # Windows arm64 can run x64 binaries under emulation. Check the PE machine field.
+            with open(native[0], "rb") as binary:
+                binary.seek(0x3C)
+                binary.seek(int.from_bytes(binary.read(4), "little"))
+                assert binary.read(4) == b"PE\0\0"
+                machine = int.from_bytes(binary.read(2), "little")
+                assert machine == {"x86_64-pc-windows-msvc": 0x8664,
+                                   "aarch64-pc-windows-msvc": 0xAA64}[os.environ["TARGET"]]
+        else:
+            setup = run(native, ["mcp"], True, True)
+            assert os.fsencode(native[0]) in setup and b"Arguments: mcp" in setup
+            assert b"npx" not in setup and b"https://" not in setup
         hello, _ = run(native, ["mcp"], False, False)
-        assert hello["serverInfo"]["version"] == os.environ["GITHITS_NATIVE_PREVIEW_VERSION"]
-        print("PASS preview terminal setup and stdio discovery")
+        assert hello["serverInfo"]["version"] == version
+        print("PASS preview identity and stdio discovery")
         return
     node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
     typescript = [node, str(Path("dist/cli.js").resolve(strict=True))]
@@ -1421,7 +1958,7 @@ def main():
                 steps.append((prompt, b"\r"))
             cancel_prompt(typescript, ["init", "--local", "--no-guidance"],
                           [*steps, (b"Continue with browser sign-in", key)],
-                          b"Setup cancelled. No changes made.", status)
+                          b"Setup cancelled. No changes made to your tools.", status)
             cancel_prompt(typescript, ["uninstall"],
                           [(b"What should GitHits be removed from?", key)],
                           b"Uninstall cancelled. No changes made.", status)
@@ -1450,12 +1987,17 @@ def main():
             print(f"PASS terminal setup color={color}")
 
     commands = (typescript, native)
+    from compare_uninstall import compare_uninstall
+    from compare_init_paths import compare_init_paths
+    groups = [compare_init, compare_install, compare_uninstall, compare_init_paths]
     if os.name != "nt":
-        compare_terminal_yes(commands)
+        from compare_guided import compare_guided
+        groups += [check_uninstall_terminal, compare_terminal_yes, compare_guided]
+    run_groups([(group, commands) for group in groups])
+    if os.name != "nt":
         for cli in commands:
             doctor(cli)
         print("PASS doctor recovery and terminal width")
-    compare_init(commands)
     controls = [run(cli, ["mcp", "start"], False, False) for cli in commands]
     assert discovery(controls[0]) == discovery(controls[1])
     print("PASS mcp start stdin_tty=False stdout_tty=False")

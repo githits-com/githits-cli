@@ -11,6 +11,7 @@ mod grep;
 mod indexing;
 mod list;
 mod pkg_info;
+mod publications;
 mod read;
 mod repository_target;
 mod research;
@@ -19,7 +20,7 @@ mod search;
 mod upgrade_review;
 mod vulnerabilities;
 
-pub use format::sanitize;
+pub use format::{quote_cli_arg, sanitize, shell_quote};
 pub use githits_api::advisory;
 pub use pkg_info::parse_registry;
 pub use vulnerabilities::{
@@ -28,7 +29,7 @@ pub use vulnerabilities::{
 
 pub use catalog::{
     McpSkill, ToolAnnotations, ToolDefinition, definitions, grep_definition,
-    mcp_session_prerequisite, mcp_skill, quick_start_guide, search_definition, tool_definition,
+    mcp_server_instructions, mcp_skill, quick_start_guide, search_definition, tool_definition,
 };
 pub use changelog::{
     ChangelogInput, ChangelogMode, ChangelogOutcome, ChangelogQuery, ChangelogStatements,
@@ -52,8 +53,9 @@ pub use format::{
 pub use githits_api::{
     ApiClient, ApiError, BearerToken, ClientAttribution, DataGroup, GrepApi, GrepError, GrepHit,
     GrepPathSelector, GrepPatternType, GrepRequest, GrepResponse, GrepSelectorKind,
-    MAX_GREP_WAIT_TIMEOUT_MS, MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageInfo, PackageRequest,
-    ReadApi, ReadError, ReadRequest, ReadResponse, RequestDiagnostics, Url, retry_after,
+    MAX_GREP_WAIT_TIMEOUT_MS, MAX_READ_WAIT_TIMEOUT_MS, PackageApi, PackageBatchApi, PackageInfo,
+    PackageRequest, ReadApi, ReadError, ReadRequest, ReadResponse, RequestDiagnostics, Url,
+    retry_after,
 };
 pub use githits_api::{ChangelogApi, ChangelogGroup, ChangelogRequest, ChangelogTimeline};
 pub use githits_api::{
@@ -75,7 +77,7 @@ pub use pkg_info::{Format, MAX_PKG_INFO_TARGETS, PackageResult, PkgInfoInput, Ta
 
 pub use read::{
     DEFAULT_READ_WAIT_MS, MAX_READ_LINE, ReadInput, ReadQuery, ReadSyntax, ReadTextOptions,
-    is_exact_file, validate_read_file_target,
+    format_read_indexing, is_exact_file, validate_read_file_target,
 };
 pub use repository_target::validate_repository_target;
 

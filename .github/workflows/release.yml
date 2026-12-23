@@ -1,20 +1,30 @@
 name: Release
 
 on:
-    workflow_run:
-        workflows: ["Main"]
-        types: [completed]
-        branches: [main]
+    workflow_dispatch:
 
 permissions: {}
 
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: false
+
 jobs:
+    reject_ref:
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - run: |
+                  echo "::error::Dispatch Release from the approved vX.Y.Z tag"
+                  exit 1
+
     release:
-        # Only run if Main workflow succeeded
-        if: github.event.workflow_run.conclusion == 'success'
+        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
         runs-on: ubuntu-latest
         environment: production
         permissions:
+            actions: read
             contents: write
             id-token: write # npm trusted publishing and Azure OIDC
         env:
@@ -26,6 +36,11 @@ jobs:
               with:
                   fetch-depth: 0
 
+            - name: Verify release tag and Main run
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: bash scripts/verify-release-tag.sh githits
+
             - name: Get root version and release state
               id: version
               env:
@@ -35,40 +50,19 @@ jobs:
                   TAG="v$VERSION"
                   echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-                  if git rev-parse "$TAG" >/dev/null 2>&1; then
-                    TAG_EXISTS=true
-                    TAG_COMMIT=$(git rev-parse "$TAG^{commit}")
-                    echo "tag_exists=true" >> "$GITHUB_OUTPUT"
-                  else
-                    TAG_EXISTS=false
-                    echo "tag_exists=false" >> "$GITHUB_OUTPUT"
-                  fi
-
-                  if gh release view "$TAG" >/dev/null 2>&1; then
-                    echo "release_exists=true" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "release_exists=false" >> "$GITHUB_OUTPUT"
-                  fi
-
+                  published=false
+                  released=false
                   if npm view "githits@$VERSION" version >/dev/null 2>&1; then
-                    echo "npm_published=true" >> "$GITHUB_OUTPUT"
-                    if [ "$TAG_EXISTS" != "true" ]; then
-                      echo "::error::githits@$VERSION is published, but $TAG is missing. Refusing to create a tag at a later commit."
-                      exit 1
-                    fi
-                  else
-                    echo "npm_published=false" >> "$GITHUB_OUTPUT"
-                    if [ "$TAG_EXISTS" = "true" ] && [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then
-                      echo "::error::Existing unpublished tag $TAG points to $TAG_COMMIT, not HEAD."
-                      exit 1
-                    fi
+                    published=true
                   fi
-
-                  if git rev-parse "$TAG" >/dev/null 2>&1 && npm view "githits@$VERSION" version >/dev/null 2>&1 && gh release view "$TAG" >/dev/null 2>&1; then
-                    echo "$TAG, GitHub Release, and githits@$VERSION already exist, skipping root release"
+                  if gh release view "$TAG" >/dev/null 2>&1; then
+                    released=true
+                  fi
+                  echo "npm_published=$published" >> "$GITHUB_OUTPUT"
+                  echo "release_exists=$released" >> "$GITHUB_OUTPUT"
+                  if [[ $published == true && $released == true ]]; then
                     echo "should_release=false" >> "$GITHUB_OUTPUT"
                   else
-                    echo "Root release has missing artifacts, continuing"
                     echo "should_release=true" >> "$GITHUB_OUTPUT"
                   fi
 
@@ -93,7 +87,7 @@ jobs:
               if: steps.version.outputs.should_release == 'true'
               run: bun install --frozen-lockfile
 
-            - name: Validate CLI and plugin versions before tagging
+            - name: Validate CLI and plugin versions before publishing
               if: steps.version.outputs.should_release == 'true'
               run: bun run plugins:check
 
@@ -101,12 +95,12 @@ jobs:
               if: steps.version.outputs.should_release == 'true'
               run: bun run build
 
-            - name: Create root git tag
-              if: steps.version.outputs.should_release == 'true' && steps.version.outputs.tag_exists == 'false'
-              run: |
-                  TAG="v${{ steps.version.outputs.version }}"
-                  git tag "$TAG" HEAD
-                  git push origin "refs/tags/$TAG"
+            # The Claude plugin pins this release by sha512. Stop before
+            # publishing if the built tree packs to different bytes than the
+            # lock; publishing with --ignore-scripts uploads that same tree.
+            - name: Verify the Claude plugin lock before publishing
+              if: steps.version.outputs.should_release == 'true' && steps.version.outputs.npm_published == 'false'
+              run: bun run scripts/verify-claude-plugin-lock.ts pack
 
             # Authentication via npm Trusted Publishing (OIDC)
             # - No NPM_TOKEN secret needed
@@ -119,7 +113,11 @@ jobs:
               if: steps.version.outputs.should_release == 'true' && steps.version.outputs.npm_published == 'false'
               # Includes up to 20 minutes for npm's asynchronous scanning.
               timeout-minutes: 25
-              run: bun run scripts/publish-npm.ts
+              run: bun run scripts/publish-npm.ts --ignore-scripts
+
+            - name: Verify the published tarball matches the Claude plugin lock
+              if: steps.version.outputs.should_release == 'true'
+              run: bun run scripts/verify-claude-plugin-lock.ts registry
 
             - name: Install MCP publisher
               if: steps.version.outputs.should_release == 'true'

@@ -13,7 +13,9 @@
  *   reasons retain their array, including an empty array. Agent
  *   callers receive present data only, not a skeleton. Publisher/source details
  *   expand only when verbose output is explicitly requested. Failure facts retain
- *   an explicit null gitRef when source selection has not completed.
+ *   an explicit null gitRef when source selection has not completed. License
+ *   evidence preserves null identifiedExpression for an unresolved release
+ *   and nullable checkout evidence when no record exists.
  * - **Stable.** Two identical queries produce byte-identical output
  *   (no clock-dependent fields, no iteration-order tricks), so the
  *   parity test can deep-equal across surfaces.
@@ -35,7 +37,10 @@ import {
   corpusEvidence,
   formatCorpusChecks,
 } from "./advisory-corpus.js";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  advisoryLookupCommand,
+  formatCompactCoverageGaps,
+} from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
 import { formatCompactNumber } from "./format-number.js";
@@ -48,8 +53,13 @@ import {
   type LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 import { SUPPORTED_VULN_REGISTRY_ARGS } from "./pkgseer-capabilities.js";
+import { renderReadTarget } from "./read-target-text.js";
 import { shellQuoteExact } from "./shell-quote.js";
-import { sanitizeTerminalText, wrapText } from "./terminal-text.js";
+import {
+  sanitizeTerminalText,
+  wrapTerminalProse,
+  wrapText,
+} from "./terminal-text.js";
 
 export type {
   LeanLifecycleFinding,
@@ -57,7 +67,12 @@ export type {
   LeanPackageLifecycle,
 } from "./package-lifecycle-response.js";
 
-import { formatVulnerabilityAssessmentReason } from "./vulnerability-assessment.js";
+import {
+  assessmentExplanations,
+  incompleteAssessment,
+  reviewedFixNotice,
+  reviewedFixPointer,
+} from "./vulnerability-assessment.js";
 
 // --------------------------------------------------------------------
 // Lean JSON envelope
@@ -91,9 +106,9 @@ export interface LeanVulnerability {
 
 export interface LeanVulnerabilities {
   total: number;
-  /** Combined selected-release affectedness; compatibility name, not registry latest. */
+  /** Affectedness when the default lookup assessed the registry latest. */
   affectsLatest?: boolean;
-  /** Combined affectedness for a release selected by an explicit request. */
+  /** Affectedness for an explicit selection or a default that skipped the registry latest. */
   affectsSelectedVersion?: boolean;
   assessmentStatus?: string;
   assessmentComplete?: boolean;
@@ -217,9 +232,10 @@ export function buildPackageSummarySuccessPayload(
   const advisoryHistory = buildAdvisoryHistory(summary.security);
   if (advisoryHistory) payload.advisoryHistory = advisoryHistory;
   const vulns = buildVulnerabilities(
-    summary.security,
-    advisoryHistory?.recent,
-    summary.requestedVersion !== undefined,
+    summary,
+    summary.requestedVersion === undefined
+      ? advisoryHistory?.recent
+      : undefined,
     !options.verbose,
   );
   if (vulns) payload.vulnerabilities = vulns;
@@ -303,17 +319,31 @@ function buildGithub(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+function assessesSelectedVersion(summary: PackageSummary): boolean {
+  const { version, latestVersion, registryLatestDifference, isLatest } =
+    summary.package;
+  return (
+    summary.requestedVersion !== undefined ||
+    registryLatestDifference !== undefined ||
+    version === undefined ||
+    isLatest === false ||
+    (isLatest === undefined &&
+      latestVersion !== undefined &&
+      version !== latestVersion)
+  );
+}
+
 function buildVulnerabilities(
-  security: PackageSecurityOverview | undefined,
+  summary: PackageSummary,
   recent: LeanVulnerability[] | undefined,
-  explicitSelection: boolean,
   compact: boolean,
 ): LeanVulnerabilities | undefined {
+  const { security } = summary;
   if (typeof security?.vulnerabilityCount !== "number") return undefined;
   return {
     total: security.vulnerabilityCount,
     ...(security.hasCurrentVulnerabilities !== undefined
-      ? explicitSelection
+      ? assessesSelectedVersion(summary)
         ? { affectsSelectedVersion: security.hasCurrentVulnerabilities }
         : { affectsLatest: security.hasCurrentVulnerabilities }
       : {}),
@@ -335,7 +365,7 @@ function buildVulnerabilities(
     ...(security.unknownVulnerabilityCount !== undefined
       ? { unknownVulnerabilityCount: security.unknownVulnerabilityCount }
       : {}),
-    ...(recent && !explicitSelection ? { recent } : {}),
+    ...(recent ? { recent } : {}),
   };
 }
 
@@ -557,6 +587,10 @@ export function formatPackageSummaryTerminal(
     );
   }
 
+  if (options.verbose && lean.licenseInfo?.identifiedExpression !== undefined)
+    sections.push(
+      formatLicenseEvidence(lean.licenseInfo, width, options.surface ?? "cli"),
+    );
   if (options.verbose) {
     const verbose = buildVerboseSections(lean, useColors);
     if (verbose.length > 0) sections.push(verbose);
@@ -575,17 +609,22 @@ function formatAdvisoryCoverage(
 ): string {
   const assessment = lean.vulnerabilities;
   if (!assessment) return "";
+  const notice = reviewedFixNotice(assessment.assessmentReasons);
   const lines = formatCorpusChecks(
     checks,
     width,
     verbose,
     assessment.coverageGaps,
   );
+  if (notice) lines.push(reviewedFixPointer(lean, surface, width));
   if (
     !verbose &&
     assessment.coverageGaps?.some((gap) => gap.advisoryId || !gap.retryAt)
   ) {
-    for (const line of formatCompactCoverageGaps(assessment.coverageGaps))
+    for (const line of formatCompactCoverageGaps(
+      assessment.coverageGaps,
+      surface === "cli",
+    ))
       lines.push(wrapText(line, width));
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
@@ -597,26 +636,29 @@ function formatAdvisoryCoverage(
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));
+    // CLI readers can open each unresolved advisory; MCP has no lookup tool.
+    const ids = [
+      ...new Set(
+        assessment.coverageGaps.flatMap((gap) => gap.advisoryId ?? []),
+      ),
+    ];
+    if (surface === "cli" && ids.length)
+      lines.push(`Details: ${advisoryLookupCommand(ids)}`);
   } else if (assessment.assessmentComplete === false) {
-    const reasons = (assessment.assessmentReasons ?? []).filter(
-      (reason) =>
-        assessment.assessmentStatus !== "UNSUPPORTED" ||
-        reason !== "UNSUPPORTED_NATIVE_CORPUS",
+    const reasons = assessmentExplanations(
+      (assessment.assessmentReasons ?? []).filter(
+        (reason) =>
+          assessment.assessmentStatus !== "UNSUPPORTED" ||
+          reason !== "UNSUPPORTED_NATIVE_CORPUS",
+      ),
     );
-    if (reasons.length)
-      lines.push(
-        wrapText(
-          `${reasons.map(formatVulnerabilityAssessmentReason).join("; ")}.`,
-          width,
-        ),
-      );
+    if (reasons.length) lines.push(wrapText(`${reasons.join("; ")}.`, width));
     else if (
-      !assessment.unknownVulnerabilityCount &&
+      (!assessment.unknownVulnerabilityCount ||
+        assessment.assessmentReasons?.length) &&
       assessment.assessmentStatus !== "UNSUPPORTED"
     )
-      lines.push(
-        wrapText("Some advisory results could not be determined.", width),
-      );
+      lines.push(wrapText(incompleteAssessment + ".", width));
   }
   if (
     assessment.unknownVulnerabilityCount &&
@@ -776,10 +818,7 @@ function buildFieldList(
     value: formatVulnerabilityStatus(
       lean.vulnerabilities,
       lean.advisoryHistory,
-      lean.requestedVersion !== undefined ||
-        lean.registryLatestDifference !== undefined ||
-        summary.package.isLatest === false ||
-        lean.version === undefined,
+      assessesSelectedVersion(summary),
     ),
   });
 
@@ -871,6 +910,79 @@ function formatVulnerabilityStatus(
         : `Native history: ${history.total} known ${noun} across all versions`,
     );
   } else lines.push("Native history: unavailable");
+  return lines.join("\n");
+}
+
+/** Keep publisher statements, archive members and checkout diagnostics independent. */
+function formatLicenseEvidence(
+  info: NonNullable<LeanPackageSummary["licenseInfo"]>,
+  width: number,
+  surface: "cli" | "mcp",
+): string {
+  const lines = ["License evidence"];
+  const add = (value: string): void => {
+    lines.push(
+      ...wrapTerminalProse(`  ${sanitizeTerminalText(value)}`, width, "    "),
+    );
+  };
+  add(`Identified expression: ${info.identifiedExpression ?? "unresolved"}`);
+  if (info.kind)
+    add(
+      `Source: ${[info.kind, info.scope, info.status].filter(Boolean).join(" / ")}`,
+    );
+  for (const { observation } of info.publisherEvidence?.observations ?? []) {
+    for (const value of observation.statements) {
+      // Publisher metadata sometimes contains the complete license text.
+      const chars = Array.from(value);
+      const json = surface === "cli" ? "--json" : 'format="json"';
+      const statement =
+        chars.length > 200 && !/^https?:\/\//i.test(value.trim())
+          ? `${chars.slice(0, 160).join("").trimEnd()}... (${chars.length} characters, full statement in ${json})`
+          : value;
+      add(
+        `Publisher ${observation.field} (${observation.scope}): ${statement}`,
+      );
+    }
+  }
+  for (const archive of info.publishedArtifacts ?? []) {
+    add(`Published archive: ${archive.archiveUrl}`);
+    for (const { retrieval, originalAvailable } of archive.files) {
+      // A raw member identifier may contain significant whitespace.
+      const member =
+        retrieval.path === null
+          ? "path unavailable"
+          : JSON.stringify(retrieval.path);
+      lines.push(
+        `  Member: ${sanitizeTerminalText(member)} (original ${originalAvailable ? "available" : "unavailable"})`,
+      );
+      add(
+        `Archive SHA-256: ${retrieval.archiveSha256} (reader revision ${retrieval.readerRevision})`,
+      );
+    }
+  }
+  const repo = info.repositoryEvidence;
+  if (repo) {
+    add(
+      `Repository (${repo.status}): ${repo.repositoryUrl} at ${repo.commitSha}`,
+    );
+    for (const { path } of repo.fileSelection?.blockers ?? [])
+      lines.push(
+        `  Blocking path: ${sanitizeTerminalText(JSON.stringify(path))}`,
+      );
+    for (const {
+      readTarget: { target, path },
+    } of repo.files) {
+      if (path !== null)
+        lines.push(
+          `  ${sanitizeTerminalText(renderReadTarget({ target, path }, surface))}`,
+        );
+    }
+  }
+  const attempt = info.repositoryInspectionAttempt;
+  if (attempt)
+    add(`Recorded checkout: ${[attempt.state, ...attempt.cause].join(" / ")}`);
+  for (const limit of info.limitations ?? [])
+    add(`${limit.source}: ${limit.message}`);
   return lines.join("\n");
 }
 

@@ -14,6 +14,43 @@ export function sanitizeTerminalText(value: string): string {
   return value.replace(TERMINAL_CONTROL_PATTERN, "");
 }
 
+/** Escape controls and backslashes while keeping ordinary path text literal. */
+export function escapeLineValue(value: string): string {
+  let escaped = "";
+  for (const character of value) {
+    if (character === "\\") {
+      escaped += "\\\\";
+      continue;
+    }
+    const shortEscape = SHORT_ESCAPES.get(character);
+    if (shortEscape !== undefined) {
+      escaped += shortEscape;
+      continue;
+    }
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (
+      codePoint <= 0x1f ||
+      (codePoint >= 0x7f && codePoint <= 0x9f) ||
+      codePoint === 0x2028 ||
+      codePoint === 0x2029 ||
+      (codePoint >= 0xd800 && codePoint <= 0xdfff)
+    ) {
+      escaped += `\\u${codePoint.toString(16).padStart(4, "0")}`;
+      continue;
+    }
+    escaped += character;
+  }
+  return escaped;
+}
+
+const SHORT_ESCAPES = new Map<string, string>([
+  ["\b", "\\b"],
+  ["\t", "\\t"],
+  ["\n", "\\n"],
+  ["\f", "\\f"],
+  ["\r", "\\r"],
+]);
+
 /** Wrap human prose while retaining bullet and continuation indentation. */
 export function wrapTerminalProse(
   text: string,
@@ -26,7 +63,7 @@ export function wrapTerminalProse(
     const bullet = safe.startsWith("  - ");
     const prefix = safe.match(/^\s*/)?.[0] ?? "";
     const continuation = continuationIndent ?? (bullet ? "    " : prefix);
-    const words = safe.trim().split(/\s+/);
+    const words = safe.trim().match(/\+\d+ more\b\S*|\S+/g) ?? [];
     let current = bullet ? "  -" : prefix;
     if (bullet) words.shift();
     const lines: string[] = [];

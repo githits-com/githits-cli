@@ -1,3 +1,4 @@
+import { getSystemErrorMap } from "node:util";
 import {
   getGitHitsEnvironment,
   isFetchTimeoutError,
@@ -23,9 +24,11 @@ import {
 import type { BrowserService } from "../services/browser-service.js";
 import { rethrowKeychainReadTimeout } from "../services/keyring-service.js";
 import {
+  AuthStorageLockTimeoutError,
   type LockingAuthStorage,
   withAuthStorageLock,
 } from "../services/locked-auth-storage.js";
+import { AuthStoragePolicyError } from "../services/mode-aware-file-auth-storage.js";
 import { withCliAuthAttribution } from "../shared/oauth-attribution.js";
 import {
   addOAuthCallbackOptions,
@@ -44,6 +47,10 @@ export interface LoginFlowResult {
   status: "success" | "already_authenticated" | "failed";
   message: string;
   code?: "KEYCHAIN_TIMEOUT";
+  recovery?:
+    | { kind: "expired" }
+    | { kind: "unsaved"; reason: string }
+    | { kind: "keychain"; path: string };
   action?: string;
   retryable?: boolean;
 }
@@ -74,10 +81,6 @@ const AUTH_TIMEOUT_MESSAGE =
 const STORAGE_FAILURE_PREFIX = "Could not save your GitHits sign-in";
 const FINAL_SAVE_FAILURE_MESSAGE =
   "Sign-in completed, but GitHits could not save your credentials. Once credential storage is writable, run `githits login --force`.";
-
-function randomPort(): number {
-  return Math.floor(Math.random() * 2000) + 8000; // 8000-9999
-}
 
 export interface LoginDependencies {
   authService: AuthService;
@@ -138,7 +141,10 @@ export async function loginFlow(
   try {
     existing = await authStorage.loadTokens(mcpUrl);
   } catch (error) {
-    return storageFailure(error);
+    const failure = storageFailure(error);
+    if (error instanceof AuthStoragePolicyError && error.keychainSettingsPath)
+      failure.recovery = { kind: "keychain", path: error.keychainSettingsPath };
+    return failure;
   }
 
   // Check if already logged in
@@ -165,7 +171,7 @@ export async function loginFlow(
     return signInStartFailure(error);
   }
 
-  // Step 2: Load or register client via DCR
+  // Step 2: Load the saved registration
   let client: Awaited<ReturnType<typeof authStorage.loadClient>>;
   try {
     // A client without a session requires fresh registration. Its replacement
@@ -182,95 +188,130 @@ export async function loginFlow(
       client?.redirectUri ?? "",
     )?.[1],
   );
-  const port =
+  const preferredPort =
     options.port ??
     (isValidOAuthCallbackPort(savedPort) &&
     client?.redirectUri === `http://127.0.0.1:${savedPort}/callback`
       ? savedPort
-      : randomPort());
-  const redirectUri = `http://127.0.0.1:${port}/callback`;
-  if (!client || client.redirectUri !== redirectUri) {
-    let registration: Awaited<ReturnType<typeof authService.registerClient>>;
-    try {
-      registration = await authService.registerClient({
-        registrationEndpoint: metadata.registrationEndpoint,
-        redirectUris: [redirectUri, withCliAuthAttribution(redirectUri)],
-      });
-    } catch (error) {
-      return signInStartFailure(error);
-    }
-    client = {
-      clientId: registration.clientId,
-      clientSecret: registration.clientSecret,
-      redirectUri,
-      registeredAt: new Date().toISOString(),
-    };
-  }
+      : 0);
 
-  const authRedirectUri = withCliAuthAttribution(redirectUri);
-
-  // Step 3: Generate PKCE parameters
+  // Step 3: Reserve the callback before registering either redirect URI.
   const { verifier, challenge, state } = authService.generatePkceParams();
-
-  // Step 4: Build auth URL
-  const authUrl = authService.buildAuthUrl({
-    authorizationEndpoint: metadata.authorizationEndpoint,
-    clientId: client.clientId,
-    redirectUri: authRedirectUri,
-    state,
-    codeChallenge: challenge,
-  });
-
-  // Step 5: Start callback server
   let callbackServer: Awaited<
     ReturnType<typeof authService.startCallbackServer>
   >;
   try {
-    callbackServer = await authService.startCallbackServer(port, state);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    return { status: "failed", message: msg };
-  }
-
-  // Step 6: Open browser or show URL
-  if (options.browser === false) {
-    output.write("Open this URL in your browser:\n");
-    output.write(`  ${authUrl}\n`);
-    output.write(formatRemoteCallbackInstructions(port));
-  } else {
-    output.write("Opening browser for GitHits sign-in...\n");
-    try {
-      await browserService.open(authUrl);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      output.write(`Could not open browser automatically: ${msg}\n`);
+    if (options.port === undefined && preferredPort !== 0) {
+      // Windows can reserve a saved port between sign-ins. Its error can
+      // differ from the one returned for an occupied socket.
+      try {
+        callbackServer = await authService.startCallbackServer(
+          preferredPort,
+          state,
+        );
+      } catch {
+        callbackServer = await authService.startCallbackServer(0, state);
+      }
+    } else {
+      callbackServer = await authService.startCallbackServer(
+        preferredPort,
+        state,
+      );
     }
-    output.write("If the browser did not open, open this URL:\n");
-    output.write(`  ${authUrl}\n`);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (options.port !== undefined) {
+      return {
+        status: "failed",
+        message:
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "EADDRINUSE"
+            ? `Port ${options.port} is already in use.`
+            : `Could not use port ${options.port} for sign-in: ${reason}`,
+        action:
+          "Choose a different --port or omit it to let GitHits choose a free port.",
+      };
+    }
+    return {
+      status: "failed",
+      message: `Failed to start callback server: ${reason}`,
+    };
   }
 
-  output.write("Waiting for sign-in to finish...\n");
-
-  // Wait for callback with timeout
-  let timeoutId: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(
-      () => reject(new Error(AUTH_TIMEOUT_MESSAGE)),
-      TIMEOUT_MS,
-    );
-  });
-
+  const { port } = callbackServer;
+  const redirectUri = `http://127.0.0.1:${port}/callback`;
+  const authRedirectUri = withCliAuthAttribution(redirectUri);
   let callback: Awaited<typeof callbackServer.result>;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    callback = await Promise.race([callbackServer.result, timeoutPromise]);
+    // Step 4: Register only if the bound callback changed.
+    if (!client || client.redirectUri !== redirectUri) {
+      let registration: Awaited<ReturnType<typeof authService.registerClient>>;
+      try {
+        registration = await authService.registerClient({
+          registrationEndpoint: metadata.registrationEndpoint,
+          redirectUris: [redirectUri, authRedirectUri],
+        });
+      } catch (error) {
+        return signInStartFailure(error);
+      }
+      client = {
+        clientId: registration.clientId,
+        clientSecret: registration.clientSecret,
+        redirectUri,
+        registeredAt: new Date().toISOString(),
+      };
+    }
+
+    // Step 5: Build auth URL
+    const authUrl = authService.buildAuthUrl({
+      authorizationEndpoint: metadata.authorizationEndpoint,
+      clientId: client.clientId,
+      redirectUri: authRedirectUri,
+      state,
+      codeChallenge: challenge,
+    });
+
+    // Step 6: Open browser or show URL
+    if (options.browser === false) {
+      output.write("Open this URL in your browser:\n");
+      output.write(`  ${authUrl}\n`);
+      output.write(formatRemoteCallbackInstructions(port));
+    } else {
+      output.write("Opening browser for GitHits sign-in...\n");
+      try {
+        await browserService.open(authUrl);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        output.write(`Could not open browser automatically: ${msg}\n`);
+      }
+      output.write("If the browser did not open, open this URL:\n");
+      output.write(`  ${authUrl}\n`);
+    }
+
+    output.write("Waiting for sign-in to finish...\n");
+
+    // Wait for callback with timeout
+    const expired = new Error(AUTH_TIMEOUT_MESSAGE);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(expired), TIMEOUT_MS);
+    });
+
+    try {
+      callback = await Promise.race([callbackServer.result, timeoutPromise]);
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : "Authentication failed";
+      return {
+        status: "failed",
+        message: ensureTerminalPeriod(msg),
+        ...(error === expired && { recovery: { kind: "expired" as const } }),
+      };
+    }
+  } finally {
     if (timeoutId) clearTimeout(timeoutId);
     void callbackServer.close().catch(() => {});
-  } catch (error) {
-    if (timeoutId) clearTimeout(timeoutId);
-    void callbackServer.close().catch(() => {});
-    const msg =
-      error instanceof Error ? error.message : "Authentication failed";
-    return { status: "failed", message: ensureTerminalPeriod(msg) };
   }
 
   output.write("Sign-in callback received. Completing authentication...\n");
@@ -350,6 +391,7 @@ export async function loginFlow(
   } catch (error) {
     return {
       status: "failed",
+      recovery: { kind: "unsaved", reason: saveReason(error) },
       message: `${FINAL_SAVE_FAILURE_MESSAGE}\n${errorMessage(error)}`,
       ...(error instanceof KeychainReadTimeoutError && {
         code: "KEYCHAIN_TIMEOUT",
@@ -412,6 +454,23 @@ function storageFailure(error: unknown): LoginFlowResult {
     status: "failed",
     message: `${STORAGE_FAILURE_PREFIX}: ${errorMessage(error)}`,
   };
+}
+
+/** Keep setup diagnostics independent of Node's file paths and error prefixes. */
+function saveReason(error: unknown): string {
+  if (error instanceof AuthStoragePolicyError)
+    return "The system keychain is unavailable.";
+  if (
+    error instanceof KeychainReadTimeoutError ||
+    error instanceof AuthStorageLockTimeoutError
+  )
+    return errorMessage(error);
+  const errno = (error as NodeJS.ErrnoException | undefined)?.errno;
+  const reason =
+    typeof errno === "number" && getSystemErrorMap().get(errno)?.[1];
+  return reason
+    ? ensureTerminalPeriod(reason.charAt(0).toUpperCase() + reason.slice(1))
+    : "GitHits could not write the sign-in file.";
 }
 
 function errorMessage(error: unknown): string {

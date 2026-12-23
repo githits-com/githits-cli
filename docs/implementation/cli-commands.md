@@ -88,8 +88,9 @@ fresh targets when no profile is selected. See
 [init profiles and guidance](init-guidance-and-expanded-agent-support.md) for
 native host contracts, guidance placement, and the Desktop directory handoff.
 
-The direct CLI option installs code/package skills with their reference files,
-retains MCP settings and offers CLI sign-in. It checks auth even when those
+The direct CLI option installs code/package skills with their reference files
+and the CLI instruction block where no GitHits block exists, retains MCP
+settings and offers CLI sign-in. It checks auth even when those
 skills already verify. No global CLI installation is required; skills can use
 `npx`.
 
@@ -121,9 +122,9 @@ githits login --no-browser --port 8765
 ```
 
 Keep the tunnel open until sign-in completes. Without an explicit port, the
-login flow preserves its existing stored-client or random-port behavior and
-prints forwarding instructions for the selected port. CLI port values are
-strict integers from 1 to 65535.
+CLI reuses the saved port if available or asks the operating system
+for a free port. Follow the printed forwarding instructions for that port. CLI port
+values are strict integers from 1 to 65535.
 
 This callback flow requires a person to complete sign-in. CI and other
 unattended workloads should use `GITHITS_API_TOKEN` from a secret manager.
@@ -144,21 +145,26 @@ selector, scope, IDs and `--no-guidance`. Agents must obtain selection approval
 and use the emitted scoped detection command for verification rather than
 rerunning interactive init or choosing `--yes` without user intent.
 
-Host definitions list the current 19 supported agents and supported project
+Host definitions list the 22 supported agents and supported project
 paths. Claude Desktop uses https://claude.ai/directory/githits at user scope
 only; it performs no automatic MCP/skill setup and retains legacy local config.
-Cursor is hosted in both profiles. Claude Code/Gemini retain legacy cleanup;
+Grok Build (Cursor) uses hosted MCP in both profiles. Claude Code reuses an enabled GitHits
+plugin's hosted server; Gemini retains legacy extension cleanup;
 Codex remote writes TOML before separate host OAuth. Q remote uses its existing
 global map. Entirely hosted setup avoids constructing CLI auth dependencies;
-Cursor-only JSON retains `managed_by_cursor`, other hosted-only targets use
+JSON for the `cursor` target alone retains `managed_by_cursor`, other hosted-only targets use
 `managed_by_host`, and mixed runs report per-host `remoteAuth` actions. A partial
 failure exits 1. Staged setup checks CLI sign-in only for usable local MCP
 changes. It retains sign-in steps for working hosted connections, even when
 another tool failed.
 
 Project configuration may be committed like other tooling files. Unsupported
-project targets are excluded with reasons. Claude Code and Pi share the same
-`.mcp.json` entry, and detection/review disclose effects on both hosts. Gemini
+project targets are excluded with reasons. Claude Code, GitHub Copilot and Pi with
+`pi-mcp-adapter` can share the same `.mcp.json` entry. Detection and review
+disclose the effects of changing that entry. When setup creates `.mcp.json`
+alongside `.github/mcp.json`, Copilot CLI stops reading the latter file.
+Staged setup reports this in text and JSON. Uninstall removes GitHits
+entries but leaves the files in place. Pi's built-in MCP client uses `.pi/mcp.json`. Gemini
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 
@@ -166,9 +172,9 @@ Interactive login creates the login container lazily. Staged setup reads
 sign-in status through the local auth dependencies and never starts login.
 Tool detection and configuration do not require authentication.
 
-The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall cleans every verified project guidance target. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. Project uninstall does not remove global tools or Pi's global `pi-mcp-adapter` package because they can be shared by other projects; legacy, pre-existing, and GitHits-installed global Pi adapters are left installed. User-level Pi uninstall removes the `GitHits` entry from Pi's MCP config and runs `pi remove npm:pi-mcp-adapter` when the Pi CLI is available; if Pi is no longer installed, stale Pi MCP config entries are still removable without attempting adapter cleanup. Project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
+The top-level `githits uninstall` command reverses the tool configuration performed by init; `githits init uninstall` remains a compatibility alias with the same flags and behavior. In interactive mode it first asks whether to remove user-level config or project-level config. User-level uninstall scans the same supported agents, removes only GitHits MCP/plugin entries, and leaves authentication credentials untouched. Unless `--keep-guidance` is passed, interactive user uninstall also removes the four canonical GitHits skills and their declared reference files, plus exact historical Cline/Junie `githits-mcp/SKILL.md` files owned by the selected tools. Guidance usable by an unselected detected tool is retained, including shared targets, and a selected tool retains its guidance when its MCP removal fails. Non-interactive `--yes` and user uninstall with no configured MCP target clean every verified user guidance target; project uninstall skips guidance whose removal would change user files. Unrelated skills and directories are preserved. Use `npx githits@latest logout` separately to remove stored credentials. For Claude Code, user-level inspection reads `$CLAUDE_CONFIG_DIR/.claude.json` when `CLAUDE_CONFIG_DIR` is non-empty, otherwise `~/.claude.json`; it inspects only `mcpServers.githits`, skips an already-absent removal, and rereads the structure after mutation. Malformed or unreadable Claude state blocks MCP mutation. Config-file uninstall removes `GitHits`/case-variant server entries while preserving other MCP servers and user settings; MCP host-config cleanup preserves the host config files and directories. Project uninstall uses the verified project config paths above, removes only GitHits entries from project-local files, preserves unrelated servers/settings, and best-effort removes legacy `.githits/init/project-setup.json` markers from earlier versions. For Pi, uninstall removes only the `GitHits` entry: from `mcp.json` in the Pi agent directory at user scope, and from both `.mcp.json` and `.pi/mcp.json` at project scope. It never runs Pi and leaves `pi-mcp-adapter` installed, because other MCP servers can use it. This also cleans up stale entries after Pi itself is removed. Project uninstall exits 1 before any changes in the home directory or when a project entry shares a user config entry. Once these checks pass, project uninstall is best-effort across supported config paths: missing files and files without GitHits are skipped, malformed/read-only/write-failing files are reported in the final summary, and the command exits 1 only after all possible removals have been attempted. JSON and JSONC edits preserve unrelated source text, comments and formatting during setup and removal. Codex user/project TOML setup and removal preserve unrelated comments, formatting and settings through targeted server-entry edits validated before atomic write. User paths honor `CODEX_HOME` or default to `~/.codex/config.toml`. Claude connector disconnection belongs to Claude; CLI uninstall only cleans legacy Desktop local config.
 
-Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, protected targets collapse to one unchanged row stating how many targets tools may still use, all-absent guidance collapses to one unchanged row, guidance affects the headline and exit status, and agent counts exclude it.
+Guidance cleanup attempts each in-scope skill and managed-block target independently. Already-absent targets are quiet, selected skill-directory links are unlinked without deleting the linked copy, and hard failures keep their target path while later targets continue. Guidance is rendered separately from MCP agents: changed or failed paths are shown, one line counts only installed guidance locations kept for other tools, project guidance linked to user files is identified by path, only native may summarize unchanged user guidance in one row, guidance affects the headline and exit status, and agent counts exclude it.
 
 For automation, `githits uninstall --yes` is user-level only and never touches project files. Use `githits uninstall --project --yes` for non-interactive project-level removal. The nested `githits init uninstall` form remains supported for compatibility.
 
@@ -777,7 +783,7 @@ githits vulns CVE-2026-26996 --verbose
 githits vulns CVE-2026-26996 --json
 ```
 
-Looks up advisory IDs across packages with source-attributed affected ranges and
+Looks up advisory IDs across publishers and packages with source-attributed affected ranges and
 source-reported fixes. Exact source records and imported local associations remain
 separate; related CVE/GHSA records can contain different evidence. Package identity,
 alias membership, grouping and range derivation belong to PkgSeer. The CLI never
@@ -820,9 +826,20 @@ whitespace, control or format characters. Input order and duplicates survive.
 Invalid IDs produce per-input errors while other valid IDs run. Alias resolution
 is exact-first and backend-owned; requested and served IDs are shown separately.
 
+Canonical `advisoryResult` identifies the resolved advisory and attributed
+publications. Matching project records move into those publications; unmatched or
+differing observations remain in `githubProjectRecords`. Verbose OSV publications
+may use `detailsRef: "advisory"` for matching full source detail. This is a breaking
+JSON migration; package source indexes retain their meaning. Text leads with the
+canonical summary, publisher links and packages, then bounded source previews.
+Use `--verbose --json` for complete returned prose and original declarations. See
+[the advisory contract](advisory-lookup.md#canonical-publisher-outcome).
+
 Coverage describes independent live-source/local-corpus acquisition, not worldwide
 completeness. Checked empty mappings with an available source are successful,
-but never prove non-affectedness. Source/local acquisition, optional display and
+but never prove non-affectedness. Canonical FOUND/HISTORICAL succeeds despite an
+independent OSV NOT_FOUND or ambiguous alias; JSON keeps the source diagnostic.
+Other source/local acquisition, optional display and
 continuation failures retain usable evidence, mark partial/error and exit nonzero.
 An ambiguous source retains candidate IDs/truncation. A missing source plus failed
 local acquisition is an upstream failure, not NOT_FOUND. Auth/terms/access failures
@@ -850,9 +867,10 @@ githits pkg vulns 'vcpkg:openssl@3.6.1#0' npm:undici@6.29.2 --json
 ```
 
 Each position costs one lookup, including duplicates. Results follow input
-order. Batches check direct findings only. Use `--verbose` for aliases and
-coverage details or `--json` for the full results. Run a single package
-separately for filters, bundled evidence, `--details` or `--transitive`.
+order and include direct findings, bundled component summaries and upgrade
+guidance. Use `--verbose` for aliases and coverage details or `--json` for
+structured results. Run a single package for filters, detailed bundled
+evidence, `--details` or `--transitive`.
 
 Text shows the inspected version when it differs from your request.
 In JSON, `results[].target` keeps your input and `assessment.version` identifies
@@ -868,9 +886,9 @@ so you avoid paying for successful lookups again.
 
 Full current OSV source Markdown is available with
 `githits pkg vulns <spec> --details` for selected direct rows, or
-`githits vulns <advisory-id> --verbose` for one advisory report and original
+`githits vulns <advisory-id> --verbose --json` for one advisory report and original
 affected evidence. Add `--json` for complete normalized Markdown and typed source
-metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Compact `vulns` prints `Full advisory report: add --verbose.` once when any input resolves an advisory, including partial results. Package `--verbose` and `--json` alone do not add live source reads.
+metadata. Compact versioned package text cites a primary publication per finding when available and offers `--details` and `pkg upgrade-review`. Expanded reports can also offer a standalone OSV lookup. With only dependency findings it links to a concrete dependency ID instead. Advisory lookup omits routine verbose footers; clipped source previews name `--verbose --json`. Package `--verbose` and `--json` alone do not add live source reads.
 
 ```
 githits pkg vulns npm:express
@@ -946,7 +964,7 @@ that boundary.
 
 For vcpkg, quote exact port revisions such as `githits pkg vulns 'vcpkg:openssl@3.6.1#2'`. The version goes to the backend with its revision suffix. A bare version and an omitted version also work. vcpkg advisory coverage is partial and transitive vulnerability analysis is unavailable for vcpkg.
 
-**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Compact summaries that exceed the terminal width wrap beneath the advisory metadata.
+**Filtering and scope.** `--severity low|medium|high|critical` maps to a CVSS float threshold (`low=0.1, medium=4, high=7, critical=9`) and is applied by the service. The returned `summary.total` always means advisories affecting the inspected version. Advisory rows default to `--scope affected`; use `--scope non_affecting` for non-affecting package advisories that do not affect the inspected version, `--scope disputed` for the non-affecting advisories a package source says affect it (direct rows only), or `--scope all` for affected + non-affecting + unknown rows. Active filters and non-default scope are echoed in text and under top-level JSON `filter`. `--include-withdrawn` includes retracted advisories. Withdrawn package advisory rows sort below active ones and display `[withdrawn]` even when color is off. Advisory, bundled-advisory and dependency titles always take their own indented row beneath the advisory metadata, wrapped to the terminal width, so rows scan the same at any width. Detail rows such as `fixed in`, `matched` and `aliases` wrap under their value column and break only between list items.
 
 **No direct findings.** The default report scopes the result to known direct advisories. A versioned check cites one example from up to three exclusions, preferring a source-reported fix matching this version. Verbose mode expands the sample. The release report shows local corpus results and scoped refresh times when supplied. Older endpoints leave coverage and freshness unknown. Unknown, unsupported and missing assessments retain their uncertainty. Use `--scope non_affecting` to list excluded advisories. Filtered results apply only to the requested filter.
 
@@ -1057,26 +1075,21 @@ Use `..` for positional and repeatable `--package` ranges. The legacy `->`
 delimiter is rejected with guidance to use `..`.
 
 `--changes <view>` accepts `actionable`, `important`, or `all`. Omitted or blank
-input selects `focused` (`MUST_ACT`, `SHOULD_KNOW`, and `UNCLASSIFIED`).
+input selects `focused`, which excludes only classified `NO_IMPACT` statements.
 `actionable` selects `MUST_ACT`, including uncertain labels; `important` selects
 `MUST_ACT` and `SHOULD_KNOW`; `all` includes every parsed statement, including
 no-impact, null-classification, and oversized units. This upgrade-review default
 is focused; standalone `pkg changelog` still defaults to all parsed statements.
 
-The human-readable CLI and MCP `pkg_upgrade_review` output use one shared
-formatter. It starts with `Upgrade review - N package(s)`, adds one
-`Across packages:` line and a triage table only for batches. Compact batch text
-does not fetch statement pages. Its coverage counters and row ranking use
-whole-range evidence, regardless of `--changes`; default rows are sorted by
-confident action-statement totals and include classification coverage,
-peer-change, and compatibility-note counts.
+Text and `--json` default to compact comparisons. One pair previews up to
+two matching statements. Batches show matching counts and rank by confident
+actions across the full range. JSON retains input order. For complete selected
+items and evidence, add `--verbose` to `--json`. See the
+[summary fields and migration](pkg-upgrade-review.md#compact-json-for-triage).
 
-The public 30-package limit and one initial aggregate request remain; detailed
-reports continue only matching statement pages. Dev-only
-measurements put 30-package JSON at 475 units and triage at 391, both below the
-500-unit limit. The new aggregate statement field passes on dev; production availability must
-be confirmed before releasing this migration.
-See [Upgrade review](pkg-upgrade-review.md) for evidence.
+One aggregate request covers up to 30 packages, including all matching
+statement evidence for detailed reports. See [Upgrade review](pkg-upgrade-review.md)
+for the projections and backend requirements.
 
 Single-package and verbose batch reports show identity, security, deprecation,
 Changes, compatibility, dependencies, dependency issues, and unknown evidence.
@@ -1085,8 +1098,8 @@ comparison remains visible. CLI and MCP text omit missing deprecation metadata.
 Missing target security assessments remain visible in the security comparison.
 The formatter reports evidence and makes no approval or safety decision.
 
-Detailed Changes output renders all matching statements from their paginated
-pages as source-ordered bullets with nearby source links and context. Known and
+Detailed Changes output renders all matching statements
+as source-ordered bullets with nearby source links and context. Known and
 kindless tiers use bracketed tags; ambiguous labels are marked uncertain. It
 has no tier headings, global numbered reference table, or duplicate sampled-note
 previews.
@@ -1225,6 +1238,10 @@ MCP package; see [source diff](code-diff.md).
 
 ### `githits code files`
 
+The next three commands are TypeScript-only. Native keeps `code diff` and
+uses [list](unified-list.md), [read](unified-read.md) and
+[grep](unified-grep.md) for navigation.
+
 ```
 githits code files npm:express
 githits code files npm:express lib                      # scope by prefix
@@ -1342,7 +1359,7 @@ CLI command (src/commands/grep.ts)
 
 ```
 
-Compatibility commands keep their legacy service roots: `githits code read`
+TypeScript compatibility commands keep their legacy service roots: `githits code read`
 uses `fetchCodeContext`, `githits docs read` uses `getDocPage`, and
 `githits read --repo-url ...` uses `fetchCodeContext`. The structured repository
 URL plus git-ref form is retained there because a ref containing `#` cannot be
@@ -1458,6 +1475,6 @@ commands in one step with a two-minute combined timeout.
 - [`mcp-cli-parity.md`](./mcp-cli-parity.md) — rules for dual-surface tools (CLI ↔ MCP)
 - `docs/guidelines/ARCHITECTURAL_GUIDELINES.md` — DI and testing patterns
 
-Direct repository targets accept approved full HTTPS URLs on github.com, codeberg.org, gitlab.com, git.launchpad.net, code.launchpad.net, git.kernel.org, and public *.googlesource.com hosts. Kernel.org requires an exact HTTPS origin under /pub/scm/ with its literal .git suffix and no port or trailing slash. Googlesource requires full HTTPS URLs without explicit ports; project case is preserved and one terminal .git/trailing slash is normalized. Launchpad HTTPS URLs accept mutable defaults and complete owner-qualified Git paths; git://git.launchpad.net requires a complete path on the default port 9418. Codeberg requires exactly owner/repo; GitLab allows nested namespaces. Only GitHub supports host shorthand and HTTP compatibility. Never infer a provider from bare owner/repo. Repository refs use an @ suffix and may themselves contain / and @; # is reserved for semantic fragments. Empty refs and mixed suffixes are invalid. Credentials, queries, provider web subpaths, and unsupported/self-hosted hosts are rejected. Package targets keep registry-native coordinates, including `zig:cb/owner/repo` and `swift:gitlab.com/group/project`. Changelog repo URL fields remain full HTTPS URLs.
+Direct repository targets accept full HTTPS URLs for public repositories. The backend decides which hosts are supported. The shared parser validates URL syntax and retains path checks and shorthands for known providers. Repository refs use an `@` suffix and may contain `/` and `@`. Package targets retain registry-native coordinates, including `zig:cb/owner/repo` and `swift:gitlab.com/group/project`.
 
-See [Repository target grammar](repository-targets.md) for the shared GitHub, Codeberg, GitLab, Launchpad Git, kernel.org, and Googlesource addressing contract and provider-preserving response identity.
+See [Repository target grammar](repository-targets.md) for the shared syntax and provider-preserving response identity.

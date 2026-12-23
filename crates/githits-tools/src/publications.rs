@@ -1,0 +1,109 @@
+//! Original advisory links shared by package findings and upgrade reviews.
+use crate::sanitize;
+use githits_api::{Url, VulnerabilityPublication};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(crate) struct Links(pub Vec<AdvisoryLink>);
+
+pub(crate) struct AdvisoryLink {
+    pub url: String,
+    pub originals: Vec<String>,
+}
+
+impl Links {
+    pub fn references<'a>(
+        &mut self,
+        publications: impl Iterator<Item = &'a VulnerabilityPublication>,
+        limit: usize,
+    ) -> String {
+        let mut refs = Vec::new();
+        for p in publications.filter(|p| is_publication_url(&p.advisory_url)) {
+            let number = self.advisory_reference(p).to_string();
+            if !refs.contains(&number) {
+                refs.push(number);
+                if refs.len() == limit {
+                    break;
+                }
+            }
+        }
+        if refs.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", refs.join(","))
+        }
+    }
+
+    fn advisory_reference(&mut self, publication: &VulnerabilityPublication) -> usize {
+        let index = self
+            .0
+            .iter()
+            .position(|link| link.url == publication.advisory_url)
+            .unwrap_or_else(|| {
+                self.0.push(AdvisoryLink {
+                    url: publication.advisory_url.clone(),
+                    originals: Vec::new(),
+                });
+                self.0.len() - 1
+            });
+        let source = publisher(&publication.source);
+        let original = sanitize(&format!("{} ({source})", publication.advisory_id));
+        let originals = &mut self.0[index].originals;
+        if !originals.contains(&original) {
+            originals.push(original);
+        }
+        index + 1
+    }
+}
+pub(crate) fn is_publication_url(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+    }) && !value.chars().any(char::is_whitespace)
+        && sanitize(value) == value
+        && Url::parse(value).is_ok_and(|url| url.username().is_empty() && url.password().is_none())
+}
+
+pub(super) fn publisher(source: &str) -> &str {
+    match source {
+        "osv" => "OSV",
+        "vcpkg" => "VCPKG",
+        "github_project" => "GITHUB_PROJECT",
+        "cve_list" => "CVE_LIST",
+        other => other,
+    }
+}
+
+pub(crate) fn publication_json(id: Option<&str>, p: &VulnerabilityPublication) -> Value {
+    json!({"advisoryId":id,"originalId":p.advisory_id,"sourcePublisher":publisher(&p.source),"url":p.advisory_url})
+}
+
+pub(crate) fn primary<'a>(
+    id: &str,
+    publications: &'a [VulnerabilityPublication],
+) -> Option<&'a VulnerabilityPublication> {
+    primary_by(id, publications.iter(), |p| {
+        (&p.advisory_id, &p.source, &p.advisory_url)
+    })
+}
+
+/// Both wire formats rank a publisher's own record ahead of mirrors and aliases.
+pub(crate) fn primary_by<'a, T>(
+    id: &str,
+    publications: impl Iterator<Item = &'a T>,
+    fields: impl Fn(&T) -> (&str, &str, &str),
+) -> Option<&'a T> {
+    publications
+        .filter_map(|publication| {
+            let (original, publisher, url) = fields(publication);
+            if !is_publication_url(url) {
+                return None;
+            }
+            let rank = (
+                original != id,
+                original == id && publisher.eq_ignore_ascii_case("osv"),
+            );
+            Some((rank, publication))
+        })
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(_, publication)| publication)
+}

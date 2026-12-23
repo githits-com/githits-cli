@@ -111,6 +111,135 @@ function assertRecord(
   );
 }
 
+/**
+ * Validate the backend analysis on any visible finding. Compact JSON omits
+ * the per-finding claim list and source commit; full JSON keeps both. Every
+ * conflict names its claims, and a deciding claim must be one of them.
+ */
+/** Every default report and batch assessment counts disputed exclusions. */
+export function assertDisagreementCount(value: unknown, context: string): void {
+  assert(
+    Number.isInteger(value) && (value as number) >= 0,
+    `${context}: missing disputed exclusion count`,
+  );
+}
+
+/** The disputed listing holds only exclusions and echoes its scope. */
+export function assertDisputedListing(value: unknown, context: string): void {
+  assertRecord(value, context);
+  assertRecord(value.filter, `${context} filter`);
+  assert(
+    value.filter.advisoryScope === "disputed",
+    `${context}: missing disputed scope echo`,
+  );
+  assertRecord(value.summary, `${context} summary`);
+  assert(
+    !("nonAffectingDisagreementCount" in value.summary),
+    `${context}: disputed listing repeats its own count`,
+  );
+  for (const row of (value.advisories ?? []) as unknown[]) {
+    assertRecord(row, `${context} advisory`);
+    assert(
+      row.assessmentStatus === "NON_AFFECTING",
+      `${context}: affected row in disputed listing`,
+    );
+  }
+  assertFindingAnalysis(value.advisories);
+}
+
+export function assertFindingAnalysis(rows: unknown, full = false): void {
+  if (rows === undefined) return;
+  assert(Array.isArray(rows), "expected advisory findings");
+  for (const row of rows) {
+    assertRecord(row, "advisory finding");
+    const analysis = row.analysis;
+    if (row.analysisError !== undefined) {
+      assertRecord(row.analysisError, "analysis error");
+      assert(
+        typeof row.analysisError.message === "string" &&
+          row.analysisError.code === "UPSTREAM_ERROR" &&
+          !analysis,
+        "analysis: unavailable marker without message or beside an analysis",
+      );
+    }
+    if (analysis === undefined || analysis === null) continue;
+    assertRecord(analysis, "finding analysis");
+    assert(
+      ["AFFECTED", "NOT_AFFECTED", "UNRESOLVED"].includes(
+        String(analysis.conclusion),
+      ) &&
+        typeof analysis.reasonCode === "string" &&
+        typeof analysis.reason === "string" &&
+        analysis.reason.length > 0,
+      "analysis: missing conclusion or reason",
+    );
+    // Compact JSON trims nulls and empty lists; full JSON is the backend's
+    // analysis as returned, so its lists and nullable decider are present.
+    if (!full) {
+      const raw = JSON.stringify(analysis);
+      assert(
+        !raw.includes(":null") && !raw.includes(":[]"),
+        "analysis: null field or empty list in compact JSON",
+      );
+      assert(
+        !("claims" in analysis) && !("sourceCommitUrl" in analysis),
+        "analysis: compact JSON carries the full claim list",
+      );
+    } else
+      assert(
+        Array.isArray(analysis.claims) &&
+          Array.isArray(analysis.conflicts) &&
+          Array.isArray(analysis.openChecks) &&
+          (analysis.conflicts as unknown[]).every(
+            (conflict) =>
+              typeof conflict === "object" &&
+              conflict !== null &&
+              "decidedByClaimId" in conflict,
+          ),
+        "analysis: full JSON is not the analysis as returned",
+      );
+    for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
+      assertRecord(conflict, "analysis conflict");
+      // The backend omits a conflict reason the finding's reason states:
+      // full JSON keeps that null, compact JSON drops the field.
+      assert(
+        Array.isArray(conflict.claims) &&
+          conflict.claims.length > 0 &&
+          (typeof conflict.reason === "string" ||
+            (full ? conflict.reason === null : !("reason" in conflict))),
+        "analysis: conflict without claims or reason",
+      );
+      const ids = conflict.claims.map((claim: unknown) => {
+        assertRecord(claim, "conflict claim");
+        assert(
+          typeof claim.sourceId === "string" &&
+            typeof claim.sourcePublisher === "string" &&
+            typeof claim.origin === "string" &&
+            typeof claim.implies === "string" &&
+            typeof claim.statement === "string" &&
+            claim.statement.length > 0,
+          "analysis: claim without source, statement or implication",
+        );
+        return claim.id;
+      });
+      assert(
+        conflict.decidedByClaimId == null ||
+          ids.includes(conflict.decidedByClaimId),
+        "analysis: deciding claim is not in its conflict",
+      );
+    }
+    for (const check of (analysis.openChecks ?? []) as unknown[]) {
+      assertRecord(check, "analysis check");
+      assert(typeof check.code === "string", "analysis: check without code");
+      assert(
+        check.sources == null ||
+          (Array.isArray(check.sources) && check.sources.length > 0),
+        "analysis: check with empty sources",
+      );
+    }
+  }
+}
+
 function assertTransitiveVulnerabilityText(
   text: string,
   context: string,
@@ -1440,11 +1569,41 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   for (const [index, row] of batchVulns.results.entries()) {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
+    assert(Array.isArray(row.assessment.findings), "missing batch findings");
+    assertFindingAnalysis(row.assessment.findings);
+    assertDisagreementCount(
+      row.assessment.nonAffectingDisagreementCount,
+      "batch assessment",
+    );
+    for (const finding of row.assessment.findings) {
+      assertRecord(finding, "batch finding");
+      assert(
+        (finding.summary === null || typeof finding.summary === "string") &&
+          (finding.fixedInVersions === null ||
+            Array.isArray(finding.fixedInVersions)),
+        "missing advisory title or source fixes",
+      );
+    }
     assert(
       row.target === pins[index] &&
         typeof row.assessment.assessmentComplete === "boolean",
       "missing ordered vulnerability assessment",
     );
+  }
+
+  const verboseBatch = assertJsonResult(
+    await callTool(caller, "pkg_vulns", {
+      targets: pins,
+      verbose: true,
+      format: "json",
+    }),
+    "pkg_vulns verbose batch",
+  );
+  assertRecord(verboseBatch, "verbose vulnerability batch");
+  for (const row of verboseBatch.results as unknown[]) {
+    assertRecord(row, "verbose batch result");
+    assertRecord(row.assessment, "verbose batch assessment");
+    assertFindingAnalysis(row.assessment.findings, true);
   }
 
   const vulnsJson = assertJsonResult(
@@ -1455,10 +1614,15 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns json",
   );
   assertRecord(vulnsJson, "pkg_vulns json");
+  assertFindingAnalysis(vulnsJson.advisories);
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertDisagreementCount(
+    vulnsJson.summary.nonAffectingDisagreementCount,
+    "pkg_vulns json",
   );
   const django = assertJsonResult(
     await callTool(caller, "pkg_vulns", {
@@ -1478,6 +1642,9 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
       typeof support.status === "string" &&
       typeof support.stale === "boolean" &&
       Array.isArray(support.securityEvidence) &&
+      (!("statusEvidence" in support) ||
+        (Array.isArray(support.statusEvidence) &&
+          support.statusEvidence.length > 0)) &&
       Array.isArray(support.gaps),
     "missing selected release support evidence",
   );
@@ -1490,6 +1657,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
     "pkg_vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertFindingAnalysis(verboseVulns.advisories, true);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -1548,6 +1716,17 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   assert(
     scopedVulnsJson.filter.advisoryScope === "non_affecting",
     "pkg_vulns scoped json missing advisory scope echo",
+  );
+  assertDisputedListing(
+    assertJsonResult(
+      await callTool(caller, "pkg_vulns", {
+        target: "npm:tar@7.5.1",
+        advisory_scope: "disputed",
+        format: "json",
+      }),
+      "pkg_vulns disputed json",
+    ),
+    "pkg_vulns disputed json",
   );
 
   const unknownVulnsText = assertDefaultText(
@@ -1821,13 +2000,13 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
   const upgradeReviewFirstLine = upgradeReviewText.split("\n")[0]?.trim();
   assert(
-    upgradeReviewFirstLine === "Upgrade review - 1 package",
+    upgradeReviewFirstLine?.startsWith("npm:express 5.0.0 -> 5.2.1") === true,
     "pkg_upgrade_review default missing outcome headline",
   );
   assert(
     upgradeReviewText.includes("npm:express 5.0.0 -> 5.2.1") &&
-      upgradeReviewText.includes("\nSecurity\n") &&
-      upgradeReviewText.includes("\nChangelog statements\n"),
+      upgradeReviewText.includes("Direct:") &&
+      upgradeReviewText.includes("Changes:"),
     "pkg_upgrade_review default missing grouped evidence",
   );
   assert(
@@ -1837,12 +2016,40 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
   );
 
   assert(
-    upgradeReviewText.includes("Classification coverage:") &&
-      upgradeReviewText.includes("labeled no impact") &&
-      upgradeReviewText.includes("Selection: focused"),
+    upgradeReviewText.includes("classified") &&
+      upgradeReviewText.includes("match focused") &&
+      upgradeReviewText.includes("Full evidence:"),
     "pkg_upgrade_review text missing classification coverage or selection",
   );
 
+  const compactUpgrade = assertJsonResult(
+    await callTool(caller, "pkg_upgrade_review", {
+      registry: "npm",
+      package_name: "express",
+      current_version: "5.0.0",
+      target_version: "5.2.1",
+      skip_transitive_security: true,
+      format: "json",
+    }),
+    "pkg_upgrade_review json",
+  );
+  assertRecord(compactUpgrade, "compact upgrade");
+  assert(
+    compactUpgrade.view === "summary" && Array.isArray(compactUpgrade.reviews),
+    "expected summary view",
+  );
+  const compactRow = compactUpgrade.reviews[0];
+  assertRecord(compactRow, "compact review");
+  assertRecord(compactRow.changelog, "compact changes");
+  const compactStatements = compactRow.changelog.statements;
+  assertRecord(compactStatements, "compact statements");
+  assert(
+    typeof compactStatements.matchingCount === "number" &&
+      !("items" in compactStatements) &&
+      Array.isArray(compactStatements.changeExamples) &&
+      compactStatements.changeExamples.length <= 2,
+    "expected bounded statement preview",
+  );
   const upgradeReviewJson = assertJsonResult(
     await callTool(caller, "pkg_upgrade_review", {
       registry: "npm",
@@ -1850,6 +2057,7 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
       current_version: "5.0.0",
       target_version: "5.2.1",
       skip_transitive_security: true,
+      verbose: true,
       format: "json",
     }),
     "pkg_upgrade_review json",

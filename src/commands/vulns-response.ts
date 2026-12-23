@@ -11,6 +11,10 @@ import {
   isPlaceholderSummary,
   supportsVulnerabilitiesRegistry,
 } from "@githits/mcp/internal";
+import {
+  compactPublicationDetails,
+  projectAffected,
+} from "./vulns-publications.js";
 
 export interface VulnsError {
   error: string;
@@ -29,6 +33,7 @@ export interface VulnsResult {
 export type VulnsReportedSeverity = {
   type: string;
   source?: string;
+  provider?: string;
 } & ({ vector: string } | { value: string });
 
 export interface VulnsOriginalAffected {
@@ -123,6 +128,8 @@ type ProjectOriginal = NonNullable<
 export interface VulnsReport {
   inputId: string;
   status: VulnsResult["status"];
+  /** Source-neutral identity; legacy OSV detail and package sources remain separate. */
+  advisoryResult?: VulnsCanonicalResult;
   githubProjectRecords?: Array<
     Omit<ProjectOriginal, "summary" | "withdrawnAt"> & {
       summary?: string;
@@ -150,6 +157,69 @@ export interface VulnsReport {
   };
   diagnostics?: VulnsDiagnostic[];
 }
+type CanonicalAdvisory = NonNullable<
+  NonNullable<AdvisoryLookup["advisoryResult"]>["advisory"]
+>;
+type Publication = CanonicalAdvisory["advisoryPublications"]["entries"][number];
+export interface VulnsPublicationAffected {
+  provider?: string;
+  package?: { name: string; ecosystem: string; purl?: string };
+  packageName?: string;
+  vendor?: string;
+  product?: string;
+  collectionUrl?: string;
+  repository?: string;
+  defaultStatus?: string;
+  vulnerableVersionRange?: string;
+  patchedVersions?: string;
+  ranges?: VulnsOriginalAffected["ranges"];
+  versions?: string[];
+  versionRules?: Array<{
+    version?: string;
+    versionType?: string;
+    status?: string;
+    lessThan?: string;
+    lessThanOrEqual?: string;
+    changes?: Array<{ at?: string; status?: string }>;
+  }>;
+}
+export interface VulnsPublication
+  extends Pick<
+    Publication,
+    | "originalId"
+    | "sourcePublisher"
+    | "url"
+    | "state"
+    | "representative"
+    | "references"
+    | "severityTruncated"
+    | "referencesTruncated"
+    | "affectedTruncated"
+  > {
+  severity?: VulnsReportedSeverity[];
+  affected?: VulnsPublicationAffected[];
+  /** The existing report.advisory owns this original's complete source detail. */
+  detailsRef?: "advisory";
+  summary?: string;
+  withdrawnAt?: string;
+}
+export interface VulnsCanonicalResult {
+  status: string;
+  advisory?: {
+    id: string;
+    aliases: string[];
+    aliasesTruncated: boolean;
+    summary?: string;
+    explanation?: string;
+    detailsTruncated?: boolean;
+    publishedAt?: string;
+    modifiedAt?: string;
+    publications: {
+      entries: VulnsPublication[];
+      truncated: boolean;
+    };
+  };
+}
 export interface VulnsResponse {
   results: VulnsReport[];
 }
@@ -172,6 +242,56 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
     status: result.status,
   };
   const lookup = result.lookup;
+  if (lookup?.advisoryResult) {
+    const outcome = lookup.advisoryResult;
+    const a = outcome.advisory;
+    report.advisoryResult = {
+      status: outcome.status,
+      ...(a
+        ? {
+            advisory: {
+              id: a.id,
+              aliases: a.aliases,
+              aliasesTruncated: a.aliasesTruncated,
+              ...(a.summary && !isPlaceholderSummary(a.summary)
+                ? { summary: a.summary }
+                : {}),
+              ...(verbose
+                ? {
+                    ...(a.details ? { explanation: a.details } : {}),
+                    detailsTruncated: a.detailsTruncated,
+                    ...(a.publishedAt ? { publishedAt: a.publishedAt } : {}),
+                    ...(a.modifiedAt ? { modifiedAt: a.modifiedAt } : {}),
+                  }
+                : {}),
+              publications: {
+                truncated: a.advisoryPublications.truncated,
+                entries: a.advisoryPublications.entries.map((p) => ({
+                  originalId: p.originalId,
+                  sourcePublisher: p.sourcePublisher,
+                  url: p.url,
+                  state: p.state,
+                  representative: p.representative,
+                  ...(verbose
+                    ? {
+                        severity: p.severity?.map((s) => ({
+                          ...reportedSeverity(s),
+                          ...(s.provider ? { provider: s.provider } : {}),
+                        })),
+                        references: p.references,
+                        affected: projectAffected(p.affected ?? []),
+                        severityTruncated: p.severityTruncated,
+                        referencesTruncated: p.referencesTruncated,
+                        affectedTruncated: p.affectedTruncated,
+                      }
+                    : {}),
+                })),
+              },
+            },
+          }
+        : {}),
+    };
+  }
   if (lookup?.githubProjectRecords?.length)
     report.githubProjectRecords = lookup.githubProjectRecords.map(
       ({ summary, withdrawnAt, ...record }) => ({
@@ -421,7 +541,14 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
     const detail = unknown.find(
       (d) => d.code === primary.code && d.message === primary.error,
     );
-    diagnostics.push(diagnostic(primary, detail, result.inputId));
+    diagnostics.push(
+      diagnostic(
+        primary,
+        detail,
+        result.inputId,
+        lookup?.advisoryResult?.status === "NOT_FOUND",
+      ),
+    );
   }
   for (const detail of unknown) {
     if (
@@ -443,15 +570,17 @@ function buildReport(result: VulnsResult, verbose: boolean): VulnsReport {
         },
         detail,
         result.inputId,
+        lookup?.advisoryResult?.status === "NOT_FOUND",
       ),
     );
   }
-  if (report.githubProjectRecords?.length) {
+  if (report.githubProjectRecords?.length || report.advisoryResult?.advisory) {
     for (const diagnostic of diagnostics)
       if (diagnostic.section === "ADVISORY" && diagnostic.code === "NOT_FOUND")
         delete diagnostic.hint;
   }
   if (diagnostics.length) report.diagnostics = diagnostics;
+  compactPublicationDetails(report, lookup, verbose);
   return report;
 }
 
@@ -466,6 +595,7 @@ function diagnostic(
   error: VulnsError,
   detail: LookupUnknown | undefined,
   inputId: string,
+  canonicalMiss: boolean,
 ): VulnsDiagnostic {
   const details = error.details ?? {};
   const action =
@@ -486,8 +616,9 @@ function diagnostic(
         : id;
     if (cased !== id) hint = `IDs are case-sensitive; try ${cased}.`;
     else
-      hint =
-        "Missing OSV details do not rule out an advisory. Check the original publication in pkg vulns.";
+      hint = canonicalMiss
+        ? "No retained publisher record was found for this ID or its recorded aliases."
+        : "Missing OSV details do not rule out an advisory. Check the original publication in pkg vulns.";
   }
   const retryAfterSeconds =
     typeof details.retryAfterSeconds === "number"

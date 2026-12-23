@@ -8,13 +8,16 @@ mod doctor;
 mod example;
 mod grep;
 mod init;
+mod interrupt;
 mod list;
 mod mcp;
 mod mcp_skill;
 mod package_report;
 mod parser_error;
+mod prompt;
 mod proxy;
 mod read;
+mod ref_retry;
 mod research;
 mod resolve;
 mod search;
@@ -29,10 +32,9 @@ mod vulns;
 use auth::{AutoLogin, Credential, Environment};
 use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
-use futures_util::{StreamExt, TryStreamExt, stream};
 use githits_tools::{
     ApiClient, Format, PkgInfoInput, RequestDiagnostics, Target, TextOptions, ToolError,
-    format_pkg_info_batch, format_pkg_info_json, format_text,
+    format_pkg_info_batch, format_pkg_info_json, format_text, quote_cli_arg,
 };
 use serde_json::json;
 use std::env;
@@ -48,8 +50,21 @@ const CLIENT_VERSION: &str = match PREVIEW_VERSION {
 };
 
 #[derive(Parser)]
-#[command(version = CLIENT_VERSION, about = "GitHits CLI")]
+#[command(version = CLIENT_VERSION, about = "GitHits CLI", after_help = r#"Getting started:
+  githits init
+  githits login
+  githits mcp
+  githits example "query"
+  githits research npm:express "How?"
+  githits resolve express
+
+Learn more at https://githits.com
+Docs: https://docs.githits.com
+Support: support@githits.com"#)]
 struct Cli {
+    /// Disable colored output.
+    #[arg(long)]
+    no_color: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -64,6 +79,8 @@ enum Command {
     Login(auth::LoginArgs),
     /// Connect GitHits to your coding agents.
     Init(init::InitArgs),
+    /// Remove GitHits MCP configuration and supporting guidance.
+    Uninstall(init::UninstallArgs),
     /// Remove stored credentials.
     #[command(long_about = "Remove stored credentials.
 
@@ -98,6 +115,10 @@ storage and older local files. Tokens already issued stay valid until they expir
         command: CodeCommand,
     },
     /// Show MCP setup instructions or start the local MCP server.
+    #[command(
+        after_help = "In a terminal, this shows setup instructions. Redirect stdin or stdout to start
+the server. Sign in before calling tools that require an account."
+    )]
     Mcp {
         #[command(subcommand)]
         command: Option<McpCommand>,
@@ -113,6 +134,14 @@ enum PackageCommand {
     Changelog(changelog::ChangelogArgs),
     UpgradeReview(upgrade_review::UpgradeReviewArgs),
     /// Show a package overview.
+    #[command(
+        after_help = "Use one package or up to 30 --package entries. Supported registries:
+npm, pypi, hex, crates, nuget, maven, zig, vcpkg, packagist, rubygems, go, swift, pub.
+
+Examples:
+  githits pkg info npm:express@4.21.2
+  githits pkg info --package npm:express --package pypi:requests"
+    )]
     Info {
         /// Package spec, e.g. npm:express or npm:express@4.21.2.
         #[arg(required_unless_present = "packages")]
@@ -120,7 +149,7 @@ enum PackageCommand {
         /// Repeat for a batch of up to 30 package specs.
         #[arg(long = "package", value_name = "SPEC")]
         packages: Vec<String>,
-        /// Show lifecycle sources, publisher details, GitHub metadata and changelog notes.
+        /// Show license evidence (may request missing NuGet originals), lifecycle sources, publisher details, GitHub metadata and changelog notes.
         #[arg(short, long)]
         verbose: bool,
         /// Emit JSON.
@@ -138,22 +167,48 @@ enum CodeCommand {
 #[derive(Subcommand)]
 enum McpCommand {
     /// Start the stdio MCP server.
+    #[command(
+        after_help = "Use this command in MCP configuration files. For interactive setup, run
+  githits mcp"
+    )]
     Start,
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let mut args: Vec<_> = env::args_os().collect();
-    // Init also accepts the TypeScript root spelling before the subcommand.
-    if args.get(1).is_some_and(|arg| arg == "--no-color")
-        && args.get(2).is_some_and(|arg| arg == "init")
-    {
-        args.swap(1, 2);
+    // Keep the command at argv[1] for update policy, diagnostics and SIGINT.
+    let mut operands = false;
+    args.retain(|arg| {
+        operands |= arg == "--";
+        operands || arg != "--no-color"
+    });
+    // Keep the large CLI future off the Windows main thread's 1 MiB stack.
+    let command = Box::pin(update_check::run(&args[1..], run_cli(&args)));
+    let status = interrupt::run(command).await;
+    // A previous host login may have installed Tokio's SIGINT handler.
+    // Finish terminal and notice cleanup before reporting prompt interruption.
+    #[cfg(unix)]
+    if status == ExitCode::from(130) && args.get(1).is_some_and(|arg| arg == "init") {
+        let _ = signal_hook::low_level::emulate_default_handler(signal_hook::consts::SIGINT);
     }
-    update_check::run(&args[1..], run_cli(&args)).await
+    status
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
+    // Commander handles version before dispatching setup or removal, even
+    // after another option. A literal "--" ends option processing.
+    if argv
+        .get(1)
+        .is_some_and(|arg| arg == "init" || arg == "uninstall")
+        && argv[2..]
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--version" || arg.as_encoded_bytes().starts_with(b"-V"))
+    {
+        println!("{CLIENT_VERSION}");
+        return ExitCode::SUCCESS;
+    }
     let (cli, auto_login) = match parse_cli(argv) {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
@@ -161,7 +216,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
-        Command::Init(args) => args.run().await,
+        Command::Init(args) => args.run(&argv[2..]).await,
+        Command::Uninstall(args) => match args.operand_error(&argv[2..]) {
+            Some(exit) => exit,
+            None => args.run().await,
+        },
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),
@@ -207,6 +266,7 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
             let options = TextOptions {
                 width: crate::terminal::stdout_width(80),
                 color: crate::terminal::stdout_color(),
+                vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
                 unresolved_advisory_action: Some(|target| {
                     format!(
                         "githits pkg vulns '{}' --scope unknown",
@@ -285,11 +345,12 @@ Guided setup adds MCP and skills.
 {highlight}Claude Code{reset}
   claude mcp add --transport stdio githits -- npx -y githits@latest mcp start
 
-{highlight}Cursor{reset}
+{highlight}Grok Build (Cursor){reset}
   User: ~/.cursor/mcp.json
   Project: .cursor/mcp.json
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
-  Sign in under Customize > MCPs.
+  Sign in on desktop under Customize > MCPs.
+  For the TUI, check `grok inspect` for the server source before using /mcps.
 
 {highlight}VS Code{reset}
   Project: .vscode/mcp.json
@@ -338,6 +399,9 @@ fn cli_auto_login(mut args: &ArgMatches) -> Option<AutoLogin> {
 
 fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     let mut command = Cli::command();
+    if terminal::plain_output_requested() {
+        command = command.color(clap::ColorChoice::Never);
+    }
     let error = match command.try_get_matches_from_mut(argv) {
         Ok(matches) => {
             let mut cli = Cli::from_arg_matches(&matches).expect("parsed command");
@@ -361,8 +425,6 @@ fn parse_cli(argv: &[OsString]) -> Result<(Cli, Option<AutoLogin>), ExitCode> {
     parser_error::print(&command, argv, &error);
     Err(ExitCode::FAILURE)
 }
-
-const PACKAGE_REQUEST_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy)]
 enum Surface {
@@ -423,32 +485,26 @@ async fn execute(
     let environment = Environment::from_env()?;
     let credential = environment.credential().await?;
     let api = client(environment, credential)?;
-    let reports: Vec<_> = stream::iter(targets)
-        .map(|target| {
-            let api = &api;
-            async move {
-                let result = target.run(api, input.format, input.verbose).await;
-                Ok(match result {
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            "AUTH_REQUIRED" | "ACCESS_DENIED" | "TERMS_ACCEPTANCE_REQUIRED"
-                        ) =>
-                    {
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        Err(error.with_version_retry(|target| surface.retry(target, input)))
-                    }
-                    Ok(report) => Ok(report),
-                })
-            }
+    let reports = if batch {
+        Target::run_info_batch(&targets, &api, input.format, input.verbose).await?
+    } else {
+        vec![targets[0].run(&api, input.format, input.verbose).await]
+    };
+    let results = specs
+        .iter()
+        .map(String::as_str)
+        .zip(reports.into_iter().map(|result| {
+            result.map_err(|error| error.with_version_retry(|target| surface.retry(target, input)))
+        }))
+        .collect::<Vec<_>>();
+    let failed = results
+        .iter()
+        .filter(|(_, result)| {
+            result.is_err()
+                || (matches!(surface, Surface::Cli)
+                    && result.as_ref().is_ok_and(|report| report.throttled()))
         })
-        .buffered(PACKAGE_REQUEST_CONCURRENCY)
-        .try_collect()
-        .await?;
-    let results: Vec<_> = specs.iter().map(String::as_str).zip(reports).collect();
-    let failed = results.iter().filter(|(_, result)| result.is_err()).count();
+        .count();
     let text = if batch {
         format_pkg_info_batch(&results, input.format, options)
     } else {
@@ -481,14 +537,34 @@ fn debug_http() -> bool {
     })
 }
 
+// Endpoints are already normalized. Only one-shot CLI commands benefit from
+// preparing the process-wide generator on each client construction.
+fn should_prepare_tls(endpoint: &str) -> bool {
+    endpoint.starts_with("https://") && attribution::MCP_AGENT.try_with(|_| ()).is_err()
+}
+
+fn prepare_cli_tls() {
+    // Overlap AWS-LC initialization with DNS and TCP. Runtime shutdown joins
+    // blocking work before AWS-LC releases shared state. TLS still generates
+    // and checks its own randomness independently of this hint.
+    tokio::task::spawn_blocking(|| {
+        let _ = aws_lc_rs::rand::fill(&mut [0u8; 1]);
+    });
+}
+
 fn client(environment: Environment, credential: Credential) -> Result<ApiClient, Failure> {
+    let prepare = should_prepare_tls(environment.api_url.as_str());
     let debug = debug_http();
     let api = credential.provide(environment.api_url, move |request| {
         if debug {
             print_diagnostics(request)
         }
     })?;
-    attribution::attach(api)
+    let api = attribution::attach(api)?;
+    if prepare {
+        prepare_cli_tls();
+    }
+    Ok(api)
 }
 
 fn print_diagnostics(request: RequestDiagnostics<'_>) {
@@ -528,18 +604,6 @@ fn retry_package_command(original: &[String], spec: &str, target: &str) -> Strin
         .collect::<Vec<_>>()
         .join(" ");
     format!("Try: githits {args}")
-}
-
-fn quote_cli_arg(argument: &str) -> String {
-    if !argument.is_empty()
-        && argument
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:@%+=,./-".contains(&byte))
-    {
-        argument.to_owned()
-    } else {
-        format!("'{}'", argument.replace('\'', "'\"'\"'"))
-    }
 }
 
 fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
@@ -659,6 +723,18 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    #[tokio::test]
+    async fn tls_preparation_is_for_https_cli_requests_only() {
+        let endpoint = "https://example.org";
+        assert!(super::should_prepare_tls(endpoint));
+        assert!(!super::should_prepare_tls("http://127.0.0.1:8080"));
+        crate::attribution::MCP_AGENT
+            .scope(None, async {
+                assert!(!super::should_prepare_tls(endpoint));
+            })
+            .await;
+    }
+
     #[test]
     fn every_cli_command_has_an_auto_login_classification() {
         // These paths bypass the central policy. Settings owns its sign-in ordering.
@@ -681,6 +757,8 @@ mod tests {
                 "init",
                 "Setup handles sign-in after the user chooses tools.",
             ),
+            ("uninstall", "Local removal never starts sign-in."),
+            ("init uninstall", "Alias for local removal."),
             ("mcp", "Setup instructions and stdio never start sign-in."),
             (
                 "mcp start",

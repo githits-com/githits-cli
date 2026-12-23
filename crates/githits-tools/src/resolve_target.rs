@@ -149,7 +149,7 @@ fn reject_canonical_target(name: &str) -> Result<(), ToolError> {
     let canonical = match parse_repository_target(name) {
         Some(Ok(repository)) => repository.has_canonical_identity(),
         Some(Err(error @ RepositoryTargetError::LegacyRef { .. })) => return Err(error.into()),
-        Some(Err(RepositoryTargetError::Invalid(_))) => false,
+        Some(Err(_)) => false,
         None => Target::parse(name).is_ok() || parse_search_target(name).is_ok(),
     };
     if canonical {
@@ -205,7 +205,10 @@ impl ResolveTargetOutcome {
 
     fn best_candidate(&self) -> Option<&ResolveTargetCandidate> {
         let best = self.best()?;
-        self.response.targets.iter().find(|row| row.target == best)
+        self.response
+            .targets
+            .iter()
+            .find(|row| row.target == best && row.r#match.is_some())
     }
 
     pub fn json(&self) -> Value {
@@ -260,7 +263,7 @@ fn project_target(target: &ResolveTargetCandidate) -> Value {
         "groupKey": target.group_key,
         "name": target.display_name,
         "description": target.description,
-        "registry": target.registry,
+        "registry": target.registry.as_deref().map(str::to_lowercase),
         "packageName": target.package_name,
         "latestVersion": target.latest_version,
         "latestVersionMaliciousStatus": target.latest_version_malicious_status,
@@ -275,12 +278,12 @@ fn project_target(target: &ResolveTargetCandidate) -> Value {
         "matchedAliases": ranking.and_then(|evidence| evidence.matched_aliases.as_ref()),
         "docsAvailable": target.docs_available,
         "codeAvailable": target.code_available,
-        "nameSimilarity": ranking.and_then(|evidence| evidence.name_similarity),
+        "nameSimilarity": ranking.and_then(|evidence| evidence.name_similarity).map(crate::format::json_score),
         "docsPageCount": target.docs_page_count,
         "codeFileCount": target.code_file_count,
         "license": target.license,
         "matchTier": ranking.and_then(|evidence| evidence.match_tier),
-        "score": ranking.and_then(|evidence| evidence.score),
+        "score": ranking.and_then(|evidence| evidence.score).map(crate::format::json_score),
     });
     omit_null_fields(&mut value);
     value
@@ -310,6 +313,19 @@ mod tests {
             .unwrap();
             let query = input.prepare(ResolveTargetSyntax::Mcp).unwrap();
             assert_eq!(query.request.include_ranking, expected);
+        }
+    }
+
+    #[test]
+    fn forwards_unfamiliar_urls_to_the_resolver() {
+        for name in [
+            "https://docs.rs/tokio",
+            "https://docs.rs/tokio#examples",
+            "https://gitlab.gnome.org/GNOME/pygobject",
+        ] {
+            let input: ResolveTargetInput = serde_json::from_value(json!({"name": name})).unwrap();
+            let query = input.prepare(ResolveTargetSyntax::Mcp).unwrap();
+            assert_eq!(query.request.name, name);
         }
     }
 

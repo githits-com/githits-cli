@@ -298,9 +298,8 @@ describe("vulns command", () => {
     const command = registerVulnsCommand(new Command());
     expect(command.description()).toContain("githits pkg vulns");
     expect(command.description()).toContain("case-sensitive");
-    expect(command.description()).toMatch(
-      /including package-less Git\s+ranges/,
-    );
+    expect(command.description()).toMatch(/package-less Git ranges/);
+    expect(command.description()).toContain("--verbose --json");
     expect(command.options.map((x) => x.long)).toEqual(["--verbose", "--json"]);
   });
 });

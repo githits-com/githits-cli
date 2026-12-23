@@ -14,6 +14,7 @@ import type {
 import {
   buildPackageUpgradeReview,
   formatPackageUpgradeReviewTerminal,
+  renderUpgradeReview,
 } from "./package-upgrade-review-response.js";
 
 const ANSI_SGR_PATTERN = new RegExp(
@@ -354,11 +355,13 @@ describe("package upgrade review response", () => {
     security.removed.push(fixed);
     const packageRow =
       security.transitive!.introducedPackageDetails.entries[0]!;
+    packageRow.name = "工具箱";
     packageRow.advisoryPublications = [
       {
         ...fixed.advisoryPublications[0]!,
         advisoryId: packageRow.advisoryIds[0]!,
       },
+      { ...fixed.advisoryPublications[0]!, advisoryId: "UNLISTED" },
     ];
     security.transitive!.stillAffectedPackageDetails = {
       entries: [packageRow],
@@ -386,8 +389,13 @@ describe("package upgrade review response", () => {
     expect(output).toContain("Fixed direct advisories");
     expect(output).toContain("GHSA-new high(7.5) [1,2]");
     expect(output).toContain("fixed in 4.4.3");
-    expect(output).toContain("npm:left-pad@1.0.0 affected=1");
-    expect(output.split("Advisories: GHSA-transitive [1]")).toHaveLength(3);
+    expect(output).toContain("npm:工具箱@1.0.0 | 1 affected, highest 4 medium");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { terminalWidth: 50 }),
+    ).toContain("    - npm:工具箱@1.0.0\n      1 affected, highest 4 medium");
+    expect(
+      output.split("Advisories: GHSA-transitive [1], UNLISTED [1]"),
+    ).toHaveLength(3);
     expect(output).toContain(`[2] RUSTSEC-other (OSV) - ${urls.maintainer}`);
     expect(output.split(urls.shared)).toHaveLength(2);
   });
@@ -606,8 +614,8 @@ describe("package upgrade review response", () => {
     expect(text.indexOf("Security")).toBeLessThan(
       text.indexOf("Changelog statements"),
     );
-    expect(text.indexOf("Changelog statements")).toBeLessThan(
-      text.indexOf("Unknown evidence"),
+    expect(text.indexOf("Unknown evidence")).toBeLessThan(
+      text.indexOf("Changelog statements"),
     );
   });
 
@@ -792,7 +800,14 @@ describe("package upgrade review response", () => {
       ]),
       { terminalWidth: 30 },
     );
-    expect(long).toContain("    its bullet while");
+    const gap = long.split("Unknown evidence\n")[1]!.split("\n\n")[0]!;
+    const [first, ...continuation] = gap.split("\n");
+    expect(first).toStartWith("  - security: ");
+    expect(continuation.length).toBeGreaterThan(0);
+    expect(continuation.every((line) => line.startsWith("    "))).toBe(true);
+    expect(gap.replace(/\s+/g, " ")).toContain(
+      "wrap beneath its bullet while preserving the backend wording.",
+    );
     expect(long).toContain("GHSA-new");
     expect(long).toContain("npm:left-pad@1.0.0");
     expect(long).toContain("https://example.com/releases/4.4.3");
@@ -895,6 +910,30 @@ describe("complete upgrade statement presentation", () => {
     expect(text).toContain("not evidence of no risk");
     expect(text).not.toContain("Server empty notice");
   });
+  it("hides generated release headings when every item is outside the preview", () => {
+    const items = Array.from({ length: 7 }, (_, i) => ({
+      ...unit(),
+      version: `4.4.${i}`,
+      source: "generated",
+    }));
+    const review = statementReview(items);
+    const statements = review.changelog.statements!;
+    statements.coverage = items.map(({ version }) => ({
+      ...statements.coverage[0]!,
+      version,
+      statementsTotal: 1,
+      statementsAssessed: 1,
+      generation: { status: "generated" },
+    }));
+    const response = formatterResponse([review]);
+    const preview = formatPackageUpgradeReviewTerminal(response);
+    expect(preview).toContain("4.4.4");
+    expect(preview).not.toContain("4.4.5");
+    expect(preview).not.toContain("No statements match");
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("4.4.5");
+  });
   it("keeps generated upgrade text compact, including when a filter hides statements", () => {
     const item = {
       ...unit(),
@@ -974,6 +1013,7 @@ describe("complete upgrade statement presentation", () => {
     const o = unit(6, "unclassified");
     const text = formatPackageUpgradeReviewTerminal(
       formatterResponse([statementReview([a, b, c, d, n, u, o], "all")]),
+      { verbose: true },
     );
     expect(text).toContain("* [!behavior] Evidence 0");
     expect(text).toContain("* [behavior] (uncertain) Evidence 1");
@@ -1032,9 +1072,23 @@ describe("complete upgrade statement presentation", () => {
     );
     expect(text).toContain("Parent context");
     expect(text).toContain("Nested detail");
-    expect(text).toContain("Statement truncated; use --json for full text");
+    expect(text).toContain(
+      "Statement truncated; use --verbose --json for full text",
+    );
     expect(text).toContain("Context truncated");
     expect(text).not.toContain("UNSELECTED FULL CONTEXT");
+  });
+  it("labels the compact batch retry as a target-release action", () => {
+    const row = statementReview([]);
+    row.name = "@an-organization/a-package-with-a-long-descriptive-name";
+    row.changelog.riskCoverage.versionsNotAssessed = 2;
+    const batch = formatterResponse([row, formatterReview()]);
+    const text = formatPackageUpgradeReviewTerminal(batch, {
+      surface: "mcp",
+    });
+    expect(text.split("\n")).toContain(
+      `    For the target release, retry later with pkg_changelog {"target":"npm:${row.name}@${row.targetVersion}"}`,
+    );
   });
   it.each(["focused", "actionable", "important", "all"] as const)(
     "always discloses effective selection %s even with no items",
@@ -1096,6 +1150,29 @@ describe("complete upgrade statement presentation", () => {
     expect(text).not.toContain("\x07");
     expect(text).not.toContain("\x1b");
     expect(JSON.stringify(response)).toContain("\\u001b");
+  });
+  it("bounds the preview, reserves space for actions and keeps full JSON and verbose evidence", () => {
+    const row = statementReview(
+      Array.from({ length: 7 }, (_, i) =>
+        unit(i, i === 6 ? "must_act" : "should_know"),
+      ),
+    );
+    const response = formatterResponse([row]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageUpgradeReviewTerminal(response, {
+        surface,
+        terminalWidth: 40,
+      }).replace(/\s+/g, " ");
+      expect(text).toContain("Showing 5 of 7 changes");
+      expect(text).toContain(surface === "cli" ? "--verbose" : "verbose=true");
+      expect(text).toContain("Evidence 6");
+      expect(text).not.toContain("Evidence 5");
+      expect(text.match(/Evidence [0-6]/g)).toHaveLength(5);
+    }
+    expect(
+      formatPackageUpgradeReviewTerminal(response, { verbose: true }),
+    ).toContain("Evidence 5");
+    expect(row.changelog.statements!.items).toHaveLength(7);
   });
   it("uses whole-range counters for batch ranking and never mutates JSON order", () => {
     const first = statementReview([unit()]);
@@ -1239,8 +1316,8 @@ describe("upgrade unknown vulnerability evidence", () => {
         surface === "mcp" ? 'advisory_scope="unknown"' : "--scope unknown",
       );
       expect(text).toContain("Advisory has no affected ranges");
-      expect(text).toContain("FUTURE_REASON");
-      expect(text).toContain("future_code");
+      expect(text).not.toContain("FUTURE_REASON");
+      expect(text).not.toContain("future_code");
       expect(text.split(message)).toHaveLength(2);
     }
   });
@@ -1469,6 +1546,57 @@ describe("selected release support in upgrade reviews", () => {
       }
     },
   );
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ] as const)(
+    "compares undated support (current ended=%s, target ended=%s)",
+    (a, b) => {
+      function undated(ended: boolean) {
+        const { upstreamSupport: s, ...rest } = side(ended);
+        return {
+          ...rest,
+          upstreamSupport: {
+            ...s,
+            product: "Express",
+            line: ended ? "3" : "4",
+            endsOn: null,
+            securityEvidence: [],
+            statusEvidence: [
+              { source: "https://expressjs.com", observedAt: "2026-12-16" },
+            ],
+          },
+        };
+      }
+      const row = formatterReview({
+        lifecycle: { current: undated(a), target: undated(b) },
+      });
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { terminalWidth: 40 },
+      ).replace(/\s+/g, " ");
+      expect(text.match(/WARNING:/g)?.length ?? 0).toBe(a || b ? 1 : 0);
+      if (!a && !b) return expect(text).not.toContain("expressjs.com");
+      expect(text).toContain(
+        a ? "Current: Express 3 ended" : "Current: Express 4 supported",
+      );
+      expect(text).toContain(
+        b ? "Target: Express 3 ended" : "Target: Express 4 supported",
+      );
+      expect(text).toContain(
+        a && b
+          ? "either release"
+          : a
+            ? "the current release"
+            : "the target release",
+      );
+      expect(text.match(/expressjs.com/g)).toHaveLength(1);
+      expect(text).not.toContain("date unknown");
+      expect(text).not.toContain("observed 2026-12-16");
+    },
+  );
   it("does not turn a stale or missing schedule into a confirmed end", () => {
     const current = side(true);
     current.upstreamSupport.stale = true;
@@ -1653,4 +1781,305 @@ it("explains an unavailable mapped schedule without inventing deprecation or EOL
     expect(text).not.toContain("deprecation unknown");
     expect(text).not.toContain("fixes may no longer arrive");
   }
+});
+
+it("explains reviewed fixes on affected upgrade advisories", () => {
+  const row = structuredClone(formatterReview());
+  row.security.removed = [{ id: "FIXED-1", fixedIn: ["4.4.0"] }];
+  row.security.current!.advisories = [
+    { id: "FIXED-1", assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"] },
+  ];
+  row.security.target!.advisories = [structuredClone(row.security.added[0]!)];
+  row.security.target!.advisories[0]!.assessmentReasons = [
+    "REVIEWED_FIX_DISAGREEMENT",
+    "FUTURE_REASON",
+  ];
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = formatPackageUpgradeReviewTerminal(
+        formatterResponse([row]),
+        { surface, terminalWidth },
+      ).replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+        ),
+      ).toHaveLength(3);
+      expect(text).toContain("FIXED-1: 4.3.6: GitHub's reviewed advisory");
+      expect(text).toContain("4.4.3: GitHub's reviewed advisory");
+      expect(text).not.toContain("FUTURE_REASON");
+    }
+});
+
+it("uses target advisory reasons only for compact upgrade text", async () => {
+  const backend = structuredClone(backendResponse);
+  const row = backend.reviews[0]!;
+  row.security.target!.advisories = [
+    {
+      ...row.security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: mock(async () => backend),
+  });
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const text = await renderUpgradeReview(service, request, {
+        surface,
+        terminalWidth,
+        json: false,
+      });
+      expect(
+        text
+          .replace(/\s+/g, " ")
+          .split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+      ).toHaveLength(2);
+    }
+  const json = await renderUpgradeReview(service, request, { json: true });
+  expect(json).not.toMatch(
+    /REVIEWED_FIX_DISAGREEMENT|GitHub's reviewed advisory/,
+  );
+});
+
+it("distinguishes known target findings from fixes that could not be checked", async () => {
+  const backend = structuredClone(backendResponse);
+  const component = {
+    component: "libxml2",
+    currentVersions: ["2.12.9"],
+    targetVersions: ["2.14.6"],
+    fixedCount: 2,
+    notAddressedCount: 1,
+    introducedCount: 1,
+    targetAffectedCount: 12,
+  };
+  const rows = [
+    component,
+    { ...component, component: "Mixed", targetAffectedCount: 1 },
+    {
+      ...component,
+      component: "TLS",
+      targetVersions: null,
+      targetAffectedCount: null,
+      notAddressedCount: 11,
+      introducedCount: 0,
+    },
+    {
+      ...component,
+      component: "Other",
+      targetVersions: [],
+      fixedCount: 0,
+      introducedCount: 0,
+      targetAffectedCount: 0,
+    },
+  ];
+  backend.reviews[0]!.security.bundledComponents = rows;
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    const text = await renderUpgradeReview(service, request, {
+      json: false,
+      terminalWidth: 100,
+    });
+    expect(text).toContain(
+      "Bundled: libxml2 2.12.9 -> 2.14.6: 12 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Bundled: TLS 2.12.9 -> unknown: affected count unknown | 2 fixed | 11 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Mixed 2.12.9 -> 2.14.6: 1 affected | 2 fixed | 1 added | 1 not confirmed fixed",
+    );
+    expect(text).toContain(
+      "Other 2.12.9 -> none found: 0 affected | 1 not confirmed fixed",
+    );
+    expect(text).not.toContain("0 introduced");
+    const result = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(result.reviews[0].security.bundledComponents).toEqual(rows);
+  }
+});
+
+it("shows a bundled component and a reviewed fix disagreement once each in the same review", async () => {
+  const backend = structuredClone(backendResponse);
+  const security = backend.reviews[0]!.security;
+  security.bundledComponents = [
+    {
+      component: "libxml2",
+      currentVersions: ["2.12.9"],
+      targetVersions: ["2.14.6"],
+      fixedCount: 0,
+      notAddressedCount: 0,
+      introducedCount: 1,
+      targetAffectedCount: 1,
+    },
+  ];
+  security.target!.advisories = [
+    {
+      ...security.added[0]!,
+      assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+    },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      verbose,
+    });
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            json: false,
+            surface,
+            terminalWidth,
+          })
+        ).replace(/\s+/g, " ");
+        expect(
+          text.split("Bundled: libxml2 2.12.9 -> 2.14.6: 1 affected | 1 added"),
+        ).toHaveLength(2);
+        expect(
+          text.split(
+            "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.",
+          ),
+        ).toHaveLength(2);
+      }
+  }
+});
+
+it("distinguishes hidden upgrade findings from a clean version or dependency tree", async () => {
+  const backend = structuredClone(backendResponse);
+  backend.reviews[0]!.unknownDetails = [
+    {
+      section: "TRANSITIVE_SECURITY",
+      code: "transitive_dependencies_unresolved",
+      message: "Dependency graph incomplete.",
+    },
+  ];
+  const security = backend.reviews[0]!.security;
+  security.added = [];
+  security.current!.assessmentStatus = "AFFECTED";
+  Object.assign(security.target!, {
+    affectedCount: 0,
+    allCount: 1,
+    nonAffectingCount: 1,
+    assessmentStatus: "NON_AFFECTING",
+  });
+  Object.assign(security.transitive!, {
+    targetAffected: 0,
+    introducedPackages: [],
+    introducedPackageDetails: { entries: [], totalCount: 0, truncated: false },
+  });
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  for (const verbose of [false, true]) {
+    const request = buildPackageUpgradeReviewRequest({
+      registry: "npm",
+      packageName: "zod",
+      currentVersion: "4.3.6",
+      targetVersion: "4.4.3",
+      minSeverity: "critical",
+      verbose,
+    });
+    const data = JSON.parse(
+      await renderUpgradeReview(service, request, { json: true }),
+    );
+    expect(data[verbose ? "filter" : "checks"].minSeverity).toBe("critical");
+    expect(data.reviews[0].security.current.assessmentStatus).toBe("AFFECTED");
+    expect(data.reviews[0].security.target).not.toHaveProperty(
+      "assessmentStatus",
+    );
+    for (const surface of ["cli", "mcp"] as const)
+      for (const terminalWidth of [40, 80]) {
+        const text = (
+          await renderUpgradeReview(service, request, {
+            surface,
+            terminalWidth,
+            json: false,
+          })
+        ).replace(/\s+/g, " ");
+        expect(text).toContain(
+          "Current: This version is affected, but no finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "Target: No affected finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          "Dependency check incomplete. No confirmed dependency finding matches the severity filter.",
+        );
+        expect(text).toContain(
+          `Lower ${surface === "cli" ? "--min-severity" : "min_severity"} to see lower ratings, or omit it to include unrated findings.`,
+        );
+        expect(text).not.toMatch(
+          /0 affected|0 confirmed affected|current: AFFECTED|0 still affected/i,
+        );
+      }
+  }
+});
+
+it("ranks a publisher label without inventing a numeric score", async () => {
+  const backend = structuredClone(backendResponse);
+  const target = backend.reviews[0]!.security.target!;
+  target.affectedCount = target.allCount = 3;
+  target.advisories = [
+    { id: "MEDIUM", severity: 6.9 },
+    { id: "LOW", severity: 2.5 },
+    { id: "HIGH", severityLabel: "HIGH" },
+  ].map((row) => ({ ...row, aliases: [], fixedIn: [] }));
+  const service = createMockPackageIntelligenceService({
+    packageUpgradeReview: async () => backend,
+  });
+  const request = buildPackageUpgradeReviewRequest({
+    registry: "npm",
+    packageName: "zod",
+    currentVersion: "4.3.6",
+    targetVersion: "4.4.3",
+  });
+  const data = JSON.parse(
+    await renderUpgradeReview(service, request, { json: true }),
+  );
+  expect(data.reviews[0].security.targetExamples[0]).toMatchObject({
+    id: "HIGH",
+    severityLabel: "high",
+  });
+  expect(data.reviews[0].security.targetExamples[0]).not.toHaveProperty(
+    "severity",
+  );
+  const text = await renderUpgradeReview(service, request, { json: false });
+  expect(text.indexOf("HIGH high")).toBeGreaterThan(-1);
+  expect(text.indexOf("HIGH high")).toBeLessThan(text.indexOf("MEDIUM"));
+});
+
+it("labels batch triage deltas as severity matches", () => {
+  const response = formatterResponse([
+    formatterReview(),
+    formatterReview({ name: "other" }),
+  ]);
+  response.filter = { minSeverity: "critical" };
+  const text = formatPackageUpgradeReviewTerminal(response, { verbose: true });
+  expect(text).toContain("direct matches:");
+  expect(text).toContain("transitive matches:");
 });

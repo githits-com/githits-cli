@@ -5,15 +5,20 @@ import type {
   SkillSetup,
 } from "../src/commands/init/agent-definitions.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
   GITHITS_GUIDANCE_BLOCK,
   GITHITS_GUIDANCE_MARKER,
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   GITHITS_VSCODE_INSTRUCTIONS_HEADER,
-  GUIDANCE_INSTRUCTIONS,
   GUIDANCE_SKILL_TARGETS,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
 } from "../src/commands/init/guidance-assets.js";
+import {
+  guidanceBase,
+  resolveGuidanceInstructionPath,
+} from "../src/commands/init/guidance-paths.js";
 import {
   executeCompositeSetup,
   executeManagedBlockUninstall,
@@ -55,7 +60,12 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
           name !== "githits-package"
         )
           continue;
-        const targetPath = join(base, ...root, name, "SKILL.md");
+        const targetPath = join(
+          guidanceBase(id, scope, fs),
+          ...root,
+          name,
+          "SKILL.md",
+        );
         map.set(targetPath, {
           method: "skill",
           skillName: name,
@@ -65,16 +75,22 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
       }
     }
   }
-  const instruction = GUIDANCE_INSTRUCTIONS[id]?.[scope];
-  if (instruction && action !== "direct") {
-    const targetPath = join(base, instruction);
+  const targetPath = resolveGuidanceInstructionPath(id, scope, fs);
+  if (targetPath) {
+    const cli = action === "direct";
     blocks.set(targetPath, {
       method: "managed-block",
       targetPath,
       marker: GITHITS_GUIDANCE_MARKER,
-      blockContent: GITHITS_GUIDANCE_BLOCK,
-      ...(scope === "user" && id === "vscode"
-        ? { fileHeader: GITHITS_VSCODE_INSTRUCTIONS_HEADER }
+      ...(cli
+        ? { blockContent: GITHITS_CLI_GUIDANCE_BLOCK, keepNonCliBlock: true }
+        : { blockContent: GITHITS_GUIDANCE_BLOCK }),
+      ...(scope === "user" && (id === "vscode" || id === "vscode-insiders")
+        ? {
+            fileHeader: cli
+              ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
+              : GITHITS_VSCODE_INSTRUCTIONS_HEADER,
+          }
         : {}),
     });
   }

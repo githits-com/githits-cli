@@ -107,7 +107,7 @@ async fn projects_resolver_evidence_without_replacing_the_canonical_coordinate()
             "candidates":[{"target":target,"kind":"repository","direct":true,"confidence":"exact","name":"Example",
                 "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
                 "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
-                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1,"codeFileCount":0}]
         })
     );
 }
@@ -196,13 +196,13 @@ async fn projects_all_optional_evidence_and_the_ambiguity_reason() {
                 "repositoryOwner":"owner","repositoryName":"project","docsPageCount":12,"groupKey":"project:1",
                 "latestVersionMaliciousStatus":"unknown","latestVersionMaliciousEvidence":{"advisories":[{"osvId":"MAL-FIXTURE-1","classificationReasons":["invalid_affected_range"]}],"totalCount":2,"truncated":true},
                 "repositoryUrl":"https://go.googlesource.com/time","docsAvailable":false,"codeAvailable":true,
-                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1.0,"codeFileCount":0}]
+                "matchedAliases":[],"matchTier":0,"nameSimilarity":0.4,"score":1,"codeFileCount":0}]
         })
     );
 }
 
 #[tokio::test]
-async fn rendered_actions_distinguish_public_identity_from_replayable_target() {
+async fn rendered_actions_require_a_supported_address() {
     let target = "googlesource:go.googlesource.com/time";
     let unsupported = prepared()
         .run(&outcome_fixture(target, "clear", "exact", false))
@@ -242,7 +242,7 @@ async fn rendered_actions_distinguish_public_identity_from_replayable_target() {
             text.split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
-                .contains("without a native replay locator")
+                .contains("Native search does not support this target address.")
         );
         assert!(!text.contains("Next:"));
         let text = unknown.text(options);
@@ -375,4 +375,61 @@ async fn wraps_warnings_without_leaking_controls_or_adding_unsafe_guidance() {
             assert!(!output.contains("Next:"));
         }
     }
+}
+
+#[tokio::test]
+async fn candidate_registry_is_lowercase_and_fractional_ranking_is_preserved() {
+    for (registry, lowercase) in [("PUB", "pub"), ("ÉCO", "éco")] {
+        let mut fixture = outcome_fixture("pub:example", "clear", "high", false);
+        let candidate = &mut fixture.0["targets"][0];
+        candidate["kind"] = json!("package");
+        candidate["registry"] = json!(registry);
+        candidate["match"]["score"] = json!(0.92);
+        candidate["match"]["name_similarity"] = json!(1.0);
+        let report = prepared().run(&fixture).await.unwrap().json();
+        assert_eq!(report["candidates"][0]["registry"], lowercase);
+        assert_eq!(report["candidates"][0]["score"], 0.92);
+        assert_eq!(report["candidates"][0]["nameSimilarity"], 1);
+    }
+}
+
+#[tokio::test]
+async fn pub_and_repository_replay_addresses_survive_every_reference() {
+    for (address, kind) in [
+        ("pub:http", "package"),
+        ("https://go.googlesource.com/time", "repository"),
+    ] {
+        let mut fixture = outcome_fixture(address, "clear", "exact", false);
+        fixture.0["targets"][0]["kind"] = json!(kind);
+        let result = prepared().run(&fixture).await.unwrap();
+        assert_eq!(result.next_target().unwrap().target, address);
+        let data = result.json();
+        assert_eq!(data["best"], address);
+        assert_eq!(data["protectedMatches"], json!([address]));
+        assert_eq!(data["candidates"][0]["target"], address);
+        assert!(data["candidates"][0].get("canonicalKey").is_none());
+    }
+}
+
+#[tokio::test]
+async fn shared_address_does_not_promote_a_related_row() {
+    let target = "site:example.test/guide";
+    let mut fixture = outcome_fixture(target, "not_applicable", "exact", false);
+    fixture.0["targets"][0]["kind"] = json!("site");
+    let mut related = fixture.0["targets"][0].clone();
+    related["match"] = Value::Null;
+    fixture.0["targets"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, related);
+    let result = prepared().run(&fixture).await.unwrap();
+    assert_eq!(result.next_target().unwrap().target, target);
+    let text = result.text(ResolveTargetTextOptions {
+        syntax: ResolveTargetSyntax::Mcp,
+        verbose: false,
+        color: false,
+        width: 160,
+    });
+    assert_eq!(text.matches("protected exact-name match").count(), 1);
+    assert!(text.contains("Next:"));
 }

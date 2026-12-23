@@ -26,7 +26,6 @@ import {
   createResolveTargetTool,
   createSearchStatusTool,
   createSearchTool,
-  QUICK_START_PREREQUISITE,
   type ToolDefinition,
   type ToolResult,
   type ZodRawShape,
@@ -39,6 +38,7 @@ import type {
   ToolTermsRemediation,
 } from "../tools/types.js";
 import { buildMcpQuickStart } from "./instructions.js";
+import { MCP_SERVER_INSTRUCTIONS } from "./server-instructions.js";
 
 export type {
   McpAuthAction,
@@ -78,7 +78,10 @@ export interface CreateMcpServerOptions<TExtra = unknown> {
   services: McpToolServicesProvider<TExtra>;
   authAction?: McpAuthAction;
   termsRemediation?: ToolTermsRemediation;
-  /** Optional caller-owned MCP instructions. GitHits does not provide defaults. */
+  /**
+   * MCP server instructions. Defaults to `MCP_SERVER_INSTRUCTIONS`; a caller
+   * value replaces them.
+   */
   instructions?: string;
   /** Controls the guide returned by `quick_start`. */
   quickStartOptions?: Parameters<typeof buildMcpQuickStart>[0];
@@ -99,6 +102,8 @@ export interface McpToolDescriptor<TSchema extends ZodRawShape = ZodRawShape> {
   description: string;
   schema: TSchema;
   annotations: CompleteToolAnnotations;
+  /** MCP `_meta` published with the tool, when it has any. */
+  meta?: Readonly<Record<string, unknown>>;
 }
 
 export type McpToolFactory<
@@ -163,33 +168,17 @@ function getToolDefinitionsFromFactories<TServices extends McpToolServices>(
   services: TServices,
   toolFactories: readonly McpToolFactory<TServices>[],
 ): ToolDefinition<unknown>[] {
-  return toolFactories.map((createTool) =>
-    addMcpSessionPrerequisite(createTool(services)),
-  );
-}
-
-/**
- * Add the bootstrap contract only while composing an MCP session.
- * Transport-neutral callable tools may be used without a `quick_start` tool.
- */
-function addMcpSessionPrerequisite<TArgs, TSchema extends ZodRawShape>(
-  tool: ToolDefinition<TArgs, TSchema>,
-): ToolDefinition<TArgs, TSchema> {
-  if (tool.name === "quick_start") return tool;
-
-  return {
-    ...tool,
-    description: `${tool.description.trimEnd()}\n\n${QUICK_START_PREREQUISITE}`,
-  };
+  return toolFactories.map((createTool) => createTool(services));
 }
 
 export function getMcpToolDescriptors(): McpToolDescriptor[] {
   return getMcpToolDefinitions(createDescriptorServices()).map(
-    ({ name, description, schema, annotations }) => ({
+    ({ name, description, schema, annotations, meta }) => ({
       name,
       description,
       schema,
       annotations,
+      ...(meta ? { meta } : {}),
     }),
   );
 }
@@ -247,15 +236,14 @@ export function registerMcpToolsWithFactories<
     options.progress,
   );
   for (const createTool of toolFactories) {
-    const descriptor = addMcpSessionPrerequisite(
-      createTool(options.descriptorServices),
-    );
+    const descriptor = createTool(options.descriptorServices);
     server.registerTool(
       descriptor.name,
       {
         description: descriptor.description,
         inputSchema: z.object(descriptor.schema),
         annotations: descriptor.annotations,
+        ...(descriptor.meta ? { _meta: { ...descriptor.meta } } : {}),
       },
       async (args, request) => {
         const notifications = bindToolNotifications(request?.mcpReq);
@@ -322,6 +310,7 @@ export interface CreateMcpServerWithFactoriesOptions<
   descriptorServices: TServices;
   authAction?: McpAuthAction;
   termsRemediation?: ToolTermsRemediation;
+  /** Defaults to `MCP_SERVER_INSTRUCTIONS`; a caller value replaces them. */
   instructions?: string;
   traceTool?: McpToolExecutionHook;
   withToolNotices?: ToolNoticeScope;
@@ -334,7 +323,7 @@ export function createMcpServerWithFactories<
   TExtra = unknown,
 >(options: CreateMcpServerWithFactoriesOptions<TServices, TExtra>): McpServer {
   const server = new McpServer(options.metadata, {
-    instructions: options.instructions,
+    instructions: options.instructions ?? MCP_SERVER_INSTRUCTIONS,
     ...(options.withToolNotices ? { capabilities: { logging: {} } } : {}),
   });
 
@@ -467,6 +456,7 @@ export function createDescriptorServices(): McpToolServices {
       packageVulnerabilities: fail,
       packageDependencies: fail,
       packageUpgradeDependencyProbe: fail,
+      packageUpgradeSummary: fail,
       packageUpgradeReview: fail,
       packageChangelog: fail,
       listPackageDocs: fail,

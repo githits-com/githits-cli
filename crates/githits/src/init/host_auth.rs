@@ -10,6 +10,7 @@ use super::{
     terminal::Selection,
 };
 use indexmap::IndexMap;
+use interactive::Interrupts;
 use regex::Regex;
 use status::Status;
 use std::path::PathBuf;
@@ -22,6 +23,10 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
+    /// Sign-in step for Pi's built-in MCP client.
+    pub pi_sign_in: Option<String>,
+    /// Hosts whose plugin owns sign-in.
+    pub plugins: Vec<&'a str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +124,7 @@ impl Context {
             "XDG_CACHE_HOME",
             "OPENCODE_CONFIG",
             "OPENCODE_CONFIG_DIR",
+            "KILO_CONFIG_DIR",
         ]
         .into_iter()
         .filter_map(|key| {
@@ -255,14 +261,19 @@ impl<'a> Hosted<'a> {
         scope: Scope,
         scans: &IndexMap<&str, Scan>,
         ui: &Terminal<'_>,
-        mut choose: impl FnMut(Prompt) -> Choice,
+        mut choose: impl AsyncFnMut(Prompt) -> Choice,
     ) {
         let targets = self
             .remaining
             .iter()
             .filter_map(|(&id, &host)| {
                 let family = Family::for_host(id, scope, managed_claude)?;
-                let available = scans[id].available.as_ref()?;
+                let scan = scans.get(id)?;
+                // Plugin connections do not use direct server login.
+                if scan.plugin.is_some() {
+                    return None;
+                }
+                let available = scan.available.as_ref()?;
                 let binary = match &available.command {
                     Some(path) => path.to_str()?,
                     None => host.binary.as_deref()?,
@@ -282,16 +293,29 @@ impl<'a> Hosted<'a> {
             return;
         };
         let mut checked = Vec::new();
+        crate::interrupt::command_handles_interrupts();
+        let mut interrupts = Interrupts::new();
         for target in targets {
-            if !target.supported(&context).await {
-                continue;
+            // Watch each command, not the whole loop, which could start the
+            // next host's command before noticing Ctrl-C.
+            match interrupts.watch(target.supported(&context)).await {
+                None => return self.cancel(ui),
+                Some(false) => continue,
+                Some(true) => (),
             }
             if target.family == Family::Claude {
                 self.claude_login = Some(target.preview());
             }
-            let status = target.probe(&context).await;
+            let Some(status) = interrupts.watch(target.probe(&context)).await else {
+                return self.cancel(ui);
+            };
+            if status == Status::Authenticated {
+                self.confirm(target.id);
+            }
             checked.push((target, status));
         }
+        // The prompts below handle their own Ctrl-C.
+        drop(interrupts);
         if checked.is_empty() {
             return;
         }
@@ -305,9 +329,6 @@ impl<'a> Hosted<'a> {
                 Status::Unknown => "Sign-in status could not be checked",
             };
             ui.host_line(target.name, label);
-            if status == Status::Authenticated {
-                self.confirm(target.id);
-            }
             if status == Status::Required {
                 required.push(target);
             }
@@ -316,14 +337,14 @@ impl<'a> Hosted<'a> {
         if required.is_empty() {
             return;
         }
-        match choose(Prompt::SignIn) {
+        match choose(Prompt::SignIn).await {
             Choice::Cancel => self.cancel(ui),
             Choice::Skip => (),
             Choice::Yes => {
                 for target in required {
                     ui.host_heading(target.name);
                     println!("    {}\n", target.preview());
-                    match choose(Prompt::Run) {
+                    match choose(Prompt::Run).await {
                         Choice::Cancel => return self.cancel(ui),
                         Choice::Skip => continue,
                         Choice::Yes => (),
@@ -336,9 +357,10 @@ impl<'a> Hosted<'a> {
                     {
                         return self.cancel(ui);
                     }
-                    let status = tokio::select! {
-                        Ok(()) = tokio::signal::ctrl_c() => return self.cancel(ui),
-                        status = target.probe(&context) => status,
+                    // Ctrl-C handled by the sign-in command must not cancel its recheck.
+                    let mut interrupts = Interrupts::new();
+                    let Some(status) = interrupts.watch(target.probe(&context)).await else {
+                        return self.cancel(ui);
                     };
                     if exit.is_ok_and(|s| s.success()) && status == Status::Authenticated {
                         self.confirm(target.id);

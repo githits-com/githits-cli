@@ -8,9 +8,35 @@ use serde::Serialize;
 use serde_json::json;
 use std::{env, process::ExitCode};
 
+#[derive(clap::Subcommand)]
+enum ActionCommand {
+    /// Remove GitHits MCP configuration and supporting guidance.
+    #[command(mut_args = |arg| match arg.get_id().as_str() {
+        "yes"|"project"|"keep_guidance" => arg,
+        _ => arg.hide(true),
+    })]
+    Uninstall {
+        #[command(flatten)]
+        removal: super::UninstallArgs,
+        // Parse setup options after the alias solely to reject them, without
+        // advertising them as valid removal options in --help.
+        #[command(flatten)]
+        setup: SetupFlags,
+    },
+}
+
 #[derive(Args)]
-#[command(args_override_self = true)]
+#[command(
+    args_override_self = true,
+    disable_help_subcommand = true,
+    after_help = "Choose hosted MCP, local MCP with opt-in experimental features, or direct CLI
+use with supporting skills. MCP setup asks whether to install supporting
+skills and instructions. Select your agents, review changes and follow their
+sign-in steps. Claude Desktop connects through the GitHits directory."
+)]
 pub(crate) struct InitArgs {
+    #[command(subcommand)]
+    command: Option<ActionCommand>,
     #[arg(hide = true)]
     actions: Vec<String>,
     #[arg(long, hide = true)]
@@ -18,18 +44,24 @@ pub(crate) struct InitArgs {
     /// Skip prompts and configure all detected tools in a terminal.
     #[arg(short = 'y', long)]
     yes: bool,
+    /// Set up GitHits for the current project.
+    #[arg(long)]
+    project: bool,
+    #[command(flatten)]
+    setup: SetupFlags,
+}
+
+#[derive(Args)]
+struct SetupFlags {
     /// Skip authentication.
     #[arg(long)]
     skip_login: bool,
-    /// Print the sign-in URL instead of opening a browser.
+    /// Print the sign-in URL and callback forwarding instructions.
     #[arg(long)]
     no_browser: bool,
     /// Port for the local sign-in callback.
     #[arg(long,value_name="port",value_parser=auth::parse_port,allow_hyphen_values=true)]
     port: Option<u16>,
-    /// Set up GitHits for the current project.
-    #[arg(long)]
-    project: bool,
     /// Use hosted MCP.
     #[arg(long)]
     remote: bool,
@@ -53,12 +85,9 @@ pub(crate) struct InitArgs {
     json: bool,
 }
 
-fn invalid(message: &str, json: bool, parser: bool) -> ExitCode {
+pub(super) fn invalid(message: &str, json: bool) -> ExitCode {
     if json {
-        let mut value = json!({"error":message,"code":"INVALID_ARGUMENT"});
-        if parser {
-            value["retryable"] = json!(false);
-        }
+        let value = json!({"error":message,"code":"INVALID_ARGUMENT","retryable":false});
         eprintln!("{value}");
     } else {
         eprintln!("{message}");
@@ -127,7 +156,14 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub status: &'static str,
     #[serde(skip)]
-    pub conflict: bool,
+    /// Short status for setup problems that also block guidance writes.
+    pub blocker: Option<&'static str>,
+    /// An enabled host plugin provides GitHits and owns sign-in.
+    #[serde(skip)]
+    pub plugin: bool,
+    /// Sign-in step that replaces the host's standard one.
+    #[serde(skip)]
+    pub sign_in: Option<String>,
     pub guidance_status: &'static str,
     pub setup_profile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -157,6 +193,7 @@ pub(super) async fn scan<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
+    install_ids: Option<&str>,
     progress: impl Fn(&str),
 ) -> IndexMap<&'a str, Scan> {
     let started = std::time::Instant::now();
@@ -167,12 +204,13 @@ pub(super) async fn scan<'a>(
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
         let scan = catalog
-            .scan_host(
+            .scan_host_with(
                 id,
                 paths,
                 options.scope,
                 options.profile,
                 super::Action::Install,
+                install_ids.is_none_or(|ids| ids.split(',').any(|item| item.trim() == id)),
             )
             .await;
         let status = status(&scan);
@@ -184,9 +222,9 @@ pub(super) async fn scan<'a>(
         progress(&catalog.hosts[id].name);
         (id.as_str(), scan)
     });
-    let entries = join_all(checks).await;
+    let scans = join_all(checks).await.into_iter().collect();
     trace!("scan:end elapsedMs={}", started.elapsed().as_millis());
-    entries.into_iter().collect()
+    scans
 }
 
 fn status(scan: &Scan) -> &'static str {
@@ -208,23 +246,16 @@ pub(super) fn entry<'a>(
     scan: &Scan,
     options: Options,
     paths: &Paths<'_>,
+    detection: bool,
 ) -> Entry<'a> {
-    let base = if options.scope == Scope::Project {
-        paths.cwd
-    } else {
-        paths.home
-    };
     let status = status(scan);
-    let conflict = matches!(
-        scan.file_error,
-        Some(
-            super::config::file::Error::Duplicates(_)
-                | super::config::file::Error::NonExactAlias(_)
-        )
-    );
+    let conflict = scan
+        .file_error
+        .as_ref()
+        .is_some_and(super::config::file::Error::is_conflict);
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
-            guidance::status(id, options.scope, scan.profile, base)
+            guidance::status(id, options.scope, scan.profile, paths)
         }
         State::Checked(_) => "not_requested",
         _ => "not_applicable",
@@ -242,13 +273,31 @@ pub(super) fn entry<'a>(
             ),
         )
     });
-    let shared = options.scope == Scope::Project && matches!(id, "claude-code" | "pi");
-    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both hosts.";
+    let shared = options.scope == Scope::Project
+        && (matches!(id, "claude-code" | "pi")
+            || (id == "github-copilot-cli"
+                && scan
+                    .config_path
+                    .as_ref()
+                    .is_none_or(|path| path.ends_with(".mcp.json"))))
+        && !scan.pi_native;
+    const SHARED: &str = "Claude Code, GitHub Copilot CLI and Pi with pi-mcp-adapter can share .mcp.json. Changes affect every tool using it. When this file exists, Copilot CLI ignores .github/mcp.json in the same folder.";
+    let sign_in = scan.sign_in();
     Entry {
         id,
         name: &host.name,
         status,
-        conflict,
+        blocker: if conflict {
+            Some("conflict")
+        } else if matches!(
+            scan.failed_check,
+            Some(super::status::FailedCheck::CodexPluginTimeout { .. })
+        ) {
+            Some("plugin timeout")
+        } else {
+            None
+        },
+        plugin: scan.plugin.is_some(),
         guidance_status,
         setup_profile: scan.profile.label(),
         shared_config_notice: shared.then_some(SHARED),
@@ -258,10 +307,15 @@ pub(super) fn entry<'a>(
         verification_instructions: (manual_action.is_none()
             && http
             && !matches!(status, "disabled" | "probe_failed"))
-        .then(|| report::verification(id, &host.name)),
+        .then(|| report::verification(id, &host.name, scan.plugin.is_some(), sign_in.as_deref())),
+        sign_in,
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
+            _ if scan.plugin.is_some() => scan
+                .plugin
+                .as_deref()
+                .map(|plugin| report::plugin_reason(id, plugin)),
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);
@@ -270,7 +324,9 @@ pub(super) fn entry<'a>(
                     .as_ref()
                     .and_then(|error| report::file_issue(path, error, paths, None))
                 {
-                    if conflict {
+                    if !detection {
+                        format!("{issue}.")
+                    } else if conflict {
                         format!("{issue}, then run detection again.")
                     } else {
                         format!("{issue}. Rerun detection after resolving it.")
@@ -281,7 +337,11 @@ pub(super) fn entry<'a>(
                     } else {
                         report::disabled(&name)
                     };
-                    format!("{reason} Rerun detection after resolving it.")
+                    if detection {
+                        format!("{reason} Rerun detection after resolving it.")
+                    } else {
+                        reason
+                    }
                 };
                 Some(recovery)
             }
@@ -290,41 +350,92 @@ pub(super) fn entry<'a>(
     }
 }
 
+impl SetupFlags {
+    fn supplied(&self) -> Option<&'static str> {
+        let flags = [
+            (self.skip_login, "--skip-login"),
+            (self.no_browser, "--no-browser"),
+            (self.port.is_some(), "--port"),
+            (self.remote, "--remote"),
+            (self.local, "--local"),
+            (self.guidance, "--guidance"),
+            (self.no_guidance, "--no-guidance"),
+            (self.detect_agents, "--detect-agents"),
+            (self.install_agents.is_some(), "--install-agents"),
+        ];
+        flags
+            .into_iter()
+            .find_map(|(set, flag)| set.then_some(flag))
+    }
+}
+
 impl InitArgs {
-    pub(crate) async fn run(self) -> ExitCode {
-        if self.actions.len() > 1 {
+    pub(crate) async fn run(self, args: &[std::ffi::OsString]) -> ExitCode {
+        let json = self.setup.json
+            || matches!(&self.command,Some(ActionCommand::Uninstall{setup,..}) if setup.json);
+        let count = self.actions.len() + usize::from(self.command.is_some());
+        if count > 1 {
             return invalid(
                 &format!(
-                    "error: too many arguments for 'init'. Expected 1 argument but got {}.",
-                    self.actions.len()
+                    "error: too many arguments for 'init'. Expected 1 argument but got {count}."
                 ),
-                self.json,
-                true,
+                args.iter().any(|arg| arg == "--json"),
             );
         }
+        let reject = |mut reason: String, retry: String| {
+            if !json {
+                reason = githits_tools::wrap_terminal_prose(
+                    &reason,
+                    crate::terminal::stderr_width(80).max(40),
+                );
+            }
+            invalid(&format!("{reason}\n  {retry}"), json)
+        };
         if let Some(action) = self.actions.first() {
-            return invalid(
-                &format!(
-                    "Unknown init action: {action}. Use \"githits uninstall\" to remove GitHits MCP config."
-                ),
-                self.json,
-                false,
+            return reject(
+                format!("Unknown init action: {action}.\nTo remove GitHits from your tools, run:"),
+                super::uninstall::command(self.project, false, false),
             );
         }
-        let staged = self.install_agents.is_some() || self.detect_agents;
-        let error = if self.remote && self.local {
+        if let Some(ActionCommand::Uninstall { mut removal, setup }) = self.command {
+            if let Some(exit) = removal.operand_error(args) {
+                return exit;
+            }
+            removal.yes |= self.yes;
+            removal.project |= self.project;
+            removal.no_color |= self.no_color;
+            if let Some(flag) = self
+                .setup
+                .supplied()
+                .or_else(|| setup.supplied())
+                .or(json.then_some("--json"))
+            {
+                let next = if removal.project {
+                    removal.project_instruction()
+                } else {
+                    "To choose which tools to remove GitHits from, run in a terminal:"
+                };
+                return reject(
+                    format!("{flag} only applies to setup. No changes made.\n{next}"),
+                    removal.command(false),
+                );
+            }
+            return removal.run().await;
+        }
+        let staged = self.setup.install_agents.is_some() || self.setup.detect_agents;
+        let error = if self.setup.remote && self.setup.local {
             Some("Use only one setup profile: --remote or --local.")
-        } else if self.detect_agents && self.install_agents.is_some() {
+        } else if self.setup.detect_agents && self.setup.install_agents.is_some() {
             Some("Use only one staged init mode: --detect-agents or --install-agents.")
         } else if self.yes && staged {
             Some("--yes cannot be combined with --detect-agents or --install-agents.")
-        } else if self.json && !staged {
+        } else if self.setup.json && !staged {
             Some("--json is only supported with --detect-agents or --install-agents.")
         } else {
             None
         };
         if let Some(message) = error {
-            return invalid(message, self.json, false);
+            return invalid(message, self.setup.json);
         }
         let options = Options {
             scope: if self.project {
@@ -332,14 +443,14 @@ impl InitArgs {
             } else {
                 Scope::User
             },
-            profile: if self.remote {
+            profile: if self.setup.remote {
                 Some(Profile::Remote)
-            } else if self.local {
+            } else if self.setup.local {
                 Some(Profile::Local)
             } else {
                 None
             },
-            guidance: !self.no_guidance,
+            guidance: !self.setup.no_guidance,
             no_color: self.no_color,
         };
         let catalog = Catalog::load();
@@ -348,16 +459,13 @@ impl InitArgs {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 return report::plain(&catalog, options, self.yes);
             }
-            if !self.yes {
-                eprintln!(
-                    "Interactive setup is unavailable in this native build. Run `githits init --detect-agents` to inspect installed tools."
-                );
-                return ExitCode::FAILURE;
+            if !self.yes && !crate::terminal::can_prompt() {
+                return report::plain(&catalog, options, false);
             }
         }
         let fail = |message| {
             let error = crate::Failure::new("UNKNOWN", message, false);
-            if self.json {
+            if self.setup.json {
                 eprintln!("{}", error.json());
             } else {
                 eprintln!("{error}");
@@ -380,21 +488,33 @@ impl InitArgs {
                 &catalog,
                 &paths,
                 options,
-                self.skip_login,
-                self.no_browser,
-                self.port,
+                super::terminal::Flow {
+                    guided: !self.yes,
+                    ask_guidance: !self.yes && !self.setup.guidance && !self.setup.no_guidance,
+                    skip_login: self.setup.skip_login,
+                    no_browser: self.setup.no_browser,
+                    port: self.setup.port,
+                },
             )
             .await;
         }
-        let scans = scan(&catalog, &paths, options, |_| {}).await;
-        if let Some(ids) = self.install_agents {
-            return super::install::run(&catalog, &paths, options, &scans, &ids, self.json).await;
+        let scans = scan(
+            &catalog,
+            &paths,
+            options,
+            self.setup.install_agents.as_deref(),
+            |_| {},
+        )
+        .await;
+        if let Some(ids) = self.setup.install_agents {
+            return super::install::run(&catalog, &paths, options, &scans, &ids, self.setup.json)
+                .await;
         }
         let entries: Vec<_> = scans
             .into_iter()
-            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths))
+            .map(|(id, scan)| entry(id, &catalog.hosts[id], &scan, options, &paths, true))
             .collect();
-        if self.json {
+        if self.setup.json {
             report::json(&entries, options);
         } else {
             report::text(&catalog, &entries, options);

@@ -29,13 +29,11 @@ import type {
   CliSetup,
   CliUninstall,
   CompositeSetup,
-  CompositeUninstall,
   ConfigFileFormat,
   ConfigFileSetup,
   ManagedBlockSetup,
   SetupConfig,
   SkillSetup,
-  UninstallStep,
 } from "./agent-definitions.js";
 import {
   GITHITS_MCP_SKILL_NAME,
@@ -773,6 +771,8 @@ export interface SetupResult {
 
 /** Result of executing an uninstall operation */
 export interface UninstallResult {
+  readFailed?: boolean;
+  failedSkillOperation?: "unlink" | "prune";
   failedPath?: string;
   invalidUtf8?: boolean;
   status: "removed" | "not_configured" | "failed";
@@ -1190,10 +1190,7 @@ export async function absentForRemoval(
     if ("kind" in check)
       return check.evaluateContent(text) === "not_configured";
     if (check.method === "managed-block") {
-      // UTF-16 adds NULs between ASCII marker bytes and its BOM decodes
-      // as replacement characters. Strip these only for the absence check.
-      const probe = text.replaceAll("\0", "").replace(/^\uFFFD+/, "");
-      return !hasManagedBlock(probe, check.marker);
+      return !hasManagedBlock(text, check.marker);
     }
     return inspectRemovalContent(check, text, fs).status === "not_configured";
   } catch {
@@ -1208,15 +1205,20 @@ export async function absentForRemoval(
 export async function getConfigUninstallCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
-  retryCommand?: string,
 ): Promise<ConfigUninstallCheckResult> {
+  const conflict = locationConflict(config, fs);
+  if (conflict) return conflict;
   try {
     const content = await fs.readFile(config.configPath, "strict");
     return inspectRemovalContent(config, content, fs);
   } catch (err) {
     if (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, config)))
       return { status: "not_configured" };
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err.code === "ENOENT" || err.code === "ENOTDIR")
+    ) {
       return { status: "not_configured" };
     }
     return {
@@ -1224,7 +1226,7 @@ export async function getConfigUninstallCheckStatus(
       invalidUtf8: err instanceof InvalidUtf8Error,
       message:
         err instanceof InvalidUtf8Error
-          ? removalEncodingMessage(err.path, fs, retryCommand)
+          ? encodingMessage(err.path, fs)
           : `Cannot read ${config.configPath}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
@@ -1302,6 +1304,14 @@ export async function getSetupCheckStatus(
   selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
+    if (config.conflictingPath) {
+      onProblem?.({
+        kind: "locations",
+        path: config.configPath,
+        other: config.conflictingPath,
+      });
+      return "probe_failed";
+    }
     return dispatchSetupCheck(
       configFileCheck(config),
       fs,
@@ -1408,6 +1418,7 @@ async function isManagedBlockAlreadyConfigured(
         setup.marker,
         setup.blockContent,
         setup.fileHeader,
+        { keepNonCliBlock: setup.keepNonCliBlock },
       ).status === "already_configured"
     );
   } catch {
@@ -1441,6 +1452,17 @@ export async function getCliCheckStatus(
   fs?: FileSystemService,
   trace?: { agentId: string; phase: string },
 ): Promise<CliCheckStatus> {
+  const status = await probeCliCheck(check, execService, fs, trace);
+  return status === "timeout" ? "probe_failed" : status;
+}
+
+/** Preserve a timeout when the caller can fall back on other probe failures. */
+export async function probeCliCheck(
+  check: CliCheckCommand,
+  execService: ExecService,
+  fs?: FileSystemService,
+  trace?: { agentId: string; phase: string },
+): Promise<CliCheckStatus | "timeout"> {
   const startedAt = Date.now();
   if (trace) {
     traceProbeStart({
@@ -1492,18 +1514,16 @@ export async function getCliCheckStatus(
     }
     return "not_configured";
   } catch (err) {
+    const timedOut = err instanceof Error && err.name === "ExecTimeoutError";
     if (trace) {
       traceProbeEnd({
         agentId: trace.agentId,
         phase: trace.phase,
         startedAt,
-        status:
-          err instanceof Error && err.name === "ExecTimeoutError"
-            ? "timeout"
-            : "error",
+        status: timedOut ? "timeout" : "error",
       });
     }
-    return "probe_failed";
+    return timedOut ? "timeout" : "probe_failed";
   } finally {
     if (isolatedCwd && fs) {
       try {
@@ -1647,10 +1667,8 @@ const ALREADY_EXISTS_PATTERNS = [
 
 /** Patterns in CLI output that indicate GitHits was already absent */
 const ALREADY_ABSENT_PATTERNS = [
-  /no matching package found for npm:pi-mcp-adapter\b/i,
   /(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found/i,
   /["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)/i,
-  /(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)/i,
   /unknown\s+(?:plugin|extension|server)\s+["']?githits["']?/i,
   /marketplace\s+["']?githits-plugins["']?\s+(?:was\s+)?not\s+found/i,
 ];
@@ -2047,89 +2065,32 @@ export async function executeCliUninstall(
   return { status: "removed", message: "Removed successfully", changes };
 }
 
-/** Execute an uninstall made from ordered CLI/config-file cleanup steps. */
-export async function executeCompositeUninstall(
-  uninstall: CompositeUninstall,
-  fs: FileSystemService,
-  execService: ExecService,
-): Promise<UninstallResult> {
-  let anyRemoved = false;
-  let anyNotConfigured = false;
-  const warnings: string[] = [];
-  const changes: UninstallChange[] = [];
-
-  for (const { step, failureMode } of uninstall.steps) {
-    const result = await executeUninstallStep(step, fs, execService);
-
-    if (result.changes) {
-      changes.push(...result.changes);
-    }
-
-    if (result.status === "removed") {
-      anyRemoved = true;
-      warnings.push(...(result.warnings ?? []));
-      continue;
-    }
-
-    if (result.status === "not_configured") {
-      anyNotConfigured = true;
-      continue;
-    }
-
-    if (failureMode === "best-effort" && anyRemoved) {
-      warnings.push(result.message);
-      continue;
-    }
-    return { ...result, changes };
-  }
-
-  if (anyRemoved) {
-    return {
-      status: "removed",
-      message: "Removed successfully",
-      warnings: warnings.length > 0 ? warnings : undefined,
-      changes,
-    };
-  }
-
-  if (anyNotConfigured) {
-    return {
-      status: "not_configured",
-      message: "GitHits not configured",
-      changes,
-    };
-  }
-
-  return {
-    status: "not_configured",
-    message: "GitHits not configured",
-    changes,
-  };
-}
-
-async function executeUninstallStep(
-  step: UninstallStep,
-  fs: FileSystemService,
-  execService: ExecService,
-): Promise<UninstallResult> {
-  if (step.method === "cli") {
-    return executeCliUninstall(step, fs, execService);
-  }
-  if (step.method === "config-file") {
-    return executeConfigFileUninstall(step, fs);
-  }
-  if (step.method === "skill") {
-    return executeSkillUninstall(step, fs);
-  }
-  return executeManagedBlockUninstall(step, fs);
-}
-
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
+  | { path: string; kind: "locations"; other: string }
   | { path: string; kind: "duplicates"; keys: string[] }
   | { path: string; kind: "alias"; key: string }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
+
+/** Guard the mutation boundary as well as discovery and uninstall previews. */
+function locationConflict(
+  setup: ConfigFileSetup,
+  fs: FileSystemService,
+): { status: "failed"; message: string } | undefined {
+  if (!setup.conflictingPath) return;
+  return {
+    status: "failed",
+    message: `${fileProblemMessage(
+      {
+        kind: "locations",
+        path: setup.configPath,
+        other: setup.conflictingPath,
+      },
+      fs,
+    )}.`,
+  };
+}
 
 export function fileProblemMessage(
   problem: FileProblem,
@@ -2140,6 +2101,8 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "locations")
+    return `Check the paths \`${config}\` and \`${formatConfigPath(problem.other, fs)}\`. ${detail}Resolve the configuration conflict by keeping GitHits in one file`;
   if (problem.kind === "alias")
     return `\`${config}\` already contains an entry named \`${problem.key}\`. ${detail}Rename \`${problem.key}\` to \`githits\` or remove it`;
   if (problem.kind === "duplicates") {
@@ -2175,17 +2138,6 @@ function encodingMessage(
     "configure",
     unchanged,
   );
-}
-
-function removalEncodingMessage(
-  path: string,
-  fs: FileSystemService,
-  projectRetry?: string,
-): string {
-  // Project summaries already prefix each failure with its path.
-  if (projectRetry)
-    return `This file is not valid UTF-8 text. It was left unchanged. Save it as UTF-8, then run \`${projectRetry}\` again.`;
-  return encodingMessage(path, fs);
 }
 
 export async function linkProblem(
@@ -2232,6 +2184,8 @@ export async function executeConfigFileSetup(
   fs: FileSystemService,
   selection?: ServerSelection,
 ): Promise<SetupResult> {
+  const conflict = locationConflict(setup, fs);
+  if (conflict) return conflict;
   try {
     // Read existing content or start fresh
     let existingContent = "";
@@ -2471,6 +2425,7 @@ export async function executeManagedBlockSetup(
       setup.marker,
       setup.blockContent,
       setup.fileHeader,
+      { keepNonCliBlock: setup.keepNonCliBlock },
     );
     if (result.status === "already_configured") {
       return {
@@ -2609,8 +2564,9 @@ export async function executeCompositeSetup(
 export async function executeConfigFileUninstall(
   setup: ConfigFileSetup,
   fs: FileSystemService,
-  retryCommand?: string,
 ): Promise<UninstallResult> {
+  const conflict = locationConflict(setup, fs);
+  if (conflict) return conflict;
   try {
     let existingContent = "";
     try {
@@ -2636,7 +2592,7 @@ export async function executeConfigFileUninstall(
         return {
           status: "failed",
           invalidUtf8: true,
-          message: removalEncodingMessage(err.path, fs, retryCommand),
+          message: encodingMessage(err.path, fs),
         };
       return {
         status: "failed",
@@ -2705,11 +2661,13 @@ export async function executeSkillUninstall(
 ): Promise<UninstallResult> {
   const removed: UninstallChange[] = [];
   let failedPath = setup.targetPath;
+  let failedSkillOperation: UninstallResult["failedSkillOperation"];
   try {
     const root = fs.getDirname(setup.targetPath);
     const paths = await removableSkillFiles(setup, fs);
     for (const path of paths) {
       failedPath = path;
+      failedSkillOperation = path === root ? "unlink" : undefined;
       await fs.deleteFile(path);
       removed.push({ kind: "skill", path, change: "removed" });
       const parent = fs.getDirname(path);
@@ -2717,8 +2675,10 @@ export async function executeSkillUninstall(
         path !== root &&
         parent !== root &&
         !(await fs.isSymbolicLink(parent))
-      )
+      ) {
+        failedPath = parent;
         await fs.deleteDirIfEmpty(parent);
+      }
     }
     if (!removed.length) {
       return {
@@ -2729,7 +2689,11 @@ export async function executeSkillUninstall(
         ],
       };
     }
-    if (!paths.includes(root)) await fs.deleteDirIfEmpty(root);
+    if (!paths.includes(root)) {
+      failedPath = root;
+      failedSkillOperation = "prune";
+      await fs.deleteDirIfEmpty(root);
+    }
     return {
       status: "removed",
       message: "Skill removed successfully",
@@ -2744,6 +2708,7 @@ export async function executeSkillUninstall(
   } catch (err) {
     return {
       status: "failed",
+      failedSkillOperation,
       failedPath:
         err instanceof Error && "path" in err && typeof err.path === "string"
           ? err.path
@@ -2790,6 +2755,7 @@ export async function executeManagedBlockUninstall(
         };
       return {
         status: "failed",
+        readFailed: true,
         message: `Cannot read ${setup.targetPath}: ${err instanceof Error ? err.message : String(err)}`,
       };
     }

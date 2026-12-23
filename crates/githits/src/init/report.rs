@@ -5,7 +5,7 @@ use super::{
     Catalog, Paths, Profile, Scope, guidance,
     install::{Auth, Change, Install, Status},
 };
-use crate::auth::{DEFAULT_MCP_URL, StagedStatus};
+use crate::auth::{DEFAULT_MCP_URL, StagedStatus, invalid_override};
 use indexmap::IndexSet;
 use serde_json::json;
 use std::process::ExitCode;
@@ -13,14 +13,15 @@ use std::process::ExitCode;
 pub(super) mod text;
 pub(super) use text::{Terminal, completion, plain, sections, text, wrap_validation};
 
-const REVIEW: [&str; 3] = [
+pub(super) const REVIEW: [&str; 3] = [
     "GitHits queries and public package, repository, and documentation targets are sent to GitHits services for processing.",
     "Setup does not upload your local workspace.",
     "After setup, open a new coding agent session to load any changes. You do not need to restart the terminal or machine.",
 ];
 const WARNING: &str = "Do not run `githits init -y` or `githits init --yes` unless the user explicitly asks to configure every detected tool.";
 const CURSOR_UI: &str =
-    "In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+    "On desktop, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+const GROK_TUI: &str = "For the TUI, run `grok inspect` in your shell. If GitHits comes from .cursor/mcp.json, open /mcps, select GitHits and press i to sign in.";
 const CURSOR_LOGIN: &str = "agent mcp login GitHits";
 const NO_TOOLS: &str =
     "Tell the user to install a supported coding tool, then run detection again.";
@@ -31,7 +32,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
         "Open this page, choose Connect or Install, and complete sign-in in Claude. Then verify GitHits tools in a new Claude conversation.".into(),
     ];
     if legacy {
-        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through githits uninstall.".into());
+        instructions.push("Existing Claude Desktop local GitHits configuration was retained; legacy cleanup is available through npx -y githits@latest uninstall.".into());
     }
     instructions.push("The connector needs action in Claude; do not retry CLI installation to activate it. To remove GitHits later, disconnect it in Claude's connector settings.".into());
     Manual { url, instructions }
@@ -40,8 +41,14 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
 fn action(id: &str, name: &str) -> String {
     match id {
         "claude-code" => "Open /mcp in Claude Code and authenticate githits.",
+        "cline" => "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
+        "devin" => "Run `devin mcp login GitHits` or sign in from Devin Local MCP settings.",
+        "github-copilot-cli" => "Open `/mcp` in GitHub Copilot CLI and sign in to GitHits.",
         "codex-cli" => "Run `codex mcp login githits`.",
         "gemini-cli" => "Run `/mcp auth githits` in Gemini CLI.",
+        "google-antigravity" => {
+            "Open `/mcp` in agy or MCP settings in the Antigravity app and sign in to GitHits."
+        }
         "pi" => "Run `/mcp-auth GitHits` in Pi.",
         "opencode" => "Run `opencode mcp auth GitHits`.",
         "kilo-code" => "Run `kilo mcp auth GitHits`.",
@@ -54,20 +61,54 @@ fn action(id: &str, name: &str) -> String {
     .into()
 }
 
-pub(super) fn verification(id: &str, name: &str) -> Vec<String> {
+/// Why init leaves a connection to an enabled host plugin.
+pub(super) fn plugin_reason(id: &str, plugin: &str) -> String {
+    if id == "codex-cli" {
+        return "The GitHits plugin is enabled in Codex CLI.".into();
+    }
+    format!("The {plugin} Claude Code plugin provides the GitHits MCP server.")
+}
+
+/// Shown instead of native CLI sign-in when a plugin provides the server.
+fn plugin_auth(id: &str) -> &'static str {
+    if id == "codex-cli" {
+        "Open the GitHits plugin in ChatGPT and choose Connect if prompted."
+    } else {
+        "Open /mcp in Claude Code and authenticate the GitHits plugin server."
+    }
+}
+
+/// `sign_in` replaces the host's standard sign-in step.
+pub(super) fn verification(
+    id: &str,
+    name: &str,
+    plugin: bool,
+    sign_in: Option<&str>,
+) -> Vec<String> {
     if id == "cursor" {
         return vec![
-            format!("Cursor manages sign-in for hosted GitHits at {DEFAULT_MCP_URL}."),
+            format!("Grok Build manages sign-in for hosted GitHits at {DEFAULT_MCP_URL}."),
             CURSOR_UI.into(),
-            format!("If you use Cursor CLI, sign in with `{CURSOR_LOGIN}`."),
-            "Verify with `agent mcp list` and `agent mcp list-tools GitHits`, then open a new Cursor Agent chat and check that GitHits tools are available.".into(),
+            GROK_TUI.into(),
+            format!(
+                "For the legacy Cursor CLI, sign in with `{CURSOR_LOGIN}` and verify with `agent mcp list` and `agent mcp list-tools GitHits`."
+            ),
+            "Open a new agent session and verify that GitHits tools are available.".into(),
         ];
     }
-    vec![
-        format!("{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."),
-        action(id, name),
-        "Open a new agent session and verify that GitHits tools are available.".into(),
-    ]
+    let mut steps = vec![];
+    if !plugin || id != "codex-cli" {
+        steps.push(format!(
+            "{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."
+        ));
+    }
+    steps.push(if plugin {
+        plugin_auth(id).into()
+    } else {
+        sign_in.map_or_else(|| action(id, name), str::to_owned)
+    });
+    steps.push("Open a new agent session and verify that GitHits tools are available.".into());
+    steps
 }
 
 fn pending(entries: &[Entry<'_>]) -> bool {
@@ -289,6 +330,8 @@ fn reload(scope: Scope) -> &'static str {
     }
 }
 
+pub(super) const PLUGIN_TIMEOUT_GUIDANCE: &str =
+    "Guidance was skipped because the Codex plugin check timed out. Run setup again to install it.";
 pub(super) const CONFLICT_GUIDANCE: &str =
     "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
@@ -301,7 +344,11 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         Status::AlreadyConfigured => {
             "GitHits supporting instructions were already configured.".into()
         }
-        Status::Skipped if g.message == CONFLICT_GUIDANCE => g.message.clone(),
+        Status::Skipped
+            if g.message == CONFLICT_GUIDANCE || g.message == PLUGIN_TIMEOUT_GUIDANCE =>
+        {
+            g.message.clone()
+        }
         Status::Skipped => format!(
             "No verified guidance target exists for the selected tools: {}. Rerunning the same command will not install supporting instructions.",
             g.message
@@ -315,12 +362,6 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         ),
         Status::ManualActionRequired => unreachable!(),
     }
-}
-
-fn invalid_override(reason: &str) -> String {
-    format!(
-        "{reason} Set it to your GitHits API token, or unset it to use your saved GitHits sign-in."
-    )
 }
 
 const CHECK_SIGN_IN: &str = "npx -y githits@latest auth status";
@@ -372,12 +413,15 @@ pub(super) fn install_json(result: &Install<'_>) {
     if !blocked && !advice.is_empty() {
         lines.insert(advice.clone());
     }
+    if let Some(notice) = result.copilot_notice() {
+        lines.insert(notice.to_owned());
+    }
     if result.changed() {
         lines.insert(reload(options.scope).to_owned());
     }
     let local = matches!(result.auth, Auth::Local(_));
     if local && result.remote().any(|a| a.id == "cursor") {
-        lines.extend(verification("cursor", "Cursor"));
+        lines.extend(verification("cursor", "Grok Build (Cursor)", false, None));
     }
     if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) = &result.auth
     {
@@ -408,7 +452,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     let remote: Vec<_> = result
         .remote()
         .map(|a| {
-            let instructions = verification(a.id, a.name);
+            let instructions = verification(a.id, a.name, a.plugin.is_some(), a.sign_in.as_deref());
             lines.extend(instructions.iter().cloned());
             json!({"id":a.id,"instructions":instructions})
         })
@@ -441,6 +485,10 @@ pub(super) fn file_issue(
     };
     let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
     Some(match error {
+        file::Error::Locations(other) => format!(
+            "Check the paths `{name}` and `{}`. {detail}Resolve the configuration conflict by keeping GitHits in one file",
+            paths.display(other)
+        ),
         file::Error::NonExactAlias(key) => format!(
             "`{name}` already contains an entry named `{key}`. {detail}Rename `{key}` to `githits` or remove it"
         ),
@@ -488,7 +536,7 @@ pub(super) fn file_issue(
     })
 }
 
-fn pi_executable(binary: &str) -> String {
+pub(super) fn pi_executable(binary: &str) -> String {
     if binary == "pi" {
         binary.to_owned()
     } else if cfg!(windows) {
@@ -496,6 +544,23 @@ fn pi_executable(binary: &str) -> String {
     } else {
         format!("'{}'", binary.replace('\'', "'\"'\"'"))
     }
+}
+
+pub(super) fn codex_check(paths: &Paths<'_>) -> String {
+    codex_command(paths, "codex mcp get githits")
+}
+
+fn codex_command(paths: &Paths<'_>, command: &str) -> String {
+    let location = (paths.variable)("CODEX_HOME")
+        .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
+        .map(|home| {
+            format!(
+                " with `CODEX_HOME` set to `{}`,",
+                super::join(paths.cwd, &home).display()
+            )
+        })
+        .unwrap_or_default();
+    format!("From your home folder,{location} run `{command}`")
 }
 
 pub(super) fn check_failure(
@@ -511,21 +576,16 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
-        FailedCheck::Codex => {
-            let location = (paths.variable)("CODEX_HOME")
-                .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
-                .map(|home| {
-                    format!(
-                        " with `CODEX_HOME` set to `{}`,",
-                        super::join(paths.cwd, &home).display()
-                    )
-                })
-                .unwrap_or_default();
-            (
-                format!("From your home folder,{location} run `codex mcp get githits`"),
-                "to check the GitHits entry",
-            )
+        FailedCheck::CodexPluginTimeout { marketplace } => {
+            return format!(
+                "The Codex plugin check timed out. {} and wait for it to finish",
+                codex_command(
+                    paths,
+                    &format!("codex plugin list --marketplace {marketplace}")
+                )
+            );
         }
+        FailedCheck::Codex => (codex_check(paths), "to check the GitHits entry"),
         FailedCheck::Pi(binary, scope) => (
             format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
             if *scope == Scope::User {
@@ -538,6 +598,10 @@ pub(super) fn check_failure(
             use super::config::file::{Diagnostic, Error};
             let name = paths.display(path);
             return match detail {
+                Some(Diagnostic::Locations(other)) => format!(
+                    "{lead} {}",
+                    file_issue(path, &Error::Locations(other.clone()), paths, None).unwrap()
+                ),
                 Some(Diagnostic::Encoding) => format!(
                     "{lead} {}",
                     file_issue(path, &Error::InvalidUtf8, paths, None).unwrap()
@@ -568,6 +632,23 @@ pub(super) fn disabled(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_timeout_retries_the_same_marketplace_and_profile() {
+        let cwd = std::path::Path::new("workspace");
+        let paths = Paths {
+            home: cwd,
+            cwd,
+            variable: &|key| (key == "CODEX_HOME").then(|| "profile".to_owned()),
+        };
+        let check = super::super::status::FailedCheck::CodexPluginTimeout {
+            marketplace: "example".into(),
+        };
+        let reason = check_failure("Codex CLI", &paths, &check, None);
+        assert!(reason.contains("Codex plugin check timed out"));
+        assert!(reason.contains("codex plugin list --marketplace example"));
+        assert!(reason.contains(&cwd.join("profile").display().to_string()));
+    }
 
     #[test]
     fn only_unsaved_sessions_need_forced_login() {

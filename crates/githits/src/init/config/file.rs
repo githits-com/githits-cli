@@ -18,6 +18,7 @@ pub enum Change {
 
 #[derive(Debug)]
 pub enum Diagnostic {
+    Locations(PathBuf),
     Encoding,
     Syntax(String),
 }
@@ -28,6 +29,7 @@ pub enum Error {
     Read(io::Error),
     InvalidUtf8,
     Duplicates(Vec<String>),
+    Locations(PathBuf),
     NonExactAlias(String),
     InvalidConfig(Option<String>),
     Disabled,
@@ -35,6 +37,15 @@ pub enum Error {
     Preservation,
     Write(io::Error),
     Verification(Change, Check, Option<Diagnostic>),
+}
+
+impl Error {
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::Locations(_) | Self::Duplicates(_) | Self::NonExactAlias(_)
+        )
+    }
 }
 
 /// Resolve only existing targets. Before creating a new file, distinguish a
@@ -113,24 +124,58 @@ fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Partial uninstall may offer a file step only for a verified matching key.
-/// The entry itself may be malformed. Execution reads the file again.
-pub fn has_entry(route: &Route<'_>) -> bool {
-    fs::read_to_string(&route.path)
-        .ok()
-        .and_then(|text| parse_document(route.format, &text))
-        .is_some_and(|root| {
-            root.get(route.key)
-                .and_then(Value::as_object)
-                .is_some_and(|servers| {
-                    servers
-                        .keys()
-                        .any(|key| key.eq_ignore_ascii_case(route.server_name))
-                })
-        })
+/// Removal owns matching keys even when the entry itself is malformed.
+/// Validate the surrounding document before offering it. Execution re-reads it.
+pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
+    let bytes = match fs::read(&route.path) {
+        Ok(bytes) => bytes,
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(e) => return Err(Error::Read(e)),
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let invalid = matches!(text, std::borrow::Cow::Owned(_));
+    let inspect = || {
+        let root = super::parse_checked(route.format, &text)
+            .map_err(|detail| Error::InvalidConfig(Some(detail)))?;
+        if route.format == ConfigFormat::Yaml && root.is_null() {
+            return Ok(false);
+        }
+        let root = root
+            .as_object()
+            .ok_or_else(|| Error::InvalidConfig(Some(super::invalid_root(route.format))))?;
+        match root.get(route.key) {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Object(map)) => Ok(map
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case(route.server_name))),
+            _ => Err(Error::InvalidConfig(Some(format!(
+                "has a \"{}\" entry that {}",
+                route.key,
+                super::invalid_root(route.format)
+            )))),
+        }
+    };
+    match inspect() {
+        Ok(false) => Ok(false),
+        _ if invalid => Err(Error::InvalidUtf8),
+        result => result,
+    }
 }
 
 pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Result<Change, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
     let installing = action == Action::Install;
     if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);

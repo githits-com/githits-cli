@@ -65,7 +65,9 @@ class Fixture(BaseHTTPRequestHandler):
         self.server.requests.append((self.command, path))
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
-        if self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM):
+        # After a rejected refresh, hold the second discovery (browser login).
+        if (self.server.mode.startswith("interrupt") and path in (DISCOVER, "/ask", RESEARCH_STREAM)
+                and (self.server.mode != "interrupt-relogin" or len(self.server.requests) > 1)):
             if self.server.mode == "interrupt-refresh" and path != DISCOVER:
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
@@ -119,7 +121,9 @@ class Fixture(BaseHTTPRequestHandler):
             if self.server.mode == "save":
                 # OAuth and the persistence probe completed. Block only the final token write.
                 self.server.token_path.mkdir()
-            if self.server.mode == "exchange":
+            if self.server.mode == "interrupt-relogin":
+                self.reply({"error": "invalid_grant"}, 400)
+            elif self.server.mode == "exchange":
                 self.reply({"error": "temporarily_unavailable"}, 503)
             else:
                 assert form["grant_type"] in (["authorization_code"], ["refresh_token"])
@@ -299,9 +303,10 @@ def run(server, entry, args, *, mode="success", tty=(True, True),
         return code, output["stdout"], output["stderr"], server.requests
 
 
+INVALID_REPO_URL = "https://git.example.org/org/repo?ref=main"
 INVALID_REQUESTS = [
-    ["read", "--repo-url", "https://unsupported.example/org/repo", "file"],
-    ["read", "--repo-url", "https://unsupported.example/org/repo", "--selector", "Router"],
+    ["read", "--repo-url", INVALID_REPO_URL, "file"],
+    ["read", "--repo-url", INVALID_REPO_URL, "--selector", "Router"],
     ["search-status", ""],
     ["read", "npm:express#Router", "--selector", "Router"],
     ["read", "npm:express", "--selector", "a\nb"],
@@ -322,9 +327,9 @@ INVALID_REQUESTS = [
     ["pkg", "vulns", "invalid"],
 ]
 TS_REQUESTS = [
-    ["code", "read", "--repo-url", "https://unsupported.example/org/repo", "file"],
-    ["code", "files", "--repo-url", "https://unsupported.example/org/repo"],
-    ["code", "grep", "--repo-url", "https://unsupported.example/org/repo", "x"],
+    ["code", "read", "--repo-url", INVALID_REPO_URL, "file"],
+    ["code", "files", "--repo-url", INVALID_REPO_URL],
+    ["code", "grep", "--repo-url", INVALID_REPO_URL, "x"],
     ["code", "files", "npm:express", "--limit", "0"],
     ["code", "read", "npm:express", "index.js", "--lines", "0"],
     ["code", "grep", "npm:express", "x", "--limit", "0"],
@@ -437,6 +442,10 @@ def check_research_interrupt(server, entry, research_path):
                                       seed="stored", tty=(False, False))
     assert code in (-signal.SIGINT, 130) and not stdout and not stderr, (code, stdout, stderr)
     assert calls == [("POST", research_path), ("GET", DISCOVER)], calls
+    if research_path == RESEARCH_STREAM:
+        code, _, _, calls = run(server, entry, RESEARCH_ARGS, mode="interrupt-relogin", seed="expired")
+        assert code == -signal.SIGINT, code
+        assert calls == [("GET", DISCOVER), ("POST", "/token"), ("GET", DISCOVER)], calls
     modes = ["interrupt-headers"]
     if research_path == "/ask":
         modes.append("interrupt-denied")
@@ -548,7 +557,19 @@ def check_accounts_config(server, entry):
         assert "Invalid GITHITS_ACCOUNTS_URL" in json.loads(stderr)["error"], args
 
 
-def check(server, entry, research_path):
+def sign_in_failure(client, mode, code, stdout, stderr, calls, expected_calls):
+    # The browser URL contains per-attempt OAuth state and a PKCE challenge.
+    def redact(text):
+        text = re.sub(r'https?://[^\s"]+', "[URL]", text)
+        for value in (TOKENS["access_token"], TOKENS["refresh_token"], "fixture-secret", "fixture-code"):
+            text = text.replace(value, "[redacted]")
+        return text
+
+    return (f"{client} {mode}: code={code}, stdout={redact(stdout)!r}, stderr={redact(stderr)!r}, "
+            f"calls={redact(repr(calls))}, expected_calls={expected_calls!r}")
+
+
+def check(server, entry, research_path, client):
     code, stdout, stderr, calls = run(
         server, entry, [*TERMS, "--json"], seed="stale", accounts_url=server.base + " ",
     )
@@ -749,13 +770,17 @@ def check(server, entry, research_path):
         ("save", [("GET", DISCOVER), ("POST", "/register"), ("POST", "/token")]),
     ]:
         code, stdout, stderr, calls = run(server, entry, eligible, mode=mode)
-        assert code == 1 and stdout == "" and calls == expected_calls, mode
-        error = json.loads(stderr.splitlines()[-1])
-        assert error.keys() == {"error", "code", "retryable"}, mode
-        assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, mode
-        assert "try signing in again" not in stderr, mode
+        failure = sign_in_failure(client, mode, code, stdout, stderr, calls, expected_calls)
+        assert code == 1 and stdout == "" and calls == expected_calls, failure
+        try:
+            error = json.loads(stderr.splitlines()[-1])
+        except (IndexError, json.JSONDecodeError):
+            raise AssertionError(failure) from None
+        assert isinstance(error, dict) and error.keys() == {"error", "code", "retryable"}, failure
+        assert error["code"] == "AUTH_REQUIRED" and error["retryable"] is False, failure
+        assert "try signing in again" not in stderr, failure
         if mode == "save":
-            assert "run `githits login --force`" in error["error"]
+            assert "run `githits login --force`" in error["error"], failure
 
     code, stdout, stderr, calls = run(server, entry, eligible[:-1], mode="registration")
     assert code == 1 and stdout == "" and len(calls) == 2
@@ -830,7 +855,7 @@ def main():
                     assert json.loads(stderr)["code"] == "INVALID_ARGUMENT"
                 check_preparation(server, entry, name == "Rust")
                 check_accounts_config(server, entry)
-                check(server, entry, research_path)
+                check(server, entry, research_path, name)
                 print(f"{name} automatic sign-in parity cases passed")
             code, stdout, stderr, calls = run(
                 server, [str(native)], ["auth", "token"], tty=(False, False), stderr_width=24,

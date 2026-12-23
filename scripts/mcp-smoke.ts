@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENTIC_ASK_REQUEST_TIMEOUT_MS } from "@githits/core-internal";
+import { MCP_SERVER_INSTRUCTIONS } from "@githits/mcp";
 import {
   assertCleanErrorEnvelope,
   assertDefaultText,
@@ -179,10 +180,21 @@ async function assertStableMcpSession(
   context: string,
 ): Promise<void> {
   await assertMcpSession(client, EXPECTED_MCP_TOOLS, context);
-  const instructions = await client.getInstructions();
+  const instructions = client.getInstructions();
   assert(
-    instructions === undefined,
-    `${context}: GitHits must not publish MCP server instructions`,
+    instructions === MCP_SERVER_INSTRUCTIONS,
+    `${context}: expected the default GitHits MCP server instructions`,
+  );
+  const { tools } = await client.listTools();
+  const quickStartMeta = tools.find(
+    ({ name }) => name === "quick_start",
+  )?._meta;
+  assert(
+    quickStartMeta?.["anthropic/alwaysLoad"] === true &&
+      tools.every(
+        ({ name, _meta }) => name === "quick_start" || _meta === undefined,
+      ),
+    `${context}: only quick_start must load up front`,
   );
   const quickStart = assertDefaultText(
     (await client.callTool({

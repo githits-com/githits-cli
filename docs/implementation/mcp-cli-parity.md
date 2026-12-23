@@ -670,8 +670,13 @@ When a new tool lands with both MCP and CLI surfaces:
 - **Selected release lifecycle.** All modes select
   lifecycle evidence for the selected release within the same `packageInfo`
   request. Backend classification and content-safety normalization remain
-  authoritative. The service omits an independently failed lifecycle facet. Default text includes the selected line, end date and short source
-  when upstream support is mapped. Both JSON modes preserve
+  authoritative. The service omits an independently failed lifecycle facet.
+  Default text includes the selected line, status, any known
+  end date and short source when upstream support is mapped. Compact text shows
+  observation dates only for stale evidence. Both
+  clients rely on the returned status and freshness. GraphQL requires
+  `statusEvidence` on the server. A schema mismatch follows the standard
+  error path without a second package lookup. Both JSON modes preserve
   `results[].info.lifecycle.upstreamSupport`, including unresolved dates, source
   claims and gaps. Omit lifecycle when support, native findings and retained
   warnings are all absent. Silence makes no health claim. Each compact JSON finding retains
@@ -766,7 +771,7 @@ When a new tool lands with both MCP and CLI surfaces:
   errors retain useful assessments: CLI exits 1; MCP returns the result
   without `isError`. When reports were requested and dependency occurrences
   are also present, text explains that embedded source details cover direct
-  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose`, or
+  rows and gives a native follow-up: CLI `vulns <advisory-id> --verbose --json`, or
   MCP `pkg_vulns` on the dependency's `registry:name@resolvedVersion` with
   `details: true`. Transitive-only results also advertise the native
   dependency report route without claiming source reports were already
@@ -918,6 +923,9 @@ When a new tool lands with both MCP and CLI surfaces:
 - **`filter.*` echo tracks explicit fields only.** Backend-default values never round-trip as caller intent. Exact mode echoes `filter.version`.
 - **`entries: { count, items }` shape.** Mirrors `runtime: {count, items}` from `pkg_deps`.
 - **Empty selections succeed.** `source: null` plus no entries is a successful empty timeline, not `NOT_FOUND`.
+- **Commit analysis notices.** Changelog and upgrade review share plain-language
+  explanations for known generation reasons. JSON coverage retains generation
+  codes, including new codes the formatter has yet to learn.
 - **`--verbose` / `--no-body` / `--json` interaction.** Default
   terminal output truncates each entry's body at 10 lines.
   `--verbose` lifts the cap (terminal-only). `--no-body` mirrors
@@ -929,22 +937,12 @@ When a new tool lands with both MCP and CLI surfaces:
 `pkg_upgrade_review` and `githits pkg upgrade-review` use the same pure
 human-readable formatter. The CLI supplies `process.stdout.columns` and ANSI
 enablement; MCP supplies no ANSI and uses the formatter's 80-column default.
-With the same width and ANSI disabled, the text is equivalent apart from the
-CLI's existing trailing newline convention. `text-v1` is an evolving
-presentation contract, so parity covers hierarchy and wording invariants rather
-than byte stability: the outcome headline, package coordinate, evidence-group
-headings, stable locators, bounded samples, and explicit unknown/zero states.
-
-The default order is identity, `Security` with direct and optional transitive
-summary rows before non-empty advisory groups, target `Deprecation`, `Changes`,
-`Compatibility`, `Dependencies`, returned
-`Dependency issues`, and `Unknown evidence`. A batch adds one `Across packages:`
-summary. The formatter keeps JSON unchanged and lossless for machine callers;
-CLI `--json` and MCP `format: "json"` are the structured parity boundary. ANSI
-is semantic styling only: bold outcome/headings, bold cyan identity, and yellow
-compact attention summaries and labels. Action tags are red, should-know tags
-yellow, and uncertain tags muted. Evidence detail and locators remain plain. Words remain sufficient
-without color, authored punctuation is ASCII, and backend Unicode is preserved.
+The two surfaces use host-specific expansion and retry syntax. TypeScript text
+keeps copyable commands on their own lines even when they exceed the display
+width. Check compact and verbose views independently. Compare ordered summary
+JSON including effective checks, filtered counts, uncertainty and bounded examples. Compare
+detailed evidence with `--verbose --json` and `verbose: true, format: "json"`.
+See the [migration guide](pkg-upgrade-review.md#compact-json-for-triage).
 
 ### `list` / `read` / `grep` (inventory and file-exploration bundle)
 

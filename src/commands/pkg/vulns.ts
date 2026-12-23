@@ -81,6 +81,7 @@ export async function pkgVulnsAction(
       options.json === true && !options.verbose && !options.details;
     const params = {
       ...builtParams,
+      bundledGuidanceView: options.json ? ("json" as const) : ("text" as const),
       includeVulnerabilityEvidence:
         options.verbose === true ||
         (options.json === true && options.details === true),
@@ -179,8 +180,10 @@ function handlePkgVulnsCommandError(error: unknown, json: boolean): never {
 }
 
 const PKG_VULNS_DESCRIPTION = `Show known vulnerabilities for a package, with severity, affected ranges and fix evidence.
-Pass 2 to 30 exact versions for direct checks in one request. Only --verbose
-and --json apply to batches. Each position costs one lookup, including duplicates.
+Pass 2 to 30 exact versions for direct findings and bundled component summaries
+in one request. Only --verbose and --json apply to batches. Each position costs
+one lookup, including duplicates.
+Each finding includes its title and source-reported fixes when known. Fixes can span branches. Verified upgrades apply to the package.
 Failed lookups set exit status 1 and keep other results in order.
 Example: githits pkg vulns npm:express@4.18.2 npm:lodash@4.17.21
 
@@ -198,11 +201,13 @@ selected direct advisory. This adds live source reads and can produce long outpu
 pipe to a pager or redirect as needed. --verbose and --json alone do not request
 source reports. Source reports do not recompute the assessment or recommend
 upgrades. Source failures retain assessments and exit nonzero.
-For one advisory report, including dependency advisories: githits vulns <id> --verbose.
+For one advisory report, including dependency advisories: githits vulns <id> --verbose --json.
 
 Package spec: <registry>:<name>[@<version>]. Supported registries:
 npm, pypi, hex, crates, nuget, maven, vcpkg, packagist, rubygems, go, swift, pub.
-vcpkg advisory coverage is partial. Zig is unsupported.
+vcpkg advisory coverage is partial. Compare upstream ranges and advisory
+excerpts with local build settings and patches. A Git match alone cannot
+establish build exposure. Zig is unsupported.
 Omit @<version> to check the latest release.
 Version: exact published version, or numeric prefix (5, 1.43) selecting the newest eligible stable match; no ranges.
 Example: githits pkg vulns npm:lodash@4.17.20 --severity high
@@ -210,8 +215,9 @@ vcpkg port revision: githits pkg vulns 'vcpkg:openssl@3.6.1#2'
 
 --severity and --include-withdrawn are passed through to the backend; active
 filters are echoed in text and JSON. Use --scope non_affecting for advisories
-that do not affect this version, --scope unknown for unevaluated advisories with
-reasons, or --scope all for all package advisory assessments.
+that do not affect this version, --scope disputed for those a package source
+says do affect it, --scope unknown for unevaluated advisories with reasons, or
+--scope all for all package advisory assessments.
 
 Use --transitive for vulnerabilities in versions resolved by the dependency graph.
 Transitive vulnerability analysis is unavailable for vcpkg.
@@ -234,7 +240,7 @@ export function registerPkgVulnsCommand(pkgCommand: Command): Command {
     )
     .option(
       "--scope <scope>",
-      "Advisory rows to return: affected, non_affecting, unknown, all (default: affected)",
+      "Advisory rows to return: affected, non_affecting, disputed, unknown, all (default: affected)",
     )
     .option(
       "--include-withdrawn",

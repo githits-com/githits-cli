@@ -76,33 +76,35 @@ now?”:
   version literals, and filenames; the observed host sentence boundary is
   otherwise ambiguous, and the descriptor contract rejects it.
 
-GitHits intentionally omits MCP initialize instructions because clients treat
-them inconsistently: some hide them, some promote them, and some repeat them
-with every tool. Guidance has two delivery paths: a loaded `githits-mcp` skill
+Short MCP initialize instructions say when to use GitHits and how to load its
+guide (see [Quick-start guide](#quick-start-guide)). Some clients hide them, so
+they never carry tool-specific rules. Guidance has two delivery paths: a loaded `githits-mcp` skill
 already carries the stable guide and skips `quick_start`,
 while plain MCP clients use the no-argument, read-only `quick_start` tool once
 per session. The `quick_start` catalog sentence states the required first call
 and the untrusted-content safety rules it loads in 72 characters, so claude.ai
 renders it whole; the skill-loaded exception remains in the full description.
-Every evidence or preparatory descriptor repeats the prerequisite as an
-MCP-composed footer without changing its distinct opening sentence or raw
-prefix. There are no
-tool-specific exceptions. The stable guide is owned by
+Evidence and preparatory descriptors carry no bootstrap footer; the server
+instructions and the up-front `quick_start` own that rule. The stable guide is owned by
 `packages/mcp/src/mcp/instructions.ts`; the terminal skill section must stay
 byte-for-byte aligned under `src/skills-packaging.test.ts`. Local
 `buildLocalMcpQuickStart()` appendices are runtime-only and excluded from that
 public copy; they do not change when `quick_start` is called. Individual tool
 descriptions remain self-contained so direct tool selection can still find the
-right evidence tool before the bootstrap. The footer is guidance, not proof that
-the guide loaded: current Haiku descriptor-only baselines sometimes skip it.
+right evidence tool before the bootstrap. Neither the instructions nor
+`alwaysLoad` prove that the guide loaded.
 The shared guide owns general wait and indexing-recovery guidance using the
 estimates, indexed alternatives, and suggested actions visible in the output,
 without requiring JSON field paths. Wait parameter
 descriptions contain only units, default, and maximum; numeric values come from
 the shared wait constants. Tool descriptions retain tool-specific continuation
 rules without repeating the general wait policy.
-Transport-neutral callable descriptions do not receive the footer because that
-surface does not guarantee a `quick_start` tool exists.
+
+Until December 2026 every evidence descriptor ended with a "Load the GitHits
+guide once per session first" footer, because no other surface carried the
+bootstrap rule. Local evals on Claude Code (Sonnet 5.5, Haiku 5.5) and Codex
+0.177.3 with instructions and `alwaysLoad` kept `quick_start` first and exactly
+once without the footer, and Claude Code used fewer input tokens.
 
 The `quick_start` catalog sentence was corrected after a September 2026
 claude.ai session skipped `quick_start`: exact-name retrieval matched the
@@ -144,8 +146,8 @@ Use the tools in these roles:
   The initial `search` call can complete directly; never repeat it to poll.
   A completed or terminal reference is stored; do not poll it or an unrecognized
   status. Start a later search when a fresh session is needed.
-- **Package intelligence:** Use `pkg_info` for a default or specified release health and
-  adoption overview, `pkg_vulns` for CVEs/advisories and affected or fixed
+- **Package intelligence:** Use `pkg_info` for health, adoption and upstream security
+  support for a selected release, `pkg_vulns` for CVEs/advisories and affected or fixed
   versions, `pkg_deps` for dependency graphs, `pkg_changelog` for release and
   changelog evidence, and `pkg_upgrade_review` for current-versus-target
   evidence. The routing guide selects among package tools; descriptions retain
@@ -172,11 +174,11 @@ callable.
 | `search` | `query`, `target?` (compact string), `targets?` (compact strings), `source?`, `public_only?`, `allow_partial_results?`, `limit?`, `offset?`, `wait_timeout_ms?`, `format?` | Discover relevant docs, code, and symbols in a known public target. Pass `query` and either `target` or `targets`, not both. Constraints belong in `query`; inspect qualifier/source warnings. Continue only with an explicit `searchRef` and `search_status` action. |
 | `search_status` | `search_ref`, `wait_timeout_ms?`, `format?` | Continue an explicit search reference for progress and results. Pass the returned `searchRef` as `search_ref` only with an explicit continuation action. Partial hits require the original opt-in; terminal or unrecognized statuses are not polled. |
 | `list` | `target`, `paths?`, `recursive?`, `file_types?`, `languages?`, `intents?`, `limit?`, `after?`, `wait_timeout_ms?`, `format?` | List files or documentation pages in one package, repository, or explicit site inventory. Target-relative literal paths and globs form a union for every target. Selected directories show immediate children unless `recursive` expands them; glob depth is independent. Default text is one path per line with direct read and continuation guidance. JSON preserves exact actions and metadata for programmatic consumers. |
-| `pkg_info` | `target` (package string) or `targets` (1–30 packages), `verbose?`, `format?` | Assess package health and adoption for a default or specified release. Selected-release affectedness, upstream security support and package-wide history are independent. |
+| `pkg_info` | `target` (package string) or `targets` (1–30 packages), `verbose?`, `format?` | Assess package health, adoption and upstream security support for each release. Each target selects one release. Advisory history, affectedness and support are independent. |
 | `pkg_vulns` | `target` (package string) or `targets` (1–30 exact pins), `min_severity?`, `advisory_scope?`, `include_withdrawn?`, `include_transitive?`, `details?`, `verbose?`, `format?` | Check package vulnerabilities and full advisory reports; never rely on memory. Batches accept only `verbose` and `format` alongside `targets`. For one `target`, set `details: true` for full current source Markdown and typed metadata on direct rows. Use current evidence, not memory or cutoff disclaimers; distinguish selected-version risk from package history. Transitive evidence is opt-in and adds graph-analysis cost; selected fields define filter/scope limits. |
 | `pkg_deps` | `target` (package string), `lifecycle?`, `include_importers?`, `include_issues?`, `max_depth?`, `format?` | Inspect what a package depends on, directly or transitively. Direct runtime dependencies are the default; fields opt into other groups, transitive footprint, importer provenance or issue analysis. Public graphs are not application lockfile/reachability evidence. |
 | `pkg_changelog` | `target`, `limit?`, `changes?`, `omit_bodies?`, `verbatim?`, `verbose?`, `body_lines?`, `format?` | All parsed statements with available classifications; `changes` filters before pagination. `verbatim` shows original notes instead; `verbose` is its deprecated alias. Body omission shows only the timeline. Latest mode caps entries; pins select one release; `@from..to` excludes `from` and includes `to`. Empty selections succeed. |
-| `pkg_upgrade_review` | `registry?`, `package_name?`, `current_version?`, `target_version?`, `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Review a package upgrade: upstream security support, vulnerabilities, release statements, compatibility, and dependency changes. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect detailed quotes, not whole-range counters or batch ranking. Reports facts without an upgrade verdict; supports up to 30 packages. |
+| `pkg_upgrade_review` | `target?` with `from?`/`to?` (as in `code_diff`) or as a range (as in `pkg_changelog`), or `registry?`, `package_name?`, `current_version?`, `target_version?`, or `packages?`, `changes?: string`, `skip_transitive_security?`, `include_dependency_issues?`, `min_severity?`, `verbose?`, `format?` | Compare package releases for advisories, breaking changes and upstream support. Use summary JSON for support schedules and verbose for full statements and dependency details. `changes` accepts `actionable`, `important`, or `all`; omitted or blank means focused. Filters affect previews, matches and quotes. Whole-range counts and ranking stay fixed. Reports facts without an upgrade verdict; supports up to 30 packages. |
 | `read` | `target` (string), `path?`, `selector?`, `start_line?`, `end_line?`, `wait_timeout_ms?`, `format?` | Pass a code file target + path, an explicit `site:` target + target-relative page path, a compact `target#symbol` or selector, or another emitted docs target to unified backend read; the returned type determines code/docs presentation. Preserve emitted site action values exactly; do not repeat the target's scope in the path. `/` reads the site's landing page. HTTP(S) docs fragments select sections unless explicit bounds override them. Text displays 150/300 lines; exact-file code caps before fetching, while docs JSON keeps the backend selection. The backend applies wait where relevant. See [unified read](unified-read.md). |
 | `grep` | `targets` (ordered `{target, corpus?, path_selectors?}` objects), `pattern`, `pattern_type?`, `ignore_case?`, `context_lines_before?`, `context_lines_after?`, `max_matches?`, `cursor?`, `wait_timeout_ms?`, `format?` | Search known regex or literal matches across package, repository, and explicit site targets. Regex, case-sensitive matching, zero context, all indexed repository files, 100 matches, and a 30,000 ms first-page preparation wait are the defaults. Package targets also include selected hosted docs. Follow exact read locators and replay partial pages with the same targets and controls. Legacy repository-file filters remain on CLI `githits code grep`. See [unified grep](unified-grep.md). |
 
@@ -202,8 +204,13 @@ pin for latest. `pkg_changelog` also accepts `@from..to` intervals.
 `pkg_info` accepts `npm:express`, `npm:express@4.21.2`, or `npm:express@4`. These tools accept
 package coordinates, not repository, site, or read locators. Scoped npm and Maven
 names retain their `@` and `:` respectively. Their old separate coordinate inputs
-are removed, not aliases. `pkg_upgrade_review` still uses the structured inputs
-listed above; CLI positional specs and options for it are unchanged.
+are removed, not aliases. `pkg_upgrade_review` keeps its structured inputs and
+also accepts one package as `target`: unversioned with `from` and `to` (the
+`code_diff` vocabulary) or a range such as `npm:zod@4.3.6..4.4.3` (the
+`pkg_changelog` vocabulary). Agents reach for both forms across tools; mixing
+forms, a range with `from`/`to`, or a single version in `target` is an argument
+error. CLI positional specs and
+options for it are unchanged.
 
 Package input spelling accepts `cargo:` as an alias for `crates:` (public
 crates.io), including structured registry inputs. Canonical identities remain
@@ -436,6 +443,25 @@ collapses them. `search_status` uses the same projection for stored results;
 contributors are not copied onto generic progress targets, and
 `allowPartialResults` keeps its separate pair-omission meaning.
 
+### Upstream security support
+
+Use [package info](mcp-cli-parity.md#pkg_info) for one selected release per
+target and [upgrade review](pkg-upgrade-review.md#release-support) to compare
+current and target schedules. Use verbose text to see competing dates and
+sources, or to check a pair with no compact warning. Both JSON modes preserve
+available evidence. A missing warning does not establish support. A complete
+[advisory assessment](package-vulnerability-assessments.md#selected-release-lifecycle)
+can have zero matching advisories and still warn about end of support.
+
+PkgSeer owns the release identity, source precedence, support status and
+freshness. Clients use the returned evidence without consulting a local clock
+or inferring a runtime from an npm package, repository, branch or commit.
+TypeScript shares the selection in `core-internal`'s `package-lifecycle.ts`
+and the projection in `package-lifecycle-response.ts`. Native CLI and MCP share
+the [REST projection](rust-workspace.md) in `githits-tools`. Each report uses
+its existing package request. An incompatible schema is a protocol error.
+Older injected providers can omit lifecycle evidence.
+
 ### `pkg_info` response shape
 
 **Single-package target.** `pkg_info` accepts `registry:name` or
@@ -464,12 +490,31 @@ repository. Unpinned JSON `license` carries the display label. Pinned JSON
 object preserves display, attribution and release applicability, including
 publisher, repository and provider evidence classes.
 
+For CLI `pkg info` and MCP `pkg_info`, JSON and verbose text distinguish
+`licenseInfo.identifiedExpression` from display labels. A null expression leaves
+the release unresolved. Inspect `limitations`, scoped publisher statements
+(including license URLs), recorded checkout attempts and repository files'
+commit-pinned `readTarget` values. Repository `fileSelection.blockers` names
+paths preventing a conclusion. Long statements are excerpted in text and
+preserved in JSON. A publisher link can be mutable or unread.
+A repository no-match does not override an identified publisher expression.
+
+Only explicit `--verbose` or `verbose: true` selects `publishedArtifacts`.
+This can request missing NuGet originals for every applicable target, even
+with a known license. Use verbose JSON for the archive URL, original availability
+and `files[].retrieval` coordinates. Use the parent registry, name and resolved
+version together with the raw member path, archive SHA-256 and, in TypeScript only, reader revision. The native client omits the internal reader revision from text and JSON. Neither query selects license file bodies.
+The shared selection must fit one 30-target operation. Verify changes with the
+maximum mixed batch in the CLI smoke suite.
+
 **Advisory scope.** `vulnerabilities.total`, affectedness, assessment completeness
 and reasons describe the selected release, using combined package-attributed
 native and retained repository findings. The backend decides package
-applicability and Related evidence stays separate. `affectsLatest` remains
-the unpinned compatibility key. An explicit selector uses
-`affectsSelectedVersion`. Text labels the selected release and shows uncertainty
+applicability and Related evidence stays separate. Read
+`vulnerabilities.affectsSelectedVersion` for an explicit selector or when
+`registryLatestDifference` explains why the default lookup skipped the
+registry latest. The flag describes `version`. Only a default lookup assessing
+the registry latest uses `vulnerabilities.affectsLatest`. Text labels the selected release and shows uncertainty
 independently of confirmed affectedness. Native advisory history is package-wide,
 deduplicated and withdrawn-excluded. It can remain available without a
 selected-release assessment. Its canonical JSON paths are `advisoryHistory.total`
@@ -517,7 +562,7 @@ for errors and coverage. The following single-report rules apply to `target`.
 
 #### Single package
 
-**Filter-aware summary.** `min_severity`, `advisory_scope`, and `include_withdrawn` are passed straight through to the service. `summary.total` always means advisories affecting the inspected version, preserving the risk signal even when `advisory_scope:"non_affecting"` returns only non-affecting rows. `advisory_scope` defaults to `affected`; `non_affecting` lists non-affecting package advisories that do not affect the inspected version; `all` lists affected + non-affecting + unknown rows. Explicit filters and non-default scope are echoed as top-level `filter` in JSON (`{minSeverity?, advisoryScope?, includeWithdrawn?: true}`) and as `Filter` / `Scope` lines in text. Defaults and explicit `include_withdrawn:false` do not echo.
+**Filter-aware summary.** `min_severity`, `advisory_scope`, and `include_withdrawn` are passed straight through to the service. `summary.total` always means advisories affecting the inspected version, preserving the risk signal even when `advisory_scope:"non_affecting"` returns only non-affecting rows. `advisory_scope` defaults to `affected`; `non_affecting` lists non-affecting package advisories that do not affect the inspected version; `disputed` lists the non-affecting advisories a package source says affect it (direct rows only); `all` lists affected + non-affecting + unknown rows. Explicit filters and non-default scope are echoed as top-level `filter` in JSON (`{minSeverity?, advisoryScope?, includeWithdrawn?: true}`) and as `Filter` / `Scope` lines in text. Defaults and explicit `include_withdrawn:false` do not echo.
 
 **Compact text vs verbose/JSON.** CLI default text renders every selected direct and transitive advisory row with no advisory-row cap. MCP compact text caps the selected advisory list at 5 rendered rows and appends its surface-native hint (`use verbose=true or format=json`). Hidden-advisory counts are derived from the rendered advisory array, not backend summary counts. `--verbose` / `verbose:true` adds aliases, dates where relevant, and complete range/fix evidence without changing CLI row completeness; MCP verbose text shows all rows and full detail rows. JSON is never capped. Verbose JSON expands evidence.
 
@@ -687,35 +732,16 @@ evaluate codebase impact, with `pkg_changelog` / `pkg changelog` and `code_diff`
 Upgrade review returns filtered statement evidence without prescribing an
 assessment format.
 
-`changes` is a string filter: omitted or blank means `focused` (`MUST_ACT`,
-`SHOULD_KNOW`, and `UNCLASSIFIED`); `actionable` selects `MUST_ACT`, including
+`changes` is a string filter: omitted or blank means `focused`, which excludes
+only classified `NO_IMPACT` statements; `actionable` selects `MUST_ACT`, including
 uncertain labels; `important` selects `MUST_ACT` and `SHOULD_KNOW`; `all` includes
 all parsed statements, including no-impact, null-classification, and oversized
 units. Standalone `pkg_changelog` still defaults to all parsed statements.
-Filters select detailed quotes only. Compact batch triage fetches no statement
-pages, and its whole-range coverage counters and package ranking do not change
-with the selected filter.
-
-The JSON envelope preserves `summary`, `reviews`, security/dependency evidence,
-and unknowns. Upgrade changelog JSON replaces `changelog.riskItems` with the
-paginated `changelog.statements` collection, including `count`, `totalCount`,
-`matchingCount`, `selection`, `items`, and `coverage`; detailed results always
-include the effective `selection`. Statement items retain source positions,
-context, uncut `fullText` when distinct from text, and nullable classification with provenance. The
-whole-range `riskCoverage` counters remain, except `itemsOmitted`, which is
-removed. CLI `--json` and MCP `format: "json"` use this same envelope and are
-compared by the package-upgrade-review parity test. `text-v1` evolves in place
-and is not a byte-stable contract.
-
-Default text is one shared formatter for CLI and MCP. It leads with
-`Upgrade review - N package(s)`, then groups each package as identity,
-`Security`, with direct and optional transitive summary rows before non-empty
-advisory groups, target `Deprecation`, `Changes`,
-`Compatibility`, `Dependencies`, returned `Dependency issues`, and final
-`Unknown evidence`. A batch adds one `Across packages:` summary; zero and one
-package omit it. The formatter removes internal tool headers and repeated
-field scaffolding while retaining concrete samples, stable package/advisory
-locators, truncation facts, and follow-up guidance.
+Filters affect previews, matching totals and detailed quotes. Whole-range
+counts and batch ranking stay fixed. Default text and JSON show up to two
+changes per single request, or counts for batches. Use `format: "json"` with
+`verbose: true` to keep reading the complete statement collection and provenance.
+See the [summary contract](pkg-upgrade-review.md#compact-json-for-triage).
 
 The formatter accepts ANSI and width as inputs. CLI supplies its current
 terminal width and enables ANSI when supported; MCP uses no ANSI and the
@@ -729,8 +755,8 @@ Changelog and their authoritative URLs. A defined zero-valued dependency compari
 counts; undefined evidence is omitted. Existing security/advisory sample caps
 remain unchanged. Dependency-issue locators are capped at five rows per
 category in default text with an explicit remainder; `verbose` expands them
-fully. Detailed `Changes` renders all matching statements from their paginated
-pages as source-ordered bullets with nearby source links and context, without
+fully. Detailed `Changes` renders all matching statements
+as source-ordered bullets with nearby source links and context, without
 tier headings, global numbered references, or duplicate sampled-note previews.
 `verbose` expands quotes only to backend-bounded text and adds full batch,
 security, and dependency detail; JSON contains uncut `fullText` when distinct from text and
@@ -1156,32 +1182,37 @@ never store documentation content or credentials as usage details.
 
 ## Quick-start guide
 
-The MCP server deliberately omits protocol-level `instructions`. Clients have
-handled that field as hidden guidance, privileged guidance, namespace metadata,
-or a prefix repeated on every tool. Plain MCP clients use the `quick_start`
+The MCP server publishes short protocol-level `instructions`
+(`MCP_SERVER_INSTRUCTIONS` in `packages/mcp/src/mcp/server-instructions.ts`):
+when to use GitHits, and to load the `githits-mcp` skill or call
+`quick_start` once. They do not carry the guide. The first line stands alone
+within 250 characters, and the whole text stays far below Claude Code's
+4,096-character cut-off. Callers can replace them through `instructions`.
+`quick_start` sets `_meta["anthropic/alwaysLoad"]: true`, so Claude Code loads
+it at session start instead of deferring it behind tool search. No other tool
+sets `_meta`. The generated Rust contract carries both, and native stdio
+serves the same values. Plain MCP clients use the `quick_start`
 tool to expose shared guidance once, on demand. The loaded `githits-mcp` skill
 contains the same stable guide and therefore makes no bootstrap call;
 selected descriptions and schemas remain the source of truth for tool-specific
 routing, arguments, output, and recovery. The bootstrap descriptor's complete
 catalog sentence identifies it as the required first call, includes the literal
 `quick_start` retrieval token, and states the untrusted-content safety benefit;
-the skill-loaded exception follows later. Every evidence and preparatory
-descriptor repeats the same prerequisite
-in a centrally composed footer to remind direct-tool callers to load
-`quick_start`; it does not enforce that call. The footer is absent from transport-neutral
-callable tools, which may not expose a bootstrap tool. There are no
-tool-specific exceptions.
+the skill-loaded exception follows later. MCP and transport-neutral callable
+descriptions are identical; no session footer is composed.
 
-The concrete Codex failure was verified in August 2026. Codex PR
-[#21053](https://github.com/openai/codex/pull/21053) intentionally preserved
-plain MCP server instructions as deferred-tool namespace descriptions. In the
-runtime catalog inspected for this work, the 5,691-character local GitHits
-instruction block plus its separator appeared as the same 5,693-character
-prefix on each of 17 tools. Codex issue
-[#29097](https://github.com/openai/codex/issues/29097) separately tracks that
-MCP instructions are not reliably exposed as server-wide agent guidance. The
-portable response is to leave the protocol field absent, not to optimize a
-payload whose privilege, visibility, and repetition vary by host.
+From August to December 2026 GitHits sent no instructions. In August 2026,
+Codex (PR [#21053](https://github.com/openai/codex/pull/21053)) used plain MCP
+server instructions as deferred-tool namespace descriptions, and the
+5,691-character local GitHits block appeared as a prefix on each of 17 tools.
+Codex `main` at `74d685f1` (2026-12-15) shows only the first line of the
+instructions, trimmed to 250 characters, in the deferred-namespace summary
+(`core/src/context/world_state/tools.rs`). It merges loaded MCP tools into one
+namespace per server that carries the instructions once
+(`core/src/tools/spec_plan.rs`). Claude Code loads instructions at session
+start, also with tool search. Cursor, Copilot CLI and Antigravity reportedly
+hide them, and a claude.ai deferred catalog did not show them, so tool
+descriptions and `quick_start` stay self-contained.
 
 `packages/mcp/src/mcp/instructions.ts` owns the `quick_start` guide sections:
 
@@ -1396,8 +1427,8 @@ Each tool follows the same structure. See `packages/mcp/src/tools/search.ts` for
    rendered catalog contract and whose first 80 raw characters remain useful to
    clients that expose a raw prefix. Do not use internal periods in that opening
    sentence; abbreviations, version literals, and filenames make the observed
-   host boundary ambiguous. MCP session composition appends the shared
-   `quick_start` prerequisite to evidence and preparatory tools.
+   host boundary ambiguous. MCP session composition does not append text to
+   tool descriptions.
 4. Export a `createXxxTool(service)` factory function returning a `ToolDefinition`
 5. The handler calls the service and wraps the result with `textResult()` or lets `withErrorHandling()` catch errors
 

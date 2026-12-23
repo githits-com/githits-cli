@@ -42,6 +42,10 @@ fn session_namespace(scope: &str) -> &str {
 
 impl LocalAuth {
     pub(super) fn configured(scope: String) -> Result<Self, Failure> {
+        Self::resolve(scope).map_err(super::StorageError::into_failure)
+    }
+
+    pub(super) fn resolve(scope: String) -> Result<Self, super::StorageError> {
         let (mode, config_path) = super::storage_mode()?;
         let mut storage = Self::open(scope, mode)?;
         storage.config_path = config_path;
@@ -130,13 +134,14 @@ impl LocalAuth {
         })
     }
 
-    pub(super) fn unavailable_keychain_settings(&self, error: &Failure) -> Option<String> {
-        (self.mode == StorageMode::Keychain && error.message.starts_with(KEYCHAIN_UNAVAILABLE))
-            .then(|| {
+    pub(super) fn unavailable_keychain_settings(&self, message: &str) -> Option<String> {
+        (self.mode == StorageMode::Keychain && message.starts_with(KEYCHAIN_UNAVAILABLE)).then(
+            || {
                 super::settings_path(&self.config_path)
                     .display()
                     .to_string()
-            })
+            },
+        )
     }
 
     fn keychain_error(&self, error: keyring_core::Error) -> Failure {
@@ -379,34 +384,91 @@ impl LockedAuth {
             return LogoutOutcome {
                 keychain_duplicates,
                 keychain_needs_attention,
-                result: files.map_err(file_error),
+                result: logout_result(None, files),
             };
         }
 
-        let tokens = self.clear_keychain_best_effort(Account::Tokens);
-        let client = self.clear_keychain_best_effort(Account::Client);
-        let files = self.clear_logout_files();
+        let clear = |kind| keychain::clear(store.keyring.as_ref(), &store.namespace, kind);
+        let tokens = clear(Account::Tokens);
+        let client = clear(Account::Client);
+        let keychain_error = match store.mode {
+            StorageMode::File => None,
+            StorageMode::Keychain => tokens.and(client).err(),
+        };
         LogoutOutcome {
             keychain_duplicates: Vec::new(),
             keychain_needs_attention: Vec::new(),
-            result: match store.mode {
-                StorageMode::File => files.map_err(file_error),
-                StorageMode::Keychain => tokens.and(client),
-            },
+            result: logout_result(keychain_error, self.clear_logout_files()),
         }
     }
 
-    fn clear_logout_files(&self) -> io::Result<()> {
+    fn clear_logout_files(&self) -> Vec<String> {
         let store = &self.store;
-        let mut files = Ok(());
+        let mut problems = Vec::new();
         for directory in store.file_dirs() {
-            let tokens = TOKENS.clear_confirmed(directory, &store.namespace);
-            let client = CLIENTS.clear_confirmed(directory, &store.namespace);
-            files = files.and(tokens).and(client);
+            for records in [TOKENS, CLIENTS] {
+                if let Err(problem) = records.clear_confirmed(directory, &store.namespace) {
+                    problems.push(problem);
+                }
+            }
         }
-        let metadata = SESSIONS.clear_confirmed(&store.canonical, &store.namespace);
-        files.and(metadata)
+        if let Err(problem) = SESSIONS.clear_confirmed(&store.canonical, &store.namespace) {
+            problems.push(problem);
+        }
+        problems
     }
+}
+
+fn logout_result(
+    keychain: Option<keyring_core::Error>,
+    mut problems: Vec<String>,
+) -> Result<(), Failure> {
+    let timeout = keychain.as_ref().is_some_and(keychain::is_read_timeout);
+    if let Some(error) = keychain {
+        let message = if timeout {
+            keychain::READ_TIMEOUT_MESSAGE.to_owned()
+        } else {
+            logout_keychain_problem(env::consts::OS, &error)
+        };
+        problems.insert(0, message);
+    }
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let code = if timeout {
+        keychain::READ_TIMEOUT_CODE
+    } else {
+        "UNKNOWN"
+    };
+    Err(Failure::new(code, problems.join("\n"), timeout))
+}
+
+fn logout_keychain_problem(os: &str, error: &keyring_core::Error) -> String {
+    use keyring_core::Error;
+    let unlock = "Unlock the keychain or allow access.";
+    let (name, advice) = match os {
+        "linux" => (
+            "the Linux keychain",
+            match error {
+                Error::PlatformFailure(reason)
+                    if reason.to_string() == keychain::DUPLICATE_ENTRIES =>
+                {
+                    "It holds more than one GitHits entry for this server. Remove them in your keychain app."
+                }
+                Error::NoStorageAccess(reason) if reason.to_string() == "PermissionDenied" => {
+                    "Start your keychain service (for example GNOME Keyring)."
+                }
+                _ => unlock,
+            },
+        ),
+        "windows" => (
+            "Windows Credential Manager",
+            "Allow access to Credential Manager.",
+        ),
+        "macos" => ("the macOS Keychain", unlock),
+        _ => ("the system keychain", unlock),
+    };
+    format!("Could not remove your sign-in from {name}. You may still be signed in. {advice}")
 }
 
 pub(super) const FILE_ERROR_PREFIX: &str = "Could not access file auth: ";
@@ -616,6 +678,105 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn logout_advice_does_not_expose_os_errors() {
+        let denied = keyring_core::Error::NoStorageAccess("private-sentinel".into());
+        for (os, expected) in [
+            ("linux", "Unlock the keychain"),
+            ("windows", "Windows Credential Manager"),
+            ("macos", "macOS Keychain"),
+        ] {
+            let problem = logout_keychain_problem(os, &denied);
+            assert!(problem.contains(expected));
+            assert!(!problem.contains("private-sentinel"));
+        }
+        let unavailable = keyring_core::Error::NoStorageAccess("PermissionDenied".into());
+        assert!(
+            logout_keychain_problem("linux", &unavailable).contains("Start your keychain service")
+        );
+    }
+
+    #[test]
+    fn keychain_logout_reports_incomplete_file_cleanup_after_removing_both_entries() {
+        for name in ["auth.json", "client.json", "metadata.json"] {
+            let (_home, mut store, keyring) = set_up();
+            store.mode = StorageMode::Keychain;
+            let file = if name == "client.json" {
+                store.legacy[0].join(name)
+            } else {
+                store.canonical.join(name)
+            };
+            std::fs::write(&file, "{private-sentinel").unwrap();
+            let store = Arc::new(store);
+            let error = store
+                .clone()
+                .acquire()
+                .unwrap()
+                .logout()
+                .result
+                .unwrap_err();
+            assert!(error.message.contains(name));
+            assert!(!error.message.contains("private-sentinel"));
+            assert_eq!(std::fs::read_to_string(file).unwrap(), "{private-sentinel");
+            for kind in [Account::Tokens, Account::Client] {
+                assert!(keyring.read(&kind.name(SCOPE)).unwrap().is_none());
+            }
+            assert!(!TOKENS.read(&store.legacy[1]).unwrap().contains_key(SCOPE));
+            assert!(!store.canonical.join("diagnostics.json").exists());
+        }
+    }
+
+    #[test]
+    fn keychain_logout_reports_denied_deletion_and_still_clears_other_stores() {
+        struct Denied(FakeKeyring);
+        impl Keyring for Denied {
+            fn read(&self, account: &str) -> keyring_core::Result<Option<String>> {
+                self.0.read(account)
+            }
+            fn write(&self, _: &str, _: &str) -> keyring_core::Result<()> {
+                panic!("unexpected write")
+            }
+            fn delete(&self, account: &str) -> keyring_core::Result<()> {
+                if account == Account::Tokens.name(SCOPE) {
+                    return Err(keyring_core::Error::NoStorageAccess(
+                        "private-sentinel".into(),
+                    ));
+                }
+                self.0.delete(account)
+            }
+        }
+        let (_home, mut store, keyring) = set_up();
+        store.mode = StorageMode::Keychain;
+        store.keyring = Box::new(Denied(keyring.clone()));
+        let store = Arc::new(store);
+        let error = store
+            .clone()
+            .acquire()
+            .unwrap()
+            .logout()
+            .result
+            .unwrap_err();
+        assert!(error.message.contains("You may still be signed in."));
+        assert!(!error.message.contains("private-sentinel"));
+        assert!(
+            keyring
+                .read(&Account::Tokens.name(SCOPE))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            keyring
+                .read(&Account::Client.name(SCOPE))
+                .unwrap()
+                .is_none()
+        );
+        for dir in store.file_dirs() {
+            assert!(!TOKENS.read(dir).unwrap().contains_key(SCOPE));
+        }
+        assert!(!SESSIONS.read(&store.canonical).unwrap().contains_key(SCOPE));
+        assert!(!store.canonical.join("diagnostics.json").exists());
+    }
+
+    #[test]
     fn file_mode_logout_reports_unknown_credential_document_format() {
         let (_home, store) = session_fixture();
         let auth_file = store.canonical.join("auth.json");
@@ -692,7 +853,7 @@ pub(super) mod tests {
                 result
                     .unwrap_err()
                     .message
-                    .contains("Could not access file auth")
+                    .contains("Could not remove your saved sign-in")
             );
             assert!(TOKENS.read(&store.canonical).unwrap().contains_key(SCOPE));
             for directory in &store.legacy {
@@ -856,8 +1017,16 @@ pub(super) mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
         let error = store.acquire().unwrap().logout().result.unwrap_err();
-        assert!(error.message.contains(&legacy.display().to_string()));
-        assert!(error.message.contains("then retry"));
+        assert!(
+            error
+                .message
+                .contains(&super::super::settings_path(&legacy).display().to_string())
+        );
+        assert!(
+            error
+                .message
+                .contains("Check that the file is valid and writable.")
+        );
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), fixture);
     }
 

@@ -11,8 +11,9 @@ use std::process::ExitCode;
 #[command(
     after_help = "One package accepts a default release or numeric prefix and includes bundled evidence.
 
-For 2 to 30 direct checks, supply exact versions. Each position counts,
-including duplicates. Only --verbose and --json apply to batches.
+For 2 to 30 releases, supply exact versions for direct findings and bundled
+component summaries. Each position counts, including duplicates. Only
+--verbose and --json apply to batches.
 Results follow input order. Text shows the inspected version when it differs
 from your request and flags unconfirmed releases. JSON keeps your input in
 target and the inspected release in assessment.version (null if unconfirmed).
@@ -37,7 +38,7 @@ pub(crate) struct VulnerabilityArgs {
     /// Applies severity and scope, always excludes withdrawn advisories. Unavailable for vcpkg.
     #[arg(long)]
     transitive: bool,
-    /// Request full source reports (unavailable in this native build).
+    /// Request current OSV reports for package, bundled and Related advisories.
     #[arg(long)]
     details: bool,
     /// Expand bundled evidence and coverage gaps, or batch aliases.
@@ -101,24 +102,33 @@ impl VulnerabilityArgs {
             async |query, environment, credential| {
                 let api = client(environment, credential)?;
                 match query {
-                    Query::Single(query) => Ok(render(&query.run(&api).await?, format, options)),
+                    Query::Single(query) => {
+                        let report = query.run(&api).await?;
+                        failed = report.source_failed();
+                        Ok(render(&report, format, options))
+                    }
                     Query::Batch(query) => {
                         let report = query.run(&api).await?;
                         failed = report.failed() > 0;
                         // Retrying the whole batch would charge successful positions again.
                         let retry = |target: &str| {
                             let operand = crate::quote_cli_arg(target);
+                            let color = if crate::terminal::plain_output_requested() {
+                                " --no-color"
+                            } else {
+                                ""
+                            };
                             let verbose = if options.verbose { " --verbose" } else { "" };
                             let json = if format == Format::Json {
                                 " --json"
                             } else {
                                 ""
                             };
-                            format!("githits pkg vulns {operand}{verbose}{json}")
+                            format!("Try: githits{color} pkg vulns {operand}{verbose}{json}")
                         };
                         Ok(match format {
-                            Format::Json => report.json(retry).to_string(),
-                            Format::Text => report.text(options, retry),
+                            Format::Json => report.json(options.verbose, retry).to_string(),
+                            Format::Text => format!("{}\n", report.text(options, retry)),
                         })
                     }
                 }
@@ -196,7 +206,7 @@ pub(crate) async fn execute(
             )
         };
         let output = match format {
-            Format::Json => report.json(retry).to_string(),
+            Format::Json => report.json(options.verbose, retry).to_string(),
             Format::Text => report.text(options, retry),
         };
         return Ok((output, report.failed() == targets.len()));

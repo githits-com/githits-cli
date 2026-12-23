@@ -1,0 +1,196 @@
+{
+  "requested_id": "CVE-2026-26996",
+  "advisory": {
+    "osv_id": "CVE-2026-26996",
+    "aliases": ["GHSA-3ppc-4f35-3m26"],
+    "summary": "Example source advisory",
+    "details": null,
+    "source_url": "https://osv.dev/vulnerability/CVE-2026-26996",
+    "published_at": null,
+    "modified_at": "2026-02-20T01:02:03.123456789Z",
+    "withdrawn_at": null,
+    "severity": [
+      {
+        "type": "CVSS_V3",
+        "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "source": null
+      }
+    ],
+    "references": [
+      {
+        "type": "ADVISORY",
+        "url": "https://example.com/advisory"
+      }
+    ],
+    "affected": [
+      {
+        "package": null,
+        "severity": [],
+        "versions": [],
+        "ranges": [
+          {
+            "type": "GIT",
+            "repo": "https://example.com/repo",
+            "events": [
+              {
+                "introduced": "0",
+                "fixed": null,
+                "last_affected": null,
+                "limit": null
+              },
+              {
+                "introduced": null,
+                "fixed": null,
+                "last_affected": "abc",
+                "limit": null
+              },
+              {
+                "introduced": null,
+                "fixed": null,
+                "last_affected": null,
+                "limit": "*"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "content_safety": {
+      "filtered": false,
+      "modifications": []
+    }
+  },
+  "affected_packages": {
+    "entries": [
+      {
+        "package": {
+          "name": "minimatch",
+          "registry": "npm",
+          "ecosystem": "npm"
+        },
+        "source_evidence": null,
+        "advisories": [
+          {
+            "osv_id": "GHSA-3ppc-4f35-3m26",
+            "source_url": "https://osv.dev/vulnerability/GHSA-3ppc-4f35-3m26",
+            "registry": "npm",
+            "package_name": "minimatch",
+            "summary": "Imported advisory evidence",
+            "severity_score": 7.5,
+            "severity_type": "CVSS_V3",
+            "affected_version_ranges": [">=10.0.0 <10.2.1", ">=9.0.0 <9.0.6"],
+            "fixed_in_versions": ["10.2.1", "9.0.6"],
+            "published_at": null,
+            "modified_at": "2026-02-21T00:00:00Z",
+            "withdrawn_at": null,
+            "aliases": ["CVE-2026-26996"],
+            "is_malicious": false,
+            "affected_version_display": {
+              "ranges": ["10.0.0 – 10.2.0", "9.0.0 – 9.0.5"],
+              "total_count": 2,
+              "truncated": false
+            },
+            "content_safety": {
+              "filtered": false,
+              "modifications": []
+            }
+          }
+        ]
+      }
+    ],
+    "page_info": {
+      "total_count": 1,
+      "has_next_page": false,
+      "end_cursor": null
+    },
+    "coverage": {
+      "source_status": "available",
+      "imported_status": "available"
+    }
+  },
+  "diagnostics": [],
+  "advisory_result": {
+    "status": "found",
+    "advisory": {
+      "id": "CVE-2026-26996",
+      "aliases": ["GHSA-3ppc-4f35-3m26"],
+      "aliases_truncated": false,
+      "summary": "Example source advisory",
+      "details": null,
+      "details_truncated": false,
+      "published_at": null,
+      "modified_at": "2026-02-20T01:02:03.123456789Z",
+      "advisory_publications": {
+        "entries": [
+          {
+            "original_id": "CVE-2026-26996",
+            "source_publisher": "osv",
+            "url": "https://osv.dev/vulnerability/CVE-2026-26996",
+            "state": "active",
+            "representative": true,
+            "severity": [
+              {
+                "type": "CVSS_V3",
+                "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+                "source": null,
+                "provider": null
+              }
+            ],
+            "references": [
+              {
+                "type": "ADVISORY",
+                "url": "https://example.com/advisory"
+              }
+            ],
+            "affected": [
+              {
+                "provider": null,
+                "package": null,
+                "package_name": null,
+                "vendor": null,
+                "product": null,
+                "collection_url": null,
+                "repository": "https://example.com/repo",
+                "default_status": null,
+                "vulnerable_version_range": null,
+                "patched_versions": null,
+                "ranges": [
+                  {
+                    "type": "GIT",
+                    "repo": "https://example.com/repo",
+                    "events": [
+                      {
+                        "introduced": "0",
+                        "fixed": null,
+                        "last_affected": null,
+                        "limit": null
+                      },
+                      {
+                        "introduced": null,
+                        "fixed": null,
+                        "last_affected": "abc",
+                        "limit": null
+                      },
+                      {
+                        "introduced": null,
+                        "fixed": null,
+                        "last_affected": null,
+                        "limit": "*"
+                      }
+                    ]
+                  }
+                ],
+                "versions": [],
+                "version_rules": []
+              }
+            ],
+            "severity_truncated": false,
+            "references_truncated": false,
+            "affected_truncated": false
+          }
+        ],
+        "truncated": false
+      }
+    }
+  }
+}

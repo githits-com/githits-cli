@@ -1,11 +1,15 @@
 use super::{ChangelogQuery, changed, malformed};
 use crate::{Format, ToolError};
+use futures_util::{StreamExt, stream};
+use githits_api::ChangelogVersionCoverage;
 use githits_api::{
     ChangelogApi, ChangelogClassification, ChangelogEntry, ChangelogGroup, ChangelogRequest,
     ChangelogStatement, ChangelogStatementCoverage, ChangelogStatementPage, ChangelogTier,
     ChangelogTimeline,
 };
-use serde::Serialize;
+
+// GET /v1/changelog defaults to its maximum page size.
+const PAGE_SIZE: u32 = 100;
 
 #[derive(Debug)]
 pub struct ChangelogStatements {
@@ -13,18 +17,6 @@ pub struct ChangelogStatements {
     pub total_count: u32,
     pub matching_count: u32,
     pub coverage: Vec<ChangelogVersionCoverage>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChangelogVersionCoverage {
-    pub version: String,
-    pub status: String,
-    pub statements_total: u32,
-    pub statements_assessed: u32,
-    pub statements_not_assessed: u32,
-    pub statements_no_impact: u32,
-    pub statements_unclassified: u32,
 }
 
 pub(super) async fn collect(
@@ -52,17 +44,28 @@ pub(super) async fn collect(
         .copied()
         .filter(|field| !matches!(field, ChangelogGroup::Entries | ChangelogGroup::EntryBodies))
         .collect();
+    let fetch = |offset| {
+        query.fetch(
+            api,
+            ChangelogRequest {
+                fields: &fields,
+                statements_offset: Some(offset),
+                ..request
+            },
+        )
+    };
+    // Only speculate after a full first page. Buffered yields in request order,
+    // so validation and errors always see the same prefix as serial pagination.
+    let mut pending = (next == Some(PAGE_SIZE)).then(|| {
+        stream::iter((PAGE_SIZE..matching_count).step_by(PAGE_SIZE as usize))
+            .map(fetch)
+            .buffered(3)
+    });
     while let Some(offset) = next {
-        let response = query
-            .fetch(
-                api,
-                ChangelogRequest {
-                    fields: &fields,
-                    statements_offset: Some(offset),
-                    ..request
-                },
-            )
-            .await?;
+        let response = match &mut pending {
+            Some(pages) => pages.next().await.ok_or_else(malformed)??,
+            None => fetch(offset).await?,
+        };
         if response.mode != timeline.mode
             || response.package != timeline.package
             || response.source != timeline.source
@@ -81,6 +84,11 @@ pub(super) async fn collect(
             return Err(changed());
         }
         next = group.append(&page, request.statements_tiers, query.format)?;
+        // A short page invalidates all predicted offsets. Drop outstanding
+        // reads and follow the server's next offset for the rest of the report.
+        if next.is_some_and(|next| next - offset != PAGE_SIZE) {
+            pending = None;
+        }
         group.items.extend(page.items.ok_or_else(malformed)?);
     }
     let coverage = group
@@ -118,6 +126,7 @@ fn same_coverage(
     first.len() == current.len()
         && first.iter().zip(current).all(|(a, b)| {
             a.version == b.version
+                && a.generation == b.generation
                 && a.statements_total == b.statements_total
                 && (a.statements_total != 0 || a.status == b.status)
         })
@@ -181,7 +190,7 @@ impl<'a> Collected<'a> {
         let items = page.items.as_ref().ok_or_else(malformed)?;
         let offset = self.items.len() as u32;
         let next = offset + items.len() as u32;
-        if items.len() > 100
+        if items.len() > PAGE_SIZE as usize
             || page.matching_count.checked_sub(next) != Some(page.remaining_count)
             || page.has_more != (page.remaining_count > 0)
             || (page.has_more && items.is_empty())
@@ -270,6 +279,7 @@ fn finish(
         )
     };
     Ok(ChangelogVersionCoverage {
+        generation: coverage.generation,
         version: coverage.version,
         status,
         statements_total: total,

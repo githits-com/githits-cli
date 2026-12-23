@@ -6,7 +6,8 @@
 skills. MCP setup recommends supporting skills and instructions in a separate
 selector. This document records the shipped
 selection model, skill placement, migration behavior, and human-readable
-output contract.
+output contract. See [native setup and removal](native-init.md) for the
+Rust execution paths and comparison matrix.
 
 ## Host definitions
 
@@ -18,6 +19,92 @@ the selected project. The first component of a user or detection path names
 a platform or agent root. A directory link keeps a legacy file descriptor
 for inspection and uninstall. Skill locations remain in
 `crates/githits/data/installed-mcp-skill.json`.
+
+Google Antigravity is one target (`google-antigravity`) for the app and CLI.
+Setup checks for `agy` on PATH, then falls back to `~/.gemini/antigravity`
+or [`~/.gemini/antigravity-cli`](https://antigravity.google/docs/cli/reference/).
+The shared `~/.gemini` directory alone does not identify Antigravity.
+
+### Host discovery and configuration files
+
+- The native [GitHub Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+  target (`github-copilot-cli`) detects `copilot` or its user configuration files.
+  It uses `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`)
+  and the `mcpServers` map. [Copilot project settings](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+  can coexist. Copilot CLI 1.0.129 selects a single file per folder.
+  With `.mcp.json` present, `copilot mcp list` ignores all servers in
+  `.github/mcp.json`, even when `.mcp.json` is empty. Copilot-only setup
+  uses the first existing file in that order and defaults to `.mcp.json`
+  when neither exists. Claude Code and Pi's adapter use only `.mcp.json`.
+  When a combined install creates a checkout entry, setup checks Copilot
+  against that entry and leaves the shared file unchanged.
+  Preserve mode keeps a hosted GitHits entry from the committed file when
+  creating `.mcp.json`, even on a machine without Copilot. Explicit
+  `--local` still selects stdio.
+  The editor-managed `vscode` and `vscode-insiders` targets use
+  separate user profiles and share `.vscode/mcp.json`, project `AGENTS.md`
+  and [personal instructions](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/workbench/contrib/chat/common/promptSyntax/config/promptFileLocations.ts#L187)
+  in `~/.copilot/instructions`. Copilot CLI and Devin receive skills without
+  additional instruction blocks. Existing editor
+  settings stay in place. Check for forwarded definitions when switching.
+- VS Code detection checks the editor directory first. If absent, the
+  `code` or `code-insiders` launcher must report the expected desktop edition
+  and list `--user-data-dir` in its help. [Remote launchers](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/server/node/server.cli.ts#L40-L84)
+  omit that option but can print identical version information.
+  On Linux with `WSL_DISTRO_NAME` or `WSL_INTEROP` set, check existing
+  profiles only. Calling the Windows launcher even with `--help` can
+  install VS Code Server inside WSL.
+  Follow the [editor's user data resolver](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/userDataPath.ts#L27-L106)
+  for `VSCODE_PORTABLE/user-data`, `VSCODE_APPDATA` and Linux
+  `XDG_CONFIG_HOME` before platform defaults. The portable directory does
+  not identify the edition, so portable setup requires a verified launcher.
+  Both editions share one portable removal choice, even without the launcher.
+  Run help probes outside the checkout to avoid resolving local launchers.
+  Skip discovery if the specified portable directory is missing. In mixed
+  installations, [installer builds can ignore the portable variable](https://github.com/microsoft/vscode/blob/25119fd2/src/bootstrap-node.ts#L238-L247).
+  Setup cannot infer that distinction from launcher help. Run setup with
+  `VSCODE_PORTABLE` unset for an installed edition. Per-launch
+  `--user-data-dir` overrides and named profiles are outside this lookup.
+- [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
+  uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
+  Target the dedicated `mcp_config.json` layout from v3000.3 onwards.
+  Project setup reuses the file defining GitHits. The personal override
+  `.devin/mcp_config.local.json` takes precedence over `.devin/mcp_config.json`.
+  For a new entry, use the personal file if present and the shared project
+  file otherwise. Legacy Windsurf files stay separate.
+- OpenCode checks JSON and JSONC in the project root and `.opencode`.
+  [OpenCode's user directory](https://github.com/anomalyco/opencode/blob/fafe77b5/packages/cli-rs/crates/local/src/paths.rs#L35-L45)
+  is `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`,
+  in that order. OpenCode reads its global `AGENTS.md` there too.
+  [Kilo's runtime](https://github.com/Kilo-Org/kilocode/blob/fffab441/packages/core/src/global.ts#L77-L82)
+  selects `KILO_CONFIG_DIR`, `$XDG_CONFIG_HOME/kilo` or `~/.config/kilo`.
+  Kilo checks both forms at the project root and in `.kilo`.
+  A file containing unrelated servers does not block setup. If several
+  OpenCode or Kilo files define GitHits, consolidate the entries before
+  retrying. Disabled entries and broken links remain authoritative.
+- Uninstall checks each supported file in the selected scope, including lower
+  layers. It removes GitHits once per shared entry and keeps other servers.
+  An unreadable file is reported as a failure. Removal still proceeds in
+  readable files, and interactive cleanup retains the affected tool's guidance.
+  Windows user removal also checks the previous Zed settings under
+  `~/.config/zed` and OpenCode settings under `%APPDATA%/opencode` (unless
+  `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
+  new entry to these legacy locations. Guidance follows the active home.
+- On Windows, Zed settings and instructions use `%APPDATA%/Zed`. Linux
+  respects `XDG_CONFIG_HOME`.
+- Cline CLI follows [the SDK's settings resolver](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L447-L453).
+  `CLINE_MCP_SETTINGS_PATH` selects the exact file. Otherwise use
+  `settings/cline_mcp_settings.json` in [the active data directory](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L186-L192),
+  in order of precedence `CLINE_DATA_DIR`, `CLINE_DIR/data`, `~/.cline/data`.
+  Ignore whitespace-only overrides. Hosted sign-in uses [the CLI OAuth menu](https://github.com/cline/cline/blob/9989d143/apps/cli/src/commands/plugin.ts#L127-L135).
+  The [VS Code extension rollout](https://github.com/cline/cline/blob/9989d143/apps/vscode-rollout/README.md)
+  can use a different backend. Its [old profile files](https://github.com/cline/cline/blob/9989d143/apps/vscode/src/hosts/vscode/mcp-settings-legacy-migration.ts#L237-L265)
+  can be migration inputs. Do not infer the active extension settings from their presence.
+  Kiro accepts `kiro-cli` and Hermes Agent verifies the version banner for
+  the ambiguous `hermes` executable. Codex and Pi direct user file cleanup
+  works even after their executable disappears.
+- Prefer [Antigravity](https://geminicli.com/) and [Kiro](https://github.com/aws/amazon-q-developer-cli#readme)
+  for new installs. Retain the old Gemini and Q identifiers and removal paths.
 
 With workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
@@ -64,9 +151,13 @@ without resolving/probing MCP configuration. It offers only verified skill roots
 project skill support is independent of MCP project support. It reviews exact,
 deduplicated paths, authenticates with existing CLI login/recovery, then writes
 and verifies `githits-code` and `githits-package` plus their reference files.
-Existing MCP settings, other skills and instruction files are retained. No
-MCP/onboarding skill or MCP-first instruction block is added. The skills use a
-CLI binary or `npx`; init does not install a global binary.
+It also writes the CLI-only managed block (`cliBlock`) into the instruction
+file of each selected agent that has one at that scope, when that file has no
+GitHits block yet. An existing
+block that is not a CLI block, including the MCP block or a block the user
+edited, is kept unchanged. Existing MCP settings and other skills are retained.
+No MCP/onboarding skill is added. The skills use a CLI binary or `npx`; init
+does not install a global binary.
 
 Skills are integral to this route, so there is no second guidance selector.
 Combining it with `--no-guidance` fails immediately, before scope selection or
@@ -78,8 +169,9 @@ An unchanged skills install skips review/writes but still checks CLI auth.
 Authentication cancellation precedes writes; skipping or continuing without
 sign-in installs skills and prints login next steps without claiming readiness.
 Missing auth dependencies warn. Write/verification failures return nonzero.
-Ready requires both verified files and authenticated CLI. Shared-root visibility
-is disclosed, and a new agent session loads the installed skills.
+The success row requires verified skill files and CLI sign-in. It makes no
+claim about service readiness. Setup discloses shared-root visibility, and a
+new agent session loads the installed skills.
 
 `--remote` and `--local` are mutually exclusive profile selectors and bypass
 that profile prompt. `--remote --no-guidance` configures hosted MCP without
@@ -97,13 +189,13 @@ entry. The update row names the old key and the JSON change includes
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
 The file writer repeats the duplicate check on the source it edits so a
-change during confirmation cannot silently merge entries. A host blocked by a server name conflict
+change during confirmation cannot silently merge entries. A host blocked by a server name or file location conflict
 gets no guidance writes. The completion summary groups
 hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
 entry, rename only the YAML key so sibling aliases retain their anchors.
 Preserve mode does not infer installation
-history. Cursor has the same hosted config in both profiles, so no-selector
+history. Grok Build (Cursor) has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.
 
@@ -167,16 +259,23 @@ CLI auth only applies to selected local integrations. Configuration success is
 not an authenticated tool-discovery result; remote next steps also appear on
 configured/guidance-only paths. Interactive setup checks supported native host
 status and offers sequential sign-in commands with individual confirmation;
-unresolved hosts retain their own authentication instructions. Cursor uses
-Customize > MCPs and `agent mcp login GitHits`. Verification and new-session
+unresolved hosts retain their own authentication instructions. The `cursor` ID targets
+[Grok Build desktop](https://docs.grok.com/build/agents-window/mcp), formerly
+Cursor. Keep the existing user and project `.cursor/mcp.json` files and
+the `GitHits` key. Desktop sign-in uses Customize > MCPs. The
+[TUI](https://docs.grok.com/build/features/mcp-servers) can import those files
+and uses `/mcps` for sign-in. Native TOML takes precedence. The setup command
+leaves it untouched and `grok inspect` reports the active source.
+The legacy Cursor CLI uses `agent mcp login GitHits`. Verification and new-session
 discovery are documented in `TROUBLESHOOTING.md`.
 Staged Cursor-only auth keeps `managed_by_cursor`; other hosted-only setup uses
 `managed_by_host`, with additive per-host `remoteAuth` instructions for mixed runs.
 
 Interactive sign-in steps follow the selected tools; see [setup reporting](./init-setup-output.md#partial-failures) for selection and no-op behavior.
 
-Claude Code and Gemini retain legacy plugin/extension cleanup before native
-HTTP or stdio add. Gemini file checks accept both current `{type:"http",url}`
+Claude Code user setup reuses an enabled plugin serving hosted GitHits MCP
+and otherwise adds its native HTTP or stdio entry without removing plugins.
+Gemini retains legacy extension cleanup before native HTTP or stdio add. Gemini file checks accept both current `{type:"http",url}`
 and legacy `httpUrl` user HTTP representations independently of connection
 health. User file probes honor `GEMINI_CLI_HOME` as the base containing
 `.gemini/settings.json`, matching Gemini native add; project settings remain
@@ -188,6 +287,33 @@ separate `codex mcp login githits` step. User checks/writes honor `CODEX_HOME`
 (default `~/.codex`); relative overrides are resolved before isolated probes.
 Local Codex accepts enabled custom/pinned stdio commands and detects the CLI
 with bounded PATH/version probes.
+
+The [ChatGPT GitHits plugin](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+is an account-level option. User-level remote and preserve modes check for
+an existing direct entry first. Explicit `--remote` reads the TOML file and
+surfaces file errors, including broken links. Preserve mode uses
+`codex mcp get` for the exact key. Its secondary TOML check catches duplicate
+or differently cased keys, while unrelated file errors leave the command's
+result intact. If the direct entry is absent, setup runs
+[`codex plugin list --marketplace openai-curated-remote --json`](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+outside the project with the same resolved `CODEX_HOME`. Codex may contact
+its marketplace. Only an installed, enabled remote entry with the official
+marketplace and `source.id` from the listing URL qualifies. The CLI's
+`pluginId` and name are different identifiers. Setup skips direct registration
+and points to ChatGPT for sign-in. Guidance remains a separate choice.
+
+If the inventory takes longer than five seconds, detection reports
+`probe_failed` and excludes Codex from the suggested install IDs. An explicit
+install reports failure for Codex and skips its MCP and guidance writes.
+Other selected tools can still install, including any skills they share with
+Codex. Run `codex plugin list --marketplace openai-curated-remote` from
+your home folder with the same Codex profile, wait for it to finish, then
+retry setup. A retry checks the inventory
+again. An unsupported command, nonzero exit or malformed result still falls
+back to direct setup for compatibility with older clients.
+Project setup, explicit `--local`, staged installs for other agents,
+post-write verification and uninstall skip this lookup. GitHits never installs,
+enables or removes the plugin.
 
 The shared TOML editor patches only GitHits entries, including case variants
 and descendant tables. It preserves unrelated source, comments, formatting,
@@ -210,34 +336,48 @@ leave invalid text and dangling links untouched. File recovery messages give
 the repair step and a retry command. Atomic writes retain existing Unix
 permission bits even under a restrictive umask. New configs use mode 0600.
 
-Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
-true`; project `.mcp.json` uses the shared native shape. Claude Code and Pi read
-the same project GitHits entry; review/detection disclose that changing it
-affects both hosts. Other scopes and unrelated server entries are preserved.
+Pi setup picks one of two routes:
+
+| Condition | User file | Project file | Entry options |
+| --- | --- | --- | --- |
+| `pi-mcp-adapter` installed, or Pi older than 0.99 or of unknown version | `mcp.json` in the Pi agent directory | `.mcp.json`, shared with Claude Code | User `lifecycle: eager`, `directTools: true`; project uses the shared shape |
+| No adapter and Pi 0.99 or later | Same file | `.pi/mcp.json` | `exposure: direct` |
+
+The agent directory is `PI_CODING_AGENT_DIR` or `~/.pi/agent`. The version
+comes from `pi --version`, checked only after `pi list` confirms the adapter
+is absent. Both clients read the version threshold, the project path and the
+pinned adapter version from `piNative` and `piAdapter` in
+`crates/githits/data/init-hosts.json`. `pi update` skips pinned packages, so
+bump the pin when a newer adapter is verified. With the adapter, review and
+detection disclose that changing the project entry also affects Claude Code.
+Other scopes and unrelated server entries are preserved.
 
 In preserve mode, Pi selects the transport from the MCP file independently
-of adapter availability. A missing adapter still requires setup. Installing
-it leaves a canonical hosted or local entry intact. A failed package check
-blocks installation even when the file is already configured.
+of adapter availability. If neither route is ready, setup is still required.
+Installing the adapter leaves a canonical hosted or local entry intact. A
+hosted user entry written for the other route stays hosted and gets the
+options of the current one. A failed package check blocks installation even
+when the file is already configured.
 
 Pi user checks ignore the project section of `pi list` and diagnostics
 about project settings. Project setup can use an adapter in either scope.
 A positive package listing establishes presence. A failed list or a
-settings warning for a relevant scope cannot establish absence. User
-uninstall checks both the file and adapter after the removal steps,
-including when Pi reports the package is already absent. Missing Pi and
-project removal use file-only cleanup.
+settings warning for a relevant scope cannot establish absence.
+
+Uninstall edits only the MCP files and never runs Pi. Other servers may use
+the adapter, so neither client removes it or suggests removing it, even when
+GitHits installed it. Project removal checks both project files.
 
 ## Configuration diagnostics
 
-The TypeScript file handlers report syntax errors with the path, format
+Both CLIs report file syntax errors with the path, format
 and available one-based line and column. JSON and JSONC share the final
 JSONC parser location. Omit the position when the parser supplies none.
 Parser messages and YAML warnings can quote unrelated settings, so keep
 them out of command output during detection, editing and verification.
-The earlier setup preflight still reports a generic failed check. Direct
-agent command failures name the command and retain its exit code and
-diagnostics.
+Use [check recovery](init-setup-output.md#structured-and-human-output) for
+preflight and verification. Direct agent command failures name the command
+and retain its exit code and diagnostics.
 
 ## JSON and JSONC configuration edits
 
@@ -272,12 +412,13 @@ below means the canonical `https://mcp.githits.com`.
 | Agent | Remote entry or native user command |
 | --- | --- |
 | Claude Code | User: `claude mcp add --transport http --scope user githits URL`, retaining existing migration cleanup; project: `{type:"http",url:URL}` |
-| Cursor | Existing `{url:URL}` |
+| Grok Build (Cursor) | Existing `{url:URL}` |
 | Windsurf | `{serverUrl:URL}` at the existing Windsurf path; no successor product detection/path migration |
-| VS Code / Copilot | `{type:"http",url:URL}` |
+| Devin | `{transport:"http",url:URL}` |
+| VS Code / Copilot, VS Code Insiders, GitHub Copilot CLI | `{type:"http",url:URL}` |
 | Cline | `{type:"streamableHttp",url:URL}` at the existing user path |
 | Codex CLI | User/project TOML: `url = "URL"`; user path honors `CODEX_HOME` |
-| Pi | Retain existing adapter composite; user: `{url:URL,lifecycle:"eager",directTools:true}`; shared project `.mcp.json`: `{type:"http",url:URL}` |
+| Pi | With the adapter, user: `{url:URL,lifecycle:"eager",directTools:true}`; shared project `.mcp.json`: `{type:"http",url:URL}`. Built-in client, either scope: `{url:URL,exposure:"direct"}` |
 | Gemini CLI | User: `gemini mcp add --transport http --scope user githits URL`, retaining cleanup and honoring `GEMINI_CLI_HOME` for the settings base; accept native `{type:"http",url:URL}` and legacy `{httpUrl:URL}`; project writes `{httpUrl:URL}` |
 | Google Antigravity | `{serverUrl:URL}` |
 | OpenCode and Kilo Code CLI | `{type:"remote",url:URL,enabled:true}` |
@@ -339,17 +480,34 @@ Verified host contracts (2026-10-20):
 
 Remote sign-in actions belong to init host adapters: recent Claude Code user
 setup supports `claude mcp login githits`, with `/mcp` for older/project setups;
-Cursor Customize > MCPs and current CLI login commands, Codex `codex mcp login githits`, Gemini
-`/mcp auth githits`, Pi `/mcp-auth GitHits`, OpenCode/Kilo native MCP auth,
+Grok Build desktop Customize > MCPs, TUI `/mcps` and legacy Cursor CLI login, `codex mcp login githits`
+for direct Codex entries, ChatGPT **Connect** for the official plugin,
+`/mcp` in Antigravity CLI (`agy`), Gemini
+`/mcp auth githits`, Pi `/mcp-auth GitHits` with the adapter or
+`pi mcp login GitHits` with the built-in client, OpenCode/Kilo native MCP auth,
 and the other hosts' documented MCP Authenticate/Authorize action. Every remote
 structured instruction ends with a new-session/tool-discovery check; human
 completion shows authentication actions and a troubleshooting link. No CLI auth
 result proves remote readiness. Preserve exact host/server-name spelling.
 
-The native settings-home override does not establish exclusive guidance
-discovery. Before changing guidance locations for a custom Gemini home, verify
-whether the native host also reads the standard location; the investigation
-criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
+### Gemini CLI user guidance
+
+`GEMINI_CLI_HOME` selects the directory containing `.gemini/GEMINI.md`,
+`.gemini/settings.json` and `.agents/skills`. An empty or unset value uses the
+OS home. Relative values resolve from the working directory. Both setup
+routes, repair and removal use the active profile. Project guidance remains
+relative to the project. Antigravity keeps its own paths.
+
+Verified on Windows with Gemini CLI 0.74.1 in disposable homes. With distinct
+skills and instructions in each home, `gemini skills list` showed only the
+custom skills and read the custom instructions. Removing the custom files
+did not make the CLI fall back to the standard files. Unsetting the override
+restored standard discovery.
+
+Setup leaves the standard files in place when switching profiles. Other
+hosts can still use them. Local MCP startup checks the active Gemini skill
+directory alongside the usual shared roots and updates only eligible
+existing GitHits skills.
 
 ### Hermes YAML configuration edits
 
@@ -371,16 +529,26 @@ writing. Edits that would also change an alias elsewhere leave the file intact.
 
 ## Supporting MCP guidance
 
-Guided setup writes a managed GitHits block into each selected agent's
-instruction file. `GITHITS_GUIDANCE_BLOCK` in
-`src/commands/init/guidance-assets.ts` owns this text. It directs agents to use
-GitHits for open-source dependency navigation, research, docs, examples, and
-package questions, including vulnerabilities, upgrade reviews, changelogs, and
-diffs. Agents inspect workspace, private, and modified code locally. They read
-`githits-mcp` before external lookups and call `quick_start` once per session
-before other GitHits tools if the skill is absent. If GitHits is unavailable or
-lacks the required version or content, agents use another source and state the
-gap. The skill tells agents to skip `quick_start` when it is already loaded.
+Guided MCP setup writes a managed GitHits block into each selected agent's
+instruction file. `crates/githits/data/init-guidance.json` owns both block
+variants for the TypeScript and native init:
+
+- `block` (MCP setups) says to use GitHits first for public dependency code and
+  docs, including installed dependencies, and for examples, research, package
+  data, vulnerabilities, changelogs, upgrade reviews and version diffs. Agents
+  load `githits-mcp`, or call `quick_start` once per session if it is absent.
+- `cliBlock` (direct CLI setup) says to use the GitHits CLI first and to load
+  `githits-code`, with `githits-package` for package questions.
+
+Both continue with the same two paragraphs: treat GitHits as the dependency checkout and keep lookups within the
+normal workflow; when GitHits is unavailable or lacks the content, use another
+source and state the gap, and inspect project, private or modified code and
+local diagnostics locally. A tree has one GitHits block per file. MCP setup
+replaces a CLI block; CLI setup never replaces another block, so a configured
+MCP block wins. The VS Code user file uses `vscodeHeader` or `cliVscodeHeader`
+accordingly; replacing the block also swaps a header that is exactly the other
+GitHits header, and uninstall deletes that file when only either header
+remains. Other instruction files never treat a header as disposable.
 
 Rerun guided `githits init` with the intended agents selected to replace an
 older managed block. Local MCP startup refreshes eligible installed skill
@@ -392,8 +560,8 @@ Markdown code fence. The first complete pair owns its text. Setup inserts before
 leaving that marker untouched. Older setup could append a block after an
 orphan. For exactly three markers, prefer the last pair if only it contains
 a shipped block. Keep the SHA-256 digest of each outgoing block body in
-`historicalBlockHashes` in `crates/githits/data/init-guidance.json` when
-changing the current block. Hash the exact UTF-8 body without marker lines
+`historicalBlockHashes` (MCP) or `historicalCliBlockHashes` (CLI) in
+`crates/githits/data/init-guidance.json` when changing a current block. Hash the exact UTF-8 body without marker lines
 or a final newline.
 
 Uninstall removes the managed block and preserves the remaining instruction
@@ -479,7 +647,7 @@ roots are deduplicated when multiple selected agents use the same directory.
 
 | Agent group | User scope | Project scope |
 |---|---|---|
-| Cursor, Windsurf, VS Code/Copilot, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
+| Grok Build (Cursor), Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | Kiro | `~/.kiro/skills/` | `.kiro/skills/` |
 | Factory Droid | `~/.factory/skills/` | `.factory/skills/` |
@@ -512,12 +680,13 @@ content remains configured across CLI upgrades without a marker-only rewrite.
 Explicit init enrolls an unchanged unmarked installation and keeps its existing
 overwrite policy for differing content.
 
-The TypeScript and Rust local MCP startup updaters inspect only existing
-`githits-mcp/SKILL.md` targets beneath existing active user roots and project
-roots derived from the startup working directory (`cwd`) in the shared init
-map. It does not walk parent directories or discover Git roots, create roots,
-parent directories, or missing files; inspect historical Cline/Junie migration
-paths or plugin caches; or update other skills.
+The TypeScript and Rust local MCP startup updaters inspect existing
+`githits-mcp/SKILL.md` files in the shared init map's user and project
+directories. They also check `$GEMINI_CLI_HOME/.agents/skills` when the
+override is set. They resolve project paths from the startup working
+directory (`cwd`). They skip historical Cline and Junie migration paths,
+plugin caches and other skills. They never walk parent directories, look
+for Git roots or create missing directories or files.
 Symlinked homes and active roots are allowed, including intentionally owned
 dotfiles roots. A directory or file alias is accepted only when its resolved
 skill file equals an expected destination under an active root. Resolved
@@ -539,10 +708,10 @@ Malformed, duplicate, misplaced, unsupported, or checksum-mismatched markers
 are preserved.
 
 Maintenance runs after ordinary startup dependency validation and before the
-local MCP server connects. Failure to discover a user or project base emits a
-sanitized warning while discovery of the other scope continues; a deleted cwd
-can skip project-root maintenance without blocking user-root maintenance or
-startup. Other policy and IO failures also produce sanitized stderr warnings
+local MCP server connects. Each unavailable base produces a warning without
+its path. A deleted working directory skips project maintenance and any
+relative Gemini home. Absolute Gemini homes and other readable user roots
+remain eligible. Other policy and IO failures also produce sanitized stderr warnings
 and do not block startup; stdout remains reserved for MCP protocol output.
 The startup factory also catches unexpected maintenance failures; even a
 maintenance warning failure cannot prevent the server from connecting.
@@ -604,13 +773,33 @@ After successful cleanup, another guided run is a no-op for that migration.
 
 The canonical command is `githits uninstall`; `githits init uninstall` remains
 a compatibility alias with identical `--yes`, `--project`, and
-`--keep-guidance` behavior. Without `--keep-guidance`, interactive user
+`--keep-guidance` behavior. The alias inherits only `--yes` and `--project`
+from `init`. It rejects setup options on either side of `uninstall` before
+scanning or changing files. In particular, `--install-agents` cannot limit
+removal to a subset of tools. Recovery commands preserve scope and guidance
+choices and omit `--yes` on invalid input.
+
+Before any removal, compare the resolved config file, server map and
+case-insensitive server name. A selected tool cannot remove an entry shared
+with a retained tool. Selecting both authorizes the shared edit. Project
+removal rejects the home directory and entries shared with user config,
+including with `--yes`. Project removal preserves guidance when editing it
+would change user files, including managed instructions linked in either
+direction and skills under a shared parent. It names the linked file or
+folder. A project-only skill file or skill directory link can still be
+unlinked without editing its destination. Other project files remain
+eligible for cleanup. If guidance cleanup fails after a tool selection, give
+manual repair instructions for the affected file and keep `--keep-guidance`
+on any config retry. Otherwise a later run after the last MCP removal could
+clean guidance for every tool.
+
+Without `--keep-guidance`, interactive user
 uninstall best-effort removes active and historical guidance only for selected
 tools. It retains a shared skill or managed-block target when any unselected
 detected tool could use it, and retains a selected tool's guidance when its MCP
 removal fails. Non-interactive `--yes`, project uninstall, and user uninstall
-with no configured MCP targets clean every verified guidance target in the
-chosen scope. Cleanup removes all four active skill directories' declared files and the exact
+with no configured MCP targets clean the chosen scope subject to the
+project protections above. Cleanup removes all four active skill directories' declared files and the exact
 historical Cline/Junie files while preserving unrelated files and directories.
 The `--keep-guidance` option preserves active and historical guidance.
 CLI-only installs are cleaned when no MCP configuration remains. In mixed
@@ -623,7 +812,7 @@ agent reading that root is affected.
 
 Human output lists created, updated, unchanged, removed, and failed skill files
 accurately. Uninstall failure reasons are sanitized while failed target paths
-remain visible; an all-absent guidance cleanup collapses to one unchanged row.
+remain visible; only native may summarize unchanged user guidance in one row.
 Configured, already-configured, and failed counts appear in Install and verify
 before Ready/Next Steps. Natural-language init/uninstall prose wraps at the
 terminal width (80-column fallback, 40-column minimum); JSON, standalone

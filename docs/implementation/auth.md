@@ -37,14 +37,13 @@ service manages sign-in and consent. The native CLI launches the browser and
 serves the local callback in `crates/githits/src/auth`.
 
 1. **Discover endpoints** — Fetch `.well-known/oauth-authorization-server` from the MCP URL. Production OAuth endpoints are served by the GitHits Supabase account host at `https://accounts.githits.com`.
-2. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. The stored callback must match `http://127.0.0.1:{port}/callback` with a valid port. An invalid saved callback or a different `--port` starts a fresh registration without replacing the saved session until exchange succeeds. Requests include both the base callback URI and its stable CLI-attributed variant.
-3. **Generate PKCE params** — Create `code_verifier`, `code_challenge` (S256), and `state`
-4. **Build auth URL** — Construct the authorization URL with PKCE challenge. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
-5. **Start callback server** — Bind local HTTP server to `127.0.0.1:{port}/callback` before opening the browser
-6. **Open browser or print URL** — Navigate user to auth URL, or print it if `--no-browser` is set
-7. **Verify state** — CSRF protection check on the callback
-8. **Exchange code for tokens** — POST to token endpoint with PKCE verifier
-9. **Save the session** — Store the client and tokens in the configured auth store under the shared lock. A new registration is kept in memory until exchange succeeds.
+2. **Reserve the callback port** — Bind to `127.0.0.1` before registering. Use the explicit port, the saved port or port zero for a system-assigned port. If binding the saved port fails for any reason, ask the operating system for a port. Never substitute another port for an explicit choice. Release the listener on any early failure.
+3. **Load or register client via DCR** — Reuse the registration for an existing session, or register a new client. The stored callback must match `http://127.0.0.1:{port}/callback` with a valid port. An invalid saved callback or a different `--port` starts a fresh registration without replacing the saved session until exchange succeeds. Requests include both the base callback URI and its stable CLI-attributed variant.
+4. **Build auth URL** — Construct the authorization URL with a PKCE challenge (S256) and state. The exact callback URI carries stable CLI attribution parameters; the same URI is used for the later token exchange.
+5. **Open browser or print URL** — Navigate user to auth URL, or print it if `--no-browser` is set
+6. **Verify state** — CSRF protection check on the callback
+7. **Exchange code for tokens** — POST to token endpoint with PKCE verifier
+8. **Save the session** — Store the client and tokens in the configured auth store under the shared lock. A new registration is kept in memory until exchange succeeds.
 
 The flow has a 5-minute timeout. The callback server must start before the browser opens so it's ready to receive the redirect. After the callback response finishes or its connection closes, the CLI immediately stops the temporary listener and destroys its remaining connections. Token exchange, credential persistence, and callback error reporting continue without awaiting listener shutdown, so a proxy-held callback connection cannot block authentication completion.
 
@@ -102,7 +101,7 @@ Tokens are JWTs with a configurable expiration (typically 1 hour). The CLI handl
 - **Missing client registration** — Refresh requires the stored dynamic OAuth client registration as well as the refresh token. If tokens exist but that companion keychain entry is missing or unreadable, authenticated calls return an explicit re-login error instead of the generic missing-token message. Interactive init treats this result as no usable token and proceeds to normal browser login, which can register a fresh client.
 - **Active-backend-scoped automatic clears** — Automatic refresh-failure cleanup (`TokenManager`) and login's client re-registration cleanup clear only the **active storage backend class**, never the inactive one. The active class is everything the active-mode load reads: keychain in keychain mode; the file store plus all legacy plaintext stores in file mode (a leftover legacy copy would otherwise be re-migrated on the next load and resurrect the just-cleared credential). This prevents a stale credential in an inactive backend — e.g. a keychain token left over from a launch without `GITHITS_AUTH_STORAGE=file` — from wiping the good credential in the mode the user actually runs. Only explicit `logout` (`clearAuthSession`) attempts cleanup in every backend. In file mode, a deadline reading the inactive keychain does not fail logout when local file cleanup succeeds. Local file removal failures are reported after all plaintext stores have been tried. The composite methods are `clearActiveTokensIfUnchanged` / `clearActiveClient` on `AuthStorage`; single-backend stores delegate them to the unscoped clear.
 - **At login** (`src/commands/login.ts`) — Checks whether the existing token is still valid before starting OAuth. `--force` starts sign-in regardless. A fresh registration stays in memory until exchange succeeds. Callback and token exchange failures preserve stored credentials unless the exchange explicitly rejects the reused client. In that case the CLI clears the active client only if both stored records still match the attempted session while it holds the auth lock. After a successful exchange, the CLI saves the client and tokens in separate writes under the same lock. If the second write fails after replacing the client, the old tokens remain paired with the new client and the next refresh requires signing in again.
-- **At init** (`src/commands/init/init.ts`) — Resolves auth through `createContainer()` at the login step so successful stored-token refresh still avoids browser login. Only interactive init requests the container's non-throwing refresh mode: an expired unclassified/transient refresh failure or missing/unreadable companion client registration yields `hasValidToken=false`, then `loginFlow()` opens OAuth. Staged `--install-agents` uses local status dependencies with the default throwing refresh policy. When the init probe yields no token, the container clears only the missing session's non-secret auto-login metadata. If a refresh could not be saved, staged setup recommends forced login even if the new access token expired while storage was waiting.
+- **At init** (`src/commands/init/init.ts`) — Resolves terminal sign-in through `createInitAuthDependencies()` at the login step so successful stored-token refresh still avoids browser login. Terminal setup requests the non-throwing refresh mode: an expired unclassified/transient refresh failure or missing/unreadable companion client registration yields `hasValidToken=false`, then `loginFlow()` opens OAuth. Staged `--install-agents` uses local status dependencies with the default throwing refresh policy. When the init probe yields no token, the container clears only the missing session's non-secret auto-login metadata. If a refresh could not be saved, staged setup recommends forced login even if the new access token expired while storage was waiting.
 - **After a rejected refresh** — When `auth status` or `auth token` clears an invalid refresh token or client, it records the reason for `doctor` in the same diagnostics store as other refresh paths.
 - **Configuration failures** — When refresh encounters invalid service or proxy settings, `auth status` reports the setting and exits 1. Interactive setup also propagates configuration failures from expired-session checks. Staged setup reports a failed configuration check even if a proactive refresh could still fall back to an unexpired bearer for an ordinary request. A newer session found during refresh still takes precedence.
 - **At auth status** (`src/commands/auth-status.ts`) — Attempts refresh before reporting "Token expired", and reports the refreshed sign-in from the refresh result, which says whether the save succeeded, instead of reading storage again.
@@ -141,6 +140,11 @@ When a value exceeds `WINDOWS_MAX_ENTRY_SIZE` (1200 characters — a conservativ
 | `<original-key>:chunk:<writeId>:N` | Nth chunk of the JSON value |
 
 Each write uses a unique `writeId` to namespace chunk keys. This ensures atomicity: new chunks are written before the sentinel is updated, so a crash at any point leaves valid data. Old chunks are cleaned up after the sentinel is committed. The write reads the previous sentinel only to locate those chunks. If that read times out during sign-in, both clients stop before replacing either record so logout can still locate its chunks. Rotation proceeds because the new credential exists nowhere else. A delete stops on the same timeout. Chunks left behind by rotation are not reachable from the sentinel, so a later logout does not remove them. The OAuth issuer rotates the refresh token on every refresh, so after a refresh they hold a refresh token that is already spent.
+
+During deletion, chunk removal is best effort. If Credential Manager refuses
+a chunk deletion but removes the main entry, the sign-in is no longer
+loadable. Orphaned fragments can remain and a later logout cannot locate
+them through the deleted sentinel.
 
 Values under 1200 characters are stored directly with no sentinel, maintaining full backward compatibility with pre-chunking CLI versions. If a user downgrades the CLI after tokens were stored as chunks, the old CLI reads the sentinel as raw text, fails JSON parsing (via `parseJsonOrNull`), and prompts re-login. The same applies to chunked client registrations, which would trigger re-registration. Both are acceptable graceful degradation.
 
@@ -252,7 +256,7 @@ based on known API-key prefixes.
 - **"Terms acceptance required"** — Run `githits settings terms accept` or open the environment-specific `acceptance_url` returned by the backend. OAuth sessions refresh after acceptance; static API tokens remain unchanged because their provider has no refresh flow and the backend re-evaluates them server-side.
 - **Different auth behavior across terminals or agents** — Run `githits doctor` or `githits doctor --json` to compare redacted runtime, environment, config, and auth-storage diagnostics without exposing token values.
 - **"Already logged in."** — Token is still valid. Use `githits login --force` to re-authenticate.
-- **Port conflicts on login** — The callback server uses the port from the stored client registration. On first login, a random port (8000–9999) is chosen and saved. Use `--port <port>` to change it (triggers re-registration).
+- **Port conflicts on login** — GitHits asks the operating system for a free loopback port on first sign-in or if it cannot bind the saved port. If the system cannot assign a port, sign-in reports that error. Both clients honor an explicit `--port <port>` for SSH forwarding. If it is unavailable, choose another port or omit the option.
 - **Token refresh fails during init** — The token manager first reloads storage in case another process refreshed credentials. Interactive init treats an unclassified/transient expired-token refresh failure as no usable token and starts the normal browser sign-in flow; choosing retry performs another complete sign-in attempt instead of repeating only the pre-login refresh. Transient failures retain unchanged refresh credentials, and only classified terminal failures clear stale state from the active backend.
 - **Logged out after running in a different storage mode** — Credentials saved under one `auth.storage` mode are invisible to the other (keychain and file modes do not cross-inspect). An inconsistent `GITHITS_AUTH_STORAGE` across contexts (e.g. set for the MCP server but not the interactive shell) looks like a logout. Automatic clears no longer compound this by wiping the other mode's credentials, but the fix for the phantom logout is to make the mode consistent everywhere (prefer `auth.storage` in `config.toml` over the env var) and `githits login --force` once.
 - **Clearing auth** — Run `githits logout` to remove stored tokens and client registration for the current environment.
@@ -282,7 +286,11 @@ TypeScript. Both processes can take turns using one credential directory.
 The host owns storage and passes a bearer token into the public API client.
 
 `githits auth status` reports the existing token source, MCP environment,
-storage location and expiry. It attempts OAuth refresh only for an expired
+storage location and expiry. An environment override gets the same local
+header check as setup, using each host's request normalization described
+above. Whitespace-only values or embedded line breaks exit 1 without
+trying stored credentials. Status does not verify acceptance by the server.
+It attempts OAuth refresh only for an expired
 stored token. `githits logout` clears the selected MCP URL from the keychain,
 canonical and legacy files, and session metadata. Both clients use the
 configured mode and fall back to keychain mode if auth configuration is
@@ -297,13 +305,38 @@ and direct the user to remove all matching entries for that server in their
 keychain manager.
 The TypeScript CLI loads its D-Bus adapter only on the Linux file-mode logout
 path. Both clients use the kernel keyring for cleanup when the Secret Service
-connection fails.
-File-mode logout reports failures clearing the active and legacy credential files
-and session metadata. An unreadable or invalid credential document is preserved
-and reported as a cleanup failure. This confirmation is specific to explicit
-logout. The sign-in storage probe and automatic refresh cleanup retain their
-normal handling of legacy documents.
-Logout leaves a non-secret diagnostic and performs no server revocation.
+connection fails. A successful kernel keyring cleanup can leave a desktop
+sign-in intact. After successful Linux keychain-mode logout, both CLIs remind
+the user to repeat logout from the desktop when the session bus address is
+unset or empty and there is no `$XDG_RUNTIME_DIR/bus`. This is a local hint,
+not a connectivity check. A stale bus address, stale socket or unavailable
+provider on a running bus can suppress the reminder even when the desktop
+sign-in remains. Missing entries still count as success.
+
+In keychain mode, explicit logout fails if either keychain record cannot be
+removed. A missing entry counts as cleared. If the Linux keychain service
+is unavailable and the kernel keyring cannot be used, start a Secret Service
+provider such as GNOME Keyring. For duplicate matches, remove the matching
+entries in the keychain manager. For denied access, unlock the keychain and
+approve the prompt. Recovery uses the existing deletion result without an
+additional read. When `GITHITS_ENV`, `GITHITS_MCP_URL` or
+`GITHITS_AUTH_STORAGE` is set, ask the user to repeat the original command.
+A copyable default command could otherwise sign out a different account.
+For inactive Linux cleanup that needs consent, show the keychain override
+only without a server or environment override. Otherwise ask the user to
+repeat the same command with `GITHITS_AUTH_STORAGE` set to `keychain`.
+
+In both modes, attempt every canonical and legacy file and session metadata
+under the auth lock. Preserve unreadable or invalid documents. Report every
+failed path alongside any active keychain failure, with one retry instruction.
+Only explicit logout requires strict UTF-8 before rewriting sign-in files.
+If inactive Linux keychain cleanup needs consent and file cleanup failed,
+the combined retry selects keychain mode to handle both. Storage probes and
+automatic refresh cleanup retain their existing behavior.
+
+Only successful logout records a non-secret diagnostic and prints
+`Logged out.` Incomplete logout exits 1. Neither path revokes credentials
+on the server.
 
 Native `githits auth token` writes only the access token and a newline to
 stdout. It uses a nonempty `GITHITS_API_TOKEN` without reading OAuth storage.
@@ -365,8 +398,29 @@ refresh. Refresh throttling returns retryable `RATE_LIMITED` with the supplied
 delay, including after a bearer rejection. Connection failures during refresh
 report `NETWORK`. A local sign-in deadline reports `TIMEOUT` with
 `details.timeoutMs`. An HTTP 504 reports `TIMEOUT` without a local duration.
-A cancelled call stops waiting. An in-flight exchange can finish saving a
-rotated credential under the lock, so another request can use it.
+The native auth session coordinates refresh across parallel requests, including
+independent stdio tool calls. The process compares the sign-in read under the
+cross-process lock with the previous exchange. Calls that started acquiring
+the same credential before that exchange finished share its result, including
+a throttle, even if a rejection arrives later. A later call can try again.
+If saving failed, the process keeps using the replacement while the same
+spent credential remains in storage. A different sign-in supersedes it.
+
+Cancellation stops the caller from waiting. The exchange retains both locks
+through the save. Before the runtime stops, the host waits for that work to
+finish, including after a sibling error or stdio EOF. It does not wait for
+discarded public API responses.
+
+Once GitHits starts the token POST (including connection setup), Ctrl-C stops
+the command and explains that GitHits is finishing the refresh and save. The
+exchange has a 120-second deadline. A system keychain write can wait for
+approval indefinitely, so there is no fixed upper bound on the total wait.
+On a terminal a second Ctrl-C exits immediately and can leave the sign-in
+unusable. With piped input the npm launcher can duplicate a group signal,
+so repeated SIGINT waits for the save. SIGTERM and SIGKILL still stop the
+process on Unix. The normal interrupt exit is SIGINT on Unix and
+STATUS_CONTROL_C_EXIT on Windows. This applies to every command and stdio. Outside the exchange,
+Research and setup keep their own interruption handling.
 
 ### Interactive automatic sign-in
 

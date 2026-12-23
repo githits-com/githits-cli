@@ -1,17 +1,27 @@
 use super::{VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope};
-use crate::format::date;
+use crate::format::{date, json_score};
+use crate::publications::{primary, publication_json, publisher};
 use githits_api::{VulnerabilityBundledComponentScoreGroup, VulnerabilityBundledGroup};
 use serde_json::{Value, json};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+// Keep unknown wire values intact while matching established JSON spellings.
+fn guidance_status(value: &str, known: &[&str]) -> Value {
+    if known.contains(&value) {
+        json!(value.to_ascii_uppercase())
+    } else {
+        json!(value)
+    }
+}
+
 impl VulnerabilityOutcome {
     /// Project the directly backed evidence into the shared CLI and MCP report.
     pub fn json(&self) -> Value {
         let package = &self.package;
         let counts = &self.summary;
-        let compact = !self.query.include_bundled_details;
+        let compact = !self.query.verbose && !self.query.details;
         let status = counts.assessment_status.to_ascii_uppercase();
         let reasons: Vec<_> = counts
             .assessment_reasons
@@ -30,18 +40,28 @@ impl VulnerabilityOutcome {
         if !compact || !reasons.is_empty() {
             summary["assessmentReasons"] = json!(reasons);
         }
-        if counts.affected_vulnerability_count == 0 {
+        if let Some(checks) = super::source_checks::evidence(&counts.source_checks, compact) {
+            summary["corpusChecks"] = checks;
+        } else if counts.affected_vulnerability_count == 0 {
             summary["sourceCoverage"] = json!("unknown");
             summary["feedFreshness"] = json!("unknown");
         }
-        if let Some(affected) = counts.current_version_affected {
+        // A filtered zero in older responses cannot establish that the version is unaffected.
+        if self.query.min_severity.is_some() && counts.affected_vulnerability_count == 0 {
+            if status == "NON_AFFECTING" {
+                summary.as_object_mut().unwrap().remove("assessmentStatus");
+            }
+            if status == "AFFECTED" || counts.current_version_affected == Some(true) {
+                summary["affected"] = json!(true);
+            }
+        } else if let Some(affected) = counts.current_version_affected {
             summary["affected"] = json!(affected);
         }
         if let Some(complete) = counts.assessment_complete {
             summary["assessmentComplete"] = json!(complete);
         }
         if !counts.coverage_gaps.is_empty() {
-            if self.query.include_bundled_details {
+            if !compact {
                 summary["coverageGaps"] = json!(counts.coverage_gaps);
             } else {
                 let mut steps = Vec::new();
@@ -98,6 +118,9 @@ impl VulnerabilityOutcome {
             );
         }
         let mut result = json!({"registry":package.registry,"name":package.name,"version":package.version,"summary":summary});
+        if let Some(data) = crate::format::lifecycle_json(self.lifecycle.as_ref(), !compact) {
+            result["lifecycle"] = data;
+        }
         if self.query.include_transitive {
             result["transitive"] = self.transitive_json();
         }
@@ -111,7 +134,11 @@ impl VulnerabilityOutcome {
                     let mut projected = advisory(row, compact);
                     projected["relationship"] = json!("RELATED");
                     if let Some(fix) = &row.verified_source_fix {
-                        projected["verifiedSourceFix"] = json!({"version":fix.version});
+                        projected["verifiedSourceFix"] = if compact {
+                            json!({"version":fix.version})
+                        } else {
+                            omit_nulls(json!({"version":fix.version,"candidateSourceSha":fix.candidate_source_sha,"fixSha":fix.fix_sha}))
+                        };
                     }
                     projected
                 })
@@ -148,30 +175,30 @@ impl VulnerabilityOutcome {
                     "artifactDigest":group.artifact_digest,
                     "matchBasis":group.match_basis.as_ref().map(|basis| basis.to_ascii_uppercase()),
                     "uncertaintyFlags":group.uncertainty_flags.as_ref().map(|flags| flags.iter().map(|flag| flag.to_ascii_uppercase()).collect::<Vec<_>>()),
+                    "memberPaths":group.member_paths,
                     "advisoryCount":group.advisory_count,
                 }));
-                if self.query.include_bundled_details || group.upstream_commit.is_some() {
+                if self.query.verbose || group.upstream_commit.is_some() {
                     projected["upstreamCommit"] = json!(group.upstream_commit);
                 }
-                if self.query.include_bundled_details {
-                    projected["memberPaths"] = json!(group.member_paths);
+                if !compact {
                     let scores: HashMap<_, _> = bundled_scores(group).collect();
                     let mut severity_summary = json!({});
                     for (band, count) in bundled_severity_counts(group) {
                         severity_summary[band] = json!(count);
                     }
-                    severity_summary["highestScore"] = json!(group.component_severity.highest_score);
+                    severity_summary["highestScore"] = json!(group.component_severity.highest_score.map(json_score));
                     projected["componentSeveritySummary"] = severity_summary;
                     projected["advisories"] = Value::Array(group.advisory_ids.iter().map(|id| {
                         let mut advisory = if let Some(row) = self.bundled_advisories.get(id) {
                             let (published, modified, withdrawn) = advisory_dates(row);
                             omit_nulls(json!({
-                                "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
+                                "advisoryPublications":publications(row), "id":id,"aliases":some_items(&row.aliases),"summary":advisory_summary(row),
                                 "publishedAt":published,"modifiedAt":modified,"withdrawnAt":withdrawn,
                             }))
                         } else { json!({"id":id}) };
                         if let Some(severity) = scores.get(id.as_str()) {
-                            advisory["severityScore"] = json!(severity.score);
+                            advisory["severityScore"] = json!(severity.score.map(json_score));
                             advisory["severityType"] = json!(severity.score_type);
                             advisory["severityBand"] = json!(severity.band.to_ascii_uppercase());
                         }
@@ -179,10 +206,10 @@ impl VulnerabilityOutcome {
                     }).collect());
                 } else {
                     projected["componentSeverity"] = json!({
-                        "highestScore":group.component_severity.highest_score,
+                        "highestScore":group.component_severity.highest_score.map(json_score),
                         "scores":group.component_severity.scores.iter().map(|score| json!({
                             "band":score.band,
-                            "score":score.score,
+                            "score":score.score.map(json_score),
                             "scoreType":score.score_type,
                             "advisoryIds":score.advisory_ids,
                         })).collect::<Vec<_>>(),
@@ -191,10 +218,50 @@ impl VulnerabilityOutcome {
                 projected
             }).collect());
         }
+        if let Some(guidance) = &self.guidance {
+            let mut projected = json!(guidance);
+            projected["status"] = guidance_status(
+                &guidance.status,
+                &[
+                    "verified_replacement_available",
+                    "checks_in_progress",
+                    "no_fixed_upstream_release",
+                    "no_newer_stable_release",
+                    "no_verified_replacement",
+                ],
+            );
+            for (index, candidate) in guidance.candidates.iter().enumerate() {
+                let row = &mut projected["candidates"][index];
+                row["status"] = guidance_status(
+                    &candidate.status,
+                    &[
+                        "verified",
+                        "partial",
+                        "still_affected",
+                        "incompatible_platform",
+                        "conditional_platform",
+                        "checks_in_progress",
+                        "unverified",
+                    ],
+                );
+                row["packageCheck"] = guidance_status(
+                    &candidate.package_check,
+                    &[
+                        "affected",
+                        "non_affecting",
+                        "unknown",
+                        "unsupported",
+                        "not_assessed",
+                    ],
+                );
+            }
+            result["bundledUpgradeGuidance"] = projected;
+        }
         if !self.upgrade_paths.is_empty() {
             result["upgradePathsStatus"] = json!("candidates_only");
             result["upgradePaths"] = json!(upgrade_paths(&self.upgrade_paths));
         }
+        self.sources.project(&mut result);
         result
     }
 
@@ -223,10 +290,10 @@ impl VulnerabilityOutcome {
             let mut packages = BTreeMap::new();
             for row in &page.entries {
                 let occurrence = omit_nulls(json!({
-                    "id":row.osv_id, "aliases":row.aliases, "summary":row.summary,
+                    "id":row.osv_id, "aliases":row.aliases, "summary":visible_summary(row.summary.as_deref()),
                     "resolvedVersion":row.version,
                     "severityLabel":severity_band(row.severity_score),
-                    "severity":row.severity_score.filter(|score| *score > 0.0),
+                    "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
                     "isMalicious":row.is_malicious.filter(|value| *value),
                     "assessmentStatus":match row.assessment_status.as_str() {
                         "affected" | "non_affecting" => None,
@@ -238,8 +305,10 @@ impl VulnerabilityOutcome {
                     "assessmentReasons":some_items(&row.assessment_reasons),
                     "affectsResolvedVersion":row.assessment_status == "affected",
                     "matchedAffectedVersionRanges":row.matched_affected_version_ranges,
-                    "fixedIn":row.fixed_in_versions, "nearestFixedVersion":row.nearest_fixed_version,
-                    "advisoryPublications":row.advisory_publications,
+                    "fixedIn":row.fixed_in_versions.as_ref().filter(|versions| !versions.is_empty()),
+                    "nearestFixedVersion":row.nearest_fixed_version,
+                    "fixVersionsAboveResolved":row.higher_fixed_versions,
+                    "advisoryPublications":row.advisory_publications.as_ref().map(|ps|ps.iter().map(|p|publication_json(Some(&row.osv_id),p)).collect::<Vec<_>>()),
                 }));
                 packages
                     .entry((&row.registry, &row.name))
@@ -288,6 +357,14 @@ pub(super) fn bundled_severity_counts(group: &VulnerabilityBundledGroup) -> Vec<
         .collect()
 }
 
+fn publications(row: &VulnerabilityAdvisory) -> Option<Vec<Value>> {
+    some_items(&row.advisory_publications).map(|ps| {
+        ps.iter()
+            .map(|p| publication_json(Some(&row.osv_id), p))
+            .collect()
+    })
+}
+
 fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
     let (published, modified, withdrawn) = advisory_dates(row);
     let status = row.assessment_status.to_ascii_uppercase();
@@ -300,7 +377,7 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "id":row.osv_id,
         "aliases":some_items(&row.aliases),
         "summary":advisory_summary(row),
-        "severity":row.severity_score.filter(|score| *score > 0.0),
+        "severity":row.severity_score.filter(|score| *score > 0.0).map(json_score),
         "severityLabel":severity_band(row.severity_score),
         "assessmentStatus":(status != assumed).then_some(&status),
         "assessmentReasons":(!row.assessment_reasons.is_empty()).then(|| row.assessment_reasons.iter().map(|reason| reason.to_ascii_uppercase()).collect::<Vec<_>>()),
@@ -315,7 +392,36 @@ fn advisory(row: &VulnerabilityAdvisory, compact: bool) -> Value {
         "isMalicious":row.is_malicious.filter(|value| *value),
     }));
     if compact {
-        result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
+        if let Some(p) = primary(&row.osv_id, &row.advisory_publications) {
+            result["advisoryUrl"] = json!(p.advisory_url);
+            result["sourcePublisher"] = json!(publisher(&p.source));
+            if p.advisory_id != row.osv_id {
+                result["sourceId"] = json!(p.advisory_id);
+            }
+        } else {
+            result["advisoryUrl"] = json!(advisory_record_url(&row.osv_id));
+        }
+    } else {
+        if let Some(ps) = publications(row) {
+            result["advisoryPublications"] = json!(ps);
+        }
+        if let Some(complete) = row.assessment_complete {
+            result["assessmentComplete"] = json!(complete);
+        }
+        if let Some(checks) = &row.evidence {
+            result["evidence"]=checks.entries.iter().map(|e|json!({
+                "kind":e.kind.to_ascii_uppercase(), "relationship":e.relationship.to_ascii_uppercase(),
+                "sourceId":e.advisory_id,"assessmentStatus":e.assessment_status.to_ascii_uppercase(),
+                "complete":e.complete,"reasons":e.reasons,"repositoryUrl":e.repository_url,
+                "commitSha":e.commit_sha,"proofKind":e.proof_kind.as_deref().map(str::to_ascii_uppercase),
+                "evaluatedAt":e.evaluated_at,"checkedAt":e.checked_at,"withdrawnAt":e.withdrawn_at,
+                "sourceStale":e.source_stale,"sourceContentChanged":e.source_content_changed,
+                "sourcePublisher":publisher(&e.source),"advisoryUrl":e.advisory_url
+            })).collect();
+            if checks.truncated {
+                result["evidenceTruncated"] = json!(true);
+            }
+        }
     }
     if compact && row.duplicate_ids.iter().all(|id| row.aliases.contains(id)) {
         result.as_object_mut().unwrap().remove("duplicateIds");
@@ -370,7 +476,7 @@ fn omit_nulls(mut value: Value) -> Value {
     value
 }
 
-fn some_items(items: &[String]) -> Option<&[String]> {
+fn some_items<T>(items: &[T]) -> Option<&[T]> {
     (!items.is_empty()).then_some(items)
 }
 
@@ -417,7 +523,7 @@ pub(super) fn severity_counts(rows: &[VulnerabilityAdvisory]) -> [usize; 6] {
     counts
 }
 
-pub(super) fn severity_band(score: Option<f64>) -> Option<&'static str> {
+pub(crate) fn severity_band(score: Option<f64>) -> Option<&'static str> {
     [
         None,
         Some("low"),
@@ -439,7 +545,7 @@ pub(super) fn sort_advisories(rows: &mut [VulnerabilityAdvisory]) {
     });
 }
 
-fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
+pub(super) fn version_key(version: &str) -> (Vec<u64>, bool, Option<String>) {
     let (base, pre) = version
         .split_once('-')
         .map_or((version, None), |(base, pre)| (base, Some(pre)));

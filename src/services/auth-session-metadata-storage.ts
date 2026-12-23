@@ -1,6 +1,7 @@
 import { getAuthFileStorageDir } from "./app-config-paths.js";
 import {
   type ClearAuthSessionOptions,
+  clearAuthDocument,
   normalizeBaseUrl,
   readAuthDocument,
   type TokenData,
@@ -74,32 +75,20 @@ export class AuthSessionMetadataStorage implements AuthSessionMetadataStore {
     baseUrl: string,
     options?: ClearAuthSessionOptions,
   ): Promise<void> {
-    const stored = await this.loadFile(options?.confirmPlaintextRemoval);
-    const key = normalizeBaseUrl(baseUrl);
-    if (!stored || !Object.hasOwn(stored.sessions, key)) return;
-
-    delete stored.sessions[key];
-
-    if (Object.keys(stored.sessions).length === 0) {
-      await this.fs.deleteFile(this.metadataPath);
-      return;
-    }
-
-    await this.fs.atomicWriteFile(
+    await clearAuthDocument(
+      this.fs,
       this.metadataPath,
-      JSON.stringify(stored, null, 2),
-      FILE_MODE,
+      "sessions",
+      baseUrl,
+      options?.confirmPlaintextRemoval,
     );
   }
 
-  private loadFile(
-    requiredForClear = false,
-  ): Promise<StoredAuthSessionMetadata | null> {
+  private loadFile(): Promise<StoredAuthSessionMetadata | null> {
     return readAuthDocument<StoredAuthSessionMetadata>(
       this.fs,
       this.metadataPath,
       "sessions",
-      requiredForClear,
     );
   }
 }

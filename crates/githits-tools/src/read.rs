@@ -1,3 +1,5 @@
+mod action;
+pub(crate) use action::action;
 mod error;
 mod output;
 
@@ -62,6 +64,16 @@ pub fn is_exact_file(target: &str, path: Option<&str>, selector: Option<&str>) -
         && !target.contains('#')
         && !target.trim().starts_with("site:")
         && path.is_some_and(|path| !path.trim().is_empty())
+}
+
+pub fn format_read_indexing(error: &ToolError, target: &str, width: usize) -> String {
+    crate::indexing::pending_error(error, target, width, "This content is not available yet.")
+}
+
+impl ReadQuery {
+    pub fn target(&self) -> &str {
+        &self.target
+    }
 }
 
 impl ReadInput {
@@ -136,6 +148,10 @@ impl ReadInput {
         };
         Ok(ReadQuery {
             request: ReadRequest {
+                // A code read can return retry choices and timing instead of a
+                // file, even when plain CLI success prints only the file bytes.
+                source_details: !self.target.trim().starts_with("site:")
+                    && (path.is_some() || self.selector.is_some() || self.target.contains('#')),
                 target: self.target.clone(),
                 selector: self.selector.clone(),
                 path,

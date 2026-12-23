@@ -66,6 +66,7 @@ import {
   workloadIdFromPath,
   writeReportJson,
 } from "./agent-eval-report.ts";
+import { CANONICAL_SKILL_NAMES } from "./generate-plugin-assets.ts";
 
 export type AgentName = "claude" | "codex" | "opencode";
 export type ServerMode = "local" | "published";
@@ -164,6 +165,7 @@ interface WorkloadRunMetadata {
   path: string;
   status: RunStatus;
   exitCode?: number;
+  startupError?: string;
   durationMs?: number;
   timedOut?: boolean;
   startedAt?: string;
@@ -2290,6 +2292,16 @@ export function buildClaudeCommand(
   return command;
 }
 
+/**
+ * Codex on Windows discovers the real profile's `~/.agents/skills` even with
+ * an isolated HOME/USERPROFILE. Descriptor-only runs must not load installed
+ * GitHits guidance, so they disable the canonical skills by name. Workspace
+ * skill installs for full-guidance and skills-surface runs stay enabled.
+ */
+export const CODEX_DISABLED_GITHITS_SKILLS = `skills.config=[${CANONICAL_SKILL_NAMES.map(
+  (name) => `{name=${JSON.stringify(name)},enabled=false}`,
+).join(",")}]`;
+
 export function buildCodexCommand(
   prompt: string,
   workspaceDir: string,
@@ -2298,7 +2310,11 @@ export function buildCodexCommand(
   options: McpLaunchOptions &
     Pick<
       AgentEvalOptions,
-      "model" | "reasoningEffort" | "codexConfig" | "codexReportFormat"
+      | "model"
+      | "reasoningEffort"
+      | "codexConfig"
+      | "codexReportFormat"
+      | "guidanceProfile"
     > & { surface?: EvalSurface },
   baseEnv: NodeJS.ProcessEnv = process.env,
   mcpLaunch?: McpLaunch,
@@ -2323,6 +2339,15 @@ export function buildCodexCommand(
   }
   if (options.codexConfig) command.push(...options.codexConfig.configArgs);
   if (options.surface !== "skills") {
+    if ((options.guidanceProfile ?? "descriptors") === "descriptors") {
+      // Codex otherwise probes absent skill files via shell even when disabled by name.
+      command.push(
+        "--disable",
+        "shell_tool",
+        "-c",
+        CODEX_DISABLED_GITHITS_SKILLS,
+      );
+    }
     command.splice(2, 0, ...buildCodexConfigArgs(options, baseEnv, mcpLaunch));
     command.push("--ignore-rules");
     command.push("--ignore-user-config");
@@ -2496,6 +2521,43 @@ export function buildEvalPrompt(
   const intentPrompt =
     intentProfile === "githits" ? `\n\n${GITHITS_INTENT_FRAGMENT}` : "";
   return `${workloadPrompt}${intentPrompt}\n\n${reportingPrompt}\n`;
+}
+
+/** Codex reports provider failures on JSONL stdout and launch failures on stderr. */
+function codexStartupError(
+  result: Awaited<ReturnType<typeof runWithTimeout>>,
+  redactions: string[],
+): string {
+  let message: string | undefined;
+  for (const line of result.stdout.split("\n")) {
+    const event = parseJsonFromText(line) as
+      | { type?: string; error?: { message?: unknown }; message?: unknown }
+      | undefined;
+    const detail =
+      event?.type === "turn.failed"
+        ? event.error?.message
+        : event?.type === "error"
+          ? event.message
+          : undefined;
+    if (typeof detail === "string" && detail.trim()) message = detail;
+  }
+  const reason = result.timedOut
+    ? "timed out"
+    : `exit ${result.exitCode ?? "unknown"}`;
+  const stderr = result.stderr
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line && !line.startsWith("Reading additional input from stdin."),
+    )
+    .at(-1);
+  const detail = redactText(message ?? stderr ?? "", redactions)
+    .replace(/\bBearer\s+\S+|\bsk-[\w-]+|https?:\/\/\S+/gi, "<redacted>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
+  return detail ? `${reason}: ${detail}` : reason;
 }
 
 async function runWorkload(
@@ -2788,6 +2850,16 @@ async function runWorkload(
         ...metadataBase,
         status,
         exitCode: result.exitCode,
+        ...(options.agent === "codex" &&
+        status !== "success" &&
+        toolCalls.length === 0
+          ? {
+              startupError: codexStartupError(
+                result,
+                runtimeConfigRedactionValues,
+              ),
+            }
+          : {}),
         durationMs,
         timedOut: result.timedOut,
         startedAt,

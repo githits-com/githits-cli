@@ -485,7 +485,9 @@ describe("LockedAuthStorage", () => {
         baseUrl,
         createValidTokenData({ accessToken: "must-not-save" }),
       ),
-    ).rejects.toThrow("Timed out waiting for GitHits auth storage lock");
+    ).rejects.toThrow(
+      `Timed out waiting for GitHits auth storage lock at ${join("~", ".githits", "auth.lock")}.`,
+    );
     expect(await fs.exists(lockPath)).toBe(true);
   });
 

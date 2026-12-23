@@ -10,6 +10,12 @@ use std::{
 };
 
 #[derive(Args)]
+#[command(
+    after_help = "Read a known symbol with --selector or target#symbol. Line bounds do not
+disambiguate symbols. For docs URLs, a fragment selects a heading and its
+subsections. Explicit line bounds override that selection. Hosted pages can
+change between reads. Use list for directories."
+)]
 pub(crate) struct ReadArgs {
     /// Docs locator, compact package/repository target, or path with --repo-url.
     target_or_path: Option<String>,
@@ -62,6 +68,7 @@ impl ReadArgs {
         if let Err(exit) = crate::AutoLogin::after_validation(auto_login, &read).await {
             return exit;
         }
+        let target = read.as_ref().ok().map(|q| q.target().to_owned());
         let result = async {
             let read = read?;
             let environment = crate::Environment::from_env()?;
@@ -86,8 +93,16 @@ impl ReadArgs {
             }
             Err(mut error) => {
                 crate::auth::add_terms_action(&mut error);
+                crate::ref_retry::cli(&mut error);
                 if json {
                     eprintln!("{}", error.json());
+                } else if error.code == "INDEXING"
+                    && let Some(target) = target
+                {
+                    eprintln!(
+                        "{}",
+                        githits_tools::format_read_indexing(&error, &target, options.width)
+                    );
                 } else {
                     eprintln!("{}", error_text(&error, options.width));
                 }

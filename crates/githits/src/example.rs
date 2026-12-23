@@ -9,7 +9,12 @@ use std::{
 #[derive(Args)]
 #[command(
     about = "Find real-world implementations from open-source code",
-    after_help = "Use `githits search` to look up existing source or documentation in a known target."
+    after_help = "For existing code or docs in a known target, use
+  githits search <query> --in <target>
+
+Examples:
+  githits example \"how to use express middleware\" --lang javascript
+  githits example \"async file reading\" -l python --json"
 )]
 pub(crate) struct ExampleArgs {
     /// Natural language example-search query.

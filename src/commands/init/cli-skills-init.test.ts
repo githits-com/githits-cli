@@ -24,6 +24,9 @@ import {
 } from "../../services/test-helpers.js";
 import { agentDefinitions } from "./agent-definitions.js";
 import {
+  GITHITS_CLI_GUIDANCE_BLOCK,
+  GITHITS_GUIDANCE_BLOCK,
+  GITHITS_GUIDANCE_MARKER,
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   getSkillFilePaths,
@@ -35,11 +38,15 @@ import {
   initUninstallAction,
 } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
+let restoreHomes: () => void;
 let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldExit = process.exitCode;
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
@@ -51,6 +58,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   log.mockRestore();
   error.mockRestore();
   process.exitCode = oldExit ?? 0;
@@ -102,10 +110,10 @@ function fixture(ids = ["cline"], seed: Record<string, string> = {}) {
     exec: mock(async (command, args) => {
       if (
         (command === "which" || command === "where") &&
-        ids.includes("codex-cli") &&
-        args[0] === "codex"
+        ((ids.includes("codex-cli") && args[0] === "codex") ||
+          (ids.includes("gemini-cli") && args[0] === "gemini"))
       )
-        return { exitCode: 0, stdout: "/bin/codex", stderr: "" };
+        return { exitCode: 0, stdout: `/bin/${args[0]}`, stderr: "" };
       return { exitCode: 1, stdout: "", stderr: "" };
     }),
   });
@@ -165,6 +173,8 @@ function assertNoMcpCalls(f: ReturnType<typeof fixture>): void {
     "pnpm bin -g",
     "bun pm bin -g",
     "codex --version",
+    "code --help",
+    "code-insiders --help",
   ];
   expect(
     calls.filter(
@@ -197,7 +207,7 @@ describe("direct CLI setup", () => {
         "Next Steps ---------- Open a new coding agent session to load the CLI skills.",
       );
       expect(output).toContain(
-        `then run setup again: npx githits@latest init${project ? " --project" : ""} --skip-login`,
+        `then run setup again: npx -y githits@latest init${project ? " --project" : ""} --skip-login`,
       );
       expect(output).not.toContain("--install-agents");
       expect(
@@ -215,7 +225,7 @@ describe("direct CLI setup", () => {
     }));
     const output = await f.run({ browser: false, port: 8765 });
     expect(output).toContain(
-      "npx githits@latest init --no-browser --port 8765",
+      "npx -y githits@latest init --no-browser --port 8765",
     );
     expect(output).not.toContain("--install-agents");
     assertNoMcpCalls(f);
@@ -260,7 +270,10 @@ describe("direct CLI setup", () => {
       expect(f.files[other]).toBe("keep other skill");
       expect(f.fs.atomicWriteFile).toHaveBeenCalledTimes(4);
       expect(f.auth).toHaveBeenCalledTimes(1);
-      expect(output).toContain("GitHits CLI is ready");
+      expect(output).toContain(
+        "CLI skills installed. You are signed in to GitHits.",
+      );
+      expect(output).not.toContain("CLI is ready");
       expect(output).not.toContain("MCP server configured");
       expect(output).toContain("global CLI install is not required");
       if (project) expect(output).toContain("may be committed");
@@ -275,12 +288,49 @@ describe("direct CLI setup", () => {
           output.replaceAll("~", HOME).replaceAll("./.agents", "/repo/.agents"),
         ).toContain(path);
     });
+  it.each([false, true])(
+    "resolves Gemini skills and instructions by scope (project %s)",
+    async (project) => {
+      process.env.GEMINI_CLI_HOME = "../profile";
+      const f = fixture(["gemini-cli"]);
+      const output = await f.run({ project, skipLogin: true });
+      const base = project ? "/repo" : "/profile";
+      const instruction = project
+        ? "/repo/GEMINI.md"
+        : "/profile/.gemini/GEMINI.md";
+      expect(Object.keys(f.files).sort()).toEqual(
+        [...expectedFiles(`${base}/.agents/skills`), instruction].sort(),
+      );
+      if (!project) {
+        expect(output).toContain("/profile/.agents/skills");
+        expect(output).toContain(instruction);
+        expect(output).not.toContain("~/.agents/skills");
+      }
+      assertNoMcpCalls(f);
+    },
+  );
+
   it("uses skill support for project agents even when their MCP project setup is unsupported", async () => {
     const f = fixture(["google-antigravity"]);
     await f.run({ project: true, skipLogin: true });
     expect(Object.keys(f.files).sort()).toEqual(
-      expectedFiles("/repo/.agents/skills"),
+      [...expectedFiles("/repo/.agents/skills"), "/repo/GEMINI.md"].sort(),
     );
+    expect(f.files["/repo/GEMINI.md"]).toBe(
+      `${GITHITS_GUIDANCE_MARKER}\n${GITHITS_CLI_GUIDANCE_BLOCK}\n${GITHITS_GUIDANCE_MARKER}\n`,
+    );
+    assertNoMcpCalls(f);
+  });
+  it("lists the instruction file and keeps an existing MCP block", async () => {
+    const gemini = "/repo/GEMINI.md";
+    const mcpBlock = `Notes\n\n${GITHITS_GUIDANCE_MARKER}\n${GITHITS_GUIDANCE_BLOCK}\n${GITHITS_GUIDANCE_MARKER}\n`;
+    const f = fixture(["google-antigravity"], { [gemini]: mcpBlock });
+    const output = await f.run({ project: true, skipLogin: true });
+    expect(output).toContain(
+      "Add GitHits CLI instructions unless a GitHits block is already present:",
+    );
+    expect(f.files[gemini]).toBe(mcpBlock);
+    expect(f.files["/repo/.agents/skills/githits-code/SKILL.md"]).toBeDefined();
     assertNoMcpCalls(f);
   });
   it("checks auth again on an unchanged repeat without review or writes", async () => {
@@ -307,7 +357,7 @@ describe("direct CLI setup", () => {
     expect(f.prompts.confirm).not.toHaveBeenCalled();
     expect(output).toContain("sign-in is still required");
     expect(output).not.toContain("Open a new coding agent session");
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
     assertNoMcpCalls(f);
   });
   it("repairs a missing skill reference", async () => {
@@ -355,9 +405,33 @@ describe("direct CLI setup", () => {
         "npx -y githits@latest login",
       );
       expect(Object.keys(f.files)).toHaveLength(choice === "cancel" ? 0 : 4);
-      expect(output).not.toContain("CLI is ready");
+      expect(output).not.toContain("You are signed in to GitHits");
       assertNoMcpCalls(f);
     });
+  it.each([false, true])(
+    "reports an unsaved refresh after CLI skills setup (failed write %s)",
+    async (fail) => {
+      const f = fixture();
+      f.deps.createLoginDeps = async () => ({
+        ...(await f.auth()),
+        unsavedRefresh: "the sign-in file could not be written",
+      });
+      if (fail)
+        f.fs.atomicWriteFile = mock(async () => {
+          throw new Error("Read-only folder");
+        });
+      const output = await f.run();
+      expect(process.exitCode).toBe(fail ? 1 : 0);
+      expect(output).toContain("Next Steps");
+      expect(output).toContain("Once credential storage works");
+      expect(output.match(/npx -y githits@latest login --force/g)).toHaveLength(
+        1,
+      );
+      expect(output).not.toMatch(
+        /You are signed in to GitHits|MCP is configured|sign-in is still required/,
+      );
+    },
+  );
   it("allows continuing after auth failure without claiming readiness", async () => {
     const f = fixture();
     f.deps.createLoginDeps = mock(async () => {
@@ -373,7 +447,7 @@ describe("direct CLI setup", () => {
     ) as PromptService["select"];
     const output = await f.run();
     expect(Object.keys(f.files)).toHaveLength(4);
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
   });
   it("installs without an auth factory and reports sign-in unavailable", async () => {
     const f = fixture();
@@ -387,7 +461,7 @@ describe("direct CLI setup", () => {
     ).toContain(
       "sign-in was not checked\n\n      npx -y githits@latest login\n\n  Open a new coding agent session",
     );
-    expect(output).not.toContain("CLI is ready");
+    expect(output).not.toContain("You are signed in to GitHits");
   });
   for (const failure of ["write", "verification"])
     it(`fails ${failure} without claiming readiness`, async () => {
@@ -397,7 +471,7 @@ describe("direct CLI setup", () => {
       });
       const output = await f.run();
       expect(process.exitCode).toBe(1);
-      expect(output).not.toContain("CLI is ready");
+      expect(output).not.toContain("You are signed in to GitHits");
       expect(output).toContain(
         failure === "write" ? "Read-only folder" : "verification failed",
       );
@@ -441,6 +515,43 @@ describe("direct CLI setup", () => {
       `${HOME}/.agents/skills/githits-code`,
     );
   });
+  it("removes just Gemini's custom guidance when other hosts retain the default files", async () => {
+    process.env.GEMINI_CLI_HOME = "/profile";
+    const f = fixture(["gemini-cli", "cline", "google-antigravity"]);
+    await f.run({ skipLogin: true });
+    const retained = Object.fromEntries(
+      Object.entries(f.files).filter(([path]) => path.startsWith(HOME + "/")),
+    );
+    expect(retained[`${HOME}/.gemini/GEMINI.md`]).toBeDefined();
+    expect(
+      retained[`${HOME}/.agents/skills/githits-code/SKILL.md`],
+    ).toBeDefined();
+    expect(f.files["/profile/.gemini/GEMINI.md"]).toBeDefined();
+    expect(
+      f.files["/profile/.agents/skills/githits-code/SKILL.md"],
+    ).toBeDefined();
+    const settings = "/profile/.gemini/settings.json";
+    f.files[settings] = JSON.stringify({
+      mcpServers: { githits: { httpUrl: "https://mcp.githits.com" } },
+    });
+    const lookup = f.exec.exec;
+    f.exec.exec = mock(async (command, args, options) => {
+      if (command !== "gemini") return lookup(command, args, options);
+      if (args[0] === "mcp" && args[1] === "remove") f.files[settings] = "{}";
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    f.prompts.checkbox = mock(
+      async <T>(_message: string, choices: { value: T }[]) =>
+        choices
+          .filter(
+            (choice) => (choice.value as { id?: string }).id === "gemini-cli",
+          )
+          .map((choice) => choice.value),
+    ) as PromptService["checkbox"];
+    await initUninstallAction({}, f.deps);
+    expect(f.files).toEqual({ ...retained, [settings]: "{}" });
+  });
+
   it("preserves CLI skills shared with unselected agents during mixed MCP uninstall", async () => {
     const config = `${HOME}/.cursor/mcp.json`;
     const f = fixture(["cline", "cursor"], {

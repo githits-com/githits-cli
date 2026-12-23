@@ -2606,6 +2606,12 @@ describe("OpenRouter shared agent eval workflow", () => {
       `--scenario "${githubExpression("matrix.scenario")}"`,
     );
     expect(execution.run).not.toContain("--model");
+    const check = job.steps.find(
+      (s) => s.name === `Check ${githubExpression("matrix.label")} workloads`,
+    );
+    expect(check?.run).toContain("bun run agent:e2e:ci-report");
+    expect(check?.run).toContain('--out "$GITHUB_STEP_SUMMARY"');
+    expect(check).not.toHaveProperty("continue-on-error");
     expect(execution.env?.OPENAI_API_KEY).toBeUndefined();
     expect(job.steps.filter((s) => s.env?.OPENROUTER_API_KEY)).toHaveLength(1);
     const allSteps = Object.values(workflow.jobs).flatMap((j) => j.steps);

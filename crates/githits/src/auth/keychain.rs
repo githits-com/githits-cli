@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 const SERVICE: &str = "githits";
+pub(super) const DUPLICATE_ENTRIES: &str = "Multiple matching Secret Service credentials";
 pub(super) const READ_TIMEOUT_CODE: &str = "KEYCHAIN_TIMEOUT";
 pub(super) const READ_TIMEOUT_MESSAGE: &str = "System keychain access timed out. Approve any keychain access prompt or unlock the keychain, then retry.";
 

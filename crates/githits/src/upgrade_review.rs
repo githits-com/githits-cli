@@ -28,16 +28,16 @@ pub(crate) struct UpgradeReviewArgs {
     /// Compare transitive dependency issue summaries.
     #[arg(long)]
     dependency_issues: bool,
-    /// Minimum direct advisory severity: low, medium, high, or critical.
+    /// Minimum severity for direct and dependency findings. Use medium, high, or critical. Set low or omit the filter to include unrated findings.
     #[arg(long)]
     min_severity: Option<String>,
-    /// Detailed changelog filter: actionable, important, or all.
+    /// Changelog filter: actionable, important, or all (default: focused).
     #[arg(long)]
     changes: Option<String>,
-    /// Show full batch reports and expand dependency change examples.
+    /// Show all matching statements, full batch reports and expanded dependency examples.
     #[arg(short, long)]
     verbose: bool,
-    /// Emit the JSON envelope.
+    /// Emit summary JSON. Combine with --verbose for full evidence.
     #[arg(long)]
     json: bool,
 }
@@ -49,7 +49,6 @@ impl UpgradeReviewArgs {
             width: terminal::stdout_width(80),
             color: terminal::stdout_color(),
             verbose: self.verbose,
-            changelog_action: true,
         };
         let format = if self.json {
             Format::Json
@@ -226,7 +225,6 @@ pub(crate) async fn execute(input: UpgradeReviewInput) -> Result<String, Failure
         width: 80,
         color: false,
         verbose: input.verbose == Some(true),
-        changelog_action: true,
     };
     let query = input.prepare()?;
     let environment = Environment::from_env()?;

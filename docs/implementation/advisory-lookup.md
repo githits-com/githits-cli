@@ -7,6 +7,85 @@ authentication and backend decoding. Root CLI owns admission, page drains,
 PkgSeer owns package identity, alias relationships, grouping and range derivation.
 The CLI never evaluates version ranges, guesses parent modules or joins other APIs.
 
+## Canonical publisher outcome
+
+Initial direct GraphQL reads select `vulnerabilityLookup.advisoryResult`.
+Native reads the public API's additive `advisory_result` with snake_case fields
+and lowercase known enum values. Native maps those known values to the CLI's
+uppercase vocabulary, preserving unknown producer strings. A pre-migration REST
+response without this field keeps legacy behavior; supplied malformed data fails
+decoding. REST must be deployed before native distribution depends on the field.
+The published TypeScript CLI depends on the deployed GraphQL field directly.
+
+Both projections add `advisoryResult: { status, advisory? }` in JSON. The
+advisory contains canonical `id`, `aliases`, `aliasesTruncated`, optional summary
+and `publications: { entries, truncated }`. Each entry keeps `originalId`,
+`sourcePublisher`, direct `url`, lifecycle `state` and `representative`.
+The legacy `advisory` remains the full OSV detail owner. Package evidence, source
+indexes and coverage retain their meaning. Canonical originals never replace or
+merge legacy OSV affected entries.
+
+FOUND and HISTORICAL are usable answers. Independent ADVISORY/NOT_FOUND or
+AMBIGUOUS_VULNERABILITY_ID and matching OSV coverage do not fail a resolved
+canonical lookup. JSON retains those diagnostics and candidates; text omits
+their redundant failure wording and recovery instructions. Required acquisition,
+optional display and continuation failures still yield partial/error with exit 1.
+A canonical NOT_FOUND, AMBIGUOUS or INCOMPLETE is never promoted by legacy data.
+Historical results and withdrawn/rejected/removed publications remain marked.
+
+Compact text leads with requested ID, resolved identity when different, summary
+and one attributed link per publication. It shows each known ID plainly at least
+once and marks empty mappings. Project range/patch declarations stay beneath the
+matching GitHub publication. Package evidence precedes detailed publisher prose
+and inventories. Human source prose previews stop at 12 lines or 800 Unicode
+characters; raw inventories preview three entries per array level. Range event and CVE status-change sequences are
+shown whole up to ten entries; longer sequences show their count and JSON follow-up
+without exposing a misleading partial interval. Omitted counts
+or preview notices direct readers to `--verbose --json` for complete returned
+evidence. Package pagination and the ten-span compact package view are unchanged.
+Text never follows publisher URLs.
+
+Verbose selection adds bounded canonical explanation/dates and each original's
+severity, references and affected declarations. Severity vectors use `vector` and
+other reported strings use `value`; no score is computed. Provider attribution,
+CVE version rules, Git events and source-specific ranges stay with their original,
+separate from known package mappings and installed-version assessment.
+
+### Breaking JSON migration
+
+This is a pre-1.0 breaking minor change from the released advisory JSON format.
+Consumers must read both canonical publications and remaining project records:
+
+- Matching project originals move from `githubProjectRecords` into
+  `advisoryResult.advisory.publications.entries`. Their range/patch declarations,
+  distinct `summary` and `withdrawnAt` belong to that publication. Unmatched or
+  differing observations remain in `githubProjectRecords`.
+- A verbose OSV publication may use `detailsRef: "advisory"` instead of duplicate
+  `severity`, `references` and `affected`. Follow it to the existing full OSV
+  `advisory`. Identity alone is insufficient: normalized facts and ordering must
+  match. Producer-marked nonempty prefixes may reference fuller detail; differing
+  observations remain inline. Lifecycle contradictions prevent replacement.
+- Source truncation flags remain facts about the bounded publication, even when
+  its reference points to a full record. Matching representative prose/dates may
+  also be omitted in favor of that target. Package `advisoryAffectedIndexes` still
+  refer to `advisory.originalAffected` with unchanged indexes.
+- A fetched publication inventory remains `[]` if empty. An absent inventory was
+  not selected or is held by `detailsRef`. Flat affected declarations omit null
+  fields and nested empty arrays while preserving empty strings, every distinct
+  declaration, source order and original ranges.
+- Use `results[].status` for overall success. FOUND/HISTORICAL can succeed with an
+  independent OSV diagnostic. Actual misses retain exit 1.
+
+Detailed JSON keeps complete returned source evidence, including prose, regardless
+of text preview bounds. No source ranges are unioned across originals.
+
+Canonical data is selected only on initial GraphQL reads and remains
+authoritative while package pages drain. The one-ID/five-group query admits
+compact and verbose canonical plus legacy selections within the backend's
+500-unit budget, including GHSA project evidence. The backend also supports
+four-ID compact/two-group reads at maxRanges 3; this CLI still admits IDs
+individually with maxRanges 10.
+
 ## Native command
 
 The native CLI owns admission, paging, projection and rendering in
@@ -58,7 +137,7 @@ usage guidance. Package blocks link to registry pages and show
 backend-normalized affected spans and source-reported fixes. Up to ten spans are
 shown, covering short branch lists without expanding redundant exact-version
 entries. Larger lists carry explicit truncation/counts; raw expressions are
-available with --verbose. Equal ordered raw expressions and equal normalized
+available with --verbose --json. Equal ordered raw expressions and equal normalized
 views share a group within a package; source facts appear once per result.
 Compact rows are labelled Advisory, Alias or Related advisory against the
 resolved record. Unresolved results use a neutral Source label. A single
@@ -99,7 +178,7 @@ unchanged normalization boilerplate are omitted.
 
 `--json` uses the same compact selection as default text. It emits one ordered
 result per input, preserving raw input, duplicates and success/partial/error
-outcomes. This replaces the initial **unreleased** raw `lookup` envelope.
+outcomes. The migration above describes changes from the released format.
 
 ```json
 {
@@ -234,8 +313,10 @@ or transport objects. Original prose/timelines are not fetched for default JSON.
 
 ## Transport, admission and failures
 
-The backend contract is PR3918/head
+The legacy source/package selection baseline is PR3918/head
 `1bc64a0486dc2d0d1c0417ed57389bc41ef50375` (SDL hash `27116f8dd2a5`).
+Initial reads also require the canonical GraphQL `advisoryResult` field.
+Native uses the public API's additive REST `advisory_result` contract.
 The existing authenticated GraphQL transport, token refresh, client headers and
 host diagnostics are reused. OAuth/terms failures can refresh once; static token
 providers do not refresh. Network configuration is validated at request time.
@@ -267,10 +348,10 @@ alongside OSV. Only nonempty project lists appear in CLI JSON. Read
 failures remain in diagnostics.
 Each retained original carries its ID, link, summary, withdrawal time and affected
 package declarations. Only nonempty `patchedVersions` declares a patch.
-An OSV miss still appears as `ADVISORY / NOT_FOUND`. A retained project original
-keeps the result partial with usable evidence even if the package connection is
-empty. A project field failure preserves independent OSV evidence. In TypeScript, older schemas
-that reject the field receive the original query once. Without an original or
+An OSV miss remains `ADVISORY / NOT_FOUND` in JSON. A resolved canonical original
+makes the lookup successful when the independent package read is complete,
+including an empty mapping. A project field failure preserves independent evidence.
+Without an original or
 casing correction the diagnostic points back to the package report.
 Producer enum strings and timestamps remain open/verbatim in JSON.
 
@@ -287,7 +368,8 @@ paths, never raw provider messages. The builder maps entry paths to packageIndex
 Unselected/required field errors and malformed responses remain fatal. A null
 display without a GraphQL error is valid and is not an acquisition failure.
 
-Exit 0 means a complete successful lookup, including checked empty mappings;
+Exit 0 means a complete successful lookup, including canonical publisher matches
+with an independent OSV miss/ambiguity and checked empty mappings;
 it never proves safety. Any validation, acquisition, supporting-display or
 continuation failure exits 1 while retaining usable results. Action JSON goes to
 stdout with clean stderr. Startup/parser/login failures before the action retain
@@ -303,9 +385,9 @@ Related/upstream IDs are not aliases and do not trigger traversal. Text labels
 them separately and omits empty contacts. Contact strings and reference URLs are
 displayed without following them or fetching linked resources.
 
-Full advisory text follows an Advisory text label and uses the shared literal
+Advisory text previews follow an Advisory text label and use the shared literal
 Markdown emitter rather than prose wrapping, preserving fences, tables,
-indentation and blank lines without a body cap. CRLF/CR normalize to LF, tabs
+indentation and blank lines within the 12-line/800-character display bound. CRLF/CR normalize to LF, tabs
 expand to four spaces and terminal controls are removed; JSON explanation
 strings remain complete backend-normalized Markdown. Long Markdown lines can
 exceed the caller's width; other prose still wraps. A source without advisory

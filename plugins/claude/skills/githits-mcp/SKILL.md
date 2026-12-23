@@ -17,10 +17,11 @@ Load this guide through `githits-mcp` or `quick_start` once; do not load both.
 | --- | --- |
 | A known symbol, file, or docs section | `read` |
 | Relevant code/docs at an unknown location | `search` |
+| An unknown declaration | `search` with `source: "symbol"` |
 | Exact text, regex patterns, or call sites | `grep` |
 | File names or directory structure | `list` |
-| Investigating behavior across code/docs | `research` |
-| Examples from other projects | `get_example` |
+| A question about behavior across code, docs, or versions | `research` |
+| Usage patterns or examples from other projects | `get_example` |
 | Package metadata, registry source, or maintenance | `pkg_info` |
 | Vulnerabilities | `pkg_vulns` |
 | Dependencies | `pkg_deps` |
@@ -34,24 +35,38 @@ Use canonical targets without resolution; follow resolver ambiguity rules for un
 
 ## Depth and symbol following
 
-Reuse results. Investigate missing information that could change the implementation, decision, or answer. Stop when enough is known; state material gaps.
+Stop when enough is known; state material gaps.
+
+When the answer is the deliverable or spans files, projects or versions, ask `research`; use `get_example` for cross-project usage patterns.
+
+Follow this retrieval workflow to save time and reduce token usage while preserving correctness.
+
+- When implementing, look things up to make a change, not to find changes to make.
+- Write a first version once you know its entry points and the types you will call. Let compile errors and failing checks choose further lookups.
+- Before a lookup, name the exact missing fact that could change your next action. Reuse retrieved snippets that already support that action. Familiar APIs need no lookup.
+- For an unfamiliar API, read its public signature, docs or one focused example. Read implementation source only when an observed error, or required lifecycle or failure behavior, depends on something the public surface leaves unstated.
+- Known API: `read` with `selector`; skip layout discovery unless you need a file. Unknown declaration: `search` with `source: "symbol"`. Occurrences, call sites or text: `grep`.
+- Request `read` with `selector` or `start_line`/`end_line` directly; prefer one selector read over successive small ranges. Reuse retrieved excerpts; fetch only the missing member or range.
+- Batch independent known lookups; inspect results before dependent follow-ups.
+- If two consecutive lookups have not changed what you will write, write or test the code.
+- If a tool call rejects an option or range, fix the syntax before reading the result. After no matches, check the target and path against returned locations, then use `search` with `source: "symbol"` or `list`.
+- Stop when the question is answered.
 
 For usage/setup, an authoritative example or declaration may suffice. For implementation, cover requested behavior, comparison alternatives, and deciding conditions. Keep separate implementations, versions, and execution paths distinct; state which were not inspected. Preserve which function each source assigns behavior to. Establish imports, call shapes, and lifecycle steps required by your code.
 
-Read known symbols with `read` selector before searching. Follow needed helpers/re-exports by declaration name and reuse definitions already read. Follow actual imports/calls: shared names or helpers do not establish shared behavior, and a call site alone does not establish implementation.
+Follow needed helpers/re-exports by declaration name and reuse definitions already read. Follow actual imports/calls: shared names or helpers do not establish shared behavior, and a call site alone does not establish implementation.
 
 ## Retrieval
 
 - Search concepts; literal-grep known text. Regex patterns use grep, never search. Omit project/version terms already in the target.
 - Use known locations before searching again. Revise failed queries from results; do not repeat equivalent searches.
 - Use sufficient content directly. Read omitted deciding conditions or bodies; combine nearby needed code and avoid repeated small windows.
-- Batch independent calls with known arguments; inspect results before dependent calls.
 - Reuse returned targets, paths, selectors, and ranges: package-relative paths for packages, repository-relative paths for repositories. Discover docs with `search` and its `source: "docs"` argument; reuse returned site/page locators and exact heading IDs, not titles.
 - Filter/limit output; paginate only for needed information.
 
 ## Versions, research, and recovery
 
-Packages use `REGISTRY:NAME@VERSION`, for example `npm:express@5.2.1`. Repositories use `github:OWNER/REPO@REF` or another supported provider. Docs use `site:HOST` or `site:HOST/PATH`. Swift uses `swift:github.com/OWNER/REPO`. Zig uses `zig:gh/OWNER/REPO`. Replace uppercase placeholders with actual values. Never infer a provider. Omit the version or ref for default selection. Use `#` for a symbol or heading selector and `@` for a revision.
+Packages use `REGISTRY:NAME@VERSION`, for example `npm:express@5.2.1`. For a public repository, use its full HTTPS URL with optional `@REF`, or a shorthand such as `github:OWNER/REPO@REF`. GitHits checks whether the host is supported. Docs use `site:HOST` or `site:HOST/PATH`. Swift uses `swift:github.com/OWNER/REPO`. Zig uses `zig:gh/OWNER/REPO`. Replace uppercase placeholders with actual values. Never infer a provider. Omit the version or ref for default selection. Use `#` for a symbol or heading selector and `@` for a revision.
 
 Package reads accept exact published versions or numeric prefixes: `npm:express@5` selects newest eligible stable 5.x.y; `crates:tokio@1.43` selects 1.43.x. Use component matching in every ecosystem; do not pass ranges (`^`, `~`, comparisons, unions, intervals). Use `from..to` for release comparisons.
 
@@ -61,7 +76,7 @@ For `research`: Ask for missing information; sources are included. Use and cite 
 
 A Research rate limit applies across questions/targets: wait the returned delay; do not retry daily limits before reset. Otherwise retrieve only a specific remaining gap. Correct invalid arguments before retrying; never repeat an unchanged invalid call.
 
-If the `pkg_vulns` schema includes `targets`, check up to 30 exact releases together for direct findings. Otherwise use one `target` per call. Each position costs one lookup. Use `target` for prefixes, filters, details or transitive checks.
+If the `pkg_vulns` schema includes `targets`, check up to 30 exact releases together for direct findings and bundled components. Otherwise use one `target` per call. Each position costs one lookup. Use `target` for prefixes, filters, bundled evidence, details or transitive checks.
 
 Use package facts directly. Preserve unknown assessments and coverage limits. Start upgrades with `pkg_upgrade_review`; add source/changelog detail only for gaps. Reviews do not authorize modifications. For authorized upgrades, preserve original source/lockfiles; compare the same affected behavior before and after, including untested and omitted/null-input paths. Use isolated fixtures without credentials or production data. Passing tests alone does not prove compatibility.
 

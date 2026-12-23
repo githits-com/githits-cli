@@ -48,6 +48,7 @@ The plugin asset generator owns:
 - `.claude-plugin/marketplace.json`
 - `.codex-plugin/plugin.json`
 - `.cursor-plugin/plugin.json`
+- `.antigravity-plugin/plugin.json`
 - `.mcp.json`
 - `mcp.json`
 - `gemini-extension.json`
@@ -55,6 +56,9 @@ The plugin asset generator owns:
 - `mcp_config.json`
 - `plugins/claude/`: Claude manifest, remote MCP config, README, license, icon,
   and regular-file copies of the canonical public skills and their references
+- `plugins/antigravity/`: native Antigravity Marketplace manifest, remote MCP
+  config, README, license, padded logo, and the same skill copies (see
+  [Antigravity Marketplace](#antigravity-marketplace))
 
 Generated files are committed because Git-hosted marketplaces inspect repository
 contents without running npm lifecycle scripts. `prepack` validates committed
@@ -110,8 +114,8 @@ after the frontmatter is an exact copy of `buildMcpQuickStart()` from
 `packages/mcp/src/mcp/instructions.ts`, enforced by `src/skills-packaging.test.ts`.
 The guide states that it is both the skill and the `quick_start` result, so
 plain MCP clients call `quick_start` and clients with the loaded skill skip it.
-Every evidence descriptor repeats the same prerequisite at MCP composition time;
-there are no tool-specific exceptions. Runtime-only `buildLocalMcpQuickStart()`
+MCP server instructions and the up-front `quick_start` carry the bootstrap
+rule; tool descriptions do not repeat it. Runtime-only `buildLocalMcpQuickStart()`
 appendices are excluded from the public skill and do not change the bootstrap
 rule. The skill metadata asks agents to read the guide before evidence-tool
 discovery.
@@ -133,8 +137,18 @@ and site paths. The guide explains when to read a known symbol directly and
 when to follow another declaration; it does not duplicate every argument rule.
 `src/commands/mcp-instructions.test.ts` checks the division, and
 `src/skills-packaging.test.ts` enforces exact guide/skill parity.
-CLI code/package skills express equivalent common policy
-independently with CLI spelling; they do not require the MCP skill. This is
+The retrieval workflow is authored once in `packages/mcp/src/mcp/workflow.ts`.
+The guide renders it with MCP tool names, and `bun run plugins:generate`
+renders it with CLI commands into the workflow section of
+`skills/githits-code/SKILL.md`, located by its fixed first and last lines.
+The CLI rendering is byte-identical to the benchmarked skill, including line
+wrapping and rule order; a test pins the skill's SHA-256. The MCP rendering
+unwraps the same rules and leads with the research rule as its own sentence.
+`plugins:check` and `scripts/generate-skill-workflow.test.ts` reject drift.
+Wording, order and layout changes have measurably changed agent cost, so
+change workflow text only with a paired benchmark run. Other CLI code/package policy is
+expressed independently with CLI spelling; the CLI skills do not require the
+MCP skill. This is
 guidance, not a host-enforced loading-order guarantee. Inspect actual execution
 when evaluating compliance.
 
@@ -170,7 +184,8 @@ native adapters until their consumers have migrated to the portable format.
 | Claude Code | `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Codex | `.codex-plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | Gemini CLI | `gemini-extension.json` | Hosted Streamable HTTP through `httpUrl` at `https://mcp.githits.com` |
-| Google Antigravity | `plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Google Antigravity | `.antigravity-plugin/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
+| Antigravity Marketplace | `plugins/antigravity/plugin.json` + `mcp_config.json` | Hosted Streamable HTTP through `serverUrl` at `https://mcp.githits.com` |
 | VS Code/GitHub Copilot OpenPlugin | `.plugin/plugin.json` + `.mcp.json` | Hosted Streamable HTTP at `https://mcp.githits.com` |
 | MCP registry | `server.json` | Hosted remote and version-pinned npm stdio |
 
@@ -179,7 +194,8 @@ native remote field. Direct `githits init` configuration remains a separate
 path: interactive setup defaults to hosted MCP plus its one-skill guidance
 subset. The explicit local-first profile uses stdio where supported and hosted
 MCP for Cursor. Claude Desktop links to the GitHits Claude directory. Claude
-Code and Gemini retain obsolete plugin/extension cleanup before adding the
+Code user setup reuses an enabled GitHits plugin's hosted server and never
+removes plugins. Gemini retains obsolete extension cleanup before adding the
 selected user transport. Plugin payloads retain their four-skill contract.
 
 The hosted server lives in the separate `remote-mcp` repository. It consumes a
@@ -191,10 +207,11 @@ to that behavior reach plugin and extension clients only after the package is
 released, the remote dependency is updated, and the hosted server is deployed.
 
 The repository root is the portable Agent Plugin root and also a native
-Antigravity plugin directory. `plugin.json` is the shared Agent Plugins manifest
-and Antigravity marker. Portable clients load the hosted remote MCP from
-`mcp.json`; Antigravity retains `mcp_config.json` with its native `serverUrl`
-field. Both formats discover the same four canonical root skills. Direct CLI
+Antigravity plugin directory. `plugin.json` is the shared Agent Plugins
+manifest; Antigravity reads `.antigravity-plugin/plugin.json` instead (see
+[Antigravity Marketplace](#antigravity-marketplace)). Portable clients load the
+hosted remote MCP from `mcp.json`; Antigravity uses `mcp_config.json` with its
+native `serverUrl` field. Both formats discover the same four canonical root skills. Direct CLI
 setup writes the current global `~/.gemini/config/mcp_config.json` or workspace
 `.agents/mcp_config.json` path using the selected local/remote entry.
 
@@ -212,18 +229,72 @@ The first-party Claude marketplace entry uses `source: "git-subdir"` with the
 public HTTPS Git URL and `path: "plugins/claude"`. This preserves installation
 from a standalone marketplace file, including the one shipped in the npm
 package, without needing another copy of the payload in npm. Claude installs
-only this generated folder. It contains no `package.json`, lockfile, workspace packages,
-or symlinks. The root Claude manifest remains available for existing root-based
-consumers. Other hosts retain their existing root layout.
+only this generated folder. It contains no workspace packages or symlinks. The
+root Claude manifest remains available for existing root-based consumers. Other
+hosts retain their existing root layout.
 
-The generator copies the canonical skills and references byte-for-byte and
-renders the plugin README. Edit the generator or canonical inputs, never the
-files under `plugins/claude`. Both generation and `plugins:check` reject
+The Claude CLI skills run a pinned GitHits CLI. The generator renders
+`plugins/claude/package.json` with one exact `githits` dependency on the root
+package version and rewrites `githits@latest` to that version in the Claude
+copies of the skills; other hosts keep `@latest`, because their users update
+skills manually. `plugins/claude/package-lock.json` fixes `githits` and every
+dependency by npm registry source and sha512 integrity, with no install
+scripts. Claude Code installs it, with install scripts disabled, when the plugin
+is installed or updated. `plugins:check` validates the lock offline
+(`scripts/claude-plugin-lock.ts`); generation only warns while a release bump
+waits for its lock. `scripts/generate-claude-plugin-lock.ts --source registry`
+locks a published version. A release locks its own tarball before publication;
+see [Claude plugin lock](./release-process.md#claude-plugin-lock).
+
+The generator copies the canonical skills and references byte-for-byte, except
+for that version pin, and renders the plugin README. Edit the generator or canonical inputs, never the
+files under `plugins/claude` or `plugins/antigravity`. Both generation and `plugins:check` reject
 unexpected payload files; remove obsolete generated files explicitly when
 removing or renaming canonical inputs. Checks also detect stale copied content.
 
 The obsolete standalone Claude and Gemini repositories are migration-only. They
 must be archived after legacy installation migration is verified.
+
+## Antigravity Marketplace
+
+`plugins/antigravity/` is the native Antigravity plugin that Google packages for
+the Antigravity Marketplace partner catalog. The generator writes it from the
+same inputs as the other manifests: `plugin.json` (Antigravity schema, with the
+Marketplace fields `displayName`, `logo`, `suggestedPrompts` and `author`),
+`mcp_config.json` for the hosted server, a `README.md` that the Marketplace shows
+before installation, `assets/logo.svg` (the brand icon with about 10% padding
+and rounded corners, legible on light and dark themes), `LICENSE`, and
+byte-identical copies of the four canonical skills. It holds no repository
+guidance files, so `agy plugin validate --strict plugins/antigravity` reports no
+finding; CI runs that check with a pinned, checksum-verified Linux `agy`.
+
+The repository root stays a multi-tool plugin root for direct installs.
+Antigravity reads the root's `.antigravity-plugin/plugin.json`, the same
+manifest with the logo path `plugins/antigravity/assets/logo.svg`, instead of
+the root `plugin.json`, which keeps the Agent Plugins schema for other clients.
+That schema allows no `displayName`, `logo` or `suggestedPrompts`, and
+Antigravity ignores them under `extensions`. The root loads natively with
+`mcp_config.json`, the four skills and the hosted server. Its warnings are the
+multi-tool ones the guide permits: `AGENTS.md`, `GEMINI.md`, `.mcp.json`,
+`mcp.json` and the shadowed root `plugin.json`. A separate payload keeps the
+Marketplace bundle to the plugin's own files instead of the whole repository.
+
+Listing: submit the partner intake form linked from
+[Build plugins](https://antigravity.google/docs/build-plugins/#publish-to-the-antigravity-marketplace),
+naming `plugins/antigravity` in this repository as the plugin directory. Google
+builds and hosts its own zip, pinned by version and sha256 in the partner
+catalog (`https://www.gstatic.com/antigravity/plugins-partners/marketplace.json`).
+A release here reaches Marketplace users only when Google rebuilds that zip, so
+check the catalog's `version` for `githits` after a release that changes the
+payload, and ask the Google contact from the intake reply to rebuild it.
+
+Sign-in uses the hosted server's OAuth discovery. Antigravity registers its own
+client through dynamic client registration. If the authorization server
+restricts redirect URIs at registration, it must accept both
+`https://antigravity.google/oauth-callback` (App, CLI and IDE) and
+`https://antigravity.google.com/oauth/callback` (Remote Agents). Before the
+intake form, install the payload with `agy plugin install` and complete a
+browser sign-in.
 
 ## Validation
 
@@ -233,7 +304,8 @@ The v0.38.1 repository-root submission was blocked with
 `COMPONENT_PATH_IN_NODE_MODULES` findings on `package.json` and `bun.lock`:
 the monorepo workspace dependencies do not meet the directory's install policy.
 This supersedes the earlier decision to retain the root submission. Submit
-`plugins/claude` so the plugin does not carry the CLI's dependency install.
+`plugins/claude` so the plugin does not carry the monorepo's workspace
+dependencies; it installs only the pinned CLI from its lock.
 
 The [directory checklist](https://claude.com/docs/plugins/pre-submission-checklist)
 allows a plugin subfolder, requires regular files for loaded components and a

@@ -1,17 +1,27 @@
 use githits_tools::{
-    SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchOutcome,
+    Format, SearchApi, SearchError, SearchGroup, SearchInput, SearchObservation, SearchOutcome,
     SearchRequest, SearchStatusInput, SearchSyntax, SearchTextOptions,
 };
 use serde_json::{Value, json};
 
-struct Api(Value);
+struct Api(Value, bool);
+
+impl Api {
+    fn check_groups(&self, groups: &[SearchGroup]) {
+        assert_eq!(groups.contains(&SearchGroup::ResultsWithHighlights), self.1);
+        assert!(groups.contains(&SearchGroup::DocumentationPreview));
+        assert!(groups.contains(&SearchGroup::Read));
+        assert!(groups.contains(&SearchGroup::LocatorDetails));
+    }
+}
 
 impl SearchApi for Api {
     async fn search(
         &self,
         _request: &SearchRequest,
-        _groups: &[SearchGroup],
+        groups: &[SearchGroup],
     ) -> Result<SearchObservation, SearchError> {
+        self.check_groups(groups);
         Ok(serde_json::from_value(self.0.clone()).unwrap())
     }
 
@@ -19,8 +29,9 @@ impl SearchApi for Api {
         &self,
         _search_ref: &str,
         _wait_timeout_ms: u32,
-        _groups: &[SearchGroup],
+        groups: &[SearchGroup],
     ) -> Result<SearchObservation, SearchError> {
+        self.check_groups(groups);
         Ok(serde_json::from_value(self.0.clone()).unwrap())
     }
 }
@@ -31,7 +42,11 @@ async fn start(observation: Value, target: &str, lane: &str) -> SearchOutcome {
     input
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&Api(observation), SearchSyntax::Mcp)
+        .run(
+            &Api(observation, false),
+            Format::Text,
+            SearchTextOptions::default(),
+        )
         .await
         .unwrap()
 }
@@ -44,7 +59,11 @@ async fn status(observation: Value) -> SearchOutcome {
     input
         .prepare(SearchSyntax::Mcp)
         .unwrap()
-        .run(&Api(observation), SearchSyntax::Mcp)
+        .run(
+            &Api(observation, false),
+            Format::Text,
+            SearchTextOptions::default(),
+        )
         .await
         .unwrap()
 }
@@ -88,7 +107,7 @@ async fn active_and_terminal_observations_produce_distinct_recovery() {
     });
     let active = status(observation.clone()).await;
     let mcp = active.text(SearchTextOptions::default());
-    assert!(mcp.starts_with("No results available yet.\n  Requested target is being indexed; no current snapshot is available yet."));
+    assert!(mcp.starts_with("No results available yet.\nRequested target is being indexed; no current snapshot is available yet."));
     assert!(
         mcp.ends_with(r#"search_status search_ref="fixture/with space" wait_timeout_ms=30000"#)
     );
@@ -311,6 +330,29 @@ async fn search_keeps_raw_evidence_when_no_ref_can_be_replayed() {
 }
 
 #[tokio::test]
+async fn unresolved_package_keeps_requested_repository_alongside_hosted_docs() {
+    let target = "npm:example@999.0.0";
+    let mut source = row("code", target, "unresolvable", 0);
+    source["target_resolution"] = json!({
+        "requested":{"registry":"npm","package_name":"example","version":"999.0.0"},
+        "resolved_requested":{"repo_url":"https://github.com/x/y","version":"999.0.0"},
+        "freshness":"unavailable"
+    });
+    let mut docs = row("docs", target, "current", 1);
+    docs["target_resolution"] = json!({"freshness":"current"});
+    let outcome = start(json!({
+        "completed":true,"selected_fields":["results","sources"],"query_warnings":[],
+        "result":{"query":"router","query_warnings":[],"sources":["code","docs"],"page":{"offset":0,"limit":10,"returned":1,"has_more":false},
+        "partial_results":true,"source_status":[source,docs],"results":[{
+            "id":"hit","result_type":"documentation","target_label":target,"locator":{"source_url":"https://example.test/guide"}
+        }]}
+    }),target,"code").await;
+    let text = outcome.text(SearchTextOptions::default());
+    assert!(text.contains("\nRequested: github:x/y\n"), "{text}");
+    assert!(text.contains("unresolved: code"), "{text}");
+}
+
+#[tokio::test]
 async fn partial_hosted_coverage_stays_visible_beside_repository_provenance() {
     let repo = "https://github.com/example/project";
     let sha = "d591bfa00123456789abcdef0123456789abcdef0";
@@ -474,11 +516,15 @@ async fn indexing_requested_ref_does_not_hide_stale_source_or_tab_matches() {
  "repository_evidence":{"matched_source":{"start_line":7,"end_line":7,"lines_omitted_before":false,"lines_omitted_after":false,"match_spans_truncated":false,
  "lines":[{"line_number":7,"text":"\tfn\trouter","highlights":[[4,10]],"prefix_truncated":false,"suffix_truncated":false}]}}});
     let result=status(json!({"completed":false,"status":"indexing","search_ref":"fixture/with space","selected_fields":[],"query_warnings":[],
+ "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":20,"query":"router","sources":["code"],"requested_sources":["code"],
+ "requested_targets":[],"filters":{},"targets":[{"requested":"npm:demo@2","freshness":"pending","available_versions":[],"available_refs":[],"suggested_refs":[],
+ "target_resolution":{"freshness":"indexing","freshness_reason":"no_current_fallback"}}]},
  "result":{"query":"router","query_warnings":[],"sources":["code"],"page":{"offset":0,"limit":1,"returned":1,"has_more":false},"results":[hit],"partial_results":true,"source_status":[source]}})).await;
     let text = result.text(SearchTextOptions {
         color: true,
         ..SearchTextOptions::default()
     });
+    assert!(!text.contains("no current snapshot"), "{text}");
     assert!(
         text.contains("github:x/y@12345678")
             && text.contains("committed 2026-04-04")
@@ -587,7 +633,20 @@ async fn coalesced_estimate_cannot_hide_a_distinct_requested_commit_or_retry() {
     "resolved_requested":{"repo_url":"https://github.com/x/y","commit_sha":"0123456780","committed_at":"2026-03-01T10:00:00Z"}}
     },{"requested":"npm:demo@2","freshness":"pending","available_versions":[{"version":"1","ref":"v1"}],"available_refs":[],"suggested_refs":[]}]}
     });
-    let text = status(observation).await.text(SearchTextOptions {
+    let outcome = status(observation).await;
+    let narrow = outcome.text(SearchTextOptions {
+        width: 22,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        narrow
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .contains("Requested: github:x/y@01234567 (committed 2026-03-01, observed HEAD)"),
+        "{narrow}"
+    );
+    let text = outcome.text(SearchTextOptions {
         width: 128,
         ..SearchTextOptions::default()
     });
@@ -644,5 +703,77 @@ async fn preview_removes_matching_markdown_headings_only() {
         });
         let (_, body) = text.split_once(&format!(" - {title}")).unwrap();
         assert_eq!(body.trim_start_matches('\n'), expected);
+    }
+}
+
+#[tokio::test]
+async fn requested_ref_preserves_unicode_and_wraps_only_continuations() {
+    let mut source = row("code", "github:x/y", "unresolvable", 0);
+    source["target_resolution"] = json!({"freshness":"unavailable","resolved_requested":{"repo_url":"https://github.com/x/y","git_ref":"release candidate"}});
+    let observation = json!({
+        "completed":true,"selected_fields":[],"query_warnings":[],
+        "result":{"query":"q","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},"partial_results":false,"source_status":[source]}
+    });
+    let text = status(observation).await.text(SearchTextOptions {
+        width: 24,
+        ..SearchTextOptions::default()
+    });
+    assert!(
+        text.contains("\nRequested:\n  github:x/y@release candidate"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn preparing_alias_replaces_sha_less_tag_for_a_source_lane() {
+    let mut source = row("code", "npm:demo@1", "indexing", 0);
+    source["target_resolution"] = json!({"freshness":"indexing","requested":{"registry":"npm","package_name":"demo","version":"1"},"resolved_requested":{"repo_url":"https://github.com/x/y","git_ref":"v1"}});
+    let observation = json!({
+        "completed":false,"status":"indexing","search_ref":"fixture","selected_fields":[],"query_warnings":[],
+        "progress":{"targets_ready":0,"targets_total":1,"elapsed_ms":20,"query":"q","sources":["code"],"requested_sources":["code"],"requested_targets":[],"filters":{},"targets":[],
+        "indexing_estimates":[{"kind":"repository","targets":["npm:demo@1"],"repo_url":"https://github.com/x/y","commit_sha":"0123456789"}]},
+        "result":{"query":"q","query_warnings":[],"sources":["code"],"results":[],"page":{"offset":0,"limit":10,"returned":0,"has_more":false},"partial_results":true,"source_status":[source]}
+    });
+    let text = status(observation).await.text(SearchTextOptions::default());
+    assert!(text.contains("Requested: npm:demo@1"), "{text}");
+    assert_eq!(text.matches("Requested:").count(), 1, "{text}");
+}
+
+#[tokio::test]
+async fn start_and_status_request_title_highlights_only_for_color_or_json() {
+    for (format, syntax, color, highlights) in [
+        (Format::Text, SearchSyntax::Mcp, false, false),
+        (Format::Text, SearchSyntax::Cli, false, false),
+        (Format::Text, SearchSyntax::Cli, true, true),
+        (Format::Json, SearchSyntax::Mcp, false, true),
+        (Format::Json, SearchSyntax::Cli, false, true),
+    ] {
+        let options = SearchTextOptions {
+            syntax,
+            color,
+            ..Default::default()
+        };
+        let api = Api(
+            json!({"completed":false, "search_ref":"fixture", "status":"searching",
+            "query_warnings":[], "selected_fields":[]}),
+            highlights,
+        );
+        let input: SearchInput =
+            serde_json::from_value(json!({"query":"router","target":"npm:express"})).unwrap();
+        input
+            .prepare(syntax)
+            .unwrap()
+            .run(&api, format, options)
+            .await
+            .unwrap();
+        SearchStatusInput {
+            search_ref: "fixture".into(),
+            wait_timeout_ms: None,
+        }
+        .prepare(syntax)
+        .unwrap()
+        .run(&api, format, options)
+        .await
+        .unwrap();
     }
 }

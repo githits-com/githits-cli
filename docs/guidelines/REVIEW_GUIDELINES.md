@@ -39,6 +39,8 @@ Checklist for reviewing code changes in githits-cli.
 - [ ] Implementation docs updated if needed
 - [ ] `AGENTS.md` updated if agent-facing patterns change
 - [ ] Notable changes add an independent valid `changes/` fragment with every public artifact's pending bump
+- [ ] The fragment reads as a finished public release note, without internal service names or deployment steps
+- [ ] Pending fragments that mention the changed commands, tools or messages are still true
 - [ ] Feature pull requests do not edit `CHANGELOG.md`
 - [ ] Historical changelog sections are unchanged unless a minimal edit corrects a blatant factual error
 
@@ -46,7 +48,7 @@ Checklist for reviewing code changes in githits-cli.
 
 - [ ] A request to audit, prepare, create, cut, or release a version does not authorize merging or enabling auto-merge
 - [ ] The release PR is merged only with separate, explicit human approval given after the release PR exists and identifying that PR
-- [ ] Earlier release requests are not treated as merge approval, and the agent stops after opening the PR to report its URL and check status
+- [ ] Earlier release requests are not treated as merge approval, and the agent stops after opening the PR and pushing its preparation fixes (such as the CI-attached Claude plugin lock) to report its URL and check status
 
 ## Build & Lint
 

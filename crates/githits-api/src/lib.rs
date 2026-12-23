@@ -101,6 +101,8 @@ pub enum ApiError {
     TermsAcceptanceRequired(Box<PublicProblem>),
     #[error("Package not found.")]
     PackageNotFound,
+    #[error("Package withdrawn from the registry.")]
+    RegistryWithdrawn { detail: Option<String> },
     #[error("Version not found.")]
     VersionNotFound {
         available_versions: Vec<String>,
@@ -125,6 +127,9 @@ pub enum ApiError {
     },
     #[error("The public API request timed out.")]
     Timeout,
+    /// The configured request deadline elapsed locally, distinct from a gateway timeout.
+    #[error("The public API request timed out.")]
+    RequestDeadline(Duration),
     /// OAuth could not complete after the public API rejected its bearer token.
     #[error("{message}")]
     AuthenticationRefreshTimeout {
@@ -155,6 +160,31 @@ pub enum ApiError {
     Connect,
 }
 
+#[derive(Deserialize)]
+struct PackageProblem {
+    code: String,
+    detail: Option<String>,
+    reason: Option<String>,
+    #[serde(default)]
+    available_package_versions: Vec<String>,
+    latest_version: Option<String>,
+    retryable: Option<bool>,
+}
+
+fn validate_package_identity(registry: &str, name: &str) -> Result<(), ApiError> {
+    // The URL library drops dot segments rather than encoding them.
+    if [registry, name]
+        .into_iter()
+        .any(|value| matches!(value, "" | "." | ".."))
+    {
+        return Err(ApiError::InvalidRequest {
+            code: None,
+            detail: None,
+        });
+    }
+    Ok(())
+}
+
 impl ApiError {
     fn from_response(status: StatusCode, bytes: &[u8], retry_after_seconds: Option<u64>) -> Self {
         if status == StatusCode::FORBIDDEN {
@@ -167,17 +197,18 @@ impl ApiError {
                 _ => Self::Forbidden,
             };
         }
-        #[derive(Deserialize)]
-        struct Problem {
-            code: String,
-            detail: Option<String>,
-            #[serde(default)]
-            available_package_versions: Vec<String>,
-            latest_version: Option<String>,
-            retryable: Option<bool>,
-        }
+        Self::from_package_problem(
+            status,
+            serde_json::from_slice(bytes).ok(),
+            retry_after_seconds,
+        )
+    }
 
-        let problem = serde_json::from_slice::<Problem>(bytes).ok();
+    fn from_package_problem(
+        status: StatusCode,
+        problem: Option<PackageProblem>,
+        retry_after_seconds: Option<u64>,
+    ) -> Self {
         let retryable = problem
             .as_ref()
             .and_then(|problem| problem.retryable)
@@ -191,6 +222,13 @@ impl ApiError {
             401 => Self::Unauthenticated,
             404 => match problem {
                 Some(problem) => match problem.code.as_str() {
+                    "PACKAGE_NOT_FOUND"
+                        if problem.reason.as_deref() == Some("registry_withdrawn") =>
+                    {
+                        Self::RegistryWithdrawn {
+                            detail: problem.detail,
+                        }
+                    }
                     "PACKAGE_NOT_FOUND" => Self::PackageNotFound,
                     "VERSION_NOT_FOUND" => Self::VersionNotFound {
                         available_versions: problem.available_package_versions,
@@ -350,12 +388,7 @@ impl ApiClient {
 
     async fn get_package(&self, request: PackageRequest<'_>) -> Result<PackageInfo, ApiError> {
         let url = self.package_url(request.registry, request.name, None)?;
-        let fields = request
-            .groups
-            .iter()
-            .map(|group| group.selector())
-            .collect::<Vec<_>>()
-            .join(",");
+        let fields = request.fields();
         let mut http_request = self.http.get(url.clone());
         if !fields.is_empty() {
             http_request = http_request.query(&[("fields", fields)]);
@@ -378,16 +411,7 @@ impl ApiClient {
         name: &str,
         operation: Option<&str>,
     ) -> Result<Url, ApiError> {
-        // The URL library drops dot segments rather than encoding them.
-        if [registry, name]
-            .into_iter()
-            .any(|value| matches!(value, "" | "." | ".."))
-        {
-            return Err(ApiError::InvalidRequest {
-                code: None,
-                detail: None,
-            });
-        }
+        validate_package_identity(registry, name)?;
         self.url(
             ["v1", "packages", registry, name]
                 .into_iter()
@@ -439,7 +463,15 @@ impl ApiClient {
         token: BearerToken,
     ) -> Result<ApiResponse, ApiError> {
         let start = Instant::now();
-        let response = self.authorized_request(request, &token).send().await;
+        let request = self
+            .authorized_request(request, &token)
+            .build()
+            .map_err(|_| ApiError::Network)?;
+        let deadline = request
+            .timeout()
+            .copied()
+            .unwrap_or(DEFAULT_REQUEST_TIMEOUT);
+        let response = self.http.execute(request).await;
         let mut status = None;
         let mut retry_after_seconds = None;
         let mut bytes = Vec::new();
@@ -472,7 +504,22 @@ impl ApiClient {
                 retry_after_seconds,
                 bytes,
             }),
+            // Retain only rejections we can classify from the status alone.
+            // A 401 can require provider reconnection or a new GitHits sign-in.
+            Err(_)
+                if let Some(rejection) =
+                    status.filter(|s| matches!(s.as_u16(), 400 | 422 | 429)) =>
+            {
+                Ok(ApiResponse {
+                    status: rejection,
+                    bytes: Vec::new(),
+                    retry_after_seconds,
+                })
+            }
             Err(error) if error.is_connect() => Err(ApiError::Connect),
+            Err(error) if error.is_timeout() && start.elapsed() >= deadline => {
+                Err(ApiError::RequestDeadline(deadline))
+            }
             Err(error) if error.is_timeout() => Err(ApiError::Timeout),
             Err(_) => Err(ApiError::Network),
         }
@@ -562,12 +609,36 @@ impl GrepApi for ApiClient {
         let timeout = grep_timeout(request.wait_timeout_ms, request.cursor.as_deref());
         let url = self.url(["v1", "grep"])?;
         let http_request = self.http.post(url.clone()).timeout(timeout).json(&request);
+        let http_request = if request.fields.is_empty() {
+            http_request
+        } else {
+            let fields = request
+                .fields
+                .iter()
+                .map(|field| match field {
+                    GrepGroup::ResolutionDetails => "resolution_details",
+                    GrepGroup::PathWarnings => "path_warnings",
+                    GrepGroup::IndexingEstimates => "indexing_estimates",
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            http_request.query(&[("fields", fields)])
+        };
         let response = self.send(http_request, "POST", url.path()).await?;
         if response.status.is_success() {
-            return serde_json::from_slice(&response.bytes)
-                .map_err(|_| ApiError::MalformedResponse.into());
+            let page: GrepResponse =
+                serde_json::from_slice(&response.bytes).map_err(|_| ApiError::MalformedResponse)?;
+            if request.fields.iter().any(|field| match field {
+                GrepGroup::ResolutionDetails => page.target_resolutions.is_none(),
+                GrepGroup::PathWarnings => page.path_warnings.is_none(),
+                GrepGroup::IndexingEstimates => page.indexing_estimates.is_none(),
+            }) {
+                return Err(ApiError::MalformedResponse.into());
+            }
+            return Ok(page);
         }
-        let problem = response.public_problem(|problem: &mut GrepProblem| &mut problem.common)?;
+        let problem =
+            response.public_problem(|problem: &mut GrepProblem| &mut problem.repository.common)?;
         Err(Box::new(problem).into())
     }
 }
@@ -655,6 +726,17 @@ mod tests {
     }
 
     pub(super) async fn stalled_client(connect: bool) -> (ApiClient, tokio::task::JoinHandle<()>) {
+        stalled_response(
+            connect,
+            b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await
+    }
+
+    pub(super) async fn stalled_response(
+        connect: bool,
+        response: &'static [u8],
+    ) -> (ApiClient, tokio::task::JoinHandle<()>) {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -680,10 +762,7 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             if !connect {
                 socket.readable().await.unwrap();
-                socket
-                    .write_all(b"HTTP/1.1 503 Error\r\nContent-Length: 40\r\n\r\n{")
-                    .await
-                    .unwrap();
+                socket.write_all(response).await.unwrap();
             }
             socket.read_to_end(&mut vec![]).await.unwrap();
         });
@@ -702,6 +781,72 @@ mod tests {
             .unwrap_err();
         server.await.unwrap();
         error
+    }
+
+    #[tokio::test]
+    async fn stalled_example_does_not_infer_auth_or_not_found_from_status() {
+        for response in [
+            &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 40\r\n\r\n{"[..],
+            &b"HTTP/1.1 404 Not Found\r\nContent-Length: 40\r\n\r\n{"[..],
+        ] {
+            let (api, server) = stalled_response(false, response).await;
+            let error = api
+                .generate_example(&ExampleRequest {
+                    query: "fixture".into(),
+                    language: None,
+                    license_mode: None,
+                })
+                .await
+                .unwrap_err();
+            server.await.unwrap();
+            assert!(matches!(error, ExampleError::Api(ApiError::Timeout)));
+        }
+    }
+
+    #[tokio::test]
+    async fn partial_advisory_rejection_keeps_the_http_status_and_delay() {
+        use crate::advisory::{AdvisoryApi, AdvisoryError, AdvisoryRequest};
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let result = api.advisory(AdvisoryRequest::new("fixture").unwrap()).await;
+        server.await.unwrap();
+        assert!(matches!(
+            result,
+            Err(AdvisoryError::Http {
+                status: 429,
+                retry_after_seconds: Some(17)
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn throttled_example_keeps_retry_after_when_the_body_stalls() {
+        let (api, server) = stalled_response(
+            false,
+            b"HTTP/1.1 429 Rate Limited\r\nRetry-After: 17\r\nContent-Length: 40\r\n\r\n{",
+        )
+        .await;
+        let error = api
+            .generate_example(&ExampleRequest {
+                query: "fixture".into(),
+                language: None,
+                license_mode: None,
+            })
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(
+            matches!(
+                error,
+                ExampleError::Api(ApiError::RateLimited {
+                    retry_after_seconds: Some(17)
+                })
+            ),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
@@ -761,7 +906,7 @@ mod tests {
         let request = client.http.get(url).timeout(Duration::from_secs(1));
         assert!(matches!(
             client.send(request, "GET", "/").await,
-            Err(ApiError::Timeout)
+            Err(ApiError::RequestDeadline(duration)) if duration == Duration::from_secs(1)
         ));
         assert_eq!(*events.lock().unwrap(), [(Some(200), 7)]);
         timeout(Duration::from_secs(5), server)

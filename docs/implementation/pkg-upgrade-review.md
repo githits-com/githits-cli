@@ -16,7 +16,7 @@ inputs; both use the same formatter with color and width as inputs.
 - `src/commands/pkg/upgrade-review.ts`: CLI addressing and flags.
 - `packages/mcp/src/tools/package-upgrade-review.ts`: MCP arguments and handler.
 - `packages/mcp/src/shared/package-upgrade-review-request.ts`: shared validation
-  and tier/view selection; `changelog-changes.ts` also serves standalone changelog.
+  and evidence selection; `changelog-changes.ts` also serves standalone changelog.
 - `packages/core-internal/src/services/package-intelligence-service.ts`: aggregate
   query, statement projection/protocol validation and collection.
 - `packages/mcp/src/shared/package-upgrade-review-response.ts`: upgrade envelope
@@ -28,12 +28,13 @@ behavior changes only after adopting a released `@githits/mcp` and deploying it.
 
 ## Release support
 
-Each initial review requests `lifecycle.current` and `lifecycle.target`
-alongside the reviewed versions. Statement continuations omit both. No
-additional package lookup is needed. A fresh end-of-life status with a date
+Each review requests `lifecycle.current` and `lifecycle.target`
+alongside the reviewed versions. No
+additional package lookup is needed. A fresh end-of-life status, dated or undated,
 triggers one warning naming the affected side or both. Text includes the
-other side for comparison, even if unconfirmed. Stale dates and disputes
-remain qualified. Supported and unmapped pairs stay quiet in compact text.
+other side for comparison, even if unconfirmed. Only known end dates are printed.
+Compact text shares a common source and dates stale observations. Stale reports and disputes remain qualified.
+Supported and unmapped pairs stay quiet in compact text.
 A mapped line with an explicit `SCHEDULE_UNAVAILABLE` gap identifies the
 unavailable schedule and its source without asserting an end date. Missing
 registry deprecation metadata alone produces no notice. A verbose batch prints
@@ -61,10 +62,15 @@ githits pkg upgrade-review npm:express@5.0.0..5.2.1 --changes all --json
 ```
 
 Batch CLI uses repeatable `--package <registry>:<name>@<current>..<target>`.
-MCP accepts either `registry`, `package_name`, `current_version`, `target_version`
-or `packages[]` containing those fields. Single and batch addressing are mutually
-exclusive. The shared builder removes blank batch rows and rejects more than
-30 upgrades before any service call. Go versions accept either spelling and
+MCP accepts one of three forms: a single-package `target`, either unversioned
+with `from` and `to` (the `code_diff` vocabulary) or a range such as
+`npm:zod@4.3.6..4.4.3` (the `pkg_changelog` vocabulary); `registry`, `package_name`,
+`current_version`, `target_version`; or `packages[]` containing those fields.
+The forms are mutually exclusive, and blank batch rows do not count as a batch.
+The shared builder removes blank batch rows and rejects more than 30 upgrades
+before any service call. A version-not-found retry action rewrites the failing
+`from` or `to` for the unversioned target form, and the range for the range
+form. Go versions accept either spelling and
 normalize to canonical lowercase `v`; other registries reject tag-style `v`
 except Swift.
 
@@ -83,32 +89,97 @@ Transitive security defaults on; `--no-transitive-security` or
 off; `--dependency-issues` / `include_dependency_issues: true` selects it.
 `--min-severity` / `min_severity` accepts low, medium, high or critical; low is
 unfiltered, while the other values map to CVSS 4, 7 and 9.
+For active filters, label direct and transitive counts as matches. Identify
+the current or target release when only one side has no matches, and preserve
+an explicit affected status even at zero matches. Incomplete dependency
+checks qualify zeroes as no confirmed matches. Explain how to include
+lower ratings and unrated findings. Compact JSON reports the threshold under
+`checks.minSeverity` and verbose JSON echoes active thresholds under
+`filter.minSeverity`. A target advisory with only a severity label ranks at
+the lower bound of its band without adding a numeric score to text or JSON.
 
-### Detailed statement filters
+### Statement filters
 
 CLI `--changes <view>` and MCP `changes` share these meanings:
 
-| Selection | Backend tiers | Evidence shown |
+| Selection | Backend selection | Evidence shown |
 | --- | --- | --- |
-| Omitted or blank: `focused` | Unfiltered | Action, knowledge, oversize and unassessed statements |
-| `actionable` | MUST_ACT | Includes uncertain action labels |
-| `important` | MUST_ACT, SHOULD_KNOW | Action and knowledge labels, including uncertain ones |
-| `all` | Unfiltered | Every parsed statement, including no impact and null classification |
+| Omitted or blank: `focused` | FOCUSED | Action, knowledge, oversize and unassessed statements |
+| `actionable` | ACTIONABLE | Includes uncertain action labels |
+| `important` | IMPORTANT | Action and knowledge labels, including uncertain ones |
+| `all` | ALL | Every parsed statement, including no impact and null classification |
 
 Input is trimmed and lowercased; invalid values fail locally. `focused` is
 output metadata, not an accepted explicit filter. Standalone `pkg changelog`
 continues to default to `all`; the explicit filter meanings are identical.
-The API excludes null classifications under any tier filter. Focused fetches
-unfiltered pages and the shared response drops only classified NO_IMPACT items.
-Its matching count describes the retained selection. Explicit tier filters still
-apply on the backend.
+The backend excludes only `NO_IMPACT` in focused mode. Both null classifications
+(unassessed) and oversized `UNCLASSIFIED` statements remain visible. Actionable
+and important include only their named tiers. Coverage always spans the range.
 
-Filters limit detailed quotes only. Whole-range security, classification counters
+Filters affect matching totals, previews and detailed quotes. Whole-range security, classification counters
 and batch ranking do not change. Detailed text always names the effective
 selection and its exclusions. JSON always includes `statements.selection`, even
 for an implicit default, and echoes only an explicitly supplied filter in the
-top-level `filter.changes`. Compact batch text explains an explicit filter applies
-to detailed reports.
+top-level `filter.changes`.
+
+## Compact JSON for triage
+
+Text and JSON default to a summary. For automation that reads statement
+items, raw dependency changes, advisory lists, aliases or provenance, keep
+the same input and filters and request the detailed view explicitly.
+
+```sh
+githits pkg upgrade-review npm:express@3.21.2..4.21.2 --json
+githits pkg upgrade-review npm:express@3.21.2..4.21.2 --verbose --json
+```
+
+MCP callers use `format: "json", verbose: true` for the second form.
+Check `view === "summary"` before reading the compact shape. Older servers
+and detailed results omit this field. CLI and local MCP use the same
+projection. The hosted service must adopt the updated package and smoke
+checks before its defaults change. Split large verbose requests or use CLI
+JSON when a full MCP report would exceed client transport limits.
+
+The compact envelope has `summary`, optional `filter`, ordered `reviews`
+(including duplicates) and effective `checks` with `transitiveSecurity`,
+`dependencyIssues` and `minSeverity`. Each review keeps package identity,
+both versions, delta, lifecycle by side, available migration guides and
+structured `unknownDetails`. Only older injected providers without structured
+warnings retain their `unknowns` strings. Missing values differ from measured zeroes.
+
+- `security.current` and `security.target` carry counts and assessment status.
+  `addedCount`, `fixedCount` and `notAddressedCount` count direct deltas.
+  Up to two confirmed `targetExamples` include reported fixes and links.
+  Each example can include `summary`, the advisory title shown beneath its
+  ID in compact text. Both runtimes normalize whitespace, remove terminal
+  controls and omit empty or placeholder titles. Titles longer than 140
+  Unicode code points end in `...` within that limit. Verbose preserves
+  the original summary. Compact GraphQL requests summaries only on target
+  advisories because the client ranks those rows before choosing two.
+  Compact text also selects target advisory reasons to explain reported fix
+  disagreements. Compact JSON omits them.
+  Transitive totals count packages. The three groups can overlap.
+  An incomplete advisory check or unresolved dependency graph adds `coverageIncomplete: true` to
+  `security.current`, `security.target` or `security.transitive`, including
+  when the affected count is zero. Absence of the flag makes no completeness
+  guarantee. Read assessment status, unknown counts and `unknownDetails`
+  together. Advisory IDs mentioned only in prose stay in the producer message.
+- `changelog.statements` holds `selection`, `matchingCount` and `totalCount`.
+  Single pairs add `changeExamples` and `omittedCount`. Whole-range
+  `riskCoverage` and analysis notices remain separate. Summary notices group
+  equal kinds and messages. Compact JSON also groups by generation reason.
+  `count`, `version` and `lastVersion` describe the
+  affected releases in source order. A retry addresses the target when affected
+  or the first affected release otherwise. Verbose preserves each notice.
+- `dependencyChanges.direct` counts added, changed and removed dependencies.
+  `compatibility` keeps up to ten peer constraint strings, the total, omitted
+  and note counts. Requested dependency issues retain totals and counts by
+  introduced category.
+
+The optional service method `packageUpgradeSummary` returns the reduced
+wire facts. Existing injected providers with only `packageUpgradeReview`
+receive a single detailed call and use the same summary projector.
+Service errors never trigger a second request.
 
 ## Backend operation and projections
 
@@ -117,17 +188,20 @@ vulnerability, changelog or dependency calls as a fallback. Missing fields,
 schema/deployment skew and resolver errors use normal package-intelligence
 protocol/error handling.
 
-The initial request sends the complete batch once, retaining the public maximum
-of 30. `changelogLimit: 20` bounds ordinary entry metadata, not statements.
-`changelog.statements(first: 100, offset: 0, tiers: ...)` covers the full range and
-filters before pagination. All matching pages are retrieved for detailed views.
+One request covers the ordered batch of 1 to 30 upgrades, including duplicates.
+Detailed views select `changelog.evidence(selection: $selection)` with one
+explicit `UpgradeEvidenceSelection!` for every review. Core aliases the result
+to `statements` to preserve the service and host envelopes. It requests
+`totalCount`, `matchingCount`, per-release `coverage` and typed `items` using
+ordinary GraphQL field selection. There is no page limit or continuation.
+`changelogLimit: 20` bounds ordinary entries only. `changelog.riskCoverage`
+and review-level `migrationGuides` are independent of evidence selection.
 
 | Host view | Selected changelog evidence |
 | --- | --- |
-| Compact multi-package text | Whole-range coverage/tier counters, source/fallback, entry totals; no statement pages or entry arrays |
-| Single text / verbose batch | Bounded statements, context, classification tier/kind/ambiguity, full assessment coverage and entry locator metadata |
-| JSON | Complete matching pages with uncut statement/context text, source positions, confidence and per-item model/formulation; ordinary entry bodies and metadata retained |
-| Continuation | One review identity and statement page/progress/coverage only |
+| Compact batches | Selected totals and release coverage, no item or entry arrays |
+| Compact single / verbose text | Bounded statements, context, classification tier/kind/ambiguity, full assessment coverage and entry locator metadata |
+| Verbose JSON | All matching items with uncut statement/context text, source positions, confidence and per-item model/formulation; ordinary entry bodies and metadata retained |
 
 Text does not fetch `fullText`, confidence, model or formulation. It omits
 ordinary note bodies and duplicate sampled previews.
@@ -135,56 +209,49 @@ Optional transitive security and dependency issues retain their existing request
 controls. Complexity counts directives conservatively; runtime omission does not
 prove a lower admission cost.
 
-Continuations are sequential, in original review order, with one package per
-aggregate request, `includeTransitiveSecurity: false` and `changelogLimit: 1`.
-They do not repeat summary, security, dependencies, riskCoverage or entry arrays.
-Zero is clamped to one by the backend, so it offers no smaller continuation.
-Duplicate reviews are retained; the client adds no deduplicating cache, fanout,
-retry loop, background job or snapshot mechanism.
-
 ## Completeness and consistency
 
-Both changelog paths share statement selection, schemas, normalization,
-page-progress validation and collection. Validate selected JSON evidence fields,
-page size at most 100, monotonic offsets, remaining/matching counts,
-`hasMore`/`nextOffset`, coverage membership, positions and backend source order.
-Filtered positions may have gaps; unfiltered retained positions are contiguous
-per version. Original `sourcePosition` may have gaps after suppression.
+Standalone changelog and upgrade review share statement fields, validation,
+normalization and source ordering. Only standalone changelog uses page progress
+and tolerates arriving labels between unfiltered pages.
 
-Upgrade coverage spans the full range and must not be compared with the sampled
-entry version list. Continuations must return the initial review's canonical
-identity. Complete collected selected tier/ambiguity counts must agree with
-whole-range counters; all mode additionally reconciles no-impact and assessment
-coverage.
+Core validates selected JSON fields, counts, coverage membership and ordered
+positions against the complete range, independently of sampled entries.
+Filtered positions may have gaps. All mode requires contiguous positions per
+version. Original `sourcePosition` may have gaps after suppression.
+Selected tier and ambiguity counts must agree with whole-range counters.
+Focused and all also reconcile assessment counts per release. Each omitted
+focused position must correspond to an assessed no-impact statement.
+Missing or inconsistent evidence fails validation. Compact triage leaves
+unrequested arrays absent.
 
-Upgrade review compares complete assessment coverage and total/matching counts
-between pages, including all mode, because its global counters came from the
-initial aggregate. Observed changes raise a retryable changed-evidence error
-with rerun guidance. Stable pages that disagree with those counters are malformed
-backend evidence, not a guessed retry condition. Selected fields missing from a
-successful response also fail validation. Omitted triage arrays remain absent;
-they are not fabricated empty evidence.
+The direct service retains its earlier unfiltered default and supports custom
+`statementTiers` subsets by filtering one complete ALL result when no named
+selection is supplied. CLI and MCP always supply their named selection.
+For injected MCP providers that only understand the original tier filter,
+the adapter still passes actionable and important tiers and removes no-impact
+statements from focused results.
 
-Standalone changelog all mode still tolerates labels arriving between pages and
-derives assessment coverage from collected statements. This migration does not
-change that behavior.
-
-The API uses current offsets, not an immutable snapshot. Coverage checks cannot
-detect every same-count source edit. A cold large all view may need a rerun after
-background classification settles; there is no automatic restart or guaranteed
-fixed latency. Background jobs can take seconds to a minute. Stored labels
+Background jobs can take seconds to a minute. Stored labels
 remain useful across classifier changes, so model/formulation can differ between
 items. Missing or unparseable notes are never evidence of no risk.
 
 ## Text evidence
 
-Security precedes Changes; compatibility, dependencies, dependency issues and
-unknowns retain their existing sections. Changes leads with whole-range confident
-and uncertain counts and classified/not-assessed/without-notes coverage. Versions
-and sources follow backend order, with authoritative URLs beside their bullets.
-There is no duplicate sampled-note dump or global numbered source table.
+Default text leads with the package and release pair. Preserve upstream
+support warnings, registry facts, direct exposure and assessment gaps even
+with zero confirmed findings. Include the unknown-advisory lookup when
+needed. Compact text keeps the before and after counts, omits zero deltas
+and labels incomplete coverage alongside the affected counts. Each confirmed
+target example has its own line. A single review with confirmed direct
+findings links to the target version through `pkg vulns` or `pkg_vulns`.
+For single pairs, show up to two matching changes. Give confident
+action labels priority over uncertain actions and then other matches.
+Retain producer order among selected items. Whole-range counts include
+uncertainty independently of the filter. Batch rows show original positions
+and omit quotes. Request one pair for a preview or use verbose for all matches.
 
-Statement tags preserve meaning without color:
+Detailed text uses these tags.
 
 - MUST_ACT: `[!behavior]`, or `[!]` when kind is absent.
 - SHOULD_KNOW: `[security fix]`, or `[should know]` when kind is absent.
@@ -198,7 +265,7 @@ uncertain action statements use full backend-bounded text. Compact non-action
 quotes use at most 240 Unicode characters and an explicit verbose expansion
 hint. `--verbose` / `verbose: true` expands all bounded quotes, batch reports and
 security/dependency examples. It does not fetch uncut text or original notes.
-Backend text/context truncation separately points to JSON full text.
+Backend text/context truncation separately requires verbose JSON for full text.
 
 The API deprecated the keyword heuristic in favour of classified changelog
 statements. Upgrade reviews no longer request or expose entry `signals`,
@@ -217,13 +284,15 @@ Compact batches show one triage row per review, sorted by whole-range confident
 MUST_ACT counts. Uncertain counts are separate and never a secondary ranking key;
 ties retain backend order. JSON order remains backend order. Rows retain target
 deprecation, security, compatibility, dependency and unknown facts.
-Compact triage uses the existing range totals to flag incomplete classification
-and suggest an exact changelog check for the target. Detailed text and JSON have
-per-release assessment and commit-generation evidence. They report exactly which
-analysis is incomplete and point to a retry for that release. An upstream note
-availability gap refers to evidence acquired for the request.
+Summary and verbose views retain available release-specific classification
+gaps, generation notices and retry targets. Both GraphQL and native REST
+supply generation evidence through statement coverage. Compact JSON carries
+the original generation reason in `changelog.analysis[].reason` and keeps
+distinct reason codes in separate groups. Both JSON views include
+`reviews[].latestVersion` when the registry reports it. Missing evidence cannot
+establish whether commit analysis ran.
 
-## JSON migration
+## Verbose JSON migration
 
 The top-level summary/reviews envelope and security, compatibility, dependency,
 unknown and ordinary entry facts remain. Deprecated keyword heuristic fields
@@ -240,7 +309,7 @@ interface UpgradeStatements {
   selection: "focused" | "actionable" | "important" | "all";
   count: number;          // items.length, after complete collection
   totalCount: number;     // all parsed retained statements, before filtering
-  matchingCount: number;  // matches before pagination
+  matchingCount: number;  // size of the complete selection
   items: Array<{
     version: string;
     position: number;
@@ -292,7 +361,7 @@ versionsWithoutNotes, versionsUnparseable, unitsNoImpact, itemsMustActConfident,
 itemsMustActAmbiguous, itemsShouldKnowConfident, itemsShouldKnowAmbiguous and
 itemsUnclassified. Each tier total is confident plus ambiguous. Remove
 `itemsOmitted`: it describes the deprecated 50-item backend risk API, not complete
-statement pages. Neither that old API nor a synthesized compatibility riskItems
+statement evidence. Neither that old API nor a synthesized compatibility riskItems
 array is selected or returned.
 
 This is a pending minor migration for both public 0.x artifacts. Consumers must
@@ -310,8 +379,7 @@ Reviews retain optional `migrationGuides` entries with `url` and `label` in JSON
 CLI and MCP text show one short link per guide, including informative labels,
 in detailed reports and compact batch triage. Empty or absent lists add no text.
 The backend owns guide selection for major-version crossings; the client never
-fetches guide content. The initial query requests guides in every output mode;
-statement continuation queries omit them.
+fetches guide content. The query requests guides in every output mode.
 
 Guide availability depends on stored migration-guide results on the backend.
 A dev check on 2026-10-26 rejected the full 30-review JSON projection with guides
@@ -322,16 +390,28 @@ on 2026-10-27 (PR #519). Release verification on 2026-10-29 also passed against
 production: a 30-entry Express 4.18.2-to-5.1.0 JSON batch with transitive security
 and dependency-issue evidence returned all 30 reviews with guide metadata.
 
+Both JSON views include `reviews[].security.bundledComponents` when the service
+reports bundled software with known advisories. A null result is normal and adds
+no output. An empty list means both checks finished without matching advisories.
+A null version list means unknown, while an empty list means no copy was found.
+Both text views show the target count first, followed by nonzero counts for
+fixed, added and unverified findings. These groups can overlap. Use
+`targetAffectedCount` directly for known target findings. It may be null or
+include findings that could not be classified as new or retained. Counts can
+overlap across components and must not be added to the package totals.
+
+The detailed query fetches each direct advisory list once and restores the
+equivalent JSON names locally to stay within the 30-package query budget.
 Direct advisory deltas use backend logical advisory identities (`id` and
-aliases). JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
-Text counts retained current advisories as findings without a verified
-fix. Use the confirmed target list for affectedness. Transitive diffs are
+aliases). Verbose JSON retains the `introduced`, `fixed`, and `unchanged` aliases.
+Retained current advisories have no confirmed fix in this comparison.
+A later release may fix them. Use the confirmed target list for affectedness. Transitive diffs are
 package/advisory-aware. A changed dependency version with the same affected
 advisory remains still present. A package can have both introduced and retained
 advisories. Security pages retain `totalCount` and `truncated` metadata.
-Changelog pagination leaves the security page bounds in place.
+Security page bounds are independent of statement selection.
 
-Detailed review text and JSON select PkgSeer's `advisoryPublications` on
+Verbose review text and JSON select PkgSeer's `advisoryPublications` on
 findings they expose. Direct pointers belong to the comparison-side advisory
 row. Transitive pointers are associated with the IDs in the package row's
 `advisoryIds`. Text gives each visible finding a reference to its original
@@ -346,7 +426,10 @@ incomplete coverage separately. The compact GraphQL request selects publications
 only on target advisories. The native CLI and MCP request
 `security.direct.publications` for compact text batches. Both implementations
 reference one original URL per displayed finding when available and print each
-shared URL once across the batch.
+shared URL once across the batch. Native verbose views select
+`security.direct.all_publications` and, with transitive security enabled,
+`security.transitive.publications`. Text numbers only sources for displayed
+findings. Verbose JSON keeps original IDs, publisher names, URLs and finding IDs.
 
 Undefined target deprecation means unknown, not false. Direct dependency set or
 constraint changes remain install facts. Transitive graph changes provide context;
@@ -361,81 +444,11 @@ approved from absent statements, missing notes or zero counters. Supersession,
 reverts and private-code applicability remain limitations recorded in
 [open-backlog.md](../plans/open-backlog.md).
 
-## Verification (2026-10-14)
-
-The local canonical backend SDL and dev queries verify the new aggregate field;
-dev disables introspection. The initial batch remains unsplit at the public
-30-package maximum. The calibrated admission control independently costs 5100;
-subtracting it from each rejected combined probe measures the actual operation:
-
-| Final operation, security and dependency issues enabled | Complexity |
-| --- | --- |
-| JSON initial, 1 / 3 / 30 packages | 330 / 340 / 475 |
-| JSON all initial, 30 packages | 475 |
-| Compact triage, 30 packages | 391 |
-| JSON continuation, 1 package | 88 |
-
-The maximum is 25 below dev's 500 limit. No second initial query, reduced public
-maximum or backend change is used. The previous capped operation and maximum
-were verified on production during the 0.29.0 release on 2026-10-12; that earlier
-verification does not certify deployment of this new field.
-
-Authenticated built CLI and local stdio MCP on dev produced equal focused JSON
-for these ranges. All were warm stored labels; no cold-latency claim is made.
-
-| Range | Parsed / focused returned | Act confident + uncertain | Know confident + uncertain | No impact | Classified / pending / without notes / unparseable versions |
-| --- | --- | --- | --- | --- | --- |
-| npm:express 5.0.0..5.2.1 | 141 / 15 | 0 + 8 | 6 + 1 | 126 | 4 / 0 / 0 / 0 |
-| npm:express 4.19.2..4.21.2 | 57 / 14 | 3 + 4 | 7 + 0 | 43 | 4 / 0 / 0 / 0 |
-| npm:@biomejs/biome 2.4.2..2.4.15 | 875 / 62 | 13 + 27 | 12 + 10 | 813 | 13 / 0 / 0 / 0 |
-
-Express text/JSON parity passed for focused, actionable, important and all;
-three-package compact/verbose text parity also passed. Biome all returned all
-875 statements. Source and built CLI/MCP smoke modes passed. Unit coverage
-includes pagination past 100, filtered gaps, nullable/oversize/truncated evidence,
-zero/pending coverage, counter agreement and changes, canonical/duplicate review
-identity, sanitization, source preservation and mode-specific over-fetch
-controls. Standalone changelog regression behavior remains covered.
-
-Built Node Biome all, with the explicitly requested dev URLs, completed in
-13.683 seconds across nine observed backend requests (one initial page and eight
-continuations), returning 875 items. This single-run walltime includes startup,
-normal authentication, network, serialization and a request-count observer; it
-is not isolated backend latency or a speedup claim.
-
-For the same three warm ranges with transitive security and dependency issues
-selected, compact serialized raw GraphQL responses were 443,505 bytes for the
-previous capped projection, 467,275 for detailed statements and 16,202 for triage.
-The detailed response includes the 12 Biome matches beyond the old cap. Helper
-walltimes include authentication/startup and are not comparable product latency.
-
-The descriptor/intent Codex `package-upgrade-safety` workload completed on the
-explicit Fly dev endpoint in 177.3 seconds with nine logical calls, including two
-completed upgrade reviews. The final answer used returned quotes, sources and
-coverage to suggest local checks; that is observed behavior, not a quality grade.
-One nonexistent TypeScript release follow-up failed; a research call remained
-unfinished in the trace. No isolation violations were recorded. The first run
-using the repo's `oss-dev.githits.dev` preset timed out after starting a review;
-the cause was not established. Direct reproduction of its exact seven-package
-arguments succeeded on the explicit endpoint using both built Node and source
-Bun MCP (3.1 and 9.2 seconds). No auth storage or tokens were inspected/exported.
-
-After the review's MCP argument-wording fix, the same workload ran again. Its
-seven-package upgrade review completed in 19.7 seconds and nine calls completed;
-the 182-second harness timeout occurred after it entered broader research. That
-run produced no final answer or quality grade. The completed tool trace does not
-make the whole workload successful; no isolation violations were recorded.
-
-Local verification artifacts are under
-`/tmp/upgrade-review-statements-implementation/`; raw traces/metrics are local
-working evidence, while the measurements and limitations above remain durable.
-Public skill guidance needs the corresponding filter/JSON update during release
-preparation, not an unpublished behavior change in this feature PR.
-
 ## Unknown vulnerability evidence
 
 Direct current/target JSON summaries retain `unknownVulnerabilityCount` and
-`assessmentStatus`. Detailed text adds a Current/Target assessment line only for
+`assessmentStatus`, except for filtered zeroes where `NON_AFFECTING` cannot
+establish a release-wide verdict and is omitted. Detailed text adds a Current/Target assessment line for
 unknown advisories or a non-implied status. Unknown totals include the all-count
 and a complete package/version target in CLI or MCP follow-up syntax. Implied
 AFFECTED/NON_AFFECTING statuses add no text. Status-only uncertainty is explained
@@ -444,17 +457,21 @@ in human words; future backend status values remain verbatim.
 Compact batch triage shows unknown advisory counts and non-implied uncertainty,
 omitting redundant statuses. Generic unknown-detail messages appear below compact
 rows. Verbose batches reserve those messages for each package's detailed report,
-so they appear once. Upgrade transitive security shows affected package summaries,
-not the occurrence rows used by `pkg vulns --transitive --scope all`.
+so they appear once. Each transitive package row gives the total affected count
+and labels the maximum severity separately, as in `2 affected, highest 8.7 high`.
+The maximum describes the most severe affected advisory. For individual
+occurrences, use `pkg vulns --transitive --scope all`.
 
 The query selects `unknownDetails` as the single source of unknown prose. The
 core service derives its compatibility `unknowns` array from detail messages;
 the response normalizer passes it through without deriving or deduplicating it
 again. Detailed text renders `unknownDetails` alone. Details retain the
-backend section, arbitrary code, message and optional retryability. Text renders
-section/code/message generically, including future codes and version suggestions.
-Retryability is selected only for JSON; advisory assessment detail is omitted
-from compact batch queries.
+backend section, arbitrary code, message and optional retryability. Compact text
+shows readable section labels under Coverage gaps. Verbose TypeScript text
+shows the same readable labels and preserves the message and version
+suggestions. The structured details in JSON retain the original codes.
+Retryability is selected for summaries and verbose JSON. Compact batch queries
+omit assessment details except for target reasons used in text.
 
 Advisory lists contain affected advisories from a comparison side, so JSON omits
 implied AFFECTED status and empty assessment-reason arrays on current/target and

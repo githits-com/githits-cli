@@ -10,11 +10,10 @@ import {
   createMcpServer,
   STABLE_MCP_TOOL_FACTORIES,
 } from "../packages/mcp/src/mcp/server.ts";
-import { QUICK_START_PREREQUISITE } from "../packages/mcp/src/tools/quick-start.ts";
 import { readMcpContract } from "./mcp-call.ts";
 
 interface McpContract {
-  sessionPrerequisite: string;
+  serverInstructions: string;
   quickStart: string;
   tools: Tool[];
 }
@@ -40,7 +39,14 @@ async function projectContract(): Promise<McpContract> {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    const { tools: wireTools, guide } = await readMcpContract(client);
+    const {
+      tools: wireTools,
+      guide,
+      instructions,
+    } = await readMcpContract(client);
+    if (!instructions) {
+      throw new Error("The shared MCP contract requires server instructions");
+    }
     if (wireTools.length !== callableDescriptions.size) {
       throw new Error(
         "The shared MCP contract requires all stable descriptors",
@@ -48,20 +54,13 @@ async function projectContract(): Promise<McpContract> {
     }
     const tools = wireTools.map((tool) => {
       const description = callableDescriptions.get(tool.name);
-      const sessionDescription =
-        tool.name === "quick_start" || description === undefined
-          ? description
-          : `${description.trimEnd()}\n\n${QUICK_START_PREREQUISITE}`;
-      if (
-        description === undefined ||
-        sessionDescription !== tool.description
-      ) {
+      if (description === undefined || description !== tool.description) {
         throw new Error(`MCP description composition changed for ${tool.name}`);
       }
       return { ...tool, description };
     });
     return {
-      sessionPrerequisite: QUICK_START_PREREQUISITE,
+      serverInstructions: instructions,
       quickStart: guide,
       tools,
     };

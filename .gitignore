@@ -1,6 +1,8 @@
 # dependencies (bun install)
 node_modules
 package-lock.json
+# The Claude plugin pins the CLI its skills run (scripts/claude-plugin-lock.ts).
+!plugins/claude/package-lock.json
 
 # output
 out
@@ -48,3 +50,7 @@ conductor.json
 
 # Finder (MacOS) folder config
 .DS_Store
+__pycache__/
+
+# CI test reports
+/junit-*.xml

@@ -31,6 +31,8 @@ fn scoped_context_preserves_host_files_and_relative_overrides() {
         cwd: home.path(),
         variable: &|key| match key {
             "CODEX_HOME" => Some("one/../two".to_owned()),
+            "OPENCODE_CONFIG_DIR" => Some("profiles/open".to_owned()),
+            "KILO_CONFIG_DIR" => Some("profiles/kilo".to_owned()),
             "XDG_STATE_HOME" => Some(String::new()),
             _ => None,
         },
@@ -42,7 +44,14 @@ fn scoped_context_preserves_host_files_and_relative_overrides() {
     let context = Context::new(&paths, Scope::User).unwrap();
     let dir = context.cwd.clone();
     assert_ne!(dir, paths.cwd);
-    assert_eq!(context.overrides, [("CODEX_HOME", paths.cwd.join("two"))]);
+    assert_eq!(
+        context.overrides,
+        [
+            ("CODEX_HOME", paths.cwd.join("two")),
+            ("OPENCODE_CONFIG_DIR", paths.cwd.join("profiles/open")),
+            ("KILO_CONFIG_DIR", paths.cwd.join("profiles/kilo")),
+        ]
+    );
     drop(context);
     assert!(!dir.exists());
     let occupied = Context::new(&paths, Scope::User).unwrap();
@@ -76,7 +85,7 @@ async fn manual_only_targets_skip_all_commands_and_prompts() {
         hosts.remaining.insert(id, &catalog.hosts[id]);
     }
     hosts
-        .authenticate(&paths, Scope::Project, &IndexMap::new(), &ui, |_| {
+        .authenticate(&paths, Scope::Project, &IndexMap::new(), &ui, async |_| {
             panic!("unexpected prompt")
         })
         .await;
@@ -93,6 +102,7 @@ mod unix {
         install::{Agent, Auth, Status as Installed},
         status::{Check, State},
     };
+    use nix::sys::signal::{SigSet, SigmaskHow, Signal};
     use nix::sys::termios::tcgetattr;
     use std::{env, os::unix::fs::PermissionsExt, process::Stdio};
 
@@ -100,7 +110,12 @@ mod unix {
     // is a PTY so stty changes cannot affect the developer's terminal.
     #[test]
     fn consent_and_terminal() {
+        let mut interrupt = SigSet::empty();
+        interrupt.add(Signal::SIGINT);
         if let Ok(case) = env::var("GITHITS_STUB_CASE") {
+            if case == "handled" {
+                interrupt.thread_unblock().unwrap();
+            }
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -130,7 +145,8 @@ mod unix {
             let home = temp.path().canonicalize().unwrap();
             let tty = nix::pty::openpty(None, None).unwrap();
             let before = tcgetattr(&tty.slave).unwrap();
-            let output = std::process::Command::new(env::current_exe().unwrap())
+            let mut child = std::process::Command::new(env::current_exe().unwrap());
+            child
                 .args([
                     "--exact",
                     "init::host_auth::tests::unix::consent_and_terminal",
@@ -143,8 +159,18 @@ mod unix {
                 .env("PATH", &home)
                 .env("GITHITS_STUB_CASE", case)
                 .stdin(Stdio::from(tty.slave.try_clone().unwrap()))
-                .output()
-                .unwrap();
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            // Unlike the CLI, libtest runs setup on a worker. Keep the harness
+            // thread from receiving the stub's SIGINT after the worker has
+            // started the recheck. Only the runtime thread unblocks it.
+            let previous = (case == "handled")
+                .then(|| interrupt.thread_swap_mask(SigmaskHow::SIG_BLOCK).unwrap());
+            let spawned = child.spawn();
+            if let Some(mask) = previous {
+                mask.thread_set_mask().unwrap();
+            }
+            let output = spawned.unwrap().wait_with_output().unwrap();
             assert!(
                 output.status.success(),
                 "{case} {}",
@@ -176,7 +202,7 @@ mod unix {
             );
             if case == "mixed" {
                 assert!(text.contains("GitHits CLI (local integrations)"));
-                assert!(text.contains("Cursor"));
+                assert!(text.contains("Grok Build (Cursor)"));
                 assert!(text.contains("      npx -y githits@latest login\n"));
                 assert!(!text.contains("Complete sign-in in each tool:\n\n  Codex"));
             }
@@ -257,6 +283,8 @@ mod unix {
                         }),
                         file_error: None,
                         config_path: None,
+                        plugin: None,
+                        pi_native: false,
                     },
                 );
             }
@@ -268,11 +296,14 @@ mod unix {
                 retry: None,
                 changes: None,
                 manual_action: None,
-                conflict: false,
+                blocks_guidance: false,
                 hosted: id != "cline",
                 requested: true,
                 unconfirmed: false,
                 checked: None,
+                plugin: None,
+                sign_in: None,
+                reason: None,
             });
         }
         let install = Install {
@@ -289,7 +320,7 @@ mod unix {
         let mut hosts = Hosted::selected(&catalog, &install, &selected);
         let before = tcgetattr(std::io::stdin()).unwrap();
         hosts
-            .authenticate(&paths, options.scope, &scans, &ui, |prompt| {
+            .authenticate(&paths, options.scope, &scans, &ui, async |prompt| {
                 assert_eq!(tcgetattr(std::io::stdin()).unwrap(), before);
                 match (case, prompt) {
                     ("unsupported" | "already" | "unknown", _) => panic!("unexpected consent"),
@@ -357,6 +388,8 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             }),
             file_error: None,
             config_path: None,
+            plugin: None,
+            pi_native: false,
         },
     )]);
     for action in [Choice::Skip, Choice::Cancel] {
@@ -366,7 +399,7 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             .insert("codex-cli", &catalog.hosts["codex-cli"]);
         let mut prompts = vec![];
         hosts
-            .authenticate(&paths, Scope::User, &scans, &ui, |prompt| {
+            .authenticate(&paths, Scope::User, &scans, &ui, async |prompt| {
                 prompts.push(prompt);
                 if prompt == Prompt::SignIn {
                     Choice::Yes

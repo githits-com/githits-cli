@@ -668,6 +668,150 @@ describe("formatPackageSummaryTerminal", () => {
 });
 
 describe("selected release and registry pointer", () => {
+  it("distinguishes unresolved links from release assertions on both surfaces", () => {
+    const fixture = happyFixture();
+    fixture.requestedVersion = fixture.package.version;
+    const url = "https://example.org/actual-publisher-license";
+    fixture.package.licenseInfo = {
+      displayValue: "See license URL",
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              scope: "RELEASE",
+              field: "licenseUrl",
+              statements: [url],
+            },
+          },
+        ],
+      },
+      repositoryInspectionAttempt: {
+        state: "failed",
+        cause: ["version_not_resolved"],
+      },
+      limitations: [
+        {
+          code: "REFERENCE_UNREAD",
+          source: "PUBLISHER",
+          message: "The publisher reference has not been inspected.",
+        },
+      ],
+    };
+    const json = buildPackageSummarySuccessPayload(fixture);
+    expect(json.license).toBeUndefined();
+    expect(json.licenseInfo?.identifiedExpression).toBeNull();
+    expect(formatPackageSummaryTerminal(fixture)).not.toContain(url);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose: true,
+        terminalWidth: 45,
+      });
+      expect(text).toContain("Identified expression: unresolved");
+      expect(text).toContain(url);
+      expect(text).toContain("version_not_resolved");
+      expect(text.replace(/\s+/g, " ")).toContain(
+        "The publisher reference has not been inspected.",
+      );
+    }
+  });
+
+  it("keeps long publisher text in JSON and exposes blocking paths and complete links in text", () => {
+    const fixture = happyFixture();
+    const statement = "BSD License ".repeat(120) + "End of terms";
+    const url = "https://example.org/" + "a".repeat(220);
+    fixture.package.licenseInfo = {
+      identifiedExpression: null,
+      publisherEvidence: {
+        observations: [
+          {
+            observation: {
+              field: "license",
+              scope: "RELEASE",
+              statements: [statement, url],
+            },
+          },
+        ],
+      },
+      repositoryEvidence: {
+        repositoryUrl: "https://github.com/pandas-dev/pandas",
+        commitSha: "f".repeat(40),
+        status: "unclassified",
+        files: [],
+        fileSelection: { blockers: [{ path: "LICENSES" }] },
+      },
+    };
+    expect(
+      buildPackageSummarySuccessPayload(fixture).licenseInfo?.publisherEvidence
+        ?.observations[0]?.observation.statements,
+    ).toEqual([statement, url]);
+    for (const surface of ["cli", "mcp"] as const) {
+      const text = formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose: true,
+        terminalWidth: 60,
+      });
+      expect(text).toContain("BSD License");
+      expect(text).not.toContain("End of terms");
+      expect(text).toContain(surface === "cli" ? "--json" : 'format="json"');
+      expect(text).toContain(url);
+      expect(text).toContain('Blocking path: "LICENSES"');
+    }
+  });
+
+  it("keeps the original archive member and repository read target distinct", () => {
+    const fixture = happyFixture();
+    const commitSha = "ea549b790ae9903f9bf455d0ae4ac31257e89ba1";
+    const target = `github:senchalabs/connect@${commitSha}`;
+    fixture.package.licenseInfo = {
+      identifiedExpression: "MIT",
+      kind: "REPOSITORY_DETECTION",
+      repositoryEvidence: {
+        repositoryUrl: "https://github.com/senchalabs/connect",
+        commitSha,
+        status: "classified",
+        fileSelection: null,
+        files: [
+          { readTarget: { target, path: "LICENSE" } },
+          { readTarget: { target, path: "licenses/\tNOTICE" } },
+        ],
+      },
+    };
+    const text = formatPackageSummaryTerminal(fixture, { verbose: true });
+    expect(text).toContain("Identified expression: MIT");
+    expect(text).toContain(`githits read '${target}' 'LICENSE'`);
+
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose: true, surface: "mcp" }),
+    ).toContain(`read target="${target}" path="LICENSE"`);
+    fixture.package.licenseInfo = {
+      identifiedExpression: "zlib-acknowledgement",
+      kind: "PUBLISHED_ARTIFACT",
+      publishedArtifacts: [
+        {
+          archiveUrl: "https://example.org/nunit.nupkg",
+          files: [
+            {
+              originalAvailable: true,
+              retrieval: {
+                path: "./License  Terms.txt",
+                archiveSha256: "b".repeat(64),
+                readerRevision: 1,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const archive = formatPackageSummaryTerminal(fixture, { verbose: true });
+    expect(archive).toContain("Identified expression: zlib-acknowledgement");
+    expect(archive).toContain('"./License  Terms.txt"');
+    expect(archive).toContain("b".repeat(64));
+    expect(archive).not.toContain(target);
+    expect(text).toContain(`githits read '${target}' $'licenses/\\x09NOTICE'`);
+  });
+
   it("preserves the unpinned license label and scopes pinned license context", () => {
     const fixture = happyFixture();
     fixture.package.license = "Apache-2.0";
@@ -761,6 +905,11 @@ describe("selected release and registry pointer", () => {
       expect(payload.version).toBe(version);
       expect(payload.latestVersion).toBe(latestVersion);
       expect(payload.latestVersionPublishedAt).toBe("2025-03-04");
+      expect(payload.vulnerabilities?.affectsSelectedVersion).toBe(true);
+      expect(payload.vulnerabilities).not.toHaveProperty("affectsLatest");
+      expect(payload.vulnerabilities?.recent).toEqual(
+        payload.advisoryHistory?.recent,
+      );
       expect(payload.registryLatestDifference).toEqual({
         version: latestVersion,
         reason,
@@ -817,6 +966,20 @@ describe("selected release and registry pointer", () => {
     expect(output).toContain("latest 2.0.0 is deprecated; no default release");
     expect(output).not.toContain("showing");
     expect(output).not.toContain("what npm installs");
+  });
+
+  it("keeps a negative assessment on a release marked non-latest", () => {
+    const fixture = happyFixture();
+    fixture.package.isLatest = false;
+    fixture.security = {
+      vulnerabilityCount: 0,
+      hasCurrentVulnerabilities: false,
+    };
+    const payload = buildPackageSummarySuccessPayload(fixture);
+    expect(payload.vulnerabilities).toEqual({
+      total: 0,
+      affectsSelectedVersion: false,
+    });
   });
 
   it("keeps ordinary human output free of pointer explanations", () => {
@@ -988,7 +1151,10 @@ describe("effective overview assessment facts", () => {
       "RELATED_APPLICABILITY_UNPROVED",
       "Related findings are not established as affecting this package",
     ],
-    ["FUTURE_REASON\u001b[31m", "FUTURE_REASON"],
+    [
+      "FUTURE_REASON\u001b[31m",
+      "Some advisory results could not be determined",
+    ],
   ])(
     "preserves genuine %s uncertainty without a manual-analysis command",
     (reason, explanation) => {
@@ -1111,9 +1277,7 @@ it.each([
     expect(text.includes("Related findings are not established")).toBe(
       assessmentReasons.includes("RELATED_APPLICABILITY_UNPROVED"),
     );
-    expect(text.includes("FUTURE_REASON")).toBe(
-      assessmentReasons.includes("FUTURE_REASON"),
-    );
+    expect(text).not.toContain("FUTURE_REASON");
     expect(buildPackageSummarySuccessPayload(fixture)).toEqual(before);
   },
 );
@@ -1187,6 +1351,103 @@ it("retains positives and groups repeated release limitations in overviews", () 
   );
   expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
   expect(text).not.toContain("Lengthy message");
+  // CLI readers get the advisory lookup; MCP has no such tool.
+  for (const verbose of [false, true]) {
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose, surface: "cli" }),
+    ).toContain("\nDetails: githits vulns CVE-A CVE-B\n");
+    expect(
+      formatPackageSummaryTerminal(fixture, { verbose, surface: "mcp" }),
+    ).not.toContain("Details:");
+  }
+});
+
+it.each([
+  [1, ""],
+  [3, ""],
+  [4, "1 advisory not shown; --verbose lists all 4."],
+])(
+  "names a group of %i unresolved advisories once in overviews",
+  (count, note) => {
+    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+    const fixture = happyFixture();
+    fixture.security = {
+      vulnerabilityCount: 0,
+      assessmentComplete: false,
+      assessmentStatus: "UNKNOWN",
+      coverageGaps: ids.map((advisoryId) => ({
+        advisoryId,
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "The fix status is uncertain.",
+        nextStep: "Check affected releases or patch history.",
+      })),
+    };
+    const guidance =
+      "Fix status uncertain. Check affected releases or patch history.";
+    const render = (surface: "cli" | "mcp", verbose = false) =>
+      formatPackageSummaryTerminal(fixture, {
+        surface,
+        verbose,
+        terminalWidth: 140,
+      }).split("\n");
+    const cli = render("cli");
+    const row = cli.findIndex((line) => line.trim() === guidance);
+    expect(row).toBeGreaterThan(0);
+    expect(cli[row + 1]?.trim()).toBe(
+      `Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
+    );
+    if (note) expect(cli[row + 2]?.trim()).toBe(note);
+    else expect(cli[row + 2]).not.toContain("not shown");
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
+    const label =
+      count > 3
+        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
+        : ids.join(", ");
+    const mcp = render("mcp").join("\n");
+    expect(mcp.replace(/\s+/g, " ")).toContain(`${label}: ${guidance}`);
+    expect(mcp).not.toContain("Details:");
+    // Verbose overviews look up every unresolved advisory in one command.
+    expect(render("cli", true)).toContain(
+      `Details: githits vulns ${ids.join(" ")}`,
+    );
+  },
+);
+
+it("wraps a capped overview lookup and its note without splitting IDs", () => {
+  const fixture = happyFixture();
+  fixture.security = {
+    vulnerabilityCount: 0,
+    assessmentComplete: false,
+    assessmentStatus: "UNKNOWN",
+    coverageGaps: [
+      "-GHSA-dash",
+      "CVE-2026-100001",
+      "CVE-2026-100002",
+      "CVE-2026-100003",
+    ].map((advisoryId) => ({
+      advisoryId,
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      message: "The fix status is uncertain.",
+      nextStep: "Check affected releases or patch history.",
+    })),
+  };
+  const lines = formatPackageSummaryTerminal(fixture, {
+    surface: "cli",
+    terminalWidth: 40,
+  }).split("\n");
+  const row = lines.indexOf("4 unresolved advisory checks");
+  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+  expect(lines.slice(row + 1, row + 7)).toEqual([
+    "Fix status uncertain. Check affected",
+    "releases or patch history.",
+    "Details: githits vulns -- -GHSA-dash",
+    "CVE-2026-100001 CVE-2026-100002",
+    "1 advisory not shown; --verbose lists",
+    "all 4.",
+  ]);
+  expect(lines.join("\n")).not.toContain("CVE-2026-100003");
 });
 
 it("shows security support near the selected identity even for a supported release", () => {
@@ -1221,9 +1482,60 @@ it("shows security support near the selected identity even for a supported relea
   expect(
     formatPackageSummaryTerminal(summary, { terminalWidth: 24, verbose: true }),
   ).toContain("https://endoflife.date/django");
+  summary.lifecycle.upstreamSupport = {
+    ...upstreamSupport,
+    product: "Express",
+    line: "4",
+    endsOn: null,
+    securityEvidence: [],
+    statusEvidence: [
+      { source: "https://expressjs.com", observedAt: "2026-12-16" },
+    ],
+  };
+  const undated = formatPackageSummaryTerminal(summary, {
+    terminalWidth: 40,
+  }).replace(/\s+/g, " ");
+  expect(undated).toContain("Express 4 security support is active.");
+  expect(undated).toContain("Source: expressjs.com");
+  expect(undated).not.toContain("observed");
+  expect(undated).not.toContain("date unknown");
+  summary.lifecycle.upstreamSupport = upstreamSupport;
   upstreamSupport.stale = true;
   const stale = formatPackageSummaryTerminal(summary);
   expect(stale).toContain("unconfirmed");
   expect(stale).not.toContain("support ends");
   expect(stale).toContain("observed 2026-06-01");
+});
+
+it("explains a source disagreement without declaring incomplete coverage", () => {
+  const fixture = happyFixture();
+  fixture.package.name = "@scope/a-package-name-longer-than-forty-columns";
+  fixture.security = {
+    vulnerabilityCount: 1,
+    hasCurrentVulnerabilities: true,
+    assessmentStatus: "AFFECTED",
+    assessmentComplete: true,
+    assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"],
+  };
+  for (const surface of ["cli", "mcp"] as const)
+    for (const terminalWidth of [40, 80]) {
+      const output = formatPackageSummaryTerminal(fixture, {
+        surface,
+        terminalWidth,
+      });
+      const text = output.replace(/\s+/g, " ");
+      expect(
+        text.split(
+          "GitHub and the project disagree about fixes in this version.",
+        ),
+      ).toHaveLength(2);
+      expect(output.split("\n")).toContain(
+        surface === "cli"
+          ? "githits pkg vulns npm:@scope/a-package-name-longer-than-forty-columns@4.18.2"
+          : 'pkg_vulns target="npm:@scope/a-package-name-longer-than-forty-columns@4.18.2"',
+      );
+      expect(text).not.toMatch(
+        /incomplete|FUTURE_REASON|could not be determined/,
+      );
+    }
 });

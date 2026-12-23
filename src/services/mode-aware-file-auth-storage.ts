@@ -7,7 +7,10 @@ import type {
 } from "./auth-storage.js";
 
 export class AuthStoragePolicyError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly keychainSettingsPath?: string,
+  ) {
     super(message);
     this.name = "AuthStoragePolicyError";
   }
