@@ -151,6 +151,27 @@ fn instruction_path(id: &str, scope: Scope, paths: &Paths<'_>) -> Option<PathBuf
     }
 }
 
+/// Codex skips blank global instructions, but selects project files by name first.
+pub(super) fn codex_override_notice(
+    targets: &[(&str, Profile)],
+    scope: Scope,
+    paths: &Paths<'_>,
+) -> Option<String> {
+    if !targets.iter().any(|(id, _)| *id == "codex-cli") {
+        return None;
+    }
+    let file = instruction_path("codex-cli", scope, paths)?.with_file_name("AGENTS.override.md");
+    if !file.is_file()
+        || (scope == Scope::User && fs::read_to_string(&file).ok()?.trim().is_empty())
+    {
+        return None;
+    }
+    Some(format!(
+        "Codex reads {} instead of the adjacent AGENTS.md. Copy the GitHits block into the override file if you want Codex to use it.",
+        paths.display(&file)
+    ))
+}
+
 pub(super) struct Plan {
     active: Vec<Target>,
     historical: Vec<Target>,

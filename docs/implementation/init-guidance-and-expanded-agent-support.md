@@ -253,6 +253,13 @@ Codex remote user/project setup edits native TOML directly: `codex mcp add
 --url` starts browser OAuth and would block unattended setup. Login remains the
 separate `codex mcp login githits` step. User checks/writes honor `CODEX_HOME`
 (default `~/.codex`); relative overrides are resolved before isolated probes.
+After installing or verifying Codex guidance, setup reports when a sibling
+`AGENTS.override.md` takes precedence over the managed `AGENTS.md`. Codex
+skips blank user overrides but selects project files by name before reading
+their contents. The notice appears in terminal output and staged JSON
+`instructions`. Setup keeps the regular file as its target for other agents
+and leaves the override under user control. This check is independent of
+plugin reuse, MCP configuration and sign-in.
 Local Codex accepts enabled custom/pinned stdio commands and detects the CLI
 with bounded PATH/version probes.
 

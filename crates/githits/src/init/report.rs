@@ -405,6 +405,9 @@ pub(super) fn install_json(result: &Install<'_>) {
     if let Some(notice) = result.copilot_notice() {
         lines.insert(notice.to_owned());
     }
+    if let Some(notice) = result.guidance.as_ref().and_then(|g| g.notice.as_ref()) {
+        lines.insert(notice.clone());
+    }
     if result.changed() {
         lines.insert(reload(options.scope).to_owned());
     }
