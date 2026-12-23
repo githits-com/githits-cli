@@ -62,6 +62,12 @@ describe("createPackageVulnerabilitiesTool — metadata", () => {
     expect(tool.description).toContain("vcpkg advisory coverage is partial.");
     expect(tool.description).toContain("Zig is unsupported.");
     expect(tool.description).toContain("source-reported fixes");
+    // Default text lists every finding and transitive row; nothing is capped.
+    expect(tool.description).toContain(
+      "Default text lists every selected finding and transitive row compactly",
+    );
+    expect(tool.description).not.toContain("caps");
+    expect(tool.description).not.toContain("Default text is capped");
     expect(tool.description).toContain(
       "Compare upstream advisory prerequisites with local build records.",
     );
@@ -513,14 +519,16 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     });
   });
 
-  it("uses MCP-native cap hint in default text", async () => {
+  it("uses MCP-native follow-ups in default text", async () => {
     const tool = createPackageVulnerabilitiesTool(
       createMockPackageIntelligenceService(),
     );
     const result = await tool.handler({ target: "npm:express" }, {});
     const text = result.content[0]?.text ?? "";
-    expect(text).toContain("... (+1 more; use verbose=true or format=json)");
-    expect(text).not.toContain("use -v");
+    // Six findings list as rows, all named, with MCP follow-ups only.
+    expect(text).toMatch(/^ {2}unrated +GHSA-nnnn-nnnn-nnnn/m);
+    expect(text).toContain("pkg_upgrade_review");
+    expect(text).not.toMatch(/use -v|--verbose|githits /);
   });
 
   it("returns JSON-stringified lean envelope when format=json", async () => {

@@ -21,16 +21,17 @@ pub(crate) fn toml_location(contents: &str, error: &toml::de::Error) -> String {
 }
 
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    let root = if cfg!(windows) {
-        env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join("AppData/Roaming")))
+    let (key, fallback) = if cfg!(windows) {
+        ("APPDATA", "AppData/Roaming")
     } else {
-        env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| env::home_dir().map(|home| home.join(".config")))
+        ("XDG_CONFIG_HOME", ".config")
     };
-    Some(root?.join("githits"))
+    let root = env::var_os(key)
+        // Check for a blank override without rewriting the original OS path.
+        .filter(|value| value.to_str().is_none_or(|s| !crate::trim_js(s).is_empty()))
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(fallback)))?;
+    Some(root.join("githits"))
 }
 
 pub(crate) fn mac_legacy_config_dir() -> Option<PathBuf> {

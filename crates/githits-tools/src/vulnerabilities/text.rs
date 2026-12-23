@@ -1,9 +1,10 @@
 use crate::publications::{Links, primary, publisher};
 mod bundled;
 use super::project::{
-    advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
-    severity_counts, upgrade_paths,
+    advisory_dates, advisory_order, advisory_summary, bundled_scores, bundled_severity_counts,
+    severity_band, severity_counts, upgrade_paths,
 };
+use super::source_checks::clock;
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
@@ -206,6 +207,7 @@ impl VulnerabilityOutcome {
             options.width,
             options.verbose,
             false,
+            verbose_flag(options.syntax),
         );
         let checks = super::source_checks::lines(
             &self.summary.source_checks,
@@ -226,6 +228,8 @@ impl VulnerabilityOutcome {
         if !notice.is_empty() {
             blocks.push(notice);
         }
+        // The fix and its review lead the findings unless bundled guidance names their target.
+        let findings_at = blocks.len();
         if !self.advisories.is_empty() {
             blocks.push(advisory_list(
                 &mut links,
@@ -316,7 +320,12 @@ impl VulnerabilityOutcome {
                 ));
             }
             if !guidance.is_empty() {
-                blocks.push(guidance.join("\n"));
+                let guidance = guidance.join("\n");
+                if show_bundled {
+                    blocks.push(guidance);
+                } else {
+                    blocks.insert(findings_at, guidance);
+                }
             }
         }
         if let Some(related) = &self.related
@@ -333,14 +342,6 @@ impl VulnerabilityOutcome {
                     options,
                     AdvisoryStyle::Related,
                 ));
-            }
-            if (related.entries.len() as u64) < related.total_count {
-                let notice = format!(
-                    "Showing {} of {} Related advisories. Use verbose=true or format=json for all.",
-                    related.entries.len(),
-                    related.total_count
-                );
-                section.push(wrap_prose(&notice, options.width));
             }
             self.sources.append_related(&mut section, options.width);
             blocks.push(section.join("\n"));
@@ -414,20 +415,11 @@ impl VulnerabilityOutcome {
 
     fn assessment_notice(&self, options: VulnerabilityTextOptions) -> String {
         let mut blocks = Vec::new();
-        let visible = visible_advisories(&self.advisories, options);
-        let disagrees =
-            |row: &VulnerabilityAdvisory| reviewed_fix_notice(&row.assessment_reasons).is_some();
-        let ids = self.advisories[visible.len()..]
+        // Every finding is listed, so a disputed one carries its own notice.
+        if !self
+            .advisories
             .iter()
-            .filter(|row| disagrees(row))
-            .map(|row| sanitize(&row.osv_id))
-            .collect::<Vec<_>>();
-        if !ids.is_empty() {
-            blocks.push(wrap_indented(
-                &format!("{}: {REVIEWED_FIX}", ids.join(", ")),
-                options.width,
-            ));
-        } else if !visible.iter().any(disagrees)
+            .any(|row| reviewed_fix_notice(&row.assessment_reasons).is_some())
             && let Some(notice) = reviewed_fix_notice(&self.summary.assessment_reasons)
         {
             let mut flags = Vec::new();
@@ -500,7 +492,7 @@ impl VulnerabilityOutcome {
             blocks.push(
                 summary
                     .iter()
-                    .map(|line| wrap_indented(line, options.width))
+                    .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, options.width)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -514,7 +506,6 @@ impl VulnerabilityOutcome {
                         &[id],
                         options.syntax == VulnerabilitySyntax::Cli,
                         "",
-                        usize::MAX,
                     ));
                 }
                 let next_step = gap.retry_at.as_ref().map_or_else(
@@ -529,7 +520,7 @@ impl VulnerabilityOutcome {
             blocks.push(
                 lines
                     .iter()
-                    .map(|line| wrap_indented(line, options.width))
+                    .map(|line| keep_lookup_whole(line, |line| wrap_indented(line, options.width)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             );
@@ -760,7 +751,7 @@ impl VulnerabilityOutcome {
                 if line.starts_with("    File: ") {
                     line
                 } else {
-                    wrap_indented(&line, options.width)
+                    keep_lookup_whole(&line, |line| wrap_indented(line, options.width))
                 }
             })
             .collect::<Vec<_>>()
@@ -859,7 +850,7 @@ impl VulnerabilityOutcome {
         if !bands.is_empty() {
             lines.push(wrap_words(&bands.join(" | "), width, "  ", "  "));
         }
-        if page.truncated && !self.query.compact_mcp {
+        if page.truncated {
             lines.push(wrap_prose(
                 &format!(
                     "Showing {} of {} findings. The dependency list is capped at 500.",
@@ -895,6 +886,27 @@ impl VulnerabilityOutcome {
                 links.references(row.advisory_publications.iter().flatten(), usize::MAX)
             ));
             let indent = "            ";
+            let affected = row.assessment_status == "affected";
+            // A compact affected row carries its fix, or without one the matched
+            // range, on the headline when it fits; otherwise the detail rows stay.
+            let mut fix_on_headline = false;
+            if !options.verbose && affected {
+                let ranges: Vec<_> = row
+                    .matched_affected_version_ranges
+                    .iter()
+                    .map(|range| sanitize(range))
+                    .collect();
+                let fix = match (&row.nearest_fixed_version, ranges.is_empty()) {
+                    (Some(version), _) => format!("fix {}", sanitize(version)),
+                    (None, false) => format!("affected {}, no fix reported", ranges.join(", ")),
+                    (None, true) => "no fix reported".to_owned(),
+                };
+                let candidate = format!("{title}  {fix}");
+                if candidate.width() <= width {
+                    title = candidate;
+                    fix_on_headline = true;
+                }
+            }
             lines.push(title);
             // Titles take their own row under the coordinate, like direct advisories.
             if let Some(summary) = super::visible_summary(row.summary.as_deref())
@@ -911,20 +923,22 @@ impl VulnerabilityOutcome {
             if let Some(notice) = notice {
                 lines.push(detail("reason", notice));
             }
-            if row.assessment_status == "affected" {
-                if !row.matched_affected_version_ranges.is_empty() {
+            if affected {
+                if !fix_on_headline && !row.matched_affected_version_ranges.is_empty() {
                     lines.push(dependency_list(
                         "matched",
                         &row.matched_affected_version_ranges,
                         width,
                     ));
                 }
-                lines.push(detail(
-                    "nearest fix",
-                    row.nearest_fixed_version
-                        .as_deref()
-                        .unwrap_or("no higher fixed version known"),
-                ));
+                if !fix_on_headline {
+                    lines.push(detail(
+                        "nearest fix",
+                        row.nearest_fixed_version
+                            .as_deref()
+                            .unwrap_or("no higher fix reported"),
+                    ));
+                }
                 if options.verbose && row.higher_fixed_versions.len() > 1 {
                     let others = row
                         .higher_fixed_versions
@@ -958,18 +972,9 @@ impl VulnerabilityOutcome {
                 lines.push(dependency_list("aliases", ids, width));
             }
         }
-        if page.truncated && self.query.compact_mcp {
-            let hidden = page.total_count.saturating_sub(page.entries.len() as u64);
-            lines.push(wrap_prose(
-                &format!("... (+{hidden} more; use verbose=true or format=json)"),
-                width,
-            ));
-        }
         lines.join("\n")
     }
 }
-
-const COMPACT_ADVISORY_ID_LIMIT: usize = 3;
 
 fn advisory_action(label: &str, id: &str, width: usize) -> String {
     let command = format!("githits vulns --verbose --json -- {}", shell_quote(id));
@@ -981,17 +986,12 @@ fn advisory_action(label: &str, id: &str, width: usize) -> String {
     format!("{label}{separator}{command}")
 }
 
+/// Every advisory ID, for display where no lookup command names them.
 fn format_advisory_ids(ids: &[&str]) -> String {
-    let mut list = ids
-        .iter()
-        .take(COMPACT_ADVISORY_ID_LIMIT)
+    ids.iter()
         .map(|id| sanitize(id))
         .collect::<Vec<_>>()
-        .join(", ");
-    if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
-        list.push_str(&format!(" +{} more", ids.len() - COMPACT_ADVISORY_ID_LIMIT));
-    }
-    list
+        .join(", ")
 }
 
 fn breakdown(
@@ -1033,14 +1033,23 @@ enum AdvisoryStyle {
     Batch,
 }
 
-fn visible_advisories(
-    rows: &[VulnerabilityAdvisory],
-    options: VulnerabilityTextOptions,
-) -> &[VulnerabilityAdvisory] {
-    if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
-        rows
-    } else {
-        &rows[..rows.len().min(usize::from(super::MCP_PREVIEW))]
+/// Compact text keeps full finding blocks for up to this many findings.
+const FULL_FINDING_LIMIT: usize = 3;
+
+/// How one finding renders inside its list.
+#[derive(Default)]
+struct Layout {
+    /// One row: headline with its fix, then the title; ranges and links stay in verbose output.
+    row: bool,
+    /// Repository check printed once above a verbose list.
+    shared_evidence: Option<Vec<String>>,
+}
+
+/// The surface's spelling of verbose output.
+pub(super) fn verbose_flag(syntax: VulnerabilitySyntax) -> &'static str {
+    match syntax {
+        VulnerabilitySyntax::Cli => "--verbose",
+        VulnerabilitySyntax::Mcp => "verbose=true",
     }
 }
 
@@ -1050,24 +1059,31 @@ fn advisory_list(
     options: VulnerabilityTextOptions,
     style: AdvisoryStyle,
 ) -> String {
-    let visible = visible_advisories(rows, options);
-    let labels: Vec<_> = visible.iter().map(severity_label).collect();
+    let labels: Vec<_> = rows.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
-    let mut blocks: Vec<_> = visible
+    let layout = Layout {
+        row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
+        shared_evidence: options
+            .verbose
+            .then(|| shared_evidence_context(rows))
+            .flatten(),
+    };
+    let mut blocks: Vec<_> = rows
         .iter()
         .zip(labels)
-        .map(|(row, label)| advisory_text(links, row, &label, label_width, options, style))
+        .map(|(row, label)| advisory_text(links, row, &label, label_width, options, style, &layout))
         .collect();
-    let hidden = rows.len() - visible.len();
-    if hidden > 0 {
-        let hint = format!("... (+{hidden} more; use verbose=true or format=json)");
-        blocks.push(
-            wrap_prose(&hint, options.width)
-                .lines()
-                .map(|line| paint(line, 2, options.color))
-                .collect::<Vec<_>>()
-                .join("\n"),
+    if layout.row {
+        blocks = vec![blocks.join("\n")];
+    }
+    if let Some(shared) = &layout.shared_evidence {
+        let mut head = vec!["Repository check referenced below:".to_owned()];
+        head.extend(
+            shared
+                .iter()
+                .map(|line| wrap_words(line, options.width, "  ", "    ")),
         );
+        blocks.insert(0, head.join("\n"));
     }
     blocks.join("\n\n")
 }
@@ -1080,7 +1096,7 @@ pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
     let mut sources = vec!["Advisory sources".to_owned()];
     for (i, link) in links.0.iter().enumerate() {
         sources.push(wrap_words(
-            &format!("{} - {}", link.originals.join(", "), link.url),
+            &format!("{} - {}", link.label(), link.url),
             width,
             &format!("  [{}]", i + 1),
             "      ",
@@ -1089,27 +1105,51 @@ pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
     Some(sources.join("\n"))
 }
 
-/// Batch findings reuse the report's advisory blocks and publication links.
+/// Batch findings reuse the report's layout and order: full blocks for a few
+/// findings, otherwise one row each, joined as one block.
+pub(super) struct BatchFindings {
+    pub rows: bool,
+    /// Rendered blocks in report order, with the index of the finding each shows.
+    pub blocks: Vec<(usize, String)>,
+}
+
 pub(super) fn batch_advisory_blocks(
     links: &mut Links,
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
-) -> Vec<String> {
-    let labels: Vec<_> = rows.iter().map(severity_label).collect();
+) -> BatchFindings {
+    // Findings follow the single report's order.
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_cached_key(|&index| advisory_order(&rows[index]));
+    let labels: Vec<_> = order
+        .iter()
+        .map(|&index| severity_label(&rows[index]))
+        .collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
-    rows.iter()
+    let layout = Layout {
+        row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
+        shared_evidence: None,
+    };
+    let blocks = order
+        .iter()
         .zip(labels)
-        .map(|(row, label)| {
-            advisory_text(
+        .map(|(&index, label)| {
+            let text = advisory_text(
                 links,
-                row,
+                &rows[index],
                 &label,
                 label_width,
                 options,
                 AdvisoryStyle::Batch,
-            )
+                &layout,
+            );
+            (index, text)
         })
-        .collect()
+        .collect();
+    BatchFindings {
+        rows: layout.row,
+        blocks,
+    }
 }
 
 /// Package upgrade review follow-up shared by single and batch reports.
@@ -1143,6 +1183,7 @@ fn advisory_text(
     label_width: usize,
     options: VulnerabilityTextOptions,
     style: AdvisoryStyle,
+    layout: &Layout,
 ) -> String {
     let (published, modified, withdrawn) = advisory_dates(row);
     let color = match (
@@ -1164,15 +1205,20 @@ fn advisory_text(
     let concise = matches!(style, AdvisoryStyle::Release | AdvisoryStyle::Batch)
         && row.assessment_status == "affected";
     // Compact concise blocks name their primary publication; others cite the sources section.
-    let citation = (concise && !options.verbose)
+    // Rows are located by ID; their publications stay in verbose output.
+    let citation = (concise && !options.verbose && !layout.row)
         .then(|| primary(&row.osv_id, &row.advisory_publications))
         .flatten();
     let mut id = sanitize(&row.osv_id);
-    if citation.is_none() {
+    if citation.is_none() && !layout.row {
         id.push_str(&links.references(row.advisory_publications.iter(), usize::MAX));
     }
     let mut metadata = vec![id];
-    if !concise && style != AdvisoryStyle::Related {
+    // Rows mark only findings that do not affect this version.
+    if !concise
+        && style != AdvisoryStyle::Related
+        && !(layout.row && assessment == "affects this version")
+    {
         metadata.push(format!("[{}]", sanitize(assessment)));
     } else if concise && !row.aliases.is_empty() {
         let mut aliases = list(&row.aliases[..row.aliases.len().min(2)]);
@@ -1188,11 +1234,65 @@ fn advisory_text(
     if withdrawn.is_some() {
         metadata.push("[withdrawn]".into());
     }
-    if !concise {
+    if !concise && !layout.row {
         metadata.extend(published.iter().cloned());
     }
-    let metadata = metadata.join("  ");
+    let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
+    let matched = &row.matched_affected_version_ranges;
+    let bound = matched.iter().any(|range| {
+        range
+            .split('<')
+            .skip(1)
+            .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+    });
+    let no_fix = if bound {
+        "none reported (upper bound only)"
+    } else {
+        "none reported"
+    };
+    let fixes: Vec<_> = row.fixed_in_versions.iter().map(|v| sanitize(v)).collect();
     let label = format!("{label:<label_width$}");
+    let plain = format!("  {label}  {}", metadata.join("  "));
+    let row_ranges: Vec<String> = matched
+        .iter()
+        .map(|range| {
+            if range.starts_with("osv-invalid:") {
+                "(unevaluable source range)".into()
+            } else {
+                sanitize(range)
+            }
+        })
+        .collect();
+    // A row carries its fix, or without one the matched range, on the headline
+    // when it fits. A range never stands alone, so a bound is not read as a fix.
+    let reports_no_fix = affecting || style == AdvisoryStyle::Batch;
+    let row_fix = layout
+        .row
+        .then(|| {
+            if !fixes.is_empty() {
+                Some(format!("fixed in {}", fixes.join(", ")))
+            } else if !row_ranges.is_empty() {
+                let qualifier = if reports_no_fix {
+                    ", no fix reported"
+                } else {
+                    ""
+                };
+                Some(format!("affected {}{qualifier}", row_ranges.join(", ")))
+            } else if reports_no_fix {
+                Some(format!(
+                    "no fix reported{}",
+                    &no_fix["none reported".len()..]
+                ))
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .filter(|fix| plain.width() + 2 + fix.width() <= options.width);
+    if let Some(fix) = &row_fix {
+        metadata.push(fix.clone());
+    }
+    let metadata = metadata.join("  ");
     let mut lines = vec![format!(
         "  {}  {metadata}",
         paint(&label, color, options.color)
@@ -1248,11 +1348,13 @@ fn advisory_text(
     let detail_list = |lines: &mut Vec<String>, name: &str, items: Vec<String>| {
         lines.push(detail_items(&prefix(name), &items, ", ", options.width));
     };
-    let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
     if !reasons.is_empty() && !affecting && !incomplete {
         detail(&mut lines, "reason", reasons);
     }
-    let ranges = row.affected_version_display.as_ref();
+    let ranges = row
+        .affected_version_display
+        .as_ref()
+        .filter(|_| !layout.row);
     let show_match = concise
         && !row.matched_affected_version_ranges.is_empty()
         && ranges.is_none_or(|r| !r.truncated);
@@ -1273,8 +1375,8 @@ fn advisory_text(
             range_list(&ranges.ranges, hidden, options),
         );
     }
-    let matched = &row.matched_affected_version_ranges;
     if affecting
+        && !layout.row
         && !matched.is_empty()
         && ranges.is_none_or(|ranges| {
             show_match
@@ -1285,29 +1387,22 @@ fn advisory_text(
     {
         detail_list(&mut lines, "matched", range_list(matched, 0, options));
     }
-    if !row.fixed_in_versions.is_empty() {
-        let mut fixes: Vec<_> = row.fixed_in_versions.iter().map(|v| sanitize(v)).collect();
-        if let Some(last) = fixes.last_mut() {
-            last.push_str(" (source-reported)");
+    // Otherwise the headline already names the fix or the matched range.
+    if row_fix.is_none() {
+        if layout.row && fixes.is_empty() && !row_ranges.is_empty() {
+            detail_list(&mut lines, "affected", row_ranges);
         }
-        detail_list(&mut lines, "fixed in", fixes);
-    } else if affecting || style == AdvisoryStyle::Batch {
-        let bound = matched.iter().any(|range| {
-            range
-                .split('<')
-                .skip(1)
-                .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
-        });
-        detail(
-            &mut lines,
-            "fix",
-            if bound {
-                "none reported (upper bound only)"
-            } else {
-                "none reported"
+        if !fixes.is_empty() {
+            let mut fixes = fixes;
+            if !layout.row
+                && let Some(last) = fixes.last_mut()
+            {
+                last.push_str(" (source-reported)");
             }
-            .into(),
-        );
+            detail_list(&mut lines, "fixed in", fixes);
+        } else if reports_no_fix {
+            detail(&mut lines, "fix", no_fix.into());
+        }
     }
     if style == AdvisoryStyle::Related
         && let Some(fix) = &row.verified_source_fix
@@ -1340,6 +1435,8 @@ fn advisory_text(
         if let Some(score) = row.severity_score.filter(|score| *score > 0.0) {
             detail(&mut lines, "severity", format!("{score} (CVSS)"));
         }
+        // A non-concise headline already shows the publication date.
+        let published = published.filter(|_| concise);
         for (label, value) in [
             ("published", published),
             ("modified", modified),
@@ -1353,8 +1450,17 @@ fn advisory_text(
             detail(&mut lines, "malicious", "yes".into());
         }
         if let Some(checks) = &row.evidence {
+            // Sources can report the same check twice; print each distinct row once.
+            // The key is the full rendering, so hoisting never merges distinct rows.
+            let mut printed = BTreeSet::new();
             for e in &checks.entries {
-                evidence_lines(&mut lines, e, options.width);
+                if printed.insert(evidence_lines(e, options.width, None)) {
+                    lines.extend(evidence_lines(
+                        e,
+                        options.width,
+                        layout.shared_evidence.as_deref(),
+                    ));
+                }
             }
             if checks.truncated {
                 lines.push("    Further evidence checks omitted by the source.".into());
@@ -1376,11 +1482,79 @@ fn advisory_text(
     lines.join("\n")
 }
 
+/// Where and when an evidence row was checked: `Repository: ...` when it
+/// names a repository, then `Checked: <time>; source <state>.`
+fn evidence_context(e: &githits_api::VulnerabilityOriginalCheck) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut location = Vec::new();
+    if let Some(url) = &e.repository_url {
+        location.push(sanitize(url));
+    }
+    if let Some(sha) = &e.commit_sha {
+        location.push(format!(
+            "@{}",
+            sanitize(&sha.chars().take(12).collect::<String>())
+        ));
+    }
+    if !location.is_empty() {
+        if let Some(kind) = &e.proof_kind {
+            location.push(format!("({})", sanitize(&kind.replace('_', " "))));
+        }
+        lines.push(format!("Repository: {}", location.join(" ")));
+    }
+    let state = e
+        .source_stale
+        .map(|stale| if stale { "stale" } else { "current" });
+    match (&e.checked_at, state) {
+        (Some(time), Some(state)) => lines.push(format!(
+            "Checked: {}; source {state}.",
+            clock(&sanitize(time))
+        )),
+        (Some(time), None) => lines.push(format!("Checked: {}.", clock(&sanitize(time)))),
+        (None, Some(state)) => lines.push(format!("Source check: {state}.")),
+        (None, None) => {}
+    }
+    lines
+}
+
+/// The repository context most evidence rows in a verbose list share, printed
+/// once above the list. Rows that share it point back to it; other contexts
+/// stay on their rows, and rows without one carry no pointer.
+fn shared_evidence_context(rows: &[VulnerabilityAdvisory]) -> Option<Vec<String>> {
+    let mut counts: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    let mut order = Vec::new();
+    for e in rows
+        .iter()
+        .filter_map(|row| row.evidence.as_ref())
+        .flat_map(|checks| &checks.entries)
+    {
+        let context = evidence_context(e);
+        if context
+            .first()
+            .is_some_and(|line| line.starts_with("Repository: "))
+        {
+            let count = counts.entry(context.clone()).or_default();
+            if *count == 0 {
+                order.push(context);
+            }
+            *count += 1;
+        }
+    }
+    let mut shared: Option<(Vec<String>, usize)> = None;
+    for context in order {
+        let count = counts[&context];
+        if count > shared.as_ref().map_or(1, |(_, best)| *best) {
+            shared = Some((context, count));
+        }
+    }
+    shared.map(|(context, _)| context)
+}
+
 fn evidence_lines(
-    lines: &mut Vec<String>,
     e: &githits_api::VulnerabilityOriginalCheck,
     width: usize,
-) {
+    shared: Option<&[String]>,
+) -> Vec<String> {
     let human = |s: &str| {
         if s == "non_affecting" {
             "non-affecting".to_owned()
@@ -1388,6 +1562,7 @@ fn evidence_lines(
             s.replace('_', " ")
         }
     };
+    let mut lines = Vec::new();
     let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "  "));
     push(
         "    Evidence:",
@@ -1410,37 +1585,30 @@ fn evidence_lines(
     } else if !e.complete && !e.reasons.is_empty() {
         push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
-    let mut location = Vec::new();
-    if let Some(url) = &e.repository_url {
-        location.push(url.clone());
-    }
-    if let Some(sha) = &e.commit_sha {
-        location.push(format!("@{}", sha.chars().take(12).collect::<String>()));
-    }
-    if !location.is_empty() {
-        if let Some(kind) = &e.proof_kind {
-            location.push(format!("({})", human(kind)));
+    let context = evidence_context(e);
+    let shared = shared == Some(context.as_slice());
+    if !shared {
+        for line in &context {
+            push("      ", line);
         }
-        push("      Repository:", &location.join(" "));
     }
     if let Some(time) = &e.evaluated_at {
-        push("      Evaluated:", time);
-    }
-    if let Some(time) = &e.checked_at {
-        push("      Checked:", time);
-    }
-    if let Some(stale) = e.source_stale {
-        push(
-            "      Source check:",
-            if stale { "stale." } else { "current." },
-        );
+        let marker = if shared {
+            " (repository check above)"
+        } else {
+            ""
+        };
+        push("      Evaluated:", &format!("{}{marker}", clock(time)));
+    } else if shared {
+        push("      ", "Repository check above.");
     }
     if let Some(time) = &e.withdrawn_at {
-        push("      Source withdrawn:", time);
+        push("      Source withdrawn:", &clock(time));
     }
     if e.source_content_changed == Some(true) {
         push("      ", "Source content changed since assessment.");
     }
+    lines
 }
 
 fn range_list(
@@ -1675,27 +1843,22 @@ pub(crate) fn advisory_lookup_command(ids: &[&str]) -> String {
     format!("githits vulns {separator}{ids}")
 }
 
-/// A separate row keeps the command whole on wide terminals. Compact rows name at
-/// most `limit` advisories; a note after the command, not inside it, says where the
-/// rest are, so the command stays whole and pastes as typed.
-fn lookup_line(ids: &[&str], lookup: bool, indent: &str, limit: usize) -> Vec<String> {
+/// Callers never wrap an advisory lookup row, as with `File:` rows, so the
+/// command pastes as one line however many IDs it names.
+pub(crate) fn keep_lookup_whole(line: &str, wrap: impl FnOnce(&str) -> String) -> String {
+    if line.trim_start().starts_with("Details: githits vulns ") {
+        sanitize(line)
+    } else {
+        wrap(line)
+    }
+}
+
+/// A separate row keeps the command whole; it names every ID.
+fn lookup_line(ids: &[&str], lookup: bool, indent: &str) -> Vec<String> {
     if !lookup || ids.is_empty() {
         return Vec::new();
     }
-    let shown = &ids[..ids.len().min(limit)];
-    let mut lines = vec![format!(
-        "{indent}Details: {}",
-        advisory_lookup_command(shown)
-    )];
-    let hidden = ids.len() - shown.len();
-    if hidden > 0 {
-        lines.push(format!(
-            "{indent}{hidden} {} not shown; --verbose lists all {}.",
-            plural(hidden as u64, "advisory", "advisories"),
-            ids.len()
-        ));
-    }
-    lines
+    vec![format!("{indent}Details: {}", advisory_lookup_command(ids))]
 }
 
 pub(crate) fn compact_coverage_gaps(
@@ -1735,16 +1898,10 @@ pub(crate) fn compact_coverage_gaps(
         if lookup {
             // The lookup row after the guidance is the only place the IDs appear.
             lines.push(format!("  {guidance}"));
-            lines.extend(lookup_line(&ids, lookup, "  ", COMPACT_ADVISORY_ID_LIMIT));
+            lines.extend(lookup_line(&ids, lookup, "  "));
             continue;
         }
-        let list = format_advisory_ids(&ids);
-        let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
-            format!("{} ({list})", ids.len())
-        } else {
-            list
-        };
-        lines.push(format!("  {label}: {guidance}"));
+        lines.push(format!("  {}: {guidance}", format_advisory_ids(&ids)));
     }
     lines.extend(report_wide);
     lines
@@ -1774,7 +1931,7 @@ pub(super) fn verbose_coverage_gaps(
             .filter(|id| !id.is_empty())
             .into_iter()
             .collect();
-        lines.extend(lookup_line(&ids, lookup, "", usize::MAX));
+        lines.extend(lookup_line(&ids, lookup, ""));
     }
     lines
 }
@@ -1973,24 +2130,9 @@ mod tests {
     }
 
     #[test]
-    fn compact_names_grouped_advisory_ids_once_with_a_capped_cli_lookup() {
+    fn compact_names_every_grouped_advisory_id_once_in_one_cli_lookup() {
         let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
-        let cases = [
-            (1, "CVE-fixture-01", ""),
-            (2, "CVE-fixture-01, CVE-fixture-02", ""),
-            (3, "CVE-fixture-01, CVE-fixture-02, CVE-fixture-03", ""),
-            (
-                4,
-                "4 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +1 more)",
-                "1 advisory not shown; --verbose lists all 4.",
-            ),
-            (
-                50,
-                "50 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +47 more)",
-                "47 advisories not shown; --verbose lists all 50.",
-            ),
-        ];
-        for (count, label, note) in cases {
+        for count in [1, 2, 3, 4, 10, 50] {
             let ids = (1..=count)
                 .map(|index| format!("CVE-fixture-{index:02}"))
                 .collect::<Vec<_>>();
@@ -2005,21 +2147,19 @@ mod tests {
                     advisory_id: Some(id.clone()),
                 })
                 .collect::<Vec<_>>();
-            // MCP has no lookup tool, so its label keeps naming the IDs.
+            // MCP has no lookup tool, so its label names every ID.
             assert_eq!(
                 compact_coverage_gaps(&gaps, false)[1..],
-                [format!("  {label}: {guidance}")]
+                [format!("  {}: {guidance}", ids.join(", "))]
             );
-            // The CLI lookup row is the only place the IDs appear.
-            let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
-            let mut expected = vec![
-                format!("  {guidance}"),
-                format!("  Details: githits vulns {shown}"),
-            ];
-            if !note.is_empty() {
-                expected.push(format!("  {note}"));
-            }
-            assert_eq!(compact_coverage_gaps(&gaps, true)[1..], expected);
+            // The CLI lookup row is the only place the IDs appear, and it names all of them.
+            assert_eq!(
+                compact_coverage_gaps(&gaps, true)[1..],
+                [
+                    format!("  {guidance}"),
+                    format!("  Details: githits vulns {}", ids.join(" ")),
+                ]
+            );
             // Verbose output gives every advisory its own lookup.
             let lookups = verbose_coverage_gaps(&gaps, true)
                 .into_iter()
@@ -2035,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn capped_lookup_keeps_the_separator_for_a_leading_dash_id() {
+    fn lookup_keeps_the_separator_for_a_leading_dash_id() {
         let gaps = ["-GHSA-dash", "CVE-1", "CVE-2", "CVE-3"].map(|id| VulnerabilityCoverageGap {
             check: "shipped_components".into(),
             reason: "diverged_git_fix_boundary".into(),
@@ -2046,10 +2186,7 @@ mod tests {
         });
         assert_eq!(
             compact_coverage_gaps(&gaps, true)[2..],
-            [
-                "  Details: githits vulns -- -GHSA-dash CVE-1 CVE-2",
-                "  1 advisory not shown; --verbose lists all 4.",
-            ]
+            ["  Details: githits vulns -- -GHSA-dash CVE-1 CVE-2 CVE-3"]
         );
     }
 

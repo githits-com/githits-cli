@@ -32,6 +32,8 @@ import {
 } from "./guidance-assets.js";
 import { type InitOptions, initAction, initUninstallAction } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
 const MCP_URL = "https://mcp.githits.com";
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/githits";
 const LOCAL = {
@@ -44,7 +46,9 @@ let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
+let restoreHomes: () => void;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
     configurable: true,
@@ -56,6 +60,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   process.exitCode = oldExit;
   log.mockRestore();
   error.mockRestore();
@@ -265,8 +270,9 @@ describe("official ChatGPT plugin in Codex", () => {
   function withInventory(
     result: ExecResult | Error,
     seed: Record<string, string> = {},
+    otherIds: string[] = [],
   ): ReturnType<typeof fixture> {
-    const f = fixture(["codex-cli"], seed);
+    const f = fixture(["codex-cli", ...otherIds], seed);
     const exec = f.deps.execService.exec;
     f.deps.execService.exec = mock(async (command, args, options) => {
       if (command === "codex" && args.join(" ") === list.join(" ")) {
@@ -288,7 +294,6 @@ describe("official ChatGPT plugin in Codex", () => {
         stderr: "",
       },
     ],
-    ["timeout", new ExecTimeoutError("codex", list, 5_000)],
   ] as const) {
     it(`offers direct setup after a plugin inventory ${label}`, async () => {
       const f = withInventory(result);
@@ -303,6 +308,40 @@ describe("official ChatGPT plugin in Codex", () => {
   }
 
   for (const remote of [true, undefined]) {
+    it(`blocks Codex writes on a plugin timeout in ${remote ? "remote" : "preserve"} mode`, async () => {
+      const f = withInventory(new ExecTimeoutError("codex", list, 5_000));
+      const options = { remote, json: true };
+      await f.run({ ...options, detectAgents: true });
+      expect(
+        f.json().agents.find((a: { id: string }) => a.id === "codex-cli"),
+      ).toMatchObject({
+        status: "probe_failed",
+        reason: expect.stringContaining("Codex plugin check timed out"),
+      });
+      expect(f.json().installableIds).not.toContain("codex-cli");
+      expect(f.json().actionableIds).not.toContain("codex-cli");
+      const output = await f.run({ ...options, installAgents: "codex-cli" });
+      expect(process.exitCode).toBe(1);
+      expect(f.json().outcomes[0]).toMatchObject({
+        status: "failed",
+        changes: [],
+        message: expect.stringContaining(
+          "codex plugin list --marketplace openai-curated-remote",
+        ),
+      });
+      expect(f.json().guidance.status).toBe("skipped");
+      expect(f.json().remoteAuth).toEqual([]);
+      expect(output).toContain("--install-agents codex-cli");
+      expect(output).not.toContain("codex mcp login");
+      expect(f.files).toEqual({});
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+      expect(
+        (f.deps.execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([, args]) => args[0] === "mcp" && args[1] === "add",
+        ),
+      ).toBe(false);
+    });
+
     it(`reuses the enabled plugin for ${remote ? "remote" : "preserving"} user setup`, async () => {
       const f = withPlugin();
       const options = { remote, guidance: false, json: true };
@@ -328,6 +367,34 @@ describe("official ChatGPT plugin in Codex", () => {
       expect(f.createLoginDeps).not.toHaveBeenCalled();
     });
   }
+
+  it("attributes guidance only to the hosts that can proceed", async () => {
+    const f = withInventory(new ExecTimeoutError("codex", list, 5_000), {}, [
+      "cline",
+    ]);
+    const output = await f.run({
+      remote: true,
+      installAgents: "codex-cli,cline",
+    });
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("Codex plugin check timed out");
+    expect(output).toContain("Cline CLI skill");
+    expect(output).not.toContain("Shared Agent Skill");
+    expect(f.files[CLINE]).toContain(MCP_URL);
+    expect(Object.keys(f.files).some((path) => path.includes(".codex"))).toBe(
+      false,
+    );
+  });
+
+  it("skips guidance and sign-in on a terminal --yes timeout", async () => {
+    const f = withInventory(new ExecTimeoutError("codex", list, 5_000));
+    const output = await f.run({ yes: true });
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("plugin timeout");
+    expect(output).toContain("codex plugin list");
+    expect(f.files).toEqual({});
+    expect(f.createLoginDeps).not.toHaveBeenCalled();
+  });
 
   it("uses plugin sign-in on an interactive rerun", async () => {
     const f = withPlugin();
@@ -1089,7 +1156,9 @@ describe("MCP guidance consent", () => {
         (choice) => choice.name,
       );
 
-      expect(labels).toEqual([scope.name === "user" ? "Cline" : "Claude Code"]);
+      expect(labels).toEqual([
+        scope.name === "user" ? "Cline CLI" : "Claude Code",
+      ]);
       expect(JSON.parse(f.files[scope.configPath]!).mcpServers.GitHits).toEqual(
         scope.expectedMcp,
       );
@@ -1109,7 +1178,7 @@ describe("MCP guidance consent", () => {
       expectGuidancePrompt(f, scope.name);
       expect(output).toContain("Nothing to change");
       expect(output).toContain(
-        scope.name === "user" ? "Cline unchanged" : "Claude Code unchanged",
+        scope.name === "user" ? "Cline CLI unchanged" : "Claude Code unchanged",
       );
       expect(output).toContain("TROUBLESHOOTING.md");
       expect(f.files).toEqual({ [scope.configPath]: initial });
@@ -1530,7 +1599,7 @@ describe("remote next-step disclosures", () => {
       "Hosted GitHits MCP: https://mcp.githits.com. Each agent manages its own sign-in.",
     );
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output).not.toContain(
       "Open a new agent session and verify that GitHits tools are available.",
@@ -1561,7 +1630,7 @@ describe("staged mixed host auth disclosures", () => {
 
     expect(output).toContain("TROUBLESHOOTING.md");
     expect(output).toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output.split("TROUBLESHOOTING.md")).toHaveLength(2);
     expect(output).toContain(
@@ -1587,7 +1656,7 @@ describe("staged mixed host auth disclosures", () => {
     );
 
     expect(output).toContain(
-      "Cursor failed Failed to configure: Simulated Cursor config write failure",
+      "Grok Build (Cursor) failed Failed to configure: Simulated Cursor config write failure",
     );
     expect(output).toContain(
       "OpenCode created ~/.config/opencode/opencode.json",
@@ -1595,8 +1664,10 @@ describe("staged mixed host auth disclosures", () => {
     expect(output).toContain(
       "If the user is not already signed in, ask before running: npx -y githits@latest login",
     );
-    expect(output).not.toContain("Cursor manages sign-in for hosted GitHits");
-    expect(output).not.toContain("In Cursor, open Customize > MCPs");
+    expect(output).not.toContain(
+      "Grok Build manages sign-in for hosted GitHits",
+    );
+    expect(output).not.toContain("On desktop, open Customize > MCPs");
     expect(output).not.toContain("agent mcp login GitHits");
     expect(output).not.toContain("click Authenticate once for GitHits");
     expect(f.files[cursorConfig]).toBeUndefined();
@@ -1709,7 +1780,10 @@ describe("native hosted route regressions", () => {
     });
     const p = f.json();
     expect(p.instructions.join(" ")).toContain(
-      "changing it affects both tools",
+      "Copilot CLI ignores .github/mcp.json",
+    );
+    expect(p.instructions.join(" ")).toContain(
+      "Changes affect every tool using it",
     );
     expect(
       p.agents.find((agent: { id: string }) => agent.id === "claude-code")
@@ -1725,7 +1799,7 @@ describe("native hosted route regressions", () => {
     });
     await f.run({ remote: true, project: true, guidance: false });
     expect(review.replace(/\s+/g, " ")).toContain(
-      "changing it affects both tools",
+      "Changes affect every tool using it",
     );
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     expect(JSON.parse(f.files["/repo/.mcp.json"]!).mcpServers.GitHits).toEqual({
@@ -1765,8 +1839,8 @@ describe("manual handoff completion reporting", () => {
           })
         ).replace(/\s+/g, " ");
         expect(output).toContain(CLAUDE_DIRECTORY_URL);
-        expect(output).not.toContain("Open Cline's MCP settings");
-        expect(output).not.toContain("Cline unchanged");
+        expect(output).not.toContain("Run `cline mcp`");
+        expect(output).not.toContain("Cline CLI unchanged");
         expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
         expect(f.createLoginDeps).not.toHaveBeenCalled();
       });
@@ -1780,7 +1854,7 @@ describe("manual handoff completion reporting", () => {
     const output = (await f.run({})).replace(/\s+/g, " ");
     expect(output).toContain(CLAUDE_DIRECTORY_URL);
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(f.fs.writeFile).not.toHaveBeenCalled();
@@ -1808,7 +1882,7 @@ describe("manual handoff completion reporting", () => {
       " ",
     );
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output).not.toContain("OpenCode:");
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
@@ -1834,7 +1908,7 @@ describe("manual handoff completion reporting", () => {
       ),
     ).toHaveLength(1);
     expect(output.split("TROUBLESHOOTING.md")).toHaveLength(2);
-    expect(output).toContain("Open Cline's MCP settings");
+    expect(output).toContain("Run `cline mcp`");
     expect(output).toContain("Open Windsurf's MCP settings");
     expect(output).toContain("opencode mcp auth GitHits");
     await f.run({
@@ -1890,7 +1964,7 @@ describe("selected-host next steps", () => {
         );
         expect(output).not.toContain("agent mcp login GitHits");
         expect(output).not.toContain("codex mcp login githits");
-        expect(output).not.toContain("Cursor manages sign-in");
+        expect(output).not.toContain("Grok Build manages sign-in");
         expect(f.files[cursor]).toBe(seed[cursor]);
         expect(f.files[codex]).toBe(seed[codex]);
         expect(f.files[claude]).toBe(seed[claude]);
@@ -1933,7 +2007,9 @@ it("prints current Cursor instructions once during human detection", async () =>
     /\s+/g,
     " ",
   );
-  expect(output.split("In Cursor, open Customize > MCPs")).toHaveLength(2);
+  expect(output.split("On desktop, open Customize > MCPs")).toHaveLength(2);
+  expect(output.split("open /mcps")).toHaveLength(2);
+  expect(output.split("grok inspect")).toHaveLength(2);
   expect(output.split("agent mcp login GitHits")).toHaveLength(2);
   expect(output).not.toContain("cursor-agent");
 });
@@ -1953,7 +2029,12 @@ describe("authentication completion layout", () => {
         const f = fixture(["cursor", "vscode", "opencode", "zed"]);
         const output = await f.run({ remote: true });
         const nextSteps = output.slice(output.lastIndexOf("Next Steps"));
-        for (const name of ["Cursor", "VS Code / Copilot", "OpenCode", "Zed"]) {
+        for (const name of [
+          "Grok Build (Cursor)",
+          "VS Code / Copilot",
+          "OpenCode",
+          "Zed",
+        ]) {
           expect(nextSteps).toContain(
             useColors ? `  \x1b[1m${name}\x1b[0m\n` : `  ${name}\n`,
           );
@@ -1962,9 +2043,9 @@ describe("authentication completion layout", () => {
         expect(plain).toContain(
           "\n\n  OpenCode\n    opencode mcp auth GitHits\n\n",
         );
-        expect(plain).toContain("Or, if you use Cursor CLI:");
+        expect(plain).toContain("For the legacy Cursor CLI:");
         expect(plain).toContain("      agent mcp login GitHits");
-        expect(plain).toContain("In Cursor, open Customize > MCPs");
+        expect(plain).toContain("On desktop, open Customize > MCPs");
         expect(plain.split("TROUBLESHOOTING.md")).toHaveLength(2);
         expect(plain).not.toContain("agent mcp list");
         expect(plain).not.toContain("verify");
@@ -1996,6 +2077,19 @@ describe("authentication completion layout", () => {
       guidance: false,
       json: true,
     });
+    expect(f.json().outcomes[0]).toMatchObject({
+      id: "cursor",
+      name: "Grok Build (Cursor)",
+    });
+    expect(f.json().auth).toMatchObject({
+      status: "managed_by_cursor",
+      loginCommand: "agent mcp login GitHits",
+    });
+    const steps = f.json().remoteAuth[0].instructions.join(" ");
+    expect(steps).toContain("open /mcps");
+    expect(steps).toContain("grok inspect");
+    expect(steps).toContain("If GitHits comes from .cursor/mcp.json");
+    expect(steps).toContain("legacy Cursor CLI");
     expect(f.json().auth.verificationCommands).toEqual([
       "agent mcp list",
       "agent mcp list-tools GitHits",
@@ -2053,7 +2147,7 @@ describe("authentication block context", () => {
     expect(output).toContain("1 tool failed to configure.");
     expect(output).toContain("Setup completed with errors.");
     expect(output).toContain("Open a new coding agent session");
-    expect(output).toContain("Complete sign-in in Cursor:");
+    expect(output).toContain("Complete sign-in in Grok Build (Cursor):");
     expect(process.exitCode).toBe(1);
   });
   it("introduces sign-in actions after a setup error", async () => {
@@ -2066,7 +2160,9 @@ describe("authentication block context", () => {
     expect(output).toContain(
       "Setup completed with errors.\n\n  Next Steps\n  ----------\n  Open a new coding agent session",
     );
-    expect(output).toContain("\n\n  Complete sign-in in Cursor:\n\n");
+    expect(output).toContain(
+      "\n\n  Complete sign-in in Grok Build (Cursor):\n\n",
+    );
     expect(output).toContain("TROUBLESHOOTING.md");
     const skillNotice = output.indexOf("GitHits skills in");
     const errorCount = output.indexOf("1 tool failed to configure.");

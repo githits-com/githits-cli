@@ -345,11 +345,12 @@ Guided setup adds MCP and skills.
 {highlight}Claude Code{reset}
   claude mcp add --transport stdio githits -- npx -y githits@latest mcp start
 
-{highlight}Cursor{reset}
+{highlight}Grok Build (Cursor){reset}
   User: ~/.cursor/mcp.json
   Project: .cursor/mcp.json
 {dim}  {{ "mcpServers": {{ "GitHits": {{ "url": "https://mcp.githits.com" }} }} }}{reset}
-  Sign in under Customize > MCPs.
+  Sign in on desktop under Customize > MCPs.
+  For the TUI, check `grok inspect` for the server source before using /mcps.
 
 {highlight}VS Code{reset}
   Project: .vscode/mcp.json
@@ -617,6 +618,11 @@ fn rate_limited(message: &str, response: &reqwest::Response) -> Failure {
 
 fn configuration(message: &str) -> Failure {
     Failure::new("INVALID_ARGUMENT", message, false)
+}
+
+// Match JavaScript String.trim for environment values shared with the published CLI.
+fn trim_js(value: &str) -> &str {
+    value.trim_matches(|ch: char| ch == '\u{feff}' || (ch.is_whitespace() && ch != '\u{0085}'))
 }
 
 fn parse_cli_number(

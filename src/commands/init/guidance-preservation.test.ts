@@ -260,9 +260,13 @@ function skill(
 }
 async function fixture(test: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "guidance-links-"));
+  const inherited = process.env.CODEX_HOME;
   try {
+    process.env.CODEX_HOME = join(root, ".codex");
     await test(root);
   } finally {
+    if (inherited === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = inherited;
     await rm(root, { recursive: true, force: true });
   }
 }

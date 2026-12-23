@@ -101,6 +101,7 @@ function childEnvironment(fs: FileSystemService): Record<string, string> {
     "XDG_CACHE_HOME",
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR",
+    "KILO_CONFIG_DIR",
   ]) {
     const value = process.env[key];
     if (value) env[key] = paths.resolve(fs.getCwd(), value);

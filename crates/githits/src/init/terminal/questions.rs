@@ -155,8 +155,8 @@ fn row(entry: &Entry<'_>) -> Choice {
         }
         "already_configured" => row.disabled = Some("already configured".into()),
         _ => {
-            let label = if entry.conflict {
-                "conflict"
+            let label = if let Some(blocker) = entry.blocker {
+                blocker
             } else if entry.status == "disabled" {
                 "disabled"
             } else {

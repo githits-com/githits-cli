@@ -8,10 +8,11 @@ import {
   buildPackageVulnerabilitiesSuccessPayload,
   compareVersionsAscending,
   computeBySeverity,
-  DEFAULT_ADVISORY_CAP,
+  FULL_FINDING_LIMIT,
   formatPackageVulnerabilitiesTerminal,
   vulnSeverityLabel,
 } from "./package-vulnerabilities-response.js";
+import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 
 const ESC = "\u001b";
 const ANSI_SGR_PATTERN = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
@@ -29,6 +30,33 @@ function containsTerminalControl(value: string): boolean {
 
 function cloneFixture(): VulnerabilityReport {
   return structuredClone(defaultVulnerabilityReport);
+}
+
+/** The first three findings, which compact text renders as full blocks. */
+function fewFindings(
+  fixture: VulnerabilityReport = cloneFixture(),
+): VulnerabilityReport {
+  const security = fixture.security;
+  if (security?.vulnerabilities)
+    security.vulnerabilities = security.vulnerabilities.slice(
+      0,
+      FULL_FINDING_LIMIT,
+    );
+  return fixture;
+}
+
+/** `count` affected findings ordered by descending severity score. */
+function manyFindings(count: number): VulnerabilityReport {
+  const fixture = cloneFixture();
+  const template = fixture.security?.vulnerabilities?.[1];
+  if (!fixture.security || !template) throw new Error("fixture finding");
+  fixture.security.vulnerabilities = Array.from({ length: count }, (_, i) => ({
+    ...structuredClone(template),
+    osvId: `GHSA-many-${String(i).padStart(4, "0")}`,
+    severityScore: 9.9 - (i % 99) * 0.1,
+  }));
+  fixture.security.affectedVulnerabilityCount = count;
+  return fixture;
 }
 
 function zeroVulnsFixture(): VulnerabilityReport {
@@ -840,23 +868,9 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
-  it.each([
-    [1, "CVE-fixture-1", ""],
-    [2, "CVE-fixture-1, CVE-fixture-2", ""],
-    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3", ""],
-    [
-      4,
-      "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)",
-      "1 advisory not shown; --verbose lists all 4.",
-    ],
-    [
-      50,
-      "50 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +47 more)",
-      "47 advisories not shown; --verbose lists all 50.",
-    ],
-  ])(
-    "names %i grouped advisory IDs once, with a capped CLI lookup",
-    (count, mcpLabel, note) => {
+  it.each([1, 3, 4, 10, 50])(
+    "names all %i grouped advisory IDs once, in one lookup per check",
+    (count) => {
       const ids = Array.from(
         { length: count },
         (_, index) =>
@@ -879,21 +893,25 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       }).split("\n");
       const row = lines.indexOf(`  ${guidance}`);
       expect(row).toBeGreaterThan(0);
-      // The lookup row is the only place compact CLI text names the IDs.
+      // One unwrapped lookup names every ID.
       expect(lines.slice(row + 1, row + 3)).toEqual([
-        `  Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
-        note ? `  ${note}` : "Use --verbose for complete evidence.",
+        `  Details: githits vulns ${ids.join(" ")}`,
+        "Use --verbose for complete evidence.",
       ]);
-      expect(lines.join("\n").match(/CVE-fixture-/g)).toHaveLength(
-        Math.min(count, 3),
-      );
+      const text = lines.join("\n");
+      expect(text.match(/CVE-fixture-/g)).toHaveLength(count);
+      expect(text).not.toContain("not shown");
 
       const mcp = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 240,
         surface: "mcp",
-      }).split("\n");
-      expect(mcp).toContain(`  ${mcpLabel}: ${guidance}`);
-      expect(mcp.join("\n")).not.toContain("Details:");
+      });
+      expect(mcp.replace(/\s+/g, " ")).toContain(
+        ` ${ids.join(", ")}: ${guidance}`,
+      );
+      expect(mcp.match(/CVE-fixture-/g)).toHaveLength(count);
+      expect(mcp).not.toContain("Details:");
+      expect(mcp).not.toContain("not shown");
 
       // Verbose output gives every advisory its own usable lookup.
       const verbose = formatPackageVulnerabilitiesTerminal(report, {
@@ -991,12 +1009,10 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("wraps a capped lookup and its note without splitting IDs", () => {
+  it("keeps a long lookup on one line and keeps the separator", () => {
     const ids = [
       "-GHSA-dash",
-      "CVE-2026-100001",
-      "CVE-2026-100002",
-      "CVE-2026-100003",
+      ...Array.from({ length: 9 }, (_, index) => `CVE-2026-10000${index + 1}`),
     ];
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = ids.map((advisoryId) => ({
@@ -1007,19 +1023,18 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       advisoryId,
     }));
     const lines = formatPackageVulnerabilitiesTerminal(report, {
-      terminalWidth: 40,
+      terminalWidth: 80,
     }).split("\n");
-    const row = lines.indexOf("4 unresolved advisory checks");
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-    expect(lines.slice(row + 1, row + 7)).toEqual([
-      "  The range is invalid. Check the",
-      "  publisher's ranges.",
-      "  Details: githits vulns -- -GHSA-dash",
-      "  CVE-2026-100001 CVE-2026-100002",
-      "  1 advisory not shown; --verbose lists",
-      "  all 4.",
+    const row = lines.indexOf("10 unresolved advisory checks");
+    // The command pastes as one line; a leading-dash ID keeps the `--` separator.
+    const command = `  Details: githits vulns -- ${ids.join(" ")}`;
+    expect(command.length).toBeGreaterThan(80);
+    expect(lines.slice(row + 1, row + 4)).toEqual([
+      "  The range is invalid. Check the publisher's ranges.",
+      command,
+      "Use --verbose for complete evidence.",
     ]);
-    expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+    expect(lines.join("\n")).not.toContain("not shown");
   });
 
   it("shows a report-wide gap without an advisory-check heading", () => {
@@ -1091,8 +1106,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain("GHSA-direct [1,2]");
     expect(text).toContain("fixed in 5.3.0");
-    expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]");
-    expect(text).toMatch(/nearest fix\s+2\.1\.0/);
+    expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]  fix 2.1.0");
     expect(text).toContain(`[1] GHSA-original (OSV) - ${sharedUrl}`);
     expect(text).toMatch(
       /\[2\] RUSTSEC-example \(OSV\) -\s+https:\/\/rustsec\.org/,
@@ -1195,10 +1209,12 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain(
       "1 MALWARE | 1 critical | 1 high | 1 medium | 2 low | 1 unrated",
     );
-    expect(output).toContain("MALWARE   body-parser@1.19.0  GHSA-body-mal");
-    expect(output).toContain("critical  accepts@1.3.8  GHSA-accept-critical");
-    expect(output).toContain("            matched         >= 1.0.0, < 2.0.0");
-    expect(output).toContain("            nearest fix     2.0.0");
+    expect(output).toContain(
+      "MALWARE   body-parser@1.19.0  GHSA-body-mal  fix 2.0.0",
+    );
+    expect(output).toContain(
+      "critical  accepts@1.3.8  GHSA-accept-critical  fix 1.3.9",
+    );
     expect(output.indexOf("Resolved dependencies")).toBeGreaterThan(
       output.indexOf("No known direct vulnerabilities found."),
     );
@@ -1261,30 +1277,171 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     );
   });
 
-  it("keeps CLI compact transitive rows complete while MCP compact remains capped", () => {
-    const cli = formatPackageVulnerabilitiesTerminal(
+  it("puts each compact transitive fix or unfixed range on the headline", () => {
+    for (const surface of ["cli", "mcp"] as const) {
+      const lines = formatPackageVulnerabilitiesTerminal(
+        transitiveVulnerabilityFixture(),
+        { useColors: false, surface, terminalWidth: 120 },
+      ).split("\n");
+      const section = lines.slice(lines.indexOf("Resolved dependencies"));
+      const row = section.findIndex((line) => line.includes("GHSA-body-mal"));
+      // One headline and the title; no range or fix rows.
+      expect(section.slice(row, row + 3)).toEqual([
+        "  MALWARE   body-parser@1.19.0  GHSA-body-mal  fix 2.0.0",
+        "            Malware body-parser issue",
+        expect.stringMatching(/^ {2}critical +accepts@1\.3\.8 /),
+      ]);
+      expect(section.join("\n")).not.toMatch(/^ +(matched|nearest fix) /m);
+      const unfixed = section.find(
+        (line) => line.includes("affected") && line.includes("no fix reported"),
+      );
+      expect(unfixed).toMatch(/ {2}affected .+, no fix reported$/);
+    }
+    // Without room, the matched and nearest fix rows stay.
+    const narrow = formatPackageVulnerabilitiesTerminal(
       transitiveVulnerabilityFixture(),
-      { useColors: false, surface: "cli", terminalWidth: 120 },
-    );
-    expect(cli).toContain("GHSA-body-mal");
-    expect(cli).toContain("GHSA-accept-critical");
-    expect(cli).toContain("GHSA-body-high");
-    expect(cli).toContain("GHSA-zeta-medium");
-    expect(cli).toContain("GHSA-accept-low");
-    expect(cli).toContain("GHSA-zeta-low");
-    expect(cli).toContain("No score body-parser issue");
-    expect(cli).not.toContain("... (+2 more; use -v)");
-
-    const mcp = formatPackageVulnerabilitiesTerminal(
+      { useColors: false, terminalWidth: 50 },
+    ).split("\n");
+    const row = narrow.findIndex((line) => line.includes("GHSA-body-mal"));
+    expect(narrow[row]).toBe("  MALWARE   body-parser@1.19.0  GHSA-body-mal");
+    expect(narrow.slice(row + 1, row + 4)).toEqual([
+      "            Malware body-parser issue",
+      "            matched         >= 1.0.0, < 2.0.0",
+      "            nearest fix     2.0.0",
+    ]);
+    // Verbose keeps the full rows.
+    const verbose = formatPackageVulnerabilitiesTerminal(
       transitiveVulnerabilityFixture(),
-      { useColors: false, surface: "mcp", terminalWidth: 120 },
+      { useColors: false, verbose: true, terminalWidth: 120 },
     );
-    expect(mcp).not.toContain("No score body-parser issue");
-    expect(mcp).toContain("... (+2 more; use verbose=true or format=json)");
-    expect(mcp).not.toContain("use -v");
+    expect(verbose).toContain(
+      "  MALWARE   body-parser@1.19.0  GHSA-body-mal\n",
+    );
+    expect(verbose).toContain("            nearest fix     2.0.0");
   });
 
-  it("wraps mixed-severity breakdowns and capped-row hints at narrow widths", () => {
+  describe("compact transitive headline boundaries", () => {
+    const single = (
+      name: string,
+      summary: string,
+      ranges: string[],
+      nearest?: string,
+    ): VulnerabilityReport => {
+      const fixture = transitiveVulnerabilityFixture();
+      const transitive = fixture.transitive!;
+      const pkg = transitive.packages[1]!;
+      transitive.packages = [
+        {
+          ...pkg,
+          name,
+          affectedCount: 1,
+          totalCount: 1,
+          occurrenceCount: 1,
+          occurrences: [
+            {
+              version: "1.0.0",
+              affectsResolvedVersion: true,
+              matchedAffectedVersionRanges: ranges,
+              fixVersionsAboveResolved: nearest ? [nearest] : [],
+              ...(nearest ? { nearestFixedVersion: nearest } : {}),
+              advisory: {
+                osvId: "GHSA-edge",
+                summary,
+                severityScore: 7.5,
+                publishedAt: "2024-01-01T00:00:00Z",
+                modifiedAt: "2024-01-01T00:00:00Z",
+              },
+            },
+          ],
+        },
+      ];
+      Object.assign(transitive, {
+        affectedCount: 1,
+        totalCount: 1,
+        packageCount: 1,
+        occurrenceCount: 1,
+      });
+      return fixture;
+    };
+    const section = (report: VulnerabilityReport, terminalWidth: number) => {
+      const lines = formatPackageVulnerabilitiesTerminal(report, {
+        useColors: false,
+        surface: "mcp",
+        terminalWidth,
+      }).split("\n");
+      const row = lines.findIndex((line) => line.includes("GHSA-edge"));
+      return lines.slice(row, row + 4);
+    };
+
+    it.each([
+      ["an ASCII package", "edge-pkg", "Edge title"],
+      // Wide characters count by display width, not code units.
+      [
+        "a wide-character package and title",
+        "パッケージ",
+        "解析の問題 Überlauf",
+      ],
+    ])("fits the fix at exactly the width for %s", (_, name, title) => {
+      const report = single(name, title, ["<2.0.0"], "2.0.0");
+      const headline = `  high      ${name}@1.0.0  GHSA-edge  fix 2.0.0`;
+      const width = measureTerminalWidth(headline);
+      expect(section(report, width).slice(0, 2)).toEqual([
+        headline,
+        `            ${title}`,
+      ]);
+      // One column short, the matched and nearest fix rows stay.
+      expect(section(report, width - 1)).toEqual([
+        `  high      ${name}@1.0.0  GHSA-edge`,
+        `            ${title}`,
+        "            matched         <2.0.0",
+        "            nearest fix     2.0.0",
+      ]);
+    });
+
+    it("names every unfixed range on the headline", () => {
+      const report = single("edge-pkg", "Edge title", [
+        ">=1.0.0 <1.2.0",
+        ">=2.0.0 <2.3.0",
+      ]);
+      const headline =
+        "  high      edge-pkg@1.0.0  GHSA-edge  affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix reported";
+      const width = measureTerminalWidth(headline);
+      expect(section(report, width).slice(0, 2)).toEqual([
+        headline,
+        "            Edge title",
+      ]);
+      expect(section(report, width - 1)).toEqual([
+        "  high      edge-pkg@1.0.0  GHSA-edge",
+        "            Edge title",
+        "            matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
+        "            nearest fix     no higher fix reported",
+      ]);
+    });
+  });
+
+  it("lists every compact transitive row on both surfaces", () => {
+    const ids = [
+      "GHSA-body-mal",
+      "GHSA-accept-critical",
+      "GHSA-body-high",
+      "GHSA-zeta-medium",
+      "GHSA-accept-low",
+      "GHSA-zeta-low",
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const output = formatPackageVulnerabilitiesTerminal(
+        transitiveVulnerabilityFixture(),
+        { useColors: false, surface, terminalWidth: 120 },
+      );
+      // More than five rows: none is hidden behind a verbose hint.
+      for (const id of ids) expect(output).toContain(id);
+      expect(output).toContain("No score body-parser issue");
+      expect(output).not.toContain("more; use verbose=true or format=json");
+      expect(output).not.toContain("more; use -v");
+    }
+  });
+
+  it("wraps mixed-severity breakdowns at narrow widths", () => {
     const output = formatPackageVulnerabilitiesTerminal(
       transitiveVulnerabilityFixture(),
       { useColors: false, surface: "mcp", terminalWidth: 20 },
@@ -1297,20 +1454,6 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     );
     expect(breakdownLines.length).toBeGreaterThan(1);
     expect(breakdownLines.every((line) => line.length <= 20)).toBe(true);
-
-    const hintIndex = sectionLines.findIndex((line) =>
-      line.startsWith("... (+2"),
-    );
-    expect(hintIndex).toBeGreaterThan(-1);
-    const hintLines = sectionLines
-      .slice(hintIndex)
-      .join("\n")
-      .split("\n\n")[0]!
-      .split("\n");
-    expect(hintLines.every((line) => line.length <= 20)).toBe(true);
-    expect(hintLines.join(" ").replace(/\s+/g, " ")).toContain(
-      "... (+2 more; use verbose=true or format=json)",
-    );
   });
 
   it("shows every transitive occurrence and verbose fixes, aliases, and missing-fix evidence", () => {
@@ -1333,7 +1476,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(highBlock.indexOf("higher fixes")).toBeLessThan(
       highBlock.indexOf("aliases"),
     );
-    expect(output).toContain("no higher fixed version known");
+    expect(output).toContain("no higher fix reported");
     expect(output).not.toContain("+2 more; use -v");
   });
 
@@ -1462,9 +1605,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(historicalLines.join("\n")).not.toContain("matched");
     expect(historicalLines.join("\n")).not.toContain("nearest fix");
     expect(historicalLines.join("\n")).not.toContain("higher fixes");
-    expect(historicalLines.join("\n")).not.toContain(
-      "no higher fixed version known",
-    );
+    expect(historicalLines.join("\n")).not.toContain("no higher fix reported");
   });
 
   it("states transitive withdrawn-advisory semantics once", () => {
@@ -1977,7 +2118,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
   });
 
   it("truncates long affected-range lists in compact mode with a +N more hint", () => {
-    const fixture = cloneFixture();
+    const fixture = fewFindings();
     const advisory = fixture.security?.vulnerabilities?.[1]; // GHSA-cccc critical
     if (advisory) {
       advisory.affectedVersionRanges = [
@@ -2001,7 +2142,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
   });
 
   it("surfaces backend-truncated affected ranges in compact output", () => {
-    const fixture = cloneFixture();
+    const fixture = fewFindings();
     const advisory = fixture.security?.vulnerabilities?.[1];
     if (advisory) {
       advisory.affectedVersionRanges = ["==1.0.0", "==1.0.1"];
@@ -2037,26 +2178,162 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).not.toContain("+2 more");
   });
 
-  it("keeps CLI compact direct rows complete while MCP compact remains capped", () => {
+  it("lists many findings as rows with their fix and leaves ranges and links to verbose", () => {
     const fixture = cloneFixture();
-    if (fixture.security) {
-      fixture.security.affectedVulnerabilityCount = 99;
+    for (const surface of ["cli", "mcp"] as const) {
+      const lines = formatPackageVulnerabilitiesTerminal(fixture, {
+        useColors: false,
+        surface,
+        requestedVersion: "4.18.0",
+      }).split("\n");
+      const critical = lines.findIndex((line) =>
+        line.includes("GHSA-cccc-cccc-cccc"),
+      );
+      expect(lines[critical]).toMatch(
+        /^ {2}critical +GHSA-cccc-cccc-cccc .*fixed in 4\.18\.2$/,
+      );
+      expect(lines[critical + 1]).toBe("    RCE via crafted JSON body");
+      expect(lines[critical + 2]).toMatch(/^ {2}high +GHSA-xxxx/);
+      // Every finding is named; none is hidden below the cap.
+      expect(lines.join("\n")).toContain("GHSA-nnnn-nnnn-nnnn");
+      expect(lines.join("\n")).not.toContain("not shown");
+      // Only the malware row, which has no fix, lists its range.
+      expect(
+        lines.filter((line) => /^ +(affected|matched) /.test(line)),
+      ).toEqual(["    affected >= 4.17.0, < 4.18.1"]);
+      expect(lines.join("\n")).not.toContain("Advisory sources");
     }
+  });
 
-    const cli = formatPackageVulnerabilitiesTerminal(fixture, {
+  it("leads many findings with the fix and the upgrade review", () => {
+    const output = formatPackageVulnerabilitiesTerminal(cloneFixture(), {
       useColors: false,
-      surface: "cli",
+      requestedVersion: "4.18.0",
     });
-    expect(DEFAULT_ADVISORY_CAP).toBe(5);
-    expect(cli).toContain("GHSA-nnnn-nnnn-nnnn");
-    expect(cli).not.toContain("... (+1 more; use -v)");
+    const review = output.indexOf("githits pkg upgrade-review");
+    expect(output.indexOf("Candidate fix version: 4.18.2.")).toBeLessThan(
+      review,
+    );
+    expect(review).toBeGreaterThan(0);
+    expect(review).toBeLessThan(output.indexOf("GHSA-mmmm-mmmm-mmmm"));
+  });
 
-    const mcp = formatPackageVulnerabilitiesTerminal(fixture, {
+  it("offers full source reports with the surface's own details option", () => {
+    for (const [surface, option] of [
+      ["cli", "--details"],
+      ["mcp", "details=true"],
+    ] as const) {
+      const lines = formatPackageVulnerabilitiesTerminal(cloneFixture(), {
+        useColors: false,
+        requestedVersion: "4.18.0",
+        surface,
+      }).split("\n");
+      const hint = lines.indexOf(`Details: ${option}`);
+      expect(hint).toBeGreaterThan(
+        lines.findIndex((line) => line.startsWith("Candidate fix version")),
+      );
+      expect(lines[hint + 1]).toMatch(/upgrade-review|pkg_upgrade_review/);
+      expect(lines.join("\n")).not.toContain("Full reports:");
+    }
+  });
+
+  it("lists every affecting finding as a row, on both surfaces", () => {
+    for (const count of [39, 258]) {
+      const fixture = manyFindings(count);
+      for (const surface of ["cli", "mcp"] as const) {
+        const text = formatPackageVulnerabilitiesTerminal(fixture, {
+          useColors: false,
+          surface,
+          requestedVersion: "4.18.0",
+        });
+        const rows = text.match(/^ {2}\S+ +GHSA-many-\d+/gm) ?? [];
+        expect(rows).toHaveLength(count);
+        expect(new Set(rows.map((row) => row.split(/ +/)[2]))).toHaveProperty(
+          "size",
+          count,
+        );
+        expect(text).not.toContain("not shown");
+        expect(text).not.toMatch(/--verbose lists|verbose=true lists/);
+      }
+    }
+  });
+
+  it("shows the matched range and the missing fix on a row without a fix", () => {
+    const render = (terminalWidth: number, surface: "cli" | "mcp" = "cli") =>
+      formatPackageVulnerabilitiesTerminal(cloneFixture(), {
+        useColors: false,
+        requestedVersion: "4.18.0",
+        terminalWidth,
+        surface,
+      }).split("\n");
+    for (const surface of ["cli", "mcp"] as const) {
+      const wide = render(100, surface);
+      const headline = wide.findIndex((line) =>
+        line.includes("GHSA-mmmm-mmmm-mmmm"),
+      );
+      // A bound never stands alone, so it is not read as a fix.
+      expect(wide[headline]).toEndWith(
+        "  affected >= 4.17.0, < 4.18.1, no fix reported",
+      );
+      expect(wide[headline + 1]).toBe(
+        "    Malicious package impersonating express helper",
+      );
+    }
+    // When the headline has no room, the range and the missing fix get rows.
+    const narrow = render(80);
+    const row = narrow.findIndex((line) =>
+      line.includes("GHSA-mmmm-mmmm-mmmm"),
+    );
+    expect(narrow.slice(row, row + 4)).toEqual([
+      "  MALWARE | critical  GHSA-mmmm-mmmm-mmmm",
+      "    Malicious package impersonating express helper",
+      "    affected >= 4.17.0, < 4.18.1",
+      "    fix      none reported (upper bound only)",
+    ]);
+    const lines = render(100);
+    // A row with a fix names it, without ranges or publisher links.
+    const fixed = lines.findIndex((line) =>
+      line.includes("GHSA-cccc-cccc-cccc"),
+    );
+    expect(lines[fixed]).toEndWith("fixed in 4.18.2");
+    expect(lines.join("\n")).not.toMatch(/^ +(matched|affected|fix) /m);
+    expect(lines.join("\n")).not.toContain("https://");
+  });
+
+  it("keeps a finding's analysis rows attached in a long list", () => {
+    const fixture = manyFindings(14);
+    const last = fixture.security?.vulnerabilities?.at(-1);
+    if (!last) throw new Error("fixture finding");
+    last.analysis = {
+      packageVersion: "4.18.0",
+      sourceCommitSha: null,
+      sourceCommitUrl: null,
+      conclusion: "NOT_AFFECTED",
+      reasonCode: "FIX_COMMIT_CONTAINED",
+      reason: "The fix commit is in this package version.",
+      claims: [],
+      conflicts: [],
+      openChecks: [],
+    } as unknown as NonNullable<typeof last.analysis>;
+    const lines = formatPackageVulnerabilitiesTerminal(fixture, {
       useColors: false,
-      surface: "mcp",
+      requestedVersion: "4.18.0",
+    }).split("\n");
+    const row = lines.findIndex((line) => line.includes("GHSA-many-0013"));
+    expect(row).toBeGreaterThan(0);
+    expect(lines.slice(row + 1, row + 3)).toContain(
+      "    analysis The fix commit is in this package version.",
+    );
+  });
+
+  it("keeps full blocks for up to three findings", () => {
+    const output = formatPackageVulnerabilitiesTerminal(fewFindings(), {
+      useColors: false,
+      requestedVersion: "4.18.0",
     });
-    expect(mcp).not.toContain("GHSA-nnnn-nnnn-nnnn");
-    expect(mcp).toContain("... (+1 more; use verbose=true or format=json)");
+    expect(output).toContain("    fixed in 4.18.2 (source-reported)");
+    expect(output).toMatch(/^ {4}fix +none reported/m);
+    expect(output).not.toContain("not shown");
   });
 
   it("verbose mode shows all advisory rows", () => {
@@ -2064,17 +2341,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       defaultVulnerabilityReport,
       { useColors: false, verbose: true },
     );
-    expect(output).not.toContain("... (+1 more; use -v)");
+    expect(output).not.toContain("not shown");
     expect(output).toContain("GHSA-nnnn-nnnn-nnnn");
-  });
-
-  it("uses MCP-native truncation hints", () => {
-    const output = formatPackageVulnerabilitiesTerminal(
-      defaultVulnerabilityReport,
-      { useColors: false, surface: "mcp" },
-    );
-    expect(output).toContain("... (+1 more; use verbose=true or format=json)");
-    expect(output).not.toContain("use -v");
   });
 
   it("echoes filters in the terminal header", () => {
@@ -2231,7 +2499,7 @@ describe("unrated severity column", () => {
 
 describe("advisory detail rows wrap at narrow widths", () => {
   function narrowFixture(): VulnerabilityReport {
-    const fixture = structuredClone(defaultVulnerabilityReport);
+    const fixture = fewFindings();
     const advisory = fixture.security?.vulnerabilities?.[1];
     if (advisory) {
       advisory.fixedInVersions = ["4.18.2", "5.0.0-beta.1", "5.0.1"];
@@ -2279,7 +2547,7 @@ describe("advisory detail rows wrap at narrow widths", () => {
 });
 
 it("wraps coloured and plain detail rows at the same place", () => {
-  const fixture = structuredClone(defaultVulnerabilityReport);
+  const fixture = fewFindings();
   const advisory = fixture.security?.vulnerabilities?.[1];
   if (advisory) {
     advisory.affectedVersionRanges = ["<1", "<2", "<3", "<4", "<5", "<6"];
@@ -2299,7 +2567,7 @@ it("wraps coloured and plain detail rows at the same place", () => {
 
 describe("affected-range cap adapts to terminal width", () => {
   function buildManyRangesFixture(rangeCount: number): VulnerabilityReport {
-    const fixture = structuredClone(defaultVulnerabilityReport);
+    const fixture = fewFindings();
     const advisory = fixture.security?.vulnerabilities?.[1]; // critical CVE
     if (advisory) {
       advisory.affectedVersionRanges = Array.from(
@@ -3740,12 +4008,12 @@ it("groups only matching bundled source checks and preserves complete evidence",
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
       group(
-        "4 (A, B, B1 +1 more)",
+        "A, B, B1, B2",
         `Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
-        ": githits vulns A B B1 1 advisory not shown; --verbose lists all 4.",
+        ": githits vulns A B B1 B2",
       ),
     );
-    expect(text).not.toContain("githits vulns A B B1 B2");
+    expect(text).not.toContain("not shown");
     expect(text).toContain(
       group(
         "C",
@@ -4249,7 +4517,7 @@ describe("selected release security support", () => {
   });
 });
 
-it("explains reviewed fixes at the visible finding or once above capped results", () => {
+it("explains reviewed fixes at the disputed finding in short and long lists", () => {
   const sentence =
     "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
   const reasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
@@ -4263,6 +4531,16 @@ it("explains reviewed fixes at the visible finding or once above capped results"
       const rows = report.security!.vulnerabilities!;
       const last = rows[rows.length - 1]!;
       if (!hidden) rows.splice(0, rows.length - 1);
+      // A long list renders the disputed finding as a row.
+      else
+        rows.splice(
+          1,
+          0,
+          ...Array.from({ length: 10 }, (_, i) => ({
+            ...structuredClone(rows[1]!),
+            osvId: `GHSA-fill-${i}`,
+          })),
+        );
       if (mixed) rows[0]!.assessmentReasons = reasons;
       Object.assign(report.security!, {
         coverageGaps: gap
@@ -4301,15 +4579,9 @@ it("explains reviewed fixes at the visible finding or once above capped results"
             /FUTURE_REASON|incomplete|could not be determined/,
           );
           expect(text.includes("Tags unavailable.")).toBe(gap);
-          if (hidden && surface === "mcp") {
-            expect(text).toContain(`${last.osvId}: ${sentence}`);
-            expect(text.indexOf(sentence)).toBeLessThan(
-              text.indexOf(rows[0]!.osvId!),
-            );
-          } else
-            expect(text.lastIndexOf(sentence)).toBeGreaterThan(
-              text.indexOf(last.osvId!),
-            );
+          expect(text.lastIndexOf(sentence)).toBeGreaterThan(
+            text.indexOf(last.osvId!),
+          );
         }
       expect(
         buildPackageVulnerabilitiesSuccessPayload(report).summary,

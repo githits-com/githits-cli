@@ -5,7 +5,8 @@ import { sanitizeTerminalText, wrapTerminalProse } from "./terminal-text.js";
 export class AdvisoryPublicationLinks {
   private readonly links = new Map<
     string,
-    { number: number; originals: Set<string> }
+    // Original ID -> its publishers, so each ID prints once.
+    { number: number; originals: Map<string, Set<string>> }
   >();
 
   references(
@@ -24,12 +25,13 @@ export class AdvisoryPublicationLinks {
       const { originalId, sourcePublisher, url } = publication;
       let link = this.links.get(url);
       if (!link) {
-        link = { number: this.links.size + 1, originals: new Set() };
+        link = { number: this.links.size + 1, originals: new Map() };
         this.links.set(url, link);
       }
-      link.originals.add(
-        sanitizeTerminalText(`${originalId} (${sourcePublisher})`),
-      );
+      const id = sanitizeTerminalText(originalId);
+      const publishers = link.originals.get(id) ?? new Set<string>();
+      publishers.add(sanitizeTerminalText(sourcePublisher));
+      link.originals.set(id, publishers);
       numbers.add(link.number);
     }
     return numbers.size ? ` [${[...numbers].join(",")}]` : "";
@@ -41,7 +43,7 @@ export class AdvisoryPublicationLinks {
       "Advisory sources",
       ...[...this.links].flatMap(([url, { number, originals }]) =>
         wrapTerminalProse(
-          `  [${number}] ${[...originals].join(", ")} - ${url}`,
+          `  [${number}] ${[...originals].map(([id, publishers]) => `${id} (${[...publishers].join(", ")})`).join(", ")} - ${url}`,
           width,
           "      ",
         ),
