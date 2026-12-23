@@ -1631,7 +1631,7 @@ describe("undecided advisory counts in overviews", () => {
     for (const verbose of [false, true]) {
       const text = vulnerabilityText(render(summary, { verbose }));
       expect(text).toContain(
-        "Undecided: libfoo 2.1.0 (linux_x86_64) 7, libfoo 2.1.0 (win_amd64) 6, 2 still being checked, libbar 2.1.0 3",
+        "Undecided: libfoo 2.1.0 (linux_x86_64) 7, libfoo 2.1.0 (win_amd64) 6 (2 still being checked), libbar 2.1.0 3",
       );
       expect(text).not.toMatch(/\b(?:13|16)\b|package \d/);
     }

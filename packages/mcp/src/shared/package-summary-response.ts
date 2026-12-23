@@ -922,7 +922,7 @@ function undecidedLines(
         ? ` (${sanitizeTerminalText(row.platform)})`
         : "";
     const continuing = row.continuingAdvisoryCount
-      ? `, ${row.continuingAdvisoryCount} still being checked`
+      ? ` (${row.continuingAdvisoryCount} still being checked)`
       : "";
     return `${sanitizeTerminalText(row.component)} ${sanitizeTerminalText(row.componentVersion)}${platform} ${row.unresolvedAdvisoryCount}${continuing}`;
   });
