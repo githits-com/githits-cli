@@ -991,6 +991,87 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
+  it("replaces component-scoped gaps with one row per bundled component", () => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentComplete: false,
+      coverageGaps: [
+        {
+          check: "release_source",
+          reason: "release_ref_not_found",
+          message: "GitHits could not match this release to a public ref.",
+          nextStep: "Check the publisher's source declaration.",
+          progress: "STOPPED",
+        },
+        {
+          check: "shipped_components",
+          reason: "bundled_git_scope_unresolved",
+          message: "10 FFmpeg advisories. The branches diverge.",
+          nextStep: "Check the publisher's affected releases.",
+          progress: "STOPPED",
+          advisoryCount: 10,
+          component: "FFmpeg",
+        },
+        {
+          check: "advisory_coverage",
+          reason: "additional_advisory_gaps",
+          message: "255 more advisories have incomplete checks for FFmpeg.",
+          nextStep: "Check the publisher's affected releases.",
+          progress: "STOPPED",
+          advisoryCount: 255,
+          component: "FFmpeg",
+        },
+      ],
+      componentCoverage: [
+        {
+          component: "FFmpeg",
+          componentVersion: "9.0.2",
+          platform: "manylinux_2_28_x86_64",
+          unresolvedAdvisoryCount: 167,
+          continuingAdvisoryCount: 0,
+          sampleAdvisoryIds: ["CVE-2017-16840", "CVE-2017-7859"],
+        },
+      ],
+    });
+    const render = (surface: "cli" | "mcp", verbose = false) =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose,
+        terminalWidth: 200,
+      });
+    const cli = render("cli");
+    expect(cli).toContain(
+      [
+        "GitHits could not match this release to a public ref. Check the publisher's source declaration.",
+        "Unresolved bundled advisories; --verbose shows why",
+        "  FFmpeg 9.0.2: 167 advisories",
+        "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859",
+      ].join("\n"),
+    );
+    expect(cli).not.toContain("255 more advisories");
+    expect(cli).not.toContain("10 FFmpeg advisories");
+    expect(render("mcp")).toContain(
+      "Unresolved bundled advisories; verbose=true shows why\n  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859 +165 more)",
+    );
+    for (const surface of ["cli", "mcp"] as const) {
+      const verbose = render(surface, true);
+      expect(verbose).toContain(
+        "Unresolved bundled advisories\n  FFmpeg 9.0.2: 167 advisories",
+      );
+      expect(verbose).toContain("10 FFmpeg advisories. The branches diverge.");
+      expect(verbose).toContain("255 more advisories have incomplete checks");
+      expect(verbose).not.toContain("shows why");
+    }
+    for (const compactJson of [false, true]) {
+      const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
+        compactJson,
+      });
+      expect(payload.summary.componentCoverage).toEqual(
+        report.security!.componentCoverage,
+      );
+    }
+  });
+
   it("wraps a capped lookup and its note without splitting IDs", () => {
     const ids = [
       "-GHSA-dash",

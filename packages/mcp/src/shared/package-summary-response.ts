@@ -41,6 +41,7 @@ import {
   advisoryGapMessage,
   advisoryLookupCommand,
   formatCompactCoverageGaps,
+  verboseRetryNote,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
@@ -630,10 +631,8 @@ function formatAdvisoryCoverage(
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
       assessment.coverageGaps.map((gap) => {
-        const message = advisoryGapMessage(gap);
-        return gap.retryAt
-          ? `${message} ${gap.nextStep} Scheduled retry: ${gap.retryAt}.`
-          : `${message} ${gap.nextStep}`;
+        const retry = verboseRetryNote(gap);
+        return `${advisoryGapMessage(gap)} ${gap.nextStep}${retry ? ` ${retry}` : ""}`;
       }),
     );
     for (const explanation of explanations)

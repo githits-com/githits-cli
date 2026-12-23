@@ -4539,9 +4539,9 @@ describe("packageSummaryBatch", () => {
   }
 
   it.each([
-    [false, false, 103],
-    [true, false, 148],
-    [true, true, 136],
+    [false, false, 104],
+    [true, false, 149],
+    [true, true, 137],
   ] as const)(
     "uses one qualified operation for ordered targets (detailed=%s, compact JSON=%s)",
     async (includeVerboseFields, compactJson, fieldBudget) => {
@@ -4631,8 +4631,8 @@ describe("packageSummaryBatch", () => {
       expect(query).toMatch(/\blatestVersion\s*\n/);
       expect(query).toContain(
         includeVerboseFields
-          ? "coverageGaps { check reason message nextStep retryAt }"
-          : "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          ? "coverageGaps { check reason message nextStep retryAt progress }"
+          : "coverageGaps { check reason message nextStep retryAt progress advisoryId }",
       );
       expect(query).toContain(
         "releaseValue @include(if: $includeVerboseFields)",

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import {
   advisoryGapMessage,
+  formatCompactCoverage,
   formatCompactCoverageGaps,
+  formatComponentCoverage,
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
+  verboseRetryNote,
 } from "./advisory-coverage.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
@@ -198,4 +201,226 @@ it("treats an empty advisory ID as absent", () => {
   expect(formatVerboseCoverageGaps([gap], true)).toEqual([
     "invalid_range: The range is invalid. Check it.",
   ]);
+});
+
+/** The opencv-python-headless 5.1.0.95 shape: 167 unresolved FFmpeg advisories, 265 in the detailed gaps. */
+const ffmpeg = {
+  component: "FFmpeg",
+  componentVersion: "9.0.2",
+  platform: "manylinux_2_28_x86_64",
+  unresolvedAdvisoryCount: 167,
+  continuingAdvisoryCount: 0,
+  sampleAdvisoryIds: ["CVE-2017-16840", "CVE-2017-7859", "CVE-2019-12730"],
+};
+const libpng = {
+  ...ffmpeg,
+  component: "libpng",
+  componentVersion: "1.6.59",
+  unresolvedAdvisoryCount: 2,
+  sampleAdvisoryIds: ["CVE-2026-22695", "CVE-2026-40930"],
+};
+const ffmpegGroupGap = {
+  reason: "bundled_git_scope_unresolved",
+  message: "10 FFmpeg advisories (CVE-2016-2213 +9 more). Branches diverge.",
+  nextStep: "Check the publisher's affected releases.",
+  progress: "STOPPED",
+  component: "FFmpeg",
+  advisoryCount: 10,
+};
+const ffmpegRemainderGap = {
+  reason: "additional_advisory_gaps",
+  message: "255 more advisories have incomplete checks for FFmpeg 9.0.2.",
+  nextStep: "Check the publisher's affected releases.",
+  progress: "STOPPED",
+  component: "FFmpeg",
+  advisoryCount: 255,
+};
+const libpngGap = {
+  reason: "diverged_git_fix_boundary",
+  message: "A Git scope for CVE-2026-22695 remains unresolved.",
+  nextStep: "Confirm the fix reached this Git path.",
+  progress: "STOPPED",
+  component: "libpng",
+  advisoryId: "CVE-2026-22695",
+};
+const componentGaps = [ffmpegGroupGap, ffmpegRemainderGap, libpngGap];
+const releaseGap = {
+  reason: "release_ref_not_found",
+  message: "GitHits could not match this release to a public source ref.",
+  nextStep: "Check the publisher's source declaration.",
+  progress: "STOPPED",
+};
+const jrubyGap = {
+  reason: "publisher_condition",
+  message: "The publisher limits the affected versions to JRuby.",
+  nextStep: "Check whether you run JRuby.",
+  progress: "STOPPED",
+  advisoryId: "GHSA-qwq9-89rg-ww72",
+};
+const componentArchiveGap = {
+  reason: "archive_unreadable",
+  message: "GitHits could not read the FFmpeg archive.",
+  nextStep: "Retry later.",
+  progress: "STOPPED",
+  component: "FFmpeg",
+};
+
+describe("bundled component rows", () => {
+  it("replaces component-scoped advisory gaps with one entry per component", () => {
+    const text = formatCompactCoverage(
+      [...componentGaps, releaseGap, jrubyGap, componentArchiveGap],
+      [ffmpeg, libpng],
+      "cli",
+    ).join("\n");
+    for (const gap of componentGaps) expect(text).not.toContain(gap.message);
+    // Package advisories, report-wide gaps and component gaps without an
+    // advisory stay.
+    expect(text).toContain(releaseGap.message);
+    expect(text).toContain(jrubyGap.message);
+    expect(text).toContain("Details: githits vulns GHSA-qwq9-89rg-ww72");
+    expect(text).toContain(componentArchiveGap.message);
+    expect(text.split("\n").slice(-5)).toEqual([
+      "Unresolved bundled advisories; --verbose shows why",
+      "  FFmpeg 9.0.2: 167 advisories",
+      "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859 CVE-2019-12730",
+      "  libpng 1.6.59: 2 advisories",
+      "    Details: githits vulns CVE-2026-22695 CVE-2026-40930",
+    ]);
+  });
+
+  it("never adds the unresolved count to the detailed gap counts", () => {
+    const text = formatCompactCoverage(componentGaps, [ffmpeg], "mcp").join(
+      "\n",
+    );
+    expect(text).toContain("FFmpeg 9.0.2: 167 advisories");
+    expect(text).not.toMatch(/\b(265|432|177)\b/);
+  });
+
+  it("names the IDs on the row in MCP, which has no lookup tool", () => {
+    expect(formatCompactCoverage([], [ffmpeg, libpng], "mcp")).toEqual([
+      "Unresolved bundled advisories; verbose=true shows why",
+      "  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859, CVE-2019-12730 +164 more)",
+      "  libpng 1.6.59: 2 advisories (CVE-2026-22695, CVE-2026-40930)",
+    ]);
+  });
+
+  it("names the platform only when it tells two rows apart", () => {
+    const mac = { ...libpng, platform: "macosx_11_0_arm64" };
+    const lines = formatCompactCoverage([], [ffmpeg, libpng, mac], "mcp");
+    expect(lines[1]).toStartWith("  FFmpeg 9.0.2: ");
+    expect(lines[2]).toStartWith("  libpng 1.6.59 (manylinux_2_28_x86_64): ");
+    expect(lines[3]).toStartWith("  libpng 1.6.59 (macosx_11_0_arm64): ");
+  });
+
+  it("verbose text keeps the rows without the pointer", () => {
+    expect(formatComponentCoverage([libpng], "cli", { verbose: true })).toEqual(
+      [
+        "Unresolved bundled advisories",
+        "  libpng 1.6.59: 2 advisories",
+        "    Details: githits vulns CVE-2026-22695 CVE-2026-40930",
+      ],
+    );
+  });
+
+  it("says GitHits is still checking, with when to read again", () => {
+    const continuing = { ...ffmpeg, continuingAdvisoryCount: 12 };
+    const replaced = [
+      {
+        ...ffmpegGroupGap,
+        progress: "CONTINUING",
+        retryAt: "2026-12-24T10:00:00Z",
+      },
+      {
+        ...ffmpegRemainderGap,
+        progress: "CONTINUING",
+        retryAt: "2026-12-24T09:30:20Z",
+      },
+    ];
+    expect(formatCompactCoverage(replaced, [continuing], "mcp")).toEqual([
+      "Unresolved bundled advisories; verbose=true shows why",
+      "  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859, CVE-2019-12730 +164 more), 12 still being checked",
+      "  GitHits is still checking; read again after 2026-12-24 10:00 UTC.",
+    ]);
+    expect(formatCompactCoverage([], [continuing], "cli").at(-1)).toBe(
+      "  GitHits is still checking; read again later.",
+    );
+  });
+
+  it("words a replaced gap's request-again time as an action", () => {
+    const lines = formatCompactCoverage(
+      [
+        {
+          ...libpngGap,
+          progress: "REQUEST_AGAIN",
+          retryAt: "2026-12-24T08:00:00Z",
+        },
+      ],
+      [libpng],
+      "cli",
+    );
+    expect(lines.at(-1)).toBe(
+      "  Request again after 2026-12-24 08:00 UTC to continue some checks.",
+    );
+  });
+});
+
+describe("check progress", () => {
+  const gap = {
+    reason: "source_unavailable",
+    message: "GitHits could not read the source.",
+    nextStep: "Check the source.",
+    retryAt: "2026-12-24T10:00:00Z",
+  };
+
+  it.each([
+    [
+      "CONTINUING",
+      "GitHits could not read the source. Check the source. GitHits is still checking; read again after 2026-12-24 10:00 UTC.",
+      "GitHits is still checking; read again after 2026-12-24T10:00:00Z.",
+    ],
+    [
+      "REQUEST_AGAIN",
+      "GitHits could not read the source. Check the source. Request again after 2026-12-24 10:00 UTC.",
+      "Request again after 2026-12-24T10:00:00Z.",
+    ],
+    [
+      "STOPPED",
+      "GitHits could not read the source. Check the source.",
+      undefined,
+    ],
+    // An unknown value is STOPPED.
+    [
+      "PAUSED",
+      "GitHits could not read the source. Check the source.",
+      undefined,
+    ],
+  ])("reads %s before the retry time", (progress, compact, verbose) => {
+    expect(formatCompactCoverageGaps([{ ...gap, progress }])).toEqual([
+      compact,
+    ]);
+    expect(formatVerboseCoverageGaps([{ ...gap, progress }])).toEqual([
+      "source_unavailable: GitHits could not read the source. Check the source.",
+      ...(verbose ? [verbose] : []),
+    ]);
+    expect(verboseRetryNote({ ...gap, progress })).toBe(verbose ?? "");
+  });
+
+  it("words a missing time by state", () => {
+    const { retryAt: _retryAt, ...untimed } = gap;
+    expect(verboseRetryNote({ ...untimed, progress: "CONTINUING" })).toBe(
+      "GitHits is still checking; read again later.",
+    );
+    expect(verboseRetryNote({ ...untimed, progress: "REQUEST_AGAIN" })).toBe(
+      "Request again to continue this check.",
+    );
+  });
+
+  it("keeps the scheduled retry when the view selected no progress", () => {
+    expect(formatCompactCoverageGaps([gap])).toEqual([
+      "GitHits could not read the source. Check the source (retry after 2026-12-24 10:00 UTC).",
+    ]);
+    expect(verboseRetryNote(gap)).toBe(
+      "Scheduled retry: 2026-12-24T10:00:00Z.",
+    );
+  });
 });

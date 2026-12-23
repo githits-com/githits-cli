@@ -1681,10 +1681,10 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt }",
+          "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt progress }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt advisoryId }",
+          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(

@@ -939,6 +939,98 @@ it("names each advisory in verbose batch gaps whose message does not name it", a
     );
 });
 
+it("replaces component-scoped batch gaps with component rows and keeps the rest", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "2.9.13",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [
+            {
+              reason: "diverged_git_fix_boundary",
+              advisoryId: "CVE-2018-5729",
+              component: "MIT Kerberos",
+              progress: "stopped",
+              message: "A Git scope for CVE-2018-5729 remains unresolved.",
+              nextStep: "Check the publisher's affected releases.",
+            },
+            {
+              reason: "additional_advisory_gaps",
+              advisoryCount: 10,
+              component: "MIT Kerberos",
+              progress: "request_again",
+              retryAt: "2026-12-24T08:00:00Z",
+              message: "10 more advisories have incomplete checks.",
+              nextStep: "Check the publisher's affected releases.",
+            },
+            {
+              reason: "publisher_condition",
+              advisoryId: "GHSA-jruby",
+              progress: "stopped",
+              message: "The publisher limits the affected versions to JRuby.",
+              nextStep: "Check whether you run JRuby.",
+            },
+          ],
+          componentCoverage: [
+            {
+              component: "MIT Kerberos",
+              componentVersion: "1.15.1",
+              platform: "manylinux_2_17_x86_64",
+              unresolvedAdvisoryCount: 20,
+              continuingAdvisoryCount: 0,
+              sampleAdvisoryIds: ["CVE-2026-155441", "CVE-2017-11462"],
+            },
+          ],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+        },
+      },
+    ],
+  });
+  const render = async (surface: "cli" | "mcp", verbose: boolean) =>
+    (
+      await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["pypi:psycopg2-binary@2.9.13"], {
+          verbose,
+        }),
+        { surface, width: 200 },
+      )
+    ).output;
+  const cli = await render("cli", false);
+  expect(cli).toContain(
+    [
+      "  1 unresolved advisory check",
+      "    The publisher limits the affected versions to JRuby. Check whether you run JRuby.",
+      "    Details: githits vulns GHSA-jruby",
+      "  Unresolved bundled advisories; --verbose shows why",
+      "    MIT Kerberos 1.15.1: 20 advisories",
+      "      Sample: githits vulns CVE-2026-155441 CVE-2017-11462",
+      "    Request again after 2026-12-24 08:00 UTC to continue some checks.",
+    ].join("\n"),
+  );
+  expect(cli).not.toContain("CVE-2018-5729");
+  expect(cli).not.toContain("10 more advisories");
+  expect(await render("mcp", false)).toContain(
+    "    MIT Kerberos 1.15.1: 20 advisories (CVE-2026-155441, CVE-2017-11462 +18 more)",
+  );
+  const verbose = await render("cli", true);
+  expect(verbose).toContain(
+    "  Unresolved bundled advisories\n    MIT Kerberos 1.15.1: 20 advisories",
+  );
+  expect(verbose).toContain(
+    "diverged_git_fix_boundary: A Git scope for CVE-2018-5729 remains unresolved.",
+  );
+  expect(verbose).toContain(
+    "additional_advisory_gaps: 10 more advisories have incomplete checks. Check the publisher's affected releases.\n  Request again after 2026-12-24T08:00:00Z.",
+  );
+});
+
 it("wraps a capped batch lookup and its note without splitting IDs", async () => {
   const ids = [
     "-GHSA-dash",

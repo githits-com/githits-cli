@@ -125,6 +125,17 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
+**Bundled component coverage.** Native `pkg vulns` still prints every
+component-scoped coverage gap in compact text and keeps the scheduled-retry
+wording, because the public API exposes neither component rows nor gap
+progress. Closing it needs `component_coverage` rows (`component`,
+`component_version`, `platform`, `unresolved_advisory_count`,
+`continuing_advisory_count`, `sample_advisory_ids`) on the single report
+summary and on each batch assessment, and `component`, `component_version`,
+`platform` and `progress` on `PackageInfoCoverageGap`. Then apply the
+[TypeScript layout](../implementation/package-vulnerability-assessments.md)
+and compare both native hosts with it.
+
 **Finding analysis.** Native `pkg vulns` lacks package finding analysis, the
 disputed-exclusion line and the `disputed` scope that the shared descriptor
 now advertises; it rejects `disputed` and points to the hosted MCP server and

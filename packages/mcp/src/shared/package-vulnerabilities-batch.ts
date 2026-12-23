@@ -9,7 +9,8 @@ import {
   type VulnerabilityBatchParams,
 } from "@githits/core-internal";
 import {
-  formatCompactCoverageGaps,
+  formatCompactCoverage,
+  formatComponentCoverage,
   formatVerboseCoverageGaps,
 } from "./advisory-coverage.js";
 import {
@@ -287,10 +288,15 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
-  const gapLines = verbose
-    ? formatVerboseCoverageGaps
-    : formatCompactCoverageGaps;
-  lines.push(...gapLines(a.coverageGaps, surface === "cli"));
+  const rows = a.componentCoverage ?? [];
+  lines.push(
+    ...(verbose
+      ? [
+          ...formatComponentCoverage(rows, surface, { verbose }),
+          ...formatVerboseCoverageGaps(a.coverageGaps, surface === "cli"),
+        ]
+      : formatCompactCoverage(a.coverageGaps, rows, surface)),
+  );
   const wrap = (line: string): string[] =>
     wrapTerminalProse(sanitizeTerminalText(line), bodyWidth);
   const head = lines.map((line) => wrap(line).join("\n"));

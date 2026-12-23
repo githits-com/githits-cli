@@ -106,15 +106,19 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
 export {
   countVulnerabilityCoverageGaps,
+  type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
+  type VulnerabilityRecoveryStep,
 } from "./vulnerability-coverage-gap.js";
 
 export interface PackageSummaryTarget {
@@ -438,7 +442,9 @@ export interface VulnerabilitySecurityDetails {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
-  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
+  /** Unresolved bundled advisories per shipped component; never summed with gap counts. */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   unknownVulnerabilityCount?: number;
   assessmentStatus?: string;

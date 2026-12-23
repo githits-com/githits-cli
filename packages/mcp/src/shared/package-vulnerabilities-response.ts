@@ -37,10 +37,12 @@ import type {
   TransitiveVulnerabilityAuditCounts,
   UpstreamAdvisories,
   VulnerabilityBatchAssessment,
+  VulnerabilityComponentCoverage,
   VulnerabilityCoverageGap,
   VulnerabilityCoverageGapCount,
   VulnerabilityDetail,
   VulnerabilityEvidence,
+  VulnerabilityRecoveryStep,
   VulnerabilityReport,
   VulnerabilitySourceEntry,
 } from "@githits/core-internal";
@@ -54,8 +56,11 @@ import {
   advisoryGapMessage,
   advisoryLookupCommand,
   formatAdvisoryIds,
+  formatCompactCoverage,
   formatCompactCoverageGaps,
+  formatComponentCoverage,
   formatVerboseCoverageGaps,
+  verboseRetryNote,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -219,7 +224,9 @@ export interface LeanVulnerabilitySummary {
   assessmentComplete?: boolean;
   assessmentReasons?: string[];
   coverageGaps?: VulnerabilityCoverageGap[];
-  coverageNextSteps?: Pick<VulnerabilityCoverageGap, "nextStep" | "retryAt">[];
+  /** Unresolved bundled advisories per component; never summed with gap counts. */
+  componentCoverage?: VulnerabilityComponentCoverage[];
+  coverageNextSteps?: VulnerabilityRecoveryStep[];
   coverageGapCounts?: VulnerabilityCoverageGapCount[];
   /** Affected advisories for the inspected version. Kept for compatibility. */
   total: number;
@@ -599,6 +606,8 @@ function buildSummary(
       summary.assessmentReasons = security.assessmentReasons;
     if (security.coverageGaps?.length)
       summary.coverageGaps = security.coverageGaps;
+    if (security.componentCoverage?.length)
+      summary.componentCoverage = security.componentCoverage;
     if (security.coverageNextSteps?.length)
       summary.coverageNextSteps = security.coverageNextSteps;
     if (security.coverageGapCounts?.length)
@@ -1374,6 +1383,7 @@ export function formatPackageVulnerabilitiesTerminal(
     payload.summary.coverageGaps ?? [],
   );
   const gaps = payload.summary.coverageGaps ?? [];
+  const componentRows = payload.summary.componentCoverage ?? [];
   const gapCount = gaps.length;
   const assessmentNotice = [
     ...notices,
@@ -1388,9 +1398,9 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
-    ...(gapCount && !verbose
+    ...((gapCount || componentRows.length) && !verbose
       ? [
-          ...formatCompactCoverageGaps(gaps, surface === "cli"),
+          ...formatCompactCoverage(gaps, componentRows, surface),
           ...(bundledBlock
             ? []
             : [
@@ -1399,6 +1409,9 @@ export function formatPackageVulnerabilitiesTerminal(
                   : "Use --verbose for complete evidence.",
               ]),
         ]
+      : []),
+    ...(verbose
+      ? formatComponentCoverage(componentRows, surface, { verbose })
       : []),
     ...(gaps.length && verbose
       ? [
@@ -1410,9 +1423,9 @@ export function formatPackageVulnerabilitiesTerminal(
             ),
           ),
           ...new Set(
-            gaps.map(({ nextStep, retryAt }) =>
+            gaps.map((gap) =>
               sanitizeProse(
-                retryAt ? `${nextStep} Scheduled retry: ${retryAt}.` : nextStep,
+                [gap.nextStep, verboseRetryNote(gap)].filter(Boolean).join(" "),
               ),
             ),
           ),
@@ -2398,9 +2411,8 @@ function formatBundledGroups(
     const subject = gap.advisoryId
       ? `${sanitizeIdentity(gap.advisoryId)}. `
       : "";
-    const retry = gap.retryAt
-      ? ` Scheduled retry: ${sanitizeIdentity(gap.retryAt)}.`
-      : "";
+    const note = verboseRetryNote(gap);
+    const retry = note ? ` ${sanitizeIdentity(note)}` : "";
     const partial = guidance?.upstreamReleases.some(
       (release) =>
         release.component === component &&
