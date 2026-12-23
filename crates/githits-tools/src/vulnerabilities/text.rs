@@ -344,14 +344,6 @@ impl VulnerabilityOutcome {
                     AdvisoryStyle::Related,
                 ));
             }
-            if (related.entries.len() as u64) < related.total_count {
-                let notice = format!(
-                    "Showing {} of {} Related advisories. Use verbose=true or format=json for all.",
-                    related.entries.len(),
-                    related.total_count
-                );
-                section.push(wrap_prose(&notice, options.width));
-            }
             self.sources.append_related(&mut section, options.width);
             blocks.push(section.join("\n"));
         }

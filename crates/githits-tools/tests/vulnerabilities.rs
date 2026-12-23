@@ -1427,6 +1427,48 @@ async fn incomplete_negative_keeps_one_recovery_action_and_a_qualified_verdict()
 }
 
 #[tokio::test]
+async fn compact_mcp_loads_and_lists_every_related_advisory_across_pages() {
+    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
+    let ids: Vec<_> = (1..=6)
+        .map(|index| format!("GHSA-related-{index}"))
+        .collect();
+    let related = |range: std::ops::Range<usize>, cursor| {
+        let rows: Vec<_> = ids[range].iter().map(|id| row(id)).collect();
+        page(&rows, 6, cursor, false)["vulnerabilities"]["advisories"].take()
+    };
+    let mut first = page(&[row("root")], 1, None, false);
+    summary(&mut first, 1, &[]);
+    first["vulnerabilities"]["related"] = related(0..5, Some("more"));
+    let mut second = page(&[], 1, None, false);
+    second["filters"]["include_bundled_only_findings"] = Value::Null;
+    second["vulnerabilities"]["related"] = related(5..6, None);
+    let api = Fixture::new([Ok(first), Ok(second)]);
+    let outcome = input("npm:fixture", Format::Text)
+        .prepare_for(Mcp)
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    // Compact MCP follows the Related continuation instead of stopping at five.
+    let calls = api.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: Mcp,
+        verbose: false,
+        color: false,
+        width: 80,
+    });
+    for id in &ids {
+        assert!(text.contains(id.as_str()), "{text}");
+    }
+    assert!(!text.contains("Related advisories. Use"), "{text}");
+    let report = outcome.json();
+    assert_eq!(report["related"]["totalCount"], 6);
+    assert_eq!(report["related"]["advisories"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test]
 async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_page() {
     use VulnerabilityGroup::{Evidence, TransitiveAdvisories};
     use githits_tools::{
@@ -1485,12 +1527,10 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
             ]
         );
         assert_eq!(calls[0].transitive_limit, limit);
-        if limit.is_some() {
-            assert_eq!(calls.len(), 1);
-        } else {
-            assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
-            assert_eq!(calls[1].transitive_limit, None);
-        }
+        // Every surface loads every Related page; only transitive rows are capped.
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
+        assert_eq!(calls[1].transitive_limit, None);
         let report = outcome.json();
         assert_eq!(report["summary"]["total"], 1);
         let graph = &report["transitive"];
@@ -1517,8 +1557,8 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert!(text.contains("Related vulnerabilities"));
         assert!(text.contains("Upstream fix verified in vcpkg source: 2.2.0"));
         assert!(!text.contains("future_Reason"));
-        assert_eq!(text.contains("other"), limit.is_none());
-        assert_eq!(text.contains("Showing 1 of 2"), limit.is_some());
+        assert!(text.contains("other"), "{text}");
+        assert!(!text.contains("Related advisories. Use"));
         assert_eq!(text.contains("Showing 5 of 13"), limit.is_none());
         assert_eq!(
             text.contains("... (+8 more; use verbose=true or format=json)"),
@@ -1608,38 +1648,6 @@ async fn unavailable_graph_is_distinct_from_unrequested_or_zero_findings() {
             enabled
         );
         assert!(calls[0].fields.contains(&VulnerabilityGroup::Evidence));
-    }
-}
-
-#[tokio::test]
-async fn compact_mcp_shows_the_related_total_without_following_a_cursor() {
-    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
-    for size in [0, 5, 8] {
-        let mut first = page(&[row("root")], 1, None, false);
-        summary(&mut first, 1, &[]);
-        let rows = (0..size)
-            .map(|id| row(&format!("related-{id}")))
-            .collect::<Vec<_>>();
-        first["vulnerabilities"]["related"] =
-            page(&rows, 101, Some("next"), false)["vulnerabilities"]["advisories"].take();
-        let api = Fixture::new([Ok(first)]);
-        let result = input("npm:fixture", Format::Text)
-            .prepare_for(Mcp)
-            .unwrap()
-            .run(&api)
-            .await
-            .unwrap();
-        let text = result.text(VulnerabilityTextOptions {
-            syntax: Mcp,
-            verbose: false,
-            color: false,
-            width: 80,
-        });
-        assert!(text.contains("root"));
-        assert!(text.contains(&format!("Showing {} of 101", size.min(5))));
-        assert!(text.contains("verbose=true or format=json"));
-        assert!(!text.contains("related-5"));
-        assert_eq!(text.contains("related-4"), size >= 5);
     }
 }
 

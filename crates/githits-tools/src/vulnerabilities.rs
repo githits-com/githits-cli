@@ -387,11 +387,6 @@ impl VulnerabilityQuery {
             if wanted.as_ref().is_some_and(HashSet::is_empty) {
                 return Ok(rows);
             }
-            if self.compact_mcp && !self.details && request.fields.contains(&Related) {
-                // Validate the entire first page before limiting the preview.
-                rows.truncate(usize::from(MCP_PREVIEW));
-                return Ok(rows);
-            }
             if !page.page_info.has_next_page {
                 return if wanted.is_none() {
                     Ok(rows)
