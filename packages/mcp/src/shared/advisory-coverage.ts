@@ -299,8 +299,8 @@ export function replacedByComponentRow(gap: GapGuidance): boolean {
  * One entry per bundled component, version and platform with unresolved
  * advisories. The backend's unresolved count stays independent of the gaps:
  * they can also cover advisories already reported as affected. The rows carry
- * no reason, so compact text points to verbose output for it and gives a
- * lookup for the sample IDs.
+ * no reason or time, so compact text states the backend counts, points to
+ * verbose output for reasons and times, and gives a lookup for the sample IDs.
  */
 export function formatComponentCoverage(
   rows: readonly VulnerabilityComponentCoverage[],
@@ -347,34 +347,15 @@ export function formatComponentCoverage(
       );
   }
   if (options.verbose) return lines;
-  // Verbose text lists each replaced gap with its own retry guidance; compact
-  // text keeps their actions, each with its latest time.
-  const replaced = options.replaced ?? [];
-  const latest = (progress: Progress): string | undefined =>
-    replaced
-      .filter((gap) => coverageProgress(gap.progress) === progress)
-      .flatMap((gap) => (gap.retryAt && compactRetryAt(gap.retryAt)) || [])
-      .sort()
-      .at(-1);
+  // Verbose text lists each replaced gap with its own progress and time.
+  // Choosing one time for several checks is the backend's judgment, so
+  // compact text names none.
   if (
-    rows.some((row) => row.continuingAdvisoryCount > 0) ||
-    replaced.some((gap) => coverageProgress(gap.progress) === "CONTINUING")
-  ) {
-    const at = latest("CONTINUING");
-    lines.push(
-      `  GitHits is still checking; read again ${at ? `after ${at}` : "later"}.`,
-    );
-  }
-  if (
-    replaced.some((gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN")
-  ) {
-    const at = latest("REQUEST_AGAIN");
-    lines.push(
-      at
-        ? `  Request again after ${at} to continue some checks.`
-        : "  Request again to continue some checks.",
-    );
-  }
+    options.replaced?.some(
+      (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
+    )
+  )
+    lines.push(`  Some checks can be requested again; ${pointer} shows when.`);
   return lines;
 }
 

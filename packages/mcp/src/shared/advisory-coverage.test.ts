@@ -322,8 +322,9 @@ describe("bundled component rows", () => {
     );
   });
 
-  it("says GitHits is still checking, with when to read again", () => {
+  it("states the row's continuing count and no time aggregated from hidden gaps", () => {
     const continuing = { ...ffmpeg, continuingAdvisoryCount: 12 };
+    // Mixed states and times across the replaced gaps.
     const replaced = [
       {
         ...ffmpegGroupGap,
@@ -332,35 +333,64 @@ describe("bundled component rows", () => {
       },
       {
         ...ffmpegRemainderGap,
-        progress: "CONTINUING",
+        progress: "REQUEST_AGAIN",
         retryAt: "2026-12-24T09:30:20Z",
       },
+      {
+        ...libpngGap,
+        progress: "REQUEST_AGAIN",
+        retryAt: "2026-12-25T08:00:00Z",
+      },
     ];
-    expect(formatCompactCoverage(replaced, [continuing], "mcp")).toEqual([
+    const mcp = formatCompactCoverage(replaced, [continuing, libpng], "mcp");
+    expect(mcp).toEqual([
       "Unresolved bundled advisories; verbose=true shows why",
       "  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859, CVE-2019-12730 +164 more), 12 still being checked",
-      "  GitHits is still checking; read again after 2026-12-24 10:00 UTC.",
+      "  libpng 1.6.59: 2 advisories (CVE-2026-22695, CVE-2026-40930)",
+      "  Some checks can be requested again; verbose=true shows when.",
     ]);
-    expect(formatCompactCoverage([], [continuing], "cli").at(-1)).toBe(
-      "  GitHits is still checking; read again later.",
+    const cli = formatCompactCoverage(replaced, [continuing], "cli");
+    expect(cli[1]).toBe(
+      "  FFmpeg 9.0.2: 167 advisories, 12 still being checked",
     );
+    expect(cli.at(-1)).toBe(
+      "  Some checks can be requested again; --verbose shows when.",
+    );
+    expect([...mcp, ...cli].join("\n")).not.toMatch(/2026-12-2|UTC|later/);
   });
 
-  it("words a replaced gap's request-again time as an action", () => {
-    const lines = formatCompactCoverage(
-      [
-        {
-          ...libpngGap,
-          progress: "REQUEST_AGAIN",
-          retryAt: "2026-12-24T08:00:00Z",
-        },
-      ],
-      [libpng],
-      "cli",
+  it("adds no action line when no hidden gap can be requested again", () => {
+    const replaced = [
+      {
+        ...ffmpegGroupGap,
+        progress: "CONTINUING",
+        retryAt: "2026-12-24T10:00:00Z",
+      },
+    ];
+    expect(formatCompactCoverage(replaced, [ffmpeg], "cli")).toEqual([
+      "Unresolved bundled advisories; --verbose shows why",
+      "  FFmpeg 9.0.2: 167 advisories",
+      "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859 CVE-2019-12730",
+    ]);
+  });
+
+  it("keeps each replaced gap's own progress and time in verbose text", () => {
+    const lines = formatVerboseCoverageGaps([
+      {
+        ...ffmpegGroupGap,
+        progress: "CONTINUING",
+        retryAt: "2026-12-24T10:00:00Z",
+      },
+      {
+        ...libpngGap,
+        progress: "REQUEST_AGAIN",
+        retryAt: "2026-12-25T08:00:00Z",
+      },
+    ]);
+    expect(lines).toContain(
+      "GitHits is still checking; read again after 2026-12-24T10:00:00Z.",
     );
-    expect(lines.at(-1)).toBe(
-      "  Request again after 2026-12-24 08:00 UTC to continue some checks.",
-    );
+    expect(lines).toContain("Request again after 2026-12-25T08:00:00Z.");
   });
 });
 

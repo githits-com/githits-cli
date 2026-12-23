@@ -1011,7 +1011,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "  Unresolved bundled advisories; --verbose shows why",
       "    MIT Kerberos 1.15.1: 20 advisories",
       "      Sample: githits vulns CVE-2026-155441 CVE-2017-11462",
-      "    Request again after 2026-12-24 08:00 UTC to continue some checks.",
+      "    Some checks can be requested again; --verbose shows when.",
     ].join("\n"),
   );
   expect(cli).not.toContain("CVE-2018-5729");

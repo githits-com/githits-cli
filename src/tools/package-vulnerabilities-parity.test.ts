@@ -2281,3 +2281,103 @@ it("keeps a reviewed fix disagreement affected and successful across CLI and MCP
     process.exitCode = previous;
   }
 });
+
+it("replaces component gaps in compact text with source details on both surfaces", async () => {
+  const queries: string[] = [];
+  const emptyPage = {
+    entries: [],
+    pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+  };
+  const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+    const { query } = JSON.parse(String(init?.body));
+    queries.push(query.replace(/\s+/g, " "));
+    return Response.json({
+      data: {
+        packageVulnerabilities: {
+          package: {
+            registry: "PYPI",
+            name: "psycopg2-binary",
+            version: "2.9.13",
+          },
+          security: {
+            assessmentStatus: "UNKNOWN",
+            assessmentReasons: [],
+            assessmentComplete: false,
+            unknownVulnerabilityCount: 0,
+            affectedVulnerabilityCount: 0,
+            nonAffectingVulnerabilityCount: 0,
+            allVulnerabilityCount: 0,
+            currentVersionAffected: false,
+            upgradePaths: [],
+            corpusChecks: [],
+            coverageGaps: [
+              {
+                check: "shipped_components",
+                reason: "diverged_git_fix_boundary",
+                message: "A Git scope for CVE-2018-5729 remains unresolved.",
+                nextStep: "Check the publisher's affected releases.",
+                retryAt: null,
+                progress: "STOPPED",
+                advisoryId: "CVE-2018-5729",
+                advisoryCount: null,
+                component: "MIT Kerberos",
+              },
+            ],
+            componentCoverage: [
+              {
+                component: "MIT Kerberos",
+                componentVersion: "1.15.1",
+                platform: "manylinux_2_17_x86_64",
+                unresolvedAdvisoryCount: 20,
+                continuingAdvisoryCount: 0,
+                sampleAdvisoryIds: ["CVE-2026-155441"],
+              },
+            ],
+            bundledAdvisoryGroups: [],
+            bundledUpgradeGuidance: null,
+            advisories: emptyPage,
+            related: emptyPage,
+          },
+        },
+      },
+    });
+  });
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test/graphql",
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  const target = "pypi:psycopg2-binary@2.9.13";
+  const writes: string[] = [];
+  const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+    writes.push(String(chunk));
+    return true;
+  });
+  const previousExitCode = process.exitCode ?? 0;
+  try {
+    await pkgVulnsAction(
+      target,
+      { details: true },
+      cliDeps({ packageIntelligenceService: service }),
+    );
+  } finally {
+    spy.mockRestore();
+    process.exitCode = previousExitCode;
+  }
+  const mcp = await createParityMcpTool("pkg_vulns", {
+    packageIntelligenceService: service,
+  }).handler({ target, details: true }, {});
+  expect(queries).toHaveLength(2);
+  for (const query of queries)
+    expect(query).toContain(
+      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component }",
+    );
+  for (const [surface, output] of [
+    ["cli", writes.join("")],
+    ["mcp", mcp.content[0]?.text ?? ""],
+  ] as const) {
+    const text = stripVTControlCharacters(output);
+    expect(text, surface).toContain("MIT Kerberos 1.15.1: 20 advisories");
+    expect(text, surface).not.toContain("CVE-2018-5729");
+  }
+});
