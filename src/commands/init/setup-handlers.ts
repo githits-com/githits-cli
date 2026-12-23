@@ -29,13 +29,11 @@ import type {
   CliSetup,
   CliUninstall,
   CompositeSetup,
-  CompositeUninstall,
   ConfigFileFormat,
   ConfigFileSetup,
   ManagedBlockSetup,
   SetupConfig,
   SkillSetup,
-  UninstallStep,
 } from "./agent-definitions.js";
 import {
   GITHITS_MCP_SKILL_NAME,
@@ -1208,13 +1206,19 @@ export async function getConfigUninstallCheckStatus(
   config: ConfigFileSetup,
   fs: FileSystemService,
 ): Promise<ConfigUninstallCheckResult> {
+  const conflict = locationConflict(config, fs);
+  if (conflict) return conflict;
   try {
     const content = await fs.readFile(config.configPath, "strict");
     return inspectRemovalContent(config, content, fs);
   } catch (err) {
     if (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, config)))
       return { status: "not_configured" };
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err.code === "ENOENT" || err.code === "ENOTDIR")
+    ) {
       return { status: "not_configured" };
     }
     return {
@@ -1300,6 +1304,14 @@ export async function getSetupCheckStatus(
   selection?: ServerSelection,
 ): Promise<SetupCheckStatus> {
   if (config.method === "config-file") {
+    if (config.conflictingPath) {
+      onProblem?.({
+        kind: "locations",
+        path: config.configPath,
+        other: config.conflictingPath,
+      });
+      return "probe_failed";
+    }
     return dispatchSetupCheck(
       configFileCheck(config),
       fs,
@@ -1646,10 +1658,8 @@ const ALREADY_EXISTS_PATTERNS = [
 
 /** Patterns in CLI output that indicate GitHits was already absent */
 const ALREADY_ABSENT_PATTERNS = [
-  /no matching package found for npm:pi-mcp-adapter\b/i,
   /(?:plugin|extension|server|mcp server)\s+["']?githits["']?\s+(?:was\s+)?not\s+found/i,
   /["']?githits["']?\s+(?:plugin|extension|server)?\s*(?:does\s+not\s+exist|is\s+not\s+installed|not\s+installed)/i,
-  /(?:package\s+)?["']?pi-mcp-adapter["']?\s+(?:(?:is\s+)?not\s+installed|not\s+found)/i,
   /unknown\s+(?:plugin|extension|server)\s+["']?githits["']?/i,
   /marketplace\s+["']?githits-plugins["']?\s+(?:was\s+)?not\s+found/i,
 ];
@@ -2046,89 +2056,32 @@ export async function executeCliUninstall(
   return { status: "removed", message: "Removed successfully", changes };
 }
 
-/** Execute an uninstall made from ordered CLI/config-file cleanup steps. */
-export async function executeCompositeUninstall(
-  uninstall: CompositeUninstall,
-  fs: FileSystemService,
-  execService: ExecService,
-): Promise<UninstallResult> {
-  let anyRemoved = false;
-  let anyNotConfigured = false;
-  const warnings: string[] = [];
-  const changes: UninstallChange[] = [];
-
-  for (const { step, failureMode } of uninstall.steps) {
-    const result = await executeUninstallStep(step, fs, execService);
-
-    if (result.changes) {
-      changes.push(...result.changes);
-    }
-
-    if (result.status === "removed") {
-      anyRemoved = true;
-      warnings.push(...(result.warnings ?? []));
-      continue;
-    }
-
-    if (result.status === "not_configured") {
-      anyNotConfigured = true;
-      continue;
-    }
-
-    if (failureMode === "best-effort" && anyRemoved) {
-      warnings.push(result.message);
-      continue;
-    }
-    return { ...result, changes };
-  }
-
-  if (anyRemoved) {
-    return {
-      status: "removed",
-      message: "Removed successfully",
-      warnings: warnings.length > 0 ? warnings : undefined,
-      changes,
-    };
-  }
-
-  if (anyNotConfigured) {
-    return {
-      status: "not_configured",
-      message: "GitHits not configured",
-      changes,
-    };
-  }
-
-  return {
-    status: "not_configured",
-    message: "GitHits not configured",
-    changes,
-  };
-}
-
-async function executeUninstallStep(
-  step: UninstallStep,
-  fs: FileSystemService,
-  execService: ExecService,
-): Promise<UninstallResult> {
-  if (step.method === "cli") {
-    return executeCliUninstall(step, fs, execService);
-  }
-  if (step.method === "config-file") {
-    return executeConfigFileUninstall(step, fs);
-  }
-  if (step.method === "skill") {
-    return executeSkillUninstall(step, fs);
-  }
-  return executeManagedBlockUninstall(step, fs);
-}
-
 /** Keep the probe result separate from the recovery text for each command. */
 export type FileProblem =
+  | { path: string; kind: "locations"; other: string }
   | { path: string; kind: "duplicates"; keys: string[] }
   | { path: string; kind: "alias"; key: string }
   | { path: string; kind: "encoding" }
   | { path: string; kind: "link"; missing: { link: string; target: string } };
+
+/** Guard the mutation boundary as well as discovery and uninstall previews. */
+function locationConflict(
+  setup: ConfigFileSetup,
+  fs: FileSystemService,
+): { status: "failed"; message: string } | undefined {
+  if (!setup.conflictingPath) return;
+  return {
+    status: "failed",
+    message: `${fileProblemMessage(
+      {
+        kind: "locations",
+        path: setup.configPath,
+        other: setup.conflictingPath,
+      },
+      fs,
+    )}.`,
+  };
+}
 
 export function fileProblemMessage(
   problem: FileProblem,
@@ -2139,6 +2092,8 @@ export function fileProblemMessage(
   const { path } = problem;
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
+  if (problem.kind === "locations")
+    return `Check the paths \`${config}\` and \`${formatConfigPath(problem.other, fs)}\`. ${detail}Resolve the configuration conflict by keeping GitHits in one file`;
   if (problem.kind === "alias")
     return `\`${config}\` already contains an entry named \`${problem.key}\`. ${detail}Rename \`${problem.key}\` to \`githits\` or remove it`;
   if (problem.kind === "duplicates") {
@@ -2220,6 +2175,8 @@ export async function executeConfigFileSetup(
   fs: FileSystemService,
   selection?: ServerSelection,
 ): Promise<SetupResult> {
+  const conflict = locationConflict(setup, fs);
+  if (conflict) return conflict;
   try {
     // Read existing content or start fresh
     let existingContent = "";
@@ -2599,6 +2556,8 @@ export async function executeConfigFileUninstall(
   setup: ConfigFileSetup,
   fs: FileSystemService,
 ): Promise<UninstallResult> {
+  const conflict = locationConflict(setup, fs);
+  if (conflict) return conflict;
   try {
     let existingContent = "";
     try {

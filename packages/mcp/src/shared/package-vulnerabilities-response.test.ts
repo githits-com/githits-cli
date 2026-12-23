@@ -3021,6 +3021,314 @@ it.each([
   },
 );
 
+it("shows the backend analysis only where it changes the reading, in full when verbose", () => {
+  const report = zeroVulnsFixture();
+  const claim = {
+    sourcePublisher: "OSV",
+    origin: "PUBLISHED",
+    kind: "AFFECTED_VERSIONS",
+    implies: "AFFECTED",
+    commitSha: null,
+    commitUrl: null,
+    fixCheck: null,
+    containedInSource: null,
+  };
+  const ruledOut = {
+    ...claim,
+    id: "fix",
+    sourceId: "CVE-ruled",
+    sourceUrl: "https://example.test/cve-ruled.json",
+    origin: "DERIVED",
+    kind: "FIX_COMMIT",
+    statement: "Names commit 55555555 as a fix.",
+    commitSha: "5".repeat(40),
+    commitUrl: "https://example.test/commit/5",
+    implies: "NON_AFFECTING",
+    fixCheck: "RULED_OUT",
+    containedInSource: true,
+  };
+  const range = {
+    ...claim,
+    id: "range",
+    sourceId: "GHSA-ruled",
+    sourceUrl: "https://example.test/ghsa-ruled",
+    statement: "Affects versions >=1.0.0 <1.0.1.",
+    versionRange: ">=1.0.0 <1.0.1",
+  };
+  const backport = {
+    ...ruledOut,
+    id: "backport",
+    sourceId: "CVE-backport",
+    origin: "PUBLISHED",
+    fixCheck: "CONSISTENT",
+    statement: "Names commit 77777777 as a fix.",
+    commitSha: "7".repeat(40),
+    commitUrl: "https://example.test/commit/7",
+  };
+  const psf = {
+    ...range,
+    id: "psf",
+    sourcePublisher: "PSF",
+    sourceId: "PSF-1",
+    sourceUrl: "https://example.test/psf-1",
+    statement: "Affects versions <1.0.2.",
+    versionRange: "<1.0.2",
+  };
+  const subject = {
+    packageVersion: "1.0.0",
+    sourceCommitSha: "6".repeat(40),
+    sourceCommitUrl: "https://example.test/commit/6",
+  };
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 1,
+    nonAffectingVulnerabilityCount: 1,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-ruled",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+        analysis: {
+          ...subject,
+          conclusion: "AFFECTED",
+          reasonCode: "LINKED_COMMIT_IS_NOT_THE_FIX",
+          reason:
+            "Package version 1.0.0 at source commit 66666666 is affected. Commit 55555555 was already in it.",
+          claims: [range, ruledOut],
+          conflicts: [
+            {
+              kind: "RANGE_AND_COMMIT_DISAGREE",
+              claims: [range, ruledOut],
+              decidedByClaimId: "range",
+              reason: "The published range includes package version 1.0.0.",
+            },
+          ],
+          openChecks: [],
+        },
+      },
+      {
+        osvId: "CVE-backport",
+        assessmentStatus: "NON_AFFECTING",
+        affectsInspectedVersion: false,
+        analysis: {
+          ...subject,
+          conclusion: "NOT_AFFECTED",
+          reasonCode: "FIX_COMMIT_CONTAINED",
+          reason:
+            "Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it.",
+          claims: [psf, backport],
+          conflicts: [
+            {
+              kind: "RANGE_AND_COMMIT_DISAGREE",
+              claims: [psf, backport],
+              decidedByClaimId: "backport",
+              reason: "The fix commit is in the source commit.",
+            },
+          ],
+          openChecks: [],
+        },
+      },
+    ],
+  };
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+  const block = (id: string, from: string): string =>
+    flat(from.slice(from.indexOf(`${id}`)).split("\n\n")[0] ?? "");
+  const compact = formatPackageVulnerabilitiesTerminal(report);
+  // A ruled-out link beside an affected verdict adds nothing to act on.
+  expect(block("GHSA-ruled", compact)).not.toMatch(
+    /analysis|conflict|55555555/,
+  );
+  expect(block("CVE-backport", compact)).toContain(
+    "analysis Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it. conflict PSF-1 (PSF) says affected; CVE-backport (OSV) says not affected [decided]. The fix commit is in the source commit.",
+  );
+  expect(compact).not.toContain("https://example.test/commit/");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(block("GHSA-ruled", verbose)).toContain(
+    "- CVE-ruled (OSV, derived) says not affected: Names commit 55555555 as a fix. Ruled out as the fix, in source commit 66666666. https://example.test/commit/5 https://example.test/cve-ruled.json",
+  );
+  expect(block("GHSA-ruled", verbose)).toContain(
+    "- GHSA-ruled (OSV, published) says affected: Affects versions >=1.0.0 <1.0.1. [decided]",
+  );
+  const payload = JSON.parse(
+    JSON.stringify(buildPackageVulnerabilitiesSuccessPayload(report)),
+  );
+  const ruled = payload.advisories.find(
+    (row: { id: string }) => row.id === "GHSA-ruled",
+  );
+  // Full JSON carries the analysis exactly as the backend returned it.
+  const sent = report.security!.vulnerabilities!.find(
+    ({ osvId }) => osvId === "GHSA-ruled",
+  )!.analysis;
+  expect(ruled.analysis).toEqual(JSON.parse(JSON.stringify(sent)));
+  expect(ruled.analysis.openChecks).toEqual([]);
+  expect(ruled.analysis.claims[0].commitSha).toBeNull();
+  // Compact JSON keeps every value and drops only nulls and empty lists.
+  const compactRuled = JSON.parse(
+    JSON.stringify(
+      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true }),
+    ),
+  ).advisories.find((row: { id: string }) => row.id === "GHSA-ruled");
+  expect(compactRuled.analysis.claims[1]).toEqual({
+    id: "fix",
+    sourcePublisher: "OSV",
+    sourceId: "CVE-ruled",
+    sourceUrl: "https://example.test/cve-ruled.json",
+    origin: "DERIVED",
+    kind: "FIX_COMMIT",
+    statement: "Names commit 55555555 as a fix.",
+    commitSha: "5".repeat(40),
+    commitUrl: "https://example.test/commit/5",
+    implies: "NON_AFFECTING",
+    fixCheck: "RULED_OUT",
+    containedInSource: true,
+  });
+  expect(compactRuled.analysis).not.toHaveProperty("openChecks");
+  expect(compactRuled.analysis.conflicts[0].decidedByClaimId).toBe("range");
+});
+
+it("notes an unavailable analysis only on its finding and only in verbose text", () => {
+  const report = zeroVulnsFixture();
+  const analysisError = {
+    message: "Vulnerability analysis is temporarily unavailable.",
+    code: "UPSTREAM_ERROR" as const,
+    retryable: true as const,
+  };
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 2,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-failed",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+        analysisError,
+      },
+      {
+        osvId: "GHSA-intact",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+      },
+    ],
+  };
+  const note = "Unavailable for this finding; read the report again later.";
+  const compact = formatPackageVulnerabilitiesTerminal(report);
+  expect(compact).not.toContain("Unavailable");
+  expect(compact).toContain("GHSA-failed");
+  const verbose = formatPackageVulnerabilitiesTerminal(report, {
+    verbose: true,
+  });
+  expect(verbose.split(note)).toHaveLength(2);
+  const block = (id: string): string =>
+    verbose.slice(verbose.indexOf(id)).split("\n\n")[0] ?? "";
+  expect(block("GHSA-failed")).toContain(`    analysis     ${note}`);
+  expect(block("GHSA-intact")).not.toContain("analysis");
+  const payload = JSON.parse(
+    JSON.stringify(
+      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true }),
+    ),
+  );
+  const rows = new Map(
+    payload.advisories.map((row: { id: string }) => [row.id, row]),
+  );
+  expect(rows.get("GHSA-failed")).toMatchObject({ analysisError });
+  expect(rows.get("GHSA-intact")).not.toHaveProperty("analysisError");
+});
+
+it("points every view to disputed exclusions with the call that lists them", () => {
+  const report = zeroVulnsFixture();
+  report.security = {
+    ...report.security!,
+    affectedVulnerabilityCount: 1,
+    nonAffectingVulnerabilityCount: 3,
+    nonAffectingDisagreementCount: 2,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-affected",
+        assessmentStatus: "AFFECTED",
+        affectsInspectedVersion: true,
+        fixedInVersions: ["1.0.1"],
+      },
+    ],
+  };
+  const line =
+    "2 non-affecting advisories are disputed: a package source says they affect package version 1.0.0. List them with";
+  for (const verbose of [false, true]) {
+    const cli = formatPackageVulnerabilitiesTerminal(report, {
+      verbose,
+      terminalWidth: 200,
+    });
+    expect(cli.split(line)).toHaveLength(2);
+    expect(cli).toContain(`${line} --scope disputed.`);
+    const mcp = formatPackageVulnerabilitiesTerminal(report, {
+      verbose,
+      surface: "mcp",
+      terminalWidth: 200,
+    });
+    expect(mcp).toContain(`${line} advisory_scope="disputed".`);
+  }
+  const one = structuredClone(report);
+  one.security!.nonAffectingDisagreementCount = 1;
+  expect(
+    formatPackageVulnerabilitiesTerminal(one, { terminalWidth: 200 }),
+  ).toContain(
+    "1 non-affecting advisory is disputed: a package source says it affects package version 1.0.0. List it with --scope disputed.",
+  );
+  // No disputed exclusions, no line; JSON keeps the count either way.
+  const none = structuredClone(report);
+  none.security!.nonAffectingDisagreementCount = 0;
+  expect(formatPackageVulnerabilitiesTerminal(none)).not.toContain("disputed");
+  for (const [fixture, count] of [
+    [report, 2],
+    [none, 0],
+  ] as const)
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(fixture, { compactJson: true })
+        .summary.nonAffectingDisagreementCount,
+    ).toBe(count);
+});
+
+it("labels the disputed listing as a subset of non-affecting advisories", () => {
+  const report = zeroVulnsFixture();
+  report.security = {
+    ...report.security!,
+    nonAffectingVulnerabilityCount: 3,
+    vulnerabilities: [
+      {
+        osvId: "GHSA-disputed",
+        assessmentStatus: "NON_AFFECTING",
+        affectsInspectedVersion: false,
+        fixedInVersions: ["0.9.0"],
+      },
+    ],
+  };
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    filter: { advisoryScope: "disputed" },
+  });
+  expect(text).toContain(
+    "Scope   non-affecting advisories a package source disputes",
+  );
+  expect(text).toContain("non-affecting advisories are listed");
+  expect(text).toContain("GHSA-disputed  [non-affecting]");
+  // Beside an affected finding, the count line names the subset.
+  report.security!.affectedVulnerabilityCount = 1;
+  report.security!.vulnerabilities!.push({
+    osvId: "GHSA-affected",
+    assessmentStatus: "AFFECTED",
+    affectsInspectedVersion: true,
+  });
+  expect(
+    formatPackageVulnerabilitiesTerminal(report, {
+      filter: { advisoryScope: "disputed" },
+    }),
+  ).toContain("showing 2 disputed non-affecting advisories");
+  expect(text).not.toContain("--scope disputed");
+});
+
 it("distinguishes a bound from an explicit fix and keeps independent findings", () => {
   const report = zeroVulnsFixture();
   report.package = { registry: "NPM", name: "axios", version: "1.21.0" };

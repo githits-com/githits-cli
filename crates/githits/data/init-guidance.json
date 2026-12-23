@@ -41,6 +41,10 @@
       "user": ".copilot/instructions/githits.instructions.md",
       "project": "AGENTS.md"
     },
+    "vscode-insiders": {
+      "user": ".copilot/instructions/githits.instructions.md",
+      "project": "AGENTS.md"
+    },
     "gemini-cli": {
       "user": ".gemini/GEMINI.md",
       "project": "GEMINI.md"

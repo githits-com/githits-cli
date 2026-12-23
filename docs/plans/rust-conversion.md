@@ -125,6 +125,12 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
+**Finding analysis.** Native `pkg vulns` lacks package finding analysis, the
+disputed-exclusion line and the `disputed` scope that the shared descriptor
+now advertises; it rejects `disputed` and points to the hosted MCP server and
+the npm CLI. Closing it needs public API pass-through of package finding
+analysis and `disputedOnly`.
+
 **Upgrade review.** Compare advisory assessments and sampled changelog
 entries when the aggregate provides them. Do not substitute a prefix of
 the full entry list for `changelog.sampledEntries`. Check the

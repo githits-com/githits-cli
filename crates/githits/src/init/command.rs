@@ -22,9 +22,6 @@ enum ActionCommand {
         // advertising them as valid removal options in --help.
         #[command(flatten)]
         setup: SetupFlags,
-        // Diagnose extra operands here, with both parent and child JSON flags.
-        #[arg(hide = true)]
-        extra: Vec<String>,
     },
 }
 
@@ -32,9 +29,10 @@ enum ActionCommand {
 #[command(
     args_override_self = true,
     disable_help_subcommand = true,
-    after_help = "Choose hosted MCP, local MCP or direct CLI use with skills. Review the
-selected agents and follow their sign-in steps. Claude Desktop connects
-through the GitHits directory."
+    after_help = "Choose hosted MCP, local MCP with opt-in experimental features, or direct CLI
+use with supporting skills. MCP setup asks whether to install supporting
+skills and instructions. Select your agents, review changes and follow their
+sign-in steps. Claude Desktop connects through the GitHits directory."
 )]
 pub(crate) struct InitArgs {
     #[command(subcommand)]
@@ -58,7 +56,7 @@ struct SetupFlags {
     /// Skip authentication.
     #[arg(long)]
     skip_login: bool,
-    /// Print the sign-in URL instead of opening a browser.
+    /// Print the sign-in URL and callback forwarding instructions.
     #[arg(long)]
     no_browser: bool,
     /// Port for the local sign-in callback.
@@ -159,9 +157,12 @@ pub(super) struct Entry<'a> {
     pub status: &'static str,
     #[serde(skip)]
     pub conflict: bool,
-    /// An enabled Claude Code plugin provides the server; sign in via /mcp.
+    /// An enabled host plugin provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: bool,
+    /// Sign-in step that replaces the host's standard one.
+    #[serde(skip)]
+    pub sign_in: Option<String>,
     pub guidance_status: &'static str,
     pub setup_profile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -191,6 +192,7 @@ pub(super) async fn scan<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
+    install_ids: Option<&str>,
     progress: impl Fn(&str),
 ) -> IndexMap<&'a str, Scan> {
     let started = std::time::Instant::now();
@@ -201,12 +203,13 @@ pub(super) async fn scan<'a>(
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
         let scan = catalog
-            .scan_host(
+            .scan_host_with(
                 id,
                 paths,
                 options.scope,
                 options.profile,
                 super::Action::Install,
+                install_ids.is_none_or(|ids| ids.split(',').any(|item| item.trim() == id)),
             )
             .await;
         let status = status(&scan);
@@ -218,9 +221,9 @@ pub(super) async fn scan<'a>(
         progress(&catalog.hosts[id].name);
         (id.as_str(), scan)
     });
-    let entries = join_all(checks).await;
+    let scans = join_all(checks).await.into_iter().collect();
     trace!("scan:end elapsedMs={}", started.elapsed().as_millis());
-    entries.into_iter().collect()
+    scans
 }
 
 fn status(scan: &Scan) -> &'static str {
@@ -244,22 +247,14 @@ pub(super) fn entry<'a>(
     paths: &Paths<'_>,
     detection: bool,
 ) -> Entry<'a> {
-    let base = if options.scope == Scope::Project {
-        paths.cwd
-    } else {
-        paths.home
-    };
     let status = status(scan);
-    let conflict = matches!(
-        scan.file_error,
-        Some(
-            super::config::file::Error::Duplicates(_)
-                | super::config::file::Error::NonExactAlias(_)
-        )
-    );
+    let conflict = scan
+        .file_error
+        .as_ref()
+        .is_some_and(super::config::file::Error::is_conflict);
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
-            guidance::status(id, options.scope, scan.profile, base)
+            guidance::status(id, options.scope, scan.profile, paths)
         }
         State::Checked(_) => "not_requested",
         _ => "not_applicable",
@@ -277,8 +272,16 @@ pub(super) fn entry<'a>(
             ),
         )
     });
-    let shared = options.scope == Scope::Project && matches!(id, "claude-code" | "pi");
-    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
+    let shared = options.scope == Scope::Project
+        && (matches!(id, "claude-code" | "pi")
+            || (id == "github-copilot-cli"
+                && scan
+                    .config_path
+                    .as_ref()
+                    .is_none_or(|path| path.ends_with(".mcp.json"))))
+        && !scan.pi_native;
+    const SHARED: &str = "Claude Code, GitHub Copilot CLI and Pi with pi-mcp-adapter can share .mcp.json. Changes affect every tool using it. When this file exists, Copilot CLI ignores .github/mcp.json in the same folder.";
+    let sign_in = scan.sign_in();
     Entry {
         id,
         name: &host.name,
@@ -294,11 +297,15 @@ pub(super) fn entry<'a>(
         verification_instructions: (manual_action.is_none()
             && http
             && !matches!(status, "disabled" | "probe_failed"))
-        .then(|| report::verification(id, &host.name, scan.plugin.is_some())),
+        .then(|| report::verification(id, &host.name, scan.plugin.is_some(), sign_in.as_deref())),
+        sign_in,
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
-            _ if scan.plugin.is_some() => scan.plugin.as_deref().map(report::plugin_reason),
+            _ if scan.plugin.is_some() => scan
+                .plugin
+                .as_deref()
+                .map(|plugin| report::plugin_reason(id, plugin)),
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);
@@ -353,7 +360,7 @@ impl SetupFlags {
 }
 
 impl InitArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, args: &[std::ffi::OsString]) -> ExitCode {
         let json = self.setup.json
             || matches!(&self.command,Some(ActionCommand::Uninstall{setup,..}) if setup.json);
         let count = self.actions.len() + usize::from(self.command.is_some());
@@ -362,7 +369,7 @@ impl InitArgs {
                 &format!(
                     "error: too many arguments for 'init'. Expected 1 argument but got {count}."
                 ),
-                json,
+                args.iter().any(|arg| arg == "--json"),
             );
         }
         let reject = |mut reason: String, retry: String| {
@@ -380,20 +387,9 @@ impl InitArgs {
                 super::uninstall::command(self.project, false, false),
             );
         }
-        if let Some(ActionCommand::Uninstall {
-            mut removal,
-            setup,
-            extra,
-        }) = self.command
-        {
-            if !extra.is_empty() {
-                return invalid(
-                    &format!(
-                        "error: too many arguments for 'uninstall'. Expected 0 arguments but got {}.",
-                        extra.len()
-                    ),
-                    json,
-                );
+        if let Some(ActionCommand::Uninstall { mut removal, setup }) = self.command {
+            if let Some(exit) = removal.operand_error(args) {
+                return exit;
             }
             removal.yes |= self.yes;
             removal.project |= self.project;
@@ -492,7 +488,14 @@ impl InitArgs {
             )
             .await;
         }
-        let scans = scan(&catalog, &paths, options, |_| {}).await;
+        let scans = scan(
+            &catalog,
+            &paths,
+            options,
+            self.setup.install_agents.as_deref(),
+            |_| {},
+        )
+        .await;
         if let Some(ids) = self.setup.install_agents {
             return super::install::run(&catalog, &paths, options, &scans, &ids, self.setup.json)
                 .await;

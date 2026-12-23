@@ -56,6 +56,11 @@ import {
 import type { CodeIndexState } from "./code-navigation-service.js";
 import { executeWithTokenRefresh } from "./execute-with-token-refresh.js";
 import {
+  analysisFieldError,
+  type FindingAnalysisError,
+  type VulnerabilityFindingAnalysis,
+} from "./finding-analysis.js";
+import {
   AuthenticationError,
   isTokenRefreshableError,
   SERVER_AUTHENTICATION_REJECTED_MESSAGE,
@@ -331,6 +336,11 @@ export interface PackageVulnerabilitiesParams {
   includeTransitiveAdvisoryDetails?: boolean;
   /** Advisory rows to return. Summary counts always include all scopes. */
   advisoryScope?: VulnerabilityScope;
+  /**
+   * With `advisoryScope: "NON_AFFECTING"`, list only exclusions an active
+   * package source disputes by saying the version is affected.
+   */
+  disputedOnly?: boolean;
 }
 
 export type VulnerabilityScope =
@@ -350,6 +360,10 @@ export interface PackageVersionIdentity {
 }
 
 export interface VulnerabilityDetail {
+  /** Backend conclusion for an inspected package version; null otherwise. */
+  analysis?: VulnerabilityFindingAnalysis | null;
+  /** Set when the backend failed to read `analysis` for this finding. */
+  analysisError?: FindingAnalysisError;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -432,6 +446,11 @@ export interface VulnerabilitySecurityDetails {
   /** Count from the affected page excluding findings supported only by bundled evidence. */
   regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount: number;
+  /**
+   * Non-affecting findings that an active package source says are affected;
+   * selected only where a report renders it.
+   */
+  nonAffectingDisagreementCount?: number;
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
@@ -4045,8 +4064,31 @@ export class PackageIntelligenceServiceImpl
           throw malformedPackageBatch();
         const failures = new Map<number, Error>();
         for (const error of errors) {
-          const mapped = this.createGraphQLError([error]);
           const [root, index, field] = error.path ?? [];
+          // A failed analysis read leaves its finding intact and marked.
+          const findingIndex = error.path?.[4];
+          const finding =
+            typeof index === "number" && typeof findingIndex === "number"
+              ? rows[index]?.assessment?.findings[findingIndex]
+              : undefined;
+          const analysisError = finding
+            ? analysisFieldError(
+                error,
+                [
+                  "packageVulnerabilitiesBatch",
+                  index as number,
+                  "assessment",
+                  "findings",
+                  findingIndex as number,
+                ],
+                finding,
+              )
+            : undefined;
+          if (finding && analysisError) {
+            finding.analysisError = analysisError;
+            continue;
+          }
+          const mapped = this.createGraphQLError([error]);
           if (
             isPackageAdmissionError(mapped) ||
             !error.path ||

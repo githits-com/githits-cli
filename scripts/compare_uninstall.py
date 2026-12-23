@@ -52,6 +52,7 @@ def exercise(cli, args, scenario):
             write(home / ".cursor/mcp.json", config)
             write(home / ".pi/agent/mcp.json", config)
             write(cwd / ".mcp.json", config)
+            write(cwd / ".pi/mcp.json", config)
             write(cwd / ".codex/config.toml", b'# keep\n[mcp_servers.githits]\ncommand="custom"\n')
             write(cwd / ".githits/init/project-setup.json", b"old")
             if scenario != "no-guidance":
@@ -70,9 +71,11 @@ def exercise(cli, args, scenario):
         if scenario == "catalog":
             app = home if os.name == "nt" else home / (
                 "Library/Application Support" if sys.platform == "darwin" else ".config")
-            roots = {"home": home, "app": app, "pi": home / ".pi/agent",
-                     "hermes": home / ".hermes", "opencode": home / (
-                         "opencode" if os.name == "nt" else ".config/opencode")}
+            roots = {"devin": app / "devin" if os.name == "nt" else home / ".config/devin",
+                     "copilot": home / ".copilot", "clineSettings": home / ".cline/data/settings/cline_mcp_settings.json",
+                     "zed": app / "Zed" if os.name == "nt" else home / (".config/zed" if sys.platform == "darwin" else "zed"),
+                     "home": home, "app": app, "pi": home / ".pi/agent",
+                     "hermes": home / ".hermes", "opencode": home / "opencode", "kilo": home / "kilo"}
             catalog = Path(__file__).resolve().parents[1] / "crates/githits/data/init-hosts.json"
             for host in json.loads(catalog.read_text())["hosts"].values():
                 if selected == cwd:
@@ -82,7 +85,7 @@ def exercise(cli, args, scenario):
                 else:
                     if host.get("method") == "cli":
                         continue
-                    prefix, name = host["user"].split("/", 1)
+                    prefix, _, name = host["user"].partition("/")
                     target = roots[prefix] / name
                 key = host.get("key", "mcpServers")
                 if target.suffix == ".toml":
@@ -119,25 +122,13 @@ exit 0
 """)
             stub.chmod(0o755)
         if scenario.startswith("pi-"):
-            if scenario not in ("pi-adapter", "pi-unreadable", "pi-settings"):
+            write(home / ".pi/agent/settings.json", b'{"packages":["npm:pi-mcp-adapter"]}')
+            if scenario != "pi-adapter":
                 write(home / ".pi/agent/mcp.json", config)
+            # Uninstall must not run Pi, so every call fails and leaves a record.
             stub = binaries / "pi"
-            stub.write_text("""#!/bin/sh
-echo "$@" >> "$HOME/calls"
-if [ "$1" = list ]; then
-  if [ "$CASE" = pi-settings ]; then echo 'Warning (package command, global settings): unreadable settings' >&2; exit 0; fi
-  if [ "$CASE" = pi-error ] || [ "$CASE" = pi-unreadable ]; then echo private-sentinel >&2; exit 1; fi
-  if [ ! -f "$HOME/removed" ]; then printf 'User packages:\\n  npm:pi-mcp-adapter\\n'; fi
-fi
-if [ "$1" = remove ]; then
-  if [ "$CASE" = pi-fail ]; then exit 2; fi
-  if [ "$CASE" != pi-stale ]; then echo ok > "$HOME/removed"; fi
-  if [ "$CASE" = pi-recreate ]; then echo '{"mcpServers":{"githits":{}}}' > "$HOME/.pi/agent/mcp.json"; fi
-fi
-exit 0
-""")
+            stub.write_text('#!/bin/sh\necho "$@" >> "$HOME/calls"\necho private-sentinel >&2\nexit 1\n')
             stub.chmod(0o755)
-            env["CASE"] = scenario
         before = snapshot(base)
         result = subprocess.run([*cli, *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=30)
@@ -177,6 +168,12 @@ def compare_uninstall(commands):
         ("init --guidance uninstall --yes", "rejection"),
         ("init uninstall --detect-agents --yes", "rejection"),
         ("init uninstall extra", "rejection"),
+        ("uninstall extra", "rejection"),
+        ("uninstall --yes extra more", "rejection"),
+        ("uninstall extra --project --project", "rejection"),
+        ("uninstall --unknown", "rejection"),
+        ("uninstall -- --version", "rejection"),
+        ("uninstall -- --json extra", "rejection"),
         ("uninstall", "files"), ("init uninstall --project", "files"),
         ("uninstall --project", "empty"), ("uninstall --yes", "empty"),
         ("init --yes uninstall", "files"), ("init uninstall --yes", "cli"),
@@ -191,9 +188,9 @@ def compare_uninstall(commands):
     if os.name != "nt":
         cases += [("uninstall --yes", scenario) for scenario in
                   ("link", "command-claude", "command-gemini", "command-codex", "command-q",
-                   "command-claude-fail", "command-codex-unverified", "command-gemini-stale", "pi-ok", "pi-fail", "pi-error",
-                   "pi-recreate", "pi-adapter", "pi-unreadable", "command-claude-unrelated",
-                   "command-claude-case", "pi-settings", "pi-stale", "command-codex-absent",
+                   "command-claude-fail", "command-codex-unverified", "command-gemini-stale", "pi-entry",
+                   "pi-adapter", "command-claude-unrelated",
+                   "command-claude-case", "command-codex-absent",
                    "command-gemini-absent", "command-codex-stale", "command-claude-stale", "command-q-stale")]
 
     def check(flags, scenario):
@@ -215,6 +212,8 @@ def compare_uninstall(commands):
                 assert check in output and "then run this again:" in " ".join(output.split())
                 assert output.count("npx -y githits@latest uninstall --yes") == 1, output
         assert before == control[3]
+        if scenario.startswith("command-codex"):
+            assert b"plugin" not in after[Path("home/calls")]
         assert after == control[4], (flags, scenario, {
             str(k): (control[4].get(k), after.get(k))
             for k in after.keys() | control[4].keys() if after.get(k) != control[4].get(k)
@@ -234,18 +233,13 @@ def compare_uninstall(commands):
                 assert out.count("GitHits guidance unchanged.") == 1, out
             if scenario == "command-codex-absent":
                 assert "Codex CLI" in out and "not configured" in out and "mcp remove" not in out
-            if scenario == "pi-recreate":
-                assert "Check `~/.pi/agent/mcp.json`, then run this again:" in out and "\n      npx " in out, out
+            if scenario.startswith("pi-"):
+                config = Path("home/.pi/agent/mcp.json")
+                assert status == 0 and Path("home/calls") not in after, out
+                assert b"githits" not in after.get(config, b"").lower(), after
                 for output in (out, control[1]):
-                    assert "~/.pi/agent/mcp.json" in output and "`pi list`" not in output, output
-            if scenario == "pi-stale":
-                for output in (out, control[1]):
-                    assert "no longer shows it under User packages" in " ".join(output.split()), output
-                assert "User packages" in out and "\n      pi remove npm:pi-mcp-adapter" in out, out
-                assert "\n    Check that `pi list`" in out and "\n      npx " in out, out
-            if scenario == "pi-settings":
-                assert "Pi: Pi" not in out
-                assert "settings.json" in out and "left the pi-mcp-adapter package unchanged" in " ".join(out.split())
+                    assert "pi-mcp-adapter" not in output, output
+                    assert ("~/.pi/agent/mcp.json" in output) == (scenario == "pi-entry"), output
             if scenario == "empty":
                 if "--project" in args:
                     for output in (out, control[1]):
@@ -261,8 +255,6 @@ def compare_uninstall(commands):
                     assert "\n      npx -y githits@latest uninstall" in out, out
                 else:
                     assert "\n  Then run this again:\n    npx " in out, out
-            if scenario == "pi-error":
-                assert "\n    Run `pi list`" in out and "\n      npx " in out, out
             if scenario == "broken":
                 assert out.index("Removed skill") < out.index("UTF-8"), out
                 assert "mcp.json" in out and "line" in out and status == 1, out

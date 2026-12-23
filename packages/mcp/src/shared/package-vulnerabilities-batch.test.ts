@@ -901,3 +901,218 @@ it("wraps a capped batch lookup and its note without splitting IDs", async () =>
     "    lists all 4.",
   ]);
 });
+
+it("renders an unresolved analysis under its finding and keeps it in JSON", async () => {
+  const analysis = {
+    packageVersion: "1",
+    sourceCommitSha: "9".repeat(40),
+    conclusion: "UNRESOLVED",
+    reasonCode: "SOURCES_DISAGREE",
+    reason: "Package version 1 at source commit 99999999 is unresolved.",
+    conflicts: [
+      {
+        decidedByClaimId: null,
+        reason: "The sources disagree.",
+        claims: [
+          {
+            id: "a",
+            sourcePublisher: "GITHUB_PROJECT",
+            sourceId: "GHSA-example",
+            origin: "PUBLISHED",
+            kind: "AFFECTED_VERSIONS",
+            statement: "Affects versions <2.",
+            versionRange: "<2",
+            implies: "AFFECTED",
+          },
+          {
+            id: "b",
+            sourcePublisher: "CVE_LIST",
+            sourceId: "CVE-example",
+            origin: "PUBLISHED",
+            kind: "AFFECTED_VERSIONS",
+            statement: "Affects versions <1.",
+            versionRange: "<1",
+            implies: "NON_AFFECTING",
+          },
+        ],
+      },
+    ],
+    openChecks: [{ code: "ANCESTRY_PENDING", retryAt: null }],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 1,
+          upgradePaths: [],
+          findings: [
+            {
+              osvId: "GHSA-example",
+              analysis,
+              sourceUrl: "https://example.org/mirror",
+              summary: "Example",
+              fixedInVersions: null,
+              severityScore: null,
+              severityType: null,
+              isMalicious: false,
+              assessmentStatus: "unknown",
+              assessmentComplete: false,
+              advisoryPublications: [],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { output } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli", width: 200 },
+  );
+  expect(output).toContain(
+    [
+      "    analysis Package version 1 at source commit 99999999 is unresolved.",
+      "    conflict GHSA-example (GITHUB_PROJECT) says affected: Affects versions <2. CVE-example (CVE_LIST) says not affected: Affects versions <1. Not settled. The sources disagree.",
+      "    check    Still checking whether package version 1 at source commit 99999999 contains a linked change. Read again after the check finishes.",
+    ].join("\n"),
+  );
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true }),
+    { surface: "cli" },
+  );
+  const [finding] = JSON.parse(json.output).results[0].assessment.findings;
+  expect(finding.analysis).toEqual({
+    ...analysis,
+    conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: undefined }],
+    openChecks: [{ code: "ANCESTRY_PENDING" }],
+  });
+  expect(finding.analysis.conflicts[0]).not.toHaveProperty("decidedByClaimId");
+  // Verbose JSON carries the analysis exactly as the backend returned it.
+  const full = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true, verbose: true }),
+    { surface: "cli" },
+  );
+  expect(
+    JSON.parse(full.output).results[0].assessment.findings[0].analysis,
+  ).toEqual(analysis);
+});
+
+it("keeps a batch finding whose analysis is unavailable and marks it", async () => {
+  const analysisError = {
+    message: "Vulnerability analysis is temporarily unavailable.",
+    code: "UPSTREAM_ERROR" as const,
+    retryable: true as const,
+  };
+  const base = {
+    sourceUrl: "https://example.org/mirror",
+    summary: "Example",
+    fixedInVersions: ["2"],
+    severityScore: null,
+    severityType: null,
+    isMalicious: false,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    advisoryPublications: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 2,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2"],
+          findings: [
+            { ...base, osvId: "GHSA-failed", analysis: null, analysisError },
+            { ...base, osvId: "GHSA-intact" },
+          ],
+        },
+      },
+    ],
+  });
+  const note =
+    "analysis Unavailable for this finding; read the report again later.";
+  const compact = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], {}),
+    { surface: "cli", width: 200 },
+  );
+  expect(compact.output).not.toContain("Unavailable");
+  expect(compact.output).toContain("GHSA-intact");
+  const verbose = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { verbose: true }),
+    { surface: "cli", width: 200 },
+  );
+  expect(verbose.output.replace(/ +/g, " ").split(note)).toHaveLength(2);
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true }),
+    { surface: "cli" },
+  );
+  const [failed, intact] = JSON.parse(json.output).results[0].assessment
+    .findings;
+  expect(failed).toMatchObject({ osvId: "GHSA-failed", analysisError });
+  expect(failed).not.toHaveProperty("analysis");
+  expect(intact).not.toHaveProperty("analysisError");
+});
+
+it("points a batch target to its disputed exclusions with a runnable call", async () => {
+  const assessment = {
+    version: "1",
+    assessmentStatus: "non_affecting",
+    assessmentComplete: true,
+    assessmentReasons: [],
+    coverageGaps: [],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    nonAffectingDisagreementCount: 1,
+    upgradePaths: [],
+    findings: [],
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async ({ targets }) =>
+      targets.map((_, i) => ({
+        assessment: { ...assessment, nonAffectingDisagreementCount: 1 - i },
+      })),
+  });
+  const lead =
+    "1 non-affecting advisory is disputed: a package source says it affects package version 1. List it with:";
+  const cli = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1", "npm:other@1"], {}),
+    { surface: "cli", width: 200 },
+  );
+  expect(cli.output).toContain(
+    `  ${lead}\n  githits pkg vulns npm:demo@1 --scope disputed\n`,
+  );
+  expect(cli.output.split(lead)).toHaveLength(2);
+  const mcp = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { verbose: true }),
+    { surface: "mcp", width: 200 },
+  );
+  expect(mcp.output).toContain(
+    `  ${lead}\n  pkg_vulns target="npm:demo@1" advisory_scope="disputed"`,
+  );
+  const json = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true }),
+    { surface: "cli" },
+  );
+  expect(
+    JSON.parse(json.output).results[0].assessment.nonAffectingDisagreementCount,
+  ).toBe(1);
+});

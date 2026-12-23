@@ -52,16 +52,6 @@ fn compare_init_hosts_commands() {
         "install",
         "project-adapter",
     ));
-    for scenario in [
-        "project-adapter",
-        "settings-warning",
-        "colored",
-        "false-absence",
-        "failed-verification",
-        "failed-inspection",
-    ] {
-        cases.push(("pi", "pi", Profile::Local, Scope::User, "remove", scenario));
-    }
     for (id, host) in &catalog.hosts {
         let root = tempfile::tempdir().unwrap();
         let paths = Paths {
@@ -123,10 +113,14 @@ fn compare_init_hosts_commands() {
                 "disabled",
                 "malformed",
                 "lost-probe",
+                "native",
+                "native-adapter",
             ] {
                 cases.push(("pi", "pi", profile, scope, "install", scenario));
             }
-            cases.push(("pi", "pi", profile, scope, "remove", "both"));
+            for scenario in ["both", "native"] {
+                cases.push(("pi", "pi", profile, scope, "remove", scenario));
+            }
         }
         for order in ["pi-first", "claude-first"] {
             cases.push(("pi", "pi", profile, Scope::Project, "install", order));
@@ -143,10 +137,8 @@ fn compare_init_hosts_commands() {
         cases.push((id, binary, Profile::Remote, Scope::User, "install", "fresh"));
     }
     for scenario in [
-        "file-only",
         "adapter-only",
-        "still-installed",
-        "remove-failure",
+        "failed-inspection",
         "no-pi",
         "bad-entry",
         "lost-probe",
@@ -202,31 +194,22 @@ fn compare(
             variable: &|_| None,
         };
         let target = catalog
-            .route(&catalog.hosts[id], &paths, scope, profile)
+            .scanned_route(
+                &catalog.hosts[id],
+                &paths,
+                scope,
+                profile,
+                scenario == "native",
+            )
             .unwrap()
             .path;
         fs::create_dir_all(target.parent().unwrap()).unwrap();
-        if matches!(
-            scenario,
-            "false-absence"
-                | "project-adapter"
-                | "settings-warning"
-                | "failed-verification"
-                | "failed-inspection"
-                | "adapter-only"
-                | "both"
-                | "still-installed"
-                | "remove-failure"
-                | "bad-entry"
-        ) && id == "pi"
-            && (action == "remove" || scenario == "adapter-only")
+        if id == "pi"
+            && (action == "remove" || matches!(scenario, "adapter-only" | "native-adapter"))
         {
             fs::write(project.join("adapter"), "").unwrap();
         }
-        if !matches!(
-            scenario,
-            "false-absence" | "adapter-only" | "fresh" | "missing"
-        ) {
+        if !matches!(scenario, "adapter-only" | "fresh" | "missing") {
             let contents = match scenario {
                 "alias-both" => {
                     r#"{"mcpServers":{"githits":{"command":"abc"},"GitHits":{"type":"http","url":"https://mcp.githits.com"}}}"#
@@ -411,34 +394,25 @@ fn compare(
                     assert_eq!(result["changes"], json!([]));
                     assert!(result["error"].as_str().unwrap().contains("`pi list`"));
                 }
-                if action == "remove"
-                    && matches!(
-                        scenario,
-                        "lost-probe" | "failed-inspection" | "settings-warning"
-                    )
-                {
-                    assert_eq!(result["outcome"], "failed", "{result}");
-                    assert_eq!(result["changes"].as_array().unwrap().len(), 1);
-                    let summary = result["error"].as_str().unwrap();
-                    let indent = if native { "\n      " } else { "\n\n  " };
-                    assert!(
-                        summary
-                            .ends_with(&format!("{indent}npx -y githits@latest uninstall --yes"))
-                    );
-                    if scenario == "settings-warning" {
-                        assert!(summary.contains("settings.json`"));
-                    } else {
-                        assert!(summary.contains("`pi list` failed."));
+                if id == "pi" && scenario.starts_with("native") && action == "install" {
+                    assert_eq!(result["outcome"], "success", "{result}");
+                    assert!(!fs::read_to_string(&calls).unwrap().contains("install"));
+                    let direct = fs::read_to_string(&target).unwrap().contains("exposure");
+                    assert_eq!(direct, scenario == "native");
+                    if direct && scope == Scope::Project {
+                        assert!(!project.join(".mcp.json").exists());
                     }
-                    // Native nests recovery and avoids the repeated "Pi: Pi" label.
-                    let text = summary.split_whitespace().collect::<Vec<_>>().join(" ");
-                    result["error"] = json!(text.replacen("- Pi: Pi could", "- Pi could", 1));
-                    assert!(!fs::read_to_string(&target).unwrap().contains("old"));
-                    assert!(!fs::read_to_string(&calls).unwrap().contains("remove"));
                 }
-                if scope == Scope::Project && action == "remove" {
+                // Other MCP servers may use the adapter, so removal never runs Pi.
+                if id == "pi" && action == "remove" {
                     assert!(project.join("adapter").exists());
-                    assert_eq!(result["outcome"], "removed");
+                    assert!(shared || fs::read_to_string(&calls).unwrap().is_empty());
+                    let expected = if scenario == "adapter-only" {
+                        "not_configured"
+                    } else {
+                        "removed"
+                    };
+                    assert_eq!(result["outcome"], expected, "{result}");
                 }
                 if scenario == "vanished" {
                     assert!(
@@ -566,7 +540,7 @@ async fn isolated_commands() {
         ) {
             fs::rename("../agent & tools", "../gone").unwrap();
         }
-        catalog.plan(&id, &paths, scope, &scan, action).await
+        catalog.plan(&id, &paths, scope, &scan, action)
     };
     let result = if let Some(plan) = plan {
         let mut preview = plan.preview().map(|step| match step {
@@ -580,21 +554,14 @@ async fn isolated_commands() {
             Outcome::Unchanged => ("already_configured", None),
             Outcome::Removed => ("removed", None),
             Outcome::Absent => ("not_configured", None),
-            Outcome::PiStillInstalled(_)
-            | Outcome::VerificationFailed(_)
-            | Outcome::CheckFailed { after: true, .. } => ("verification_failed", None),
+            Outcome::VerificationFailed(_) | Outcome::CheckFailed { after: true, .. } => {
+                ("verification_failed", None)
+            }
             Outcome::CheckFailed {
                 source,
                 after: false,
             } => {
                 summary = report::check_failure(&catalog.hosts[&id].name, &paths, source, None);
-                ("failed", Some(summary.as_str()))
-            }
-            Outcome::PiUnchecked { binary, settings } => {
-                summary = report::text::Printer::new(&catalog, true).problems(
-                    &[report::text::pi_unchecked(binary, settings.as_deref())],
-                    "npx -y githits@latest uninstall --yes",
-                );
                 ("failed", Some(summary.as_str()))
             }
             Outcome::RepairFailed { message, .. } | Outcome::Failed(message) => {
@@ -624,8 +591,6 @@ async fn isolated_commands() {
             .collect();
         let verification = if matches!(result.outcome, Outcome::CheckFailed { after: true, .. }) {
             Some("probe_failed")
-        } else if matches!(result.outcome, Outcome::PiStillInstalled(_)) {
-            Some("configured")
         } else if let Outcome::VerificationFailed(state) = result.outcome {
             Some(match state {
                 State::Checked(Check::Configured) => "configured",
@@ -652,8 +617,8 @@ async fn isolated_commands() {
     fs::write("result.json", serde_json::to_vec(&result).unwrap()).unwrap();
 }
 
-#[tokio::test]
-async fn plans_cover_supported_routes() {
+#[test]
+fn plans_cover_supported_routes() {
     let catalog = Catalog::load();
     let temp = tempfile::tempdir().unwrap();
     let paths = Paths {
@@ -684,11 +649,9 @@ async fn plans_cover_supported_routes() {
                             command: Some("stub".into()),
                         }),
                         plugin: None,
+                        pi_native: false,
                     };
                     for action in [Action::Remove, Action::Install] {
-                        if action == Action::Remove && id == "pi" && scope == Scope::User {
-                            continue;
-                        }
                         let eligible = route.as_ref().is_some_and(|r| match action {
                             Action::Install => {
                                 r.directory_url.is_none() && check == Check::NotConfigured
@@ -703,19 +666,80 @@ async fn plans_cover_supported_routes() {
                                         != Method::Cli
                             }
                         });
-                        assert_eq!(
-                            catalog
-                                .plan(id, &paths, scope, &scan, action)
-                                .await
-                                .is_some(),
-                            eligible,
-                            "{id} {profile:?} {check:?}"
-                        );
+                        let plan = catalog.plan(id, &paths, scope, &scan, action);
+                        assert_eq!(plan.is_some(), eligible, "{id} {profile:?} {check:?}");
+                        if id == "pi"
+                            && action == Action::Remove
+                            && let Some(plan) = plan
+                        {
+                            assert_eq!(plan.windows_commands(), Vec::<String>::new());
+                        }
                     }
                 }
             }
         }
     }
+}
+
+#[tokio::test]
+async fn native_pi_setup_and_project_removal_only_edit_its_file() {
+    let catalog = Catalog::load();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        home: temp.path(),
+        cwd: temp.path(),
+        variable: &|_| None,
+    };
+    for (scope, file) in [
+        (Scope::User, ".pi/agent/mcp.json"),
+        (Scope::Project, ".pi/mcp.json"),
+    ] {
+        for profile in [Profile::Local, Profile::Remote] {
+            let scan = Scan {
+                command_alias: None,
+                local_alias: None,
+                failed_check: None,
+                file_error: None,
+                config_path: None,
+                profile,
+                state: State::Checked(Check::NotConfigured),
+                available: Some(Available {
+                    command: Some("pi".into()),
+                }),
+                plugin: None,
+                pi_native: true,
+            };
+            assert_eq!(
+                scan.sign_in().as_deref(),
+                Some("Run `pi mcp login GitHits`.")
+            );
+            let plan = catalog
+                .plan("pi", &paths, scope, &scan, Action::Install)
+                .unwrap();
+            assert_eq!(plan.windows_commands(), Vec::<String>::new());
+            assert_eq!(plan.route.path, join(temp.path(), file));
+            let entry = if profile == Profile::Remote {
+                json!({"url":"https://mcp.githits.com","exposure":"direct"})
+            } else {
+                json!({"command":"npx","args":["-y","githits@latest","mcp","start"],"exposure":"direct"})
+            };
+            assert_eq!(plan.route.shape.entry(), entry);
+        }
+    }
+    let project = temp.path().join(".pi/mcp.json");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, r#"{"mcpServers":{"GitHits":{},"other":{}}}"#).unwrap();
+    let removals = catalog.project_removals(&paths);
+    let removal = removals
+        .iter()
+        .find(|plan| plan.route.path == project)
+        .unwrap();
+    let result = removal.execute(super::config::Selection::Migrate).await;
+    assert!(matches!(result.outcome, Outcome::Removed));
+    assert_eq!(
+        fs::read_to_string(project).unwrap(),
+        r#"{"mcpServers":{"other":{}}}"#
+    );
 }
 
 #[tokio::test]

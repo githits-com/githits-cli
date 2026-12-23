@@ -154,7 +154,7 @@ pub(in crate::init) fn sections(
         .collect();
     p.section("MCP", &rows);
     let Some(g) = &result.guidance else { return };
-    let owners = guidance::owners(targets, result.options.scope, result.base(paths));
+    let owners = guidance::owners(targets, result.options.scope, paths);
     let mut skills = Vec::new();
     let mut blocks = Vec::new();
     for change in g.changes.iter().flatten() {
@@ -231,6 +231,10 @@ pub(super) fn summary(p: &Printer, catalog: &Catalog, result: &Install<'_>, inst
         .iter()
         .filter(|a| a.usable() && a.requested == requested)
     {
+        // The outcome already reports plugin enablement. Codex exposes no endpoint.
+        if a.id == "codex-cli" && a.plugin.is_some() {
+            continue;
+        }
         // A plugin names its own server; describe it by the plugin instead.
         let key = match &a.plugin {
             Some(plugin) => format!("plugin:{plugin}"),
@@ -291,23 +295,33 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
     if result.agents.iter().all(|a| a.manual_action.is_some()) {
         return;
     }
+    let mut usable = result.agents.iter().filter(|a| a.usable());
+    let plugin_only = matches!((usable.next(), usable.next()),
+        (Some(a), None) if a.id == "codex-cli" && a.plugin.is_some());
     println!();
     if result.failed() {
         println!("GitHits MCP installation completed with errors.");
     } else {
         let installed = result.agents.iter().any(|a| a.status == Status::Success);
         println!(
-            "{}\n",
+            "{}",
             if installed {
                 "GitHits MCP installation complete."
             } else {
                 "GitHits MCP was already configured."
             }
         );
-        summary(&p, catalog, result, installed);
+        if !plugin_only {
+            println!();
+            summary(&p, catalog, result, installed);
+        }
     }
     println!();
     let project = result.options.scope == Scope::Project;
+    if let Some(notice) = result.copilot_notice() {
+        p.prose(&format!("  {notice}"));
+        println!();
+    }
     if result.shared_skills(paths) {
         p.shared_skills(project);
     }
@@ -320,7 +334,11 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
         p.prose(&advice);
     }
     if result.requested() && result.auth == Auth::NotApplicable {
-        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
+        p.remote(
+            result
+                .remote()
+                .map(|a| (a.id, a.name, a.plugin.is_some(), a.sign_in.as_deref())),
+        );
     } else {
         match &result.auth {
             Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) => {
@@ -353,7 +371,13 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
             )),
             _ => {}
         }
-        p.remote(result.remote().map(|a| (a.id, a.name, a.plugin.is_some())));
+        p.remote_with_login(
+            result
+                .remote()
+                .map(|a| (a.id, a.name, a.plugin.is_some(), a.sign_in.as_deref())),
+            None,
+            !plugin_only,
+        );
         if !result.requested() {
             p.prose(NO_CHANGES);
         }

@@ -23,7 +23,9 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
-    /// Hosts whose server an enabled plugin provides; they sign in via /mcp.
+    /// Sign-in step for Pi's built-in MCP client.
+    pub pi_sign_in: Option<String>,
+    /// Hosts whose plugin owns sign-in.
     pub plugins: Vec<&'a str>,
 }
 
@@ -122,6 +124,7 @@ impl Context {
             "XDG_CACHE_HOME",
             "OPENCODE_CONFIG",
             "OPENCODE_CONFIG_DIR",
+            "KILO_CONFIG_DIR",
         ]
         .into_iter()
         .filter_map(|key| {
@@ -266,7 +269,7 @@ impl<'a> Hosted<'a> {
             .filter_map(|(&id, &host)| {
                 let family = Family::for_host(id, scope, managed_claude)?;
                 let scan = scans.get(id)?;
-                // A plugin's server is named by Claude Code, not `githits`.
+                // Plugin connections do not use direct server login.
                 if scan.plugin.is_some() {
                     return None;
                 }

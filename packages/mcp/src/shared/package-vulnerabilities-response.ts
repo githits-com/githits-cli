@@ -31,6 +31,7 @@
 import type {
   AdvisoryPublication,
   BundledAdvisoryGroup,
+  FindingAnalysisError,
   RegistryRepository,
   TransitiveDependencyVulnerability,
   TransitiveVulnerabilityAuditCounts,
@@ -60,6 +61,12 @@ import {
   primaryPublication,
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
+import {
+  findingAnalysisLines,
+  findingAnalysisRows,
+  normaliseFindingAnalysis,
+  type ProjectedFindingAnalysis,
+} from "./finding-analysis.js";
 import { toIsoDate } from "./format-date.js";
 import {
   formatPackageSourceDetails,
@@ -84,6 +91,7 @@ import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import {
   assessmentExplanations,
+  disputedExclusionLines,
   formatAdvisoryAssessment,
   formatAssessmentUncertainty,
   incompleteAssessment,
@@ -105,6 +113,10 @@ export type VulnBucket = "malware" | VulnSeverityLabel | "unrated";
 
 export interface LeanAdvisory {
   fixEvidence?: "source_reported" | "not_reported";
+  /** Backend conclusion for the inspected package version, nulls omitted. */
+  analysis?: ProjectedFindingAnalysis;
+  /** The backend failed to read `analysis`; the finding itself stands. */
+  analysisError?: FindingAnalysisError;
   advisoryPublications?: AdvisoryPublication[];
   relationship?: "PACKAGE" | "RELATED";
   assessmentComplete?: boolean;
@@ -215,6 +227,11 @@ export interface LeanVulnerabilitySummary {
   affectedVulnerabilityCount?: number;
   regularAffectedVulnerabilityCount?: number;
   nonAffectingVulnerabilityCount?: number;
+  /**
+   * Non-affecting advisories that an active package source says are
+   * affected; listed by the `disputed` scope, which omits this count.
+   */
+  nonAffectingDisagreementCount?: number;
   allVulnerabilityCount?: number;
   affected?: boolean;
   bySeverity?: Partial<Record<VulnBucket, number>>;
@@ -229,6 +246,8 @@ export interface LeanBundledAdvisoryMatch {
 
 export interface LeanBundledAdvisory {
   id: string;
+  analysis?: ProjectedFindingAnalysis;
+  analysisError?: FindingAnalysisError;
   severityScore?: number | null;
   severityType?: string | null;
   severityBand?: string;
@@ -566,6 +585,9 @@ function buildSummary(
         security.regularAffectedVulnerabilityCount;
     summary.nonAffectingVulnerabilityCount =
       security.nonAffectingVulnerabilityCount;
+    if (security.nonAffectingDisagreementCount !== undefined)
+      summary.nonAffectingDisagreementCount =
+        security.nonAffectingDisagreementCount;
     summary.allVulnerabilityCount = security.allVulnerabilityCount;
     summary.unknownVulnerabilityCount = security.unknownVulnerabilityCount;
     summary.assessmentStatus = security.assessmentStatus;
@@ -895,7 +917,14 @@ function buildAdvisory(
   advisory: VulnerabilityDetail,
   compact = false,
 ): LeanAdvisory {
-  const lean: LeanAdvisory = {};
+  // Full JSON is lossless; only compact JSON trims the analysis.
+  const analysis = compact
+    ? normaliseFindingAnalysis(advisory.analysis)
+    : (advisory.analysis ?? undefined);
+  const lean: LeanAdvisory = {
+    ...(analysis && { analysis }),
+    ...(advisory.analysisError && { analysisError: advisory.analysisError }),
+  };
   if (
     advisory.relationship !== "RELATED" &&
     (advisory.assessmentStatus === "AFFECTED" ||
@@ -1035,6 +1064,8 @@ function buildBundledAdvisory(
     aliases,
     summary,
     advisoryPublications,
+    analysis,
+    analysisError,
     publishedAt,
     modifiedAt,
     withdrawnAt,
@@ -1073,6 +1104,8 @@ function buildBundledAdvisory(
   }
   return {
     id,
+    ...(analysis && { analysis }),
+    ...(analysisError && { analysisError }),
     aliases,
     summary,
     advisoryPublications,
@@ -1222,7 +1255,7 @@ export function formatPackageVulnerabilitiesTerminal(
     : undefined;
   const scope = payload.filter?.advisoryScope;
   const bundledBlock =
-    scope === "non_affecting" || scope === "unknown"
+    isNonAffectingScope(scope) || scope === "unknown"
       ? undefined
       : formatBundledGroups(payload, verbose, surface, width, publicationLinks);
   const hasRelatedRows = Boolean(payload.related?.advisories.length);
@@ -1321,7 +1354,7 @@ export function formatPackageVulnerabilitiesTerminal(
         const flags: string[] = [];
         if (payload.filter?.minSeverity)
           flags.push(surface === "cli" ? "--severity" : "min_severity");
-        if (scope === "non_affecting" || scope === "unknown")
+        if (isNonAffectingScope(scope) || scope === "unknown")
           flags.push(surface === "cli" ? "--scope" : "advisory_scope");
         notices.push(
           flags.length
@@ -2197,6 +2230,8 @@ function compactComponent(
 function formatBundledArtifacts(
   groups: LeanBundledAdvisoryGroup[],
   publications: AdvisoryPublicationLinks,
+  verbose: boolean,
+  width: number,
 ): string[] {
   const lines: string[] = [];
   const wording = (value: string): string =>
@@ -2267,6 +2302,19 @@ function formatBundledArtifacts(
       // Titles take their own row, like direct advisory blocks.
       const summary = advisory.summary ? sanitizeProse(advisory.summary) : "";
       if (summary) lines.push(`      ${summary}`);
+      lines.push(
+        ...findingAnalysisLines(
+          findingAnalysisRows(advisory.analysis, {
+            verbose,
+            unavailable: !!advisory.analysisError,
+            listedUrls: new Set(
+              advisory.advisoryPublications?.map(({ url }) => url),
+            ),
+          }),
+          (label) => `      ${label.padEnd(8)} `,
+          width,
+        ),
+      );
       for (const match of advisory.matches ?? []) {
         for (const member of match.members) {
           const symbols = member.symbols.length;
@@ -2437,7 +2485,7 @@ function formatBundledGroups(
       continue;
     }
     const upgrades = upgradeLines(payload.name, component, guidance);
-    lines.push(...formatBundledArtifacts(rows, publications));
+    lines.push(...formatBundledArtifacts(rows, publications, verbose, width));
     const incomplete = gapLines.get(component) ?? [];
     if (!releases.length && !incomplete.length) {
       lines.push(...upgrades);
@@ -2609,8 +2657,15 @@ function formatFilterLines(
   return lines;
 }
 
+/** Both list exclusions; `disputed` keeps those a package source opposes. */
+function isNonAffectingScope(scope: string | undefined): boolean {
+  return scope === "non_affecting" || scope === "disputed";
+}
+
 function formatAdvisoryScope(scope: string): string {
   if (scope === "non_affecting") return "non-affecting advisories only";
+  if (scope === "disputed")
+    return "non-affecting advisories a package source disputes";
   if (scope === "all") return "all package advisories";
   return scope;
 }
@@ -2643,8 +2698,33 @@ function formatSummaryLine(
   return base;
 }
 
-/** Keep scope totals and uncertainty visible without repeating advisory detail. */
+/** Scope totals and uncertainty, then any disputed exclusions to review. */
 function formatAssessmentLines(
+  payload: LeanVulnerabilityReport,
+  surface: VulnerabilitiesTextSurface,
+  terminalWidth: number | undefined,
+): string[] {
+  const disputed = payload.summary.nonAffectingDisagreementCount ?? 0;
+  return [
+    ...formatScopeTotals(payload, surface, terminalWidth),
+    ...(disputed > 0
+      ? disputedExclusionLines(
+          disputed,
+          payload.version,
+          normaliseTerminalWidth(terminalWidth),
+          {
+            option:
+              surface === "mcp"
+                ? 'advisory_scope="disputed"'
+                : "--scope disputed",
+          },
+        )
+      : []),
+  ];
+}
+
+/** Keep scope totals and uncertainty visible without repeating advisory detail. */
+function formatScopeTotals(
   payload: LeanVulnerabilityReport,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number | undefined,
@@ -2768,7 +2848,7 @@ function formatNoAffectedVulnerabilitiesLine(
       return portAssessmentWarning;
     return "No confirmed vulnerabilities affect this version.";
   }
-  if (payload.filter?.advisoryScope === "non_affecting") {
+  if (isNonAffectingScope(payload.filter?.advisoryScope)) {
     if (selectedAdvisoryCount > 0) {
       return "No known direct vulnerabilities found; non-affecting advisories are listed below.";
     }
@@ -2800,6 +2880,9 @@ function formatSelectedAdvisoryCountLine(
   const noun = count === 1 ? "advisory" : "advisories";
   if (scope === "non_affecting") {
     return `  showing ${count} non-affecting ${noun}`;
+  }
+  if (scope === "disputed") {
+    return `  showing ${count} disputed non-affecting ${noun}`;
   }
   if (scope === "all") {
     return `  showing ${count} package ${noun} across affected, non-affecting and unknown scopes`;
@@ -3282,6 +3365,19 @@ function formatAdvisoryLines(
     }
   }
 
+  lines.push(
+    ...findingAnalysisLines(
+      findingAnalysisRows(advisory.analysis, {
+        verbose,
+        unavailable: !!advisory.analysisError,
+        listedUrls: new Set(
+          advisory.advisoryPublications?.map(({ url }) => url),
+        ),
+      }),
+      prefix,
+      width,
+    ),
+  );
   if (verbose)
     lines.push(
       ...(advisory.evidence ?? [])

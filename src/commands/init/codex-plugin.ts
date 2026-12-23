@@ -1,0 +1,65 @@
+import { z } from "zod";
+import catalog from "../../../crates/githits/data/init-hosts.json";
+import type { ExecResult, ExecService } from "../../services/exec-service.js";
+import type { FileSystemService } from "../../services/filesystem-service.js";
+import { getCliCheckStatus, type SetupCheckStatus } from "./setup-handlers.js";
+
+// The marketplace name of an app is opaque. The remote source ID matches
+// the public ChatGPT listing even when the CLI's pluginId differs.
+const official = z.object({
+  marketplaceName: z.literal(catalog.codexPlugin.marketplace),
+  source: z.object({
+    source: z.literal("remote"),
+    id: z.literal(catalog.codexPlugin.sourceId),
+  }),
+  installed: z.literal(true),
+  enabled: z.literal(true),
+});
+const inventory = z.object({ installed: z.array(z.unknown()) });
+
+/** Only positive installation evidence can replace direct setup. */
+function evaluateCodexPluginList(result: ExecResult): SetupCheckStatus {
+  if (result.exitCode !== 0) return "probe_failed";
+  let value: unknown;
+  try {
+    value = JSON.parse(result.stdout);
+  } catch {
+    return "probe_failed";
+  }
+  const parsed = inventory.safeParse(value);
+  if (!parsed.success) return "probe_failed";
+  return parsed.data.installed.some(
+    (entry) => official.safeParse(entry).success,
+  )
+    ? "configured"
+    : "not_configured";
+}
+
+/** Check the installed inventory outside the project. Older clients, invalid
+ * output and unavailable accounts fall back to ordinary direct setup. */
+export async function hasCodexGitHitsPlugin(
+  exec: ExecService,
+  fs: FileSystemService,
+  codexHome: string | undefined,
+): Promise<boolean> {
+  const status = await getCliCheckStatus(
+    {
+      command: catalog.hosts["codex-cli"].binary,
+      args: [
+        "plugin",
+        "list",
+        "--marketplace",
+        catalog.codexPlugin.marketplace,
+        "--json",
+      ],
+      timeoutMs: 5_000,
+      useIsolatedCwd: true,
+      ...(codexHome && { env: { CODEX_HOME: codexHome } }),
+      evaluateResult: evaluateCodexPluginList,
+    },
+    exec,
+    fs,
+    { agentId: "codex-cli", phase: "plugin" },
+  );
+  return status === "configured";
+}

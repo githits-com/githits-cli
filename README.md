@@ -94,6 +94,13 @@ With supporting guidance selected, remote setup installs `githits-mcp` and
 verified host guidance blocks; it
 preserves any additional CLI skills already installed.
 
+For ChatGPT or Codex, you can also open the
+[official GitHits plugin](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+and choose **Connect**. If Codex CLI reports that plugin as installed and
+enabled, user-level `githits init` reuses it when there is no direct GitHits
+entry. Project setup and explicit `--local` still use direct MCP. Manage the
+plugin separately in ChatGPT or Codex.
+
 Claude Desktop requires a manual directory handoff in either MCP profile:
 open [the GitHits connector in Claude](https://claude.ai/directory/githits)
 and choose **Connect** or **Install**. Init does not write Claude Desktop MCP
@@ -102,10 +109,16 @@ connector as ready. Existing local Desktop configuration remains untouched
 until you choose to remove it with `githits uninstall`; disconnect the hosted
 connector in Claude.
 
-Init can configure or direct you to manual setup for Claude Code, Cursor,
-Windsurf, VS Code / Copilot, Cline, Claude Desktop, Codex CLI, Pi, Gemini CLI,
-Google Antigravity, OpenCode, Hermes Agent, Zed, Junie, Qwen Code, Kiro,
-Kilo Code, Factory Droid, and Amazon Q CLI.
+Init supports Claude Code, Cursor (now Grok Build desktop), VS Code, VS Code
+Insiders, GitHub Copilot CLI, Devin CLI and Devin Local, Cline CLI, Claude
+Desktop, Codex CLI, Pi, Google Antigravity, OpenCode, Hermes Agent, Zed,
+Junie, Qwen Code, Kiro and Kiro CLI, Kilo Code, and Factory Droid. Existing
+Windsurf, Gemini CLI and Amazon Q CLI installations remain supported.
+
+For native Copilot configuration, choose **GitHub Copilot CLI**. It uses
+the [portable configuration shared with VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+The VS Code and Insiders choices manage their separate editor profiles.
+Select only the route you need to avoid registering GitHits twice.
 
 After setup, open your coding agent and work normally. Many agents call GitHits
 when they need source-backed context. If your agent starts guessing, prompt it
@@ -423,6 +436,16 @@ For project-local MCP config, run:
 ```sh
 npx githits@latest init --project
 ```
+
+To configure hosted MCP for Google Antigravity alone, run this from the
+project root. `--no-guidance` skips shared skills and instructions.
+
+```sh
+npx githits@latest init --project --install-agents google-antigravity --remote --no-guidance
+```
+
+This writes `.agents/mcp_config.json`. Start `agy` in the project and open
+[`/mcp`](https://antigravity.google/docs/mcp/?tab=cli) to sign in to GitHits.
 
 Project setup is available only for tools with verified project-local MCP
 support. The selected local or remote profile controls the generated MCP

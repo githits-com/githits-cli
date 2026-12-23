@@ -818,19 +818,18 @@ verification scans skip setup-only checks for aliases and competing names.
 Project removal walks
 the catalog without discovery, deduplicating by path, server map and
 case-insensitive server name so Pi and Claude Code share one removal.
+It also checks `.pi/mcp.json`, used by Pi's built-in MCP client.
 
 Pi lists user packages before project packages. Only project setup may
 count either section as evidence of installation. A warning about a
 required scope without a positive list entry leaves the check inconclusive.
 User checks ignore project settings diagnostics. Setup checks
 the adapter again and installs only on confirmed absence before editing
-the file. User removal checks the adapter separately. If that check
-fails, it removes only a verified file entry and reports the skipped
-adapter as a failure. Otherwise it removes the file entry first, then
-removes the adapter and verifies it independently. An absent
-adapter is unchanged. An unsuccessful list without an adapter match
-cannot establish absence. With no executable only the stale file is
-cleaned up. Project removal always leaves the global adapter installed.
+the file. An unsuccessful list without an adapter match cannot establish
+absence. With the adapter absent, a Pi version that has a built-in MCP
+client skips the package and `Scan::pi_native` selects its file route.
+Removal in either scope edits only the MCP file, never runs Pi and leaves
+the adapter installed.
 
 Failed setup checks and disabled entries block installation. File removal
 checks key presence independently of the entry's validity. A failed step
@@ -1023,8 +1022,7 @@ before another blank line. Keep the paragraph break before following text.
 Both `uninstall` and `init uninstall` use the same removal coordinator. It
 rejects setup flags before discovery, inspects project files without probing
 tools, and runs user removals through the same file and command transactions
-as setup. After removing the Pi adapter, verify both the package list and
-the MCP file. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
+as setup. Keep the [guidance protection rules](init-guidance-and-expanded-agent-support.md)
 independent of how consent is collected. Without `--yes`, a terminal offers user
 or project scope unless `--project` already chose the latter. The shared
 prompt layer collects the tool selection or a single default-no project

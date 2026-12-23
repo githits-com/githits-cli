@@ -74,7 +74,11 @@ host MCP files as reviewable build artifacts, not authoring locations.
   Claude Desktop links to the directory
   and retains legacy local config for optional uninstall cleanup. Claude Code
   user setup reuses an enabled plugin serving hosted GitHits MCP and never
-  removes plugins. Gemini setup retains legacy extension cleanup before adding
+  removes plugins. Codex user setup reuses an enabled official GitHits plugin
+  reported by Codex when there is no direct entry or blocking diagnostic.
+  Leave account plugin installation and removal to the user. Project setup
+  and explicit `--local` use direct MCP for Codex.
+  Gemini setup retains legacy extension cleanup before adding
   the selected transport.
 - `server.json` advertises both remote and version-pinned npm stdio transports.
 

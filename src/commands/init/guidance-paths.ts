@@ -1,8 +1,32 @@
 import { basename } from "node:path";
 import type { FileSystemService } from "../../services/filesystem-service.js";
-import type { ManagedBlockSetup, SkillSetup } from "./agent-definitions.js";
+import type {
+  InitSetupScope,
+  ManagedBlockSetup,
+  SkillSetup,
+} from "./agent-definitions.js";
+import { getCodexHome, getXdgAgentHome, getZedHome } from "./config-homes.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 import { hasManagedBlock } from "./guidance-block.js";
+
+/** Resolve an agent's instruction file path for the requested scope. */
+export function resolveGuidanceInstructionPath(
+  agentId: string,
+  scope: InitSetupScope,
+  fs: FileSystemService,
+): string | null {
+  const relative = GUIDANCE_INSTRUCTIONS[agentId]?.[scope];
+  if (!relative) return null;
+  if (scope === "user" && agentId === "codex-cli") {
+    return fs.joinPath(getCodexHome(fs), "AGENTS.md");
+  }
+  if (scope === "user" && agentId === "opencode")
+    return fs.joinPath(getXdgAgentHome(fs, agentId), "AGENTS.md");
+  if (scope === "user" && agentId === "zed")
+    return fs.joinPath(getZedHome(fs), "AGENTS.md");
+  const base = scope === "project" ? fs.getCwd() : fs.getHomeDir();
+  return fs.joinPath(base, ...relative.split("/"));
+}
 
 interface ProtectedEntry {
   path: string;
@@ -40,11 +64,10 @@ export async function hasInstructionLink(
   fs: FileSystemService,
 ): Promise<boolean> {
   for (const scope of ["project", "user"] as const) {
-    const base = scope === "project" ? fs.getCwd() : fs.getHomeDir();
     const paths = new Set<string>();
-    for (const target of Object.values(GUIDANCE_INSTRUCTIONS)) {
-      const relative = target[scope];
-      if (relative) paths.add(fs.joinPath(base, ...relative.split("/")));
+    for (const agentId of Object.keys(GUIDANCE_INSTRUCTIONS)) {
+      const target = resolveGuidanceInstructionPath(agentId, scope, fs);
+      if (target) paths.add(target);
     }
     if (!paths.has(path)) continue;
     for (const other of paths) {

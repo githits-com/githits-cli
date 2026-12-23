@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -5,6 +6,9 @@ import {
   shellQuoteExact,
 } from "@githits/mcp/internal";
 import {
+  assertDisagreementCount,
+  assertDisputedListing,
+  assertFindingAnalysis,
   assertSinglePackageOverview,
   isResolveDirectTargetUnwarned,
 } from "@githits/mcp/smoke-test";
@@ -5543,6 +5547,9 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         ),
       "non-interactive init should retain project scope through detection, installation and verification",
     );
+    await mkdir(join(isolated.root, ".gemini", "antigravity-cli"), {
+      recursive: true,
+    });
     const remoteDetection = await runCliWithEnv(
       ["init", "--remote", "--no-guidance", "--detect-agents", "--json"],
       initEnv,
@@ -5563,6 +5570,10 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         Array.isArray(detected.installableIds) &&
         Array.isArray(detected.actionableIds),
       "remote init should separate manual and automatic targets",
+    );
+    assert(
+      detected.installableIds.includes("google-antigravity"),
+      "Antigravity CLI should be selectable without the desktop app",
     );
     assert(
       !detected.installableIds.includes("claude-desktop") &&
@@ -6733,6 +6744,11 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     assertRecord(row, "batch result");
     assertRecord(row.assessment, "batch assessment");
     assert(Array.isArray(row.assessment.findings), "missing batch findings");
+    assertFindingAnalysis(row.assessment.findings);
+    assertDisagreementCount(
+      row.assessment.nonAffectingDisagreementCount,
+      "batch assessment",
+    );
     for (const finding of row.assessment.findings) {
       assertRecord(finding, "batch finding");
       assert(
@@ -6749,15 +6765,31 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
+  const verboseBatch = assertJsonOutput(
+    await runCli(["pkg", "vulns", ...pins, "--verbose", "--json"]),
+    "pkg vulns verbose batch",
+  );
+  assertRecord(verboseBatch, "verbose vulnerability batch");
+  for (const row of verboseBatch.results as unknown[]) {
+    assertRecord(row, "verbose batch result");
+    assertRecord(row.assessment, "verbose batch assessment");
+    assertFindingAnalysis(row.assessment.findings, true);
+  }
+
   const vulnsJson = assertJsonOutput(
     await runCli(["pkg", "vulns", "npm:express", "--json"]),
     "pkg vulns json",
   );
   assertRecord(vulnsJson, "pkg vulns json");
+  assertFindingAnalysis(vulnsJson.advisories);
   assertRecord(vulnsJson.summary, "vulnerability summary");
   assert(
     typeof vulnsJson.summary.assessmentComplete === "boolean",
     "missing assessment completeness",
+  );
+  assertDisagreementCount(
+    vulnsJson.summary.nonAffectingDisagreementCount,
+    "pkg vulns json",
   );
   const django = assertJsonOutput(
     await runCli([
@@ -6791,6 +6823,7 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     "pkg vulns verbose json",
   );
   assertRecord(verboseVulns, "verbose vulnerabilities");
+  assertFindingAnalysis(verboseVulns.advisories, true);
   assertRecord(verboseVulns.related, "related vulnerabilities");
   assert(
     Array.isArray(verboseVulns.related.advisories),
@@ -6885,6 +6918,20 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
   assert(
     scopedVulnsJson.filter.advisoryScope === "non_affecting",
     "pkg vulns scoped json missing advisory scope echo",
+  );
+  assertDisputedListing(
+    assertJsonOutput(
+      await runCli([
+        "pkg",
+        "vulns",
+        "npm:tar@7.5.1",
+        "--scope",
+        "disputed",
+        "--json",
+      ]),
+      "pkg vulns disputed json",
+    ),
+    "pkg vulns disputed json",
   );
 
   const unknownVulnsText = assertTerminalOutput(

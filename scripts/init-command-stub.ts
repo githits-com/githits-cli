@@ -20,15 +20,14 @@ function fail(message: string): never {
   process.exit(2);
 }
 const [verb, op] = args;
-if (verb === "--version") process.exit(0);
+if (verb === "--version") {
+  if (binary === "pi" && scenario.startsWith("native")) console.log("0.99.0");
+  process.exit(0);
+}
 if (binary === "pi") {
   const installed = "adapter";
   if (verb === "list") {
-    if (
-      scenario === "failed-inspection" ||
-      (scenario === "failed-verification" && !existsSync(installed))
-    )
-      fail("cannot list packages");
+    if (scenario === "failed-inspection") fail("cannot list packages");
     if (scenario === "settings-warning") {
       console.error(
         "Warning (package command, global settings): unreadable settings",
@@ -41,20 +40,6 @@ if (binary === "pi") {
     if (scenario === "install-failure") fail("install failed");
     writeFileSync(installed, "");
     if (scenario === "file-failure") writeFileSync(target, "{");
-  } else if (verb === "remove") {
-    if (scenario === "remove-failure") fail("removal failed");
-    if (
-      !existsSync(installed) ||
-      scenario === "false-absence" ||
-      scenario === "settings-warning"
-    ) {
-      const message = "No matching package found for npm:pi-mcp-adapter";
-      console.error(
-        scenario === "colored" ? `\x1b[31m${message}\x1b[39m` : message,
-      );
-      process.exit(1);
-    }
-    if (scenario !== "still-installed") unlinkSync(installed);
   } else fail("unexpected Pi command");
 } else if (op === "get") {
   if (!existsSync(target)) fail("Error: No MCP server named 'githits' found.");

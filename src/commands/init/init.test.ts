@@ -68,6 +68,7 @@ import {
   initUninstallAction,
   registerInitCommand,
 } from "./init.js";
+import { isolateInitHomes } from "./test-helpers.js";
 
 const CLAUDE_USER_CONFIG_PATH = "/home/test/.claude.json";
 const CLAUDE_USER_CONFIG = JSON.stringify({
@@ -98,11 +99,10 @@ let logSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 let originalExitCode: string | number | null | undefined;
 let originalPlatform: NodeJS.Platform;
-let originalGeminiCliHome: string | undefined;
+let restoreHomes: () => void;
 
 beforeEach(() => {
-  originalGeminiCliHome = process.env.GEMINI_CLI_HOME;
-  delete process.env.GEMINI_CLI_HOME;
+  restoreHomes = isolateInitHomes();
   originalExitCode = process.exitCode;
   process.exitCode = 0;
   originalPlatform = process.platform;
@@ -117,11 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   logSpy.mockRestore();
   errorSpy.mockRestore();
-  if (originalGeminiCliHome === undefined) {
-    delete process.env.GEMINI_CLI_HOME;
-  } else {
-    process.env.GEMINI_CLI_HOME = originalGeminiCliHome;
-  }
+  restoreHomes();
   process.exitCode = originalExitCode;
   Object.defineProperty(process, "platform", {
     configurable: true,
@@ -1750,7 +1746,8 @@ describe("initAction", () => {
       expect(fs.atomicWriteFile).not.toHaveBeenCalled();
       expect(
         (execService.exec as ReturnType<typeof mock>).mock.calls.some(
-          ([cmd, args]) => cmd === host && args[0] !== "list",
+          ([cmd, args]) =>
+            cmd === host && args[0] !== "list" && args[0] !== "--version",
         ),
       ).toBe(false);
     });
@@ -1934,12 +1931,13 @@ describe("initAction", () => {
       },
     );
     expect(JSON.parse(files[path]!).mcpServers).toEqual({ other: {} });
-    expect(execService.exec).not.toHaveBeenCalledWith("pi", [
-      "remove",
-      "npm:pi-mcp-adapter",
-    ]);
-    expect(normalizeHumanOutput()).toContain("pi list");
-    expect(process.exitCode).toBe(1);
+    expect(
+      (execService.exec as ReturnType<typeof mock>).mock.calls.some(
+        ([command]) => command === "pi",
+      ),
+    ).toBe(false);
+    expect(normalizeHumanOutput()).not.toContain("pi list");
+    expect(process.exitCode).toBe(0);
   });
   it("sets up Pi project config through adapter and shared .mcp.json", async () => {
     const configFiles: Record<string, string> = {};
@@ -2013,6 +2011,59 @@ describe("initAction", () => {
       ),
     ).toBe(true);
   });
+
+  for (const [scope, path] of [
+    ["project", "/repo/.pi/mcp.json"],
+    ["user", "/home/test/.pi/agent/mcp.json"],
+  ] as const) {
+    it(`uses Pi's built-in MCP client without the adapter (${scope})`, async () => {
+      const files: Record<string, string> = {
+        [path]: JSON.stringify({ mcpServers: { other: {} } }),
+      };
+      const fs = createFsWithDetection(["/repo"], files);
+      fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+      fs.atomicWriteFile = mock(async (file: string, content: string) => {
+        files[file] = content;
+      }) as typeof fs.atomicWriteFile;
+      const execService = createMockExecService({
+        exec: mock(async (command: string, args: string[]) => {
+          const key = `${command} ${args.join(" ")}`;
+          if (key === `${lookupCommandFor()} pi`)
+            return { stdout: "/usr/bin/pi\n", stderr: "", exitCode: 0 };
+          if (key === "pi list") return { stdout: "", stderr: "", exitCode: 0 };
+          if (key === "pi --version")
+            return { stdout: "0.99.0\n", stderr: "", exitCode: 0 };
+          return { stdout: "", stderr: "", exitCode: 1 };
+        }),
+      });
+
+      await initAction(
+        {
+          installAgents: "pi",
+          remote: true,
+          guidance: false,
+          project: scope === "project",
+        },
+        {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+          createLoginDeps: createUnauthLoginDeps(),
+        },
+      );
+
+      expect(JSON.parse(files[path] ?? "{}").mcpServers).toEqual({
+        other: {},
+        GitHits: { url: "https://mcp.githits.com", exposure: "direct" },
+      });
+      expect(Object.keys(files)).toEqual([path]);
+      expect(execService.exec).not.toHaveBeenCalledWith("pi", [
+        "install",
+        PI_ADAPTER_INSTALL,
+      ]);
+      expect(getLogOutput().join("\n")).toContain("pi mcp login GitHits");
+    });
+  }
 
   it("does not record Pi project ownership when adapter already existed", async () => {
     const configFiles: Record<string, string> = {};
@@ -5110,10 +5161,16 @@ describe("initAction", () => {
       },
     );
 
-    // PATH lookups for binary-detected agents, Pi fallback probes and one
-    // Claude plugin probe; post-setup verification does not probe plugins.
-    expect(execService.exec).toHaveBeenCalledTimes(20);
-    expect(execService.exec).toHaveBeenCalledWith("claude", expect.any(Array));
+    // Post-setup verification must not probe plugins again.
+    const calls = (execService.exec as ReturnType<typeof mock>).mock.calls;
+    expect(
+      calls
+        .filter(([cmd]) => cmd === "claude")
+        .map(([, args]) => (args as string[]).slice(0, 2)),
+    ).toEqual([
+      ["plugin", "list"],
+      ["mcp", "add"],
+    ]);
   });
 
   it("replaces a non-canonical Claude user entry during setup", async () => {
@@ -5754,7 +5811,12 @@ describe("initAction", () => {
     );
 
     // One PATH lookup is attempted for each binary-detected agent, plus Pi fallback probes.
-    expect(execService.exec).toHaveBeenCalledTimes(17);
+    expect(execService.exec).toHaveBeenCalledTimes(23);
+    expect(execService.exec).toHaveBeenCalledWith(
+      lookupCommandFor(),
+      ["agy"],
+      expect.any(Object),
+    );
     const logCalls = getLogOutput();
     expect(
       logCalls.some((msg) =>
@@ -7360,6 +7422,33 @@ describe("initUninstallAction", () => {
     );
     expect(fs.deleteFile).not.toHaveBeenCalled();
     expect(JSON.parse(currentConfig)).toEqual({ custom: true, mcpServers: {} });
+  });
+
+  it("removes both Pi project entries without running Pi", async () => {
+    const config = JSON.stringify({ mcpServers: { GitHits: {}, other: {} } });
+    const files: Record<string, string> = {
+      "/repo/.mcp.json": config,
+      "/repo/.pi/mcp.json": config,
+    };
+    const fs = createFsWithDetection(["/repo"], files);
+    fs.getCwd = mock(() => "/repo") as typeof fs.getCwd;
+    fs.atomicWriteFile = mock(async (path: string, content: string) => {
+      files[path] = content;
+    }) as typeof fs.atomicWriteFile;
+    const execService = createMockExecService();
+
+    await initUninstallAction(
+      { project: true, yes: true },
+      {
+        fileSystemService: fs,
+        promptService: createMockPromptService(),
+        execService,
+      },
+    );
+
+    for (const content of Object.values(files))
+      expect(JSON.parse(content).mcpServers).toEqual({ other: {} });
+    expect(execService.exec).not.toHaveBeenCalled();
   });
 
   it("removes project GitHits config when only GitHits config remains", async () => {
@@ -9863,16 +9952,12 @@ describe("initUninstallAction", () => {
   });
 
   for (const scenario of [
-    "absent",
-    "retained",
-    "false absence",
-    "project only",
-    "failed list",
-    "global warning",
-    "failed verification",
+    "adapter and entry",
+    "adapter only",
+    "unwritable file",
     "invalid encoding",
   ]) {
-    it(`verifies Pi package removal independently of the file: ${scenario}`, async () => {
+    it(`removes only the Pi file entry: ${scenario}`, async () => {
       const file = "/home/test/.pi/agent/mcp.json";
       const configs = {
         [file]: JSON.stringify({
@@ -9882,7 +9967,7 @@ describe("initUninstallAction", () => {
           },
         }),
       };
-      if (scenario === "false absence")
+      if (scenario === "adapter only")
         configs[file] = JSON.stringify({
           mcpServers: { other: { command: "keep" } },
         });
@@ -9894,337 +9979,49 @@ describe("initUninstallAction", () => {
           return read(path);
         });
       }
-      let attempted = false;
+      // The write reports success, but the entry stays.
+      if (scenario === "unwritable file")
+        fs.atomicWriteFile = mock(async () => {});
       const execService = createMockExecService({
-        exec: mock(async (command: string, args: string[]) => {
-          const key = [command, ...args].join(" ");
-          const ok = { exitCode: 0, stdout: "", stderr: "" };
-          if (key === `${lookupCommandFor()} pi`)
-            return { ...ok, stdout: "/usr/bin/pi" };
-          if (key === "pi list") {
-            if (
-              scenario === "failed list" ||
-              (scenario === "failed verification" && attempted)
-            )
-              return { ...ok, exitCode: 2, stderr: "cannot list packages" };
-            if (scenario === "global warning")
-              return {
-                ...ok,
-                stderr:
-                  "Warning (package command, global settings): unreadable",
-              };
-            if (scenario === "project only")
-              return {
-                ...ok,
-                stdout: "Project packages:\n  npm:pi-mcp-adapter\n",
-              };
-            return {
-              ...ok,
-              stdout:
-                scenario === "absent"
-                  ? "No packages installed."
-                  : "User packages:\n  npm:pi-mcp-adapter\n",
-            };
-          }
-          if (key === "pi remove npm:pi-mcp-adapter") {
-            attempted = true;
-            return scenario === "retained" || scenario === "failed verification"
-              ? ok
-              : {
-                  ...ok,
-                  exitCode: 1,
-                  stderr: "No matching package found for npm:pi-mcp-adapter\n",
-                };
-          }
-          return { ...ok, exitCode: 1 };
-        }),
+        exec: mock(async (command: string, args: string[]) => ({
+          exitCode: command === lookupCommandFor() && args[0] === "pi" ? 0 : 1,
+          stdout: "",
+          stderr: "",
+        })),
       });
       await initUninstallAction(
-        { yes: true, keepGuidance: scenario === "global warning" },
+        { yes: true },
         {
           fileSystemService: fs,
           promptService: createMockPromptService(),
           execService,
         },
       );
-      const blocked =
-        scenario === "failed list" ||
-        scenario === "global warning" ||
-        scenario === "invalid encoding";
-      expect(attempted).toBe(!blocked);
-      expect(configs[file].includes("GitHits")).toBe(
-        scenario === "invalid encoding",
-      );
+      // Uninstall neither checks nor changes Pi packages.
+      expect(
+        (execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([command]) => command === "pi",
+        ),
+      ).toBe(false);
+      const failed =
+        scenario === "unwritable file" || scenario === "invalid encoding";
+      expect(configs[file].includes("GitHits")).toBe(failed);
       expect(configs[file]).toContain("keep");
-      const removed = scenario === "absent" || scenario === "project only";
-      expect(process.exitCode).toBe(removed ? 0 : 1);
+      expect(process.exitCode).toBe(failed ? 1 : 0);
       const output = getLogOutput().join("\n");
+      expect(output).not.toContain("pi-mcp-adapter");
       if (scenario === "invalid encoding")
         expect(output).toContain(
           "Save it as UTF-8, then run `npx -y githits@latest uninstall --yes` again.",
         );
-      if (scenario === "retained" || scenario === "false absence") {
-        expect(output).toContain(
-          "Pi still lists pi-mcp-adapter under User packages. Remove it:",
-        );
-        expect(output).toContain("pi list");
-        expect(output).toContain("\n        pi remove npm:pi-mcp-adapter");
+      if (scenario === "unwritable file") {
+        expect(output).toContain("Pi still lists GitHits after removal.");
         expect(output.replace(/\s+/g, " ")).toContain(
-          "Check that `pi list` no longer shows it under User packages, then run this again:",
-        );
-        expect(output).toContain(
-          "\n        npx -y githits@latest uninstall --yes",
+          "Check `~/.pi/agent/mcp.json` for the GitHits entry, then run this again:",
         );
       }
-      if (scenario === "failed verification") {
-        expect(output).toContain("Could not confirm GitHits removal from Pi");
-        expect(output.replace(/\s+/g, " ")).toContain(
-          "listed under User packages. If it is still listed",
-        );
-      }
-      if (scenario === "failed list" || scenario === "global warning") {
-        expect(output).toContain("pi-mcp-adapter left unchanged");
-        const lines = output.slice(output.indexOf("    - Pi:")).split("\n");
-        expect(lines.every((line) => line.length <= 80)).toBe(true);
-        const summary = lines.join(" ").replace(/\s+/g, " ");
-        if (scenario === "failed list") {
-          expect(summary).toContain(
-            "Could not check the pi-mcp-adapter package because `pi list` failed.",
-          );
-          expect(output).toContain(
-            "\n\nRun `pi list` to see the error, then run this again:\n\n  npx -y githits@latest uninstall --yes",
-          );
-        } else {
-          expect(summary).toContain(
-            "Pi could not read `~/.pi/agent/settings.json`. GitHits left the pi-mcp-adapter package unchanged.",
-          );
-          expect(output).toContain(
-            "\n\n  npx -y githits@latest uninstall --yes --keep-guidance",
-          );
-        }
-      }
-      if (scenario !== "invalid encoding" && scenario !== "false absence")
-        expect(output).toContain("updated");
     });
   }
-
-  it("removes Pi config and adapter package", async () => {
-    const lookupCmd = lookupCommandFor();
-    let piConfig = JSON.stringify({
-      mcpServers: {
-        GitHits: {
-          command: "npx",
-          args: ["-y", "githits@latest", "mcp", "start"],
-          lifecycle: "eager",
-        },
-      },
-    });
-    let adapterInstalled = true;
-    const fs = createFsWithDetection([], {
-      "/home/test/.pi/agent/mcp.json": piConfig,
-    });
-    (fs.readFile as ReturnType<typeof mock>).mockImplementation(
-      async (path: string) => {
-        if (path === "/home/test/.pi/agent/mcp.json") return piConfig;
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      },
-    );
-    (fs.atomicWriteFile as ReturnType<typeof mock>).mockImplementation(
-      async (_path: string, content: string) => {
-        piConfig = content;
-      },
-    );
-    const execService = createMockExecService({
-      exec: mock((cmd: string, args: string[]) => {
-        const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} pi`) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "/usr/bin/pi\n",
-            stderr: "",
-          });
-        }
-        if (key === "pi list") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: adapterInstalled ? "npm:pi-mcp-adapter\n" : "",
-            stderr: "",
-          });
-        }
-        if (key === "pi remove npm:pi-mcp-adapter") {
-          adapterInstalled = false;
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "Removed\n",
-            stderr: "",
-          });
-        }
-        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-      }),
-    });
-
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService,
-      },
-    );
-
-    expect(execService.exec).toHaveBeenCalledWith("pi", [
-      "remove",
-      "npm:pi-mcp-adapter",
-    ]);
-    expect(fs.atomicWriteFile).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(piConfig).mcpServers.GitHits).toBeUndefined();
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) => msg.includes("Pi") && msg.includes("updated")),
-    ).toBe(true);
-  });
-
-  it("uses resolved Pi fallback executable for uninstall", async () => {
-    const lookupCmd = lookupCommandFor();
-    let piConfig = JSON.stringify({
-      mcpServers: {
-        GitHits: {
-          command: "npx",
-          args: ["-y", "githits@latest", "mcp", "start"],
-          lifecycle: "eager",
-        },
-      },
-    });
-    let adapterInstalled = true;
-    const fs = createFsWithDetection([], {
-      "/home/test/.pi/agent/mcp.json": piConfig,
-    });
-    (fs.exists as ReturnType<typeof mock>).mockImplementation(
-      async (path: string) => path === "/npm-global/bin/pi",
-    );
-    (fs.readFile as ReturnType<typeof mock>).mockImplementation(
-      async (path: string) => {
-        if (path === "/home/test/.pi/agent/mcp.json") return piConfig;
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      },
-    );
-    (fs.atomicWriteFile as ReturnType<typeof mock>).mockImplementation(
-      async (_path: string, content: string) => {
-        piConfig = content;
-      },
-    );
-    const execService = createMockExecService({
-      exec: mock((cmd: string, args: string[]) => {
-        const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} pi`) {
-          return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-        }
-        if (key === "npm prefix -g") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "/npm-global\n",
-            stderr: "",
-          });
-        }
-        if (key === "/npm-global/bin/pi list") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: adapterInstalled ? "pi-mcp-adapter@1.0.0\n" : "",
-            stderr: "",
-          });
-        }
-        if (key === "/npm-global/bin/pi remove npm:pi-mcp-adapter") {
-          adapterInstalled = false;
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "Removed\n",
-            stderr: "",
-          });
-        }
-        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-      }),
-    });
-
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService,
-      },
-    );
-
-    expect(execService.exec).toHaveBeenCalledWith("/npm-global/bin/pi", [
-      "remove",
-      "npm:pi-mcp-adapter",
-    ]);
-  });
-
-  it("reports Pi failure when required adapter removal fails after config removal", async () => {
-    const lookupCmd = lookupCommandFor();
-    let piConfig = JSON.stringify({
-      mcpServers: {
-        GitHits: {
-          command: "npx",
-          args: ["-y", "githits@latest", "mcp", "start"],
-          lifecycle: "eager",
-        },
-      },
-    });
-    const fs = createFsWithDetection([], {
-      "/home/test/.pi/agent/mcp.json": piConfig,
-    });
-    (fs.readFile as ReturnType<typeof mock>).mockImplementation(
-      async (path: string) => {
-        if (path === "/home/test/.pi/agent/mcp.json") return piConfig;
-        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-      },
-    );
-    (fs.atomicWriteFile as ReturnType<typeof mock>).mockImplementation(
-      async (_path: string, content: string) => {
-        piConfig = content;
-      },
-    );
-    const execService = createMockExecService({
-      exec: mock((cmd: string, args: string[]) => {
-        const key = `${cmd} ${args.join(" ")}`;
-        if (key === `${lookupCmd} pi`) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "/usr/bin/pi\n",
-            stderr: "",
-          });
-        }
-        if (key === "pi list") {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: "npm:pi-mcp-adapter\n",
-            stderr: "",
-          });
-        }
-        if (key === "pi remove npm:pi-mcp-adapter") {
-          return Promise.resolve({ exitCode: 1, stdout: "", stderr: "boom\n" });
-        }
-        return Promise.resolve({ exitCode: 1, stdout: "", stderr: "" });
-      }),
-    });
-
-    await initUninstallAction(
-      { yes: true },
-      {
-        fileSystemService: fs,
-        promptService: createMockPromptService(),
-        execService,
-      },
-    );
-
-    const logCalls = getLogOutput();
-    expect(
-      logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
-    ).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("- Pi:"))).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("boom"))).toBe(true);
-  });
 
   it("removes stale Pi config when Pi CLI is missing", async () => {
     const lookupCmd = lookupCommandFor();
@@ -10907,7 +10704,7 @@ describe("initUninstallAction", () => {
       "Check `~/.gemini/settings.json` for the GitHits entry.",
     );
     expect(output).toContain("Could not check Codex CLI.");
-    expect(output).toContain("Run `pi list` to see the error.");
+    expect(output).not.toContain("pi list");
     expect(
       output.match(/npx -y githits@latest uninstall --yes --keep-guidance/g),
     ).toHaveLength(1);
@@ -11469,6 +11266,165 @@ describe("initUninstallAction", () => {
       logCalls.filter((line) => line.trim()).map((line) => line.trim()),
     ).toEqual(["Nothing to uninstall."]);
   });
+
+  it.each([
+    ["/custom/codex", "/custom/codex/config.toml", "/custom/codex/AGENTS.md"],
+    [
+      "../relative-codex",
+      "/work/relative-codex/config.toml",
+      "/work/relative-codex/AGENTS.md",
+    ],
+  ])(
+    "installs, repairs, and uninstalls Codex global AGENTS.md under CODEX_HOME=%s while keeping shared skills and project paths unchanged",
+    async (codexHome, expectedConfigPath, expectedAgentsPath) => {
+      const originalCodexHome = process.env.CODEX_HOME;
+      process.env.CODEX_HOME = codexHome;
+      try {
+        const configFiles: Record<string, string> = {
+          "/home/test/.codex/AGENTS.md": "default codex file\n",
+        };
+        const fs = createFsWithDetection(["/work/project"], configFiles);
+        fs.getCwd = mock(() => "/work/project");
+        fs.deleteFile = mock(async (path: string) => {
+          delete configFiles[path];
+        });
+        fs.realpath = mock(async (path: string) => path);
+
+        let codexCliConfigured = false;
+        const execService = createMockExecService({
+          exec: mock(async (command: string, args: string[]) => {
+            if (command === "which" && args[0] === "codex") {
+              return { exitCode: 0, stdout: "/usr/bin/codex\n", stderr: "" };
+            }
+            if (
+              command === "codex" &&
+              args[0] === "mcp" &&
+              args[1] === "get" &&
+              args[2] === "githits"
+            ) {
+              return codexCliConfigured
+                ? { exitCode: 0, stdout: CODEX_CONFIGURED_OUTPUT, stderr: "" }
+                : { exitCode: 1, stdout: "", stderr: CODEX_MISSING_OUTPUT };
+            }
+            if (
+              command === "codex" &&
+              args[0] === "mcp" &&
+              args[1] === "remove" &&
+              args[2] === "githits"
+            ) {
+              codexCliConfigured = false;
+              return { exitCode: 0, stdout: "", stderr: "" };
+            }
+            return { exitCode: 1, stdout: "", stderr: "" };
+          }),
+        });
+        const deps = {
+          fileSystemService: fs,
+          promptService: createMockPromptService(),
+          execService,
+        };
+
+        // Install remote MCP + guidance under CODEX_HOME.
+        await initAction(
+          { installAgents: "codex-cli", remote: true, json: true },
+          deps,
+        );
+        expect(process.exitCode).toBe(0);
+        expect(configFiles[expectedConfigPath]).toContain("mcp_servers");
+        expect(configFiles[expectedAgentsPath]).toContain(
+          GITHITS_GUIDANCE_BLOCK,
+        );
+        expect(
+          configFiles["/home/test/.agents/skills/githits-mcp/SKILL.md"],
+        ).toBeDefined();
+        expect(configFiles["/home/test/.codex/AGENTS.md"]).toBe(
+          "default codex file\n",
+        );
+
+        // Repair detects stale block under CODEX_HOME and updates it in place.
+        configFiles[expectedAgentsPath] = [
+          "User notes",
+          "",
+          GITHITS_GUIDANCE_MARKER,
+          "stale",
+          GITHITS_GUIDANCE_MARKER,
+          "",
+        ].join("\n");
+        logSpy.mockClear();
+        await initAction(
+          { detectAgents: true, remote: true, json: true },
+          deps,
+        );
+        const detectPayload = JSON.parse(getLogOutput().join("\n"));
+        const codexEntry = detectPayload.agents.find(
+          (entry: { id: string }) => entry.id === "codex-cli",
+        );
+        expect(codexEntry.status).toBe("already_configured");
+        expect(codexEntry.guidanceStatus).toBe("needs_setup");
+
+        logSpy.mockClear();
+        await initAction(
+          { installAgents: "codex-cli", remote: true, json: true },
+          deps,
+        );
+        const repairPayload = JSON.parse(getLogOutput().join("\n"));
+        expect(repairPayload.guidance.status).toBe("success");
+        expect(repairPayload.guidance.changes).toContainEqual({
+          kind: "managed-block",
+          path: expectedAgentsPath,
+          change: "updated",
+        });
+        expect(configFiles[expectedAgentsPath]).toContain("User notes\n\n");
+        expect(configFiles[expectedAgentsPath]).toContain(
+          GITHITS_GUIDANCE_BLOCK,
+        );
+        expect(configFiles["/home/test/.codex/AGENTS.md"]).toBe(
+          "default codex file\n",
+        );
+
+        // Project scope stays under cwd regardless of CODEX_HOME.
+        logSpy.mockClear();
+        await initAction(
+          {
+            installAgents: "codex-cli",
+            project: true,
+            remote: true,
+            json: true,
+          },
+          deps,
+        );
+        expect(process.exitCode).toBe(0);
+        expect(configFiles["/work/project/AGENTS.md"]).toContain(
+          GITHITS_GUIDANCE_BLOCK,
+        );
+        expect(
+          configFiles["/work/project/.agents/skills/githits-mcp/SKILL.md"],
+        ).toBeDefined();
+
+        // User uninstall removes the managed block under CODEX_HOME and preserves user notes + default ~/.codex/AGENTS.md.
+        codexCliConfigured = true;
+        logSpy.mockClear();
+        await initUninstallAction({ yes: true }, deps);
+        expect(process.exitCode).toBe(0);
+        expect(configFiles[expectedAgentsPath]).toBe("User notes\n");
+        expect(
+          configFiles["/home/test/.agents/skills/githits-mcp/SKILL.md"],
+        ).toBeUndefined();
+        expect(configFiles["/home/test/.codex/AGENTS.md"]).toBe(
+          "default codex file\n",
+        );
+        expect(configFiles["/work/project/AGENTS.md"]).toContain(
+          GITHITS_GUIDANCE_BLOCK,
+        );
+      } finally {
+        if (originalCodexHome === undefined) {
+          delete process.env.CODEX_HOME;
+        } else {
+          process.env.CODEX_HOME = originalCodexHome;
+        }
+      }
+    },
+  );
 });
 
 describe("registerInitCommand", () => {

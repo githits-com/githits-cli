@@ -16,6 +16,7 @@ import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
+import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
 import { mapPackageIntelligenceError } from "./package-intelligence-error-map.js";
@@ -39,6 +40,8 @@ import { upstreamAdvisoryLines } from "./upstream-advisories.js";
 import { withVersionRefRecovery } from "./version-ref-recovery.js";
 import {
   assessmentExplanations,
+  disputedExclusionCall,
+  disputedExclusionLines,
   incompleteAssessment,
   reviewedFixNotice,
   reviewedFixPointer,
@@ -132,8 +135,11 @@ function batchAdvisory(f: BatchFinding, disputed: boolean): LeanAdvisory {
   const title = f.summary?.trim().replace(/\s+/g, " ");
   const severityLabel = vulnSeverityLabel(f.severityScore);
   const fixes = f.fixedInVersions ?? [];
+  const analysis = normaliseFindingAnalysis(f.analysis);
   return {
     id: f.osvId,
+    ...(analysis ? { analysis } : {}),
+    ...(f.analysisError ? { analysisError: f.analysisError } : {}),
     ...(f.aliases?.length ? { aliases: f.aliases } : {}),
     ...(title && !isPlaceholderSummary(title) ? { summary: title } : {}),
     ...(severityLabel && f.severityScore !== null
@@ -299,6 +305,17 @@ function assessmentLines(
       ),
     );
   }
+  const disputed = a.nonAffectingDisagreementCount ?? 0;
+  if (disputed > 0) {
+    const version = a.version ?? requested;
+    head.splice(
+      summaryEnd,
+      0,
+      disputedExclusionLines(disputed, version, bodyWidth, {
+        call: disputedExclusionCall({ ...target, version }, surface),
+      }).join("\n"),
+    );
+  }
   if (notice) {
     const separator = head.length > summaryEnd ? [""] : [];
     head.splice(
@@ -442,8 +459,20 @@ export async function renderVulnerabilityBatch(
     }
     const { assessment } = item;
     if (json) {
-      const { lifecycle: raw, ...facts } = assessment;
+      const { lifecycle: raw, findings, ...rest } = assessment;
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
+      const facts = {
+        ...rest,
+        // Verbose JSON carries the analysis as returned; compact JSON trims it.
+        findings: verbose
+          ? findings
+          : findings.map(({ analysis, ...finding }) => {
+              const normalised = normaliseFindingAnalysis(analysis);
+              return normalised
+                ? { ...finding, analysis: normalised }
+                : finding;
+            }),
+      };
       return {
         target,
         assessment: lifecycle ? { ...facts, lifecycle } : facts,
