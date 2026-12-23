@@ -1370,6 +1370,7 @@ export function formatPackageVulnerabilitiesTerminal(
         payload.summary.assessmentStatus !== "UNSUPPORTED" ||
         reason !== "UNSUPPORTED_NATIVE_CORPUS",
     ),
+    payload.summary.coverageGaps ?? [],
   );
   const gaps = payload.summary.coverageGaps ?? [];
   const gapCount = gaps.length;

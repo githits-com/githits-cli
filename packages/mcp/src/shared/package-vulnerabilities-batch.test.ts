@@ -810,8 +810,8 @@ it.each([
             assessmentReasons: [],
             coverageGaps: ids.map((advisoryId) => ({
               reason: "diverged_git_fix_boundary",
-              message: "The fix status is uncertain.",
-              nextStep: "Check affected releases or patch history.",
+              message: `A Git scope for ${advisoryId} remains unresolved. GitHits needs release evidence.`,
+              nextStep: "Check the publisher's affected releases.",
               advisoryId,
             })),
             affectedVulnerabilityCount: 0,
@@ -827,11 +827,12 @@ it.each([
         await renderVulnerabilityBatch(
           service,
           prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose }),
-          { surface, width: 100 },
+          { surface, width: 200 },
         )
       ).output.split("\n");
+    // The ID-bearing lead gives way to the cause, so the advisories group.
     const guidance =
-      "Fix status uncertain. Check affected releases or patch history.";
+      "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
     const cli = await render("cli");
     const row = cli.indexOf(`    ${guidance}`);
     expect(row).toBeGreaterThan(0);
@@ -854,6 +855,47 @@ it.each([
   },
 );
 
+it("says verbose batch shipped-code incompleteness is unresolved advisories", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.19.7",
+          assessmentStatus: "affected",
+          assessmentComplete: false,
+          assessmentReasons: ["shipped_components_incomplete"],
+          coverageGaps: [
+            {
+              check: "shipped_components",
+              reason: "bundled_git_scope_unresolved",
+              message: "2 libxml2 advisories (CVE-a, CVE-b) are unresolved.",
+              nextStep: "Check the publisher's affected releases.",
+              advisoryCount: 2,
+            },
+          ],
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+        },
+      },
+    ],
+  });
+  const text = (
+    await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["rubygems:nokogiri@1.19.7"], {
+        verbose: true,
+      }),
+      { surface: "cli", width: 200 },
+    )
+  ).output;
+  expect(text).toContain(
+    "  Some bundled-component advisories remain unresolved. The gaps below give each reason.",
+  );
+  expect(text).not.toContain("could not be completed");
+});
+
 it("wraps a capped batch lookup and its note without splitting IDs", async () => {
   const ids = [
     "-GHSA-dash",
@@ -870,9 +912,9 @@ it("wraps a capped batch lookup and its note without splitting IDs", async () =>
           assessmentComplete: false,
           assessmentReasons: [],
           coverageGaps: ids.map((advisoryId) => ({
-            reason: "diverged_git_fix_boundary",
-            message: "The fix status is uncertain.",
-            nextStep: "Check affected releases or patch history.",
+            reason: "invalid_range",
+            message: `${advisoryId} — The range is invalid.`,
+            nextStep: "Check the publisher's ranges.",
             advisoryId,
           })),
           affectedVulnerabilityCount: 0,
@@ -893,8 +935,8 @@ it("wraps a capped batch lookup and its note without splitting IDs", async () =>
   const row = lines.indexOf("  4 unresolved advisory checks");
   // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
   expect(lines.slice(row + 1)).toEqual([
-    "    Fix status uncertain. Check affected",
-    "    releases or patch history.",
+    "    The range is invalid. Check the",
+    "    publisher's ranges.",
     "    Details: githits vulns -- -GHSA-dash",
     "    CVE-2026-100001 CVE-2026-100002",
     "    1 advisory not shown; --verbose",

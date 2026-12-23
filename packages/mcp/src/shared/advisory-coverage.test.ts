@@ -1,0 +1,111 @@
+import { describe, expect, it } from "bun:test";
+import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+
+/** Backend messages and next steps for the reasons that once had generic wording. */
+const reasons = [
+  {
+    reason: "diverged_git_fix_boundary",
+    message:
+      "A Git scope for CVE-2024-25062 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+    nextStep:
+      "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+    shown:
+      "The recorded fix commits are on another Git branch. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+  },
+  {
+    reason: "invalid_range",
+    message:
+      "CVE-2024-25062 — GitHits could not evaluate the advisory's affected range.",
+    nextStep: "Check the publisher's release ranges.",
+    shown: "GitHits could not evaluate the advisory's affected range.",
+  },
+  {
+    reason: "exact_publisher_unproved",
+    message:
+      "GitHits could not verify all GitHub publishers declared for this package and release.",
+    nextStep: "Retry after the repository identity is available.",
+  },
+  {
+    reason: "publisher_coverage_limited",
+    message:
+      "Microsoft's vcpkg advisory feed covers selected known port findings. The exact port and related upstream findings shown use the available evidence.",
+    nextStep:
+      "For a port-level conclusion on other upstream findings, consult the port maintainer or verify the component and patches in the requested recipe.",
+  },
+  {
+    reason: "missing_recipe_source",
+    message: "The exact port recipe has no verified upstream source commit.",
+    nextStep: "Check the recipe's declared source.",
+  },
+  {
+    reason: "source_unavailable",
+    message:
+      "GitHits could not read the CVE product evidence. Upgrades above the reviewed ceiling remain unverified.",
+    nextStep: "Retry the package check.",
+  },
+  {
+    reason: "related_component_unproved",
+    message:
+      "An advisory affects the upstream commit. The evidence does not establish that the affected component is included in this package release.",
+    nextStep:
+      "Check for a maintainer advisory naming the package, or compare the affected component with the files and patches included in this release.",
+  },
+];
+
+describe("compact coverage gaps", () => {
+  it.each(
+    reasons.flatMap((gap) => [
+      [gap.reason, "CVE-2024-25062", gap] as const,
+      [gap.reason, undefined, gap] as const,
+    ]),
+  )("states the backend reason for %s (advisory %s)", (_reason, id, gap) => {
+    const text = formatCompactCoverageGaps([
+      {
+        reason: gap.reason,
+        message: gap.message,
+        nextStep: gap.nextStep,
+        ...(id ? { advisoryId: id } : {}),
+      },
+    ]).join(" ");
+    const reason = id && gap.shown ? gap.shown : gap.message;
+    expect(text).toContain(`${reason} ${gap.nextStep}`);
+  });
+
+  it("groups advisories whose backend reason names each ID", () => {
+    const gap = reasons[0]!;
+    const lines = formatCompactCoverageGaps(
+      ["CVE-2024-25062", "CVE-2024-34459"].map((advisoryId) => ({
+        reason: gap.reason,
+        message: gap.message.replace("CVE-2024-25062", advisoryId),
+        nextStep: gap.nextStep,
+        advisoryId,
+      })),
+      true,
+    );
+    expect(lines).toEqual([
+      "2 unresolved advisory checks",
+      `  ${gap.shown} ${gap.nextStep}`,
+      "  Details: githits vulns CVE-2024-25062 CVE-2024-34459",
+    ]);
+  });
+
+  it("states one advisory's reasons with a shared next step once", () => {
+    const [text] = formatCompactCoverageGaps([
+      {
+        reason: "invalid_range",
+        advisoryId: "CVE-1",
+        message: "CVE-1 — The range is invalid.",
+        nextStep: "Check the publisher's releases.",
+      },
+      {
+        reason: "related_component_unproved",
+        advisoryId: "CVE-1",
+        message: "The component is not proved to ship.",
+        nextStep: "Check the publisher's releases.",
+      },
+    ]).slice(1);
+    expect(text).toBe(
+      "  CVE-1: The range is invalid. The component is not proved to ship. Check the publisher's releases.",
+    );
+  });
+});

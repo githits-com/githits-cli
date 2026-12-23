@@ -219,6 +219,11 @@ pub struct VulnerabilityCoverageGap {
         skip_serializing_if = "Option::is_none"
     )]
     pub advisory_id: Option<String>,
+    /// Distinct advisories a grouped gap covers. With `advisory_id`, it
+    /// separates advisory gaps from report-wide checks. Text reads it; JSON
+    /// output omits it.
+    #[serde(default, skip_serializing)]
+    pub advisory_count: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1609,6 +1609,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
         let artifact = format!("{name}-{version}-fixture.whl");
         let commit = "0123456789abcdef0123456789abcdef01234567";
         let next_step = "Check the publisher's affected releases.";
+        let diverged_reason = "The advisory supplies a release range, but it does not settle all recorded Git boundaries.";
         let retry_at = "2026-12-10T18:30:00+02:00";
         let advisory_retry_at = "2026-12-10T19:45:00+02:00";
         let mut coverage_gaps: Vec<_> = ["CVE-2025-9230", "CVE-2026-2673", "CVE-fixture"]
@@ -1617,7 +1618,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             .map(|id| {
                 json!({
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
-                    "message":format!("{id} has a diverged upstream fix boundary."),
+                    "message":format!("A Git scope for {id} remains unresolved. {diverged_reason}"),
                     "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
                     "advisory_id":id,
                 })
@@ -1852,11 +1853,16 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                         flat.contains("Advisory coverage gaps"),
                         verbose && name == "cryptography"
                     );
+                    // Both modes state each gap's reason; only verbose names the ID in it.
                     for gap in &coverage_gaps {
-                        assert_eq!(
-                            flat.contains(gap["message"].as_str().unwrap()),
-                            verbose || gap["reason"] == "projection_incomplete"
-                        );
+                        let message = gap["message"].as_str().unwrap();
+                        let shown = match gap["advisory_id"].as_str() {
+                            Some(id) if !verbose => message
+                                .replace(&format!("{id} — "), "")
+                                .replace(&format!("A Git scope for {id} remains unresolved. "), ""),
+                            _ => message.to_owned(),
+                        };
+                        assert!(flat.contains(&shown), "{flat}");
                     }
                     if name == "cryptography" && verbose {
                         assert_eq!(flat.matches(next_step).count(), 2);
@@ -1875,10 +1881,14 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             format!("{ids}: {guidance}")
                         }
                     };
+                    // Every group states the backend's reason, not a generic phrase.
+                    let diverged = format!(
+                        "The recorded fix commits are on another Git branch. {diverged_reason}"
+                    );
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(&group(
                             "CVE-2025-9230, CVE-2026-2673",
-                            "Fix status uncertain. Check affected releases or patch history."
+                            &format!("{diverged} {next_step}")
                         )));
                     }
                     if name == "cryptography" && !verbose {
@@ -1888,7 +1898,13 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                                 .lines()
                                 .any(|line| line.starts_with("GitHits is still importing "))
                         );
-                        assert!(flat.contains(&group("CVE-fixture", "Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).")));
+                        assert!(flat.contains(&group(
+                            "CVE-fixture",
+                            &format!(
+                                "{diverged} {} (retry after 2026-12-10 17:45 UTC).",
+                                next_step.trim_end_matches('.')
+                            )
+                        )));
                         assert!(flat.contains(&format!(
                             "{importing_message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC)."
                         )));
@@ -1896,17 +1912,20 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             "CVE-fixture-future, CVE-fixture-other",
                             &format!("{new_gap_message} {new_gap_step}")
                         )));
-                        assert!(flat.contains(
-                            "Affected versions unclear. Check the publisher's release ranges."
-                        ));
-                        let combined = "Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
-                        assert!(flat.contains(&group("CVE-2026-144970", combined)));
+                        assert!(flat.contains(&format!(
+                            "The package version range could not be evaluated. {next_step}"
+                        )));
+                        // One advisory's reasons share their next step once.
+                        let combined = format!(
+                            "An advisory range for this release could not be evaluated. The affected component's inclusion is unverified. {next_step}"
+                        );
+                        assert!(flat.contains(&group("CVE-2026-144970", &combined)));
                         assert_eq!(flat.matches("CVE-2026-144970").count(), 1);
                         let report_wide_start = flat.find(importing_message).unwrap();
-                        assert!(flat.find(combined).unwrap() < report_wide_start);
+                        assert!(flat.find(&combined).unwrap() < report_wide_start);
                         assert!(flat.find(new_gap_message).unwrap() < report_wide_start);
                         assert!(!flat.contains("1 (CVE-"));
-                        assert!(!flat.contains(next_step));
+                        assert!(!flat.contains("Fix status uncertain"));
                         assert!(!flat.contains("projection incomplete"));
                     }
                     assert_eq!(
@@ -5687,7 +5706,7 @@ mod vulnerability_batch {
                     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(!words.contains("FUTURE_REASON"));
                     assert_eq!(
-                        words.contains("A shipped-code check could not finish"),
+                        words.contains("A shipped-code check could not be completed."),
                         verbose,
                         "{words}"
                     );

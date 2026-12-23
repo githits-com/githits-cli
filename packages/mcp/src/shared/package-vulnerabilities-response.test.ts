@@ -866,12 +866,13 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       report.security!.coverageGaps = ids.map((advisoryId) => ({
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: "The fix status is uncertain.",
-        nextStep: "Check affected releases or patch history.",
+        message: `A Git scope for ${advisoryId} remains unresolved. GitHits needs release evidence.`,
+        nextStep: "Check the publisher's affected releases.",
         advisoryId,
       }));
+      // The ID-bearing lead gives way to the cause, so the advisories group.
       const guidance =
-        "Fix status uncertain. Check affected releases or patch history.";
+        "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
 
       const lines = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
@@ -888,7 +889,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       );
 
       const mcp = formatPackageVulnerabilitiesTerminal(report, {
-        terminalWidth: 140,
+        terminalWidth: 240,
         surface: "mcp",
       }).split("\n");
       expect(mcp).toContain(`  ${mcpLabel}: ${guidance}`);
@@ -904,6 +905,48 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     },
   );
 
+  it.each([
+    [
+      "unresolved bundled advisories",
+      [
+        { advisoryId: "CVE-2024-25062", reason: "diverged_git_fix_boundary" },
+        { advisoryCount: 2, reason: "bundled_git_scope_unresolved" },
+      ],
+      "Some bundled-component advisories remain unresolved. The gaps below give each reason.",
+    ],
+    [
+      "a stopped archive check",
+      [{ reason: "digest_mismatch" }],
+      "A shipped-code check could not be completed. The gaps below say which.",
+    ],
+  ])(
+    "says verbose shipped-code incompleteness comes from %s",
+    (_case, gaps, sentence) => {
+      const report = zeroVulnsFixture();
+      Object.assign(report.security!, {
+        assessmentComplete: false,
+        assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE"],
+        coverageGaps: gaps.map((gap) => ({
+          check: "shipped_components",
+          message: `${gap.reason} message.`,
+          nextStep: "Check it.",
+          ...gap,
+        })),
+      });
+      const text = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+      const lines = text.split("\n");
+      expect(lines[lines.indexOf("Advisory coverage gaps") - 1]).toBe(sentence);
+      expect(text).not.toContain("could not finish");
+      // Compact text lists the gaps instead of the summary sentence.
+      expect(
+        formatPackageVulnerabilitiesTerminal(report, { terminalWidth: 200 }),
+      ).not.toContain("shipped-code");
+    },
+  );
+
   it("wraps a capped lookup and its note without splitting IDs", () => {
     const ids = [
       "-GHSA-dash",
@@ -914,9 +957,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = ids.map((advisoryId) => ({
       check: "shipped_components",
-      reason: "diverged_git_fix_boundary",
-      message: "The fix status is uncertain.",
-      nextStep: "Check affected releases or patch history.",
+      reason: "invalid_range",
+      message: `${advisoryId} — The range is invalid.`,
+      nextStep: "Check the publisher's ranges.",
       advisoryId,
     }));
     const lines = formatPackageVulnerabilitiesTerminal(report, {
@@ -925,8 +968,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const row = lines.indexOf("4 unresolved advisory checks");
     // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
     expect(lines.slice(row + 1, row + 7)).toEqual([
-      "  Fix status uncertain. Check affected",
-      "  releases or patch history.",
+      "  The range is invalid. Check the",
+      "  publisher's ranges.",
       "  Details: githits vulns -- -GHSA-dash",
       "  CVE-2026-100001 CVE-2026-100002",
       "  1 advisory not shown; --verbose lists",
@@ -3857,8 +3900,15 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
   const gap = {
     check: "package_advisories",
     reason: "publisher_coverage_limited",
-    message: "Long coverage details",
-    nextStep: "Long guidance",
+    message:
+      "Microsoft's vcpkg advisory feed covers selected known port findings.",
+    nextStep: "Consult the port maintainer.",
+  };
+  const recipe = {
+    check: "release_source",
+    reason: "missing_recipe_source",
+    message: "The exact port recipe has no verified upstream source commit.",
+    nextStep: "Check the recipe's source declaration.",
   };
   Object.assign(security, {
     assessmentStatus: "AFFECTED",
@@ -3872,18 +3922,16 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
         lastFullSuccessAt: null,
       },
     ],
-    coverageGaps: [
-      gap,
-      gap,
-      { ...gap, check: "release_source", reason: "missing_recipe_source" },
-    ],
+    coverageGaps: [gap, gap, recipe],
   });
-  const text = formatPackageVulnerabilitiesTerminal(report);
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    terminalWidth: 200,
+  });
   expect(text.split("\n")[1]).toContain("affect");
   expect(text).toContain("Partial: vcpkg ports");
-  expect(text.match(/Only selected port advisories covered/g)).toHaveLength(1);
-  expect(text).toContain("Check the publisher's source declaration.");
-  expect(text).not.toContain("Long coverage details");
+  // Each limitation states its own reason once.
+  expect(text.match(/covers selected known port findings/g)).toHaveLength(1);
+  expect(text).toContain(`${recipe.message} ${recipe.nextStep}`);
 });
 
 describe("selected release security support", () => {

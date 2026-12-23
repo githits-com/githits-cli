@@ -1324,7 +1324,8 @@ it("retains positives and groups repeated release limitations in overviews", () 
     advisoryId: "CVE-A",
     check: "package_applicability",
     reason: "related_component_unproved",
-    message: "Lengthy message",
+    message:
+      "The evidence does not establish that the affected component is included in this package release.",
     nextStep: "Check files",
   };
   fixture.security = {
@@ -1349,8 +1350,10 @@ it("retains positives and groups repeated release limitations in overviews", () 
   expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
     "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
   );
-  expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
-  expect(text).not.toContain("Lengthy message");
+  // Both advisories share the backend's reason, stated once.
+  expect(
+    text.replace(/\s+/g, " ").match(/affected component is included/g),
+  ).toHaveLength(1);
   // CLI readers get the advisory lookup; MCP has no such tool.
   for (const verbose of [false, true]) {
     expect(
@@ -1379,26 +1382,28 @@ it.each([
         advisoryId,
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: "The fix status is uncertain.",
-        nextStep: "Check affected releases or patch history.",
+        message: `A Git scope for ${advisoryId} remains unresolved. GitHits needs release evidence.`,
+        nextStep: "Check the publisher's affected releases.",
       })),
     };
+    // The ID-bearing lead gives way to the cause, so the advisories group.
     const guidance =
-      "Fix status uncertain. Check affected releases or patch history.";
+      "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
     const render = (surface: "cli" | "mcp", verbose = false) =>
       formatPackageSummaryTerminal(fixture, {
         surface,
         verbose,
-        terminalWidth: 140,
+        terminalWidth: 240,
       }).split("\n");
     const cli = render("cli");
-    const row = cli.findIndex((line) => line.trim() === guidance);
-    expect(row).toBeGreaterThan(0);
-    expect(cli[row + 1]?.trim()).toBe(
+    // Overviews wrap at 80 columns; the guidance ends where the lookup starts.
+    const row = cli.findIndex((line) => line.startsWith("Details: "));
+    expect(cli.slice(0, row).join(" ")).toEndWith(guidance);
+    expect(cli[row]?.trim()).toBe(
       `Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
     );
-    if (note) expect(cli[row + 2]?.trim()).toBe(note);
-    else expect(cli[row + 2]).not.toContain("not shown");
+    if (note) expect(cli[row + 1]?.trim()).toBe(note);
+    else expect(cli[row + 1]).not.toContain("not shown");
     expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
     const label =
       count > 3
@@ -1428,9 +1433,9 @@ it("wraps a capped overview lookup and its note without splitting IDs", () => {
     ].map((advisoryId) => ({
       advisoryId,
       check: "shipped_components",
-      reason: "diverged_git_fix_boundary",
-      message: "The fix status is uncertain.",
-      nextStep: "Check affected releases or patch history.",
+      reason: "invalid_range",
+      message: `${advisoryId} — The range is invalid.`,
+      nextStep: "Check the publisher's ranges.",
     })),
   };
   const lines = formatPackageSummaryTerminal(fixture, {
@@ -1440,8 +1445,8 @@ it("wraps a capped overview lookup and its note without splitting IDs", () => {
   const row = lines.indexOf("4 unresolved advisory checks");
   // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
   expect(lines.slice(row + 1, row + 7)).toEqual([
-    "Fix status uncertain. Check affected",
-    "releases or patch history.",
+    "The range is invalid. Check the",
+    "publisher's ranges.",
     "Details: githits vulns -- -GHSA-dash",
     "CVE-2026-100001 CVE-2026-100002",
     "1 advisory not shown; --verbose lists",

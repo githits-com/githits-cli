@@ -276,8 +276,8 @@ function assessmentLines(
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
   if (verbose || !a.coverageGaps.length) {
-    const reasons = assessmentExplanations(a.assessmentReasons);
-    lines.push(...reasons);
+    const reasons = assessmentExplanations(a.assessmentReasons, a.coverageGaps);
+    lines.push(...reasons.map((reason) => `${reason}.`));
     if (
       !a.assessmentComplete &&
       a.assessmentReasons.length &&

@@ -2787,9 +2787,9 @@ async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
     ]
     .into_iter()
     .map(|id| {
-        json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
-                "message":"The fix status is uncertain.",
-                "next_step":"Check affected releases or patch history.",
+        json!({"check":"shipped_components","reason":"invalid_range",
+                "message":format!("{id} — The range is invalid."),
+                "next_step":"Check the publisher's ranges.",
                 "advisory_id":id,"retry_at":null})
     })
     .collect();
@@ -2816,8 +2816,8 @@ async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
     assert_eq!(
         lines[row + 1..row + 7],
         [
-            "  Fix status uncertain. Check affected",
-            "  releases or patch history.",
+            "  The range is invalid. Check the",
+            "  publisher's ranges.",
             "  Details: githits vulns -- -GHSA-dash",
             "  CVE-2026-100001 CVE-2026-100002",
             "  1 advisory not shown; --verbose lists",

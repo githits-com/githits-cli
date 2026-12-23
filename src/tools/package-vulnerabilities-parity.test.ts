@@ -1488,6 +1488,8 @@ describe("unified findings parity and exit status", () => {
       const newGapMessage =
         "The release archive check could not establish component ownership.";
       const newGapStep = "Verify the component's publisher.";
+      const divergedReason =
+        "The advisory supplies a release range, but it does not settle all recorded Git boundaries.";
       const newGaps = ["CVE-fixture-future", "CVE-fixture-other"].map((id) => ({
         check: "shipped_components",
         reason: "unknown_registry_observation",
@@ -1507,7 +1509,7 @@ describe("unified findings parity and exit status", () => {
                     subject: openssl.upstreamCommit,
                     fixes: ["fixture-fix"],
                   },
-                  message: `${id} has a diverged upstream fix boundary.`,
+                  message: `A Git scope for ${id} remains unresolved. ${divergedReason}`,
                   nextStep,
                   ...(id === "CVE-fixture" ? { retryAt: advisoryRetryAt } : {}),
                 }),
@@ -1912,9 +1914,17 @@ describe("unified findings parity and exit status", () => {
           expect(text.includes("Advisory coverage gaps")).toBe(
             verbose && coverageGaps.length > 0,
           );
+          // Both modes state each gap's reason; only verbose names the ID in it.
           for (const gap of coverageGaps)
-            expect(text.includes(gap.message)).toBe(
-              verbose || gap === importingGap,
+            expect(text).toContain(
+              verbose
+                ? gap.message
+                : gap.message
+                    .replace(`${gap.advisoryId} — `, "")
+                    .replace(
+                      `A Git scope for ${gap.advisoryId} remains unresolved. `,
+                      "",
+                    ),
             );
           if (coverageGaps.length) {
             if (verbose) {
@@ -1941,26 +1951,25 @@ describe("unified findings parity and exit status", () => {
               );
               expect(text).not.toContain("Check incomplete");
               expect(text).not.toContain("projection incomplete");
-              expect(text).toContain(
-                "Fix status uncertain. Check affected releases or patch history.",
-              );
+              // Every group states the backend's reason, not a generic phrase.
+              const diverged = `The recorded fix commits are on another Git branch. ${divergedReason}`;
               expect(text).toContain(
                 group(
                   "CVE-2025-9230, CVE-2026-2673",
-                  "Fix status uncertain. Check affected releases or patch history.",
+                  `${diverged} ${nextStep}`,
                 ),
               );
               expect(text).toContain(
                 group(
                   "CVE-fixture",
-                  "Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).",
+                  `${diverged} ${nextStep.replace(/\.$/, "")} (retry after 2026-12-10 17:45 UTC).`,
                 ),
               );
               expect(text).toContain(
-                "Affected versions unclear. Check the publisher's release ranges.",
+                `The package version range could not be evaluated. ${nextStep}`,
               );
-              const combined =
-                "Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+              // One advisory's reasons share their next step once.
+              const combined = `An advisory range for this release could not be evaluated. The affected component's inclusion is unverified. ${nextStep}`;
               expect(text).toContain(group("CVE-2026-144970", combined));
               expect(text.match(/CVE-2026-144970/g)).toHaveLength(1);
               expect(text.indexOf(combined)).toBeLessThan(
@@ -1970,7 +1979,7 @@ describe("unified findings parity and exit status", () => {
                 text.indexOf(importingGap.message),
               );
               expect(text).not.toContain("1 (CVE-");
-              expect(text).not.toContain(nextStep);
+              expect(text).not.toContain("Fix status uncertain");
             }
           }
           expect(text.split(/Upstream[: ]/)[0]).not.toMatch(/fixed in/i);

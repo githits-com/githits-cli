@@ -61,62 +61,13 @@ export function formatAdvisoryIds(ids: readonly string[]): string {
   return hidden > 0 ? `${list} +${hidden} more` : list;
 }
 
-type GapWording = { condition: string } & (
-  | { check: string }
-  | { nextStep: string }
-);
-
-const COMPACT_GAP_WORDING = new Map<string, GapWording>([
-  [
-    "diverged_git_fix_boundary",
-    {
-      condition: "fix status uncertain",
-      check: "affected releases or patch history",
-    },
-  ],
-  [
-    "invalid_range",
-    {
-      condition: "affected versions unclear",
-      check: "the publisher's release ranges",
-    },
-  ],
-  [
-    "exact_publisher_unproved",
-    {
-      condition: "repository identity unverified",
-      nextStep: "Retry when it is available.",
-    },
-  ],
-  [
-    "publisher_coverage_limited",
-    {
-      condition: "only selected port advisories covered",
-      check: "the recipe and patches with the port maintainer",
-    },
-  ],
-  [
-    "missing_recipe_source",
-    {
-      condition: "upstream commit unverified",
-      check: "the publisher's source declaration",
-    },
-  ],
-  [
-    "source_unavailable",
-    {
-      condition: "release source unavailable",
-      check: "the package and maintainer advisories",
-    },
-  ],
-  [
-    "related_component_unproved",
-    {
-      condition: "component inclusion unverified",
-      check: "the shipped files and patches",
-    },
-  ],
-]);
+/**
+ * A diverged fix boundary means the recorded fix commits are not in the
+ * inspected commit's history. The backend's message opens with a sentence that
+ * names the advisory, so compact text states that cause in its place and keeps
+ * the backend's explanation of the missing release evidence.
+ */
+const DIVERGED_FIX_LEAD = "The recorded fix commits are on another Git branch.";
 
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
@@ -184,7 +135,12 @@ function compactGapMessage(gap: GapGuidance): string {
     }
   }
   const prefix = `${advisoryId} — `;
-  return message.startsWith(prefix) ? message.slice(prefix.length) : message;
+  const body = message.startsWith(prefix)
+    ? message.slice(prefix.length)
+    : message;
+  if (gap.reason.toLowerCase() !== "diverged_git_fix_boundary") return body;
+  const lead = `A Git scope for ${advisoryId} remains unresolved. `;
+  return `${DIVERGED_FIX_LEAD} ${body.startsWith(lead) ? body.slice(lead.length) : body}`;
 }
 
 function compactRetryTime(value: string): string | undefined {
@@ -197,50 +153,38 @@ function compactRetryTime(value: string): string | undefined {
   return new Date(retry).toISOString().slice(0, 16).replace("T", " ");
 }
 
+/**
+ * Each gap keeps the backend's reason and next step. One advisory's reasons
+ * come first and a shared next step appears once; a scheduled retry stays
+ * with its own gap.
+ */
 function formatGapGuidance(gaps: readonly GapGuidance[]): string {
-  const conditions = new Set<string>();
-  const checks = new Set<string>();
+  const reasons = new Set<string>();
   const steps = new Set<string>();
-  const details = new Set<string>();
-  const ordered = [...gaps].sort((a, b) =>
-    a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
-  );
+  const retries = new Set<string>();
+  const prose = (text: string): string =>
+    sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
+  // Reason-code, then text order keeps identical guidance identical whatever
+  // the gap order.
+  const compare = (a: string, b: string): number =>
+    a < b ? -1 : a > b ? 1 : 0;
+  const ordered = gaps
+    .map((gap) => ({ gap, text: compactGapMessage(gap) }))
+    .sort(
+      (a, b) => compare(a.gap.reason, b.gap.reason) || compare(a.text, b.text),
+    )
+    .map(({ gap }) => gap);
   for (const gap of ordered) {
-    const known = COMPACT_GAP_WORDING.get(gap.reason.toLowerCase());
     const retry = gap.retryAt && compactRetryTime(gap.retryAt);
-    if (known && !retry) {
-      conditions.add(known.condition);
-      if ("check" in known) checks.add(known.check);
-      else steps.add(known.nextStep);
+    if (!retry) {
+      reasons.add(prose(compactGapMessage(gap)));
+      steps.add(prose(gap.nextStep));
       continue;
     }
-    const guidance = known
-      ? `${coverageConditionSentence(known.condition)} ${"check" in known ? `Check ${known.check}.` : known.nextStep}`
-      : sanitizeTerminalText(
-          `${compactGapMessage(gap)} ${gap.nextStep}`.replace(/\s+/g, " "),
-        ).trim();
-    details.add(
-      retry
-        ? `${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`
-        : guidance,
-    );
+    const guidance = prose(`${compactGapMessage(gap)} ${gap.nextStep}`);
+    retries.add(`${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`);
   }
-  return [
-    ...(conditions.size
-      ? [coverageConditionSentence(joinGapPhrases(conditions))]
-      : []),
-    ...(checks.size ? [`Check ${joinGapPhrases(checks)}.`] : []),
-    ...steps,
-    ...[...details].sort(),
-  ].join(" ");
-}
-
-function coverageConditionSentence(condition: string): string {
-  return `${condition.charAt(0).toUpperCase()}${condition.slice(1)}.`;
-}
-
-function joinGapPhrases(phrases: ReadonlySet<string>): string {
-  const items = [...phrases];
-  if (items.length < 2) return items.join("");
-  return `${items.slice(0, -1).join(", ")}${items.length > 2 ? "," : ""} and ${items.at(-1)}`;
+  return [...reasons, ...steps, ...[...retries].sort()]
+    .filter(Boolean)
+    .join(" ");
 }
