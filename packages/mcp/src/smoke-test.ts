@@ -200,10 +200,13 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
       );
     for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
       assertRecord(conflict, "analysis conflict");
+      // The backend omits a conflict reason the finding's reason states:
+      // full JSON keeps that null, compact JSON drops the field.
       assert(
         Array.isArray(conflict.claims) &&
           conflict.claims.length > 0 &&
-          typeof conflict.reason === "string",
+          (typeof conflict.reason === "string" ||
+            (full ? conflict.reason === null : !("reason" in conflict))),
         "analysis: conflict without claims or reason",
       );
       const ids = conflict.claims.map((claim: unknown) => {
