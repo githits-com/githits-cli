@@ -1928,8 +1928,16 @@ describe("unified findings parity and exit status", () => {
               expect(text).toContain(
                 `${importingGap.message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC).`,
               );
+              // MCP labels groups with their IDs; the CLI names them once, in the lookup.
+              const group = (ids: string, guidance: string) =>
+                surface === "cli"
+                  ? `${guidance} Details: githits vulns ${ids.replaceAll(", ", " ")}`
+                  : `${ids}: ${guidance}`;
               expect(text).toContain(
-                `CVE-fixture-future, CVE-fixture-other: ${newGapMessage} ${newGapStep}`,
+                group(
+                  "CVE-fixture-future, CVE-fixture-other",
+                  `${newGapMessage} ${newGapStep}`,
+                ),
               );
               expect(text).not.toContain("Check incomplete");
               expect(text).not.toContain("projection incomplete");
@@ -1937,24 +1945,24 @@ describe("unified findings parity and exit status", () => {
                 "Fix status uncertain. Check affected releases or patch history.",
               );
               expect(text).toContain(
-                "CVE-2025-9230, CVE-2026-2673: Fix status uncertain.",
+                group(
+                  "CVE-2025-9230, CVE-2026-2673",
+                  "Fix status uncertain. Check affected releases or patch history.",
+                ),
               );
               expect(text).toContain(
-                "CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).",
+                group(
+                  "CVE-fixture",
+                  "Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).",
+                ),
               );
               expect(text).toContain(
                 "Affected versions unclear. Check the publisher's release ranges.",
               );
               const combined =
-                "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
-              expect(text).toContain(combined);
-              // The CLI adds an advisory lookup; MCP has no lookup tool.
-              expect(text.match(/CVE-2026-144970/g)).toHaveLength(
-                surface === "cli" ? 2 : 1,
-              );
-              expect(
-                text.includes("Details: githits vulns CVE-2026-144970"),
-              ).toBe(surface === "cli");
+                "Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+              expect(text).toContain(group("CVE-2026-144970", combined));
+              expect(text.match(/CVE-2026-144970/g)).toHaveLength(1);
               expect(text.indexOf(combined)).toBeLessThan(
                 text.indexOf(importingGap.message),
               );

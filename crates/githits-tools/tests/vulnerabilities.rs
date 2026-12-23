@@ -2731,3 +2731,57 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
         }
     }
 }
+
+#[tokio::test]
+async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut report = page(&[], 0, None, false);
+    summary(&mut report, 0, &[]);
+    let gaps: Vec<_> = [
+        "-GHSA-dash",
+        "CVE-2026-100001",
+        "CVE-2026-100002",
+        "CVE-2026-100003",
+    ]
+    .into_iter()
+    .map(|id| {
+        json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
+                "message":"The fix status is uncertain.",
+                "next_step":"Check affected releases or patch history.",
+                "advisory_id":id,"retry_at":null})
+    })
+    .collect();
+    report["vulnerabilities"]["summary"]["coverage_gaps"] = json!(gaps);
+    let api = Fixture::new([Ok(report)]);
+    let outcome = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    let text = outcome.text(VulnerabilityTextOptions {
+        syntax: VulnerabilitySyntax::Cli,
+        verbose: false,
+        color: false,
+        width: 40,
+    });
+    let lines: Vec<_> = text.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| *line == "4 unresolved advisory checks")
+        .unwrap_or_else(|| panic!("{text}"));
+    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    assert_eq!(
+        lines[row + 1..row + 7],
+        [
+            "  Fix status uncertain. Check affected",
+            "  releases or patch history.",
+            "  Details: githits vulns -- -GHSA-dash",
+            "  CVE-2026-100001 CVE-2026-100002",
+            "  1 advisory not shown; --verbose lists",
+            "  all 4.",
+        ],
+        "{text}"
+    );
+    assert!(!text.contains("CVE-2026-100003"));
+}

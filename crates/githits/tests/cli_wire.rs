@@ -1864,10 +1864,22 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             "{next_step} Scheduled retry: {advisory_retry_at}."
                         )));
                     }
+                    // MCP labels groups with their IDs; the CLI names them once, in the lookup.
+                    let group = |ids: &str, guidance: &str| {
+                        if cli {
+                            format!(
+                                "{guidance} Details: githits vulns {}",
+                                ids.replace(", ", " ")
+                            )
+                        } else {
+                            format!("{ids}: {guidance}")
+                        }
+                    };
                     if name == "cryptography" && !verbose {
-                        assert!(flat.contains(
-                            "CVE-2025-9230, CVE-2026-2673: Fix status uncertain. Check affected releases or patch history."
-                        ));
+                        assert!(flat.contains(&group(
+                            "CVE-2025-9230, CVE-2026-2673",
+                            "Fix status uncertain. Check affected releases or patch history."
+                        )));
                     }
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains("7 unresolved advisory checks"));
@@ -1876,24 +1888,20 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                                 .lines()
                                 .any(|line| line.starts_with("GitHits is still importing "))
                         );
-                        assert!(flat.contains("CVE-fixture: Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC)."));
+                        assert!(flat.contains(&group("CVE-fixture", "Fix status uncertain. Check affected releases or patch history (retry after 2026-12-10 17:45 UTC).")));
                         assert!(flat.contains(&format!(
                             "{importing_message} Retry when the import finishes (retry after 2026-12-10 16:30 UTC)."
                         )));
-                        assert!(flat.contains(&format!(
-                            "CVE-fixture-future, CVE-fixture-other: {new_gap_message} {new_gap_step}"
+                        assert!(flat.contains(&group(
+                            "CVE-fixture-future, CVE-fixture-other",
+                            &format!("{new_gap_message} {new_gap_step}")
                         )));
                         assert!(flat.contains(
                             "Affected versions unclear. Check the publisher's release ranges."
                         ));
-                        let combined = "CVE-2026-144970: Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
-                        assert!(flat.contains(combined));
-                        // The CLI adds an advisory lookup; MCP has no lookup tool.
-                        assert_eq!(
-                            flat.matches("CVE-2026-144970").count(),
-                            if cli { 2 } else { 1 }
-                        );
-                        assert_eq!(flat.contains("Details: githits vulns CVE-2026-144970"), cli);
+                        let combined = "Affected versions unclear and component inclusion unverified. Check the publisher's release ranges and the shipped files and patches.";
+                        assert!(flat.contains(&group("CVE-2026-144970", combined)));
+                        assert_eq!(flat.matches("CVE-2026-144970").count(), 1);
                         let report_wide_start = flat.find(importing_message).unwrap();
                         assert!(flat.find(combined).unwrap() < report_wide_start);
                         assert!(flat.find(new_gap_message).unwrap() < report_wide_start);
@@ -5692,10 +5700,12 @@ mod vulnerability_batch {
                     assert!(words.contains(
                         "GitHits has not finished checking newer package releases for these fixes."
                     ));
-                    assert!(words.contains(if verbose {
-                        "candidate_gap: GHSA-bundle. Another check is incomplete."
-                    } else {
-                        "GHSA-bundle: Another check is incomplete."
+                    assert!(words.contains(match (verbose, mcp) {
+                        (true, _) => "candidate_gap: GHSA-bundle. Another check is incomplete.",
+                        (false, true) => "GHSA-bundle: Another check is incomplete.",
+                        (false, false) => {
+                            "Another check is incomplete. Check the candidate publication. Details: githits vulns GHSA-bundle"
+                        }
                     }));
                     // Candidate gaps name the CLI advisory lookup; MCP has no such tool.
                     assert_eq!(
