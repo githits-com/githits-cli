@@ -581,6 +581,7 @@ def compare_install(commands):
             if scenario in ("pi-warning", "pi-recheck"):
                 path = binaries / "pi"
                 path.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.98.0; exit 0; fi
 if [ "$1" != list ]; then echo unexpected > "$HOME/installed"; exit 1; fi
 if [ -f "$HOME/listed" ]; then
     echo 'Warning (package command, global settings): read failed' >&2
@@ -592,6 +593,19 @@ echo checked > "$HOME/listed"
                 path.chmod(0o755)
                 if scenario == "pi-warning":
                     (home / "listed").touch()
+            if scenario == "pi-native":
+                stub = binaries / "pi"
+                stub.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 0.99.0; fi
+if [ "$1" = install ]; then echo unexpected > "$HOME/installed"; fi
+exit 0
+""")
+                stub.chmod(0o755)
+                if selected == home:
+                    # Hosted entry left by an earlier adapter setup.
+                    config = home / ".pi/agent/mcp.json"
+                    config.parent.mkdir(parents=True)
+                    config.write_text('{"mcpServers":{"other":{},"GitHits":{"url":"https://mcp.githits.com","lifecycle":"eager","directTools":true}}}')
             if scenario in ("pi-file", "pi-late-file", "pi-late-encoding"):
                 config = home / ".pi/agent/mcp.json"
                 config.parent.mkdir(parents=True)
@@ -1045,6 +1059,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     assert proc.returncode == 1 and not (home / "installed").exists()
                     assert not (home / ".pi/agent/mcp.json").exists()
                     assert "pi list" in proc.stdout.decode()
+                if scenario == "pi-native":
+                    config = cwd / ".pi/mcp.json" if selected == cwd else home / ".pi/agent/mcp.json"
+                    entry = json.loads(config.read_text())["mcpServers"]["GitHits"]
+                    assert entry == {"url": "https://mcp.githits.com", "exposure": "direct"}, entry
+                    assert proc.returncode == 0 and b"pi mcp login GitHits" in proc.stdout, proc.stdout
+                    assert not (home / "installed").exists() and not (cwd / ".mcp.json").exists()
                 if scenario in ("disabled-alias", "invalid-alias"):
                     assert proc.returncode == 1 and before == after
                     expected = b"Re-enable" if scenario == "disabled-alias" else b"Could not check Codex CLI"
@@ -1275,6 +1295,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                       ("pi", "--no-guidance", "pi-late-encoding"),
                       ("pi", "--local --no-guidance", "pi-warning"),
                       ("pi", "--local --no-guidance", "pi-recheck"),
+                      ("pi", "--no-guidance", "pi-native"),
+                      ("pi", "--project --remote --no-guidance", "pi-native"),
                       ("cursor", "--no-guidance", "symlink"),
                       ("cursor", "--no-guidance", "dangling"),
                       ("cursor", "--project --guidance", "guidance-link"),
@@ -1963,7 +1985,8 @@ def main():
 
     commands = (typescript, native)
     from compare_uninstall import compare_uninstall
-    groups = [compare_init, compare_install, compare_uninstall]
+    from compare_init_paths import compare_init_paths
+    groups = [compare_init, compare_install, compare_uninstall, compare_init_paths]
     if os.name != "nt":
         from compare_guided import compare_guided
         groups += [check_uninstall_terminal, compare_terminal_yes, compare_guided]

@@ -160,6 +160,9 @@ pub(super) struct Entry<'a> {
     /// An enabled host plugin provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: bool,
+    /// Sign-in step that replaces the host's standard one.
+    #[serde(skip)]
+    pub sign_in: Option<String>,
     pub guidance_status: &'static str,
     pub setup_profile: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -244,11 +247,6 @@ pub(super) fn entry<'a>(
     paths: &Paths<'_>,
     detection: bool,
 ) -> Entry<'a> {
-    let base = if options.scope == Scope::Project {
-        paths.cwd
-    } else {
-        paths.home
-    };
     let status = status(scan);
     let conflict = matches!(
         scan.file_error,
@@ -259,7 +257,7 @@ pub(super) fn entry<'a>(
     );
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
-            guidance::status(id, options.scope, scan.profile, base)
+            guidance::status(id, options.scope, scan.profile, paths)
         }
         State::Checked(_) => "not_requested",
         _ => "not_applicable",
@@ -277,8 +275,16 @@ pub(super) fn entry<'a>(
             ),
         )
     });
-    let shared = options.scope == Scope::Project && matches!(id, "claude-code" | "pi");
-    const SHARED: &str = "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
+    let shared = options.scope == Scope::Project
+        && (matches!(id, "claude-code" | "pi")
+            || (id == "github-copilot-cli"
+                && scan
+                    .config_path
+                    .as_ref()
+                    .is_none_or(|path| path.ends_with(".mcp.json"))))
+        && !scan.pi_native;
+    const SHARED: &str = "Claude Code, GitHub Copilot and Pi with pi-mcp-adapter can share this project's .mcp.json GitHits entry. Changes affect every tool using it.";
+    let sign_in = scan.sign_in();
     Entry {
         id,
         name: &host.name,
@@ -294,7 +300,8 @@ pub(super) fn entry<'a>(
         verification_instructions: (manual_action.is_none()
             && http
             && !matches!(status, "disabled" | "probe_failed"))
-        .then(|| report::verification(id, &host.name, scan.plugin.is_some())),
+        .then(|| report::verification(id, &host.name, scan.plugin.is_some(), sign_in.as_deref())),
+        sign_in,
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),

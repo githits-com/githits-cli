@@ -52,6 +52,7 @@ pub struct Catalog {
     global_bins: Vec<GlobalBin>,
     windows_pi: Vec<String>,
     pi_adapter: PiAdapter,
+    pi_native: PiNative,
 }
 
 #[derive(Deserialize)]
@@ -61,13 +62,25 @@ struct CodexPlugin {
     source_id: String,
 }
 
-/// The third-party Pi MCP adapter. Setup installs the pinned version; removal
-/// matches by package name, as Pi does.
+/// The third-party Pi MCP adapter. Setup installs the pinned version for Pi
+/// releases without built-in MCP. Uninstall leaves it: other servers may use it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PiAdapter {
     package: String,
     version: String,
+}
+
+/// Pi's built-in MCP client, used when the adapter is not installed. The user
+/// config path is the one the adapter reads.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PiNative {
+    /// First `(major, minor)` release with MCP support.
+    since: (u64, u64),
+    project: String,
+    local: Shape,
+    remote: Shape,
 }
 
 #[derive(Deserialize)]
@@ -91,12 +104,19 @@ pub struct Host {
     pub name: String,
     pub binary: Option<String>,
     alternative: Option<String>,
+    alternative_version_prefix: Option<String>,
     probe: Option<Probe>,
     #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
+    marker_files: Vec<String>,
+    #[serde(default)]
     windows_paths: Vec<String>,
     user: String,
+    #[serde(default)]
+    user_alternatives: Vec<String>,
+    #[serde(default)]
+    project_alternatives: Vec<String>,
     project: Option<String>,
     pub unsupported: Option<String>,
     pub directory_url: Option<String>,
@@ -148,11 +168,14 @@ pub enum Shape {
     Url,
     Http,
     StreamableHttp,
+    DevinHttp,
     ServerUrl,
     HttpUrl,
     Remote,
     Oauth,
     PiHttp,
+    PiNative,
+    PiNativeHttp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -171,6 +194,7 @@ pub enum Profile {
 pub struct Route<'a> {
     pub method: Method,
     pub path: PathBuf,
+    pub conflicting_path: Option<PathBuf>,
     pub format: ConfigFormat,
     pub key: &'a str,
     pub server_name: &'a str,
@@ -226,28 +250,62 @@ impl Paths<'_> {
         path.into_owned()
     }
 
+    fn codex_home(&self) -> PathBuf {
+        (self.variable)("CODEX_HOME")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| self.home.join(".codex"), |value| self.cwd.join(value))
+    }
+
+    fn app_data(&self) -> PathBuf {
+        let home = self.home;
+        match env::consts::OS {
+            "windows" => (self.variable)("APPDATA")
+                .map_or_else(|| join(home, "AppData/Roaming"), PathBuf::from),
+            "macos" => join(home, "Library/Application Support"),
+            _ => home.join(".config"),
+        }
+    }
+
+    fn zed_home(&self) -> PathBuf {
+        match env::consts::OS {
+            "windows" => join(&self.app_data(), "Zed"),
+            "macos" => join(self.home, ".config/zed"),
+            _ => (self.variable)("XDG_CONFIG_HOME")
+                .filter(|s| !s.is_empty())
+                .map_or_else(
+                    || join(self.home, ".config/zed"),
+                    |xdg| join(Path::new(&xdg), "zed"),
+                ),
+        }
+    }
+
     fn resolve(&self, template: &str, claude_user_config: &str) -> PathBuf {
         let (root, tail) = template.split_once('/').unwrap_or((template, ""));
         let home = self.home;
         let var = self.variable;
-        let app = || match env::consts::OS {
-            "windows" => {
-                var("APPDATA").map_or_else(|| join(home, "AppData/Roaming"), PathBuf::from)
-            }
-            "macos" => join(home, "Library/Application Support"),
-            _ => home.join(".config"),
-        };
         let base = match root {
             "home" => home.into(),
-            "app" => app(),
+            "app" => self.app_data(),
             "local" => {
                 var("LOCALAPPDATA").map_or_else(|| join(home, "AppData/Local"), PathBuf::from)
             }
-            "data" if cfg!(any(windows, target_os = "macos")) => app(),
+            "data" if cfg!(any(windows, target_os = "macos")) => self.app_data(),
             "data" => {
                 var("XDG_DATA_HOME").map_or_else(|| join(home, ".local/share"), PathBuf::from)
             }
-            "opencode" if cfg!(windows) => join(&app(), "opencode"),
+            "zed" => self.zed_home(),
+            "devin" if cfg!(windows) => join(&self.app_data(), "devin"),
+            "devin" => join(home, ".config/devin"),
+            "copilot" => var("COPILOT_HOME")
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| join(home, ".copilot"), |s| join(self.cwd, &s)),
+            "clineSettings" => var("CLINE_MCP_SETTINGS_PATH")
+                .filter(|s| !s.is_empty())
+                .map_or_else(
+                    || join(home, ".cline/data/settings/cline_mcp_settings.json"),
+                    |s| join(self.cwd, &s),
+                ),
+            "opencode" if cfg!(windows) => join(&self.app_data(), "opencode"),
             "opencode" => join(home, ".config/opencode"),
             "claude" => {
                 let base = var("CLAUDE_CONFIG_DIR")
@@ -255,20 +313,10 @@ impl Paths<'_> {
                     .map_or_else(|| home.to_owned(), PathBuf::from);
                 return join(&base, claude_user_config);
             }
-            "codex" | "gemini" => {
-                let codex = root == "codex";
-                match var(if codex {
-                    "CODEX_HOME"
-                } else {
-                    "GEMINI_CLI_HOME"
-                })
+            "codex" => self.codex_home(),
+            "gemini" => var("GEMINI_CLI_HOME")
                 .filter(|s| !s.is_empty())
-                {
-                    Some(value) => self.cwd.join(value),
-                    None if codex => home.join(".codex"),
-                    None => home.to_owned(),
-                }
-            }
+                .map_or_else(|| home.to_owned(), |value| self.cwd.join(value)),
             "pi" | "hermes" => {
                 let pi = root == "pi";
                 let value = var(if pi {
@@ -314,6 +362,14 @@ impl Catalog {
             .expect("checked-in init host catalog")
     }
 
+    // Shared-file protection must also consider files hidden by a conflict.
+    fn user_config_paths(&self, host: &Host, paths: &Paths<'_>) -> indexmap::IndexSet<PathBuf> {
+        std::iter::once(&host.user)
+            .chain(&host.user_alternatives)
+            .map(|name| paths.resolve(name, &self.claude_user_config))
+            .collect()
+    }
+
     pub fn route<'a>(
         &self,
         host: &'a Host,
@@ -349,8 +405,32 @@ impl Catalog {
                 None,
             )
         };
+        // Preserve the host's existing file. Never silently choose between
+        // competing configurations, even if a candidate is a dangling link.
+        let alternatives = if project {
+            &host.project_alternatives
+        } else {
+            &host.user_alternatives
+        };
+        let mut existing = indexmap::IndexSet::new();
+        if !alternatives.is_empty() {
+            for candidate in std::iter::once(path.clone()).chain(alternatives.iter().map(|name| {
+                if project {
+                    join(paths.cwd, name)
+                } else {
+                    paths.resolve(name, &self.claude_user_config)
+                }
+            })) {
+                if !matches!(std::fs::symlink_metadata(&candidate), Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory))
+                {
+                    existing.insert(candidate);
+                }
+            }
+        }
+        let mut existing = existing.into_iter();
         Some(Route {
-            path,
+            path: existing.next().unwrap_or(path),
+            conflicting_path: existing.next(),
             method,
             key: host.key.as_deref().unwrap_or("mcpServers"),
             format: host.format,
@@ -359,6 +439,29 @@ impl Catalog {
             http: host.http(profile),
             directory_url: host.directory_url.as_deref(),
         })
+    }
+
+    /// The route for a scanned host. `pi_native` selects Pi's built-in MCP client.
+    fn scanned_route<'a>(
+        &self,
+        host: &'a Host,
+        paths: &Paths<'_>,
+        scope: Scope,
+        profile: Profile,
+        pi_native: bool,
+    ) -> Option<Route<'a>> {
+        let mut route = self.route(host, paths, scope, profile)?;
+        if pi_native {
+            route.method = Method::ConfigFile;
+            route.shape = match profile {
+                Profile::Local => self.pi_native.local,
+                Profile::Remote => self.pi_native.remote,
+            };
+            if scope == Scope::Project {
+                route.path = join(paths.cwd, &self.pi_native.project);
+            }
+        }
+        Some(route)
     }
 
     pub fn detection_paths(&self, host: &Host, paths: &Paths<'_>) -> Vec<PathBuf> {
@@ -378,6 +481,14 @@ impl Catalog {
                     .await
                     .is_some()
                 {
+                    if name != binary
+                        && let Some(prefix) = &host.alternative_version_prefix
+                        && !run(id, name, &["--version"], self.lookup_timeout_ms)
+                            .await
+                            .is_some_and(|text| text.lines().any(|line| line.starts_with(prefix)))
+                    {
+                        continue;
+                    }
                     if matches!(host.probe, Some(Probe::Version)) {
                         run(id, name, &["--version"], self.lookup_timeout_ms).await?;
                     }
@@ -392,9 +503,24 @@ impl Catalog {
                 });
             }
         }
+        if matches!(id, "cline" | "opencode")
+            && self
+                .user_config_paths(host, paths)
+                .iter()
+                .any(|path| path.exists())
+        {
+            return Some(Available { command: None });
+        }
         self.detection_paths(host, paths)
             .iter()
-            .any(|p| p.is_dir())
+            .any(|p| {
+                p.is_dir()
+                    && (host.marker_files.is_empty()
+                        || host
+                            .marker_files
+                            .iter()
+                            .any(|marker| p.join(marker).exists()))
+            })
             .then_some(Available { command: None })
     }
 

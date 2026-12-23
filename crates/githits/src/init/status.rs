@@ -3,7 +3,9 @@
 use super::config::Inspection::{self, Status};
 use super::config::Selection;
 use super::config::file::Error as FileError;
-use super::{Action, Available, Catalog, Host, Method, Paths, Profile, Route, Scope, config};
+use super::{
+    Action, Available, Catalog, Host, Method, Paths, Profile, Route, Scope, Shape, config,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::io;
@@ -50,6 +52,21 @@ pub struct Scan {
     pub config_path: Option<std::path::PathBuf>,
     /// Enabled host plugin that already provides GitHits.
     pub plugin: Option<String>,
+    /// Setup uses Pi's built-in MCP client instead of pi-mcp-adapter.
+    pub pi_native: bool,
+}
+
+impl Scan {
+    /// The sign-in step for Pi's built-in MCP client. Other setups use their
+    /// host's standard step.
+    pub(super) fn sign_in(&self) -> Option<String> {
+        if !self.pi_native {
+            return None;
+        }
+        let command = self.available.as_ref()?.command.as_ref()?;
+        let pi = super::report::pi_executable(&command.to_string_lossy());
+        Some(format!("Run `{pi} mcp login GitHits`."))
+    }
 }
 
 struct ProbeResult {
@@ -97,14 +114,21 @@ impl Catalog {
             file_error: None,
             config_path: None,
             plugin: None,
+            pi_native: false,
         };
         let Some(available) = &scan.available else {
             return scan;
         };
-        let Some(route) = self.route(host, paths, scope, profile) else {
+        let Some(mut route) = self.route(host, paths, scope, profile) else {
             scan.state = State::Unsupported;
             return scan;
         };
+        if let Some(other) = route.conflicting_path {
+            scan.config_path = Some(route.path);
+            scan.file_error = Some(FileError::Locations(other));
+            scan.state = State::Checked(Check::ProbeFailed);
+            return scan;
+        }
         // Reuse an enabled GitHits plugin unless --local asks for direct stdio.
         // Removal never consults plugins, so uninstall checks only its own entry.
         let consult_plugins = reuse_plugins
@@ -128,20 +152,42 @@ impl Catalog {
         }
         // Pi's adapter is shared by both transports. A missing adapter
         // must not change the transport picked from a working MCP file.
-        let adapter = if route.method == Method::Composite {
-            Some(
-                pi_adapter(
-                    available
-                        .command
-                        .as_deref()
-                        .expect("Pi discovery resolves its command"),
-                    scope,
-                )
-                .await,
-            )
-        } else {
-            None
-        };
+        // Uninstall only edits the file, so it never runs Pi.
+        let mut adapter = None;
+        if action == Action::Install && route.method == Method::Composite {
+            let command = available
+                .command
+                .as_deref()
+                .expect("Pi discovery resolves its command");
+            let check = pi_adapter(command, scope).await;
+            // An installed adapter keeps its config. Without one, newer Pi needs
+            // only a config entry; older versions still get the adapter.
+            if check == Check::NotConfigured && self.pi_native.available(command).await {
+                scan.pi_native = true;
+                route = self
+                    .scanned_route(host, paths, scope, profile, true)
+                    .expect("same scope as adapter route");
+            } else {
+                adapter = Some(check);
+            }
+        }
+        // Claude and the Pi adapter share Copilot's default project file.
+        // Do not create a second candidate beside an existing alternate.
+        if action == Action::Install
+            && scope == Scope::Project
+            && matches!(id, "claude-code" | "pi")
+            && !scan.pi_native
+            && let Some(copilot) =
+                self.route(&self.hosts["github-copilot-cli"], paths, scope, profile)
+            && (copilot.path != route.path || copilot.conflicting_path.is_some())
+        {
+            scan.config_path = Some(route.path);
+            scan.file_error = Some(FileError::Locations(
+                copilot.conflicting_path.unwrap_or(copilot.path),
+            ));
+            scan.state = State::Checked(Check::ProbeFailed);
+            return scan;
+        }
         let mode = (action == Action::Install).then_some(if requested.is_none() {
             Selection::Preserve
         } else {
@@ -177,7 +223,7 @@ impl Catalog {
                 || (requested.is_none() && (initial == Check::NonCanonical || codex_lookup)))
         {
             let remote = self
-                .route(host, paths, scope, Profile::Remote)
+                .scanned_route(host, paths, scope, Profile::Remote, scan.pi_native)
                 .expect("same scope as local route");
             let alternate = probe(id, host, paths, &remote, mode).await;
             if (requested.is_none()
@@ -191,6 +237,20 @@ impl Catalog {
                 ))
                 || (!codex_lookup && alternate.inspection == Status(Check::Configured))
             {
+                scan.profile = Profile::Remote;
+                result = alternate;
+            } else if id == "pi"
+                && (scope == Scope::User || scan.pi_native)
+                && alternate.inspection.check() == Check::NonCanonical
+                && file(
+                    id,
+                    &Route {
+                        shape: Shape::Url,
+                        ..remote
+                    },
+                ) == Check::Configured
+            {
+                // The adapter and native forms add different options to a hosted entry.
                 scan.profile = Profile::Remote;
                 result = alternate;
             } else if (codex_miss
@@ -528,33 +588,48 @@ pub(super) fn pi_command(command: &Path) -> Command {
     }
 }
 
-const GLOBAL_SETTINGS_WARNING: &str = "Warning (package command, global settings):";
-
-pub(super) enum PiListFailure {
-    Command,
-    Settings,
-}
-
 pub(super) async fn pi_adapter(command: &Path, scope: Scope) -> Check {
-    inspect_pi(command, scope)
-        .await
-        .unwrap_or(Check::ProbeFailed)
-}
-
-pub(super) async fn inspect_pi(command: &Path, scope: Scope) -> Result<Check, PiListFailure> {
     let mut cmd = pi_command(command);
     cmd.arg("list");
-    let output = super::output("pi", "check", cmd, 5_000)
+    super::output("pi", "check", cmd, 5_000)
         .await
-        .ok_or(PiListFailure::Command)?;
-    match pi_status(&output, cfg!(windows), scope) {
-        Check::ProbeFailed
-            if String::from_utf8_lossy(&output.stderr).contains(GLOBAL_SETTINGS_WARNING) =>
-        {
-            Err(PiListFailure::Settings)
-        }
-        Check::ProbeFailed => Err(PiListFailure::Command),
-        status => Ok(status),
+        .map_or(Check::ProbeFailed, |output| {
+            pi_status(&output, cfg!(windows), scope)
+        })
+}
+
+impl super::PiNative {
+    /// Unknown versions report false, so setup keeps the adapter used for older Pi.
+    async fn available(&self, command: &Path) -> bool {
+        let mut cmd = pi_command(command);
+        cmd.arg("--version");
+        super::output("pi", "version", cmd, 5_000)
+            .await
+            .is_some_and(|output| {
+                output.status.success()
+                    && self.supports(&format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    ))
+            })
+    }
+
+    /// Whether `pi --version` output names a release with built-in MCP support.
+    fn supports(&self, output: &str) -> bool {
+        static ESCAPE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").unwrap());
+        static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^(?:pi\s+)?v?([0-9]+)\.([0-9]+)\.[0-9]+(?:[-+]\S+)?$").unwrap()
+        });
+        ESCAPE
+            .replace_all(output, "")
+            .lines()
+            .find_map(|line| VERSION.captures(line.trim()))
+            .is_some_and(|version| {
+                let part = |index: usize| version[index].parse::<u64>().unwrap_or(u64::MAX);
+                (part(1), part(2)) >= self.since
+            })
     }
 }
 
@@ -583,7 +658,7 @@ fn pi_status(output: &Output, windows: bool, scope: Scope) -> Check {
         .lines()
         .take_while(|line| scope == Scope::Project || *line != "Project packages:")
         .any(|line| ADAPTER.is_match(line));
-    let global_error = stderr.contains(GLOBAL_SETTINGS_WARNING);
+    let global_error = stderr.contains("Warning (package command, global settings):");
     let project_error = stderr.contains("Warning (package command, project settings):");
     if listed {
         Check::Configured
@@ -644,6 +719,30 @@ mod tests {
         output.stdout=b"User packages:\n  /home/me/my pi-mcp-adapter\n\x1b[1mProject packages:\x1b[22m\n  npm:pi-mcp-adapter\n".to_vec();
         assert_eq!(pi_status(&output, false, Scope::User), NotConfigured);
         assert_eq!(pi_status(&output, false, Scope::Project), Configured);
+    }
+
+    #[test]
+    fn native_pi_mcp_requires_a_known_release() {
+        let native = Catalog::load().pi_native;
+        for output in [
+            "0.99.0",
+            "pi 0.99.1\n",
+            "v1.0.0",
+            "\x1b[1m0.100.0\x1b[0m",
+            "Update available\n0.99.0-beta.1",
+        ] {
+            assert!(native.supports(output), "{output}");
+        }
+        for output in [
+            "",
+            "0.98.9",
+            "0.9.99",
+            "node 22.1.0",
+            "0.98.0\n1.0.0",
+            "0.99",
+        ] {
+            assert!(!native.supports(output), "{output}");
+        }
     }
 
     #[test]

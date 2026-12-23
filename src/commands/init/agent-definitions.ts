@@ -10,7 +10,10 @@ import {
   resolveClaudeUserConfigPath,
 } from "./claude-user-config.js";
 import { hasCodexGitHitsPlugin } from "./codex-plugin.js";
+import { getAppDataPath, getCodexHome, getZedHome } from "./config-homes.js";
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
+import { supportsNativePiMcp } from "./pi-native.js";
+import { formatPiExecutable } from "./setup-format.js";
 import {
   combineSetupStatuses,
   commandEntry,
@@ -62,18 +65,6 @@ export interface CliUninstall {
   commands: NonEmptyCliCommands;
 }
 
-/** Uninstall made from multiple existing uninstall primitives. */
-export interface CompositeUninstall {
-  method: "composite";
-  /** Ordered uninstall steps. Required steps fail the uninstall; best-effort steps warn after earlier removals. */
-  steps: CompositeUninstallStep[];
-}
-
-export interface CompositeUninstallStep {
-  step: UninstallStep;
-  failureMode: "required" | "best-effort";
-}
-
 export type ConfigFileFormat = "json" | "yaml" | "toml";
 
 export type InitSetupScope = "user" | "project";
@@ -88,6 +79,7 @@ export interface ConfigFileSetup {
   method: "config-file";
   /** Absolute path to the config file */
   configPath: string;
+  conflictingPath?: string;
   /** Config file format. Omitted means JSON/JSONC for backward compatibility. */
   format?: ConfigFileFormat;
   /** Key in the config where MCP servers live (e.g., "mcpServers") */
@@ -140,12 +132,11 @@ export type SetupStep =
   | ManagedBlockSetup;
 export type SetupConfig = SetupStep | CompositeSetup;
 
-export type UninstallStep =
+export type UninstallConfig =
   | CliUninstall
   | ConfigFileSetup
   | SkillSetup
   | ManagedBlockSetup;
-export type UninstallConfig = UninstallStep | CompositeUninstall;
 
 export const GITHITS_SERVER_NAME = "GitHits";
 const GITHITS_MCP_COMMAND = "npx";
@@ -244,6 +235,8 @@ interface ResolvedAgentCommand {
 
 export interface AgentSetupContext {
   command?: string;
+  /** Pi reads MCP servers itself, so setup needs no pi-mcp-adapter. */
+  piNative?: boolean;
 }
 
 export type ProjectSetupSupport =
@@ -319,32 +312,9 @@ export interface AgentDefinition {
   /** Setup context resolved during scan, including any detected command path. */
   resolvedSetupContext?: AgentSetupContext;
   /** Uninstall config resolved during uninstall scan for special cases. */
-  resolvedUninstallConfig?: UninstallConfig & {
-    /** A verified file is removable even when adapter inspection failed. */
-    inspectionFailure?: PiInspectionFailure;
-  };
+  resolvedUninstallConfig?: UninstallConfig;
   /** Skip generic scan-based verification when uninstall scan used config-only fallback cleanup. */
   skipUninstallVerification?: boolean;
-}
-
-/**
- * Returns platform-specific application data directory path.
- * macOS: ~/Library/Application Support
- * Windows: %APPDATA%
- * Linux: ~/.config
- */
-function getAppDataPath(fs: FileSystemService): string {
-  const home = fs.getHomeDir();
-  switch (process.platform) {
-    case "win32":
-      return fs.joinPath(
-        process.env.APPDATA ?? fs.joinPath(home, "AppData", "Roaming"),
-      );
-    case "darwin":
-      return fs.joinPath(home, "Library", "Application Support");
-    default:
-      return fs.joinPath(home, ".config");
-  }
 }
 
 /**
@@ -382,11 +352,6 @@ function expandHomePath(fs: FileSystemService, path: string): string {
   return path;
 }
 
-export interface PiInspectionFailure {
-  message: string;
-  recovery: string;
-}
-
 export function getPiAgentDir(fs: FileSystemService): string {
   const configuredDir = process.env.PI_CODING_AGENT_DIR?.trim();
   if (configuredDir) {
@@ -414,10 +379,14 @@ interface HostFields {
   name: string;
   binary?: string;
   paths?: string[];
+  markerFiles?: string[];
   windowsPaths?: string[];
   probe?: string;
   alternative?: string;
+  alternativeVersionPrefix?: string;
   user: string;
+  userAlternatives?: string[];
+  projectAlternatives?: string[];
 
   local: string;
   remote: string;
@@ -460,6 +429,37 @@ function userPath(fs: FileSystemService, template: string): string {
       root =
         process.env.LOCALAPPDATA ??
         fs.joinPath(fs.getHomeDir(), "AppData", "Local");
+      break;
+    case "zed":
+      root = getZedHome(fs);
+      break;
+    case "devin":
+      root =
+        process.platform === "win32"
+          ? fs.joinPath(getAppDataPath(fs), "devin")
+          : fs.joinPath(fs.getHomeDir(), ".config", "devin");
+      break;
+    case "copilot":
+      root = process.env.COPILOT_HOME
+        ? (process.platform === "win32" ? win32 : posix).resolve(
+            fs.getCwd(),
+            process.env.COPILOT_HOME,
+          )
+        : fs.joinPath(fs.getHomeDir(), ".copilot");
+      break;
+    case "clineSettings":
+      root = process.env.CLINE_MCP_SETTINGS_PATH
+        ? (process.platform === "win32" ? win32 : posix).resolve(
+            fs.getCwd(),
+            process.env.CLINE_MCP_SETTINGS_PATH,
+          )
+        : fs.joinPath(
+            fs.getHomeDir(),
+            ".cline",
+            "data",
+            "settings",
+            "cline_mcp_settings.json",
+          );
       break;
     case "opencode":
       root = getOpenCodeConfigDir(fs);
@@ -518,6 +518,8 @@ function serverValue(shape: string): Record<string, unknown> {
     case "http":
     case "streamableHttp":
       return { type: shape, url };
+    case "devinHttp":
+      return { transport: "http", url };
     case "serverUrl":
     case "httpUrl":
       return { [shape]: url };
@@ -527,6 +529,10 @@ function serverValue(shape: string): Record<string, unknown> {
       return { url, auth: "oauth" };
     case "piHttp":
       return { url, lifecycle: "eager", directTools: true };
+    case "piNative":
+      return { ...getStandardMcpServerConfig(), exposure: "direct" };
+    case "piNativeHttp":
+      return { url, exposure: "direct" };
     default:
       throw new Error(`Unknown init server shape: ${shape}`);
   }
@@ -550,6 +556,53 @@ export function userConfigFile(
   fs: FileSystemService,
 ): ConfigFileSetup {
   return fileConfig(fs, hosts[agent.id as keyof typeof hosts], "user");
+}
+
+/** All potential user files, including those hidden by a location conflict. */
+export function userConfigPaths(
+  agent: AgentDefinition,
+  fs: FileSystemService,
+): Set<string> {
+  const host = hosts[agent.id as keyof typeof hosts];
+  return new Set(
+    [host.user, ...(host.userAlternatives ?? [])].map((path) =>
+      userPath(fs, path),
+    ),
+  );
+}
+
+/** Resolve an existing alternative once per scan, including dangling file links.
+ * Multiple files can contain conflicting settings, so do not guess precedence. */
+export async function resolveConfigLocation(
+  id: string,
+  fs: FileSystemService,
+  scope: InitSetupScope,
+  config: ConfigFileSetup,
+): Promise<ConfigFileSetup> {
+  const host = hosts[id as keyof typeof hosts];
+  const alternatives =
+    scope === "user" ? host?.userAlternatives : host?.projectAlternatives;
+  if (!alternatives) return config;
+  const candidates = new Set([
+    config.configPath,
+    ...alternatives.map((path) =>
+      scope === "user"
+        ? userPath(fs, path)
+        : fs.joinPath(fs.getCwd(), ...path.split("/")),
+    ),
+  ]);
+  let found: string | undefined;
+  for (const path of candidates) {
+    // Surface inaccessible candidates through the normal read diagnostic.
+    if (
+      !(await fs.exists(path)) &&
+      !(await fs.isSymbolicLink(path).catch(() => true))
+    )
+      continue;
+    if (found) return { ...config, configPath: found, conflictingPath: path };
+    found = path;
+  }
+  return found ? { ...config, configPath: found } : config;
 }
 
 function fileConfig(
@@ -645,7 +698,7 @@ type PiGlobalBinProbe = (typeof PI_GLOBAL_BIN_PROBES)[number];
 const PI_ADAPTER_CONFIGURED_PATTERN =
   /^[ \t]*(?:npm:)?pi-mcp-adapter(?:@\S+)?(?: \(filtered\))?[ \t]*\r?$/im;
 
-export const PI_GLOBAL_SETTINGS_WARNING =
+const PI_GLOBAL_SETTINGS_WARNING =
   "Warning (package command, global settings):";
 
 // Pi prints user packages first. Its warnings can quote names from invalid settings.
@@ -898,37 +951,8 @@ const amazonQCli: CommandAdapter = {
 
 const pi: CommandAdapter = {
   getSetupConfig: (fs, context) => piSetup(fs, "user", context),
-  getUninstallConfig: (fs, context) => {
-    const piCommand = context?.command ?? catalog.hosts.pi.binary;
-    return {
-      method: "composite",
-      steps: [
-        {
-          failureMode: "required",
-          step: {
-            method: "config-file",
-            configPath: userPath(fs, catalog.hosts.pi.user),
-            serversKey: "mcpServers",
-            serverName: GITHITS_SERVER_NAME,
-            // Config-file uninstall ignores serverConfig; keep the shape shared.
-            serverConfig: {},
-          },
-        },
-        {
-          failureMode: "required",
-          step: {
-            method: "cli",
-            commands: [
-              {
-                command: piCommand,
-                args: ["remove", catalog.piAdapter.package],
-              },
-            ],
-          },
-        },
-      ],
-    };
-  },
+  // Other servers can use pi-mcp-adapter, so uninstall leaves the package.
+  getUninstallConfig: (fs) => fileConfig(fs, hosts.pi, "user"),
 };
 
 const commandAdapters: Record<string, CommandAdapter> = {
@@ -939,11 +963,28 @@ const commandAdapters: Record<string, CommandAdapter> = {
   pi: pi,
 };
 
+/** Pi 0.99 and later read these files without pi-mcp-adapter. */
+export function piNativeConfig(
+  fs: FileSystemService,
+  scope: InitSetupScope,
+  remote = false,
+): ConfigFileSetup {
+  const { name, user } = catalog.hosts.pi;
+  const { project, local, remote: hosted } = catalog.piNative;
+  return fileConfig(
+    fs,
+    { name, user, project, local, remote: hosted },
+    scope,
+    remote,
+  );
+}
+
 function piSetup(
   fs: FileSystemService,
   scope: InitSetupScope,
   context?: AgentSetupContext,
-): CompositeSetup {
+): CompositeSetup | ConfigFileSetup {
+  if (context?.piNative) return piNativeConfig(fs, scope);
   const command = context?.command ?? catalog.hosts.pi.binary;
   return {
     method: "composite",
@@ -984,7 +1025,7 @@ function availability(
       ].map((path) => userPath(fs, path));
   if (!binary) return result;
   if (host.probe === "global") result.detectCommand = detectPiExecutable;
-  else if (alternative)
+  else if (alternative && !paths)
     result.detectCommand = async (exec) => {
       for (const command of [binary, alternative])
         if (await isExecutableAvailable(exec, command)) return { command };
@@ -992,7 +1033,23 @@ function availability(
     };
   else
     result.detectBinary = async (exec) => {
-      if (!(await isExecutableAvailable(exec, binary))) return false;
+      if (!(await isExecutableAvailable(exec, binary))) {
+        if (!alternative || !(await isExecutableAvailable(exec, alternative)))
+          return false;
+        const prefix = host.alternativeVersionPrefix;
+        if (!prefix) return true;
+        try {
+          const version = await exec.exec(alternative, ["--version"], {
+            timeoutMs: BINARY_LOOKUP_TIMEOUT_MS,
+          });
+          return (
+            version.exitCode === 0 &&
+            version.stdout.split("\n").some((line) => line.startsWith(prefix))
+          );
+        } catch {
+          return false;
+        }
+      }
       if (host.probe !== "version") return true;
       try {
         return (
@@ -1032,6 +1089,21 @@ export const agentDefinitions: AgentDefinition[] = Object.entries(hosts).map(
   }),
 );
 
+/** Shared directories can also exist because another client installed guidance. */
+async function hasHostDirectory(
+  agent: AgentDefinition,
+  fs: FileSystemService,
+  path: string,
+): Promise<boolean> {
+  if (!(await fs.isDirectory(path))) return false;
+  const markers = hosts[agent.id as keyof typeof hosts]?.markerFiles;
+  if (!markers) return true;
+  for (const marker of markers) {
+    if (await fs.exists(fs.joinPath(path, marker))) return true;
+  }
+  return false;
+}
+
 /**
  * Detect agents that expose directory probes (path + hybrid) by checking if
  * their detection directories exist. Binary checks are intentionally skipped
@@ -1053,7 +1125,7 @@ export async function detectAgents(
     }
     const paths = agent.detectPaths(fs);
     for (const path of paths) {
-      if (await fs.isDirectory(path)) {
+      if (await hasHostDirectory(agent, fs, path)) {
         detected.push(agent.id);
         break;
       }
@@ -1160,7 +1232,7 @@ export async function detectAgentAvailability(
   } else if (agent.detectionMethod === "path" && agent.detectPaths) {
     const paths = agent.detectPaths(fs);
     for (const path of paths) {
-      if (await fs.isDirectory(path)) {
+      if (await hasHostDirectory(agent, fs, path)) {
         detected = true;
         break;
       }
@@ -1194,7 +1266,7 @@ export async function detectAgentAvailability(
     if (!binaryDetected && agent.detectPaths) {
       const paths = agent.detectPaths(fs);
       for (const path of paths) {
-        if (await fs.isDirectory(path)) {
+        if (await hasHostDirectory(agent, fs, path)) {
           pathDetected = true;
           break;
         }
@@ -1204,6 +1276,15 @@ export async function detectAgentAvailability(
     detected = binaryDetected || pathDetected;
   }
 
+  // These hosts can keep settings outside their usual detection directories.
+  if (!detected && (agent.id === "cline" || agent.id === "opencode")) {
+    for (const path of userConfigPaths(agent, fs)) {
+      if (await fs.exists(path)) {
+        detected = true;
+        break;
+      }
+    }
+  }
   return { detected, setupContext };
 }
 
@@ -1231,6 +1312,26 @@ function allowsPlugin(agent: AgentDefinition, scope: InitSetupScope): boolean {
   );
 }
 
+/** Match a hosted entry whichever Pi integration wrote its other options. */
+async function hasHostedPiEntry(
+  config: SetupConfig,
+  fs: FileSystemService,
+  exec: ExecService,
+): Promise<boolean> {
+  const file =
+    config.method === "composite"
+      ? config.steps.find((step) => step.method === "config-file")
+      : config;
+  return (
+    file?.method === "config-file" &&
+    (await getSetupCheckStatus(
+      { ...file, serverConfig: serverValue("url") },
+      fs,
+      exec,
+    )) === "configured"
+  );
+}
+
 async function scanSingleAgent(
   agent: AgentDefinition,
   fs: FileSystemService,
@@ -1240,11 +1341,9 @@ async function scanSingleAgent(
 ): Promise<AgentScanOutcome> {
   const scanStartedAt = Date.now();
   traceInit(`agent:start agent=${agent.id} scope=${scope}`);
-  const { detected, setupContext } = await detectAgentAvailability(
-    agent,
-    fs,
-    execService,
-  );
+  const availability = await detectAgentAvailability(agent, fs, execService);
+  const { detected } = availability;
+  let { setupContext } = availability;
   if (!detected) {
     traceInit(
       `agent:end agent=${agent.id} status=not_detected elapsedMs=${Date.now() - scanStartedAt}`,
@@ -1266,7 +1365,15 @@ async function scanSingleAgent(
       },
     };
   }
-  const config = getAgentSetupConfig(agent, fs, scope, setupContext);
+  // Raw definitions serve uninstall, which only edits Pi's config file.
+  let config =
+    agent.id === "pi" &&
+    scope === "user" &&
+    agent.preserveTransport === undefined
+      ? userConfigFile(agent, fs)
+      : getAgentSetupConfig(agent, fs, scope, setupContext);
+  if (config?.method === "config-file")
+    config = await resolveConfigLocation(agent.id, fs, scope, config);
   const consultPlugins = reusePlugins && allowsPlugin(agent, scope);
   if (config && consultPlugins && agent.id === "claude-code") {
     const plugin = await findClaudeGitHitsPlugin(
@@ -1318,12 +1425,57 @@ async function scanSingleAgent(
   // but must not cause a working hosted file to be rewritten as local.
   const trace = { agentId: agent.id, phase: "check" };
   const adapter =
-    agent.preserveTransport && config.method === "composite"
+    agent.preserveTransport !== undefined && config.method === "composite"
       ? config.steps.find((step) => step.method === "cli")
       : undefined;
-  const adapterStatus =
+  let adapterStatus =
     adapter &&
     (await getSetupCheckStatus(adapter, fs, execService, trace, onProblem));
+  // An installed adapter keeps its config. Without one, Pi 0.99 and later need
+  // only a config entry; older versions still get the adapter.
+  if (
+    agent.id === "pi" &&
+    adapterStatus === "not_configured" &&
+    (await supportsNativePiMcp(
+      execService,
+      setupContext?.command ?? catalog.hosts.pi.binary,
+    ))
+  ) {
+    adapterStatus = undefined;
+    setupContext = { ...setupContext, piNative: true };
+    config = piNativeConfig(fs, scope, agent.setupProfile === "remote");
+    scannedAgent.resolvedSetupConfig = config;
+    scannedAgent.resolvedSetupContext = setupContext;
+  }
+  // Creating .mcp.json beside Copilot's existing alternate would leave both
+  // clients unable to choose a file on the next setup or uninstall.
+  if (
+    scope === "project" &&
+    (agent.id === "claude-code" ||
+      (agent.id === "pi" && !setupContext?.piNative))
+  ) {
+    const shared =
+      config.method === "composite"
+        ? config.steps.find((step) => step.method === "config-file")
+        : config;
+    if (shared?.method === "config-file") {
+      const copilot = await resolveConfigLocation(
+        "github-copilot-cli",
+        fs,
+        scope,
+        shared,
+      );
+      if (copilot.configPath !== shared.configPath || copilot.conflictingPath) {
+        scannedAgent.resolvedFileError = {
+          kind: "locations",
+          path: shared.configPath,
+          other: copilot.conflictingPath ?? copilot.configPath,
+        };
+        scannedAgent.resolvedSetupCheckStatus = "probe_failed";
+        return { status: "needs_setup", agent: scannedAgent };
+      }
+    }
+  }
   const transport = (setup: SetupConfig): SetupConfig =>
     adapter && setup.method === "composite"
       ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
@@ -1412,6 +1564,13 @@ async function scanSingleAgent(
     );
     const remoteConfig = getAgentSetupConfig(remote, fs, scope, setupContext);
     if (remoteConfig) {
+      if (
+        remoteConfig.method === "config-file" &&
+        config.method === "config-file"
+      ) {
+        remoteConfig.configPath = config.configPath;
+        remoteConfig.conflictingPath = config.conflictingPath;
+      }
       let repairKey = false;
       const remoteStatus = await getSetupCheckStatus(
         transport(remoteConfig),
@@ -1444,6 +1603,18 @@ async function scanSingleAgent(
           resolvedSetupContext: setupContext,
         });
         checkStatus = remoteStatus;
+      } else if (
+        agent.id === "pi" &&
+        remoteStatus === "non_canonical" &&
+        (scope === "user" || setupContext?.piNative) &&
+        (await hasHostedPiEntry(remoteConfig, fs, execService))
+      ) {
+        // The adapter and native forms add different options to a hosted entry.
+        Object.assign(scannedAgent, remote, {
+          preserveTransport: true,
+          resolvedSetupConfig: remoteConfig,
+          resolvedSetupContext: setupContext,
+        });
       } else if (
         (!codexLookup || (codexMiss && alias)) &&
         (remoteStatus === "disabled" || remoteStatus === "probe_failed")
@@ -1529,6 +1700,26 @@ async function scanSingleAgent(
       REMOTE_MCP_VERIFICATION_INSTRUCTION,
     ];
     checkStatus = "configured";
+  }
+  if (
+    agent.id === "github-copilot-cli" &&
+    scope === "project" &&
+    config.method === "config-file" &&
+    config.configPath !== fs.joinPath(fs.getCwd(), ".mcp.json")
+  ) {
+    scannedAgent.projectSharedConfigNotice = undefined;
+  }
+  if (setupContext?.piNative) {
+    const command = formatPiExecutable(
+      setupContext.command ?? catalog.hosts.pi.binary,
+      process.platform,
+    );
+    scannedAgent.remoteInstructions = [
+      `Run \`${command} mcp login GitHits\`.`,
+      REMOTE_MCP_VERIFICATION_INSTRUCTION,
+    ];
+    // Native project setup writes .pi/mcp.json instead of the shared file.
+    scannedAgent.projectSharedConfigNotice = undefined;
   }
   scannedAgent.resolvedSetupCheckStatus = checkStatus;
   if (checkStatus === "configured") {
@@ -1651,6 +1842,8 @@ function remoteSetup(
   scope: InitSetupScope,
   context?: AgentSetupContext,
 ): SetupConfig {
+  if (agent.id === "pi" && context?.piNative)
+    return piNativeConfig(fs, scope, true);
   const host = hosts[agent.id as keyof typeof hosts];
   if (
     (scope === "project" && host.method !== "composite") ||
@@ -1737,6 +1930,10 @@ function resolveInitAgent(
   const actions: Record<string, string> = {
     "claude-code": "Open /mcp in Claude Code and authenticate githits.",
     cursor: `${CURSOR_MCP_UI_INSTRUCTION} If you use Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
+    devin:
+      "Run `devin mcp login GitHits` or sign in from Devin Local MCP settings.",
+    "github-copilot-cli":
+      "Open `/mcp` in GitHub Copilot CLI and sign in to GitHits.",
     "codex-cli": "Run `codex mcp login githits`.",
     "gemini-cli": "Run `/mcp auth githits` in Gemini CLI.",
     "google-antigravity":
@@ -1756,9 +1953,9 @@ function resolveInitAgent(
       REMOTE_MCP_VERIFICATION_INSTRUCTION,
     ],
   };
-  if (agent.id === "claude-code" || agent.id === "pi")
+  if (["claude-code", "github-copilot-cli", "pi"].includes(agent.id))
     result.projectSharedConfigNotice =
-      "Claude Code and Pi share this project's .mcp.json GitHits entry; changing it affects both tools.";
+      "Claude Code, GitHub Copilot and Pi with pi-mcp-adapter can share this project's .mcp.json GitHits entry. Changes affect every tool using it.";
   if (host.directoryUrl) result.directoryUrl = host.directoryUrl;
   if (remote && !host.directoryUrl) {
     if (host.remoteMethod) result.setupMethod = host.remoteMethod;
@@ -1779,19 +1976,4 @@ export function getInitAgentDefinitions(
   mode: InitSetupMode,
 ): AgentDefinition[] {
   return agentDefinitions.map((agent) => resolveInitAgent(agent, mode));
-}
-
-export function relativeCodexHome(fs: FileSystemService): string | undefined {
-  const override = process.env.CODEX_HOME;
-  const paths = process.platform === "win32" ? win32 : posix;
-  return override && !paths.isAbsolute(override)
-    ? paths.resolve(fs.getCwd(), override)
-    : undefined;
-}
-
-function getCodexHome(fs: FileSystemService): string {
-  return (
-    relativeCodexHome(fs) ??
-    (process.env.CODEX_HOME || fs.joinPath(fs.getHomeDir(), ".codex"))
-  );
 }

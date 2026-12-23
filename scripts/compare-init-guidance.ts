@@ -12,10 +12,10 @@ import {
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   GITHITS_VSCODE_INSTRUCTIONS_HEADER,
-  GUIDANCE_INSTRUCTIONS,
   GUIDANCE_SKILL_TARGETS,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
 } from "../src/commands/init/guidance-assets.js";
+import { resolveGuidanceInstructionPath } from "../src/commands/init/guidance-paths.js";
 import {
   executeCompositeSetup,
   executeManagedBlockUninstall,
@@ -67,9 +67,8 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
       }
     }
   }
-  const instruction = GUIDANCE_INSTRUCTIONS[id]?.[scope];
-  if (instruction) {
-    const targetPath = join(base, instruction);
+  const targetPath = resolveGuidanceInstructionPath(id, scope, fs);
+  if (targetPath) {
     const cli = action === "direct";
     blocks.set(targetPath, {
       method: "managed-block",

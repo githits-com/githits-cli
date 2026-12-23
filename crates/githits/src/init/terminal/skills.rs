@@ -52,7 +52,7 @@ pub(super) async fn run(
         guidance: None,
         auth: Auth::NotApplicable,
     };
-    let plan = guidance::Plan::new(&selected, options.scope, result.base(paths), true);
+    let plan = guidance::Plan::new(&selected, options.scope, paths, true);
     let current = plan.current();
     if !current {
         ui.heading("Review and confirm");

@@ -9,7 +9,6 @@ pub(in crate::init) enum Recovery {
     Retry,
     InlineCheck,
     Check(String),
-    Pi(String),
 }
 
 pub(in crate::init) struct Printer {
@@ -71,15 +70,7 @@ impl Printer {
                 Recovery::Manual | Recovery::Verify | Recovery::Retry | Recovery::InlineCheck => {
                     continue;
                 }
-                Recovery::Check(text) => text.clone(),
-                Recovery::Pi(binary) => {
-                    let pi = pi_executable(binary);
-                    lines.push(format!(
-                        "      {}",
-                        self.command(&format!("{pi} remove npm:pi-mcp-adapter"))
-                    ));
-                    format!("Check that `{pi} list` no longer shows it under User packages")
-                }
+                Recovery::Check(text) => text,
             };
             let end = if problems.len() == 1 {
                 ", then run this again:"
@@ -200,30 +191,34 @@ impl Printer {
         println!();
     }
 
-    /// Entries are `(id, name, plugin)`; plugins own sign-in.
-    fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str, bool)>) -> bool {
+    /// Entries are `(id, name, plugin, sign_in)`. Plugins own sign-in, and
+    /// `sign_in` replaces the host's standard step.
+    fn remote<'a>(
+        &self,
+        entries: impl Iterator<Item = (&'a str, &'a str, bool, Option<&'a str>)>,
+    ) -> bool {
         self.remote_with_login(entries, None, true)
     }
 
     fn remote_with_login<'a>(
         &self,
-        entries: impl Iterator<Item = (&'a str, &'a str, bool)>,
+        entries: impl Iterator<Item = (&'a str, &'a str, bool, Option<&'a str>)>,
         claude_login: Option<&str>,
         leading_blank: bool,
     ) -> bool {
         let entries: Vec<_> = entries
-            .map(|(id, name, plugin)| {
+            .map(|(id, name, plugin, sign_in)| {
                 let target = if id == "codex-cli" && plugin {
                     "ChatGPT"
                 } else {
                     name
                 };
-                (id, target, plugin)
+                (id, target, plugin, sign_in)
             })
             .collect();
         let target = match entries.as_slice() {
             [] => return false,
-            [(_, name, _)] => *name,
+            [(_, name, ..)] => *name,
             _ => "each tool",
         };
         if leading_blank {
@@ -231,7 +226,7 @@ impl Printer {
         }
         self.prose(&format!("  Complete sign-in in {target}:"));
         println!();
-        for &(id, name, plugin) in &entries {
+        for &(id, name, plugin, sign_in) in &entries {
             if entries.len() > 1 {
                 if self.depth > 0 {
                     println!("  \x1b[1m{}\x1b[0m", name);
@@ -250,7 +245,7 @@ impl Printer {
             {
                 println!("    {}", self.command(cmd));
             } else {
-                let instruction = action(id, name);
+                let instruction = sign_in.map_or_else(|| action(id, name), str::to_owned);
                 if let Some(cmd) = instruction
                     .strip_prefix("Run `")
                     .and_then(|s| s.strip_suffix("`."))
@@ -429,7 +424,7 @@ pub(in crate::init) fn text(catalog: &Catalog, entries: &[Entry<'_>], options: O
         entries
             .iter()
             .filter(|e| e.status == "already_configured" && e.transport == Some("http"))
-            .map(|e| (e.id, e.name, e.plugin)),
+            .map(|e| (e.id, e.name, e.plugin, e.sign_in.as_deref())),
     ) {
         p.troubleshooting();
     }
@@ -538,26 +533,6 @@ pub(in crate::init) fn wrap_validation(catalog: &Catalog, text: &str) -> String 
     let mut printer = Printer::new(catalog, true);
     printer.width = 80;
     printer.wrap(text).join("\n")
-}
-
-pub(in crate::init) fn pi_unchecked(binary: &str, settings: Option<&str>) -> (String, Recovery) {
-    let command = pi_executable(binary);
-    let (reason, recovery) = if let Some(path) = settings {
-        (
-            format!(
-                "Pi could not read `{path}`. GitHits left the pi-mcp-adapter package unchanged."
-            ),
-            format!("Fix the file and run `{command} list` to check it"),
-        )
-    } else {
-        (
-            format!(
-                "Pi: Could not check the pi-mcp-adapter package because `{command} list` failed. GitHits left the package unchanged."
-            ),
-            format!("Run `{command} list` to see the error"),
-        )
-    };
-    (reason, Recovery::Check(recovery))
 }
 
 mod install;

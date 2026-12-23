@@ -1709,7 +1709,7 @@ describe("native hosted route regressions", () => {
     });
     const p = f.json();
     expect(p.instructions.join(" ")).toContain(
-      "changing it affects both tools",
+      "Changes affect every tool using it",
     );
     expect(
       p.agents.find((agent: { id: string }) => agent.id === "claude-code")
@@ -1725,7 +1725,7 @@ describe("native hosted route regressions", () => {
     });
     await f.run({ remote: true, project: true, guidance: false });
     expect(review.replace(/\s+/g, " ")).toContain(
-      "changing it affects both tools",
+      "Changes affect every tool using it",
     );
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     expect(JSON.parse(f.files["/repo/.mcp.json"]!).mcpServers.GitHits).toEqual({

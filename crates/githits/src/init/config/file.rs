@@ -28,6 +28,7 @@ pub enum Error {
     Read(io::Error),
     InvalidUtf8,
     Duplicates(Vec<String>),
+    Locations(PathBuf),
     NonExactAlias(String),
     InvalidConfig(Option<String>),
     Disabled,
@@ -116,6 +117,9 @@ fn replace(target: &Path, content: &str, existed: bool) -> io::Result<()> {
 /// Removal owns matching keys even when the entry itself is malformed.
 /// Validate the surrounding document before offering it. Execution re-reads it.
 pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
     let bytes = match fs::read(&route.path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -152,6 +156,9 @@ pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
 }
 
 pub fn execute(route: &Route<'_>, action: Action, mode: super::Selection) -> Result<Change, Error> {
+    if let Some(other) = &route.conflicting_path {
+        return Err(Error::Locations(other.clone()));
+    }
     let installing = action == Action::Install;
     if route.method == Method::Cli || (installing && route.directory_url.is_some()) {
         return Err(Error::Unsupported);

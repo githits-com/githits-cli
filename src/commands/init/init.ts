@@ -63,15 +63,13 @@ import {
   GITHITS_MCP_INVOCATION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
-  getPiAgentDir,
   hostPluginReason,
   type InitSetupMode,
   type InitSetupScope,
   type ManagedBlockSetup,
-  PI_GLOBAL_SETTINGS_WARNING,
-  type PiInspectionFailure,
+  piNativeConfig,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
-  relativeCodexHome,
+  resolveConfigLocation,
   type ScanProgress,
   type ScanResult,
   type SetupConfig,
@@ -79,8 +77,10 @@ import {
   type SkillSetup,
   scanAgents,
   userConfigFile,
+  userConfigPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
+import { relativeCodexHome } from "./config-homes.js";
 import {
   GITHITS_CLI_GUIDANCE_BLOCK,
   GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
@@ -90,7 +90,6 @@ import {
   GITHITS_SKILL_CATALOG,
   GITHITS_SKILL_SOURCE_PATHS,
   GITHITS_VSCODE_INSTRUCTIONS_HEADER,
-  GUIDANCE_INSTRUCTIONS,
   GUIDANCE_SKILL_TARGETS,
   getSkillFilePaths,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
@@ -100,6 +99,7 @@ import {
   containsGuidance,
   partitionGuidance,
   removableSkillFiles,
+  resolveGuidanceInstructionPath,
   unprotectedGuidance,
 } from "./guidance-paths.js";
 import { runHostAuthentication } from "./host-auth.js";
@@ -112,9 +112,6 @@ import {
   formatCliCommand,
   formatConfigPath,
   formatPiExecutable,
-  formatPiInspectionFailure,
-  formatPiInspectionSummary,
-  formatPiRemovalRecovery,
   type RemovalRecovery,
   renderChangeRows,
   type SetupChange,
@@ -127,7 +124,6 @@ import {
   executeCliSetup,
   executeCliUninstall,
   executeCompositeSetup,
-  executeCompositeUninstall,
   executeConfigFileSetup,
   executeConfigFileUninstall,
   executeManagedBlockSetup,
@@ -288,7 +284,6 @@ interface StagedDetection {
 
 /** Tracks per-agent uninstall outcome for the summary */
 interface AgentUninstallOutcome {
-  piRecovery?: string;
   checkRecovery?: "before" | "after" | "listed" | RemovalRecovery;
   invalidUtf8?: boolean;
   id: string;
@@ -322,8 +317,6 @@ type UninstallInspectionResult =
       status: "failed";
       message: string;
       invalidUtf8?: boolean;
-      verifiedFile?: ConfigFileSetup;
-      piFailure?: PiInspectionFailure;
     };
 
 interface UninstallScanResult {
@@ -454,23 +447,6 @@ function getLegacyProjectSetupStatePath(
     "init",
     "project-setup.json",
   );
-}
-
-function getPiConfigFileUninstall(
-  agent: AgentDefinition,
-  fileSystemService: FileSystemService,
-): ConfigFileSetup | null {
-  if (agent.id !== "pi") {
-    return null;
-  }
-  const uninstallConfig = agent.getUninstallConfig?.(fileSystemService);
-  if (uninstallConfig?.method !== "composite") {
-    return null;
-  }
-  const configStep = uninstallConfig.steps
-    .map(({ step }) => step)
-    .find((step): step is ConfigFileSetup => step.method === "config-file");
-  return configStep ?? null;
 }
 
 /** Style a CLI command so it stands out from surrounding text. */
@@ -1226,15 +1202,15 @@ function getInstructionTargetSetup(
   scope: InitSetupScope,
   variant: GuidanceBlockVariant = "mcp",
 ): ManagedBlockSetup | null {
-  const target = GUIDANCE_INSTRUCTIONS[agentId]?.[scope];
-  if (!target) return null;
-  const base =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
+  const targetPath = resolveGuidanceInstructionPath(
+    agentId,
+    scope,
+    fileSystemService,
+  );
+  if (!targetPath) return null;
   const cli = variant === "cli";
   return getGuidanceManagedBlock(
-    fileSystemService.joinPath(base, ...target.split("/")),
+    targetPath,
     scope === "user" && agentId === "vscode"
       ? cli
         ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
@@ -3471,9 +3447,14 @@ async function sharedUninstallEntry(
   const resolve = (path: string): Promise<string> =>
     fs.realpath(path).catch(() => path);
   const users = await Promise.all(
-    retained.map(async (agent) => {
+    retained.flatMap((agent) => {
       const setup = userConfigFile(agent, fs);
-      return { name: agent.name, setup, path: await resolve(setup.configPath) };
+      return Array.from(userConfigPaths(agent, fs), async (configPath) => ({
+        name: agent.name,
+        setup,
+        configPath,
+        path: await resolve(configPath),
+      }));
     }),
   );
   for (const { name, setup } of selected) {
@@ -3489,7 +3470,7 @@ async function sharedUninstallEntry(
         selected: name,
         retained: other.name,
         path,
-        userPath: other.setup.configPath,
+        userPath: other.configPath,
       };
   }
 }
@@ -3512,17 +3493,32 @@ function rejectUninstall(
 async function getProjectUninstallPlan(
   fileSystemService: FileSystemService,
 ): Promise<ProjectUninstallPlan> {
-  const seenConfig = new Set<string>();
+  const seenConfig = new Map<string, ConfigFileSetup>();
   const plan: ProjectUninstallPlan = {
     configRemovals: [],
   };
   for (const agent of agentDefinitions) {
     const setup = getAgentSetupConfig(agent, fileSystemService, "project");
     if (!setup) continue;
-    for (const configSetup of getConfigFileSetups(setup)) {
+    const files = getConfigFileSetups(setup);
+    // Pi's file depends on whether it used pi-mcp-adapter at setup time.
+    if (agent.id === "pi")
+      files.push(piNativeConfig(fileSystemService, "project"));
+    for (const file of files) {
+      const configSetup = await resolveConfigLocation(
+        agent.id,
+        fileSystemService,
+        "project",
+        file,
+      );
       const key = `${configSetup.configPath}\0${configSetup.serversKey}\0${configSetup.serverName.toLowerCase()}`;
-      if (seenConfig.has(key)) continue;
-      seenConfig.add(key);
+      // A later consumer of the same entry may know about a conflicting file.
+      const existing = seenConfig.get(key);
+      if (existing) {
+        existing.conflictingPath ??= configSetup.conflictingPath;
+        continue;
+      }
+      seenConfig.set(key, configSetup);
       plan.configRemovals.push({ name: agent.name, setup: configSetup });
     }
   }
@@ -4040,9 +4036,7 @@ function uninstallOutcomeRows(
           ? "still configured"
           : outcome.checkRecovery
             ? "could not confirm removal"
-            : outcome.piRecovery
-              ? "pi-mcp-adapter left unchanged"
-              : (outcome.message ?? "uninstall failed"),
+            : (outcome.message ?? "uninstall failed"),
     });
   } else if (rows.length === 0) {
     rows.push({
@@ -4122,55 +4116,13 @@ async function uninstallSelectedAgents(
           ? await executeConfigFileUninstall(uninstallConfig, fileSystemService)
           : uninstallConfig.method === "skill"
             ? await executeSkillUninstall(uninstallConfig, fileSystemService)
-            : uninstallConfig.method === "managed-block"
-              ? await executeManagedBlockUninstall(
-                  uninstallConfig,
-                  fileSystemService,
-                )
-              : await executeCompositeUninstall(
-                  uninstallConfig,
-                  fileSystemService,
-                  execService,
-                );
+            : await executeManagedBlockUninstall(
+                uninstallConfig,
+                fileSystemService,
+              );
 
     let checkRecovery: AgentUninstallOutcome["checkRecovery"];
-    const inspectionFailure = agent.resolvedUninstallConfig?.inspectionFailure;
-    if (inspectionFailure) {
-      const reason = result.status === "failed" ? `${result.message} ` : "";
-      result = {
-        ...result,
-        status: "failed",
-        message: `${reason}${inspectionFailure.message}`,
-      };
-    } else if (
-      !agent.skipUninstallVerification &&
-      result.status !== "failed" &&
-      setupConfig.method === "composite" &&
-      uninstallConfig.method === "composite"
-    ) {
-      const check = await inspectCompositeRemoval(
-        agent,
-        setupConfig,
-        fileSystemService,
-        execService,
-      );
-      if (check.status !== "not_configured") {
-        if (check.status === "configured") checkRecovery = check.recovery;
-        if (check.status === "probe_failed" && check.piFailure)
-          checkRecovery = "listed";
-        result = {
-          ...result,
-          status: "failed",
-          invalidUtf8: check.status === "probe_failed" && check.invalidUtf8,
-          message:
-            check.status === "probe_failed"
-              ? check.piFailure
-                ? check.message
-                : `Could not confirm GitHits removal from ${agent.name}. ${check.message}`
-              : check.message,
-        };
-      }
-    } else if (
+    if (
       // A CLI can report absence while its effective settings still list GitHits.
       (result.status === "removed" ||
         (uninstallConfig.method === "cli" &&
@@ -4201,7 +4153,6 @@ async function uninstallSelectedAgents(
       status: result.status,
       message: result.status === "failed" ? result.message : undefined,
       invalidUtf8: result.invalidUtf8,
-      piRecovery: inspectionFailure?.recovery,
       checkRecovery,
       warnings: result.warnings,
       changes: result.changes,
@@ -4293,7 +4244,10 @@ async function removeUserMcp(
   const shared = await sharedUninstallEntry(
     toRemove.map((agent) => ({
       name: agent.name,
-      setup: userConfigFile(agent, fileSystemService),
+      setup:
+        agent.resolvedSetupConfig?.method === "config-file"
+          ? agent.resolvedSetupConfig
+          : userConfigFile(agent, fileSystemService),
     })),
     options.yes
       ? []
@@ -4401,8 +4355,7 @@ async function removeUserMcp(
     );
     const sharedRetry =
       guidanceFailed ||
-      outcomes.filter((o) => o.checkRecovery || o.piRecovery || o.invalidUtf8)
-        .length > 1;
+      outcomes.filter((o) => o.checkRecovery || o.invalidUtf8).length > 1;
     for (const outcome of outcomes.filter((o) => o.status === "failed")) {
       const recovery = outcome.invalidUtf8
         ? sharedRetry
@@ -4422,9 +4375,8 @@ async function removeUserMcp(
             )
           : detail;
       if (typeof outcome.checkRecovery === "object") {
-        const { command, check } = outcome.checkRecovery;
+        const { check } = outcome.checkRecovery;
         printInitProse(`    - ${message}`);
-        if (command) console.log(`        ${command}`);
         printInitProse(
           `      ${check}${sharedRetry ? "." : ", then run this again:"}`,
         );
@@ -4437,14 +4389,6 @@ async function removeUserMcp(
             : ", then run uninstall again:";
         printInitProse(`    - ${message}${next}`);
         if (!sharedRetry) console.log(`\n        ${retry}`);
-      } else if (outcome.piRecovery) {
-        console.log(
-          formatPiInspectionSummary(
-            { message, recovery: outcome.piRecovery },
-            sharedRetry ? undefined : retry,
-            process.stdout.columns,
-          ),
-        );
       } else if (guidanceFailed) {
         printInitProse(
           `    - ${outcome.name}: ${message.replace(/, then run uninstall again\.$/, ".")}${recovery}`,
@@ -5529,6 +5473,25 @@ async function verifyAgentUnconfigured(
   message?: string;
   checkRecovery?: AgentUninstallOutcome["checkRecovery"];
 }> {
+  // Removal only edits Pi's file, so confirming it needs no Pi command.
+  if (agent.id === "pi") {
+    const config = userConfigFile(agent, fileSystemService);
+    const check = await getConfigUninstallCheckStatus(
+      config,
+      fileSystemService,
+    );
+    if (check.status === "not_configured") return { ok: true };
+    return {
+      ok: false,
+      message:
+        check.status === "failed"
+          ? `Could not confirm GitHits removal from Pi. ${check.message}`
+          : "Pi still lists GitHits after removal.",
+      checkRecovery: {
+        check: `Check ${setupConfigPaths(config, fileSystemService).join(", ")} for the GitHits entry`,
+      },
+    };
+  }
   const postCheck = await scanAgents([agent], fileSystemService, execService);
   const checkedAgent = [
     ...postCheck.alreadyConfigured,
@@ -5589,25 +5552,9 @@ async function inspectSetupForUninstall(
         message: `${agent.name} does not have a verified uninstall check.`,
       };
     }
-    // Keep only the reason from this check. Pi may include private settings in stderr.
-    let settingsFailed = false;
     const check = config.check;
-    const evaluate =
-      check.kind === "command" && agent.id === "pi"
-        ? check.evaluateResult
-        : undefined;
     const checkStatus = await dispatchSetupCheck(
-      check.kind === "command" && evaluate
-        ? {
-            ...check,
-            evaluateResult(result) {
-              settingsFailed = result.stderr.includes(
-                PI_GLOBAL_SETTINGS_WARNING,
-              );
-              return evaluate(result);
-            },
-          }
-        : check,
+      check,
       fileSystemService,
       execService,
     );
@@ -5622,21 +5569,6 @@ async function inspectSetupForUninstall(
     return {
       status: "failed",
       message: checkFailure(agent, fileSystemService, "uninstall", check),
-      piFailure:
-        agent.id === "pi" && check.kind === "command"
-          ? formatPiInspectionFailure(
-              check.command,
-              settingsFailed
-                ? formatConfigPath(
-                    fileSystemService.joinPath(
-                      getPiAgentDir(fileSystemService),
-                      "settings.json",
-                    ),
-                    fileSystemService,
-                  )
-                : undefined,
-            )
-          : undefined,
     };
   }
 
@@ -5644,65 +5576,9 @@ async function inspectSetupForUninstall(
     return "not_configured";
   }
 
-  const result = await inspectCompositeRemoval(
-    agent,
-    config,
-    fileSystemService,
-    execService,
-  );
-  return result.status === "probe_failed"
-    ? { ...result, status: "failed" }
-    : result.status;
-}
-
-/** Setup requires every part. Removal is complete only when all parts are absent. */
-export async function inspectCompositeRemoval(
-  agent: AgentDefinition,
-  config: CompositeSetup,
-  fs: FileSystemService,
-  exec: ExecService,
-): Promise<
-  | { status: "not_configured" }
-  | { status: "configured"; message: string; recovery: RemovalRecovery }
-  | {
-      status: "probe_failed";
-      message: string;
-      invalidUtf8?: boolean;
-      verifiedFile?: ConfigFileSetup;
-      piFailure?: PiInspectionFailure;
-    }
-> {
-  let remaining: SetupStep | undefined;
-  let verifiedFile: ConfigFileSetup | undefined;
-  let failure:
-    | Extract<UninstallInspectionResult, { status: "failed" }>
-    | undefined;
-  for (const step of config.steps) {
-    const check = await inspectSetupForUninstall(agent, step, fs, exec);
-    if (typeof check === "object") failure ??= check;
-    if (check === "configured") {
-      remaining ??= step;
-      if (step.method === "config-file") verifiedFile = step;
-    }
-  }
-  if (failure) return { ...failure, status: "probe_failed", verifiedFile };
-  if (!remaining) return { status: "not_configured" };
-  if (remaining.method === "cli" && remaining.check?.kind === "command") {
-    return {
-      status: "configured",
-      message: "Pi still lists pi-mcp-adapter under User packages. Remove it:",
-      recovery: formatPiRemovalRecovery(
-        remaining.check.command,
-        process.platform,
-      ),
-    };
-  }
   return {
-    status: "configured",
-    message: "Pi is still configured.",
-    recovery: {
-      check: `Check ${setupConfigPaths(config, fs).join(", ")}`,
-    },
+    status: "failed",
+    message: `${agent.name} does not have a verified uninstall check.`,
   };
 }
 
@@ -5759,21 +5635,12 @@ async function scanAgentsForUninstall(
       result.configured.push(agent);
     } else if (check === "not_configured") {
       result.notConfigured.push(agent);
-    } else if (check.piFailure && check.verifiedFile) {
-      result.configured.push({
-        ...agent,
-        resolvedUninstallConfig: {
-          ...check.verifiedFile,
-          inspectionFailure: check.piFailure,
-        },
-      });
     } else {
       result.failed.push({
         id: agent.id,
         name: agent.name,
         status: "failed",
-        message: check.piFailure?.message ?? check.message,
-        piRecovery: check.piFailure?.recovery,
+        message: check.message,
         checkRecovery:
           config.method === "cli" && !agent.resolvedFileError
             ? "before"
@@ -5784,21 +5651,18 @@ async function scanAgentsForUninstall(
   }
 
   for (const agent of setupScan.notDetected) {
-    const piConfigUninstall = getPiConfigFileUninstall(
-      agent,
-      fileSystemService,
-    );
-    if (!piConfigUninstall) {
-      continue;
-    }
+    // Remote Codex setup owns a direct TOML entry even after the binary disappears.
+    // Pi setup also leaves its entry in a file.
+    if (agent.id !== "codex-cli" && agent.id !== "pi") continue;
+    const config = userConfigFile(agent, fileSystemService);
     const check = await getConfigUninstallCheckStatus(
-      piConfigUninstall,
+      config,
       fileSystemService,
     );
     if (check.status === "configured") {
       result.configured.push({
         ...agent,
-        resolvedUninstallConfig: piConfigUninstall,
+        resolvedUninstallConfig: config,
         skipUninstallVerification: true,
       });
     } else if (check.status === "failed") {

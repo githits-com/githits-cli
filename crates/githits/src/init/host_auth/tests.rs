@@ -275,6 +275,7 @@ mod unix {
                         file_error: None,
                         config_path: None,
                         plugin: None,
+                        pi_native: false,
                     },
                 );
             }
@@ -292,6 +293,7 @@ mod unix {
                 unconfirmed: false,
                 checked: None,
                 plugin: None,
+                sign_in: None,
                 reason: None,
             });
         }
@@ -378,6 +380,7 @@ async fn windows_shim_can_probe_and_decline_a_command() {
             file_error: None,
             config_path: None,
             plugin: None,
+            pi_native: false,
         },
     )]);
     for action in [Choice::Skip, Choice::Cancel] {

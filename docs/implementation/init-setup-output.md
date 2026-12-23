@@ -315,8 +315,7 @@ can be pasted as displayed. Both `q` and `qchat` use the same arguments.
 After a tool reports successful removal or says the entry was already absent,
 check its effective configuration again. If GitHits is still listed or the
 check fails, report incomplete removal and exit nonzero. Name each remaining
-entry and its check, then show one retry command for those entries. Keep the
-Pi adapter removal command separate from the check and the uninstall retry.
+entry and its check, then show one retry command for those entries.
 
 When `codex mcp remove githits` succeeds and prints exactly
 `No MCP server named 'githits' found.` on standard output, the command change

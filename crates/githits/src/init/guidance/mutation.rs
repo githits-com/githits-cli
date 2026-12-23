@@ -1,5 +1,5 @@
 use super::{Kind, Plan, Target, block, catalog_path, links};
-use crate::init::{Profile, Scope, config::file};
+use crate::init::{Paths, Profile, Scope, config::file};
 use crate::mcp_skill;
 use std::collections::HashSet;
 use std::fs;
@@ -121,28 +121,24 @@ impl Plan {
         }
     }
 
-    fn removal(ids: &[&str], scope: Scope, base: &Path) -> Vec<Target> {
+    fn removal(ids: &[&str], scope: Scope, paths: &Paths<'_>) -> Vec<Target> {
         let agents: Vec<_> = ids.iter().map(|&id| (id, Profile::Local)).collect();
-        let mut plan = Self::new(&agents, scope, base, false);
+        let mut plan = Self::new(&agents, scope, paths, false);
         plan.active.extend(plan.historical);
         plan.active
     }
 
-    pub(crate) fn has_removals(ids: &[&str], scope: Scope, base: &Path) -> bool {
-        Self::removal(ids, scope, base)
+    pub(crate) fn has_removals(ids: &[&str], scope: Scope, paths: &Paths<'_>) -> bool {
+        Self::removal(ids, scope, paths)
             .iter()
             .any(Target::needs_removal)
     }
 
     /// Return the kept links only if no project guidance requires consent.
-    pub(crate) fn kept_only(
-        ids: &[&str],
-        project: &Path,
-        home: &Path,
-    ) -> Option<Vec<(PathBuf, PathBuf)>> {
-        let protected = links::Protected::new(&Self::removal(ids, Scope::User, home));
+    pub(crate) fn kept_only(ids: &[&str], paths: &Paths<'_>) -> Option<Vec<(PathBuf, PathBuf)>> {
+        let protected = links::Protected::new(&Self::removal(ids, Scope::User, paths));
         let mut kept = Vec::new();
-        for target in Self::removal(ids, Scope::Project, project) {
+        for target in Self::removal(ids, Scope::Project, paths) {
             if let Some(pair) = protected.retained_by(&target) {
                 if target.has_guidance().unwrap_or(false) {
                     kept.push(pair);
@@ -154,12 +150,12 @@ impl Plan {
         Some(kept)
     }
 
-    pub(crate) fn uninstall_project(ids: &[&str], project: &Path, home: &Path) -> Outcome {
+    pub(crate) fn uninstall_project(ids: &[&str], paths: &Paths<'_>) -> Outcome {
         let mut result = Outcome::default();
         result.clean(
-            &Self::removal(ids, Scope::Project, project),
-            &Self::removal(ids, Scope::User, home),
-            &links::instruction_targets(Scope::Project, project),
+            &Self::removal(ids, Scope::Project, paths),
+            &Self::removal(ids, Scope::User, paths),
+            &links::instruction_targets(Scope::Project, paths),
         );
         result
     }
@@ -168,13 +164,13 @@ impl Plan {
         ids: &[&str],
         protected: &[&str],
         scope: Scope,
-        base: &Path,
+        paths: &Paths<'_>,
     ) -> Outcome {
         let mut result = Outcome::default();
         result.clean(
-            &Self::removal(ids, scope, base),
-            &Self::removal(protected, scope, base),
-            &links::instruction_targets(scope, base),
+            &Self::removal(ids, scope, paths),
+            &Self::removal(protected, scope, paths),
+            &links::instruction_targets(scope, paths),
         );
         result
     }

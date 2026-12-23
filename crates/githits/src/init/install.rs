@@ -225,6 +225,9 @@ pub(super) struct Agent<'a> {
     /// Host plugin that provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: Option<String>,
+    /// Sign-in step that replaces the host's standard one.
+    #[serde(skip)]
+    pub sign_in: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
@@ -437,6 +440,7 @@ pub(super) async fn install_agent<'a>(
         manual_action: None,
         checked: None,
         plugin: scan.plugin.clone(),
+        sign_in: scan.sign_in(),
         reason: None,
     };
     // The plugin owns the server: nothing to run, check or report as unchanged.
@@ -455,7 +459,7 @@ pub(super) async fn install_agent<'a>(
         return agent;
     }
     let route = catalog
-        .route(host, paths, options.scope, scan.profile)
+        .scanned_route(host, paths, options.scope, scan.profile, scan.pi_native)
         .expect("validated scope");
     agent.requested = scan.state != State::Checked(Check::Configured);
     let retry = options.command(Some(id));
@@ -489,10 +493,7 @@ pub(super) async fn install_agent<'a>(
         check_failure(&mut agent, paths, check, false, retry, json);
         return agent;
     }
-    let Some(plan) = catalog
-        .plan(id, paths, options.scope, scan, Action::Install)
-        .await
-    else {
+    let Some(plan) = catalog.plan(id, paths, options.scope, scan, Action::Install) else {
         let problem = report::disabled(&path);
         let suffix = if json { " --json" } else { "" };
         agent.status = Status::Failed;
@@ -615,10 +616,7 @@ pub(super) async fn install_agent<'a>(
             agent.retry = command;
             Some(message)
         }
-        Outcome::Absent
-        | Outcome::Removed
-        | Outcome::PiStillInstalled(_)
-        | Outcome::PiUnchecked { .. } => unreachable!("install"),
+        Outcome::Absent | Outcome::Removed => unreachable!("install"),
     };
     if agent.message.is_some() {
         agent.status = Status::Failed;
@@ -721,7 +719,7 @@ pub(super) fn apply_guidance(
     json: bool,
 ) {
     let options = result.options;
-    let plan = guidance::Plan::new(targets, options.scope, result.base(paths), false);
+    let plan = guidance::Plan::new(targets, options.scope, paths, false);
     let mut guidance = guidance(
         plan.install(),
         paths,
@@ -739,13 +737,8 @@ pub(super) fn apply_guidance(
     if guidance.status == Status::Skipped
         && result.agents.iter().any(|a| {
             a.conflict
-                && guidance::Plan::new(
-                    &[(a.id, scans[a.id].profile)],
-                    options.scope,
-                    result.base(paths),
-                    false,
-                )
-                .has_targets()
+                && guidance::Plan::new(&[(a.id, scans[a.id].profile)], options.scope, paths, false)
+                    .has_targets()
         })
     {
         guidance.message = report::CONFLICT_GUIDANCE.into();
@@ -845,6 +838,7 @@ mod tests {
             manual_action: None,
             checked: None,
             plugin: None,
+            sign_in: None,
             reason: None,
         }
     }

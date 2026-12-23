@@ -14,6 +14,7 @@ import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
 function shape(value: Record<string, unknown>): string {
   if ("lifecycle" in value) return "url" in value ? "PiHttp" : "Pi";
+  if (value.transport === "http") return "DevinHttp";
   if ("source" in value) return "Zed";
   if ("serverUrl" in value) return "ServerUrl";
   if ("httpUrl" in value) return "HttpUrl";

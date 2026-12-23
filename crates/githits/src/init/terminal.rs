@@ -234,6 +234,7 @@ async fn execute<'a>(
         .filter(|(_, scan)| scan.plugin.is_some())
         .map(|(&id, _)| id)
         .collect();
+    hosts.pi_sign_in = scans.get("pi").and_then(Scan::sign_in);
     let mut interrupted = false;
     if flow.guided && !flow.skip_login {
         hosts
@@ -281,7 +282,7 @@ fn shared_guidance(
         .filter(|e| e.guidance_status == "already_configured")
         .map(|e| (e.id, scans[e.id].profile))
         .collect();
-    guidance::owners(&configured, result.options.scope, base)
+    guidance::owners(&configured, result.options.scope, paths)
         .keys()
         .any(|path| path.starts_with(&shared))
 }

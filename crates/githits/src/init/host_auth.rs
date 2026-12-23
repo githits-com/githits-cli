@@ -23,6 +23,8 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
+    /// Sign-in step for Pi's built-in MCP client.
+    pub pi_sign_in: Option<String>,
     /// Hosts whose plugin owns sign-in.
     pub plugins: Vec<&'a str>,
 }
