@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  type PublisherClaims,
+  publisherClaimsSchema,
+} from "./advisory-publisher-claims.js";
+import {
   type AdvisoryResult,
   advisoryResultSchema,
   detailedAdvisoryResultSchema,
@@ -100,6 +104,7 @@ const group = z.object({
     registry: z.string().nullable(),
     ecosystem: z.string().nullable(),
   }),
+  publisherClaims: publisherClaimsSchema.optional(),
   sourceEvidence: source.nullable(),
   advisories: z.array(local),
 });
@@ -310,6 +315,7 @@ export interface LookupLocalAdvisory {
   contentSafety?: AdvisorySafety;
 }
 export interface LookupPackage {
+  publisherClaims?: PublisherClaims;
   package: { name: string; registry: string | null; ecosystem: string | null };
   sourceEvidence: LookupSourceEvidence | null;
   advisories: LookupLocalAdvisory[];

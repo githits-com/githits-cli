@@ -1,4 +1,5 @@
 import { PROJECT_FIELDS } from "./advisory-evidence.js";
+import { PUBLISHER_CLAIMS_FIELDS } from "./advisory-publisher-claims.js";
 import { advisoryResultFields } from "./advisory-result.js";
 import { OSV_SOURCE_DETAILS_FIELDS } from "./osv-source-details.js";
 
@@ -43,6 +44,7 @@ export function buildAdvisoryLookupQuery(
       affectedPackages(first: $first, after: $after) {
         entries {
           package { name registry ecosystem }
+          ${PUBLISHER_CLAIMS_FIELDS}
           sourceEvidence { ${source} }
           advisories { ${local} }
         }

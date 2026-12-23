@@ -203,7 +203,10 @@ export async function readAdvisoryReports(
         const page = next.affectedPackages;
         lookup.unknownDetails.push(
           ...next.unknownDetails
-            .filter((detail) => !page || detail.path)
+            .filter(
+              (detail) =>
+                !page || detail.path || detail.section === "AFFECTED_PACKAGES",
+            )
             .map((detail) =>
               detail.path
                 ? {
@@ -215,6 +218,13 @@ export async function readAdvisoryReports(
                     ],
                   }
                 : detail,
+            )
+            .filter(
+              (detail) =>
+                !lookup.unknownDetails.some(
+                  (previous) =>
+                    JSON.stringify(previous) === JSON.stringify(detail),
+                ),
             ),
         );
         if (!page) {
@@ -295,6 +305,8 @@ Examples:
 --json includes every package, source reference, coverage and recovery field,
 with up to ten normalized affected spans. affectedRanges and sourceFixVersions
 are independent lists, not index-aligned; a range boundary is not necessarily a fix.
+Package publisherClaims retain original statements, raw rules and bounds in both JSON modes.
+Text previews claims; --verbose shows every returned claim and rule.
 Use --verbose for source detail previews, vectors and original declarations.
 Use --verbose --json for complete returned source Markdown, schema version,
 related/upstream IDs, credits, package-less Git ranges, aliases and references. Verbose JSON uses zero-based

@@ -1,0 +1,492 @@
+[
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-address-history",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-address-history",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-address-latest",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-address-latest",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-aml",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-aml",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.2.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-block-data",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-block-data",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-blockchain-events",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-blockchain-events",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.5.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-blockchain-fees",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-blockchain-fees",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.5.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-broadcast",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-broadcast",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.5.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-contracts",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-contracts",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-hd-wallet",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-hd-wallet",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-market-data",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-market-data",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-prepare-transactions",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-prepare-transactions",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.5.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-simulate",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-simulate",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-transactions-data",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-transactions-data",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  },
+  {
+    "advisories": [],
+    "package": {
+      "ecosystem": "npm",
+      "name": "@cryptoapis-io/mcp-utils",
+      "registry": "npm"
+    },
+    "publisher_claims": {
+      "entries": [
+        {
+          "affected": {
+            "default_status": "unaffected",
+            "package_name": null,
+            "product": "@cryptoapis-io/mcp-utils",
+            "provider": "VulnCheck",
+            "version_rules": [
+              {
+                "changes": [],
+                "less_than": "0.4.0",
+                "less_than_or_equal": null,
+                "status": "affected",
+                "version": "0",
+                "version_type": "semver"
+              }
+            ]
+          },
+          "original_id": "CVE-2026-138026",
+          "source_publisher": "cve_list",
+          "url": "https://www.cve.org/CVERecord?id=CVE-2026-138026"
+        }
+      ],
+      "truncated": false
+    },
+    "source_evidence": null
+  }
+]
