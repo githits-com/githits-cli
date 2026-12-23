@@ -302,9 +302,16 @@ marketplace and `source.id` from the listing URL qualifies. The CLI's
 `pluginId` and name are different identifiers. Setup skips direct registration
 and points to ChatGPT for sign-in. Guidance remains a separate choice.
 
-An unsupported command, malformed result or five-second timeout falls back
-to direct setup, so a plugin that Codex cannot report may coexist with a direct
-entry. Project setup, explicit `--local`, staged installs for other agents,
+If the inventory takes longer than five seconds, detection reports
+`probe_failed` and excludes Codex from the suggested install IDs. An explicit
+install reports failure for Codex and skips its MCP and guidance writes.
+Other selected tools can still install, including any skills they share with
+Codex. Run `codex plugin list --marketplace openai-curated-remote` from
+your home folder with the same Codex profile, wait for it to finish, then
+retry setup. A retry checks the inventory
+again. An unsupported command, nonzero exit or malformed result still falls
+back to direct setup for compatibility with older clients.
+Project setup, explicit `--local`, staged installs for other agents,
 post-write verification and uninstall skip this lookup. GitHits never installs,
 enables or removes the plugin.
 

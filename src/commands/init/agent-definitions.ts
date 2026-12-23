@@ -9,7 +9,7 @@ import {
   parseClaudeUserMcpState,
   resolveClaudeUserConfigPath,
 } from "./claude-user-config.js";
-import { hasCodexGitHitsPlugin } from "./codex-plugin.js";
+import { checkCodexGitHitsPlugin } from "./codex-plugin.js";
 import {
   getAppDataPath,
   getClinePath,
@@ -312,7 +312,7 @@ export interface AgentDefinition {
   resolvedSetupCheckStatus?: SetupCheckStatus;
   /** File-specific recovery guidance captured during the same probe. */
   resolvedFileError?: FileProblem;
-  failedCheck?: FailedCheck;
+  failedCheck?: FailedCheck | { kind: "codex-plugin-timeout" };
   /** Returns CLI uninstall config when the agent cannot be removed via config editing. */
   getUninstallConfig?: (
     fs: FileSystemService,
@@ -1823,21 +1823,26 @@ async function scanSingleAgent(
     consultPlugins &&
     agent.id === "codex-cli" &&
     !scannedAgent.resolvedFileError &&
-    checkStatus === "not_configured" &&
-    (await hasCodexGitHitsPlugin(
+    checkStatus === "not_configured"
+  ) {
+    const plugin = await checkCodexGitHitsPlugin(
       execService,
       fs,
       process.env.CODEX_HOME ? getCodexHome(fs) : undefined,
-    ))
-  ) {
-    scannedAgent.mcpPlugin = "GitHits";
-    scannedAgent.setupProfile = "remote";
-    scannedAgent.mcpTransport = "http";
-    scannedAgent.remoteInstructions = [
-      "Open the GitHits plugin in ChatGPT and choose Connect if prompted.",
-      REMOTE_MCP_VERIFICATION_INSTRUCTION,
-    ];
-    checkStatus = "configured";
+    );
+    if (plugin === "timeout") {
+      scannedAgent.failedCheck = { kind: "codex-plugin-timeout" };
+      checkStatus = "probe_failed";
+    } else if (plugin === "configured") {
+      scannedAgent.mcpPlugin = "GitHits";
+      scannedAgent.setupProfile = "remote";
+      scannedAgent.mcpTransport = "http";
+      scannedAgent.remoteInstructions = [
+        "Open the GitHits plugin in ChatGPT and choose Connect if prompted.",
+        REMOTE_MCP_VERIFICATION_INSTRUCTION,
+      ];
+      checkStatus = "configured";
+    }
   }
   if (
     agent.id === "github-copilot-cli" &&

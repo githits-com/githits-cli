@@ -296,7 +296,7 @@ mod unix {
                 retry: None,
                 changes: None,
                 manual_action: None,
-                conflict: false,
+                blocks_guidance: false,
                 hosted: id != "cline",
                 requested: true,
                 unconfirmed: false,

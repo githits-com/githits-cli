@@ -34,9 +34,9 @@ def compare_init_paths(commands):
                 path.chmod(0o755)
                 return path
 
-            def run(*args, expected=0):
+            def run(*args, expected=0, timeout=30):
                 result = subprocess.run([*cli, *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
-                                        capture_output=True, timeout=30)
+                                        capture_output=True, timeout=timeout)
                 assert result.returncode == expected, (cli, args, result.stdout, result.stderr)
                 return result.stdout
 
@@ -87,6 +87,38 @@ def compare_init_paths(commands):
             gemini.unlink()
             codex = stub("codex")
 
+            # A slow marketplace must not turn a missing direct entry into a
+            # second GitHits connection. Keep both pipes open past the outer
+            # deadline to catch Windows shims whose children stall CLI exit.
+            if os.name == "nt":
+                # Keep the pipes silent. Periodic writes can unblock a pending
+                # read. Stop the fixture once the outer CLI exits, even if Node
+                # cancelled only the command wrapper.
+                slow_child = base / "slow_plugin.py"
+                slow_child.write_text(
+                    "import os, time\n"
+                    "for _ in range(200):\n"
+                    "    if not os.path.exists(__file__): break\n"
+                    "    time.sleep(0.1)\n"
+                )
+                codex.write_text(
+                    f'@echo off\nif "%~1"=="plugin" (cd /d "%SystemRoot%" & "{sys.executable}" -I "{slow_child}")\n'
+                )
+            else:
+                codex.write_text('#!/bin/sh\nif [ "$1" = plugin ]; then exec /bin/sleep 20; fi\n')
+            try:
+                slow = json.loads(run("init", "--install-agents", "codex-cli", "--remote", "--json",
+                                      expected=1, timeout=13))
+            finally:
+                if os.name == "nt":
+                    slow_child.unlink()
+            failure = slow["outcomes"][0]
+            assert failure["status"] == "failed" and failure["changes"] == [], slow
+            assert "Codex plugin check timed out" in failure["message"], slow
+            assert "--install-agents codex-cli" in failure["message"], slow
+            assert slow["guidance"]["status"] == "skipped" and not slow["remoteAuth"], slow
+            assert not (home / "codex/config.toml").exists() and not (home / "codex/AGENTS.md").exists()
+            stub("codex")
             run(*install)
             files = [
                 (home / "copilot/mcp-config.json", "mcpServers", {"type": "http", "url": url}),

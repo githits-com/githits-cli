@@ -213,7 +213,7 @@ pub(super) struct Agent<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manual_action: Option<Manual<'a>>,
     #[serde(skip)]
-    pub conflict: bool,
+    pub blocks_guidance: bool,
     #[serde(skip)]
     pub hosted: bool,
     #[serde(skip)]
@@ -372,12 +372,16 @@ fn check_failure(
     retry: String,
     json: bool,
 ) {
-    if let super::status::FailedCheck::File {
-        detail: Some(file::Diagnostic::Locations(_)),
-        ..
-    } = check
-    {
-        agent.conflict = true;
+    use super::status::FailedCheck;
+    if matches!(
+        check,
+        FailedCheck::CodexPluginTimeout { .. }
+            | FailedCheck::File {
+                detail: Some(file::Diagnostic::Locations(_)),
+                ..
+            }
+    ) {
+        agent.blocks_guidance = true;
     }
     let mut detail =
         report::check_failure(agent.name, paths, check, after.then_some(Action::Install));
@@ -444,7 +448,7 @@ async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
-        conflict: false,
+        blocks_guidance: false,
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -500,7 +504,7 @@ async fn install_agent<'a>(
     // Confirmation may have outlived the original file selection.
     let conflict = route.conflicting_path.clone().map(file::Error::Locations);
     if let Some(error) = scan.file_error.as_ref().or(conflict.as_ref()) {
-        agent.conflict = error.is_conflict();
+        agent.blocks_guidance = error.is_conflict();
         agent.status = Status::Failed;
         if conflict.is_some() || scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
@@ -510,7 +514,7 @@ async fn install_agent<'a>(
             error,
             paths,
             retry,
-            unchanged(agent.conflict),
+            unchanged(agent.blocks_guidance),
             json,
         );
         agent.message = Some(message);
@@ -618,8 +622,8 @@ async fn install_agent<'a>(
         }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
-            agent.conflict = error.is_conflict();
-            if !agent.conflict
+            agent.blocks_guidance = error.is_conflict();
+            if !agent.blocks_guidance
                 && route.method == Method::ConfigFile
                 && agent.changes.as_ref().is_some_and(Vec::is_empty)
             {
@@ -633,7 +637,7 @@ async fn install_agent<'a>(
             {
                 "The MCP configuration was left unchanged."
             } else {
-                unchanged(agent.conflict)
+                unchanged(agent.blocks_guidance)
             };
             let (message, command) =
                 file_failure(&route.path, &error, paths, retry, unchanged, json);
@@ -760,12 +764,22 @@ pub(super) fn apply_guidance(
     );
     if guidance.status == Status::Skipped
         && result.agents.iter().any(|a| {
-            a.conflict
+            a.blocks_guidance
                 && guidance::Plan::new(&[(a.id, scans[a.id].profile)], options.scope, paths, false)
                     .has_targets()
         })
     {
-        guidance.message = report::CONFLICT_GUIDANCE.into();
+        guidance.message = if result.agents.iter().any(|a| {
+            matches!(
+                scans[a.id].failed_check,
+                Some(super::status::FailedCheck::CodexPluginTimeout { .. })
+            )
+        }) {
+            report::PLUGIN_TIMEOUT_GUIDANCE
+        } else {
+            report::CONFLICT_GUIDANCE
+        }
+        .into();
     }
     result.guidance = Some(guidance);
 }
@@ -847,7 +861,7 @@ pub(super) async fn run(
     let targets: Vec<_> = result
         .agents
         .iter()
-        .filter(|a| a.manual_action.is_none() && !a.conflict)
+        .filter(|a| a.manual_action.is_none() && !a.blocks_guidance)
         .map(|a| (a.id, scans[a.id].profile))
         .collect();
     if options.guidance {
@@ -891,7 +905,7 @@ mod tests {
         Agent {
             id,
             name: id,
-            conflict: false,
+            blocks_guidance: false,
             hosted,
             requested: status != Status::AlreadyConfigured,
             unconfirmed: false,
