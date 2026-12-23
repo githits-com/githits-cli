@@ -30,14 +30,13 @@ def slow_windows_shim(shim, argument):
     try:
         yield
         # Windows denies deletion while the child holds this file. Require
-        # the child to have started. TypeScript lets a slow taskkill finish
-        # independently after bounding the CLI's wait.
-        for attempt in range(100):
+        # the child to have started and allow a short wait for termination.
+        for attempt in range(20):
             try:
                 marker.unlink()
                 break
             except PermissionError:
-                if attempt == 99:
+                if attempt == 19:
                     raise AssertionError(f"{shim.name} child survived probe timeout")
                 time.sleep(0.05)
     finally:

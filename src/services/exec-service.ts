@@ -148,27 +148,28 @@ export interface ExecService {
 async function stopWindowsProbe(child: ChildProcess): Promise<void> {
   const { pid } = child;
   if (!pid || child.exitCode !== null || child.signalCode !== null) return;
-  const killer = spawn(
-    windowsSystemTool("taskkill.exe"),
-    ["/PID", String(pid), "/T", "/F"],
-    { windowsHide: true, stdio: "ignore" },
-  );
   await new Promise<void>((resolve) => {
-    // Limit the caller's wait, but let a slow taskkill finish. Killing the
-    // launcher first would strand the children we are trying to stop.
-    const deadline = setTimeout(() => {
-      killer.unref();
-      child.unref();
-      resolve();
-    }, 3_000);
+    // Let setup resume after three seconds. Keep both processes referenced
+    // until taskkill exits or hits its own timeout: Node can terminate an
+    // unreferenced Windows child on exit, stranding the shim's children.
+    const deadline = setTimeout(resolve, 3_000);
     const finish = (): void => {
       clearTimeout(deadline);
       if (child.exitCode === null && child.signalCode === null)
         child.kill("SIGKILL");
       resolve();
     };
-    killer.once("error", finish);
-    killer.once("exit", finish);
+    try {
+      const killer = spawn(
+        windowsSystemTool("taskkill.exe"),
+        ["/PID", String(pid), "/T", "/F"],
+        { windowsHide: true, stdio: "ignore", timeout: 5_000 },
+      );
+      killer.once("error", finish);
+      killer.once("exit", finish);
+    } catch {
+      finish();
+    }
   });
 }
 

@@ -189,8 +189,9 @@ stdio can keep running after a successful probe. For executable discovery
 both clients call the system `where.exe` directly, avoiding a separate shell and job
 for every path lookup. TypeScript calls the system
 `taskkill.exe` with `/T /F` while the launcher is still running, allowing
-up to three seconds for cleanup. A slow cleanup can finish in the background.
-If the utility fails while the CLI is running, it stops the launcher directly.
+up to three seconds before resuming setup. The CLI waits up to two more
+seconds before exit so cleanup can finish. If the utility fails or reaches
+its five-second limit, the CLI stops the launcher directly.
 An already exited launcher or a restricted system can leave descendants
 running, so temporary directory cleanup remains best effort. Interactive
 sign-in commands keep their normal foreground process handling.
