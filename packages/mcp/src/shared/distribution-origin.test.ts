@@ -216,6 +216,8 @@ const VERIFIED_KERBEROS =
   "Verified distribution build: centos:7 krb5-libs 0:1.15.1-55.el7_9 (x86_64)";
 const DECLARED_KERBEROS =
   "The SBOM declares a member from centos package krb5-libs 1.15.1-55.el7_9. GitHits has not checked whether that package includes the fix.";
+const REFERENCE_KERBEROS =
+  "The SBOM declares centos package krb5-libs 1.15.1-55.el7_9 (publisher declaration)";
 
 function origin(overrides: Partial<DistributionOrigin>): DistributionOrigin {
   return {
@@ -651,11 +653,12 @@ describe("verbose distribution evidence (real dev records)", () => {
         expect(block.join(" ")).toContain(
           "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
         );
-        // The member's origins as the backend lists them: the member-level
-        // list keeps the declaration a verified build supersedes.
+        // The member's origins as the backend lists them: the assessment
+        // used the verified build, and the declaration is kept for reference.
         expect(block.join(" ").replace(/\s+/g, " ")).toContain(
-          `File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 (1.15.1) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS}`,
+          `File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 (1.15.1) ${VERIFIED_KERBEROS} ${REFERENCE_KERBEROS}`,
         );
+        expect(block.join(" ")).not.toContain("has not checked");
       }
     },
   );
@@ -707,6 +710,37 @@ describe("verbose distribution evidence (real dev records)", () => {
       "File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 (1.15.1)",
     );
   });
+
+  it.each([
+    ["verified and declared", [VERIFIED_KERBEROS, REFERENCE_KERBEROS]],
+    ["declared only", [DECLARED_KERBEROS]],
+    ["verified only", [VERIFIED_KERBEROS]],
+  ] as [string, string[]][])(
+    "labels a receipt member's %s origins from its own list",
+    (_, labels) => {
+      const value = receiptReport("psycopg2-binary@2.9.13");
+      value.security!.componentCoverage = [];
+      const keep: string[] = labels.map((label) =>
+        label === VERIFIED_KERBEROS ? "VERIFIED_BUILD" : "DECLARED_SBOM",
+      );
+      for (const advisory of value.security!.vulnerabilities ?? [])
+        for (const member of advisory.evidence?.[0]?.bundledArtifact?.members ??
+          [])
+          member.distributionOrigins = member.distributionOrigins?.filter((o) =>
+            keep.includes(o.evidenceKind),
+          );
+      const text = render(value, { verbose: true, scope: "non_affecting" });
+      const flat = text.replace(/\s+/g, " ");
+      // Every receipt lists its member's labels; details come once.
+      for (const label of labels) expect(count(flat, label)).toBe(6);
+      expect(count(flat, "has not checked")).toBe(
+        labels.includes(DECLARED_KERBEROS) ? 6 : 0,
+      );
+      expect(flat.includes("(publisher declaration)")).toBe(
+        labels.includes(REFERENCE_KERBEROS),
+      );
+    },
+  );
 
   it("lists no receipt in compact text", () => {
     const text = render(receiptReport("psycopg2-binary@2.9.13"), {
@@ -774,6 +808,7 @@ describe("vendor patch counts", () => {
   async function batch(
     value: VulnerabilityReport,
     surface: "cli" | "mcp",
+    verbose = false,
   ): Promise<string> {
     const security = value.security!;
     const service = createMockPackageIntelligenceService({
@@ -819,14 +854,38 @@ describe("vendor patch counts", () => {
     });
     const { output } = await renderVulnerabilityBatch(
       service,
-      prepareVulnerabilityBatch(["pypi:psycopg2-binary@2.9.13"], {}),
+      prepareVulnerabilityBatch(["pypi:psycopg2-binary@2.9.13"], { verbose }),
       { surface, width: 100 },
     );
     return output.replace(/\s+/g, " ");
   }
   const flat = (text: string) => text.replace(/\s+/g, " ");
+  const rowCaveat = (value: VulnerabilityReport, surface: "cli" | "mcp") =>
+    flat(render(value, { surface, verbose: true })).match(
+      /Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,
+    ) ?? [];
 
   for (const surface of ["cli", "mcp"] as const) {
+    it.each([
+      [
+        "partial",
+        ["Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files)."],
+      ],
+      ["unchecked", ["Vendor patches not checked for MIT Kerberos 1.15.1."]],
+      ["checked", []],
+      ["noRow", []],
+    ] as const)(
+      `${surface}: prints a verbose row's count as given (%s)`,
+      async (name, expected) => {
+        const value = kerberos(cases[name]);
+        expect(rowCaveat(value, surface)).toEqual([...expected]);
+        const lines = (await batch(value, surface, true)).match(
+          /Vendor patches not checked for MIT Kerberos.*?\.(?= |$)/g,
+        );
+        expect(lines ?? []).toEqual([...expected]);
+      },
+    );
+
     it(`${surface}: names the unchecked members the row counts`, async () => {
       const value = kerberos(cases.partial);
       expect(flat(render(value, { surface }))).toContain(

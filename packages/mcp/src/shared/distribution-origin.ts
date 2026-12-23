@@ -19,11 +19,28 @@ function subject(origin: DistributionOrigin): string {
 }
 
 /**
+ * Whether an evidence member's fix assessment used a verified build. Backend
+ * contract for `member.distributionOrigins`: when the list contains a
+ * `VERIFIED_BUILD`, the member's fix assessment used the verified build, and
+ * any `DECLARED_SBOM` in the same list is the publisher's declaration kept
+ * for reference. Only that one member's list is read.
+ */
+export function assessedWithVerifiedBuild(
+  memberOrigins: readonly DistributionOrigin[],
+): boolean {
+  return memberOrigins.some((origin) => kind(origin) === "VERIFIED_BUILD");
+}
+
+/**
  * One line naming the origin. A verified build names the authenticated
  * stream and architecture; a declaration says it is one, and that GitHits has
- * not checked the declared package for fixes.
+ * not checked the declared package for fixes, unless it is kept for
+ * `reference` beside the verified build an assessment used.
  */
-export function originLabel(origin: DistributionOrigin): string {
+export function originLabel(
+  origin: DistributionOrigin,
+  reference = false,
+): string {
   const architecture = origin.architecture ? ` (${origin.architecture})` : "";
   let label: string;
   switch (kind(origin)) {
@@ -31,7 +48,9 @@ export function originLabel(origin: DistributionOrigin): string {
       label = `Verified distribution build: ${subject(origin)}${architecture}`;
       break;
     case "DECLARED_SBOM":
-      label = `The SBOM declares a member from ${origin.stream ?? origin.distribution} package ${origin.packageName} ${origin.release}. GitHits has not checked whether that package includes the fix.`;
+      label = reference
+        ? `The SBOM declares ${origin.stream ?? origin.distribution} package ${origin.packageName} ${origin.release} (publisher declaration)`
+        : `The SBOM declares a member from ${origin.stream ?? origin.distribution} package ${origin.packageName} ${origin.release}. GitHits has not checked whether that package includes the fix.`;
       break;
     default:
       label = `Distribution origin (${origin.evidenceKind.toLowerCase().replaceAll("_", " ")}): ${subject(origin)}${architecture}`;
@@ -47,8 +66,11 @@ export function originLabel(origin: DistributionOrigin): string {
  */
 export function compactOriginLabels(
   origins: readonly DistributionOrigin[] | undefined,
+  reference = false,
 ): string[] {
-  return [...new Set((origins ?? []).map(originLabel))];
+  return [
+    ...new Set((origins ?? []).map((origin) => originLabel(origin, reference))),
+  ];
 }
 
 /** One version and platform of a component line. */
@@ -127,8 +149,9 @@ export function detailOriginLines(
   origins: readonly DistributionOrigin[] | undefined,
   indent: string,
   members?: readonly string[],
+  reference = false,
 ): string[] {
-  return originDetails(origins, indent, members, false);
+  return originDetails(origins, indent, members, false, reference);
 }
 
 /**
@@ -140,7 +163,7 @@ export function gapOriginLines(
   origins: readonly DistributionOrigin[] | undefined,
   indent: string,
 ): string[] {
-  return originDetails(origins, indent, undefined, true);
+  return originDetails(origins, indent, undefined, true, false);
 }
 
 function originDetails(
@@ -148,6 +171,7 @@ function originDetails(
   indent: string,
   members: readonly string[] | undefined,
   statedByMessage: boolean,
+  reference: boolean,
 ): string[] {
   const seen = new Set<string>();
   const distinct = (origins ?? []).filter((origin) => {
@@ -163,7 +187,7 @@ function originDetails(
   for (const origin of distinct) {
     if (headed)
       lines.push(
-        `${indent}${statedByMessage ? sanitizeTerminalText(`Origin: ${subject(origin)}${origin.architecture ? ` (${origin.architecture})` : ""}`) : originLabel(origin)}`,
+        `${indent}${statedByMessage ? sanitizeTerminalText(`Origin: ${subject(origin)}${origin.architecture ? ` (${origin.architecture})` : ""}`) : originLabel(origin, reference)}`,
       );
     const paths = new Set(origin.memberPaths);
     const repeats =

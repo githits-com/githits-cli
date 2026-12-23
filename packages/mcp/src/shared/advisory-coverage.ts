@@ -377,6 +377,22 @@ export function isFileRow(line: string): boolean {
 }
 
 /**
+ * The backend's count of a row's members whose vendor patches were not
+ * checked, as given: nothing when it counts none or is absent.
+ */
+function vendorPatchLines(
+  row: VulnerabilityComponentCoverage,
+  identity: string,
+): string[] {
+  const unchecked = row.uncheckedVendorPatchMemberCount;
+  const members = row.memberCount;
+  if (!unchecked || members === undefined) return [];
+  const files =
+    unchecked < members ? ` (${unchecked} of ${members} files)` : "";
+  return [`    Vendor patches not checked for ${identity}${files}.`];
+}
+
+/**
  * Wrap coverage text but keep every lookup row whole. A component reason's
  * summary continues under a hanging indent, beside its IDs.
  */
@@ -480,6 +496,7 @@ export function formatComponentCoverage(
           : compactOriginLabels(row.distributionOrigins).map(
               (label) => `    ${label}`,
             )),
+      ...(options.verbose ? vendorPatchLines(row, identity) : []),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {

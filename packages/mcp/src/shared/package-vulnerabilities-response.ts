@@ -74,6 +74,7 @@ import {
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import {
+  assessedWithVerifiedBuild,
   byScope,
   compactOriginLabels,
   coordinateKey,
@@ -3659,12 +3660,15 @@ function formatEvidenceLines(
         ? origins.filter((origin) => !originDetails.has(originKey(origin)))
         : [];
       for (const origin of fresh) originDetails?.add(originKey(origin));
+      // A declaration beside the verified build the assessment used is kept
+      // for reference, without the not-checked caveat.
+      const reference = assessedWithVerifiedBuild(origins);
       lines.push(
         `      File: ${escapeLineValue(member.path)} (${sanitizeIdentity(member.version)})`,
-        ...compactOriginLabels(originDetails ? listed : origins).map(
+        ...compactOriginLabels(originDetails ? listed : origins, reference).map(
           (label) => `        ${label}`,
         ),
-        ...detailOriginLines(fresh, "        ", [member.path]),
+        ...detailOriginLines(fresh, "        ", [member.path], reference),
       );
     }
   }
