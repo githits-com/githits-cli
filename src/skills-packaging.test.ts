@@ -210,6 +210,27 @@ describe("agent skills packaging", () => {
     ]);
   });
 
+  it("handles staged recovery before checking ordinary local sign-in", async () => {
+    const skill = await read(onboardingSkillPath);
+    const step =
+      skill
+        .split("6. Start GitHits sign-in/signup")[1]
+        ?.split("7. Verify setup")[0] ?? "";
+    const recovery = step.split("npx -y githits@latest auth status")[0] ?? "";
+    expectContainsAll(recovery, [
+      "`not_checked`",
+      "`auth.reason`",
+      "no `auth.command`",
+      "without asking for its value",
+      "skip login",
+      "`login --force`",
+      "stale",
+      "storage is writable",
+      "`login --force --no-browser`",
+    ]);
+    expect(step).toContain("Authenticated (token refreshed).");
+  });
+
   it("uses project-vs-user setup scope and structured choices instead of freeform IDs", async () => {
     const content = await read(onboardingSkillPath);
 

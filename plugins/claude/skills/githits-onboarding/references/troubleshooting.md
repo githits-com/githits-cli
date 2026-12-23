@@ -46,8 +46,10 @@ Use `--no-browser` only if browser launch failed or the environment is headless.
 ## Keychain Or Storage Failure
 
 If a refreshed sign-in could not be saved, the current request can still
-succeed. Report the warning and check local auth before the next request.
-Follow the main skill's sign-in approval steps before starting a new login.
+succeed. Report the warning. When staged setup recommends `login --force`,
+follow step 6 even if local auth still appears active. Keep `--force` when
+retrying with `--no-browser`. If setup reports a configuration error and
+provides no login command, wait for the user to fix the setting privately.
 
 If the CLI reports it cannot persist OAuth credentials, ask the user to unlock their system keychain and retry login.
 

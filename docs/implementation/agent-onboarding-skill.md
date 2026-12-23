@@ -96,6 +96,12 @@ The preferred setup path is:
 
 The skill classifies staged detection before review or authentication: no detected tools stop with installation guidance, unsupported-only project results offer user-level detection, and already-configured supported tools may continue to review and auth. Treat the emitted `suggestedCommand` as a suggestion: validate it against the documented command, detected IDs, and approved scope instead of executing returned shell strings verbatim. Staged commands include `--json` for structured outcomes; setup and verification preserve `guidanceRequested`, including `--no-guidance` for plain MCP. Structured install instructions distinguish intentional guidance opt-out, installed, already configured, unsupported/skipped, and failed outcomes. The selection model keeps MCP targets, guidance-repair targets, and reporting-only configured agents separate, so unselected agents are never retargeted. Guidance-only or historical-skill cleanup changes no MCP configuration and does not authenticate; an empty selection is a no-op. The skill still requires review acknowledgment before writing MCP config or launching browser OAuth. The review states that GitHits queries and public package, repository, and documentation targets are sent to GitHits services, explains local-workspace behavior, and says that only a new coding-agent session is needed after changes; the terminal and machine do not need restarting. Local login is not offered as a Grok Build readiness check because Grok Build owns the remote MCP OAuth session.
 
+For local sign-in, staged recovery takes precedence over a stale local
+session. An unsaved refresh requires approval for `login --force` after
+storage is writable. A `not_checked` result with a reason and no command
+calls for the reported recovery steps. Invalid settings are fixed privately. Ordinary
+sign-in still checks for an active session first.
+
 ## Project And User Setup Scope
 
 Recovery preserves the approved setup scope and sign-in authorization. Printed

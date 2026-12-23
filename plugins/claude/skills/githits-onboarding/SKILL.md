@@ -227,13 +227,11 @@ For Gemini CLI, user guidance follows the active `GEMINI_CLI_HOME` when set. Kee
 
 Login creates or connects the GitHits account. Start it only for the requested
 sign-in or local setup flow. Ask before launching browser OAuth unless the user
-already authorized that action, and skip login when `auth status` shows an
-active session. Allow the user to defer sign-in.
+already authorized that action. Allow the user to defer sign-in.
 
 Follow the staged `auth.status` for the targets being set up. Skip CLI login
 for `not_applicable`, guidance-only repair, or an unchanged local connection
-alongside hosted setup. Report any missing session separately. Check local
-auth for `required` or `not_checked` before offering sign-in. Use CLI login
+alongside hosted setup. Report any missing session separately. Use CLI login
 only for requested direct CLI or local stdio sign-in. For hosted connections
 (`managed_by_host` or `managed_by_cursor`), use the selected host's OAuth
 flow. Review per-host `remoteAuth` steps in mixed setups. Confirm each
@@ -241,7 +239,20 @@ sign-in command with the user before launching it. Interactive init offers
 guided sign-in for supported hosts. Keep unresolved steps for the user.
 For hosted-only setup, skip CLI login and proceed to host verification.
 
-Check auth state:
+Handle these staged results before checking local auth.
+
+- For `not_checked` with `auth.reason` and no `auth.command`, skip login.
+  Relay the recovery steps. For an invalid override, explain how to fix it
+  without asking for its value. Wait for the fix before retrying setup.
+  If the reason instead recommends `auth status`, use the check below.
+- If `required` returns `login --force`, the refreshed session could not be
+  saved. An authenticated status can be stale. Once credential storage is writable,
+  ask for approval to run `npx -y githits@0.49.0 login --force`. In a headless
+  session use `login --force --no-browser` with the same CLI. Keep the URL
+  checks below, then verify the new session in step 7.
+
+For ordinary local sign-in, including `required` or `not_checked` with a
+standard login command, check auth state:
 
 ```bash
 npx -y githits@0.49.0 auth status
