@@ -133,7 +133,7 @@ pub(super) async fn run(
         }
     }
     ui.start();
-    let scans = command::scan(catalog, paths, ui.options, |name| ui.progress(name)).await;
+    let scans = command::scan(catalog, paths, ui.options, None, |name| ui.progress(name)).await;
     execute(catalog, paths, &mut ui, &scans, flow, async |ui, target| {
         login(ui, flow, target).await
     })

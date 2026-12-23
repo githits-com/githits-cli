@@ -22,9 +22,13 @@ use std::{
 #[derive(clap::Args)]
 #[command(
     args_override_self = true,
-    after_help = "Choose user or project settings. Project removal leaves user settings and
-guidance intact. Use --keep-guidance to keep skills and instructions.
-Disconnect Claude connectors in Claude. Stored credentials remain until you run
+    after_help = "Choose user or project settings. Interactive removal keeps guidance used
+by other detected tools. With --yes, removal covers all tools in the chosen
+scope. Project removal leaves user settings and guidance intact.
+Cleanup covers all four skills even after hosted setup. Use --keep-guidance
+to keep skills and instructions. Claude Code and Codex plugins stay installed.
+Disconnect Claude connectors in Claude. Only legacy Desktop config is removed.
+Stored credentials remain until you run
   githits logout"
 )]
 pub(crate) struct UninstallArgs {
@@ -39,6 +43,9 @@ pub(crate) struct UninstallArgs {
     keep_guidance: bool,
     #[arg(long, hide = true)]
     pub(super) no_color: bool,
+    // Let clap finish handling flags, including help, before counting operands.
+    #[arg(hide = true)]
+    extra: Vec<String>,
 }
 
 pub(super) fn command(project: bool, yes: bool, keep_guidance: bool) -> String {
@@ -68,6 +75,16 @@ fn cancelled(printer: &Printer, error: Option<io::Error>) -> ExitCode {
 }
 
 impl UninstallArgs {
+    pub(crate) fn operand_error(&self, args: &[std::ffi::OsString]) -> Option<ExitCode> {
+        let count = self.extra.len();
+        (count > 0).then(|| {
+            super::command::invalid(
+                &format!("error: too many arguments for 'uninstall'. Expected 0 arguments but got {count}."),
+                args.iter().any(|arg| arg == "--json"),
+            )
+        })
+    }
+
     pub(super) fn command(&self, yes: bool) -> String {
         command(self.project, yes, self.keep_guidance)
     }

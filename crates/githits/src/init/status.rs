@@ -48,7 +48,7 @@ pub struct Scan {
     pub available: Option<Available>,
     pub file_error: Option<FileError>,
     pub config_path: Option<std::path::PathBuf>,
-    /// Enabled Claude Code plugin that already serves hosted GitHits MCP.
+    /// Enabled host plugin that already provides GitHits.
     pub plugin: Option<String>,
 }
 
@@ -107,11 +107,12 @@ impl Catalog {
         };
         // Reuse an enabled GitHits plugin unless --local asks for direct stdio.
         // Removal never consults plugins, so uninstall checks only its own entry.
-        if reuse_plugins
-            && id == "claude-code"
+        let consult_plugins = reuse_plugins
             && scope == Scope::User
             && action == Action::Install
-            && requested != Some(Profile::Local)
+            && requested != Some(Profile::Local);
+        if consult_plugins
+            && id == "claude-code"
             && let Some(binary) = available
                 .command
                 .as_deref()
@@ -231,6 +232,17 @@ impl Catalog {
             (Some(Check::NotConfigured), Check::Configured) => Check::NotConfigured,
             (_, check) => check,
         });
+        // A direct entry or diagnostic takes priority over the account plugin.
+        if consult_plugins
+            && id == "codex-cli"
+            && scan.file_error.is_none()
+            && scan.state == State::Checked(Check::NotConfigured)
+            && self.codex_plugin.enabled(host, paths).await
+        {
+            scan.plugin = Some("GitHits".into());
+            scan.profile = Profile::Remote;
+            scan.state = State::Checked(Check::Configured);
+        }
         scan
     }
 }
@@ -409,13 +421,55 @@ fn hosted_url(url: &str) -> bool {
 }
 
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
+    let args = ["mcp", "get", route.server_name, "--json"];
+    Some(codex_status(
+        &codex_probe(host, paths, &args, "check", 10_000).await?,
+    ))
+}
+
+impl super::CodexPlugin {
+    async fn enabled(&self, host: &Host, paths: &Paths<'_>) -> bool {
+        let args = [
+            "plugin",
+            "list",
+            "--marketplace",
+            &self.marketplace,
+            "--json",
+        ];
+        codex_probe(host, paths, &args, "plugin", 5_000)
+            .await
+            .is_some_and(|output| output.status.success() && self.matches_inventory(&output.stdout))
+    }
+
+    fn matches_inventory(&self, stdout: &[u8]) -> bool {
+        let Ok(value) = serde_json::from_slice::<Value>(stdout) else {
+            return false;
+        };
+        value["installed"].as_array().is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry["marketplaceName"] == self.marketplace
+                    && entry["source"]["source"] == "remote"
+                    && entry["source"]["id"] == self.source_id
+                    && entry["installed"] == true
+                    && entry["enabled"] == true
+            })
+        })
+    }
+}
+
+async fn codex_probe(
+    host: &Host,
+    paths: &Paths<'_>,
+    args: &[&str],
+    phase: &str,
+    timeout_ms: u64,
+) -> Option<Output> {
     let cwd = tempfile::Builder::new()
         .prefix("githits-init-probe-")
         .tempdir()
         .ok()?;
     let mut cmd = super::probe_command(host.binary.as_deref()?);
-    cmd.args(["mcp", "get", route.server_name, "--json"])
-        .current_dir(cwd.path());
+    cmd.args(args).current_dir(cwd.path());
     if let Some(home) = (paths.variable)("CODEX_HOME").filter(|s| !s.is_empty()) {
         cmd.env(
             "CODEX_HOME",
@@ -426,10 +480,10 @@ async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Chec
             },
         );
     }
-    let output = super::output("codex-cli", "check", cmd, 10_000).await;
+    let output = super::output("codex-cli", phase, cmd, timeout_ms).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
-    Some(codex_status(&output?))
+    output
 }
 
 fn codex_status(output: &Output) -> Check {
@@ -623,6 +677,30 @@ mod tests {
         assert!(super::windows_command_missing(&output));
         output.stderr = b"npm:pi-mcp-adapter@1.2.3".to_vec();
         assert_eq!(pi_status(&output, true, Scope::User), Configured);
+    }
+
+    #[test]
+    fn codex_requires_an_enabled_install_from_the_official_remote_source() {
+        let plugin = Catalog::load().codex_plugin;
+        let entry = serde_json::json!({
+            "marketplaceName": "openai-curated-remote",
+            "source": {"source":"remote","id":"plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"},
+            "installed": true, "enabled": true
+        });
+        let matches = |entry: &Value| {
+            let list = serde_json::json!({"installed":[null,entry]});
+            plugin.matches_inventory(list.to_string().as_bytes())
+        };
+        assert!(matches(&entry));
+        for field in ["enabled", "installed", "marketplaceName", "source"] {
+            let mut other = entry.clone();
+            other[field] = Value::Bool(false);
+            assert!(!matches(&other));
+        }
+        let mut other = entry;
+        other["source"]["id"] = Value::String("githits".into());
+        assert!(!matches(&other));
+        assert!(!plugin.matches_inventory(b"invalid"));
     }
 
     #[test]

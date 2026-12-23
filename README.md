@@ -94,6 +94,13 @@ With supporting guidance selected, remote setup installs `githits-mcp` and
 verified host guidance blocks; it
 preserves any additional CLI skills already installed.
 
+For ChatGPT or Codex, you can also open the
+[official GitHits plugin](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+and choose **Connect**. If Codex CLI reports that plugin as installed and
+enabled, user-level `githits init` reuses it when there is no direct GitHits
+entry. Project setup and explicit `--local` still use direct MCP. Manage the
+plugin separately in ChatGPT or Codex.
+
 Claude Desktop requires a manual directory handoff in either MCP profile:
 open [the GitHits connector in Claude](https://claude.ai/directory/githits)
 and choose **Connect** or **Install**. Init does not write Claude Desktop MCP
@@ -423,6 +430,16 @@ For project-local MCP config, run:
 ```sh
 npx githits@latest init --project
 ```
+
+To configure hosted MCP for Google Antigravity alone, run this from the
+project root. `--no-guidance` skips shared skills and instructions.
+
+```sh
+npx githits@latest init --project --install-agents google-antigravity --remote --no-guidance
+```
+
+This writes `.agents/mcp_config.json`. Start `agy` in the project and open
+[`/mcp`](https://antigravity.google/docs/mcp/?tab=cli) to sign in to GitHits.
 
 Project setup is available only for tools with verified project-local MCP
 support. The selected local or remote profile controls the generated MCP

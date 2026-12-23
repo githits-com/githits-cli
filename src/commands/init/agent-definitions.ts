@@ -9,6 +9,7 @@ import {
   parseClaudeUserMcpState,
   resolveClaudeUserConfigPath,
 } from "./claude-user-config.js";
+import { hasCodexGitHitsPlugin } from "./codex-plugin.js";
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import {
   combineSetupStatuses,
@@ -273,7 +274,7 @@ export interface AgentDefinition {
   remoteInstructions?: string[];
   preserveTransport?: boolean;
   /**
-   * Enabled Claude Code plugin that already serves hosted GitHits MCP. Init
+   * Enabled host plugin that already provides GitHits. Init
    * reuses it: no direct MCP entry, no native CLI sign-in, plugin untouched.
    */
   mcpPlugin?: string;
@@ -1084,10 +1085,10 @@ export interface ScanAgentsOptions {
   onProgress?: (progress: ScanProgress) => void;
   scope?: InitSetupScope;
   /**
-   * Consult Claude Code plugins (default). Post-setup verification turns this
-   * off: it checks the entry setup just wrote, as the native client does.
+   * Consult all hosts by default. Staged installs limit plugin queries to
+   * selected hosts. Post-setup verification checks the direct entry only.
    */
-  reusePlugins?: boolean;
+  reusePlugins?: boolean | readonly string[];
 }
 
 type AgentScanOutcome =
@@ -1206,8 +1207,9 @@ export async function detectAgentAvailability(
   return { detected, setupContext };
 }
 
-/** Why init leaves Claude Code to an enabled GitHits plugin. */
-export function claudePluginReason(plugin: string): string {
+/** Why init left the connection to an enabled host plugin. */
+export function hostPluginReason(id: string, plugin: string): string {
+  if (id === "codex-cli") return "The GitHits plugin is enabled in Codex CLI.";
   return `The ${plugin} Claude Code plugin provides the GitHits MCP server.`;
 }
 
@@ -1216,17 +1218,13 @@ export const CLAUDE_PLUGIN_AUTH_INSTRUCTION =
   "Open /mcp in Claude Code and authenticate the GitHits plugin server.";
 
 /**
- * Init reuses an enabled GitHits Claude Code plugin for user-level hosted MCP
+ * Init reuses an enabled GitHits plugin for user-level hosted MCP
  * unless `--local` explicitly requests direct stdio. Raw definitions (used by
  * uninstall) never reuse it, so uninstall verification checks only the
  * direct entry it removes.
  */
-function reusesClaudePlugin(
-  agent: AgentDefinition,
-  scope: InitSetupScope,
-): boolean {
+function allowsPlugin(agent: AgentDefinition, scope: InitSetupScope): boolean {
   return (
-    agent.id === "claude-code" &&
     scope === "user" &&
     agent.setupProfile !== undefined &&
     (agent.setupProfile === "remote" || agent.preserveTransport === true)
@@ -1269,7 +1267,8 @@ async function scanSingleAgent(
     };
   }
   const config = getAgentSetupConfig(agent, fs, scope, setupContext);
-  if (config && reusePlugins && reusesClaudePlugin(agent, scope)) {
+  const consultPlugins = reusePlugins && allowsPlugin(agent, scope);
+  if (config && consultPlugins && agent.id === "claude-code") {
     const plugin = await findClaudeGitHitsPlugin(
       execService,
       setupContext?.command ?? catalog.hosts["claude-code"].binary,
@@ -1509,6 +1508,28 @@ async function scanSingleAgent(
   }
   if (adapterStatus)
     checkStatus = combineSetupStatuses([adapterStatus, checkStatus]);
+  // Keep direct entries, migrations and diagnostics authoritative. Codex may
+  // contact its marketplace, so only ask for installed plugins on a miss.
+  if (
+    consultPlugins &&
+    agent.id === "codex-cli" &&
+    !scannedAgent.resolvedFileError &&
+    checkStatus === "not_configured" &&
+    (await hasCodexGitHitsPlugin(
+      execService,
+      fs,
+      process.env.CODEX_HOME ? getCodexHome(fs) : undefined,
+    ))
+  ) {
+    scannedAgent.mcpPlugin = "GitHits";
+    scannedAgent.setupProfile = "remote";
+    scannedAgent.mcpTransport = "http";
+    scannedAgent.remoteInstructions = [
+      "Open the GitHits plugin in ChatGPT and choose Connect if prompted.",
+      REMOTE_MCP_VERIFICATION_INSTRUCTION,
+    ];
+    checkStatus = "configured";
+  }
   scannedAgent.resolvedSetupCheckStatus = checkStatus;
   if (checkStatus === "configured") {
     traceInit(
@@ -1559,7 +1580,9 @@ export async function scanAgents(
         fs,
         execService,
         options.scope ?? "user",
-        options.reusePlugins ?? true,
+        typeof options.reusePlugins === "boolean"
+          ? options.reusePlugins
+          : (options.reusePlugins?.includes(agent.id) ?? true),
       ).then((outcome) => {
         completed += 1;
         options.onProgress?.({
@@ -1716,6 +1739,8 @@ function resolveInitAgent(
     cursor: `${CURSOR_MCP_UI_INSTRUCTION} If you use Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
     "codex-cli": "Run `codex mcp login githits`.",
     "gemini-cli": "Run `/mcp auth githits` in Gemini CLI.",
+    "google-antigravity":
+      "Open `/mcp` in agy or MCP settings in the Antigravity app and sign in to GitHits.",
     pi: "Run `/mcp-auth GitHits` in Pi.",
     opencode: "Run `opencode mcp auth GitHits`.",
     "kilo-code": "Run `kilo mcp auth GitHits`.",

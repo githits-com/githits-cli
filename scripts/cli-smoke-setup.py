@@ -341,6 +341,22 @@ def compare_init(commands):
             compare("--detect-agents " + flags)
             return json.loads(compare("--detect-agents --json " + flags))
 
+        before_version = snapshot()
+        for cli in commands:
+            # Native root --version includes the binary name. Both clients
+            # print just the version when invoked through setup or removal.
+            version = subprocess.check_output([*cli, "--version"], env=env, cwd=project).strip().removeprefix(b"githits ")
+            for command in ("init", "init uninstall", "uninstall"):
+                for flags in ("--version", "-V", "-Vy", "-Vh", "--bad -V", "--yes --version", "--port --version"):
+                    args = [*cli, *command.split(), *flags.split()]
+                    assert subprocess.check_output(args, env=env, cwd=project).strip() == version, args
+                    assert snapshot() == before_version, args
+            for command in ("init uninstall", "uninstall"):
+                help_text = subprocess.check_output([*cli, *command.split(), "extra", "--help"], env=env, cwd=project)
+                assert b"--keep-guidance" in help_text and b"diagnostic" not in help_text
+        for flags in ("-- --version", "-- --local --json", "uninstall -- --json", "--install-agents --json bad more"):
+            compare(flags)
+
         for flags in ("", "--project --local --no-guidance", "--yes", "-y --remote --project",
                       "--json", "--remote --local --json", "--yes --detect-agents",
                       "--detect-agents --install-agents cursor --json", "--install-agents",
@@ -671,7 +687,7 @@ fi
                 stub_pi_project(binaries)
             if scenario == "probe":
                 env["CODEX_HOME"] = ".codex-dev"
-            if scenario in ("probe", "codex", "verify-codex", "late-cursor"):
+            if scenario in ("probe", "codex", "verify-codex", "codex-missing", "late-cursor"):
                 stub = binaries / "codex"
                 stub.write_text("""#!/bin/sh
 if [ "$1" = --version ]; then echo "codex fixture"; exit 0; fi
@@ -688,6 +704,8 @@ fi
                     stub.write_text(stub.read_text().replace("then echo configured", """then echo '{private-sentinel' > "$HOME/.cursor/mcp.json"; echo configured"""))
                 if scenario == "verify-codex":
                     stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if [ -f "$HOME/installed" ]; then exit 2;'))
+                if scenario == "codex-missing":
+                    stub.write_text(stub.read_text().replace('if [ -f "$HOME/installed" ]; then', 'if false; then'))
                 stub.chmod(0o755)
             if scenario == "alternate-codex":
                 (home / ".codex").mkdir()
@@ -771,6 +789,28 @@ echo "$@" >> "$HOME/calls"
 if [ "$2" = add ]; then printf '\\377' > "$HOME/.claude.json"; fi
 exit 0
 """)
+                stub.chmod(0o755)
+            if scenario == "agy":
+                stub = binaries / ("agy.cmd" if os.name == "nt" else "agy")
+                stub.write_text("@exit /b 0\n" if os.name == "nt" else "#!/bin/sh\nexit 0\n")
+                stub.chmod(0o755)
+            if scenario in ("codex-plugin", "codex-project", "codex-disabled", "codex-link"):
+                if scenario == "codex-link":
+                    (home / ".codex").mkdir()
+                    (home / ".codex/config.toml").symlink_to("missing.toml")
+                listing = json.dumps({"installed": [{
+                    "marketplaceName": "openai-curated-remote", "enabled": scenario != "codex-disabled", "installed": True,
+                    "source": {"source": "remote", "id": "plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"},
+                }]})
+                stub = binaries / ("codex.cmd" if os.name == "nt" else "codex")
+                missing = "Error: No MCP server named 'githits' found."
+                if os.name == "nt":
+                    stub.write_text('@echo off\nif "%~1"=="--version" exit /b 0\n'
+                                    f'if "%~2"=="get" (echo {missing} & exit /b 1)\n'
+                                    f'if "%~1"=="plugin" echo {listing}\n')
+                else:
+                    stub.write_text(f'#!/bin/sh\nif [ "$2" = get ]; then echo "{missing}"; exit 1; fi\n'
+                                    f'if [ "$1" = plugin ]; then echo \'{listing}\'; fi\n')
                 stub.chmod(0o755)
             if scenario == "claude-plugin":
                 # An enabled plugin serves hosted GitHits; init must reuse it untouched.
@@ -885,6 +925,8 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         for tree in (home, cwd) for p in tree.rglob("*")}
             results = []
             runs = {"guidance": 3, "migrate": 3, "codex": 3, "adapter": 2, "key": 2, "adapter-key": 2, "local-alias": 2, "custom-alias": 2}
+            if scenario == "codex-plugin" and "--no-guidance" not in flags:
+                runs[scenario] = 2
             if scenario in ("alias-repair", "alias-legacy", "alias-add-failure", "alias-exists", "alias-vanished"):
                 runs[scenario] = 2
             for run in range(runs.get(scenario, 1)):
@@ -1069,6 +1111,38 @@ path.write_text(json.dumps({"mcpServers":servers}))
                     assert proc.stdout.count(b"Open a new coding agent session") == (1 if run == 0 else 0)
                     path = str(config.relative_to(base))
                     assert (before[path] == after[path]) == (scenario == "adapter" or run == 1)
+                if scenario == "agy":
+                    config = cwd / ".agents/mcp_config.json"
+                    assert b"`/mcp` in agy" in proc.stdout
+                    assert proc.returncode == 0 and json.loads(config.read_text()) == {
+                        "mcpServers": {"GitHits": {"serverUrl": "https://mcp.githits.com"}}}
+                    assert set(after) - set(before) == {str(p.relative_to(base)) for p in (config.parent, config)}
+                if scenario in ("codex-project", "codex-disabled"):
+                    assert proc.returncode == 0 and b"ChatGPT" not in proc.stdout
+                    assert "https://mcp.githits.com" in (selected / ".codex/config.toml").read_text()
+                if scenario == "codex-link" and "--remote" in flags:
+                    assert proc.returncode == 1 and before == after
+                    assert b"missing.toml" in proc.stdout and b"ChatGPT" not in proc.stdout
+                elif scenario == "codex-link":
+                    # Preserve mode trusts a clean Codex CLI miss. The secondary
+                    # file read only checks for duplicate or repairable keys.
+                    assert proc.returncode == 0 and before == after and b"ChatGPT" in proc.stdout
+                if scenario == "codex-missing":
+                    calls = (home / "codex.log").read_text().splitlines()
+                    # Preserve mode checks plugins only before adding a direct server.
+                    assert proc.returncode == 1 and (home / "installed").exists(), calls
+                    assert sum(call.startswith("plugin list") for call in calls) == 1, calls
+                    assert calls[-1].startswith("mcp get"), calls
+                if scenario == "codex-plugin" and not structured:
+                    banner = b"GitHits MCP was already configured.\n\n"
+                    heading = b"  Complete sign-in in ChatGPT:"
+                    assert banner in proc.stdout and b"\n\n" + heading in proc.stdout
+                    assert b"\n\n\n" + heading not in proc.stdout
+                    if "--no-guidance" not in flags:
+                        assert banner + b"  GitHits skills in " in proc.stdout
+                        if run:
+                            assert before == after
+                    assert b"remote MCP at" not in proc.stdout
                 if scenario in ("invalid", "empty", "encoding", "dangling", "folder"):
                     assert before == after and proc.returncode == 1
                 elif structured:
@@ -1103,6 +1177,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
                         message = value["outcomes"][0]["message"]
                         assert proc.returncode == 1 and "line 1, column" in message, message
                         assert ("config.toml" if scenario == "alternate-codex" else "mcp.json") in message
+                    if scenario == "codex-plugin":
+                        outcome = value["outcomes"][0]
+                        assert proc.returncode == 0 and outcome["status"] == "already_configured", value
+                        assert outcome["changes"] == [] and "GitHits plugin" in outcome["reason"]
+                        assert b"ChatGPT" in proc.stdout and b"codex mcp login" not in proc.stdout
+                        assert not (home / ".codex/config.toml").exists()
                     if scenario == "claude-plugin":
                         outcome = value["outcomes"][0]
                         assert proc.returncode == 0 and outcome["status"] == "already_configured", value
@@ -1128,6 +1208,12 @@ path.write_text(json.dumps({"mcpServers":servers}))
         ("kiro", "--project --local --no-guidance", "variants"),
         ("kiro", "--project --remote --no-guidance", "variants"),
         ("kiro", "--project --local --no-guidance", "key"),
+        ("google-antigravity", "--project --remote --no-guidance", "agy"),
+        ("codex-cli", "--remote --no-guidance", "codex-plugin"),
+        ("codex-cli", "--remote", "codex-plugin"),
+        ("codex-cli", "--no-guidance", "codex-plugin"),
+        ("codex-cli", "--project --remote --no-guidance", "codex-project"),
+        ("codex-cli", "--remote --no-guidance", "codex-disabled"),
         ("kiro", "--project --remote --no-guidance", "key"),
         ("cursor", "--project --guidance", "guidance"),
         ("cursor", "--no-guidance --remote", "encoding"),
@@ -1147,6 +1233,9 @@ path.write_text(json.dumps({"mcpServers":servers}))
     ]
     if os.name != "nt":
         cases.extend([("cline", "--no-guidance", "auth-file"),
+                      ("codex-cli", "--remote --no-guidance", "codex-link"),
+                      ("codex-cli", "--no-guidance", "codex-link"),
+                      ("codex-cli", "--no-guidance", "codex-missing"),
                       ("cline", "--no-guidance", "refresh-url"),
                       ("cline", "--no-guidance", "refresh-invalid-url"),
                       ("cline,cursor", "--no-guidance", "refresh-proxy"),

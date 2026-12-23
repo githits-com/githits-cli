@@ -23,7 +23,7 @@ pub(super) struct Hosted<'a> {
     pub authenticated: Vec<&'a str>,
     pub cancelled: bool,
     pub claude_login: Option<String>,
-    /// Hosts whose server an enabled plugin provides; they sign in via /mcp.
+    /// Hosts whose plugin owns sign-in.
     pub plugins: Vec<&'a str>,
 }
 
@@ -266,7 +266,7 @@ impl<'a> Hosted<'a> {
             .filter_map(|(&id, &host)| {
                 let family = Family::for_host(id, scope, managed_claude)?;
                 let scan = scans.get(id)?;
-                // A plugin's server is named by Claude Code, not `githits`.
+                // Plugin connections do not use direct server login.
                 if scan.plugin.is_some() {
                     return None;
                 }

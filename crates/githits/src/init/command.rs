@@ -22,9 +22,6 @@ enum ActionCommand {
         // advertising them as valid removal options in --help.
         #[command(flatten)]
         setup: SetupFlags,
-        // Diagnose extra operands here, with both parent and child JSON flags.
-        #[arg(hide = true)]
-        extra: Vec<String>,
     },
 }
 
@@ -32,9 +29,10 @@ enum ActionCommand {
 #[command(
     args_override_self = true,
     disable_help_subcommand = true,
-    after_help = "Choose hosted MCP, local MCP or direct CLI use with skills. Review the
-selected agents and follow their sign-in steps. Claude Desktop connects
-through the GitHits directory."
+    after_help = "Choose hosted MCP, local MCP with opt-in experimental features, or direct CLI
+use with supporting skills. MCP setup asks whether to install supporting
+skills and instructions. Select your agents, review changes and follow their
+sign-in steps. Claude Desktop connects through the GitHits directory."
 )]
 pub(crate) struct InitArgs {
     #[command(subcommand)]
@@ -58,7 +56,7 @@ struct SetupFlags {
     /// Skip authentication.
     #[arg(long)]
     skip_login: bool,
-    /// Print the sign-in URL instead of opening a browser.
+    /// Print the sign-in URL and callback forwarding instructions.
     #[arg(long)]
     no_browser: bool,
     /// Port for the local sign-in callback.
@@ -159,7 +157,7 @@ pub(super) struct Entry<'a> {
     pub status: &'static str,
     #[serde(skip)]
     pub conflict: bool,
-    /// An enabled Claude Code plugin provides the server; sign in via /mcp.
+    /// An enabled host plugin provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: bool,
     pub guidance_status: &'static str,
@@ -191,6 +189,7 @@ pub(super) async fn scan<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
+    install_ids: Option<&str>,
     progress: impl Fn(&str),
 ) -> IndexMap<&'a str, Scan> {
     let started = std::time::Instant::now();
@@ -201,12 +200,13 @@ pub(super) async fn scan<'a>(
         let start = std::time::Instant::now();
         trace!("agent:start agent={id} scope={scope}");
         let scan = catalog
-            .scan_host(
+            .scan_host_with(
                 id,
                 paths,
                 options.scope,
                 options.profile,
                 super::Action::Install,
+                install_ids.is_none_or(|ids| ids.split(',').any(|item| item.trim() == id)),
             )
             .await;
         let status = status(&scan);
@@ -298,7 +298,10 @@ pub(super) fn entry<'a>(
         manual_action,
         reason: match scan.state {
             State::Unsupported => host.unsupported.clone(),
-            _ if scan.plugin.is_some() => scan.plugin.as_deref().map(report::plugin_reason),
+            _ if scan.plugin.is_some() => scan
+                .plugin
+                .as_deref()
+                .map(|plugin| report::plugin_reason(id, plugin)),
             State::Checked(_) if matches!(status, "disabled" | "probe_failed") => {
                 let path = scan.config_path.as_deref().expect("checked route");
                 let name = paths.display(path);
@@ -353,7 +356,7 @@ impl SetupFlags {
 }
 
 impl InitArgs {
-    pub(crate) async fn run(self) -> ExitCode {
+    pub(crate) async fn run(self, args: &[std::ffi::OsString]) -> ExitCode {
         let json = self.setup.json
             || matches!(&self.command,Some(ActionCommand::Uninstall{setup,..}) if setup.json);
         let count = self.actions.len() + usize::from(self.command.is_some());
@@ -362,7 +365,7 @@ impl InitArgs {
                 &format!(
                     "error: too many arguments for 'init'. Expected 1 argument but got {count}."
                 ),
-                json,
+                args.iter().any(|arg| arg == "--json"),
             );
         }
         let reject = |mut reason: String, retry: String| {
@@ -380,20 +383,9 @@ impl InitArgs {
                 super::uninstall::command(self.project, false, false),
             );
         }
-        if let Some(ActionCommand::Uninstall {
-            mut removal,
-            setup,
-            extra,
-        }) = self.command
-        {
-            if !extra.is_empty() {
-                return invalid(
-                    &format!(
-                        "error: too many arguments for 'uninstall'. Expected 0 arguments but got {}.",
-                        extra.len()
-                    ),
-                    json,
-                );
+        if let Some(ActionCommand::Uninstall { mut removal, setup }) = self.command {
+            if let Some(exit) = removal.operand_error(args) {
+                return exit;
             }
             removal.yes |= self.yes;
             removal.project |= self.project;
@@ -492,7 +484,14 @@ impl InitArgs {
             )
             .await;
         }
-        let scans = scan(&catalog, &paths, options, |_| {}).await;
+        let scans = scan(
+            &catalog,
+            &paths,
+            options,
+            self.setup.install_agents.as_deref(),
+            |_| {},
+        )
+        .await;
         if let Some(ids) = self.setup.install_agents {
             return super::install::run(&catalog, &paths, options, &scans, &ids, self.setup.json)
                 .await;

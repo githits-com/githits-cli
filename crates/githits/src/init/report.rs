@@ -42,6 +42,9 @@ fn action(id: &str, name: &str) -> String {
         "claude-code" => "Open /mcp in Claude Code and authenticate githits.",
         "codex-cli" => "Run `codex mcp login githits`.",
         "gemini-cli" => "Run `/mcp auth githits` in Gemini CLI.",
+        "google-antigravity" => {
+            "Open `/mcp` in agy or MCP settings in the Antigravity app and sign in to GitHits."
+        }
         "pi" => "Run `/mcp-auth GitHits` in Pi.",
         "opencode" => "Run `opencode mcp auth GitHits`.",
         "kilo-code" => "Run `kilo mcp auth GitHits`.",
@@ -54,14 +57,22 @@ fn action(id: &str, name: &str) -> String {
     .into()
 }
 
-/// Why init leaves Claude Code to an enabled GitHits plugin.
-pub(super) fn plugin_reason(plugin: &str) -> String {
+/// Why init leaves a connection to an enabled host plugin.
+pub(super) fn plugin_reason(id: &str, plugin: &str) -> String {
+    if id == "codex-cli" {
+        return "The GitHits plugin is enabled in Codex CLI.".into();
+    }
     format!("The {plugin} Claude Code plugin provides the GitHits MCP server.")
 }
 
 /// Shown instead of native CLI sign-in when a plugin provides the server.
-pub(super) const CLAUDE_PLUGIN_AUTH: &str =
-    "Open /mcp in Claude Code and authenticate the GitHits plugin server.";
+fn plugin_auth(id: &str) -> &'static str {
+    if id == "codex-cli" {
+        "Open the GitHits plugin in ChatGPT and choose Connect if prompted."
+    } else {
+        "Open /mcp in Claude Code and authenticate the GitHits plugin server."
+    }
+}
 
 pub(super) fn verification(id: &str, name: &str, plugin: bool) -> Vec<String> {
     if id == "cursor" {
@@ -72,15 +83,19 @@ pub(super) fn verification(id: &str, name: &str, plugin: bool) -> Vec<String> {
             "Verify with `agent mcp list` and `agent mcp list-tools GitHits`, then open a new Cursor Agent chat and check that GitHits tools are available.".into(),
         ];
     }
-    vec![
-        format!("{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."),
-        if plugin {
-            CLAUDE_PLUGIN_AUTH.into()
-        } else {
-            action(id, name)
-        },
-        "Open a new agent session and verify that GitHits tools are available.".into(),
-    ]
+    let mut steps = vec![];
+    if !plugin || id != "codex-cli" {
+        steps.push(format!(
+            "{name} connects to {DEFAULT_MCP_URL} and handles GitHits sign-in itself."
+        ));
+    }
+    steps.push(if plugin {
+        plugin_auth(id).into()
+    } else {
+        action(id, name)
+    });
+    steps.push("Open a new agent session and verify that GitHits tools are available.".into());
+    steps
 }
 
 fn pending(entries: &[Entry<'_>]) -> bool {

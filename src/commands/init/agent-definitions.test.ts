@@ -472,14 +472,17 @@ describe("detection configuration", () => {
     expect(agent.detectPaths).toBeUndefined();
   });
 
-  it("google-antigravity uses ~/.gemini/antigravity/", () => {
+  it("google-antigravity falls back to the app and CLI directories", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
       joinPath: mock((...segments: string[]) => segments.join("/")),
     });
     const agent = agentDefinitions.find((a) => a.id === "google-antigravity")!;
     const paths = agent.detectPaths?.(fs);
-    expect(paths).toEqual(["/home/test/.gemini/antigravity"]);
+    expect(paths).toEqual([
+      "/home/test/.gemini/antigravity",
+      "/home/test/.gemini/antigravity-cli",
+    ]);
   });
 
   it("opencode uses hybrid detection", () => {

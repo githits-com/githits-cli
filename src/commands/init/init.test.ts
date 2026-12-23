@@ -5110,10 +5110,16 @@ describe("initAction", () => {
       },
     );
 
-    // PATH lookups for binary-detected agents, Pi fallback probes and one
-    // Claude plugin probe; post-setup verification does not probe plugins.
-    expect(execService.exec).toHaveBeenCalledTimes(20);
-    expect(execService.exec).toHaveBeenCalledWith("claude", expect.any(Array));
+    // Post-setup verification must not probe plugins again.
+    const calls = (execService.exec as ReturnType<typeof mock>).mock.calls;
+    expect(
+      calls
+        .filter(([cmd]) => cmd === "claude")
+        .map(([, args]) => (args as string[]).slice(0, 2)),
+    ).toEqual([
+      ["plugin", "list"],
+      ["mcp", "add"],
+    ]);
   });
 
   it("replaces a non-canonical Claude user entry during setup", async () => {
@@ -5754,7 +5760,12 @@ describe("initAction", () => {
     );
 
     // One PATH lookup is attempted for each binary-detected agent, plus Pi fallback probes.
-    expect(execService.exec).toHaveBeenCalledTimes(17);
+    expect(execService.exec).toHaveBeenCalledTimes(18);
+    expect(execService.exec).toHaveBeenCalledWith(
+      lookupCommandFor(),
+      ["agy"],
+      expect.any(Object),
+    );
     const logCalls = getLogOutput();
     expect(
       logCalls.some((msg) =>

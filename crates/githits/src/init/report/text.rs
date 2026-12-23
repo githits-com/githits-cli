@@ -200,23 +200,35 @@ impl Printer {
         println!();
     }
 
-    /// Entries are `(id, name, plugin)`; a plugin-provided server signs in via /mcp.
+    /// Entries are `(id, name, plugin)`; plugins own sign-in.
     fn remote<'a>(&self, entries: impl Iterator<Item = (&'a str, &'a str, bool)>) -> bool {
-        self.remote_with_login(entries, None)
+        self.remote_with_login(entries, None, true)
     }
 
     fn remote_with_login<'a>(
         &self,
         entries: impl Iterator<Item = (&'a str, &'a str, bool)>,
         claude_login: Option<&str>,
+        leading_blank: bool,
     ) -> bool {
-        let entries: Vec<_> = entries.collect();
+        let entries: Vec<_> = entries
+            .map(|(id, name, plugin)| {
+                let target = if id == "codex-cli" && plugin {
+                    "ChatGPT"
+                } else {
+                    name
+                };
+                (id, target, plugin)
+            })
+            .collect();
         let target = match entries.as_slice() {
             [] => return false,
             [(_, name, _)] => *name,
             _ => "each tool",
         };
-        println!();
+        if leading_blank {
+            println!();
+        }
         self.prose(&format!("  Complete sign-in in {target}:"));
         println!();
         for &(id, name, plugin) in &entries {
@@ -228,7 +240,7 @@ impl Printer {
                 }
             }
             if plugin {
-                self.prose(&format!("    {CLAUDE_PLUGIN_AUTH}"));
+                self.prose(&format!("    {}", plugin_auth(id)));
             } else if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
                 self.prose("    Or, if you use Cursor CLI:");
