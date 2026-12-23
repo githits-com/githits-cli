@@ -74,7 +74,7 @@ const schema: ZodRawShape = {
     .string()
     .optional()
     .describe(
-      "Advisory rows to return: `affected` (default), `non_affecting` for non-affecting advisories that do not affect the inspected version, `unknown` for advisories that could not be evaluated, or `all` for every outcome. Counts always include affected/non-affecting/unknown/all totals.",
+      "Advisory rows to return: `affected` (default), `non_affecting` for non-affecting advisories that do not affect the inspected version, `disputed` for the non-affecting advisories a package source says affect it (direct rows only), `unknown` for advisories that could not be evaluated, or `all` for every outcome. Counts always include affected/non-affecting/unknown/all totals.",
     ),
   details: z
     .boolean()

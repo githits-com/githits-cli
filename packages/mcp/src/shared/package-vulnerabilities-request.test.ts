@@ -181,6 +181,41 @@ describe("buildPackageVulnerabilitiesParams", () => {
     ).toBe("ALL");
   });
 
+  it("lists disputed exclusions as a non-affecting subset of direct rows", () => {
+    const { params, filter } = buildPackageVulnerabilitiesParams({
+      registry: "npm",
+      packageName: "express",
+      advisoryScope: " Disputed ",
+    });
+    expect(params).toMatchObject({
+      advisoryScope: "NON_AFFECTING",
+      disputedOnly: true,
+    });
+    expect(filter).toEqual({ advisoryScope: "disputed" });
+    expect(
+      buildPackageVulnerabilitiesParams({
+        registry: "npm",
+        packageName: "express",
+        advisoryScope: "non_affecting",
+      }).params,
+    ).not.toHaveProperty("disputedOnly");
+    expect(() =>
+      buildPackageVulnerabilitiesParams({
+        registry: "npm",
+        packageName: "express",
+        advisoryScope: "disputed",
+        includeTransitive: true,
+      }),
+    ).toThrow("The disputed scope lists direct package advisories.");
+    expect(() =>
+      buildPackageVulnerabilitiesParams({
+        registry: "npm",
+        packageName: "express",
+        advisoryScope: "contested",
+      }),
+    ).toThrow("affected, non_affecting, disputed, unknown, all");
+  });
+
   it("does not echo default affected advisory scope", () => {
     const { params, filter } = buildPackageVulnerabilitiesParams({
       registry: "npm",

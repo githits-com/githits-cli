@@ -100,15 +100,18 @@ export interface PackageVulnerabilitiesFilterEcho {
   advisoryScope?: AdvisoryScopeLabel;
 }
 
+/** `disputed` lists non-affecting advisories a package source calls affected. */
 export type AdvisoryScopeLabel =
   | "affected"
   | "non_affecting"
+  | "disputed"
   | "unknown"
   | "all";
 
 const ADVISORY_SCOPE_TO_GRAPHQL = {
   affected: "AFFECTED",
   non_affecting: "NON_AFFECTING",
+  disputed: "NON_AFFECTING",
   unknown: "UNKNOWN",
   all: "ALL",
 } as const;
@@ -156,6 +159,11 @@ export function buildPackageVulnerabilitiesParams(
   });
 
   const advisoryScope = resolveAdvisoryScope(input.advisoryScope);
+  // The backend selects disputed exclusions among direct package rows only.
+  if (advisoryScope === "disputed" && input.includeTransitive === true)
+    throw new InvalidPackageSpecError(
+      "The disputed scope lists direct package advisories. Request it without transitive analysis.",
+    );
   const filterWithScope = buildFilterEcho(
     severityLabel,
     input.includeWithdrawn,
@@ -176,6 +184,7 @@ export function buildPackageVulnerabilitiesParams(
       advisoryScope: advisoryScope
         ? ADVISORY_SCOPE_TO_GRAPHQL[advisoryScope]
         : undefined,
+      ...(advisoryScope === "disputed" ? { disputedOnly: true } : {}),
     },
     ...(filterWithScope ? { filter: filterWithScope } : {}),
   };
@@ -220,13 +229,14 @@ function resolveAdvisoryScope(
   if (
     lower === "affected" ||
     lower === "non_affecting" ||
+    lower === "disputed" ||
     lower === "unknown" ||
     lower === "all"
   ) {
     return lower;
   }
   throw new InvalidPackageSpecError(
-    `Unsupported advisory scope '${raw}'. Expected one of: affected, non_affecting, unknown, all.`,
+    `Unsupported advisory scope '${raw}'. Expected one of: affected, non_affecting, disputed, unknown, all.`,
   );
 }
 
