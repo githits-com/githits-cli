@@ -141,13 +141,21 @@ impl VulnerabilityInput {
 /// through. Name the clients that can.
 fn disputed_scope_unsupported(target: &str, syntax: VulnerabilitySyntax) -> ToolError {
     let target = target.trim();
-    let here = match syntax {
-        VulnerabilitySyntax::Mcp => "advisory_scope=\"disputed\"",
-        VulnerabilitySyntax::Cli => "--scope disputed",
-    };
-    ToolError::argument(format!(
-        "This client does not support {here} yet. To list non-affecting advisories a package source disputes, use the hosted GitHits MCP server (https://mcp.githits.com) or the npm CLI: npx githits pkg vulns '{target}' --scope disputed"
-    ))
+    // The npm CLI command is shell syntax; the MCP call quotes as JSON.
+    let cli = format!(
+        "npx githits pkg vulns {} --scope disputed",
+        crate::format::shell_quote(target)
+    );
+    let what = "To list non-affecting advisories a package source disputes";
+    ToolError::argument(match syntax {
+        VulnerabilitySyntax::Mcp => format!(
+            "This client does not support advisory_scope=\"disputed\" yet. {what}, call pkg_vulns target={} advisory_scope=\"disputed\" on the hosted GitHits MCP server (https://mcp.githits.com), or run the npm CLI: {cli}",
+            serde_json::json!(target)
+        ),
+        VulnerabilitySyntax::Cli => format!(
+            "This client does not support --scope disputed yet. {what}, run the npm CLI: {cli}, or use the hosted GitHits MCP server (https://mcp.githits.com)."
+        ),
+    })
 }
 
 impl VulnerabilityQuery {
