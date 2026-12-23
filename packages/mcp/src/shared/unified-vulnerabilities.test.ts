@@ -672,6 +672,123 @@ describe("ordinary package and Related output", () => {
       ],
     ]);
   });
+  it("states an incomplete check on an affected bundled row with its gap's reason", () => {
+    const report = fixture();
+    const security = report.security!;
+    security.regularAffectedVulnerabilityCount = 1;
+    const first = "package/native libraries/first\\build\\bin\\app\tfile";
+    const proof = { matchBasis: "LINKED_CODE" as const, uncertaintyFlags: [] };
+    const group = {
+      component: "Go standard library",
+      componentVersion: "1.22.10",
+      platform: "linux-x64",
+      artifactPath: "/example.tgz",
+      artifactDigest: "sha512:example",
+      ...proof,
+      upstreamCommit: null,
+      memberPaths: [first],
+      advisoryCount: 1,
+      componentAdvisories: [
+        {
+          advisoryId: "GHSA-package",
+          severityScore: null,
+          severityType: null,
+          severityBand: "UNSCORED",
+        },
+      ],
+      componentSeveritySummary: {
+        highestScore: null,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        unscored: 1,
+      },
+    };
+    security.bundledAdvisoryGroups = [
+      group,
+      {
+        ...group,
+        componentVersion: "1.23.5",
+        memberPaths: ["package/bin/second"],
+      },
+    ];
+    const regular = security.vulnerabilities![0]!;
+    report.bundled = {
+      vulnerabilities: [
+        {
+          ...regular,
+          evidence: [
+            {
+              ...regular.evidence![0]!,
+              kind: "BUNDLED_COMPONENT",
+              relationship: "PACKAGE",
+              sourceId: "GO-original",
+              bundledArtifact: {
+                path: group.artifactPath,
+                sha512: "example",
+                artifactDigest: group.artifactDigest,
+                ...proof,
+                component: group.component,
+                platform: group.platform,
+                members: [
+                  {
+                    path: first,
+                    version: "1.22.10",
+                    symbols: ["net/http.First"],
+                    upstreamCommit: null,
+                  },
+                  {
+                    path: "package/bin/second",
+                    version: "1.23.5",
+                    symbols: ["net/http.Second"],
+                    upstreamCommit: null,
+                  },
+                ],
+                replacement: null,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    report.related = undefined;
+    const row = report.bundled.vulnerabilities[0]!;
+    security.assessmentComplete = false;
+    security.coverageGaps = [
+      {
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        progress: "STOPPED",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        component: group.component,
+        componentVersion: group.componentVersion,
+        platform: group.platform,
+      },
+    ];
+    const render = () =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+      });
+    // Settled: no open check anywhere.
+    expect(render()).not.toContain("Check incomplete");
+    expect(render()).not.toContain("remains unresolved");
+    row.assessmentComplete = false;
+    const text = render();
+    expect(
+      text.match(
+        /Check incomplete: A Git scope for GHSA-package remains unresolved\. Check the publisher's affected releases\./g,
+      ),
+    ).toHaveLength(2);
+    // The reason sits on the rows, not again among the coverage gaps.
+    expect(text.match(/remains unresolved/g)).toHaveLength(2);
+    security.coverageGaps = [];
+    expect(render()).toContain("      Check incomplete.");
+  });
   it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
     const report = fixture();
     const security = report.security!;

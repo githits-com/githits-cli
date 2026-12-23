@@ -951,8 +951,21 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
           coverageGaps: [
             {
               reason: "diverged_git_fix_boundary",
+              advisoryId: "CVE-2030-0003",
+              component: "libfoo",
+              componentVersion: "1.15.1",
+              platform: "manylinux_2_17_x86_64",
+              progress: "stopped",
+              message: "A Git scope for CVE-2030-0003 remains unresolved.",
+              nextStep: "Check the publisher's affected releases.",
+            },
+            // The row leaves this advisory out: it is reported as affected.
+            {
+              reason: "diverged_git_fix_boundary",
               advisoryId: "CVE-2018-5729",
               component: "libfoo",
+              componentVersion: "1.15.1",
+              platform: "manylinux_2_17_x86_64",
               progress: "stopped",
               message: "A Git scope for CVE-2018-5729 remains unresolved.",
               nextStep: "Check the publisher's affected releases.",
@@ -961,6 +974,8 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
               reason: "additional_advisory_gaps",
               advisoryCount: 10,
               component: "libfoo",
+              componentVersion: "1.15.1",
+              platform: "manylinux_2_17_x86_64",
               progress: "request_again",
               retryAt: "2026-12-24T08:00:00Z",
               message: "10 more advisories have incomplete checks.",
@@ -1053,11 +1068,115 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
     "  Unresolved bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked",
   );
   expect(verbose).toContain(
-    "diverged_git_fix_boundary: A Git scope for CVE-2018-5729 remains unresolved.",
+    "diverged_git_fix_boundary: A Git scope for CVE-2030-0003 remains unresolved.",
   );
+  expect(verbose).not.toContain("CVE-2018-5729");
+  expect(await render("mcp", true)).not.toContain("CVE-2018-5729");
   expect(verbose).toContain(
     "additional_advisory_gaps: 10 more advisories have incomplete checks. Check the publisher's affected releases.\n  Request again after 2026-12-24T08:00:00Z.",
   );
+});
+
+it("names only undecided gap IDs in batch text, leaving out affected findings", async () => {
+  const gap = (
+    message: string,
+    advisoryIds: string[],
+    extra: Record<string, string> = {},
+  ) => ({
+    reason: "disputed_release",
+    progress: "stopped",
+    message,
+    nextStep: "Check the release notes.",
+    advisoryCount: advisoryIds.length,
+    advisoryIds,
+    ...extra,
+  });
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: [
+            // CVE-2030-0500 is an affected finding, CVE-2030-0600 is in an
+            // affected bundled group.
+            gap("3 advisories dispute this release.", [
+              "CVE-2030-0500",
+              "CVE-2030-0600",
+              "CVE-2030-0501",
+            ]),
+            gap("2 affected advisories dispute this release.", [
+              "CVE-2030-0500",
+              "CVE-2030-0600",
+            ]),
+            // No row for this platform: affected IDs go, the rest stay.
+            gap(
+              "2 libbar advisories have incomplete checks.",
+              ["CVE-2030-0600", "CVE-2030-0700"],
+              {
+                component: "libbar",
+                componentVersion: "1.0.4",
+                platform: "macosx_11_0_arm64",
+              },
+            ),
+          ],
+          bundledAdvisoryGroups: [
+            {
+              component: "libbar",
+              componentVersion: "1.0.4",
+              platform: "manylinux_2_17_x86_64",
+              uncertaintyFlags: [],
+              advisoryIds: ["CVE-2030-0600"],
+              componentSeveritySummary: { highestScore: 7.5 },
+            },
+          ],
+          affectedVulnerabilityCount: 1,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [
+            {
+              osvId: "CVE-2030-0500",
+              summary: "Affected advisory",
+              fixedInVersions: [],
+              sourceUrl: "https://example.org/CVE-2030-0500",
+              aliases: [],
+              severityScore: 7.5,
+              severityType: "CVSS_V3",
+              isMalicious: false,
+              assessmentStatus: "affected",
+              assessmentComplete: true,
+              advisoryPublications: [],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    for (const verbose of [false, true]) {
+      const text = (
+        await renderVulnerabilityBatch(
+          service,
+          prepareVulnerabilityBatch(["npm:example@1.0.0"], { verbose }),
+          { surface, width: 200 },
+        )
+      ).output;
+      const label = `${surface} verbose=${verbose}`;
+      const list = (ids: string[]) =>
+        surface === "cli"
+          ? `Details: githits vulns ${ids.join(" ")}`
+          : ids.join(", ");
+      expect(text, label).toContain("3 advisories dispute this release.");
+      expect(text, label).toContain(list(["CVE-2030-0501"]));
+      expect(text, label).toContain(list(["CVE-2030-0700"]));
+      expect(text, label).not.toContain("2 affected advisories dispute");
+      expect(text, label).not.toMatch(
+        /CVE-2030-0500[ ,]+CVE-2030-0600|CVE-2030-0600[ ,]+CVE-2030-0700/,
+      );
+    }
+  }
 });
 
 it("keeps a capped batch lookup whole and wraps its note", async () => {

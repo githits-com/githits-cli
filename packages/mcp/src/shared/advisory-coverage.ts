@@ -138,6 +138,7 @@ export function advisoryGapMessage(gap: {
 export function formatVerboseCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
+  rows: readonly VulnerabilityComponentCoverage[] = [],
 ): string[] {
   return gaps.flatMap((gap) => {
     const retry =
@@ -147,7 +148,7 @@ export function formatVerboseCoverageGaps(
       `${gap.reason.toLowerCase()}: ${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
       ...(retry ? [retry] : []),
       ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
-      ...advisoryIdLines(groupedGapIds(gap), lookup ? "cli" : "mcp", ""),
+      ...advisoryIdLines(groupedGapIds(gap, rows), lookup ? "cli" : "mcp", ""),
     ];
   });
 }
@@ -165,6 +166,7 @@ export function formatAdvisoryIds(ids: readonly string[]): string {
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
+  rows: readonly VulnerabilityComponentCoverage[] = [],
 ): string[] {
   const byAdvisory = new Map<string, GapGuidance[]>();
   const reportWide = new Set<string>();
@@ -172,7 +174,7 @@ export function formatCompactCoverageGaps(
   for (const gap of gaps) {
     if (!gap.advisoryId) {
       const ids = advisoryIdLines(
-        groupedGapIds(gap),
+        groupedGapIds(gap, rows),
         lookup ? "cli" : "mcp",
         "  ",
       );
@@ -298,10 +300,64 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
  * Every ID of a grouped gap that no component row lists. Empty for
  * single-advisory gaps, report-wide checks and views without the IDs.
  */
-export function groupedGapIds(gap: GapGuidance): readonly string[] {
-  return gap.advisoryId || replacedByComponentRow(gap)
+export function groupedGapIds(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): readonly string[] {
+  return gap.advisoryId || componentRowFor(gap, rows)
     ? []
     : (gap.advisoryIds ?? []);
+}
+
+/** The component row for a gap's bundled component, version and platform. */
+export function componentRowFor(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): VulnerabilityComponentCoverage | undefined {
+  if (!gap.component) return undefined;
+  return rows.find(
+    (row) =>
+      row.component === gap.component &&
+      row.componentVersion === gap.componentVersion &&
+      row.platform === gap.platform,
+  );
+}
+
+/** What a text view knows about which advisories are still undecided. */
+export interface CoverageScope {
+  rows: readonly VulnerabilityComponentCoverage[];
+  /**
+   * IDs reported as affected: direct findings and bundled advisory groups,
+   * from every loaded page.
+   */
+  affected: ReadonlySet<string>;
+}
+
+/**
+ * The gaps text prints, each naming only undecided advisories. A gap with a
+ * matching component row keeps the IDs that row's reasons list: the backend
+ * leaves out of the rows the advisories already reported as affected through
+ * another record. Any other gap drops the IDs of affected findings. A gap
+ * whose every ID is affected is dropped, because its message would present
+ * them as undecided. Report-wide checks carry no IDs and stay.
+ */
+export function undecidedCoverageGaps<T extends GapGuidance>(
+  gaps: readonly T[],
+  scope: CoverageScope,
+): T[] {
+  return gaps.flatMap((gap) => {
+    const ids = gap.advisoryIds ?? (gap.advisoryId ? [gap.advisoryId] : []);
+    if (!ids.length) return [gap];
+    const row = componentRowFor(gap, scope.rows);
+    const listed = row
+      ? new Set(row.reasons.flatMap((reason) => reason.advisoryIds))
+      : undefined;
+    const kept = ids.filter((id) =>
+      listed ? listed.has(id) : !scope.affected.has(id),
+    );
+    if (!kept.length) return [];
+    return [gap.advisoryIds ? { ...gap, advisoryIds: kept } : gap];
+  });
 }
 
 /**
@@ -328,11 +384,17 @@ export function wrapCoverageLines(
 }
 
 /**
- * Compact text gaps a component row replaces: gaps about a bundled component
- * that name an advisory or count a group of them.
+ * Compact text gaps a component row replaces: gaps that name an advisory or
+ * count a group of them, about a bundled component that has a row.
  */
-export function replacedByComponentRow(gap: GapGuidance): boolean {
-  return !!gap.component && (!!gap.advisoryId || gap.advisoryCount != null);
+export function replacedByComponentRow(
+  gap: GapGuidance,
+  rows: readonly VulnerabilityComponentCoverage[],
+): boolean {
+  return (
+    (!!gap.advisoryId || gap.advisoryCount != null) &&
+    !!componentRowFor(gap, rows)
+  );
 }
 
 /**
@@ -422,20 +484,23 @@ export function formatComponentCoverage(
 
 /**
  * Compact coverage for a package report: the remaining gaps, then one row per
- * bundled component in place of the component-scoped advisory gaps.
+ * bundled component in place of the component-scoped advisory gaps. Callers
+ * pass the gaps through `undecidedCoverageGaps` first.
  */
 export function formatCompactCoverage(
   gaps: readonly GapGuidance[],
   rows: readonly VulnerabilityComponentCoverage[] | undefined,
   surface: "cli" | "mcp",
 ): string[] {
-  const replaced = gaps.filter(replacedByComponentRow);
+  const all = rows ?? [];
+  const replaced = gaps.filter((gap) => replacedByComponentRow(gap, all));
   return [
     ...formatCompactCoverageGaps(
-      gaps.filter((gap) => !replacedByComponentRow(gap)),
+      gaps.filter((gap) => !replacedByComponentRow(gap, all)),
       surface === "cli",
+      all,
     ),
-    ...formatComponentCoverage(rows ?? [], surface, {
+    ...formatComponentCoverage(all, surface, {
       verbose: false,
       replaced,
     }),

@@ -12,6 +12,7 @@ import {
   formatCompactCoverage,
   formatComponentCoverage,
   formatVerboseCoverageGaps,
+  undecidedCoverageGaps,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
@@ -277,26 +278,37 @@ function assessmentLines(
     finding.assessmentStatus === "affected" &&
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
-  if (verbose || !a.coverageGaps.length) {
-    const reasons = assessmentExplanations(a.assessmentReasons, a.coverageGaps);
+  const rows = a.componentCoverage ?? [];
+  const gaps = undecidedCoverageGaps(a.coverageGaps, {
+    rows,
+    affected: new Set([
+      ...a.findings.flatMap((finding) =>
+        finding.assessmentStatus === "affected" && finding.assessmentComplete
+          ? [finding.osvId, ...(finding.aliases ?? [])]
+          : [],
+      ),
+      ...(a.bundledAdvisoryGroups ?? []).flatMap((group) => group.advisoryIds),
+    ]),
+  });
+  if (verbose || !gaps.length) {
+    const reasons = assessmentExplanations(a.assessmentReasons, gaps);
     lines.push(...reasons.map((reason) => `${reason}.`));
     if (
       !a.assessmentComplete &&
       a.assessmentReasons.length &&
       !disagreement &&
       !reasons.length &&
-      !a.coverageGaps.length
+      !gaps.length
     )
       lines.push(incompleteAssessment + ".");
   }
-  const rows = a.componentCoverage ?? [];
   lines.push(
     ...(verbose
       ? [
           ...formatComponentCoverage(rows, surface, { verbose }),
-          ...formatVerboseCoverageGaps(a.coverageGaps, surface === "cli"),
+          ...formatVerboseCoverageGaps(gaps, surface === "cli", rows),
         ]
-      : formatCompactCoverage(a.coverageGaps, rows, surface)),
+      : formatCompactCoverage(gaps, rows, surface)),
   );
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>

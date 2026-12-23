@@ -1013,6 +1013,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           advisoryCount: 10,
           advisoryIds: ids.slice(0, 10),
           component: "libfoo",
+          componentVersion: "2.1.0",
+          platform: "manylinux_2_28_x86_64",
         },
         {
           check: "advisory_coverage",
@@ -1023,6 +1025,8 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
           advisoryCount: 90,
           advisoryIds: ids.slice(10),
           component: "libfoo",
+          componentVersion: "2.1.0",
+          platform: "manylinux_2_28_x86_64",
         },
       ],
       componentCoverage: [

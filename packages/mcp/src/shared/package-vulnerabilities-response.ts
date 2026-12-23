@@ -62,6 +62,7 @@ import {
   formatComponentCoverage,
   formatVerboseCoverageGaps,
   groupedGapIds,
+  undecidedCoverageGaps,
   verboseRetryNote,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
@@ -257,6 +258,8 @@ export interface LeanBundledAdvisoryMatch {
 
 export interface LeanBundledAdvisory {
   id: string;
+  /** Present when the backend's check of this affected advisory is incomplete. */
+  assessmentComplete?: false;
   analysis?: ProjectedFindingAnalysis;
   analysisError?: FindingAnalysisError;
   severityScore?: number | null;
@@ -1117,6 +1120,9 @@ function buildBundledAdvisory(
   }
   return {
     id,
+    ...(advisory.assessmentComplete === false && {
+      assessmentComplete: false as const,
+    }),
     ...(analysis && { analysis }),
     ...(analysisError && { analysisError }),
     aliases,
@@ -1224,6 +1230,35 @@ export interface FormatVulnerabilitiesTerminalOptions {
    * doesn't know (tests, piped output).
    */
   terminalWidth?: number;
+}
+
+/**
+ * Advisories the report already gives as affected: settled direct findings
+ * and bundled advisory groups. The service reads every page before
+ * formatting. A direct finding whose check is incomplete keeps its gap,
+ * which carries the reason. A bundled row shows its own gap's reason in
+ * verbose text.
+ */
+function affectedAdvisoryIds(report: VulnerabilityReport): Set<string> {
+  const ids = new Set<string>();
+  for (const row of report.security?.vulnerabilities ?? []) {
+    const affected =
+      row.relationship !== "RELATED" &&
+      row.assessmentComplete !== false &&
+      (row.assessmentStatus === "AFFECTED" ||
+        (row.assessmentStatus === undefined &&
+          row.affectsInspectedVersion === true));
+    if (!affected) continue;
+    for (const id of [
+      row.osvId,
+      ...(row.aliases ?? []),
+      ...(row.duplicateIds ?? []),
+    ])
+      if (id) ids.add(id);
+  }
+  for (const group of report.security?.bundledAdvisoryGroups ?? [])
+    for (const { advisoryId } of group.componentAdvisories) ids.add(advisoryId);
+  return ids;
 }
 
 export function formatPackageVulnerabilitiesTerminal(
@@ -1377,16 +1412,19 @@ export function formatPackageVulnerabilitiesTerminal(
       }
     }
   }
+  const componentRows = payload.summary.componentCoverage ?? [];
+  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? [], {
+    rows: componentRows,
+    affected: affectedAdvisoryIds(report),
+  });
   const reasons = assessmentExplanations(
     (payload.summary.assessmentReasons ?? []).filter(
       (reason) =>
         payload.summary.assessmentStatus !== "UNSUPPORTED" ||
         reason !== "UNSUPPORTED_NATIVE_CORPUS",
     ),
-    payload.summary.coverageGaps ?? [],
+    gaps,
   );
-  const gaps = payload.summary.coverageGaps ?? [];
-  const componentRows = payload.summary.componentCoverage ?? [];
   const gapCount = gaps.length;
   const assessmentNotice = [
     ...notices,
@@ -1426,7 +1464,11 @@ export function formatPackageVulnerabilitiesTerminal(
                 ...(surface === "cli" && gap.advisoryId
                   ? [`Details: ${advisoryLookupCommand([gap.advisoryId])}`]
                   : []),
-                ...advisoryIdLines(groupedGapIds(gap), surface, ""),
+                ...advisoryIdLines(
+                  groupedGapIds(gap, componentRows),
+                  surface,
+                  "",
+                ),
               ].join("\n"),
             ),
           ),
@@ -2259,6 +2301,7 @@ function formatBundledArtifacts(
   publications: AdvisoryPublicationLinks,
   verbose: boolean,
   width: number,
+  gaps: readonly VulnerabilityCoverageGap[],
 ): string[] {
   const lines: string[] = [];
   const wording = (value: string): string =>
@@ -2329,6 +2372,16 @@ function formatBundledArtifacts(
       // Titles take their own row, like direct advisory blocks.
       const summary = advisory.summary ? sanitizeProse(advisory.summary) : "";
       if (summary) lines.push(`      ${summary}`);
+      // An affected advisory whose check is incomplete takes its reason from
+      // the gap about the same advisory; a complete one is settled.
+      if (advisory.assessmentComplete === false) {
+        const gap = gaps.find((entry) => entry.advisoryId === id);
+        lines.push(
+          gap
+            ? `      Check incomplete: ${sanitizeProse(gap.message)} ${sanitizeProse(gap.nextStep)}`
+            : "      Check incomplete.",
+        );
+      }
       lines.push(
         ...findingAnalysisLines(
           findingAnalysisRows(advisory.analysis, {
@@ -2511,7 +2564,15 @@ function formatBundledGroups(
       continue;
     }
     const upgrades = upgradeLines(payload.name, component, guidance);
-    lines.push(...formatBundledArtifacts(rows, publications, verbose, width));
+    lines.push(
+      ...formatBundledArtifacts(
+        rows,
+        publications,
+        verbose,
+        width,
+        payload.summary.coverageGaps ?? [],
+      ),
+    );
     const incomplete = gapLines.get(component) ?? [];
     if (!releases.length && !incomplete.length) {
       lines.push(...upgrades);
