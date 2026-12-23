@@ -138,6 +138,22 @@ def compare_init_paths(commands):
                 option = "--user-data-dir" if desktop else "--folder-uri"
                 binary.write_text(f"{header}\necho Visual Studio Code{edition} {version}\necho {option}\n")
 
+            # Even asking the Windows shim for help can install a server in WSL.
+            if sys.platform == "linux":
+                preview = stub("code-insiders")
+                for launcher in (code, preview):
+                    launcher.write_text("#!/bin/sh\necho called > \"$HOME/probed\"\n")
+                for key in ("WSL_DISTRO_NAME", "WSL_INTEROP"):
+                    env[key] = "present"
+                    assert not editor_ids()
+                    profile = base / "editors/Code"
+                    profile.mkdir(parents=True)
+                    assert editor_ids() == {"vscode"}
+                    profile.rmdir()
+                    assert not (home / "probed").exists()
+                    del env[key]
+                preview.unlink()
+
             # Remote launchers can have the same product and version as desktop.
             editor_stub(code, "1.151.0", desktop=False)
             assert not editor_ids()

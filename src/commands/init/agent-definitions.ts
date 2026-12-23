@@ -1102,6 +1102,12 @@ function availability(
   else
     result.detectBinary = async (exec) => {
       if (host.probe === "vscode") {
+        // Under WSL even --help can start installing VS Code Server.
+        if (
+          process.platform === "linux" &&
+          (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
+        )
+          return false;
         // cmd.exe searches the working directory before PATH. Never run
         // a launcher's help probe from the checkout being configured.
         const help = await exec

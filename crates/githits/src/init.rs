@@ -617,6 +617,14 @@ impl Catalog {
             if self.detection_paths(host, paths).iter().any(|p| p.is_dir()) {
                 return Some(Available { command: None });
             }
+            // Under WSL even --help can start installing VS Code Server.
+            if cfg!(target_os = "linux")
+                && ["WSL_DISTRO_NAME", "WSL_INTEROP"]
+                    .iter()
+                    .any(|key| (paths.variable)(key).is_some_and(|s| !s.is_empty()))
+            {
+                return None;
+            }
             // cmd.exe searches the current directory first. Probe outside the checkout.
             let binary = host.binary.as_deref()?;
             let mut cmd = probe_command(binary);

@@ -119,6 +119,8 @@ For native Copilot configuration, choose **GitHub Copilot CLI**. It uses
 the [portable configuration shared with VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 The VS Code and Insiders choices manage their separate editor profiles.
 Select only the route you need to avoid registering GitHits twice.
+In WSL, setup detects existing Linux editor profiles only. Run setup in
+Windows to configure a Windows editor.
 If you use both installed and portable editions, run setup with
 `VSCODE_PORTABLE` set only when targeting the portable profile.
 

@@ -51,6 +51,9 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   `code` or `code-insiders` launcher must report the expected desktop edition
   and list `--user-data-dir` in its help. [Remote launchers](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/server/node/server.cli.ts#L40-L84)
   omit that option but can print identical version information.
+  On Linux with `WSL_DISTRO_NAME` or `WSL_INTEROP` set, check existing
+  profiles only. Calling the Windows launcher even with `--help` can
+  install VS Code Server inside WSL.
   Follow the [editor's user data resolver](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/userDataPath.ts#L27-L106)
   for `VSCODE_PORTABLE/user-data`, `VSCODE_APPDATA` and Linux
   `XDG_CONFIG_HOME` before platform defaults. The portable directory does

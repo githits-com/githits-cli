@@ -50,7 +50,7 @@ export function getVSCodeHome(
   insiders: boolean,
 ): string {
   const paths = process.platform === "win32" ? win32 : posix;
-  const cwd = process.env.VSCODE_CWD || fs.getCwd();
+  const cwd = paths.resolve(fs.getCwd(), process.env.VSCODE_CWD || "");
   const portable = process.env.VSCODE_PORTABLE;
   if (portable) return paths.resolve(cwd, portable, "user-data");
   const custom =

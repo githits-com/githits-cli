@@ -35,6 +35,7 @@ fn cline_and_editor_overrides_use_native_path_separators() {
             "CLINE_DIR" => Some("profile".into()),
             "CLINE_DATA_DIR" => Some(" data ".into()),
             "CLINE_MCP_SETTINGS_PATH" => Some("  ".into()),
+            "VSCODE_CWD" => Some("launcher".into()),
             "VSCODE_APPDATA" => Some("editors".into()),
             "XDG_CONFIG_HOME" => Some("xdg".into()),
             _ => None,
@@ -50,7 +51,7 @@ fn cline_and_editor_overrides_use_native_path_separators() {
     );
     assert_eq!(
         paths.vscode_home(true),
-        cwd.join("editors").join("Code - Insiders")
+        cwd.join("launcher").join("editors").join("Code - Insiders")
     );
     let defaults = Paths {
         variable: &|_| None,
