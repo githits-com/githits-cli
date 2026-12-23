@@ -669,8 +669,7 @@ mod tests {
     /// Mirrors the TypeScript test: compact CLI names a group's IDs once, in a capped lookup.
     #[tokio::test]
     async fn names_grouped_advisories_once_with_a_capped_cli_lookup() {
-        // The ID-bearing lead gives way to the cause, so the advisories group.
-        let guidance = "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
+        let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
         for (count, note) in [
             (1, ""),
             (3, ""),
@@ -683,7 +682,7 @@ mod tests {
                 .iter()
                 .map(|id| {
                     json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
-                        "message": format!("A Git scope for {id} remains unresolved. GitHits needs release evidence."),
+                        "message": "GitHits needs release evidence.",
                         "next_step": "Check the publisher's affected releases.",
                         "retry_at": null, "advisory_id": id})
                 })

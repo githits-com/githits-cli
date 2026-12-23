@@ -866,13 +866,13 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       report.security!.coverageGaps = ids.map((advisoryId) => ({
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: `A Git scope for ${advisoryId} remains unresolved. GitHits needs release evidence.`,
+        message: "GitHits needs release evidence.",
         nextStep: "Check the publisher's affected releases.",
         advisoryId,
       }));
       // The ID-bearing lead gives way to the cause, so the advisories group.
       const guidance =
-        "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
+        "GitHits needs release evidence. Check the publisher's affected releases.";
 
       const lines = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
@@ -907,45 +907,33 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
 
   it.each([
     [
-      "unresolved bundled advisories",
-      [
-        { advisoryId: "CVE-2024-25062", reason: "diverged_git_fix_boundary" },
-        { advisoryCount: 2, reason: "bundled_git_scope_unresolved" },
-      ],
-      "Some bundled-component advisories remain unresolved. The gaps below give each reason.",
+      "lists shipped-code gaps without a summary sentence",
+      [{ check: "shipped_components", reason: "diverged_git_fix_boundary" }],
+      "Advisory range could not be evaluated.",
     ],
     [
-      "a stopped archive check",
-      [{ reason: "digest_mismatch" }],
-      "A shipped-code check could not be completed. The gaps below say which.",
+      "keeps the reason without a shipped-code gap",
+      [{ check: "package_version_ranges", reason: "invalid_range" }],
+      "Bundled-component checks are incomplete. Advisory range could not be evaluated.",
     ],
-  ])(
-    "says verbose shipped-code incompleteness comes from %s",
-    (_case, gaps, sentence) => {
-      const report = zeroVulnsFixture();
-      Object.assign(report.security!, {
-        assessmentComplete: false,
-        assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE"],
-        coverageGaps: gaps.map((gap) => ({
-          check: "shipped_components",
-          message: `${gap.reason} message.`,
-          nextStep: "Check it.",
-          ...gap,
-        })),
-      });
-      const text = formatPackageVulnerabilitiesTerminal(report, {
-        verbose: true,
-        terminalWidth: 200,
-      });
-      const lines = text.split("\n");
-      expect(lines[lines.indexOf("Advisory coverage gaps") - 1]).toBe(sentence);
-      expect(text).not.toContain("could not finish");
-      // Compact text lists the gaps instead of the summary sentence.
-      expect(
-        formatPackageVulnerabilitiesTerminal(report, { terminalWidth: 200 }),
-      ).not.toContain("shipped-code");
-    },
-  );
+  ])("%s in verbose text", (_case, gaps, sentence) => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentComplete: false,
+      assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE", "INVALID_RANGE"],
+      coverageGaps: gaps.map((gap) => ({
+        message: `${gap.reason} message.`,
+        nextStep: "Check it.",
+        ...gap,
+      })),
+    });
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      verbose: true,
+      terminalWidth: 200,
+    });
+    const lines = text.split("\n");
+    expect(lines[lines.indexOf("Advisory coverage gaps") - 1]).toBe(sentence);
+  });
 
   it("wraps a capped lookup and its note without splitting IDs", () => {
     const ids = [

@@ -1618,7 +1618,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
             .map(|id| {
                 json!({
                     "check":"shipped_components","reason":"diverged_git_fix_boundary",
-                    "message":format!("A Git scope for {id} remains unresolved. {diverged_reason}"),
+                    "message":diverged_reason,
                     "next_step":next_step,"retry_at":(id == "CVE-fixture").then_some(advisory_retry_at),
                     "advisory_id":id,
                 })
@@ -1857,9 +1857,7 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                     for gap in &coverage_gaps {
                         let message = gap["message"].as_str().unwrap();
                         let shown = match gap["advisory_id"].as_str() {
-                            Some(id) if !verbose => message
-                                .replace(&format!("{id} — "), "")
-                                .replace(&format!("A Git scope for {id} remains unresolved. "), ""),
+                            Some(id) if !verbose => message.replace(&format!("{id} — "), ""),
                             _ => message.to_owned(),
                         };
                         assert!(flat.contains(&shown), "{flat}");
@@ -1881,10 +1879,8 @@ fn pypi_bundled_evidence_reaches_cli_and_mcp() {
                             format!("{ids}: {guidance}")
                         }
                     };
-                    // Every group states the backend's reason, not a generic phrase.
-                    let diverged = format!(
-                        "The recorded fix commits are on another Git branch. {diverged_reason}"
-                    );
+                    // Identical backend messages group; each states its reason.
+                    let diverged = diverged_reason;
                     if name == "cryptography" && !verbose {
                         assert!(flat.contains(&group(
                             "CVE-2025-9230, CVE-2026-2673",
@@ -5706,7 +5702,7 @@ mod vulnerability_batch {
                     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(!words.contains("FUTURE_REASON"));
                     assert_eq!(
-                        words.contains("A shipped-code check could not be completed."),
+                        words.contains("Bundled-component checks are incomplete."),
                         verbose,
                         "{words}"
                     );

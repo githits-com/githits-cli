@@ -9,8 +9,6 @@ const reasons = [
       "A Git scope for CVE-2024-25062 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
     nextStep:
       "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
-    shown:
-      "The recorded fix commits are on another Git branch. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
   },
   {
     reason: "invalid_range",
@@ -71,21 +69,62 @@ describe("compact coverage gaps", () => {
     expect(text).toContain(`${reason} ${gap.nextStep}`);
   });
 
-  it("groups advisories whose backend reason names each ID", () => {
-    const gap = reasons[0]!;
+  const diverged = (
+    advisoryId: string,
+    message: string,
+    nextStep = "Check the publisher's affected releases.",
+  ) => ({
+    reason: "diverged_git_fix_boundary",
+    advisoryId,
+    message,
+    nextStep,
+  });
+
+  it("prints a message that names its advisory verbatim, ungrouped", () => {
     const lines = formatCompactCoverageGaps(
-      ["CVE-2024-25062", "CVE-2024-34459"].map((advisoryId) => ({
-        reason: gap.reason,
-        message: gap.message.replace("CVE-2024-25062", advisoryId),
-        nextStep: gap.nextStep,
-        advisoryId,
-      })),
+      ["CVE-1", "CVE-2"].map((id) =>
+        diverged(
+          id,
+          `A Git scope for ${id} remains unresolved. Needs evidence.`,
+        ),
+      ),
       true,
     );
     expect(lines).toEqual([
       "2 unresolved advisory checks",
-      `  ${gap.shown} ${gap.nextStep}`,
-      "  Details: githits vulns CVE-2024-25062 CVE-2024-34459",
+      "  A Git scope for CVE-1 remains unresolved. Needs evidence. Check the publisher's affected releases.",
+      "  Details: githits vulns CVE-1",
+      "  A Git scope for CVE-2 remains unresolved. Needs evidence. Check the publisher's affected releases.",
+      "  Details: githits vulns CVE-2",
+    ]);
+  });
+
+  it("keeps different causes under one reason code separate", () => {
+    const lines = formatCompactCoverageGaps(
+      [
+        diverged("CVE-1", "The fix is on another path."),
+        diverged("CVE-2", "The tag is unproved."),
+      ],
+      false,
+    );
+    expect(lines.slice(1)).toEqual([
+      "  CVE-1: The fix is on another path. Check the publisher's affected releases.",
+      "  CVE-2: The tag is unproved. Check the publisher's affected releases.",
+    ]);
+  });
+
+  it("groups gaps whose message and next step match after whitespace", () => {
+    const lines = formatCompactCoverageGaps(
+      [
+        diverged("CVE-1", "Needs  release\nevidence."),
+        diverged("CVE-2", "Needs release evidence."),
+        diverged("CVE-3", "Needs release evidence.", "Check the fix history."),
+      ],
+      false,
+    );
+    expect(lines.slice(1)).toEqual([
+      "  CVE-1, CVE-2: Needs release evidence. Check the publisher's affected releases.",
+      "  CVE-3: Needs release evidence. Check the fix history.",
     ]);
   });
 

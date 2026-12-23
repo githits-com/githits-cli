@@ -1382,13 +1382,13 @@ it.each([
         advisoryId,
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: `A Git scope for ${advisoryId} remains unresolved. GitHits needs release evidence.`,
+        message: "GitHits needs release evidence.",
         nextStep: "Check the publisher's affected releases.",
       })),
     };
     // The ID-bearing lead gives way to the cause, so the advisories group.
     const guidance =
-      "The recorded fix commits are on another Git branch. GitHits needs release evidence. Check the publisher's affected releases.";
+      "GitHits needs release evidence. Check the publisher's affected releases.";
     const render = (surface: "cli" | "mcp", verbose = false) =>
       formatPackageSummaryTerminal(fixture, {
         surface,

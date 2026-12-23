@@ -56,7 +56,6 @@ fn batch_gap_lines(gaps: &[VulnerabilityUpgradeGap], verbose: bool, lookup: bool
             next_step: gap.next_step.clone(),
             retry_at: gap.retry_at.clone(),
             advisory_id: gap.advisory_id.clone(),
-            advisory_count: gap.advisory_count,
         })
         .collect();
     if verbose {

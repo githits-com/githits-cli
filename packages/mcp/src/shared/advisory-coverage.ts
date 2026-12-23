@@ -61,14 +61,6 @@ export function formatAdvisoryIds(ids: readonly string[]): string {
   return hidden > 0 ? `${list} +${hidden} more` : list;
 }
 
-/**
- * A diverged fix boundary means the recorded fix commits are not in the
- * inspected commit's history. The backend's message opens with a sentence that
- * names the advisory, so compact text states that cause in its place and keeps
- * the backend's explanation of the missing release evidence.
- */
-const DIVERGED_FIX_LEAD = "The recorded fix commits are on another Git branch.";
-
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
@@ -135,12 +127,7 @@ function compactGapMessage(gap: GapGuidance): string {
     }
   }
   const prefix = `${advisoryId} — `;
-  const body = message.startsWith(prefix)
-    ? message.slice(prefix.length)
-    : message;
-  if (gap.reason.toLowerCase() !== "diverged_git_fix_boundary") return body;
-  const lead = `A Git scope for ${advisoryId} remains unresolved. `;
-  return `${DIVERGED_FIX_LEAD} ${body.startsWith(lead) ? body.slice(lead.length) : body}`;
+  return message.startsWith(prefix) ? message.slice(prefix.length) : message;
 }
 
 function compactRetryTime(value: string): string | undefined {

@@ -1509,7 +1509,7 @@ describe("unified findings parity and exit status", () => {
                     subject: openssl.upstreamCommit,
                     fixes: ["fixture-fix"],
                   },
-                  message: `A Git scope for ${id} remains unresolved. ${divergedReason}`,
+                  message: divergedReason,
                   nextStep,
                   ...(id === "CVE-fixture" ? { retryAt: advisoryRetryAt } : {}),
                 }),
@@ -1919,12 +1919,7 @@ describe("unified findings parity and exit status", () => {
             expect(text).toContain(
               verbose
                 ? gap.message
-                : gap.message
-                    .replace(`${gap.advisoryId} — `, "")
-                    .replace(
-                      `A Git scope for ${gap.advisoryId} remains unresolved. `,
-                      "",
-                    ),
+                : gap.message.replace(`${gap.advisoryId} — `, ""),
             );
           if (coverageGaps.length) {
             if (verbose) {
@@ -1951,8 +1946,8 @@ describe("unified findings parity and exit status", () => {
               );
               expect(text).not.toContain("Check incomplete");
               expect(text).not.toContain("projection incomplete");
-              // Every group states the backend's reason, not a generic phrase.
-              const diverged = `The recorded fix commits are on another Git branch. ${divergedReason}`;
+              // Identical backend messages group; each states its reason.
+              const diverged = divergedReason;
               expect(text).toContain(
                 group(
                   "CVE-2025-9230, CVE-2026-2673",
