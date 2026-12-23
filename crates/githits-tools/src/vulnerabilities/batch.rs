@@ -3,7 +3,7 @@ use super::{
     project::severity_band,
     text::{
         advisory_sources, batch_advisory_blocks, batch_bundled_lines, compact_coverage_gaps, prose,
-        upgrade_review_action, verbose_coverage_gaps,
+        upgrade_review_action, verbose_coverage_gaps, verbose_flag,
     },
 };
 use crate::format::sanitize;
@@ -291,6 +291,7 @@ fn target_body(
         body_width,
         options.verbose,
         false,
+        verbose_flag(options.syntax),
     );
     let summary_end = lines.len();
     let notice = super::reviewed_fix_notice(&assessment.assessment_reasons);

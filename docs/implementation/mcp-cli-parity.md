@@ -682,8 +682,14 @@ When a new tool lands with both MCP and CLI surfaces:
   warnings are all absent. Silence makes no health claim. Each compact JSON finding retains
   `kind`, optional non-release `scope`, publisher `reason` and `replacement`; the
   overview header provides package and selected-release identity. Replacements
-  already stated in the displayed reason are not repeated. Reasons are bounded to
-  160 characters with `reasonTruncated: true` when shortened. Retained warnings keep
+  already stated in the displayed reason are not repeated. A reason of up to 320
+  characters (`FULL_REASON_LIMIT`, about four wrapped lines) is kept whole; most
+  registry deprecation reasons are shorter, and npm's longest common ones (tar,
+  glob) are about 240. A longer reason is cut within 240 characters
+  (`CUT_REASON_LIMIT`) at its last sentence end, or else at its last word
+  boundary with `...`, and carries `reasonTruncated: true`; a reason with no
+  space to cut at stays whole. Compact text ends a shortened reason's line with
+  `Full reason: --verbose.` (MCP `verbose=true`). Retained warnings keep
   their classification and reason once, without guessed native kinds or a second
   coarse deprecation warning. Empty arrays, nulls and false safety flags are omitted;
   `contentSafety.filtered: true` accompanies filtered warning prose.

@@ -207,6 +207,7 @@ impl VulnerabilityOutcome {
             options.width,
             options.verbose,
             false,
+            verbose_flag(options.syntax),
         );
         let checks = super::source_checks::lines(
             &self.summary.source_checks,
@@ -1067,12 +1068,17 @@ fn visible_advisories(
     }
 }
 
-/// Says how many findings a compact list leaves to verbose output.
-fn hidden_findings_line(hidden: usize, total: usize, syntax: VulnerabilitySyntax) -> String {
-    let flag = match syntax {
+/// The surface's spelling of verbose output.
+pub(super) fn verbose_flag(syntax: VulnerabilitySyntax) -> &'static str {
+    match syntax {
         VulnerabilitySyntax::Cli => "--verbose",
         VulnerabilitySyntax::Mcp => "verbose=true",
-    };
+    }
+}
+
+/// Says how many findings a compact list leaves to verbose output.
+fn hidden_findings_line(hidden: usize, total: usize, syntax: VulnerabilitySyntax) -> String {
+    let flag = verbose_flag(syntax);
     format!(
         "{hidden} {} not shown; {flag} lists all {total}.",
         plural(hidden as u64, "advisory", "advisories")

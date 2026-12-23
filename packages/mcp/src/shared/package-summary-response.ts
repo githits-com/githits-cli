@@ -509,7 +509,11 @@ export function formatPackageSummaryTerminal(
   if (support) sections.push(support);
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
-    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
+    : formatCompactLifecycle(
+        buildLifecyclePayload(summary.lifecycle),
+        width,
+        options.surface ?? "cli",
+      );
   if (support && lifecycle) sections.push(lifecycle);
 
   // Description, wrapped.

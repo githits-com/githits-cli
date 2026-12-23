@@ -360,7 +360,10 @@ async fn compact_and_verbose_share_lifecycle_projection_and_use_distinct_groups(
     );
     assert!(text.starts_with("core-js @ 2.6.12 | MIT\n"));
     assert!(text.contains("Deprecated: core-js@<3.23.3"));
-    assert!(text.contains("Full publisher reason in verbose output."));
+    // The real 350-character reason is cut at its last sentence end within the limit.
+    let prose = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(prose.contains("even if nothing is polyfilled. Full reason: --verbose."));
+    assert!(!prose.contains("Some versions have"));
     let lifecycle = &format_json(&compact)["lifecycle"]["findings"][0];
     assert_eq!(lifecycle["kind"], "DEPRECATED");
     assert_eq!(lifecycle["reasonTruncated"], true);

@@ -1233,6 +1233,7 @@ export function formatPackageVulnerabilitiesTerminal(
     payload.version ?? undefined,
     width,
     verbose,
+    surface,
   );
   const publicationLinks = new AdvisoryPublicationLinks();
   const rangeLimit = resolveAffectedRangesLimit(options.terminalWidth);

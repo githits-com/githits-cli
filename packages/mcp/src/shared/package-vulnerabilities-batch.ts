@@ -265,6 +265,7 @@ function assessmentLines(
     a.version ?? undefined,
     bodyWidth,
     verbose,
+    surface,
   );
   const summaryEnd = lines.length;
   lines.push(

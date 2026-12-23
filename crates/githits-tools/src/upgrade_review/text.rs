@@ -1367,6 +1367,10 @@ impl Text {
         };
         let width = self.options.width - body.len();
         let verbose = self.options.verbose;
+        let flag = match self.options.syntax {
+            UpgradeReviewSyntax::Cli => "--verbose",
+            UpgradeReviewSyntax::Mcp => "verbose=true",
+        };
         let support = upgrade_support(pair.current.as_ref(), pair.target.as_ref(), verbose);
         let current = registry_notice(
             pair.current.as_ref(),
@@ -1374,6 +1378,7 @@ impl Text {
             width,
             verbose,
             false,
+            flag,
         );
         let target = registry_notice(
             pair.target.as_ref(),
@@ -1381,6 +1386,7 @@ impl Text {
             width,
             verbose,
             false,
+            flag,
         );
         let mut section = |title: &str, lines: Vec<String>, registry: bool| {
             if lines.is_empty() {
