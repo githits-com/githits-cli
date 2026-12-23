@@ -3110,8 +3110,20 @@ it("shows the backend analysis only where it changes the reading, in full when v
   const ruled = payload.advisories.find(
     (row: { id: string }) => row.id === "GHSA-ruled",
   );
-  // JSON keeps every value and drops only nulls and empty lists.
-  expect(ruled.analysis.claims[1]).toEqual({
+  // Full JSON carries the analysis exactly as the backend returned it.
+  const sent = report.security!.vulnerabilities!.find(
+    ({ osvId }) => osvId === "GHSA-ruled",
+  )!.analysis;
+  expect(ruled.analysis).toEqual(JSON.parse(JSON.stringify(sent)));
+  expect(ruled.analysis.openChecks).toEqual([]);
+  expect(ruled.analysis.claims[0].commitSha).toBeNull();
+  // Compact JSON keeps every value and drops only nulls and empty lists.
+  const compactRuled = JSON.parse(
+    JSON.stringify(
+      buildPackageVulnerabilitiesSuccessPayload(report, { compactJson: true }),
+    ),
+  ).advisories.find((row: { id: string }) => row.id === "GHSA-ruled");
+  expect(compactRuled.analysis.claims[1]).toEqual({
     id: "fix",
     sourcePublisher: "OSV",
     sourceId: "CVE-ruled",
@@ -3125,8 +3137,8 @@ it("shows the backend analysis only where it changes the reading, in full when v
     fixCheck: "RULED_OUT",
     containedInSource: true,
   });
-  expect(ruled.analysis).not.toHaveProperty("openChecks");
-  expect(ruled.analysis.conflicts[0].decidedByClaimId).toBe("range");
+  expect(compactRuled.analysis).not.toHaveProperty("openChecks");
+  expect(compactRuled.analysis.conflicts[0].decidedByClaimId).toBe("range");
 });
 
 it("notes an unavailable analysis only on its finding and only in verbose text", () => {

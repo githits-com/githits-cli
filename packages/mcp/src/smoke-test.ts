@@ -173,19 +173,30 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
         analysis.reason.length > 0,
       "analysis: missing conclusion or reason",
     );
-    assert(
-      !JSON.stringify(analysis).includes(":null"),
-      "analysis: null field in JSON",
-    );
-    if (!full)
+    // Compact JSON trims nulls and empty lists; full JSON is the backend's
+    // analysis as returned, so its lists and nullable decider are present.
+    if (!full) {
+      const raw = JSON.stringify(analysis);
+      assert(
+        !raw.includes(":null") && !raw.includes(":[]"),
+        "analysis: null field or empty list in compact JSON",
+      );
       assert(
         !("claims" in analysis) && !("sourceCommitUrl" in analysis),
         "analysis: compact JSON carries the full claim list",
       );
-    else if (analysis.claims !== undefined)
+    } else
       assert(
-        Array.isArray(analysis.claims) && analysis.claims.length > 0,
-        "analysis: empty claims",
+        Array.isArray(analysis.claims) &&
+          Array.isArray(analysis.conflicts) &&
+          Array.isArray(analysis.openChecks) &&
+          (analysis.conflicts as unknown[]).every(
+            (conflict) =>
+              typeof conflict === "object" &&
+              conflict !== null &&
+              "decidedByClaimId" in conflict,
+          ),
+        "analysis: full JSON is not the analysis as returned",
       );
     for (const conflict of (analysis.conflicts ?? []) as unknown[]) {
       assertRecord(conflict, "analysis conflict");
@@ -209,7 +220,7 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
         return claim.id;
       });
       assert(
-        conflict.decidedByClaimId === undefined ||
+        conflict.decidedByClaimId == null ||
           ids.includes(conflict.decidedByClaimId),
         "analysis: deciding claim is not in its conflict",
       );
@@ -218,7 +229,7 @@ export function assertFindingAnalysis(rows: unknown, full = false): void {
       assertRecord(check, "analysis check");
       assert(typeof check.code === "string", "analysis: check without code");
       assert(
-        check.sources === undefined ||
+        check.sources == null ||
           (Array.isArray(check.sources) && check.sources.length > 0),
         "analysis: check with empty sources",
       );
@@ -1575,6 +1586,21 @@ async function runLiveSmoke(caller: McpSmokeCaller): Promise<void> {
         typeof row.assessment.assessmentComplete === "boolean",
       "missing ordered vulnerability assessment",
     );
+  }
+
+  const verboseBatch = assertJsonResult(
+    await callTool(caller, "pkg_vulns", {
+      targets: pins,
+      verbose: true,
+      format: "json",
+    }),
+    "pkg_vulns verbose batch",
+  );
+  assertRecord(verboseBatch, "verbose vulnerability batch");
+  for (const row of verboseBatch.results as unknown[]) {
+    assertRecord(row, "verbose batch result");
+    assertRecord(row.assessment, "verbose batch assessment");
+    assertFindingAnalysis(row.assessment.findings, true);
   }
 
   const vulnsJson = assertJsonResult(

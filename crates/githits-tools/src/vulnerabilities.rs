@@ -112,6 +112,7 @@ impl VulnerabilityInput {
                 "non_affecting" => Ok(NonAffecting),
                 "unknown" => Ok(Unknown),
                 "all" => Ok(All),
+                "disputed" => Err(disputed_scope_unsupported(&self.target, syntax)),
                 _ => Err(ToolError::argument(format!("Unsupported advisory scope '{raw}'. Expected one of: affected, non_affecting, unknown, all."))),
             }).transpose()?;
         if self.include_transitive == Some(true) && target.registry == "vcpkg" {
@@ -133,6 +134,20 @@ impl VulnerabilityInput {
             json_output: self.format == Format::Json,
         })
     }
+}
+
+/// The shared descriptor advertises `disputed`, but this client cannot list
+/// disputed exclusions until the public API passes package finding analysis
+/// through. Name the clients that can.
+fn disputed_scope_unsupported(target: &str, syntax: VulnerabilitySyntax) -> ToolError {
+    let target = target.trim();
+    let here = match syntax {
+        VulnerabilitySyntax::Mcp => "advisory_scope=\"disputed\"",
+        VulnerabilitySyntax::Cli => "--scope disputed",
+    };
+    ToolError::argument(format!(
+        "This client does not support {here} yet. To list non-affecting advisories a package source disputes, use the hosted GitHits MCP server (https://mcp.githits.com) or the npm CLI: npx githits pkg vulns '{target}' --scope disputed"
+    ))
 }
 
 impl VulnerabilityQuery {

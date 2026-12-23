@@ -463,10 +463,15 @@ export async function renderVulnerabilityBatch(
       const lifecycle = buildLifecyclePayload(raw ?? undefined, verbose);
       const facts = {
         ...rest,
-        findings: findings.map(({ analysis, ...finding }) => {
-          const normalised = normaliseFindingAnalysis(analysis);
-          return normalised ? { ...finding, analysis: normalised } : finding;
-        }),
+        // Verbose JSON carries the analysis as returned; compact JSON trims it.
+        findings: verbose
+          ? findings
+          : findings.map(({ analysis, ...finding }) => {
+              const normalised = normaliseFindingAnalysis(analysis);
+              return normalised
+                ? { ...finding, analysis: normalised }
+                : finding;
+            }),
       };
       return {
         target,

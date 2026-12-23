@@ -2327,12 +2327,24 @@ describe("assertFindingAnalysis", () => {
     expect(() =>
       assertFindingAnalysis([{ analysis }, { id: "without" }]),
     ).not.toThrow();
+    // Full JSON is the analysis as returned, nulls and empty lists included.
+    const full = {
+      ...analysis,
+      packageVersion: "1",
+      sourceCommitSha: null,
+      claims: [{ ...claim, versionRange: null }],
+      conflicts: [{ ...analysis.conflicts[0], decidedByClaimId: null }],
+      openChecks: [],
+    };
+    expect(() =>
+      assertFindingAnalysis([{ analysis: full }], true),
+    ).not.toThrow();
     expect(() =>
       assertFindingAnalysis(
-        [{ analysis: { ...analysis, claims: [claim], packageVersion: "1" } }],
+        [{ analysis: { ...full, openChecks: undefined } }],
         true,
       ),
-    ).not.toThrow();
+    ).toThrow("as returned");
     expect(() => assertFindingAnalysis(undefined)).not.toThrow();
     expect(() =>
       assertFindingAnalysis([
@@ -2354,6 +2366,9 @@ describe("assertFindingAnalysis", () => {
         { analysis: { ...analysis, sourceCommitSha: null } },
       ]),
     ).toThrow("null field");
+    expect(() =>
+      assertFindingAnalysis([{ analysis: { ...analysis, openChecks: [] } }]),
+    ).toThrow("empty list");
     expect(() =>
       assertFindingAnalysis([
         {
@@ -2383,9 +2398,18 @@ describe("assertFindingAnalysis", () => {
       ]),
     ).toThrow("statement");
     expect(() =>
-      assertFindingAnalysis([
-        { analysis: { ...analysis, openChecks: [{ code: "X", sources: [] }] } },
-      ]),
+      assertFindingAnalysis(
+        [
+          {
+            analysis: {
+              ...analysis,
+              claims: [claim],
+              openChecks: [{ code: "X", sources: [] }],
+            },
+          },
+        ],
+        true,
+      ),
     ).toThrow("empty sources");
   });
 });

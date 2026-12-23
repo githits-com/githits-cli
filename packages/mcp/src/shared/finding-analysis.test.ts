@@ -198,7 +198,7 @@ describe("findingAnalysisRows compact", () => {
       ],
     };
     expect(text(findingAnalysisRows(checks, { verbose: false }))).toBe(
-      "check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. 1 more needs a manual check; verbose output lists the checks.",
+      "check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. 1 more linked change needs a manual check. Verbose output lists the checks.",
     );
     expect(
       text(
@@ -208,7 +208,50 @@ describe("findingAnalysisRows compact", () => {
         ),
       ),
     ).toBe(
-      "check: Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change; verbose output lists the checks.",
+      "check: Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change. Verbose output lists the checks.",
+    );
+  });
+
+  it("describes an unmerged pull request on its own, never as a manual check", () => {
+    const base: VulnerabilityFindingAnalysis = {
+      ...tarAnalysis(),
+      reasonCode: "SOURCES_AGREE",
+      reason: "Package version 7.5.1 is affected.",
+      conflicts: [],
+      openChecks: [{ code: "PULL_NOT_MERGED", referenceUrl: PULL_URL }],
+    };
+    const unmerged =
+      "A linked pull request was closed without merging and no replacement change has been found; the fix may have landed another way.";
+    expect(text(findingAnalysisRows(base, { verbose: false }))).toBe(
+      `check: ${unmerged} Verbose output lists the checks.`,
+    );
+    const mixed = {
+      ...base,
+      openChecks: [
+        { code: "PULL_NOT_MERGED", referenceUrl: PULL_URL },
+        { code: "PULL_NOT_MERGED", referenceUrl: `${PULL_URL}0` },
+        { code: "MERGE_UNVERIFIED" },
+        { code: "CHECK_NOT_REQUESTED" },
+      ],
+    };
+    expect(text(findingAnalysisRows(mixed, { verbose: false }))).toBe(
+      "check: Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change. 1 more linked change was not checked; request this package version on its own to start the check. 2 linked pull requests were closed without merging and no replacement change has been found; the fix may have landed another way. Verbose output lists the checks.",
+    );
+    expect(
+      text(
+        findingAnalysisRows(
+          {
+            ...base,
+            openChecks: [
+              { code: "ANCESTRY_PENDING", retryAt: "2026-12-23T00:00:00Z" },
+              { code: "PULL_NOT_MERGED", referenceUrl: PULL_URL },
+            ],
+          },
+          { verbose: false },
+        ),
+      ),
+    ).toBe(
+      `check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. ${unmerged} Verbose output lists the checks.`,
     );
   });
 
@@ -260,7 +303,7 @@ describe("findingAnalysisRows compact", () => {
     ).toEqual([
       "analysis: Package version 3.14.11 at source commit cccccccc is unresolved. PSF-2026-1 and CVE-2026-8328 disagree.",
       "conflict: PSF-2026-1 (PSF) says affected: Affects versions <3.14.12. CVE-2026-8328 (OSV, derived) says not affected: Names commit aaaaaaaa as a fix. Not settled. The evidence does not settle which source applies.",
-      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z. 1 more needs a manual check; verbose output lists the checks.",
+      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z. A linked pull request was closed without merging and no replacement change has been found; the fix may have landed another way. Verbose output lists the checks.",
     ]);
   });
 });
@@ -280,7 +323,7 @@ describe("findingAnalysisRows verbose", () => {
       "- CVE-2025-64118 (OSV, derived) says not affected: Names commit 5330eb04 as a fix. Ruled out as the fix, in source commit 64728e88.",
       COMMIT_URL,
       CONVERSION_URL,
-      "check: The linked pull request (linked by CVE-2025-64118 and GHSA-29xp-372q-xqph) was closed without merging. Look for the replacement change in the advisory's other references.",
+      "check: The linked pull request, cited by CVE-2025-64118 (OSV) and GHSA-29xp-372q-xqph (OSV), was closed without merging. Look for the replacement change in the advisory's other references.",
       PULL_URL,
     ]);
   });
@@ -312,7 +355,7 @@ describe("findingAnalysisRows verbose", () => {
       { verbose: true },
     );
     expect(text(rows).split("\n")).toEqual([
-      "check: Not verified whether package version 1.100.0 at source commit dddddddd contains linked commit eeeeeeee (linked by GHSA-a and CVE-a). Check the release history.",
+      "check: Not verified whether package version 1.100.0 at source commit dddddddd contains linked commit eeeeeeee, cited by GHSA-a (OSV), CVE-a (OSV) and CVE-a (CVE_LIST). Check the release history.",
       "https://example.test/commit/e",
       "check: Not checked whether package version 1.100.0 at source commit dddddddd contains the linked change. Request this package version on its own to start the check.",
     ]);

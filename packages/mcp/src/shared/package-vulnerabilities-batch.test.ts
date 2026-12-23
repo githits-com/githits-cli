@@ -884,6 +884,15 @@ it("renders an unresolved analysis under its finding and keeps it in JSON", asyn
     openChecks: [{ code: "ANCESTRY_PENDING" }],
   });
   expect(finding.analysis.conflicts[0]).not.toHaveProperty("decidedByClaimId");
+  // Verbose JSON carries the analysis exactly as the backend returned it.
+  const full = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:demo@1"], { json: true, verbose: true }),
+    { surface: "cli" },
+  );
+  expect(
+    JSON.parse(full.output).results[0].assessment.findings[0].analysis,
+  ).toEqual(analysis);
 });
 
 it("keeps a batch finding whose analysis is unavailable and marks it", async () => {

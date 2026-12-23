@@ -917,7 +917,10 @@ function buildAdvisory(
   advisory: VulnerabilityDetail,
   compact = false,
 ): LeanAdvisory {
-  const analysis = normaliseFindingAnalysis(advisory.analysis);
+  // Full JSON is lossless; only compact JSON trims the analysis.
+  const analysis = compact
+    ? normaliseFindingAnalysis(advisory.analysis)
+    : (advisory.analysis ?? undefined);
   const lean: LeanAdvisory = {
     ...(analysis && { analysis }),
     ...(advisory.analysisError && { analysisError: advisory.analysisError }),

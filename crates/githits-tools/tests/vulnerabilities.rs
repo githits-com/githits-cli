@@ -723,6 +723,26 @@ fn rejects_unknown_filters_and_unsupported_transitive_analysis() {
             .message
             .contains("Unsupported advisory scope")
     );
+    // The disputed scope names the clients that support it.
+    for (syntax, option) in [
+        (githits_tools::VulnerabilitySyntax::Cli, "--scope disputed"),
+        (
+            githits_tools::VulnerabilitySyntax::Mcp,
+            "advisory_scope=\"disputed\"",
+        ),
+    ] {
+        let mut base = input("npm:uuid@11.1.1", Format::Text);
+        base.advisory_scope = Some("Disputed".into());
+        let error = base.prepare_for(syntax).err().unwrap();
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert!(!error.retryable);
+        assert_eq!(
+            error.message,
+            format!(
+                "This client does not support {option} yet. To list non-affecting advisories a package source disputes, use the hosted GitHits MCP server (https://mcp.githits.com) or the npm CLI: npx githits pkg vulns 'npm:uuid@11.1.1' --scope disputed"
+            )
+        );
+    }
     let mut base = input("vcpkg:openssl", Format::Text);
     base.include_transitive = Some(true);
     assert!(

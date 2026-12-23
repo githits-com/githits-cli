@@ -15,8 +15,9 @@ import { terminalWidth } from "./terminal-width.js";
  */
 
 /**
- * The analysis as JSON and text consume it: null fields and empty lists are
- * omitted, so a finding whose sources agree carries no `conflicts`.
+ * The analysis as JSON and text consume it. Full JSON carries it exactly as
+ * the backend returned it; compact JSON omits null fields and empty lists, so
+ * a finding whose sources agree carries no `conflicts` there.
  */
 export type ProjectedFindingAnalysis = Omit<
   VulnerabilityFindingAnalysis,
@@ -24,7 +25,7 @@ export type ProjectedFindingAnalysis = Omit<
 > &
   Partial<Pick<VulnerabilityFindingAnalysis, "conflicts" | "openChecks">>;
 
-/** Drop null fields and empty lists; every value the backend sent is kept. */
+/** Compact JSON: drop null fields and empty lists; every other value is kept. */
 export function normaliseFindingAnalysis(
   analysis: VulnerabilityFindingAnalysis | null | undefined,
 ): ProjectedFindingAnalysis | undefined {
@@ -258,13 +259,19 @@ function verboseChecks(
       : reference && /\/pulls?\/\d+/.test(reference)
         ? "the linked pull request"
         : "the linked change";
+    // Two publishers can carry the same advisory ID; each is a distinct source.
     const sources = [
-      ...new Set((check.sources ?? []).map(({ sourceId }) => clean(sourceId))),
+      ...new Set(
+        (check.sources ?? []).map(
+          ({ sourceId, sourcePublisher }) =>
+            `${clean(sourceId)} (${clean(sourcePublisher)})`,
+        ),
+      ),
     ];
-    const by = sources.length ? ` (linked by ${joinList(sources)})` : "";
+    const by = sources.length ? `, cited by ${joinList(sources)}` : "";
     const text =
       check.code === "PULL_NOT_MERGED"
-        ? `${what[0]?.toUpperCase()}${what.slice(1)}${by} was closed without merging. Look for the replacement change in the advisory's other references.`
+        ? `${what[0]?.toUpperCase()}${what.slice(1)}${by}${by ? "," : ""} was closed without merging. Look for the replacement change in the advisory's other references.`
         : isPending(check)
           ? `Still checking whether ${about} contains ${what}${by}. Read again after ${latest([check])}.`
           : check.code === "CHECK_NOT_REQUESTED"
@@ -279,27 +286,57 @@ function verboseChecks(
   });
 }
 
-/** Compact: one sentence that says when to read again or what to verify. */
+/**
+ * Compact: one row that names the subject once and says, per kind of open
+ * check, what is unknown and what to do. An unmerged pull request is not a
+ * containment question, so it is described on its own and never counted as
+ * a manual check.
+ */
 function compactChecks(
   analysis: ProjectedFindingAnalysis,
 ): FindingAnalysisRow[] {
   const checks = analysis.openChecks ?? [];
   if (!checks.length) return [];
+  const count = (test: (check: VulnerabilityAnalysisCheck) => boolean) =>
+    checks.filter(test).length;
   const pending = checks.filter(isPending);
-  const manual = checks.length - pending.length;
-  const about = subject(analysis);
-  const changes = (count: number): string =>
-    count > 1 ? `${count} linked changes` : "a linked change";
-  return [
-    {
-      label: "check",
-      // The subject is named once, even when both kinds of check are open.
-      text: !pending.length
-        ? `Not verified whether ${about} contains ${changes(manual)}; verbose output lists the checks.`
-        : `Still checking whether ${about} contains ${changes(pending.length)}. Read again after ${latest(pending)}.${manual ? ` ${manual} more ${manual > 1 ? "need" : "needs"} a manual check; verbose output lists the checks.` : ""}`,
-      urls: [],
-    },
-  ];
+  const unmerged = count((c) => c.code === "PULL_NOT_MERGED");
+  const unrequested = count(
+    (c) => !isPending(c) && c.code === "CHECK_NOT_REQUESTED",
+  );
+  const manual = checks.length - pending.length - unmerged - unrequested;
+  const changes = (n: number): string =>
+    n > 1 ? `${n} linked changes` : "a linked change";
+  const more = (n: number, verb: [string, string]): string =>
+    `${n} more linked ${n > 1 ? `changes ${verb[1]}` : `change ${verb[0]}`}`;
+  const parts: string[] = [];
+  let named = false;
+  const about = (): string => {
+    named = true;
+    return subject(analysis);
+  };
+  if (pending.length)
+    parts.push(
+      `Still checking whether ${about()} contains ${changes(pending.length)}. Read again after ${latest(pending)}.`,
+    );
+  if (manual)
+    parts.push(
+      named
+        ? `${more(manual, ["needs", "need"])} a manual check.`
+        : `Not verified whether ${about()} contains ${changes(manual)}.`,
+    );
+  if (unrequested)
+    parts.push(
+      named
+        ? `${more(unrequested, ["was", "were"])} not checked; request this package version on its own to start the check.`
+        : `Not checked whether ${about()} contains ${changes(unrequested)}; request this package version on its own to start the check.`,
+    );
+  if (unmerged)
+    parts.push(
+      `${unmerged > 1 ? `${unmerged} linked pull requests were` : "A linked pull request was"} closed without merging and no replacement change has been found; the fix may have landed another way.`,
+    );
+  if (manual || unmerged) parts.push("Verbose output lists the checks.");
+  return [{ label: "check", text: parts.join(" "), urls: [] }];
 }
 
 /** Reason codes whose sentence only restates the plain range verdict. */

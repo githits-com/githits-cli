@@ -6757,6 +6757,17 @@ async function runLiveSmoke(env: Record<string, string>): Promise<void> {
     );
   }
 
+  const verboseBatch = assertJsonOutput(
+    await runCli(["pkg", "vulns", ...pins, "--verbose", "--json"]),
+    "pkg vulns verbose batch",
+  );
+  assertRecord(verboseBatch, "verbose vulnerability batch");
+  for (const row of verboseBatch.results as unknown[]) {
+    assertRecord(row, "verbose batch result");
+    assertRecord(row.assessment, "verbose batch assessment");
+    assertFindingAnalysis(row.assessment.findings, true);
+  }
+
   const vulnsJson = assertJsonOutput(
     await runCli(["pkg", "vulns", "npm:express", "--json"]),
     "pkg vulns json",
