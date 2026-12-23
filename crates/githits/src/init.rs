@@ -478,7 +478,19 @@ impl Catalog {
         let mut existing = Vec::new();
         for candidate in candidates {
             match std::fs::metadata(&candidate) {
-                Ok(_) => existing.push(candidate),
+                Ok(_) => {
+                    // A lower layer cannot override an active entry, even with a broken link.
+                    if layer.is_some() {
+                        let current = Route {
+                            path: candidate.clone(),
+                            ..route.clone()
+                        };
+                        if !matches!(config::file::has_entry(&current), Ok(false)) {
+                            return Some(current);
+                        }
+                    }
+                    existing.push(candidate);
+                }
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -493,13 +505,13 @@ impl Catalog {
         }
         // Copilot's committed fallback can provide an existing entry, but
         // new entries belong in the checkout file shared with Claude and Pi.
-        if !matches!(layer, Some(ProjectLayer::Fallback)) {
-            if let Some(first) = existing.first() {
-                route.path.clone_from(first);
-            }
-            if existing.len() < 2 {
-                return Some(route);
-            }
+        if !matches!(layer, Some(ProjectLayer::Fallback))
+            && let Some(first) = existing.first()
+        {
+            route.path.clone_from(first);
+        }
+        if layer.is_some() || existing.len() < 2 {
+            return Some(route);
         }
         let mut found = None;
         for path in existing {
@@ -510,7 +522,6 @@ impl Catalog {
             match config::file::has_entry(&candidate) {
                 Ok(false) => continue,
                 Err(_) => return Some(candidate),
-                Ok(true) if layer.is_some() => return Some(candidate),
                 Ok(true) if found.is_some() => {
                     route.conflicting_path = Some(candidate.path);
                     break;
@@ -638,6 +649,7 @@ impl Catalog {
     }
 }
 
+#[derive(Clone)]
 pub struct Available {
     pub command: Option<PathBuf>,
 }

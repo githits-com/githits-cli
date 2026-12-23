@@ -635,19 +635,28 @@ export async function resolveConfigLocation(
       }));
   const existing: ConfigFileSetup[] = [];
   for (const candidate of candidates) {
-    if (await fs.exists(candidate.configPath)) existing.push(candidate);
-    else if (await fs.isSymbolicLink(candidate.configPath).catch(() => true))
+    if (!(await fs.exists(candidate.configPath))) {
+      if (await fs.isSymbolicLink(candidate.configPath).catch(() => true))
+        return candidate;
+      continue;
+    }
+    // Once a layer defines GitHits, lower layers (even broken links) are inactive.
+    if (
+      layer &&
+      (await getConfigUninstallCheckStatus(candidate, fs)).status !==
+        "not_configured"
+    )
       return candidate;
+    existing.push(candidate);
   }
   // New Copilot entries belong in .mcp.json, shared with Claude and adapter Pi.
   const fallback = layer === "fallback" ? primary : (existing[0] ?? primary);
-  if (existing.length < 2 && layer !== "fallback") return fallback;
+  if (layer || existing.length < 2) return fallback;
   let found: ConfigFileSetup | undefined;
   for (const candidate of existing) {
     const { status } = await getConfigUninstallCheckStatus(candidate, fs);
     if (status === "failed") return candidate;
     if (status !== "configured") continue;
-    if (layer) return candidate;
     if (found) return { ...found, conflictingPath: candidate.configPath };
     found = candidate;
   }
@@ -1411,6 +1420,36 @@ async function hasHostedCopilotProjectEntry(
   return status === "configured" || (status === "non_canonical" && exactAlias);
 }
 
+function reportProblem(
+  agent: AgentDefinition,
+): (problem: FileProblem | FailedCheck) => void {
+  return (problem) => {
+    if (problem.kind === "command" || problem.kind === "file")
+      agent.failedCheck ??= problem;
+    else agent.resolvedFileError = problem;
+  };
+}
+
+/** A different project layer needs its own check, including file diagnostics. */
+export async function recheckProjectFile(
+  agent: AgentDefinition,
+  config: ConfigFileSetup,
+  fs: FileSystemService,
+  exec: ExecService,
+): Promise<void> {
+  agent.resolvedFileError = undefined;
+  agent.failedCheck = undefined;
+  const onProblem = reportProblem(agent);
+  agent.resolvedSetupCheckStatus = await getSetupCheckStatus(
+    config,
+    fs,
+    exec,
+    { agentId: agent.id, phase: "check" },
+    onProblem,
+    { preserve: agent.preserveTransport === true, onDuplicates: onProblem },
+  );
+}
+
 async function scanSingleAgent(
   agent: AgentDefinition,
   fs: FileSystemService,
@@ -1495,11 +1534,7 @@ async function scanSingleAgent(
     resolvedSetupConfig: config,
     resolvedSetupContext: setupContext,
   };
-  const onProblem = (problem: FileProblem | FailedCheck): void => {
-    if (problem.kind === "command" || problem.kind === "file")
-      scannedAgent.failedCheck ??= problem;
-    else scannedAgent.resolvedFileError = problem;
-  };
+  const onProblem = reportProblem(scannedAgent);
   // Pi shares the adapter between transports. Its absence affects readiness,
   // but must not cause a working hosted file to be rewritten as local.
   const trace = { agentId: agent.id, phase: "check" };

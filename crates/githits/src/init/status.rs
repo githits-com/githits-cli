@@ -57,6 +57,28 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// Keep discovery and transport, but take all diagnostics from the active file.
+    pub(super) fn recheck_project_file(
+        &self,
+        id: &str,
+        route: &Route<'_>,
+        mode: Selection,
+    ) -> Self {
+        let result = inspect_file(id, route, Some(mode));
+        Self {
+            profile: self.profile,
+            available: self.available.clone(),
+            state: State::Checked(result.inspection.check()),
+            failed_check: result.failure,
+            file_error: result.issue,
+            config_path: Some(route.path.clone()),
+            local_alias: None,
+            command_alias: None,
+            plugin: None,
+            pi_native: false,
+        }
+    }
+
     /// The sign-in step for Pi's built-in MCP client. Other setups use their
     /// host's standard step.
     pub(super) fn sign_in(&self) -> Option<String> {

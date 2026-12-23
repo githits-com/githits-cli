@@ -282,6 +282,29 @@ def compare_init_paths(commands):
                     assert url in checkout.read_text() and url in shared.read_text()
                     assert shared.read_bytes() == before
                     checkout.unlink()
+            # A checkout entry supersedes the shared file and its diagnostics.
+            http = {"type": "http", "url": url}
+            for body, flags in (
+                (json.dumps({"mcpServers": {"GitHits": {**http, "disabled": True}}}), ["--remote"]),
+                (json.dumps({"mcpServers": {"GitHits": http, "githits": http}}), []),
+                ("{", ["--remote"]),
+            ):
+                shared.write_text(body)
+                before = shared.read_bytes()
+                args = ["init", "--project", "--no-guidance", "--json", *flags, "--install-agents"]
+                failed = json.loads(run(*args, "github-copilot-cli", expected=1))
+                assert ".github" in failed["outcomes"][0]["message"], failed
+                assert not checkout.exists() and shared.read_bytes() == before
+                for ids in ("claude-code,github-copilot-cli", "github-copilot-cli,claude-code"):
+                    result = json.loads(run(*args, ids))
+                    outcomes = {o["id"]: o for o in result["outcomes"]}
+                    assert list(outcomes) == ids.split(","), result
+                    assert outcomes["github-copilot-cli"]["status"] == "already_configured", result
+                    assert outcomes["github-copilot-cli"]["changes"][0]["change"] == "unchanged", result
+                    assert "GitHits" in json.loads(checkout.read_text())["mcpServers"]
+                    assert shared.read_bytes() == before
+                    checkout.unlink()
+            shared.write_text(foreign)
             claude.unlink()
             run("uninstall", "--yes", "--project", "--keep-guidance")
 
@@ -312,6 +335,23 @@ def compare_init_paths(commands):
                     assert json.loads(path.read_text()) == json.loads(foreign)
                     path.unlink()
 
+                # A dangling link only blocks setup while its layer is active.
+                try:
+                    lower.symlink_to(cwd / "missing-config.json")
+                except OSError as error:
+                    if getattr(error, "winerror", None) != 1314:
+                        raise
+                    print(f"SKIP {agent} layer symlink (Windows privilege unavailable)")
+                else:
+                    run("init", "--project", "--remote", "--install-agents", agent, "--no-guidance", expected=1)
+                    assert not upper.exists() and lower.is_symlink()
+                    upper.write_text(json.dumps({"mcpServers": {"GitHits": entry}}))
+                    before = upper.read_bytes()
+                    project(agent)
+                    assert upper.read_bytes() == before and lower.is_symlink() and not lower.exists()
+                    lower.unlink()
+                    upper.unlink()
+
             # A modern Pi must never install or remove the shared adapter.
             pi = stub("pi")
             pi.write_text(
@@ -340,4 +380,12 @@ def compare_init_paths(commands):
             before = unrelated.read_bytes()
             run("uninstall", "--yes", "--keep-guidance")
             assert unrelated.read_bytes() == before and not (home / "calls").exists()
+
+            # An installed Pi adapter is also a checkout writer.
+            shared.write_text("{")
+            result = json.loads(project("github-copilot-cli,pi"))
+            assert result["outcomes"][0]["status"] == "already_configured", result
+            assert shared.read_text() == "{" and url in checkout.read_text()
+            calls = (home / "calls").read_text().splitlines()
+            assert {line.strip().strip('"') for line in calls} == {"list"}, calls
     print("PASS init config locations, preservation, conflicts and cleanup")

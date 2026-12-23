@@ -70,6 +70,7 @@ import {
   piNativeConfig,
   projectConfigFiles,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
+  recheckProjectFile,
   resolveConfigLocation,
   type ScanProgress,
   type ScanResult,
@@ -4926,7 +4927,12 @@ async function installSelectedAgents(
   for (const { agent, index } of ordered) {
     // Recheck file locations after confirmation and any earlier host writes.
     const configAtScan = agent.resolvedSetupConfig;
-    if (!agent.resolvedFileError && configAtScan?.method === "config-file") {
+    const copilotProject =
+      scope === "project" && agent.id === "github-copilot-cli";
+    if (
+      (!agent.resolvedFileError || copilotProject) &&
+      configAtScan?.method === "config-file"
+    ) {
       const config = await resolveConfigLocation(
         agent.id,
         fileSystemService,
@@ -4934,7 +4940,12 @@ async function installSelectedAgents(
         configAtScan,
       );
       agent.resolvedSetupConfig = config;
-      if (config.conflictingPath) {
+      if (copilotProject && config.configPath !== configAtScan.configPath) {
+        await recheckProjectFile(agent, config, fileSystemService, execService);
+        if (agent.resolvedSetupCheckStatus === "configured")
+          alreadyConfiguredIds.add(agent.id);
+        else alreadyConfiguredIds.delete(agent.id);
+      } else if (config.conflictingPath) {
         agent.resolvedFileError = {
           kind: "locations",
           path: config.configPath,

@@ -466,6 +466,17 @@ async fn install_agent<'a>(
         .scanned_route(host, paths, options.scope, scan.profile, scan.pi_native)
         .expect("validated scope");
     agent.requested = scan.state != State::Checked(Check::Configured);
+    let mode = if options.profile.is_none() {
+        super::config::Selection::Preserve
+    } else {
+        super::config::Selection::Migrate
+    };
+    // Claude or adapter Pi may have created the higher-priority checkout entry.
+    let refreshed = (options.scope == Scope::Project
+        && id == "github-copilot-cli"
+        && scan.config_path.as_ref() != Some(&route.path))
+    .then(|| scan.recheck_project_file(id, &route, mode));
+    let scan = refreshed.as_ref().unwrap_or(scan);
     let retry = options.command(Some(id));
     let path = paths.display(&route.path);
     let unchanged = |conflict: bool| {
@@ -529,7 +540,7 @@ async fn install_agent<'a>(
         };
         agent.checked = Some(format!("checked via {detail}"));
     }
-    if !agent.requested {
+    if scan.state == State::Checked(Check::Configured) {
         agent.changes = Some(
             plan.preview()
                 .map(|step| match step {
@@ -542,11 +553,6 @@ async fn install_agent<'a>(
         );
         return agent;
     }
-    let mode = if options.profile.is_none() {
-        super::config::Selection::Preserve
-    } else {
-        super::config::Selection::Migrate
-    };
     let result = plan.execute(mode).await;
     agent.changes = Some(
         result

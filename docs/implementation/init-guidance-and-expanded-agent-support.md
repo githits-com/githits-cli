@@ -34,6 +34,8 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   can coexist. An entry in `.mcp.json` takes precedence over one in
   `.github/mcp.json`. Setup reuses an existing definition and adds new
   entries to `.mcp.json`. Claude Code and Pi's adapter use only `.mcp.json`.
+  When a combined install creates a checkout entry, setup checks Copilot
+  against that entry and leaves the shared file unchanged.
   Preserve mode keeps a hosted GitHits entry from the committed file when
   creating a checkout entry, even on a machine without Copilot. Explicit
   `--local` still selects stdio.
