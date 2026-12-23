@@ -106,15 +106,19 @@ import {
 import {
   VULNERABILITY_COVERAGE_GAP_GUIDANCE,
   VULNERABILITY_COVERAGE_GAPS_FIELDS,
+  VULNERABILITY_OVERVIEW_TEXT,
+  type VulnerabilityComponentCount,
   type VulnerabilityComponentCoverage,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
   type VulnerabilityRecoveryStep,
+  vulnerabilityComponentCountSchema,
   vulnerabilityCoverageGapSchema,
 } from "./vulnerability-coverage-gap.js";
 
 export {
   countVulnerabilityCoverageGaps,
+  type VulnerabilityComponentCount,
   type VulnerabilityComponentCoverage,
   type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
@@ -133,6 +137,8 @@ export interface PackageSummaryParams extends PackageSummaryTarget {
   /** Include verbose/json-only fields such as recent advisories and changes. */
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export const PACKAGE_SUMMARY_MAX_TARGETS = 30;
@@ -141,6 +147,8 @@ export interface PackageSummaryBatchParams {
   targets: readonly PackageSummaryTarget[];
   includeVerboseFields?: boolean;
   compactJson?: boolean;
+  /** `text` selects only the coverage gap fields overview text renders. */
+  view?: "text" | "json";
 }
 
 export interface PackageSummaryBatchFieldError extends PkgseerErrorDetails {
@@ -284,6 +292,16 @@ export interface PackageSecurityOverview {
   assessmentReasons?: string[];
   corpusChecks?: CorpusCheck[];
   coverageGaps?: VulnerabilityCoverageGap[];
+  /**
+   * Undecided bundled advisories per component, version and platform. Text
+   * views only; absent when not selected or not served.
+   */
+  componentCoverage?: VulnerabilityComponentCount[];
+  /**
+   * Distinct undecided advisories in gaps about no bundled component, minus
+   * confirmed findings. Can share advisories with component rows.
+   */
+  undecidedOutsideComponentsCount?: number;
   unknownVulnerabilityCount?: number;
   recentVulnerabilities?: VulnerabilityOverview[];
 }
@@ -1523,6 +1541,9 @@ const packageInfoSecuritySchema = z.object({
   assessmentReasons: z.array(z.string()),
   corpusChecks: corpusChecksSchema,
   coverageGaps: z.array(vulnerabilityCoverageGapSchema).optional(),
+  // A backend without the counts omits them; text then keeps every gap.
+  componentCoverage: z.array(vulnerabilityComponentCountSchema).optional(),
+  undecidedOutsideComponentsCount: z.number().int().nonnegative().optional(),
   affectedVulnerabilityCount: z.number().int().nonnegative(),
   unknownVulnerabilityCount: z.number().int().nonnegative(),
 });
@@ -1769,7 +1790,7 @@ query PackageInfoOverview(
     }
     security {
       selectedVersionAffected assessmentStatus assessmentComplete assessmentReasons
-      ${overviewCorpusFields(params)} ${VULNERABILITY_COVERAGE_GAP_GUIDANCE}
+      ${overviewCorpusFields(params)} ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : VULNERABILITY_COVERAGE_GAP_GUIDANCE}
       affectedVulnerabilityCount unknownVulnerabilityCount
     }
     advisoryHistory: nativeAdvisoryHistory {
@@ -1878,7 +1899,7 @@ query PackageInfoBatch($targets: [PackageInfoTargetInput!]!, $includeVerboseFiel
         assessmentComplete
         assessmentReasons
         ${overviewCorpusFields(params)}
-        ${params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
+        ${params.view === "text" ? VULNERABILITY_OVERVIEW_TEXT : params.includeVerboseFields === false ? VULNERABILITY_COVERAGE_GAP_GUIDANCE : VULNERABILITY_COVERAGE_GAPS_FIELDS}
         affectedVulnerabilityCount
         unknownVulnerabilityCount
       }
@@ -4373,6 +4394,14 @@ export class PackageIntelligenceServiceImpl
                     assessmentReasons: assessment.assessmentReasons,
                     corpusChecks: assessment.corpusChecks,
                     coverageGaps: assessment.coverageGaps,
+                    ...(assessment.componentCoverage && {
+                      componentCoverage: assessment.componentCoverage,
+                    }),
+                    ...(assessment.undecidedOutsideComponentsCount !==
+                      undefined && {
+                      undecidedOutsideComponentsCount:
+                        assessment.undecidedOutsideComponentsCount,
+                    }),
                     unknownVulnerabilityCount:
                       assessment.unknownVulnerabilityCount,
                   }

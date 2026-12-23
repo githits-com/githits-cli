@@ -17,7 +17,10 @@
 // are coordinated.
 
 import { describe, expect, it, mock, spyOn } from "bun:test";
-import type { PackageIntelligenceService } from "@githits/core-internal";
+import type {
+  PackageIntelligenceService,
+  PackageSummary,
+} from "@githits/core-internal";
 import {
   PackageIntelligenceBackendError,
   PackageIntelligenceServiceImpl,
@@ -141,6 +144,7 @@ describe("package_summary parity", () => {
             packageName,
             includeVerboseFields: true,
             compactJson: true,
+            view: "json",
           },
         ],
         [
@@ -149,6 +153,7 @@ describe("package_summary parity", () => {
             packageName,
             includeVerboseFields: true,
             compactJson: true,
+            view: "json",
           },
         ],
       ]);
@@ -281,6 +286,7 @@ describe("package_summary parity", () => {
           packageName: "express",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ],
       [
@@ -289,6 +295,7 @@ describe("package_summary parity", () => {
           packageName: "express",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ],
     ]);
@@ -468,6 +475,7 @@ describe("package_summary parity", () => {
               version: requestedVersion,
               includeVerboseFields,
               ...(index >= 4 ? { compactJson: true } : {}),
+              view: index >= 4 ? "json" : "text",
             },
           ],
         ),
@@ -654,6 +662,7 @@ describe("cargo CLI/MCP parity", () => {
           packageName: "serde",
           includeVerboseFields: true,
           compactJson: true,
+          view: "json",
         },
       ]);
     for (const output of outputs) expect(output).toEqual(outputs[0]);
@@ -934,4 +943,141 @@ describe("effective overview text parity", () => {
       expect(packageSummary).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("undecided overview counts on both surfaces", () => {
+  const counts = {
+    coverageGaps: [
+      {
+        check: "advisory_sources",
+        reason: "provider_unavailable",
+        message: "An advisory source was unavailable.",
+        nextStep: "Retry later.",
+      },
+      {
+        advisoryCount: 3,
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "Three advisories need release evidence.",
+        nextStep: "Check the publisher's releases.",
+      },
+    ],
+    componentCoverage: [
+      {
+        component: "libfoo",
+        componentVersion: "2.1.0",
+        platform: "linux_x86_64",
+        unresolvedAdvisoryCount: 3,
+        continuingAdvisoryCount: 1,
+      },
+    ],
+    undecidedOutsideComponentsCount: 1,
+  };
+  function summaryWithCounts(): PackageSummary {
+    const summary = structuredClone(defaultPackageSummary);
+    summary.security = {
+      ...summary.security!,
+      vulnerabilityCount: 1,
+      assessmentStatus: "AFFECTED",
+      assessmentComplete: false,
+      unknownVulnerabilityCount: 0,
+      ...counts,
+    };
+    return summary;
+  }
+  async function cliText(
+    spec: string | undefined,
+    options: { package?: string[]; verbose?: boolean },
+    service: PackageIntelligenceService,
+  ): Promise<string> {
+    const output: string[] = [];
+    const write = spyOn(process.stdout, "write").mockImplementation(((
+      chunk: string | Uint8Array,
+    ) => {
+      output.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await pkgInfoAction(
+        spec,
+        options,
+        cliDeps({ packageIntelligenceService: service }),
+      );
+    } finally {
+      write.mockRestore();
+    }
+    return output.join("").trimEnd();
+  }
+  // Each surface names its own command for the vulnerability report.
+  const sameReport = (text: string) =>
+    text
+      .replace(
+        /githits pkg vulns 'npm:express@4\.18\.2'/g,
+        "REPORT npm:express@4.18.2",
+      )
+      .replace(
+        /pkg_vulns target="npm:express@4\.18\.2"/g,
+        "REPORT npm:express@4.18.2",
+      );
+
+  it.each([false, true])(
+    "renders the same counts and report pointer in CLI and MCP text (verbose=%s)",
+    async (verbose) => {
+      const packageSummary = mock(async () => summaryWithCounts());
+      const service = createMockPackageIntelligenceService({ packageSummary });
+      const cli = await cliText("npm:express", { verbose }, service);
+      const tool = createParityMcpTool("pkg_info", {
+        packageIntelligenceService: service,
+      });
+      const result = await tool.handler({ target: "npm:express", verbose }, {});
+      const mcp = result.content[0]?.text ?? "";
+      expect(sameReport(cli)).toBe(sameReport(mcp));
+      expect(cli).toMatch(
+        /Undecided: libfoo 2\.1\.0 3, 1 still being checked, package 1\n\s+githits pkg vulns 'npm:express@4\.18\.2' lists IDs and reasons\n/,
+      );
+      expect(mcp).toContain(
+        'pkg_vulns target="npm:express@4.18.2" lists IDs and reasons',
+      );
+      expect(cli).toContain("An advisory source was unavailable. Retry later.");
+      expect(cli).not.toContain("Three advisories");
+      for (const [params] of packageSummary.mock.calls as unknown as [
+        { view?: string },
+      ][])
+        expect(params.view).toBe("text");
+    },
+  );
+
+  it("renders the counts for every batch item on both surfaces", async () => {
+    const packageSummaryBatch = mock(async (_params: { view?: string }) => [
+      { info: summaryWithCounts() },
+      { info: summaryWithCounts() },
+    ]);
+    const service = createMockPackageIntelligenceService({
+      packageSummaryBatch,
+    });
+    const cli = await cliText(
+      undefined,
+      { package: ["npm:express@4.18.2", "npm:express"] },
+      service,
+    );
+    const tool = createParityMcpTool("pkg_info", {
+      packageIntelligenceService: service,
+    });
+    const result = await tool.handler(
+      { targets: ["npm:express@4.18.2", "npm:express"] },
+      {},
+    );
+    const mcp = result.content[0]?.text ?? "";
+    expect(sameReport(cli)).toBe(sameReport(mcp));
+    expect(
+      cli.match(
+        /Undecided: libfoo 2\.1\.0 3, 1 still being checked, package 1/g,
+      ),
+    ).toHaveLength(2);
+    expect(cli.match(/lists IDs and reasons/g)).toHaveLength(2);
+    expect(packageSummaryBatch.mock.calls.map(([params]) => params)).toEqual([
+      expect.objectContaining({ view: "text" }),
+      expect.objectContaining({ view: "text" }),
+    ]);
+  });
 });

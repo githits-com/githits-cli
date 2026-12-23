@@ -361,6 +361,17 @@ export function undecidedCoverageGaps<T extends GapGuidance>(
 }
 
 /**
+ * A check about the release as a whole: it names no advisory and counts none.
+ * Package overviews print these verbatim and point to the vulnerability
+ * report for the rest.
+ */
+export function isReportWideGap(
+  gap: Pick<GapGuidance, "advisoryId" | "advisoryCount">,
+): boolean {
+  return !gap.advisoryId && gap.advisoryCount == null;
+}
+
+/**
  * Lookup rows stay whole, as `File:` rows do, so a command pastes as one line
  * however many IDs it names.
  */
