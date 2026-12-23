@@ -368,6 +368,28 @@ describe("official ChatGPT plugin in Codex", () => {
     });
   }
 
+  it("reports shadowed Codex guidance without changing plugin setup or exposing the override", async () => {
+    const path = "/home/remote-test/.codex/AGENTS.override.md";
+    const f = withPlugin(plugin, { [path]: "private rules" });
+    f.fs.isFile = mock(async (file: string) => file in f.files);
+    const output = await f.run({
+      remote: true,
+      installAgents: "codex-cli",
+      json: true,
+    });
+    expect(f.json().instructions.join(" ")).toContain("AGENTS.override.md");
+    expect(f.json().outcomes[0]).toMatchObject({
+      status: "already_configured",
+      changes: [],
+    });
+    expect(output).toContain("ChatGPT");
+    expect(output).not.toContain("private rules");
+    expect(f.files[path]).toBe("private rules");
+    expect(f.files["/home/remote-test/.codex/AGENTS.md"]).toContain(
+      "<!-- githits -->",
+    );
+  });
+
   it("attributes guidance only to the hosts that can proceed", async () => {
     const f = withInventory(new ExecTimeoutError("codex", list, 5_000), {}, [
       "cline",

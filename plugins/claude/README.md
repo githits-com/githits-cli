@@ -14,8 +14,8 @@ targets and search queries to GitHits; do not send private code or credentials.
 Some research tools consume credits and save results or research threads.
 
 The CLI skills require shell access and Node.js. They run the GitHits CLI pinned
-to version 0.48.0 (`npx -y githits@0.48.0`). When Claude Code installs or
-updates this plugin, it installs githits 0.48.0 and its 54 locked
+to version 0.49.0 (`npx -y githits@0.49.0`). When Claude Code installs or
+updates this plugin, it installs githits 0.49.0 and its 54 locked
 dependencies from the npm registry (registry.npmjs.org), with install scripts
 disabled. The onboarding skill configures other coding tools only after you
 approve the tools and changes it names.

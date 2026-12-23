@@ -240,6 +240,8 @@ impl Agent<'_> {
 
 #[derive(Serialize)]
 pub(super) struct Guidance {
+    #[serde(skip)]
+    pub notice: Option<String>,
     pub status: Status,
     pub message: String,
     #[serde(skip)]
@@ -655,12 +657,14 @@ async fn install_agent<'a>(
 pub(super) fn guidance(
     result: mutation::Outcome,
     paths: &Paths<'_>,
+    notice: impl FnOnce() -> Option<String>,
     retry_command: impl FnOnce() -> String,
     verification_failure: &str,
     json: bool,
 ) -> Guidance {
     if result.changes.is_empty() && result.failures.is_empty() {
         return Guidance {
+            notice: None,
             status: Status::Skipped,
             message: "no selected tools need guidance".into(),
             retry: None,
@@ -732,6 +736,11 @@ pub(super) fn guidance(
         ),
     };
     Guidance {
+        notice: if status == Status::Failed {
+            None
+        } else {
+            notice()
+        },
         retry,
         status,
         message,
@@ -751,6 +760,7 @@ pub(super) fn apply_guidance(
     let mut guidance = guidance(
         plan.install(),
         paths,
+        || guidance::codex_override_notice(targets, options.scope, paths),
         || {
             let ids = targets
                 .iter()
