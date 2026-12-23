@@ -14,6 +14,7 @@ import {
   getAppDataPath,
   getClinePath,
   getCodexHome,
+  getGeminiHome,
   getVSCodeHome,
   getXdgAgentHome,
   getZedHome,
@@ -473,16 +474,9 @@ function userPath(fs: FileSystemService, template: string): string {
     case "hermes":
       root = getHermesHomeDir(fs);
       break;
-    case "gemini": {
-      const override = process.env.GEMINI_CLI_HOME;
-      root = override
-        ? (process.platform === "win32" ? win32 : posix).resolve(
-            fs.getCwd(),
-            override,
-          )
-        : fs.getHomeDir();
+    case "gemini":
+      root = getGeminiHome(fs);
       break;
-    }
     default:
       throw new Error(`Unknown init path root: ${base}`);
   }

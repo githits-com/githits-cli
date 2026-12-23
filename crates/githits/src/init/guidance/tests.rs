@@ -1048,6 +1048,56 @@ fn codex_user_instructions_follow_absolute_and_relative_codex_home() {
 }
 
 #[test]
+fn gemini_home_moves_only_gemini_user_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let cwd = dir.path().join("project");
+    let custom = dir.path().join("profile");
+    let paths = Paths {
+        home: &home,
+        cwd: &cwd,
+        variable: &|key| (key == "GEMINI_CLI_HOME").then(|| "../profile".into()),
+    };
+    let agents = [
+        ("gemini-cli", Remote),
+        ("google-antigravity", Remote),
+        ("codex-cli", Remote),
+    ];
+    let plan = Plan::new(&agents, User, &paths, false);
+    for root in [&home, &custom] {
+        assert!(
+            plan.skill_files()
+                .any(|file| file == root.join(".agents/skills/githits-mcp/SKILL.md"))
+        );
+        assert!(
+            plan.block_files()
+                .any(|file| file == root.join(".gemini/GEMINI.md"))
+        );
+    }
+    success(plan.install());
+    success(Plan::uninstall(
+        &["gemini-cli"],
+        &["codex-cli", "google-antigravity"],
+        User,
+        &paths,
+    ));
+    for path in [".agents/skills/githits-mcp/SKILL.md", ".gemini/GEMINI.md"] {
+        assert!(home.join(path).exists());
+        assert!(!custom.join(path).exists());
+    }
+    let project = Plan::new(&agents[..1], Project, &paths, false);
+    assert!(
+        project
+            .skill_files()
+            .any(|file| file == cwd.join(".agents/skills/githits-mcp/SKILL.md"))
+    );
+    assert_eq!(
+        project.block_files().collect::<Vec<_>>(),
+        [cwd.join("GEMINI.md")]
+    );
+}
+
+#[test]
 fn empty_codex_home_uses_default_codex_instructions() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");

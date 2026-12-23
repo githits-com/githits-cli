@@ -477,10 +477,24 @@ structured instruction ends with a new-session/tool-discovery check; human
 completion shows authentication actions and a troubleshooting link. No CLI auth
 result proves remote readiness. Preserve exact host/server-name spelling.
 
-The native settings-home override does not establish exclusive guidance
-discovery. Before changing guidance locations for a custom Gemini home, verify
-whether the native host also reads the standard location; the investigation
-criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
+### Gemini CLI user guidance
+
+`GEMINI_CLI_HOME` selects the directory containing `.gemini/GEMINI.md`,
+`.gemini/settings.json` and `.agents/skills`. An empty or unset value uses the
+OS home. Relative values resolve from the working directory. Both setup
+routes, repair and removal use the active profile. Project guidance remains
+relative to the project. Antigravity keeps its own paths.
+
+Verified on Windows with Gemini CLI 0.74.1 in disposable homes. With distinct
+skills and instructions in each home, `gemini skills list` showed only the
+custom skills and read the custom instructions. Removing the custom files
+did not make the CLI fall back to the standard files. Unsetting the override
+restored standard discovery.
+
+Setup leaves the standard files in place when switching profiles. Other
+hosts can still use them. Local MCP startup checks the active Gemini skill
+directory alongside the usual shared roots and updates only eligible
+existing GitHits skills.
 
 ### Hermes YAML configuration edits
 

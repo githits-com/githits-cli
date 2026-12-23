@@ -38,11 +38,15 @@ import {
   initUninstallAction,
 } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
+let restoreHomes: () => void;
 let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldExit = process.exitCode;
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
@@ -54,6 +58,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   log.mockRestore();
   error.mockRestore();
   process.exitCode = oldExit ?? 0;
@@ -105,10 +110,10 @@ function fixture(ids = ["cline"], seed: Record<string, string> = {}) {
     exec: mock(async (command, args) => {
       if (
         (command === "which" || command === "where") &&
-        ids.includes("codex-cli") &&
-        args[0] === "codex"
+        ((ids.includes("codex-cli") && args[0] === "codex") ||
+          (ids.includes("gemini-cli") && args[0] === "gemini"))
       )
-        return { exitCode: 0, stdout: "/bin/codex", stderr: "" };
+        return { exitCode: 0, stdout: `/bin/${args[0]}`, stderr: "" };
       return { exitCode: 1, stdout: "", stderr: "" };
     }),
   });
@@ -283,6 +288,28 @@ describe("direct CLI setup", () => {
           output.replaceAll("~", HOME).replaceAll("./.agents", "/repo/.agents"),
         ).toContain(path);
     });
+  it.each([false, true])(
+    "resolves Gemini skills and instructions by scope (project %s)",
+    async (project) => {
+      process.env.GEMINI_CLI_HOME = "../profile";
+      const f = fixture(["gemini-cli"]);
+      const output = await f.run({ project, skipLogin: true });
+      const base = project ? "/repo" : "/profile";
+      const instruction = project
+        ? "/repo/GEMINI.md"
+        : "/profile/.gemini/GEMINI.md";
+      expect(Object.keys(f.files).sort()).toEqual(
+        [...expectedFiles(`${base}/.agents/skills`), instruction].sort(),
+      );
+      if (!project) {
+        expect(output).toContain("/profile/.agents/skills");
+        expect(output).toContain(instruction);
+        expect(output).not.toContain("~/.agents/skills");
+      }
+      assertNoMcpCalls(f);
+    },
+  );
+
   it("uses skill support for project agents even when their MCP project setup is unsupported", async () => {
     const f = fixture(["google-antigravity"]);
     await f.run({ project: true, skipLogin: true });

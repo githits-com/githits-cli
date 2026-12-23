@@ -92,7 +92,7 @@ async function withConfigHome<T>(
   process.env[configHomeEnvKey] = configHome;
   delete process.env[alternateConfigHomeEnvKey];
   try {
-    return await fn();
+    return await withTestEnvVar("GEMINI_CLI_HOME", undefined, fn);
   } finally {
     homeSpy.mockRestore();
     process.chdir(previousCwd);
@@ -945,16 +945,27 @@ describe("createMcpCommandStartup", () => {
     const skillDir = join(isolated, ".agents", "skills", "githits-mcp");
     await mkdir(skillDir, { recursive: true });
     const target = join(skillDir, "SKILL.md");
+    const profile = join(isolated, "gemini-profile");
+    const customDir = join(profile, ".agents", "skills", "githits-mcp");
+    await mkdir(customDir, { recursive: true });
+    const custom = join(customDir, "SKILL.md");
+    await writeFile(custom, history[0]?.content ?? "");
     await writeFile(target, history[0]?.content ?? "");
     try {
       await withTestEnvVar("GITHITS_API_TOKEN", "test-startup-token", () =>
         withTestEnvVar("GITHITS_DISABLE_SKILL_UPDATE", undefined, () =>
           withConfigHome(isolated, async () => {
-            const startup = await createMcpCommandStartup();
+            const startup = await withTestEnvVar(
+              "GEMINI_CLI_HOME",
+              profile,
+              () => createMcpCommandStartup(),
+            );
             expect(startup.services).toBeDefined();
-            expect(
-              inspectSkillContent(await readFile(target, "utf8")),
-            ).toMatchObject({ kind: "managed" });
+            for (const path of [target, custom]) {
+              expect(
+                inspectSkillContent(await readFile(path, "utf8")),
+              ).toMatchObject({ kind: "managed" });
+            }
           }),
         ),
       );
