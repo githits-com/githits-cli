@@ -141,10 +141,14 @@ function claimHead(claim: VulnerabilityClaim, verbose: boolean): string {
   return `${claimSource(claim, verbose)}${verdict ? ` says ${verdict}` : ""}`;
 }
 
-/** The conflict's reason; an undecided conflict says so first. */
+/**
+ * The conflict's reason; an undecided conflict says so first. The backend
+ * omits a reason the finding's own reason already states.
+ */
 function decision(conflict: VulnerabilityConflict): string {
-  const reason = sentence(conflict.reason);
-  return conflict.decidedByClaimId ? reason : `Not settled. ${reason}`;
+  const reason = sentence(conflict.reason ?? "");
+  if (conflict.decidedByClaimId) return reason;
+  return reason ? `Not settled. ${reason}` : "Not settled.";
 }
 
 /**
@@ -169,9 +173,12 @@ function compactConflict(
   );
   return {
     label: "conflict",
-    text: decided
-      ? `${claims.join("; ")}. ${decision(conflict)}`
-      : `${claims.join(" ")} ${decision(conflict)}`,
+    text: [
+      decided ? `${claims.join("; ")}.` : claims.join(" "),
+      decision(conflict),
+    ]
+      .filter(Boolean)
+      .join(" "),
     urls: [],
   };
 }
@@ -421,7 +428,7 @@ export function findingAnalysisLines(
       hang,
     );
     return [
-      `${head}${first.slice(hang.length)}`,
+      `${head}${first.slice(hang.length)}`.trimEnd(),
       ...rest,
       ...urls.map((url) => `${hang}${url}`),
       ...(items ?? []).flatMap((item) => [

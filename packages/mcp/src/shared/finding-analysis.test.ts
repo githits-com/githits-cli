@@ -268,6 +268,43 @@ describe("findingAnalysisRows compact", () => {
     expect(rendered).not.toContain("https://");
   });
 
+  it("ends a conflict at its sources when the backend omits a repeated reason", () => {
+    const base = containedFixAnalysis();
+    const omitted = (
+      decidedByClaimId: string | null,
+    ): VulnerabilityFindingAnalysis => ({
+      ...base,
+      openChecks: [],
+      conflicts: [{ ...base.conflicts[0]!, decidedByClaimId, reason: null }],
+    });
+    expect(
+      text(
+        findingAnalysisRows(omitted(base.conflicts[0]!.decidedByClaimId!), {
+          verbose: false,
+        }),
+      ).split("\n")[1],
+    ).toBe(
+      "conflict: PSF-2026-1 (PSF) says affected; CVE-2026-8328 (OSV) says not affected [decided].",
+    );
+    expect(
+      text(
+        findingAnalysisRows(
+          { ...omitted(null), conclusion: "UNRESOLVED" },
+          { verbose: false },
+        ),
+      ),
+    ).toEndWith("Not settled.");
+    const lines = findingAnalysisLines(
+      findingAnalysisRows(omitted(base.conflicts[0]!.decidedByClaimId!), {
+        verbose: true,
+      }),
+      (label) => `    ${label.padEnd(12)} `,
+      72,
+    );
+    expect(lines).toContain("    conflict");
+    expect(lines.every((line) => line === line.trimEnd())).toBe(true);
+  });
+
   it("shows an unresolved conflict with the checks that could settle it", () => {
     const base = containedFixAnalysis();
     const unresolved: VulnerabilityFindingAnalysis = {

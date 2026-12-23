@@ -102,6 +102,12 @@ describe("findingAnalysisSchema", () => {
       ],
     };
     expect(findingAnalysisSchema.parse(defaultStatus)).toEqual(defaultStatus);
+    // The backend omits a conflict reason the finding's reason already states.
+    const omittedReason = {
+      ...defaultStatus,
+      conflicts: [{ ...defaultStatus.conflicts[0]!, reason: null }],
+    };
+    expect(findingAnalysisSchema.parse(omittedReason)).toEqual(omittedReason);
     expect(
       findingAnalysisSchema.safeParse({ ...compact, conclusion: undefined })
         .success,

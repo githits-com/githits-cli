@@ -41,8 +41,11 @@ export interface VulnerabilityConflict {
   claims: VulnerabilityClaim[];
   /** Claim in `claims` that decided the result; null when unresolved. */
   decidedByClaimId?: string | null;
-  /** Names the rule that decided, or why the conflict stays open. */
-  reason: string;
+  /**
+   * Names the rule that decided, or why the conflict stays open. Null when
+   * the finding's own reason already states it.
+   */
+  reason?: string | null;
 }
 
 export interface VulnerabilityCheckSource {
@@ -123,7 +126,7 @@ export const findingAnalysisSchema: z.ZodType<
         kind: z.string().optional(),
         claims: z.array(claimSchema),
         decidedByClaimId: text,
-        reason: z.string(),
+        reason: text,
       }),
     ),
     openChecks: z.array(
