@@ -830,7 +830,7 @@ it.each([
           { surface, width: 200 },
         )
       ).output.split("\n");
-    // Advisory-scoped messages state only the cause, so identical ones group.
+    // Identical messages that do not name an advisory group.
     const guidance =
       "GitHits needs release evidence. Check the publisher's affected releases.";
     const cli = await render("cli");
@@ -897,7 +897,7 @@ it("leaves verbose batch shipped-code incompleteness to any listed gap", async (
   }
 });
 
-it("names each advisory in verbose batch gaps whose message states only the cause", async () => {
+it("names each advisory in verbose batch gaps whose message does not name it", async () => {
   const service = createMockPackageIntelligenceService({
     packageVulnerabilitiesBatch: async () => [
       {

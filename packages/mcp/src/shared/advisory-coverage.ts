@@ -60,8 +60,9 @@ export function mentionsAdvisoryId(text: string, id: string): boolean {
 }
 
 /**
- * An advisory-scoped gap's message states the cause; the client names the
- * advisory when the message does not.
+ * Backend messages usually name their advisory. When an advisory-scoped
+ * message does not, the client names it, so every line says which advisory it
+ * explains.
  */
 export function advisoryGapMessage(gap: {
   advisoryId?: string | null;

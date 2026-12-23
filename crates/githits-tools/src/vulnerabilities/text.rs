@@ -1541,8 +1541,9 @@ pub(crate) fn mentions_advisory_id(text: &str, id: &str) -> bool {
         })
 }
 
-/// An advisory-scoped gap's message states the cause; the client names the
-/// advisory when the message does not.
+/// Backend messages usually name their advisory. When an advisory-scoped
+/// message does not, the client names it, so every line says which advisory
+/// it explains.
 pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
     match gap.advisory_id.as_deref() {
         Some(id) if !id.is_empty() && !mentions_advisory_id(&gap.message, id) => {
@@ -2222,10 +2223,10 @@ mod tests {
         );
     }
 
-    /// Mirrors the TypeScript test: messages that state only the cause group
-    /// under one lookup, and verbose lines name each advisory.
+    /// Mirrors the TypeScript test: identical messages that do not name their
+    /// advisory group under one lookup, and verbose lines name each advisory.
     #[test]
-    fn cause_only_messages_group_and_verbose_names_each_advisory() {
+    fn unnamed_advisory_messages_group_and_verbose_names_each_advisory() {
         let message = "The recorded Git boundaries are not settled.";
         let step = "Check the publisher's affected releases.";
         let gaps = ["CVE-2024-25062", "CVE-2024-34459"]

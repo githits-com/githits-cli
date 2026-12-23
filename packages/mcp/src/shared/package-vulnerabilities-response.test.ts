@@ -870,7 +870,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         nextStep: "Check the publisher's affected releases.",
         advisoryId,
       }));
-      // Advisory-scoped messages state only the cause, so identical ones group.
+      // Identical messages that do not name an advisory group.
       const guidance =
         "GitHits needs release evidence. Check the publisher's affected releases.";
 
@@ -950,7 +950,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     ).toContain("Bundled-component checks are incomplete.");
   });
 
-  it("names each advisory beside a message that states only the cause", () => {
+  it("names each advisory beside a message that does not name it", () => {
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = ["CVE-2024-25062", "CVE-2024-34459"].map(
       (advisoryId) => ({

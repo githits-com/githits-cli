@@ -1386,7 +1386,7 @@ it.each([
         nextStep: "Check the publisher's affected releases.",
       })),
     };
-    // Advisory-scoped messages state only the cause, so identical ones group.
+    // Identical messages that do not name an advisory group.
     const guidance =
       "GitHits needs release evidence. Check the publisher's affected releases.";
     const render = (surface: "cli" | "mcp", verbose = false) =>
