@@ -19,12 +19,15 @@ import {
 describe("example source output contract", () => {
   for (const json of [false, true]) {
     it(`selects source syntax through the real transport in ${json ? "JSON" : "text"} output`, async () => {
+      // Record requests and assert after the command: the service reports a
+      // throwing fetch as a network error, which would hide the assertion.
       const bodies: unknown[] = [];
+      const methods: (string | undefined)[] = [];
       const fetchFn = mock(
         async (_input: string | URL | Request, init?: RequestInit) => {
           const body = JSON.parse(String(init?.body));
           bodies.push(body);
-          expect(init?.method).toBe("POST");
+          methods.push(init?.method);
           // This double serves the frozen public API bodies; it does not format citations.
           return new Response(
             body.source_format === "cli" ? fixture.cli : fixture.mcp,
@@ -68,6 +71,7 @@ describe("example source output contract", () => {
             include_explanation: false,
           })),
         );
+        expect(methods).toEqual(["POST", "POST"]);
         if (json) {
           const cliPayload = JSON.parse(cliOutput);
           const mcpPayload = JSON.parse(mcpOutput);

@@ -1674,7 +1674,7 @@ describe("unified findings parity and exit status", () => {
           },
         ],
       };
-      const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+      const respond = async (_input: unknown, init?: RequestInit) => {
         const { query, variables } = JSON.parse(String(init?.body));
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
@@ -1825,7 +1825,16 @@ describe("unified findings parity and exit status", () => {
             },
           },
         });
-      });
+      };
+      // The service reports a throwing fetch as a network error, so keep the
+      // first assertion failure and rethrow it when the command exits.
+      let fetchFailure: unknown;
+      const fetchFn = mock((input: unknown, init?: RequestInit) =>
+        respond(input, init).catch((error: unknown) => {
+          fetchFailure ??= error;
+          throw error;
+        }),
+      );
       const service = new PackageIntelligenceServiceImpl(
         "https://example.test/graphql",
         createMockTokenProvider(),
@@ -1843,10 +1852,14 @@ describe("unified findings parity and exit status", () => {
             return true;
           },
         );
+        const exitSpy = spyOn(process, "exit").mockImplementation(() => {
+          throw fetchFailure ?? new Error("process.exit");
+        });
         try {
           await pkgVulnsAction(target, { verbose }, deps);
         } finally {
           spy.mockRestore();
+          exitSpy.mockRestore();
         }
         const mcp = await tool.handler({ target, verbose }, {});
         expect(mcp.isError).toBeUndefined();
