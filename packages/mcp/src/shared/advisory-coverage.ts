@@ -456,8 +456,8 @@ export function formatComponentCoverage(
     verbose: boolean;
     replaced?: readonly GapGuidance[];
     /**
-     * Coordinates shown with affected bundled groups, which name their own
-     * origins; a row there names none.
+     * Coordinates shown with affected bundled groups, whose compact lines
+     * name the row's origins; a compact row there names none.
      */
     withGroups?: ReadonlySet<string>;
   },
@@ -489,10 +489,12 @@ export function formatComponentCoverage(
       : "";
     lines.push(
       `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
-      ...(options.withGroups?.has(coordinateKey(row))
-        ? []
-        : options.verbose
-          ? detailOriginLines(row.distributionOrigins, "    ")
+      // A row covers every member of its coordinate; groups can cover
+      // fewer, so verbose rows keep their full list.
+      ...(options.verbose
+        ? detailOriginLines(row.distributionOrigins, "    ")
+        : options.withGroups?.has(coordinateKey(row))
+          ? []
           : compactOriginLabels(row.distributionOrigins).map(
               (label) => `    ${label}`,
             )),

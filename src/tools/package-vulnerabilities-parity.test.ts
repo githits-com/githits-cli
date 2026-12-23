@@ -2390,7 +2390,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths } memberCount uncheckedVendorPatchMemberCount }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture } memberCount uncheckedVendorPatchMemberCount }",
     );
   }
   // Both surfaces share the layout; each spells the IDs its own way.

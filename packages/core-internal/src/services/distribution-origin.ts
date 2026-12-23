@@ -19,7 +19,8 @@ export interface DistributionOrigin {
   release: string;
   stream?: string | null;
   architecture?: string | null;
-  memberPaths: string[];
+  /** Selected only by detailed views, which list each origin's files. */
+  memberPaths?: string[];
   sourcePackage?: string | null;
   purl?: string | null;
   declarationPath?: string | null;
@@ -27,15 +28,12 @@ export interface DistributionOrigin {
 }
 
 const COMPACT_FIELDS =
-  "evidenceKind distribution packageName release stream architecture memberPaths";
+  "evidenceKind distribution packageName release stream architecture";
 
-/**
- * Compact text names the subject and needs member paths only to tell
- * members apart and to show a verified build once per member.
- */
+/** Compact text names each origin's subject, without its files. */
 export const DISTRIBUTION_ORIGINS_TEXT: string = `distributionOrigins { ${COMPACT_FIELDS} }`;
-/** Verbose text and JSON keep every origin field. */
-export const DISTRIBUTION_ORIGINS_DETAIL: string = `distributionOrigins { ${COMPACT_FIELDS} packageType sourcePackage purl declarationPath originalPath }`;
+/** Verbose text and JSON keep every origin field, files included. */
+export const DISTRIBUTION_ORIGINS_DETAIL: string = `distributionOrigins { ${COMPACT_FIELDS} memberPaths packageType sourcePackage purl declarationPath originalPath }`;
 
 const optionalText = z.string().nullish();
 const originSchema = z.object({
@@ -46,7 +44,7 @@ const originSchema = z.object({
   release: z.string(),
   stream: optionalText,
   architecture: optionalText,
-  memberPaths: z.array(z.string()),
+  memberPaths: z.array(z.string()).optional(),
   sourcePackage: optionalText,
   purl: optionalText,
   declarationPath: optionalText,

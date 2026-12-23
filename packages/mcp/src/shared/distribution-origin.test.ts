@@ -341,29 +341,37 @@ describe("distribution origin labels", () => {
       distributionOrigins: origins,
     });
     const same = (p: string) => p;
-    expect(scopedOriginLabels([row("1", "x86")], same)).toEqual([
-      VERIFIED_KERBEROS,
-    ]);
+    // Groups and rows at the same coordinates.
+    const line = (rows: ReturnType<typeof row>[]) =>
+      scopedOriginLabels(rows, rows, same);
+    expect(line([row("1", "x86")])).toEqual([VERIFIED_KERBEROS]);
     // A shared version is not repeated; each platform keeps its line.
-    expect(
-      scopedOriginLabels([row("1", "x86"), row("1", "arm")], same),
-    ).toEqual([`x86: ${VERIFIED_KERBEROS}`, `arm: ${VERIFIED_KERBEROS}`]);
+    expect(line([row("1", "x86"), row("1", "arm")])).toEqual([
+      `x86: ${VERIFIED_KERBEROS}`,
+      `arm: ${VERIFIED_KERBEROS}`,
+    ]);
     // Crossed: the same build on 1/x86 and 2/arm, both versions on both.
     expect(
-      scopedOriginLabels(
-        [
-          row("1", "x86"),
-          row("1", "arm", []),
-          row("2", "x86", []),
-          row("2", "arm"),
-        ],
-        same,
-      ),
+      line([
+        row("1", "x86"),
+        row("1", "arm", []),
+        row("2", "x86", []),
+        row("2", "arm"),
+      ]),
     ).toEqual([`1 x86: ${VERIFIED_KERBEROS}`, `2 arm: ${VERIFIED_KERBEROS}`]);
     // Identical lines merge.
+    expect(line([row("1", "x86"), row("1", "x86")])).toEqual([
+      VERIFIED_KERBEROS,
+    ]);
+    // Scopes come from the groups: a row on one of two grouped platforms
+    // still names its platform.
     expect(
-      scopedOriginLabels([row("1", "x86"), row("1", "x86")], same),
-    ).toEqual([VERIFIED_KERBEROS]);
+      scopedOriginLabels(
+        [row("1", "x86"), row("1", "arm")],
+        [row("1", "x86")],
+        same,
+      ),
+    ).toEqual([`x86: ${VERIFIED_KERBEROS}`]);
   });
 });
 
@@ -451,7 +459,7 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(text).not.toContain("The SBOM declares");
   });
 
-  it("names a coordinate's origins with its group, not again on its row", () => {
+  it("names a coordinate's origins with its compact group, and verbose rows keep theirs", () => {
     const value = verboseGroups(report("psycopg2-binary@2.9.13"));
     const security = value.security!;
     for (const entry of [
@@ -461,10 +469,30 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       entry.distributionOrigins = entry.distributionOrigins?.filter(
         (o) => o.evidenceKind === "DECLARED_SBOM",
       );
-    for (const verbose of [false, true]) {
-      const flat = render(value, { verbose }).replace(/\s+/g, " ");
-      expect(count(flat, DECLARED_KERBEROS)).toBe(1);
-    }
+    const flat = (verbose: boolean) =>
+      render(value, { verbose }).replace(/\s+/g, " ");
+    expect(count(flat(false), DECLARED_KERBEROS)).toBe(1);
+    // Verbose lists the group's own origins and the row's full list.
+    expect(count(flat(true), DECLARED_KERBEROS)).toBe(2);
+  });
+
+  it("keeps a row origin no group carries in verbose text", () => {
+    // The row covers every member of the coordinate; the group only its
+    // matched ones.
+    const value = verboseGroups(
+      newShape(report("psycopg2-binary@2.9.13"), {
+        "MIT Kerberos 1.15.1": [0, 2],
+      }),
+    );
+    const [group] = value.security!.bundledAdvisoryGroups ?? [];
+    group!.distributionOrigins = undefined;
+    const compact = render(value).replace(/\s+/g, " ");
+    expect(count(compact, VERIFIED_KERBEROS)).toBe(1);
+    const verbose = render(value, { verbose: true });
+    const lines = verbose.split("\n");
+    const row = lines.indexOf("  MIT Kerberos 1.15.1: 14 advisories");
+    expect(lines[row + 1]).toBe(`    ${VERIFIED_KERBEROS}`);
+    expect(count(verbose.replace(/\s+/g, " "), VERIFIED_KERBEROS)).toBe(1);
   });
 
   it("shows no origin line or count caveat for a group without a row", () => {
@@ -571,7 +599,10 @@ describe("verbose distribution evidence (real dev records)", () => {
     );
     // The group's one file is listed once, after the origins that cover it.
     const lines = text.split("\n");
-    const at = lines.indexOf(`    ${VERIFIED_KERBEROS}`);
+    const group = lines.findIndex((line) =>
+      line.startsWith("  MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12"),
+    );
+    const at = lines.indexOf(`    ${VERIFIED_KERBEROS}`, group);
     expect(lines.slice(at, at + 8)).toEqual([
       `    ${VERIFIED_KERBEROS}`,
       "      Source package: krb5",
@@ -800,6 +831,13 @@ describe("vendor patch counts", () => {
           },
         ],
       ] as [BundledAdvisoryGroup[], Row[]],
+    // Groups on two platforms and a row on one: the arm group keeps the
+    // flag-based caveat, and the x86 row's origin still names its platform.
+    partialRows: (g: BundledAdvisoryGroup, r: Row) =>
+      [[g, { ...g, platform: arm }], [counted(r, 0, 1)]] as [
+        BundledAdvisoryGroup[],
+        Row[],
+      ],
     // Today's backend: neither counts nor a row for every group.
     noRow: (g: BundledAdvisoryGroup) =>
       [[g], []] as [BundledAdvisoryGroup[], Row[]],
@@ -918,6 +956,20 @@ describe("vendor patch counts", () => {
 
     it(`${surface}: names the platform a row's origins and count apply to`, async () => {
       const value = kerberos(cases.platforms);
+      const text = flat(render(value, { surface }));
+      expect(text).toContain(
+        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,
+      );
+      expect(text).toContain(
+        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, OpenSSL.`,
+      );
+      expect(await batch(value, surface)).toContain(
+        `| Vendor patches not checked for ${arm} ${x86}: ${VERIFIED_KERBEROS}`,
+      );
+    });
+
+    it(`${surface}: names the platform of a row when another grouped platform has none`, async () => {
+      const value = kerberos(cases.partialRows);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
         `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,

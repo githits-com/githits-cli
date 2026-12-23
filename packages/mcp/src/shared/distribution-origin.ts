@@ -118,23 +118,31 @@ export function scopeName(
 }
 
 /**
- * Compact origin lines for one component line, from the component rows of
- * its coordinates. Each row's labels are prefixed with its scope's name
- * when the line spans several rows; only identical lines merge.
+ * Compact origin lines for one component line: the origins of the rows at
+ * its groups' coordinates. Scopes come from the groups the line shows, so a
+ * row's labels are prefixed with its version and platform whenever the line
+ * spans several, even where other scopes have no row. Only identical lines
+ * merge.
  */
 export function scopedOriginLabels(
-  rows: readonly (OriginCoordinate & {
-    distributionOrigins?: DistributionOrigin[];
-  })[],
+  groups: readonly OriginCoordinate[],
+  rows:
+    | readonly (OriginCoordinate & {
+        distributionOrigins?: DistributionOrigin[];
+      })[]
+    | undefined,
   platformLabel: (platform: string) => string,
 ): string[] {
-  const scopes = byScope(rows, platformLabel);
+  const scopes = byScope(groups, platformLabel);
   const lines = new Set<string>();
   for (const scope of scopes) {
     const name = scopeName(scope, scopes);
-    for (const row of scope.entries)
+    const at = scope.entries[0] && coordinateKey(scope.entries[0]);
+    for (const row of rows ?? []) {
+      if (coordinateKey(row) !== at) continue;
       for (const label of compactOriginLabels(row.distributionOrigins))
         lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
+    }
   }
   return [...lines];
 }

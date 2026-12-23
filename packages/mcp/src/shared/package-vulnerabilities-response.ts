@@ -1284,16 +1284,14 @@ export function formatPackageVulnerabilitiesTerminal(
         (group): group is LeanBundledAdvisoryGroup => "advisories" in group,
       )
     : [];
-  // A group line names its coordinate's origins; the row there names none.
+  // A compact group line names its row's origins; that row names none.
   const withGroups = new Set(shownGroups.map(coordinateKey));
   // Verbose receipts give origin details the report does not list elsewhere,
   // once; groups, component rows and gaps list their own.
   const originDetails = verbose
     ? detailedOrigins([
         ...shownGroups,
-        ...(payload.summary.componentCoverage ?? []).filter(
-          (row) => !withGroups.has(coordinateKey(row)),
-        ),
+        ...(payload.summary.componentCoverage ?? []),
         ...undecidedCoverageGaps(payload.summary.coverageGaps ?? []),
       ])
     : undefined;
@@ -1855,7 +1853,8 @@ export function batchBundledLines(
     // line spans several.
     lines.push(
       ...scopedOriginLabels(
-        rowsAt(groups, assessment.componentCoverage),
+        groups,
+        assessment.componentCoverage,
         bundledPlatform,
       ).map((label) => `    ${label}`),
     );
@@ -2324,7 +2323,7 @@ function compactComponent(
   // several.
   const lines = [
     `${bundledComponentHeader(identity, ids.length)}, ${distribution}${highest == null ? "" : ` (highest ${highest})`}`,
-    ...scopedOriginLabels(rowsAt(rows, coverage), bundledPlatform).map(
+    ...scopedOriginLabels(rows, coverage, bundledPlatform).map(
       (label) => `    ${label}`,
     ),
   ];
