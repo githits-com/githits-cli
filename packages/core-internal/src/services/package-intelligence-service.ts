@@ -479,12 +479,6 @@ export interface VulnerabilitySecurityDetails {
   allVulnerabilityCount: number;
   currentVersionAffected?: boolean;
   vulnerabilities?: VulnerabilityDetail[];
-  /**
-   * IDs, aliases and duplicates of settled affected findings, direct and
-   * bundled, read without the scope or severity filter. Selected only by text
-   * views whose listing can omit affected findings.
-   */
-  settledAffectedIds?: string[];
   bundledAdvisoryGroups?: BundledAdvisoryGroup[];
   bundledUpgradeGuidance?: BundledUpgradeGuidance;
   upgradePaths?: string[];

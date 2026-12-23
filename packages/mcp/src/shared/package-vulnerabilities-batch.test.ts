@@ -958,8 +958,9 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
               progress: "stopped",
               message: "A Git scope for CVE-2030-0003 remains unresolved.",
               nextStep: "Check the publisher's affected releases.",
+              undecidedAdvisoryIds: ["CVE-2030-0003"],
             },
-            // The row leaves this advisory out: it is reported as affected.
+            // The backend reports this advisory as affected for the component.
             {
               reason: "diverged_git_fix_boundary",
               advisoryId: "CVE-2018-5729",
@@ -967,6 +968,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
               componentVersion: "1.15.1",
               platform: "manylinux_2_17_x86_64",
               progress: "stopped",
+              undecidedAdvisoryIds: [],
               message: "A Git scope for CVE-2018-5729 remains unresolved.",
               nextStep: "Check the publisher's affected releases.",
             },
@@ -1077,18 +1079,21 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   );
 });
 
-it("names only undecided gap IDs in batch text, leaving out affected findings", async () => {
+it("names only the backend's undecided gap IDs in batch text", async () => {
+  // Batch text selects only the undecided IDs, and their count is the
+  // list's length, never the gap's advisoryCount.
   const gap = (
     message: string,
-    advisoryIds: string[],
+    advisoryCount: number,
+    undecidedAdvisoryIds: string[],
     extra: Record<string, string> = {},
   ) => ({
     reason: "disputed_release",
     progress: "stopped",
     message,
     nextStep: "Check the release notes.",
-    advisoryCount: advisoryIds.length,
-    advisoryIds,
+    advisoryCount,
+    undecidedAdvisoryIds,
     ...extra,
   });
   const service = createMockPackageIntelligenceService({
@@ -1100,21 +1105,13 @@ it("names only undecided gap IDs in batch text, leaving out affected findings", 
           assessmentComplete: false,
           assessmentReasons: [],
           coverageGaps: [
-            // CVE-2030-0500 is an affected finding, CVE-2030-0600 is in an
-            // affected bundled group.
-            gap("3 advisories dispute this release.", [
-              "CVE-2030-0500",
-              "CVE-2030-0600",
-              "CVE-2030-0501",
-            ]),
-            gap("2 affected advisories dispute this release.", [
-              "CVE-2030-0500",
-              "CVE-2030-0600",
-            ]),
-            // No row for this platform: affected IDs go, the rest stay.
+            gap("3 advisories dispute this release.", 3, ["CVE-2030-0501"]),
+            gap("2 affected advisories dispute this release.", 2, []),
+            // No row for this platform: the gap names its undecided IDs.
             gap(
               "2 libbar advisories have incomplete checks.",
-              ["CVE-2030-0600", "CVE-2030-0700"],
+              2,
+              ["CVE-2030-0700"],
               {
                 component: "libbar",
                 componentVersion: "1.0.4",

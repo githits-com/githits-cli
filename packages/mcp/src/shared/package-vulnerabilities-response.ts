@@ -1232,36 +1232,6 @@ export interface FormatVulnerabilitiesTerminalOptions {
   terminalWidth?: number;
 }
 
-/**
- * Advisories the report already gives as affected: settled direct findings
- * and bundled advisory groups. The service reads every page before
- * formatting, and for a scope or severity filter also the unfiltered
- * settled IDs. A direct finding whose check is incomplete keeps its gap,
- * which carries the reason. A bundled row shows its own gap's reason in
- * verbose text.
- */
-function affectedAdvisoryIds(report: VulnerabilityReport): Set<string> {
-  const ids = new Set<string>(report.security?.settledAffectedIds);
-  for (const row of report.security?.vulnerabilities ?? []) {
-    const affected =
-      row.relationship !== "RELATED" &&
-      row.assessmentComplete !== false &&
-      (row.assessmentStatus === "AFFECTED" ||
-        (row.assessmentStatus === undefined &&
-          row.affectsInspectedVersion === true));
-    if (!affected) continue;
-    for (const id of [
-      row.osvId,
-      ...(row.aliases ?? []),
-      ...(row.duplicateIds ?? []),
-    ])
-      if (id) ids.add(id);
-  }
-  for (const group of report.security?.bundledAdvisoryGroups ?? [])
-    for (const { advisoryId } of group.componentAdvisories) ids.add(advisoryId);
-  return ids;
-}
-
 export function formatPackageVulnerabilitiesTerminal(
   report: VulnerabilityReport,
   options: FormatVulnerabilitiesTerminalOptions = {},
@@ -1414,10 +1384,7 @@ export function formatPackageVulnerabilitiesTerminal(
     }
   }
   const componentRows = payload.summary.componentCoverage ?? [];
-  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? [], {
-    rows: componentRows,
-    affected: affectedAdvisoryIds(report),
-  });
+  const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
   const reasons = assessmentExplanations(
     (payload.summary.assessmentReasons ?? []).filter(
       (reason) =>

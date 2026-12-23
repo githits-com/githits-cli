@@ -297,15 +297,17 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
 }
 
 /**
- * Every ID of a grouped gap that no component row lists. Empty for
- * single-advisory gaps, report-wide checks and views without the IDs.
+ * The undecided IDs of a grouped gap that no component row lists: the
+ * backend's `undecidedAdvisoryIds`, or every ID from a backend without them.
+ * Empty for single-advisory gaps, report-wide checks and views without IDs.
  */
 export function groupedGapIds(
   gap: GapGuidance,
   rows: readonly VulnerabilityComponentCoverage[],
 ): readonly string[] {
-  return gap.advisoryId || componentRowFor(gap, rows)
-    ? []
+  if (gap.advisoryId || componentRowFor(gap, rows)) return [];
+  return gap.undecidedAdvisoryIds !== undefined
+    ? (gap.undecidedAdvisoryIds ?? [])
     : (gap.advisoryIds ?? []);
 }
 
@@ -323,41 +325,17 @@ export function componentRowFor(
   );
 }
 
-/** What a text view knows about which advisories are still undecided. */
-export interface CoverageScope {
-  rows: readonly VulnerabilityComponentCoverage[];
-  /**
-   * IDs reported as affected: direct findings and bundled advisory groups,
-   * from every loaded page.
-   */
-  affected: ReadonlySet<string>;
-}
-
 /**
- * The gaps text prints, each naming only undecided advisories. A gap with a
- * matching component row keeps the IDs that row's reasons list: the backend
- * leaves out of the rows the advisories already reported as affected through
- * another record. Any other gap drops the IDs of affected findings. A gap
- * whose every ID is affected is dropped, because its message would present
- * them as undecided. Report-wide checks carry no IDs and stay.
+ * The gaps text prints. The backend decides which advisories are undecided,
+ * ignoring scope and severity filters; a gap whose `undecidedAdvisoryIds` is
+ * empty has none and is left out, because its message would present confirmed
+ * advisories as undecided. A null list is a report-wide check. A backend
+ * without the field keeps every gap.
  */
 export function undecidedCoverageGaps<T extends GapGuidance>(
   gaps: readonly T[],
-  scope: CoverageScope,
 ): T[] {
-  return gaps.flatMap((gap) => {
-    const ids = gap.advisoryIds ?? (gap.advisoryId ? [gap.advisoryId] : []);
-    if (!ids.length) return [gap];
-    const row = componentRowFor(gap, scope.rows);
-    const listed = row
-      ? new Set(row.reasons.flatMap((reason) => reason.advisoryIds))
-      : undefined;
-    const kept = ids.filter((id) =>
-      listed ? listed.has(id) : !scope.affected.has(id),
-    );
-    if (!kept.length) return [];
-    return [gap.advisoryIds ? { ...gap, advisoryIds: kept } : gap];
-  });
+  return gaps.filter((gap) => gap.undecidedAdvisoryIds?.length !== 0);
 }
 
 /**

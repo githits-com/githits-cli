@@ -279,17 +279,7 @@ function assessmentLines(
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
   const rows = a.componentCoverage ?? [];
-  const gaps = undecidedCoverageGaps(a.coverageGaps, {
-    rows,
-    affected: new Set([
-      ...a.findings.flatMap((finding) =>
-        finding.assessmentStatus === "affected" && finding.assessmentComplete
-          ? [finding.osvId, ...(finding.aliases ?? [])]
-          : [],
-      ),
-      ...(a.bundledAdvisoryGroups ?? []).flatMap((group) => group.advisoryIds),
-    ]),
-  });
+  const gaps = undecidedCoverageGaps(a.coverageGaps);
   if (verbose || !gaps.length) {
     const reasons = assessmentExplanations(a.assessmentReasons, gaps);
     lines.push(...reasons.map((reason) => `${reason}.`));

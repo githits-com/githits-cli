@@ -1684,7 +1684,7 @@ describe("unified findings parity and exit status", () => {
           "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt progress }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount advisoryIds component componentVersion platform }",
+          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(
@@ -2380,7 +2380,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
   expect(queries).toHaveLength(2);
   for (const query of queries) {
     expect(query).toContain(
-      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount advisoryIds component componentVersion platform }",
+      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
       "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } }",
@@ -2408,7 +2408,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
   }
 });
 
-it("names only undecided gap IDs, after every page of findings, on both surfaces", async () => {
+it("names the backend's undecided gap IDs on both surfaces", async () => {
   const row = (osvId: string, affected: boolean) => ({
     osvId,
     relationship: "PACKAGE",
@@ -2470,6 +2470,7 @@ it("names only undecided gap IDs, after every page of findings, on both surfaces
                 advisoryId: null,
                 advisoryCount: 2,
                 advisoryIds: ["CVE-2030-0500", "CVE-2030-0501"],
+                undecidedAdvisoryIds: ["CVE-2030-0501"],
                 component: null,
                 componentVersion: null,
                 platform: null,
@@ -2485,6 +2486,7 @@ it("names only undecided gap IDs, after every page of findings, on both surfaces
                 advisoryId: "CVE-2030-0500",
                 advisoryCount: null,
                 advisoryIds: ["CVE-2030-0500"],
+                undecidedAdvisoryIds: [],
                 component: null,
                 componentVersion: null,
                 platform: null,
@@ -2567,7 +2569,7 @@ it.each([
   ["scope", { scope: "unknown" }, { advisory_scope: "unknown" }],
   ["severity", { severity: "high" }, { min_severity: "high" }],
 ] as const)(
-  "leaves settled affected IDs out of undecided checks behind a %s filter on both surfaces",
+  "names only the backend's undecided IDs behind a %s filter on both surfaces",
   async (_filter, cliFilter, mcpFilter) => {
     const emptyPage = {
       entries: [],
@@ -2576,6 +2578,7 @@ it.each([
     const gap = (
       message: string,
       advisoryIds: string[],
+      undecidedAdvisoryIds: string[],
       advisoryId: string | null = null,
     ) => ({
       check: "repository_release",
@@ -2587,6 +2590,7 @@ it.each([
       advisoryId,
       advisoryCount: advisoryId ? null : advisoryIds.length,
       advisoryIds,
+      undecidedAdvisoryIds,
       component: null,
       componentVersion: null,
       platform: null,
@@ -2613,14 +2617,17 @@ it.each([
               upgradePaths: [],
               corpusChecks: [],
               coverageGaps: [
-                gap("3 advisories dispute this release.", [
-                  "CVE-2030-0600",
-                  "CVE-2030-0601",
-                  "CVE-2030-0602",
-                ]),
+                // The backend leaves out the confirmed advisories whatever
+                // the filter.
+                gap(
+                  "3 advisories dispute this release.",
+                  ["CVE-2030-0600", "CVE-2030-0601", "CVE-2030-0602"],
+                  ["CVE-2030-0602"],
+                ),
                 gap(
                   "1 advisory disputes this release.",
                   ["CVE-2030-0600"],
+                  [],
                   "CVE-2030-0600",
                 ),
               ],
@@ -2632,34 +2639,6 @@ it.each([
               related: emptyPage,
             },
           },
-          ...(query.includes("settled:")
-            ? {
-                settled: {
-                  security: {
-                    bundledAdvisoryGroups: [
-                      {
-                        componentAdvisories: [{ advisoryId: "CVE-2030-0601" }],
-                      },
-                    ],
-                    settledAffected: {
-                      entries: [
-                        {
-                          osvId: "GHSA-0600",
-                          aliases: ["CVE-2030-0600"],
-                          duplicateIds: [],
-                          assessmentComplete: true,
-                        },
-                      ],
-                      pageInfo: {
-                        hasNextPage: false,
-                        endCursor: null,
-                        totalCount: 1,
-                      },
-                    },
-                  },
-                },
-              }
-            : {}),
         },
       });
     });
@@ -2702,9 +2681,9 @@ it.each([
       }
     }
     expect(queries.length).toBeGreaterThan(0);
-    for (const query of queries)
-      expect(query).toContain(
-        "settled: packageVulnerabilities(registry: $registry, name: $name, version: $version, deduplicate: true)",
-      );
+    for (const query of queries) {
+      expect(query).toContain("undecidedAdvisoryIds");
+      expect(query.match(/packageVulnerabilities\(/g)).toHaveLength(1);
+    }
   },
 );

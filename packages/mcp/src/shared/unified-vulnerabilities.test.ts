@@ -764,6 +764,8 @@ describe("ordinary package and Related output", () => {
         progress: "STOPPED",
         advisoryId: "GHSA-package",
         advisoryIds: ["GHSA-package"],
+        // The backend confirms it for this component: no undecided check.
+        undecidedAdvisoryIds: [],
         component: group.component,
         componentVersion: group.componentVersion,
         platform: group.platform,
@@ -799,6 +801,7 @@ describe("ordinary package and Related output", () => {
         progress: "STOPPED",
         advisoryCount: 1,
         advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
       },
     ];
     for (const surface of ["cli", "mcp"] as const) {
