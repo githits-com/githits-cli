@@ -182,10 +182,12 @@ it closes the capture pipes even if a descendant inherited them after
 the launcher exited. On Unix it waits for the captured process to close
 within the existing deadline.
 
-On Windows the native CLI runs read-only probes in a job object that stops
-the process tree on timeout or cancellation. TypeScript calls the system
+On Windows the native CLI runs read-only host commands in a job object that
+stops the process tree on timeout or cancellation. For executable discovery
+both clients call the system `where.exe` directly, avoiding a separate shell and job
+for every path lookup. TypeScript calls the system
 `taskkill.exe` with `/T /F` while the launcher is still running, allowing
-up to 1.5 seconds for cleanup. If that fails it stops the launcher directly.
+up to three seconds for cleanup. If that fails it stops the launcher directly.
 An already exited launcher or a restricted system can leave descendants
 running, so temporary directory cleanup remains best effort. Interactive
 sign-in commands keep their normal foreground process handling.

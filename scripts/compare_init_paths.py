@@ -41,6 +41,10 @@ def slow_windows_shim(shim, argument):
                 time.sleep(0.05)
     finally:
         child.unlink()
+        # If cleanup regresses, let the fixture exit so a locked temp
+        # directory does not mask the original assertion.
+        if marker.exists():
+            time.sleep(0.25)
 
 
 def compare_init_paths(commands):
@@ -423,6 +427,20 @@ def compare_init_paths(commands):
             foreign = '{"mcpServers":{"Other":{}}}'
             shared.write_text(foreign)
             claude = stub("claude")
+            if os.name == "nt":
+                # System lookup must work with a narrow PATH and ignore a
+                # checkout-local script that shadows the system tool.
+                fake = cwd / "where.cmd"
+                fake.write_text('@echo off\necho called > "%HOME%\\called"\nexit /b 1\n')
+                original_path = env["PATH"]
+                env["PATH"] = str(binaries)
+                rows = json.loads(run("init", "--project", "--remote", "--detect-agents",
+                                      "--no-guidance", "--json"))["agents"]
+                assert next(row for row in rows if row["id"] == "claude-code")["status"] == "needs_setup"
+                assert not (home / "called").exists()
+                env["PATH"] = original_path
+                fake.unlink()
+
             def project(ids):
                 return run("init", "--project", "--remote", "--install-agents", ids, "--no-guidance", "--json")
 

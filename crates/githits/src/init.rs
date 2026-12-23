@@ -662,11 +662,7 @@ impl Catalog {
         }
         if let Some(binary) = host.binary.as_deref() {
             for name in std::iter::once(binary).chain(host.alternative.as_deref()) {
-                let lookup = if cfg!(windows) { "where" } else { "which" };
-                if run(id, lookup, &[name], self.lookup_timeout_ms)
-                    .await
-                    .is_some()
-                {
+                if binary_on_path(id, name, self.lookup_timeout_ms).await {
                     if name != binary
                         && let Some(prefix) = &host.alternative_version_prefix
                         && !run(id, name, &["--version"], self.lookup_timeout_ms)
@@ -764,7 +760,9 @@ async fn output(
     cmd: Command,
     timeout_ms: u64,
 ) -> Option<std::process::Output> {
-    probe_output(id, phase, cmd, timeout_ms).await.ok()
+    probe_output(id, phase, capture_probe(cmd), timeout_ms)
+        .await
+        .ok()
 }
 
 enum ProbeError {
@@ -793,12 +791,12 @@ async fn capture_probe(mut cmd: Command) -> std::io::Result<std::process::Output
 async fn probe_output(
     id: &str,
     phase: &str,
-    cmd: Command,
+    output: impl Future<Output = std::io::Result<std::process::Output>>,
     timeout_ms: u64,
 ) -> Result<std::process::Output, ProbeError> {
     let start = std::time::Instant::now();
     trace!("probe:start agent={id} phase={phase}");
-    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), capture_probe(cmd)).await;
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output).await;
     let status = match result {
         Err(_) => "timeout",
         Ok(Err(_)) => "error",
@@ -832,6 +830,25 @@ fn is_vscode_desktop(help: &str, insiders: bool) -> bool {
     header.get(1).is_some() == insiders
         && header.get(2).is_some() == insiders
         && lines.any(|line| line.split_whitespace().next() == Some("--user-data-dir"))
+}
+
+async fn binary_on_path(id: &str, name: &str, timeout_ms: u64) -> bool {
+    #[cfg(windows)]
+    {
+        // where.exe only checks paths. Avoid starting a shell and creating
+        // a job for every catalog entry before any host command runs.
+        let root = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut lookup = Command::new(root.join("System32").join("where.exe"));
+        lookup.arg(name).stdin(Stdio::null()).kill_on_drop(true);
+        probe_output(id, "binary", lookup.output(), timeout_ms)
+            .await
+            .is_ok_and(|result| result.status.success())
+    }
+    #[cfg(not(windows))]
+    run(id, "which", &[name], timeout_ms).await.is_some()
 }
 
 async fn run(id: &str, command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {

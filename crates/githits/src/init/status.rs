@@ -587,7 +587,8 @@ async fn codex_probe(
             },
         );
     }
-    let output = super::probe_output("codex-cli", phase, cmd, timeout_ms).await;
+    let output =
+        super::probe_output("codex-cli", phase, super::capture_probe(cmd), timeout_ms).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
     output

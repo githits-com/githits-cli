@@ -4,7 +4,7 @@ import {
   spawn,
   spawnSync,
 } from "node:child_process";
-import { isAbsolute, join } from "node:path";
+import { win32 } from "node:path";
 
 interface SpawnCommand {
   command: string;
@@ -55,6 +55,16 @@ function createCommandNotFoundError(command: string): NodeJS.ErrnoException {
   return error;
 }
 
+/** Keep system tools independent of the checkout and the child's PATH. */
+function windowsSystemTool(name: "where.exe" | "taskkill.exe"): string {
+  const root = process.env.SystemRoot;
+  return win32.join(
+    root && win32.isAbsolute(root) ? root : "C:\\Windows",
+    "System32",
+    name,
+  );
+}
+
 /**
  * Windows uses cmd.exe directly so .cmd/.ps1 shims resolve without passing
  * separate args to child_process shell mode, which triggers Node DEP0190.
@@ -67,6 +77,8 @@ export function normalizeSpawnCommand(
   if (platform !== "win32") {
     return { command, args };
   }
+  if (command === "where")
+    return { command: windowsSystemTool("where.exe"), args };
   const shellCommand = buildWindowsShellCommand(command, args);
   return {
     command: process.env.ComSpec ?? "cmd.exe",
@@ -141,15 +153,12 @@ export interface ExecService {
 async function stopWindowsProbe(child: ChildProcess): Promise<void> {
   const { pid } = child;
   if (!pid || child.exitCode !== null || child.signalCode !== null) return;
-  // Avoid resolving taskkill from a project directory or a host's PATH.
-  const root = process.env.SystemRoot;
   try {
-    if (!root || !isAbsolute(root)) return;
     await new Promise<void>((resolve) => {
       execFile(
-        join(root, "System32", "taskkill.exe"),
+        windowsSystemTool("taskkill.exe"),
         ["/PID", String(pid), "/T", "/F"],
-        { windowsHide: true, timeout: 1500 },
+        { windowsHide: true, timeout: 3_000 },
         () => resolve(),
       );
     });
