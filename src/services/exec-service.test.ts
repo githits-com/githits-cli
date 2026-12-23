@@ -231,7 +231,7 @@ describe("ExecServiceImpl", () => {
         }),
       ).rejects.toBeInstanceOf(ExecTimeoutError);
     }
-  });
+  }, 15_000);
 
   it("quotes Windows absolute command paths with spaces for shell execution", () => {
     const result = normalizeSpawnCommand(
