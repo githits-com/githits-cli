@@ -51,6 +51,7 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
+  advisoryGapMessage,
   advisoryLookupCommand,
   formatAdvisoryIds,
   formatCompactCoverageGaps,
@@ -1404,8 +1405,8 @@ export function formatPackageVulnerabilitiesTerminal(
           "Advisory coverage gaps",
           ...new Set(
             gaps.map(
-              ({ message, advisoryId }) =>
-                `${sanitizeProse(message)}${surface === "cli" && advisoryId ? `\nDetails: ${advisoryLookupCommand([advisoryId])}` : ""}`,
+              (gap) =>
+                `${sanitizeProse(advisoryGapMessage(gap))}${surface === "cli" && gap.advisoryId ? `\nDetails: ${advisoryLookupCommand([gap.advisoryId])}` : ""}`,
             ),
           ),
           ...new Set(

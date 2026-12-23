@@ -5701,9 +5701,9 @@ mod vulnerability_batch {
                     assert!(!text.contains("SHIPPED_COMPONENTS_INCOMPLETE"));
                     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
                     assert!(!words.contains("FUTURE_REASON"));
-                    assert_eq!(
-                        words.contains("Bundled-component checks are incomplete."),
-                        verbose,
+                    // The listed gap explains the shipped-code reason.
+                    assert!(
+                        !words.contains("Bundled-component checks are incomplete"),
                         "{words}"
                     );
                     assert!(words.contains("2/3 complete, 1 incomplete, 0 failed"));

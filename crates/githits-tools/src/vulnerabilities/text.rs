@@ -508,7 +508,7 @@ impl VulnerabilityOutcome {
             let mut lines = vec!["Advisory coverage gaps".into()];
             let mut recovery = Vec::new();
             for gap in &self.summary.coverage_gaps {
-                lines.push(prose(&gap.message));
+                lines.push(prose(&advisory_gap_message(gap)));
                 if let Some(id) = gap.advisory_id.as_deref() {
                     lines.extend(lookup_line(
                         &[id],
@@ -1516,18 +1516,26 @@ pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
         .then_some(REVIEWED_FIX)
 }
 
-/// A report reason. Listed `shipped_components` gaps state why shipped-code
-/// checks are incomplete, so their summary reason is not repeated above them.
+/// A report reason. Listed gaps state why shipped-code checks are incomplete,
+/// including a remainder gap for checks beyond the backend's display limit, so
+/// the summary reason is not repeated above them.
 pub(crate) fn report_assessment_reason(
     reason: &str,
     gaps: &[VulnerabilityCoverageGap],
 ) -> Option<&'static str> {
-    if reason.eq_ignore_ascii_case("SHIPPED_COMPONENTS_INCOMPLETE")
-        && gaps.iter().any(|gap| gap.check == "shipped_components")
-    {
+    if reason.eq_ignore_ascii_case("SHIPPED_COMPONENTS_INCOMPLETE") && !gaps.is_empty() {
         return None;
     }
     assessment_reason(reason)
+}
+
+/// An advisory-scoped gap's message states the cause; the client names the
+/// advisory when the message does not.
+pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
+    match gap.advisory_id.as_deref() {
+        Some(id) if !gap.message.contains(id) => format!("{id} — {}", gap.message),
+        _ => gap.message.clone(),
+    }
 }
 
 pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
@@ -2165,17 +2173,64 @@ mod tests {
         );
     }
 
+    /// Mirrors the TypeScript test: any listed gap, including a display-limit
+    /// remainder, replaces the summary reason.
     #[test]
-    fn listed_shipped_gaps_replace_the_summary_reason() {
-        let shipped = gap("diverged_git_fix_boundary", "m", "s", Some("CVE-1"));
-        let mut other = gap("invalid_range", "m", "s", Some("CVE-2"));
-        other.check = "package_version_ranges".into();
+    fn listed_gaps_replace_the_shipped_summary_reason() {
         let reason = "shipped_components_incomplete";
+        let shipped = gap("diverged_git_fix_boundary", "m", "s", Some("CVE-1"));
         assert_eq!(report_assessment_reason(reason, &[shipped]), None);
-        for gaps in [vec![other], vec![]] {
+        let mut gaps: Vec<_> = (0..10)
+            .map(|index| {
+                let mut gap = gap("invalid_range", "m", "s", None);
+                gap.check = "package_version_ranges".into();
+                gap.advisory_id = Some(format!("CVE-{index}"));
+                gap
+            })
+            .collect();
+        let mut remainder = gap(
+            "additional_checks",
+            "2 more advisory checks are unresolved.",
+            "s",
+            None,
+        );
+        remainder.check = "advisory_coverage".into();
+        gaps.push(remainder);
+        assert_eq!(report_assessment_reason(reason, &gaps), None);
+        assert_eq!(
+            report_assessment_reason(reason, &[]),
+            Some("Bundled-component checks are incomplete")
+        );
+    }
+
+    /// Mirrors the TypeScript test: messages that state only the cause group
+    /// under one lookup, and verbose lines name each advisory.
+    #[test]
+    fn cause_only_messages_group_and_verbose_names_each_advisory() {
+        let message = "The recorded Git boundaries are not settled.";
+        let step = "Check the publisher's affected releases.";
+        let gaps = ["CVE-2024-25062", "CVE-2024-34459"]
+            .map(|id| gap("diverged_git_fix_boundary", message, step, Some(id)));
+        assert_eq!(
+            compact_coverage_gaps(&gaps, true),
+            [
+                "2 unresolved advisory checks".to_owned(),
+                format!("  {message} {step}"),
+                "  Details: githits vulns CVE-2024-25062 CVE-2024-34459".to_owned(),
+            ]
+        );
+        assert_eq!(
+            compact_coverage_gaps(&gaps, false)[1],
+            format!("  CVE-2024-25062, CVE-2024-34459: {message} {step}")
+        );
+        let verbose = verbose_coverage_gaps(&gaps, false);
+        for id in ["CVE-2024-25062", "CVE-2024-34459"] {
+            assert!(verbose.contains(&format!(
+                "diverged_git_fix_boundary: {id}. {message} {step}"
+            )));
             assert_eq!(
-                report_assessment_reason(reason, &gaps),
-                Some("Bundled-component checks are incomplete")
+                advisory_gap_message(&gaps[0]),
+                format!("CVE-2024-25062 — {message}")
             );
         }
     }

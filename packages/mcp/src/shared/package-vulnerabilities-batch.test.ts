@@ -830,7 +830,7 @@ it.each([
           { surface, width: 200 },
         )
       ).output.split("\n");
-    // The ID-bearing lead gives way to the cause, so the advisories group.
+    // Advisory-scoped messages state only the cause, so identical ones group.
     const guidance =
       "GitHits needs release evidence. Check the publisher's affected releases.";
     const cli = await render("cli");
@@ -855,32 +855,30 @@ it.each([
   },
 );
 
-it("leaves verbose batch shipped-code incompleteness to the listed gaps", async () => {
-  const assessment = (check: string) => ({
+it("leaves verbose batch shipped-code incompleteness to any listed gap", async () => {
+  const assessment = (gaps: boolean) => ({
     version: "1.19.7",
     assessmentStatus: "unknown",
     assessmentComplete: false,
     assessmentReasons: ["shipped_components_incomplete"],
-    coverageGaps: [
-      {
-        check,
-        reason: "bundled_git_scope_unresolved",
-        message: "2 libxml2 advisories (CVE-a, CVE-b) are unresolved.",
-        nextStep: "Check the publisher's affected releases.",
-      },
-    ],
+    coverageGaps: gaps
+      ? [
+          {
+            reason: "additional_checks",
+            message: "2 more advisory checks are unresolved.",
+            nextStep: "Use the JSON report for every check.",
+          },
+        ]
+      : [],
     affectedVulnerabilityCount: 0,
     unknownVulnerabilityCount: 0,
     upgradePaths: [],
     findings: [],
   });
-  for (const [check, shown] of [
-    ["shipped_components", false],
-    ["package_version_ranges", true],
-  ] as const) {
+  for (const gaps of [true, false]) {
     const service = createMockPackageIntelligenceService({
       packageVulnerabilitiesBatch: async () => [
-        { assessment: assessment(check) },
+        { assessment: assessment(gaps) },
       ],
     });
     const text = (
@@ -892,13 +890,53 @@ it("leaves verbose batch shipped-code incompleteness to the listed gaps", async 
         { surface: "cli", width: 200 },
       )
     ).output;
-    expect(text).toContain(
-      "2 libxml2 advisories (CVE-a, CVE-b) are unresolved.",
-    );
+    expect(text.includes("2 more advisory checks are unresolved.")).toBe(gaps);
     expect(text.includes("  Bundled-component checks are incomplete.")).toBe(
-      shown,
+      !gaps,
     );
   }
+});
+
+it("names each advisory in verbose batch gaps whose message states only the cause", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.19.7",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: ["CVE-1", "CVE-2"].map((advisoryId) => ({
+            reason: "diverged_git_fix_boundary",
+            advisoryId,
+            message: "The recorded Git boundaries are not settled.",
+            nextStep: "Check the publisher's affected releases.",
+          })),
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+        },
+      },
+    ],
+  });
+  const render = async (verbose: boolean) =>
+    (
+      await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["rubygems:nokogiri@1.19.7"], { verbose }),
+        { surface: "cli", width: 200 },
+      )
+    ).output;
+  const compact = await render(false);
+  expect(compact).toContain(
+    "    The recorded Git boundaries are not settled. Check the publisher's affected releases.\n    Details: githits vulns CVE-1 CVE-2",
+  );
+  const verbose = await render(true);
+  for (const id of ["CVE-1", "CVE-2"])
+    expect(verbose).toContain(
+      `diverged_git_fix_boundary: ${id}. The recorded Git boundaries are not settled.`,
+    );
 });
 
 it("wraps a capped batch lookup and its note without splitting IDs", async () => {

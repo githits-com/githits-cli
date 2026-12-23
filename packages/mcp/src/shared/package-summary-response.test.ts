@@ -1386,7 +1386,7 @@ it.each([
         nextStep: "Check the publisher's affected releases.",
       })),
     };
-    // The ID-bearing lead gives way to the cause, so the advisories group.
+    // Advisory-scoped messages state only the cause, so identical ones group.
     const guidance =
       "GitHits needs release evidence. Check the publisher's affected releases.";
     const render = (surface: "cli" | "mcp", verbose = false) =>
@@ -1416,6 +1416,11 @@ it.each([
     expect(render("cli", true)).toContain(
       `Details: githits vulns ${ids.join(" ")}`,
     );
+    // Each verbose line names its advisory beside the cause.
+    for (const surface of ["cli", "mcp"] as const) {
+      const verbose = render(surface, true).join(" ");
+      for (const id of ids) expect(verbose).toContain(`${id} — ${guidance}`);
+    }
   },
 );
 

@@ -40,6 +40,19 @@ function lookupLines(
   ];
 }
 
+/**
+ * An advisory-scoped gap's message states the cause; the client names the
+ * advisory when the message does not.
+ */
+export function advisoryGapMessage(gap: {
+  advisoryId?: string | null;
+  message: string;
+}): string {
+  return gap.advisoryId && !gap.message.includes(gap.advisoryId)
+    ? `${gap.advisoryId} — ${gap.message}`
+    : gap.message;
+}
+
 export function formatVerboseCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
