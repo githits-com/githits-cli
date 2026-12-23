@@ -54,7 +54,8 @@ directory hid a requested agent.
 
 Run automatic targets in request order and append manual handoffs. Unless
 guidance was disabled, apply one guidance plan using the scanned profiles.
-Include already configured and failed automatic targets, excluding conflicts.
+Include already configured and failed automatic targets, excluding conflicts
+and Codex plugin inventory timeouts.
 Render text and JSON from the same outcomes. Apply the [staged status rules](init-setup-output.md#structured-and-human-output)
 after execution. Even with `--skip-login`, a usable local change can require
 a saved-session check. Only auth may refresh the session. Never launch login.

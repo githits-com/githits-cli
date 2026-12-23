@@ -25,6 +25,7 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Codex plugin timeouts** - If Codex takes too long to list plugins, `githits init` skips Codex and shows how to retry. This avoids adding a duplicate MCP connection while allowing other selected tools to finish setup.
 - **Cline CLI setup** - `githits init` and `githits uninstall` honor `CLINE_DATA_DIR` and `CLINE_DIR` when no explicit MCP settings file is set. Setup identifies the CLI and shows how to authorize GitHits with `cline mcp`.
 - **Gemini CLI guidance** - Setup, repair, and removal follow `GEMINI_CLI_HOME` for user skills and `GEMINI.md`. Local MCP startup also checks this profile for installed skill updates. Project guidance stays in the project.
 - **VS Code discovery** - Setup recognizes VS Code and Insiders desktop launchers before first use. In WSL, setup only checks existing Linux profiles to avoid installing VS Code Server. Setup and removal follow the editor data directory, including `VSCODE_APPDATA`, portable mode and Linux `XDG_CONFIG_HOME`.

@@ -82,7 +82,7 @@ impl<'a> Selection<'a> {
                     selected.mcp.push(e.id);
                 }
                 if guidance
-                    && !e.conflict
+                    && e.blocker.is_none()
                     && matches!(e.guidance_status, "needs_setup" | "already_configured")
                 {
                     selected.guidance.push((e.id, scans[e.id].profile));
@@ -214,9 +214,12 @@ async fn execute<'a>(
     )
     .await;
     // The existing file editor can discover a new conflict after sign-in.
-    selection
-        .guidance
-        .retain(|(id, _)| !result.agents.iter().any(|a| a.id == *id && a.conflict));
+    selection.guidance.retain(|(id, _)| {
+        !result
+            .agents
+            .iter()
+            .any(|a| a.id == *id && a.blocks_guidance)
+    });
     if options.guidance && !selection.no_actions() {
         install::apply_guidance(&mut result, &selection.guidance, paths, scans, false);
     }

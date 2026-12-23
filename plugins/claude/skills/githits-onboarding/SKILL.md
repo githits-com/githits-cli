@@ -114,6 +114,7 @@ Before showing the review, classify the detection result:
 
 - If every agent is `not_detected`, explain that no supported coding tool was found and stop before review, installation, or authentication. Tell the user to install or open a supported tool, then rerun detection.
 - For `disabled` or `probe_failed`, explain the reported reason and skip that tool until the user resolves it and detection succeeds. For `manual_action_required`, show the directory handoff. If only these tools were detected, stop before installation or CLI authentication.
+- If the Codex plugin check times out, show the user the retry command from detection. Skip Codex to avoid a duplicate connection and continue with other eligible tools.
 - In project scope, if only unsupported or blocked tools remain, explain recovery for blocked tools, offer user-level detection for `unsupported_project_config` tools, and stop before review or authentication.
 - If supported agents are mixed with `unsupported_project_config`, explain the unsupported tools but continue only with supported agents.
 - If no effective actionable IDs remain but at least one supported agent is `already_configured`, continue to the review, skip installation after acknowledgment, and then check authentication.

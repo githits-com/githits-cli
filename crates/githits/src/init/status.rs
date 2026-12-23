@@ -34,6 +34,9 @@ pub enum State {
 #[derive(Debug)]
 pub enum FailedCheck {
     Codex,
+    CodexPluginTimeout {
+        marketplace: String,
+    },
     Pi(PathBuf, Scope),
     File {
         path: PathBuf,
@@ -328,11 +331,22 @@ impl Catalog {
             && id == "codex-cli"
             && scan.file_error.is_none()
             && scan.state == State::Checked(Check::NotConfigured)
-            && self.codex_plugin.enabled(host, paths).await
         {
-            scan.plugin = Some("GitHits".into());
-            scan.profile = Profile::Remote;
-            scan.state = State::Checked(Check::Configured);
+            match self.codex_plugin.enabled(host, paths).await {
+                Ok(true) => {
+                    scan.plugin = Some("GitHits".into());
+                    scan.profile = Profile::Remote;
+                    scan.state = State::Checked(Check::Configured);
+                }
+                Err(super::ProbeError::Timeout) => {
+                    scan.failed_check = Some(FailedCheck::CodexPluginTimeout {
+                        marketplace: self.codex_plugin.marketplace.clone(),
+                    });
+                    scan.state = State::Checked(Check::ProbeFailed);
+                }
+                // Older Codex versions may not support plugin inventory.
+                Ok(false) | Err(super::ProbeError::Unavailable) => {}
+            }
         }
         scan
     }
@@ -514,12 +528,14 @@ fn hosted_url(url: &str) -> bool {
 async fn codex(host: &Host, paths: &Paths<'_>, route: &Route<'_>) -> Option<Check> {
     let args = ["mcp", "get", route.server_name, "--json"];
     Some(codex_status(
-        &codex_probe(host, paths, &args, "check", 10_000).await?,
+        &codex_probe(host, paths, &args, "check", 10_000)
+            .await
+            .ok()?,
     ))
 }
 
 impl super::CodexPlugin {
-    async fn enabled(&self, host: &Host, paths: &Paths<'_>) -> bool {
+    async fn enabled(&self, host: &Host, paths: &Paths<'_>) -> Result<bool, super::ProbeError> {
         let args = [
             "plugin",
             "list",
@@ -527,9 +543,8 @@ impl super::CodexPlugin {
             &self.marketplace,
             "--json",
         ];
-        codex_probe(host, paths, &args, "plugin", 5_000)
-            .await
-            .is_some_and(|output| output.status.success() && self.matches_inventory(&output.stdout))
+        let output = codex_probe(host, paths, &args, "plugin", 5_000).await?;
+        Ok(output.status.success() && self.matches_inventory(&output.stdout))
     }
 
     fn matches_inventory(&self, stdout: &[u8]) -> bool {
@@ -554,12 +569,13 @@ async fn codex_probe(
     args: &[&str],
     phase: &str,
     timeout_ms: u64,
-) -> Option<Output> {
+) -> Result<Output, super::ProbeError> {
+    use super::ProbeError::Unavailable;
     let cwd = tempfile::Builder::new()
         .prefix("githits-init-probe-")
         .tempdir()
-        .ok()?;
-    let mut cmd = super::probe_command(host.binary.as_deref()?);
+        .map_err(|_| Unavailable)?;
+    let mut cmd = super::probe_command(host.binary.as_deref().ok_or(Unavailable)?);
     cmd.args(args).current_dir(cwd.path());
     if let Some(home) = (paths.variable)("CODEX_HOME").filter(|s| !s.is_empty()) {
         cmd.env(
@@ -571,10 +587,29 @@ async fn codex_probe(
             },
         );
     }
-    let output = super::output("codex-cli", phase, cmd, timeout_ms).await;
+    let output = super::probe_output("codex-cli", phase, codex_output(cmd), timeout_ms).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
     output
+}
+
+async fn codex_output(mut cmd: Command) -> io::Result<Output> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // Dropping cmd.exe alone leaves the shim's child holding the output
+        // pipes open. Tokio waits for those blocking reads during shutdown.
+        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = CommandWrap::from(cmd)
+            .wrap(JobObject)
+            .wrap(KillOnDrop)
+            .spawn()?;
+        Box::into_pin(child.wait_with_output()).await
+    }
+    #[cfg(not(windows))]
+    cmd.kill_on_drop(true).output().await
 }
 
 fn codex_status(output: &Output) -> Check {

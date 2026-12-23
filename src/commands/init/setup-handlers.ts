@@ -1452,6 +1452,17 @@ export async function getCliCheckStatus(
   fs?: FileSystemService,
   trace?: { agentId: string; phase: string },
 ): Promise<CliCheckStatus> {
+  const status = await probeCliCheck(check, execService, fs, trace);
+  return status === "timeout" ? "probe_failed" : status;
+}
+
+/** Preserve a timeout when the caller can fall back on other probe failures. */
+export async function probeCliCheck(
+  check: CliCheckCommand,
+  execService: ExecService,
+  fs?: FileSystemService,
+  trace?: { agentId: string; phase: string },
+): Promise<CliCheckStatus | "timeout"> {
   const startedAt = Date.now();
   if (trace) {
     traceProbeStart({
@@ -1503,18 +1514,16 @@ export async function getCliCheckStatus(
     }
     return "not_configured";
   } catch (err) {
+    const timedOut = err instanceof Error && err.name === "ExecTimeoutError";
     if (trace) {
       traceProbeEnd({
         agentId: trace.agentId,
         phase: trace.phase,
         startedAt,
-        status:
-          err instanceof Error && err.name === "ExecTimeoutError"
-            ? "timeout"
-            : "error",
+        status: timedOut ? "timeout" : "error",
       });
     }
-    return "probe_failed";
+    return timedOut ? "timeout" : "probe_failed";
   } finally {
     if (isolatedCwd && fs) {
       try {

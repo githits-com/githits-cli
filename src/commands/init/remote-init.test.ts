@@ -270,8 +270,9 @@ describe("official ChatGPT plugin in Codex", () => {
   function withInventory(
     result: ExecResult | Error,
     seed: Record<string, string> = {},
+    otherIds: string[] = [],
   ): ReturnType<typeof fixture> {
-    const f = fixture(["codex-cli"], seed);
+    const f = fixture(["codex-cli", ...otherIds], seed);
     const exec = f.deps.execService.exec;
     f.deps.execService.exec = mock(async (command, args, options) => {
       if (command === "codex" && args.join(" ") === list.join(" ")) {
@@ -293,7 +294,6 @@ describe("official ChatGPT plugin in Codex", () => {
         stderr: "",
       },
     ],
-    ["timeout", new ExecTimeoutError("codex", list, 5_000)],
   ] as const) {
     it(`offers direct setup after a plugin inventory ${label}`, async () => {
       const f = withInventory(result);
@@ -308,6 +308,40 @@ describe("official ChatGPT plugin in Codex", () => {
   }
 
   for (const remote of [true, undefined]) {
+    it(`blocks Codex writes on a plugin timeout in ${remote ? "remote" : "preserve"} mode`, async () => {
+      const f = withInventory(new ExecTimeoutError("codex", list, 5_000));
+      const options = { remote, json: true };
+      await f.run({ ...options, detectAgents: true });
+      expect(
+        f.json().agents.find((a: { id: string }) => a.id === "codex-cli"),
+      ).toMatchObject({
+        status: "probe_failed",
+        reason: expect.stringContaining("Codex plugin check timed out"),
+      });
+      expect(f.json().installableIds).not.toContain("codex-cli");
+      expect(f.json().actionableIds).not.toContain("codex-cli");
+      const output = await f.run({ ...options, installAgents: "codex-cli" });
+      expect(process.exitCode).toBe(1);
+      expect(f.json().outcomes[0]).toMatchObject({
+        status: "failed",
+        changes: [],
+        message: expect.stringContaining(
+          "codex plugin list --marketplace openai-curated-remote",
+        ),
+      });
+      expect(f.json().guidance.status).toBe("skipped");
+      expect(f.json().remoteAuth).toEqual([]);
+      expect(output).toContain("--install-agents codex-cli");
+      expect(output).not.toContain("codex mcp login");
+      expect(f.files).toEqual({});
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+      expect(
+        (f.deps.execService.exec as ReturnType<typeof mock>).mock.calls.some(
+          ([, args]) => args[0] === "mcp" && args[1] === "add",
+        ),
+      ).toBe(false);
+    });
+
     it(`reuses the enabled plugin for ${remote ? "remote" : "preserving"} user setup`, async () => {
       const f = withPlugin();
       const options = { remote, guidance: false, json: true };
@@ -354,6 +388,34 @@ describe("official ChatGPT plugin in Codex", () => {
     expect(f.files["/home/remote-test/.codex/AGENTS.md"]).toContain(
       "<!-- githits -->",
     );
+  });
+
+  it("attributes guidance only to the hosts that can proceed", async () => {
+    const f = withInventory(new ExecTimeoutError("codex", list, 5_000), {}, [
+      "cline",
+    ]);
+    const output = await f.run({
+      remote: true,
+      installAgents: "codex-cli,cline",
+    });
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("Codex plugin check timed out");
+    expect(output).toContain("Cline CLI skill");
+    expect(output).not.toContain("Shared Agent Skill");
+    expect(f.files[CLINE]).toContain(MCP_URL);
+    expect(Object.keys(f.files).some((path) => path.includes(".codex"))).toBe(
+      false,
+    );
+  });
+
+  it("skips guidance and sign-in on a terminal --yes timeout", async () => {
+    const f = withInventory(new ExecTimeoutError("codex", list, 5_000));
+    const output = await f.run({ yes: true });
+    expect(process.exitCode).toBe(1);
+    expect(output).toContain("plugin timeout");
+    expect(output).toContain("codex plugin list");
+    expect(f.files).toEqual({});
+    expect(f.createLoginDeps).not.toHaveBeenCalled();
   });
 
   it("uses plugin sign-in on an interactive rerun", async () => {

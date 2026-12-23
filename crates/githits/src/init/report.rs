@@ -330,6 +330,8 @@ fn reload(scope: Scope) -> &'static str {
     }
 }
 
+pub(super) const PLUGIN_TIMEOUT_GUIDANCE: &str =
+    "Guidance was skipped because the Codex plugin check timed out. Run setup again to install it.";
 pub(super) const CONFLICT_GUIDANCE: &str =
     "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
@@ -342,7 +344,11 @@ fn guidance_instruction(result: &Install<'_>) -> String {
         Status::AlreadyConfigured => {
             "GitHits supporting instructions were already configured.".into()
         }
-        Status::Skipped if g.message == CONFLICT_GUIDANCE => g.message.clone(),
+        Status::Skipped
+            if g.message == CONFLICT_GUIDANCE || g.message == PLUGIN_TIMEOUT_GUIDANCE =>
+        {
+            g.message.clone()
+        }
         Status::Skipped => format!(
             "No verified guidance target exists for the selected tools: {}. Rerunning the same command will not install supporting instructions.",
             g.message
@@ -544,6 +550,10 @@ pub(super) fn pi_executable(binary: &str) -> String {
 }
 
 pub(super) fn codex_check(paths: &Paths<'_>) -> String {
+    codex_command(paths, "codex mcp get githits")
+}
+
+fn codex_command(paths: &Paths<'_>, command: &str) -> String {
     let location = (paths.variable)("CODEX_HOME")
         .filter(|home| !home.is_empty() && std::path::Path::new(home).is_relative())
         .map(|home| {
@@ -553,7 +563,7 @@ pub(super) fn codex_check(paths: &Paths<'_>) -> String {
             )
         })
         .unwrap_or_default();
-    format!("From your home folder,{location} run `codex mcp get githits`")
+    format!("From your home folder,{location} run `{command}`")
 }
 
 pub(super) fn check_failure(
@@ -569,6 +579,15 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
+        FailedCheck::CodexPluginTimeout { marketplace } => {
+            return format!(
+                "The Codex plugin check timed out. {} and wait for it to finish",
+                codex_command(
+                    paths,
+                    &format!("codex plugin list --marketplace {marketplace}")
+                )
+            );
+        }
         FailedCheck::Codex => (codex_check(paths), "to check the GitHits entry"),
         FailedCheck::Pi(binary, scope) => (
             format!("Run `{} list`", pi_executable(&binary.to_string_lossy())),
@@ -616,6 +635,23 @@ pub(super) fn disabled(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_timeout_retries_the_same_marketplace_and_profile() {
+        let cwd = std::path::Path::new("workspace");
+        let paths = Paths {
+            home: cwd,
+            cwd,
+            variable: &|key| (key == "CODEX_HOME").then(|| "profile".to_owned()),
+        };
+        let check = super::super::status::FailedCheck::CodexPluginTimeout {
+            marketplace: "example".into(),
+        };
+        let reason = check_failure("Codex CLI", &paths, &check, None);
+        assert!(reason.contains("Codex plugin check timed out"));
+        assert!(reason.contains("codex plugin list --marketplace example"));
+        assert!(reason.contains(&cwd.join("profile").display().to_string()));
+    }
 
     #[test]
     fn only_unsaved_sessions_need_forced_login() {

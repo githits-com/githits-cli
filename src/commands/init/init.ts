@@ -83,6 +83,7 @@ import {
   userRemovalPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
+import { CODEX_PLUGIN_LIST_COMMAND } from "./codex-plugin.js";
 import { getVSCodeHome, relativeCodexHome } from "./config-homes.js";
 import {
   GITHITS_CLI_GUIDANCE_BLOCK,
@@ -135,7 +136,6 @@ import {
   executeManagedBlockUninstall,
   executeSkillSetup,
   executeSkillUninstall,
-  type FailedCheck,
   type FileProblem,
   fileProblemMessage,
   getConfigUninstallCheckStatus,
@@ -1474,9 +1474,7 @@ function buildInitAgentChoices(
         const label =
           blocked?.resolvedSetupCheckStatus === "disabled"
             ? "disabled"
-            : blocked && hasServerConflict(blocked)
-              ? "conflict"
-              : "settings unreadable";
+            : (setupBlocker(blocked) ?? "settings unreadable");
         return {
           name: blocked ? `${entry.name} (${label})` : entry.name,
           value: entry.id,
@@ -1543,7 +1541,7 @@ function getInteractiveInitSelection(
     .filter((agent): agent is AgentDefinition => Boolean(agent));
   const guidanceAgents = installSupportingGuidance
     ? getGuidanceTargetAgents(
-        selectedAgents.filter((agent) => !hasServerConflict(agent)),
+        selectedAgents.filter((agent) => !setupBlocker(agent)),
         fileSystemService,
         scope,
       )
@@ -1591,12 +1589,8 @@ function printScanSummary(
       agent.name,
       agent.resolvedSetupCheckStatus === "disabled"
         ? "disabled"
-        : hasServerConflict(agent)
-          ? "conflict"
-          : agent.resolvedSetupCheckStatus === "probe_failed" ||
-              agent.resolvedFileError
-            ? "unreadable"
-            : "needs setup",
+        : (setupBlocker(agent) ??
+            (isSetupBlocked(agent) ? "unreadable" : "needs setup")),
       useColors,
     );
   }
@@ -1939,11 +1933,9 @@ function printAgenticDetectSummary(
     for (const entry of detected) {
       const status =
         entry.status === "probe_failed"
-          ? scan.needsSetup.some(
-              (agent) => agent.id === entry.id && hasServerConflict(agent),
-            )
-            ? "conflict"
-            : "unreadable"
+          ? (setupBlocker(
+              scan.needsSetup.find((agent) => agent.id === entry.id),
+            ) ?? "unreadable")
           : entry.status.replaceAll("_", " ");
       console.log(
         `  ${entry.id.padEnd(18)} ${entry.name.padEnd(21)} ${status.padEnd(19)} ${entry.guidanceStatus.replaceAll("_", " ")}`,
@@ -2479,6 +2471,8 @@ function getAgenticReloadInstruction(scope: InitSetupScope): string {
     : "Open a new coding agent session so it reloads MCP configuration and any supporting instructions.";
 }
 
+const PLUGIN_TIMEOUT_GUIDANCE =
+  "Guidance was skipped because the Codex plugin check timed out. Run setup again to install it.";
 const CONFLICT_GUIDANCE =
   "Skipped until the GitHits entry above is fixed. Running setup again installs it.";
 
@@ -2498,7 +2492,11 @@ function buildAgenticGuidanceInstruction(
     case "already_configured":
       return "GitHits supporting instructions were already configured.";
     case "skipped":
-      if (guidance.message === CONFLICT_GUIDANCE) return guidance.message;
+      if (
+        guidance.message === CONFLICT_GUIDANCE ||
+        guidance.message === PLUGIN_TIMEOUT_GUIDANCE
+      )
+        return guidance.message;
       return `No verified guidance target exists for the selected tools${guidance.message ? `: ${guidance.message}` : ""}. Rerunning the same command will not install supporting instructions.`;
     case "failed":
       if (guidance.retryCommand)
@@ -2753,24 +2751,17 @@ async function runInstallAgentsMode(
     options.json ? "json" : "text",
   );
   outcomes.push(...manualAgents.map(manualOutcome));
+  const guidanceAgents = agents.filter((agent) => !setupBlocker(agent));
   const guidance = guidanceRequested
     ? await installGuidance(
-        agents.filter((agent) => !hasServerConflict(agent)),
+        guidanceAgents,
         fileSystemService,
         execService,
         scope,
         setupProfile,
       )
     : null;
-  if (
-    guidance?.status === "skipped" &&
-    getGuidanceTargetAgents(
-      agents.filter(hasServerConflict),
-      fileSystemService,
-      scope,
-    ).length > 0
-  )
-    guidance.message = CONFLICT_GUIDANCE;
+  explainSkippedGuidance(guidance, agents, fileSystemService, scope);
   const usableIds = new Set(
     outcomes
       .filter(
@@ -2791,6 +2782,7 @@ async function runInstallAgentsMode(
       fileSystemService,
       useColors,
       scope,
+      guidanceAgents,
     );
   }
 
@@ -4550,9 +4542,12 @@ function disabledEntryMessage(
 }
 
 // The JSON form can print private headers and environment values.
-function codexCheckCommand(fs: FileSystemService): string {
+function codexCheckCommand(
+  fs: FileSystemService,
+  command = "codex mcp get githits",
+): string {
   const home = relativeCodexHome(fs);
-  return `From your home folder,${home ? ` with \`CODEX_HOME\` set to \`${home}\`,` : ""} run \`codex mcp get githits\``;
+  return `From your home folder,${home ? ` with \`CODEX_HOME\` set to \`${home}\`,` : ""} run \`${command}\``;
 }
 
 /** Describe the actual failed check, including a failed alternate transport. */
@@ -4560,7 +4555,7 @@ export function checkFailure(
   agent: AgentDefinition,
   fs: FileSystemService,
   phase: "before" | "setup" | "uninstall" = "before",
-  check: FailedCheck | undefined = agent.failedCheck,
+  check: AgentDefinition["failedCheck"] = agent.failedCheck,
   scope: InitSetupScope = "user",
 ): string {
   const lead =
@@ -4569,6 +4564,8 @@ export function checkFailure(
       : phase === "uninstall"
         ? `Could not confirm GitHits removal from ${agent.name}.`
         : `Could not check ${agent.name}.`;
+  if (check?.kind === "codex-plugin-timeout")
+    return `The Codex plugin check timed out. ${codexCheckCommand(fs, CODEX_PLUGIN_LIST_COMMAND)} and wait for it to finish`;
   if (check?.kind === "command") {
     const action =
       agent.id === "codex-cli"
@@ -5042,7 +5039,7 @@ async function installSelectedAgents(
     } else if (result.retrySetup) {
       if (
         result.changes?.some((change) => change.change === "ran") ||
-        (commandOptions.guidanceRequested && !hasServerConflict(agent)) ||
+        (commandOptions.guidanceRequested && !setupBlocker(agent)) ||
         agents.length > 1
       ) {
         outcome.message = result.message.replace(
@@ -5188,7 +5185,7 @@ function printInstallOutcomeSections(
   fileSystemService: FileSystemService,
   useColors: boolean,
   scope: InitSetupScope,
-  guidanceAgents: AgentDefinition[] = agents,
+  guidanceAgents: AgentDefinition[],
 ): void {
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const mcpRows = outcomes.flatMap((outcome) => {
@@ -5273,6 +5270,36 @@ function printGuidanceUninstallOutcome(
       `    Kept GitHits guidance in ${outcome.protectedCount} place${outcome.protectedCount === 1 ? "" : "s"} other tools may still use.`,
     );
   }
+}
+
+/** These failures leave the intended guidance profile or target unresolved. */
+function setupBlocker(
+  agent: AgentDefinition | undefined,
+): "plugin timeout" | "conflict" | undefined {
+  if (!agent) return undefined;
+  if (agent.failedCheck?.kind === "codex-plugin-timeout")
+    return "plugin timeout";
+  return hasServerConflict(agent) ? "conflict" : undefined;
+}
+
+function explainSkippedGuidance(
+  guidance: GuidanceOutcome | null,
+  agents: AgentDefinition[],
+  fs: FileSystemService,
+  scope: InitSetupScope,
+): void {
+  if (guidance?.status !== "skipped") return;
+  const blocked = getGuidanceTargetAgents(
+    agents.filter(setupBlocker),
+    fs,
+    scope,
+  );
+  if (blocked.length)
+    guidance.message = blocked.some(
+      (agent) => agent.failedCheck?.kind === "codex-plugin-timeout",
+    )
+      ? PLUGIN_TIMEOUT_GUIDANCE
+      : CONFLICT_GUIDANCE;
 }
 
 function hasServerConflict(agent: AgentDefinition): boolean {
@@ -6412,25 +6439,25 @@ export async function initAction(
     fileSystemService,
   );
   const outcomes = [...mcpOutcomes, ...reportingOutcomes];
+  const guidanceAgents = selection.guidanceAgents.filter(
+    (agent) => !setupBlocker(agent),
+  );
   const guidanceOutcome =
     !noActions && installSupportingGuidance
       ? await installGuidance(
-          selection.guidanceAgents.filter((agent) => !hasServerConflict(agent)),
+          guidanceAgents,
           fileSystemService,
           execService,
           setupScope,
           setupProfile,
         )
       : null;
-  if (
-    guidanceOutcome?.status === "skipped" &&
-    getGuidanceTargetAgents(
-      selection.mcpAgents.filter(hasServerConflict),
-      fileSystemService,
-      setupScope,
-    ).length > 0
-  )
-    guidanceOutcome.message = CONFLICT_GUIDANCE;
+  explainSkippedGuidance(
+    guidanceOutcome,
+    selection.mcpAgents,
+    fileSystemService,
+    setupScope,
+  );
   printInstallOutcomeSections(
     outcomes,
     [...selection.mcpAgents, ...selection.unchangedAgents],
@@ -6438,7 +6465,7 @@ export async function initAction(
     fileSystemService,
     useColors,
     setupScope,
-    selection.guidanceAgents,
+    guidanceAgents,
   );
 
   const configured = mcpOutcomes.filter((o) => o.status === "success").length;

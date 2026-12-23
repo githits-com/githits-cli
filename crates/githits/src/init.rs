@@ -764,21 +764,38 @@ async fn output(
     mut cmd: Command,
     timeout_ms: u64,
 ) -> Option<std::process::Output> {
+    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
+    probe_output(id, phase, output, timeout_ms).await.ok()
+}
+
+enum ProbeError {
+    Timeout,
+    Unavailable,
+}
+
+async fn probe_output(
+    id: &str,
+    phase: &str,
+    output: impl Future<Output = std::io::Result<std::process::Output>>,
+    timeout_ms: u64,
+) -> Result<std::process::Output, ProbeError> {
     let start = std::time::Instant::now();
     trace!("probe:start agent={id} phase={phase}");
-    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
     let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output).await;
     let status = match result {
         Err(_) => "timeout",
         Ok(Err(_)) => "error",
         Ok(Ok(_)) => "end",
     };
-    let output = result.ok().and_then(Result::ok);
+    let output = result
+        .map_err(|_| ProbeError::Timeout)
+        .and_then(|output| output.map_err(|_| ProbeError::Unavailable));
     trace!(
         "probe:{status} agent={id} phase={phase} elapsedMs={}{}",
         start.elapsed().as_millis(),
         output
             .as_ref()
+            .ok()
             .and_then(|o| o.status.code())
             .map_or_else(String::new, |code| format!(" exitCode={code}"))
     );
