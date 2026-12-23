@@ -515,6 +515,43 @@ describe("direct CLI setup", () => {
       `${HOME}/.agents/skills/githits-code`,
     );
   });
+  it("removes just Gemini's custom guidance when other hosts retain the default files", async () => {
+    process.env.GEMINI_CLI_HOME = "/profile";
+    const f = fixture(["gemini-cli", "cline", "google-antigravity"]);
+    await f.run({ skipLogin: true });
+    const retained = Object.fromEntries(
+      Object.entries(f.files).filter(([path]) => path.startsWith(HOME + "/")),
+    );
+    expect(retained[`${HOME}/.gemini/GEMINI.md`]).toBeDefined();
+    expect(
+      retained[`${HOME}/.agents/skills/githits-code/SKILL.md`],
+    ).toBeDefined();
+    expect(f.files["/profile/.gemini/GEMINI.md"]).toBeDefined();
+    expect(
+      f.files["/profile/.agents/skills/githits-code/SKILL.md"],
+    ).toBeDefined();
+    const settings = "/profile/.gemini/settings.json";
+    f.files[settings] = JSON.stringify({
+      mcpServers: { githits: { httpUrl: "https://mcp.githits.com" } },
+    });
+    const lookup = f.exec.exec;
+    f.exec.exec = mock(async (command, args, options) => {
+      if (command !== "gemini") return lookup(command, args, options);
+      if (args[0] === "mcp" && args[1] === "remove") f.files[settings] = "{}";
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    f.prompts.checkbox = mock(
+      async <T>(_message: string, choices: { value: T }[]) =>
+        choices
+          .filter(
+            (choice) => (choice.value as { id?: string }).id === "gemini-cli",
+          )
+          .map((choice) => choice.value),
+    ) as PromptService["checkbox"];
+    await initUninstallAction({}, f.deps);
+    expect(f.files).toEqual({ ...retained, [settings]: "{}" });
+  });
+
   it("preserves CLI skills shared with unselected agents during mixed MCP uninstall", async () => {
     const config = `${HOME}/.cursor/mcp.json`;
     const f = fixture(["cline", "cursor"], {

@@ -284,6 +284,32 @@ describe("installed MCP skill maintenance", () => {
     },
   );
 
+  it("reports a missing working directory for relative Gemini homes only", () => {
+    const fs = createMockFileSystemService({
+      getCwd: () => {
+        throw missing();
+      },
+      joinPath: join,
+    });
+    for (const home of [join(tmpdir(), "profile"), "private-relative-home"]) {
+      const warnings: string[] = [];
+      const roots = getMcpSkillRoots(fs, (message) => warnings.push(message), {
+        GEMINI_CLI_HOME: home,
+      });
+      const expected = [
+        "GitHits MCP skill maintenance skipped an unreadable project skill scope.",
+      ];
+      if (home === "private-relative-home") {
+        expected.push(
+          "GitHits MCP skill maintenance skipped an unreadable Gemini home.",
+        );
+      } else {
+        expect(roots).toContain(join(home, ".agents", "skills"));
+      }
+      expect(warnings).toEqual(expected);
+    }
+  });
+
   it("adds the active Gemini user root alongside shared and project roots", () => {
     const home = join(tmpdir(), "home");
     const cwd = join(tmpdir(), "project");

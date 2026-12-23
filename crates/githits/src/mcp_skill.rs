@@ -118,13 +118,15 @@ fn maintain(
         }
     }
 
-    if let Some(home) = crate::init::gemini_override(cwd, gemini_home)
-        && let Some(entry) = data.roots.get("gemini-cli")
-    {
-        for root in &entry.user {
-            let mut path = home.clone();
-            path.extend(root);
-            roots.insert(path);
+    if let Some(entry) = data.roots.get("gemini-cli") {
+        if let Some(home) = crate::init::gemini_override(cwd, gemini_home) {
+            for root in &entry.user {
+                let mut path = home.clone();
+                path.extend(root);
+                roots.insert(path);
+            }
+        } else if gemini_home.is_some_and(|value| !value.is_empty()) {
+            warn("GitHits MCP skill maintenance skipped an unreadable Gemini home.");
         }
     }
 
