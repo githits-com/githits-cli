@@ -229,6 +229,14 @@ describe("agent skills packaging", () => {
       "`login --force --no-browser`",
     ]);
     expect(step).toContain("Authenticated (token refreshed).");
+    expect(step).toContain("Keep `--force` on every retry");
+    const help = await read(troubleshootingPath);
+    const section = (heading: string): string =>
+      help.split(`## ${heading}\n`)[1]?.split("## ")[0] ?? "";
+    expect(section("Browser Does Not Open")).toContain(
+      "login --force --no-browser",
+    );
+    expect(section("Authentication Timeout")).toContain("login --force");
   });
 
   it("uses project-vs-user setup scope and structured choices instead of freeform IDs", async () => {

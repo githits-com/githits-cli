@@ -247,9 +247,10 @@ Handle these staged results before checking local auth.
   If the reason instead recommends `auth status`, use the check below.
 - If `required` returns `login --force`, the refreshed session could not be
   saved. An authenticated status can be stale. Once credential storage is writable,
-  ask for approval to run `npx -y githits@0.49.0 login --force`. In a headless
-  session use `login --force --no-browser` with the same CLI. Keep the URL
-  checks below, then verify the new session in step 7.
+  ask for approval to run `npx -y githits@0.49.0 login --force`.
+  Keep `--force` on every retry, including after a timeout. For a headless
+  session or a failed browser launch, use `login --force --no-browser` with
+  the same CLI. Apply the URL checks below, then verify in step 7.
 
 For ordinary local sign-in, including `required` or `not_checked` with a
 standard login command, check auth state:
@@ -280,7 +281,9 @@ If discovery fails or the destination differs, report that it could not be
 verified. After validation, relay the URL verbatim to preserve its OAuth
 parameters. Do not copy the URL into files or other services.
 
-If the browser cannot open automatically, or the session appears to be SSH/container/headless, use:
+If the browser cannot open or the session is headless, add `--no-browser`
+to the approved command. Keep any approved `--force` flag. For ordinary
+sign-in, run the following command.
 
 ```bash
 npx -y githits@0.49.0 login --no-browser

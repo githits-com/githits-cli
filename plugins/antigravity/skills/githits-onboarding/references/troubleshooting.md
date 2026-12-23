@@ -23,7 +23,9 @@ below apply only to authorized CLI or local stdio sign-in.
 
 ## Browser Does Not Open
 
-Retry login with:
+Add `--no-browser` to the approved command. For forced sign-in, use
+`login --force --no-browser` with the same CLI. For ordinary sign-in, run
+the following command.
 
 ```bash
 npx -y githits@latest login --no-browser
@@ -35,7 +37,9 @@ to paste passwords, tokens, cookies, or OAuth codes into chat.
 
 ## Authentication Timeout
 
-The login link expires after the timeout. Run a fresh login command to create a new link:
+The link has expired. Repeat the approved command to get a new link.
+If the user approved `login --force`, keep `--force` so a stale session
+cannot suppress the new login. For ordinary sign-in, run the following command.
 
 ```bash
 npx -y githits@latest login
@@ -47,8 +51,8 @@ Use `--no-browser` only if browser launch failed or the environment is headless.
 
 If a refreshed sign-in could not be saved, the current request can still
 succeed. Report the warning. When staged setup recommends `login --force`,
-follow step 6 even if local auth still appears active. Keep `--force` when
-retrying with `--no-browser`. If setup reports a configuration error and
+follow step 6 even if local auth still appears active.
+If setup reports a configuration error and
 provides no login command, wait for the user to fix the setting privately.
 
 If the CLI reports it cannot persist OAuth credentials, ask the user to unlock their system keychain and retry login.
