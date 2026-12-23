@@ -382,6 +382,9 @@ def compare_init(commands):
             write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
             unchanged = compare("--install-agents cursor --no-guidance", tty=True)
             assert b"No MCP changes were needed" in unchanged
+            assert b"Grok Build (Cursor)" in unchanged and b"/mcps" in unchanged, unchanged
+            assert b"grok inspect" in unchanged, unchanged
+            assert b"agent mcp login GitHits" in unchanged, unchanged
         write(cursor, '{"mcpServers":{"GitHits":{"disabled":true}}}')
         detect()
         detect("--no-guidance")
@@ -1093,7 +1096,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 if scenario == "mixed-keys" and not structured:
                     assert proc.returncode == 0
                     lines = " ".join(proc.stdout.decode().split())
-                    for key, agent in [("GitHits", "Cursor"), ("githits", "Codex CLI")]:
+                    for key, agent in [("GitHits", "Grok Build (Cursor)"), ("githits", "Codex CLI")]:
                         assert f'Configured MCP server "{key}": remote MCP at https://mcp.githits.com for {agent}' in lines, lines
                 if scenario in ("repeated", "variants", "masked"):
                     if scenario == "variants" and ("--remote" in flags or "--local" in flags):
@@ -1643,7 +1646,7 @@ def check_uninstall_terminal(commands):
     code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "shared")
     assert code == 1 and before == after, output
     text = b" ".join(output.split())
-    assert b"Windsurf and Cursor share the GitHits entry in `~/shared.json`." in text, text
+    assert b"Windsurf and Grok Build (Cursor) share the GitHits entry in `~/shared.json`." in text, text
     assert b"To choose again, run:" in text and text.endswith(b"No changes made."), text
     assert b"completed with errors" not in text and b"--yes" not in text, text
     for text in (b"not today", b"yes please"):
@@ -1654,7 +1657,7 @@ def check_uninstall_terminal(commands):
     for scenario, name in [("gemini", b"Gemini CLI"), ("claude", b"Claude Code")]:
         code, output, before, after = execute(commands[1], ["uninstall"], user + [(tools, b"\r")], scenario)
         assert code == 1 and before == after, output
-        assert b"Cursor and " + name + b" share the GitHits entry" in b" ".join(output.split())
+        assert b"Grok Build (Cursor) and " + name + b" share the GitHits entry" in b" ".join(output.split())
     code, output, _, _ = execute(commands[1], ["uninstall"], user + [(tools, b" \r")], "mcp-only")
     assert code == 0 and b"Kept GitHits guidance" not in output, output
     for scenario in ("linked-guidance", "reverse-guidance", "references"):
@@ -1678,7 +1681,7 @@ def check_uninstall_terminal(commands):
             assert text.endswith(b"No changes made."), text
             assert b"run in a terminal:" in text, text
             if scenario != "home":
-                assert b"Cursor config is the same file as your user Cursor config" in text, text
+                assert b"Grok Build (Cursor) config is the same file as your user Grok Build (Cursor) config" in text, text
                 assert b"~/.cursor/mcp.json" in text and b"uninstall --project" in text, text
             else:
                 assert b"Your home folder is not a project" in text and b"--project" not in text, text

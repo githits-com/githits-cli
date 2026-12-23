@@ -222,7 +222,7 @@ def compare_guided(commands):
         return right[-1]
 
     compare("basic", skip, [default, default[:2]],
-            [["Skills and instructions: Cursor, Cline CLI", "2 tools configured"],
+            [["Skills and instructions: Grok Build (Cursor), Cline CLI", "2 tools configured"],
              ["MCP tools to configure: none", "Skills and instructions: none", "Nothing to change", "verification only"]])
     mcp_only = [*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]
     _, summary, _, _ = compare("shared", skip, [default, mcp_only],
@@ -240,8 +240,8 @@ def compare_guided(commands):
     compare("manual", skip, [default[:3]], [["External action required"]], unchanged=True)
     compare("manual", skip, [[*default[:2], (PICK, b" \r")]], [["Nothing selected"]], unchanged=True)
     _, skipped, _, _ = compare("blocked", remote + skip, [tools],
-                                [["settings unreadable", "Skipped Cursor: `~/.cursor/mcp.json`", "Fix the file, then run setup again:", "npx -y githits@latest init --remote --no-guidance --skip-login", "1 tool configured"]])
-    assert "Skipped Cursor:" in skipped and "Cursor: Could not check Cursor" not in skipped
+                                [["settings unreadable", "Skipped Grok Build (Cursor): `~/.cursor/mcp.json`", "Fix the file, then run setup again:", "npx -y githits@latest init --remote --no-guidance --skip-login", "1 tool configured"]])
+    assert "Skipped Grok Build (Cursor):" in skipped and "Grok Build (Cursor): Could not check Grok Build (Cursor)" not in skipped
     for cli in commands:
         code, text, tree, original = exercise(cli, "all-blocked", remote + skip, [tools[:2]])[0]
         assert code == 0 and tree == original

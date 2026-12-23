@@ -1189,15 +1189,18 @@ describe("createMcpCommandStartup", () => {
       expect(lines).toContain("  npx githits@latest init");
       expect(lines).toContain("  User: ~/.cursor/mcp.json");
       expect(lines).toContain("  Project: .cursor/mcp.json");
-      expect(lines).toContain("  Sign in under Customize > MCPs.");
+      expect(lines).toContain("  Sign in on desktop under Customize > MCPs.");
+      expect(lines).toContain(
+        "  For the TUI, check `grok inspect` for the server source before using /mcps.",
+      );
       expect(lines).toContain(
         "  claude mcp add --transport stdio githits -- npx -y githits@latest mcp start",
       );
-      expect(example("Cursor")).toEqual({
+      expect(example("Grok Build (Cursor)")).toEqual({
         mcpServers: { GitHits: { url: "https://mcp.githits.com" } },
       });
       for (const [id, label] of [
-        ["cursor", "Cursor"],
+        ["cursor", "Grok Build (Cursor)"],
         ["vscode", "VS Code"],
       ] as const) {
         const agent = agentDefinitions.find((entry) => entry.id === id);

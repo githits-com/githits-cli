@@ -2049,19 +2049,22 @@ function remoteSetup(
 export const REMOTE_MCP_VERIFICATION_INSTRUCTION =
   "Open a new agent session and verify that GitHits tools are available.";
 
-/** Cursor's supported UI path and CLI names, shared by every init output. */
+/** Grok Build shares Cursor's configuration path and legacy CLI commands. */
 export const CURSOR_MCP_UI_INSTRUCTION =
-  "In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+  "On desktop, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+export const GROK_TUI_INSTRUCTION =
+  "For the TUI, run `grok inspect` in your shell. If GitHits comes from .cursor/mcp.json, open /mcps, select GitHits and press i to sign in.";
 export const CURSOR_MCP_LOGIN_COMMAND = "agent mcp login GitHits";
 export const CURSOR_MCP_VERIFICATION_COMMANDS = [
   "agent mcp list",
   "agent mcp list-tools GitHits",
 ] as const;
 export const CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS = [
-  `Cursor manages sign-in for hosted GitHits at ${DEFAULT_MCP_URL}.`,
+  `Grok Build manages sign-in for hosted GitHits at ${DEFAULT_MCP_URL}.`,
   CURSOR_MCP_UI_INSTRUCTION,
-  `If you use Cursor CLI, sign in with \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
-  `Verify with \`${CURSOR_MCP_VERIFICATION_COMMANDS[0]}\` and \`${CURSOR_MCP_VERIFICATION_COMMANDS[1]}\`, then open a new Cursor Agent chat and check that GitHits tools are available.`,
+  GROK_TUI_INSTRUCTION,
+  `For the legacy Cursor CLI, sign in with \`${CURSOR_MCP_LOGIN_COMMAND}\` and verify with \`${CURSOR_MCP_VERIFICATION_COMMANDS[0]}\` and \`${CURSOR_MCP_VERIFICATION_COMMANDS[1]}\`.`,
+  REMOTE_MCP_VERIFICATION_INSTRUCTION,
 ] as const;
 
 /** Hosts own native config shapes and the OAuth action shown after configuration. */
@@ -2073,7 +2076,7 @@ function resolveInitAgent(
   const host = hosts[agent.id as keyof typeof hosts];
   const actions: Record<string, string> = {
     "claude-code": "Open /mcp in Claude Code and authenticate githits.",
-    cursor: `${CURSOR_MCP_UI_INSTRUCTION} If you use Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
+    cursor: `${CURSOR_MCP_UI_INSTRUCTION} ${GROK_TUI_INSTRUCTION} For the legacy Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
     cline:
       "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     devin:
