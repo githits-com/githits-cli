@@ -45,9 +45,11 @@ export function getXdgAgentHome(
 export function getZedHome(fs: FileSystemService): string {
   if (process.platform === "win32")
     return fs.joinPath(getAppDataPath(fs), "Zed");
+  const xdg = process.platform !== "darwin" && process.env.XDG_CONFIG_HOME;
   return fs.joinPath(
-    (process.platform !== "darwin" && process.env.XDG_CONFIG_HOME) ||
-      fs.joinPath(fs.getHomeDir(), ".config"),
+    xdg
+      ? posix.resolve(fs.getCwd(), xdg)
+      : fs.joinPath(fs.getHomeDir(), ".config"),
     "zed",
   );
 }

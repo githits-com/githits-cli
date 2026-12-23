@@ -2093,7 +2093,7 @@ export function fileProblemMessage(
   const config = formatConfigPath(path, fs);
   const detail = action === "configure" ? `${unchanged} ` : "";
   if (problem.kind === "locations")
-    return `Check the paths \`${config}\` and \`${formatConfigPath(problem.other, fs)}\`. ${detail}Resolve the configuration conflict before retrying`;
+    return `Check the paths \`${config}\` and \`${formatConfigPath(problem.other, fs)}\`. ${detail}Resolve the configuration conflict by keeping GitHits in one file`;
   if (problem.kind === "alias")
     return `\`${config}\` already contains an entry named \`${problem.key}\`. ${detail}Rename \`${problem.key}\` to \`githits\` or remove it`;
   if (problem.kind === "duplicates") {

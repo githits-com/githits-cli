@@ -77,7 +77,7 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
       ...(cli
         ? { blockContent: GITHITS_CLI_GUIDANCE_BLOCK, keepNonCliBlock: true }
         : { blockContent: GITHITS_GUIDANCE_BLOCK }),
-      ...(scope === "user" && id === "vscode"
+      ...(scope === "user" && (id === "vscode" || id === "vscode-insiders")
         ? {
             fileHeader: cli
               ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER

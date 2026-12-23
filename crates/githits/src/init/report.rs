@@ -472,7 +472,7 @@ pub(super) fn file_issue(
     let detail = unchanged.map(|msg| format!("{msg} ")).unwrap_or_default();
     Some(match error {
         file::Error::Locations(other) => format!(
-            "Check the paths `{name}` and `{}`. {detail}Resolve the configuration conflict before retrying",
+            "Check the paths `{name}` and `{}`. {detail}Resolve the configuration conflict by keeping GitHits in one file",
             paths.display(other)
         ),
         file::Error::NonExactAlias(key) => format!(
@@ -571,6 +571,10 @@ pub(super) fn check_failure(
             use super::config::file::{Diagnostic, Error};
             let name = paths.display(path);
             return match detail {
+                Some(Diagnostic::Locations(other)) => format!(
+                    "{lead} {}",
+                    file_issue(path, &Error::Locations(other.clone()), paths, None).unwrap()
+                ),
                 Some(Diagnostic::Encoding) => format!(
                     "{lead} {}",
                     file_issue(path, &Error::InvalidUtf8, paths, None).unwrap()

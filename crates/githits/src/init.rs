@@ -295,7 +295,7 @@ impl Paths<'_> {
                 .filter(|s| !s.is_empty())
                 .map_or_else(
                     || join(self.home, ".config/zed"),
-                    |xdg| join(Path::new(&xdg), "zed"),
+                    |xdg| join(self.cwd, &xdg).join("zed"),
                 ),
         }
     }

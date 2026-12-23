@@ -227,7 +227,7 @@ impl Plan {
                 blocks.push(Target {
                     path,
                     kind: Kind::Block {
-                        vscode: id == "vscode" && scope == Scope::User,
+                        vscode: matches!(id, "vscode" | "vscode-insiders") && scope == Scope::User,
                         cli: direct,
                     },
                 });

@@ -361,6 +361,13 @@ fn check_failure(
     retry: String,
     json: bool,
 ) {
+    if let super::status::FailedCheck::File {
+        detail: Some(file::Diagnostic::Locations(_)),
+        ..
+    } = check
+    {
+        agent.conflict = true;
+    }
     let mut detail =
         report::check_failure(agent.name, paths, check, after.then_some(Action::Install));
     if after && !matches!(check, super::status::FailedCheck::File { .. }) {
@@ -412,7 +419,7 @@ pub(super) enum Output {
     StagedJson,
 }
 
-pub(super) async fn install_agent<'a>(
+async fn install_agent<'a>(
     catalog: &'a Catalog,
     paths: &Paths<'_>,
     options: Options,
@@ -426,10 +433,7 @@ pub(super) async fn install_agent<'a>(
     let mut agent = Agent {
         id,
         name: &host.name,
-        conflict: matches!(
-            scan.file_error,
-            Some(file::Error::Duplicates(_) | file::Error::NonExactAlias(_))
-        ),
+        conflict: false,
         hosted: host.http(scan.profile),
         requested: false,
         unconfirmed: false,
@@ -471,9 +475,12 @@ pub(super) async fn install_agent<'a>(
             "Nothing was changed."
         }
     };
-    if let Some(error) = &scan.file_error {
+    // Confirmation may have outlived the original file selection.
+    let conflict = route.conflicting_path.clone().map(file::Error::Locations);
+    if let Some(error) = scan.file_error.as_ref().or(conflict.as_ref()) {
+        agent.conflict = error.is_conflict();
         agent.status = Status::Failed;
-        if scan.state == State::Checked(Check::ProbeFailed) {
+        if conflict.is_some() || scan.state == State::Checked(Check::ProbeFailed) {
             agent.changes = Some(vec![]);
         }
         let (message, command) = file_failure(
@@ -594,7 +601,7 @@ pub(super) async fn install_agent<'a>(
         }
         Outcome::VerificationFailed(state) => Some(verification(agent.name, state)),
         Outcome::FileFailed(error) => {
-            agent.conflict = matches!(error, file::Error::Duplicates(_));
+            agent.conflict = error.is_conflict();
             if !agent.conflict
                 && route.method == Method::ConfigFile
                 && agent.changes.as_ref().is_some_and(Vec::is_empty)
@@ -746,6 +753,50 @@ pub(super) fn apply_guidance(
     result.guidance = Some(guidance);
 }
 
+/// Write the checkout entry before Copilot resolves its committed fallback.
+/// Keep the requested order in reports, guidance and sign-in instructions.
+pub(super) async fn install_agents<'a>(
+    catalog: &'a Catalog,
+    paths: &Paths<'_>,
+    options: Options,
+    scans: &Scans<'_>,
+    automatic: &[&'a str],
+    remaining: &[&'a str],
+    output: Output,
+) -> Vec<Agent<'a>> {
+    let mut ids = automatic.to_vec();
+    let mut moved = None;
+    if options.scope == Scope::Project
+        && let Some(copilot) = ids.iter().position(|&id| id == "github-copilot-cli")
+        && let Some(writer) = ids
+            .iter()
+            .rposition(|&id| id == "claude-code" || (id == "pi" && !scans[id].pi_native))
+        && copilot < writer
+    {
+        ids[copilot..=writer].rotate_left(1);
+        moved = Some(copilot..=writer);
+    }
+    let mut agents = Vec::new();
+    for id in ids.into_iter().chain(remaining.iter().copied()) {
+        agents.push(
+            install_agent(
+                catalog,
+                paths,
+                options,
+                id,
+                &scans[id],
+                automatic.len() > 1,
+                output,
+            )
+            .await,
+        );
+    }
+    if let Some(range) = moved {
+        agents[range].rotate_right(1);
+    }
+    agents
+}
+
 pub(super) async fn run(
     catalog: &Catalog,
     paths: &Paths<'_>,
@@ -769,17 +820,13 @@ pub(super) async fn run(
     if !json && !automatic.is_empty() {
         println!("Installing GitHits MCP:\n");
     }
-    let multiple = automatic.len() > 1;
     let output = if json {
         Output::StagedJson
     } else {
         Output::StagedText
     };
-    for id in automatic.into_iter().chain(manual) {
-        result
-            .agents
-            .push(install_agent(catalog, paths, options, id, &scans[id], multiple, output).await);
-    }
+    result.agents =
+        install_agents(catalog, paths, options, scans, &automatic, &manual, output).await;
     let targets: Vec<_> = result
         .agents
         .iter()

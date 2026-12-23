@@ -248,13 +248,10 @@ pub(super) fn entry<'a>(
     detection: bool,
 ) -> Entry<'a> {
     let status = status(scan);
-    let conflict = matches!(
-        scan.file_error,
-        Some(
-            super::config::file::Error::Duplicates(_)
-                | super::config::file::Error::NonExactAlias(_)
-        )
-    );
+    let conflict = scan
+        .file_error
+        .as_ref()
+        .is_some_and(super::config::file::Error::is_conflict);
     let guidance_status = match scan.state {
         State::Checked(_) if options.guidance => {
             guidance::status(id, options.scope, scan.profile, paths)

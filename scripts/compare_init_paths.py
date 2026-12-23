@@ -94,6 +94,13 @@ def compare_init_paths(commands):
             for path, _, _ in files:
                 assert not path.exists() or url not in path.read_text(), path
 
+            # Insiders uses the same personal instructions as stable VS Code.
+            instructions = home / ".copilot/instructions/githits.instructions.md"
+            run("init", "--install-agents", "vscode-insiders", "--remote")
+            assert instructions.read_text().startswith("---\nname: GitHits")
+            run("uninstall", "--yes")
+            assert not instructions.exists() or "GitHits" not in instructions.read_text()
+
             # User settings and instructions follow XDG. Keep unrelated guidance intact.
             default_rules = home / ".config/opencode/AGENTS.md"
             default_rules.parent.mkdir(parents=True, exist_ok=True)
@@ -167,6 +174,31 @@ def compare_init_paths(commands):
                 assert "Other" in path.read_text() and url not in path.read_text()
                 assert not other.exists() or "GitHits" not in other.read_text()
 
+            # Conflicting files should not install fallback guidance.
+            primary = cwd / "opencode.json"
+            secondary = cwd / "opencode.jsonc"
+            primary.write_text(json.dumps({"mcp": {"GitHits": {"type": "remote", "url": url}}}))
+            secondary.write_bytes(primary.read_bytes())
+            assert not (cwd / "AGENTS.md").exists()
+            failure = run("init", "--project", "--install-agents", "opencode", "--json", expected=1)
+            assert b"Skipped until the GitHits entry" in failure and b"before retrying" not in failure, failure
+            assert not (cwd / "AGENTS.md").exists() and not (cwd / ".agents/skills").exists()
+            detected = run("init", "--project", "--detect-agents")
+            assert any(b"OpenCode" in line and b"conflict" in line for line in detected.splitlines()), detected
+            primary.unlink()
+            secondary.unlink()
+
+            # An unreadable alternate must not block removal from a healthy file.
+            broken = opencode.with_suffix(".json")
+            for bad, good in ((broken, opencode), (opencode, broken)):
+                bad.write_text("{")
+                good.write_text('{"mcp":{"Other":{},"GitHits":{}}}')
+                error = run("uninstall", "--yes", "--keep-guidance", expected=1)
+                assert bad.name.encode() in error and bad.read_text() == "{", error
+                assert json.loads(good.read_text()) == {"mcp": {"Other": {}}}
+                bad.unlink()
+                good.unlink()
+
             # A non-directory parent means its children cannot exist.
             marker = cwd / ".opencode"
             marker.write_text("not a folder")
@@ -236,17 +268,19 @@ def compare_init_paths(commands):
             checkout.unlink(missing_ok=True)
             shared.write_text('{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}')
             before = shared.read_bytes()
-            project("claude-code,github-copilot-cli")
-            assert url in checkout.read_text() and shared.read_bytes() == before
-            checkout.unlink()
+            for ids in ("claude-code,github-copilot-cli", "github-copilot-cli,claude-code"):
+                result = json.loads(project(ids))
+                for field in ("outcomes", "remoteAuth"):
+                    assert [row["id"] for row in result[field]] == ids.split(","), result
+                assert url in checkout.read_text() and shared.read_bytes() == before
+                checkout.unlink()
             for key in ("GitHits", "githits"):
                 for ids in ("claude-code,github-copilot-cli", "github-copilot-cli,claude-code"):
                     shared.write_text(json.dumps({"mcpServers": {key: {"type": "http", "url": url}}}))
                     before = shared.read_bytes()
                     run("init", "--project", "--install-agents", ids, "--no-guidance", "--json")
                     assert url in checkout.read_text() and url in shared.read_text()
-                    if key == "GitHits" or ids.startswith("claude-code"):
-                        assert shared.read_bytes() == before
+                    assert shared.read_bytes() == before
                     checkout.unlink()
             claude.unlink()
             run("uninstall", "--yes", "--project", "--keep-guidance")

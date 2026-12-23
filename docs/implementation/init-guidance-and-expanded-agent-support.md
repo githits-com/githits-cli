@@ -38,7 +38,10 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   creating a checkout entry, even on a machine without Copilot. Explicit
   `--local` still selects stdio.
   The editor-managed `vscode` and `vscode-insiders` targets use
-  separate user profiles and share `.vscode/mcp.json`. Existing editor
+  separate user profiles and share `.vscode/mcp.json`, project `AGENTS.md`
+  and [personal instructions](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/workbench/contrib/chat/common/promptSyntax/config/promptFileLocations.ts#L187)
+  in `~/.copilot/instructions`. Copilot CLI and Devin receive skills without
+  additional instruction blocks. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
 - [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
   uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
@@ -59,6 +62,8 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   retrying. Disabled entries and broken links remain authoritative.
 - Uninstall checks each supported file in the selected scope, including lower
   layers. It removes GitHits once per shared entry and keeps other servers.
+  An unreadable file is reported as a failure. Removal still proceeds in
+  readable files, and interactive cleanup retains the affected tool's guidance.
   Windows user removal also checks the previous Zed settings under
   `~/.config/zed` and OpenCode settings under `%APPDATA%/opencode` (unless
   `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
@@ -154,7 +159,7 @@ entry. The update row names the old key and the JSON change includes
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
 The file writer repeats the duplicate check on the source it edits so a
-change during confirmation cannot silently merge entries. A host blocked by a server name conflict
+change during confirmation cannot silently merge entries. A host blocked by a server name or file location conflict
 gets no guidance writes. The completion summary groups
 hosts by the actual server name for the selected scope.
 For an exact hosted Hermes

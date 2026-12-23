@@ -13,6 +13,7 @@ import { ExecServiceImpl } from "../src/services/exec-service.js";
 import { FileSystemServiceImpl } from "../src/services/filesystem-service.js";
 
 function shape(value: Record<string, unknown>): string {
+  if ("exposure" in value) return "url" in value ? "PiNativeHttp" : "PiNative";
   if ("lifecycle" in value) return "url" in value ? "PiHttp" : "Pi";
   if (value.transport === "http") return "DevinHttp";
   if ("source" in value) return "Zed";

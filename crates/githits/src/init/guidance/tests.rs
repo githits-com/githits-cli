@@ -248,6 +248,31 @@ fn repair_and_cleanup_wait_for_verification() {
 }
 
 #[test]
+fn retained_vscode_channel_protects_shared_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(dir.path());
+    let file = dir
+        .path()
+        .join(".copilot/instructions/githits.instructions.md");
+    for (removed, retained) in [("vscode-insiders", "vscode"), ("vscode", "vscode-insiders")] {
+        assert!(
+            Plan::new(&[(removed, Local)], User, &paths, false)
+                .install()
+                .failures
+                .is_empty()
+        );
+        let original = fs::read_to_string(&file).unwrap();
+        assert!(original.starts_with(GUIDANCE.vscode_header.trim()));
+        assert!(
+            Plan::uninstall(&[removed], &[retained], User, &paths)
+                .failures
+                .is_empty()
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    }
+}
+
+#[test]
 fn nested_instruction_rows_use_native_separators() {
     let dir = tempfile::tempdir().unwrap();
     let paths = paths(dir.path());
@@ -432,6 +457,7 @@ fn compare_init_hosts_guidance() {
                 ],
                 "install",
             ),
+            (vec![("vscode-insiders", Remote)], "install"),
             (vec![("codex-cli", Local), ("vscode", Local)], "direct"),
         ] {
             let selection: Vec<_> = agents

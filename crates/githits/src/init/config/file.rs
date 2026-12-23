@@ -18,6 +18,7 @@ pub enum Change {
 
 #[derive(Debug)]
 pub enum Diagnostic {
+    Locations(PathBuf),
     Encoding,
     Syntax(String),
 }
@@ -36,6 +37,15 @@ pub enum Error {
     Preservation,
     Write(io::Error),
     Verification(Change, Check, Option<Diagnostic>),
+}
+
+impl Error {
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::Locations(_) | Self::Duplicates(_) | Self::NonExactAlias(_)
+        )
+    }
 }
 
 /// Resolve only existing targets. Before creating a new file, distinguish a

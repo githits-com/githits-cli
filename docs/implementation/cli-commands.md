@@ -145,7 +145,7 @@ selector, scope, IDs and `--no-guidance`. Agents must obtain selection approval
 and use the emitted scoped detection command for verification rather than
 rerunning interactive init or choosing `--yes` without user intent.
 
-Host definitions list the current 19 supported agents and supported project
+Host definitions list the 22 supported agents and supported project
 paths. Claude Desktop uses https://claude.ai/directory/githits at user scope
 only; it performs no automatic MCP/skill setup and retains legacy local config.
 Cursor is hosted in both profiles. Claude Code reuses an enabled GitHits

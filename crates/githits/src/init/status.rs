@@ -124,6 +124,10 @@ impl Catalog {
             return scan;
         };
         if let Some(other) = route.conflicting_path {
+            scan.failed_check = Some(FailedCheck::File {
+                path: route.path.clone(),
+                detail: Some(config::file::Diagnostic::Locations(other.clone())),
+            });
             scan.config_path = Some(route.path);
             scan.file_error = Some(FileError::Locations(other));
             scan.state = State::Checked(Check::ProbeFailed);

@@ -178,6 +178,7 @@ impl UninstallArgs {
 struct UserPlans<'a> {
     plans: Vec<Plan<'a>>,
     detected: Vec<&'a str>,
+    incomplete: Vec<&'a str>,
     disabled: Vec<Choice>,
 }
 
@@ -339,6 +340,7 @@ impl<'a> Removal<'a> {
         let UserPlans {
             plans,
             detected,
+            incomplete,
             disabled,
         } = self.user_plans(&scans);
         let selected = if args.yes || plans.is_empty() {
@@ -384,8 +386,14 @@ impl<'a> Removal<'a> {
                 "To remove GitHits from only one tool, give them separate config files.\nTo choose again, run:",
                 &self.retry);
         }
-        self.remove_selected(&plans, &detected, selected.as_deref(), args.keep_guidance)
-            .await;
+        self.remove_selected(
+            &plans,
+            &detected,
+            &incomplete,
+            selected.as_deref(),
+            args.keep_guidance,
+        )
+        .await;
         let code = self.finish();
         // Uninstall never removes plugins; say so when one still provides GitHits.
         if let Some(binary) = catalog.hosts["claude-code"].binary.as_deref()
@@ -404,6 +412,7 @@ impl<'a> Removal<'a> {
     {
         let mut plans = Vec::new();
         let mut detected = Vec::new();
+        let mut incomplete = Vec::new();
         let mut disabled = Vec::new();
         for (id, scan) in scans {
             let files = self.catalog.user_removal_paths(id, self.paths);
@@ -419,6 +428,9 @@ impl<'a> Removal<'a> {
             } else {
                 self.inspect(id, scan).into_iter().collect()
             };
+            if self.problems.len() != previous {
+                incomplete.push(*id);
+            }
             // A missing executable only matters if its stale file
             // needs removal or could not be inspected.
             if scan.state != State::NotDetected
@@ -443,6 +455,7 @@ impl<'a> Removal<'a> {
         UserPlans {
             plans,
             detected,
+            incomplete,
             disabled,
         }
     }
@@ -494,6 +507,7 @@ impl<'a> Removal<'a> {
         &mut self,
         plans: &[Plan<'_>],
         detected: &[&str],
+        incomplete: &[&str],
         selected: Option<&[&str]>,
         keep_guidance: bool,
     ) {
@@ -503,7 +517,7 @@ impl<'a> Removal<'a> {
             if selected.is_some_and(|ids| !ids.contains(&id)) {
                 continue;
             }
-            let mut success = true;
+            let mut success = !incomplete.contains(&id);
             for plan in group {
                 success &= self.execute(plan).await;
             }
@@ -554,7 +568,6 @@ impl<'a> Removal<'a> {
                 Ok(false) => (),
                 Err(error) => {
                     self.file_failure(&candidate.path, &error);
-                    return Vec::new();
                 }
             }
         }
@@ -921,7 +934,7 @@ mod tests {
             };
             let original = fs::read(cursor).unwrap();
             removal
-                .remove_selected(&plans, &detected, Some(selected), false)
+                .remove_selected(&plans, &detected, &[], Some(selected), false)
                 .await;
             assert_eq!(!removal.problems.is_empty(), failure);
             assert!(!file::has_entry(&plans[0].route).unwrap());

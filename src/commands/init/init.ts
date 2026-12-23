@@ -1212,7 +1212,7 @@ function getInstructionTargetSetup(
   const cli = variant === "cli";
   return getGuidanceManagedBlock(
     targetPath,
-    scope === "user" && agentId === "vscode"
+    scope === "user" && (agentId === "vscode" || agentId === "vscode-insiders")
       ? cli
         ? GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER
         : GITHITS_VSCODE_INSTRUCTIONS_HEADER
@@ -4453,6 +4453,8 @@ async function verifyAgentConfigured(
     };
   }
   if (checkedAgent?.resolvedSetupCheckStatus === "probe_failed") {
+    if (hasServerConflict(checkedAgent))
+      agent.resolvedFileError = checkedAgent.resolvedFileError;
     return {
       ok: false,
       message: checkFailure(
@@ -4903,24 +4905,45 @@ async function installSelectedAgents(
     }
   };
 
-  for (const selected of agents) {
-    // A previous host may have added a higher-priority entry since the scan.
-    // Re-resolve from the host default so a stale fallback is never migrated.
-    const configAtScan = selected.resolvedSetupConfig;
-    const agent =
-      scope === "project" &&
-      !selected.resolvedFileError &&
-      configAtScan?.method === "config-file"
-        ? {
-            ...selected,
-            resolvedSetupConfig: await resolveConfigLocation(
-              selected.id,
-              fileSystemService,
-              scope,
-              configAtScan,
-            ),
-          }
-        : selected;
+  // Create the checkout entry before Copilot resolves its committed fallback.
+  // Leave the relative order of unrelated targets unchanged.
+  const ordered = agents.map((agent, index) => ({ agent, index }));
+  if (scope === "project") {
+    const copilot = ordered.findIndex(
+      ({ agent }) => agent.id === "github-copilot-cli",
+    );
+    const writer = ordered.findLastIndex(
+      ({ agent }) =>
+        agent.id === "claude-code" ||
+        (agent.id === "pi" && !agent.resolvedSetupContext?.piNative),
+    );
+    if (copilot >= 0 && copilot < writer) {
+      const moved = ordered.splice(copilot, 1);
+      ordered.splice(writer, 0, ...moved);
+    }
+  }
+  // Keep the requested order in reports and sign-in instructions.
+  for (const { agent, index } of ordered) {
+    // Recheck file locations after confirmation and any earlier host writes.
+    const configAtScan = agent.resolvedSetupConfig;
+    if (!agent.resolvedFileError && configAtScan?.method === "config-file") {
+      const config = await resolveConfigLocation(
+        agent.id,
+        fileSystemService,
+        scope,
+        configAtScan,
+      );
+      agent.resolvedSetupConfig = config;
+      if (config.conflictingPath) {
+        agent.resolvedFileError = {
+          kind: "locations",
+          path: config.configPath,
+          other: config.conflictingPath,
+        };
+        agent.resolvedSetupCheckStatus = "probe_failed";
+        alreadyConfiguredIds.delete(agent.id);
+      }
+    }
     if (alreadyConfiguredIds.has(agent.id)) {
       const config = getResolvedSetupConfig(agent, fileSystemService);
       const outcome: AgentOutcome = {
@@ -4930,7 +4953,7 @@ async function installSelectedAgents(
         changes: unchangedSetupChanges(agent, config),
         ...pluginReason(agent),
       };
-      outcomes.push(outcome);
+      outcomes[index] = outcome;
       printRows(outcome, getSetupCheckDetail(config, fileSystemService));
       continue;
     }
@@ -4998,7 +5021,7 @@ async function installSelectedAgents(
       const retry = formatInstallCommand([agent.id], scope, commandOptions);
       outcome.message += ` Retry with \`${retry}${stagedOutput === "json" ? " --json" : ""}\`.`;
     }
-    outcomes.push(outcome);
+    outcomes[index] = outcome;
     printRows(outcome, getSetupCheckDetail(config, fileSystemService));
   }
 
@@ -5213,6 +5236,7 @@ function printGuidanceUninstallOutcome(
 
 function hasServerConflict(agent: AgentDefinition): boolean {
   return (
+    agent.resolvedFileError?.kind === "locations" ||
     agent.resolvedFileError?.kind === "duplicates" ||
     agent.resolvedFileError?.kind === "alias"
   );
@@ -5645,14 +5669,12 @@ async function scanAgentsForUninstall(
         if (check.status === "configured") removalFiles.push(file);
         if (check.status === "failed") {
           result.failed.push({ id: agent.id, name: agent.name, ...check });
-          break;
         }
       }
-      if (!result.failed.some((item) => item.id === agent.id)) {
-        if (removalFiles.length)
-          result.configured.push({ ...agent, removalFiles });
-        else if (!missing) result.notConfigured.push(agent);
-      }
+      if (removalFiles.length)
+        result.configured.push({ ...agent, removalFiles });
+      else if (!missing && !result.failed.some((item) => item.id === agent.id))
+        result.notConfigured.push(agent);
       continue;
     }
     if (missing) continue;
