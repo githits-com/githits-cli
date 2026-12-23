@@ -52,10 +52,10 @@ Use `--no-browser` only if browser launch failed or the environment is headless.
 If a refreshed sign-in could not be saved, the current request can still
 succeed. Report the warning. When staged setup recommends `login --force`,
 follow step 6 even if local auth still appears active.
-If setup reports a configuration error and
-provides no login command, wait for the user to fix the setting privately.
+If setup reports a configuration error and provides no login command, wait
+for the user to fix the setting privately before checking auth again.
 
-If the CLI reports it cannot persist OAuth credentials, ask the user to unlock their system keychain and retry login.
+If the CLI reports it cannot persist OAuth credentials, ask the user to unlock their system keychain. Once storage is writable, retry the approved command, preserving `--force` when required.
 
 For automation or CI, the user can provide `GITHITS_API_TOKEN` in the environment outside chat. Do not ask them to paste the token into chat.
 

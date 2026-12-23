@@ -244,7 +244,8 @@ Handle these staged results before checking local auth.
 - For `not_checked` with `auth.reason` and no `auth.command`, skip login.
   Relay the recovery steps. For an invalid override, explain how to fix it
   without asking for its value. Wait for the fix before retrying setup.
-  If the reason instead recommends `auth status`, use the check below.
+  If the reason recommends `auth status`, correct any reported setting first,
+  then use the check below.
 - If `required` returns `login --force`, the refreshed session could not be
   saved. An authenticated status can be stale. Once credential storage is writable,
   ask for approval to run `npx -y githits@latest login --force`.
@@ -295,7 +296,7 @@ or OAuth codes back into chat.
 
 7. Verify setup after login and installation.
 
-Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm successfully installed or unchanged automatically managed tools are `already_configured` for that scope. Verify Claude Desktop only in Claude. For local CLI/stdio integrations, confirm local authentication is active using the auth-status command above. For each hosted connection, verify sign-in and GitHits tool discovery in the host. A configured URL alone does not establish readiness. For mixed setups, verify each authentication path separately.
+Follow the CLI-emitted verification instruction for the selected setup scope, preserving `--project` and `--no-guidance` when applicable. Confirm successfully installed or unchanged automatically managed tools are `already_configured` for that scope. Verify Claude Desktop only in Claude. For local CLI/stdio integrations, confirm local authentication using the auth-status command above. If forced login was deferred or failed, report local sign-in as unverified even if the old session still appears active. For each hosted connection, verify sign-in and GitHits tool discovery in the host. A configured URL alone does not establish readiness. For mixed setups, verify each authentication path separately.
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 

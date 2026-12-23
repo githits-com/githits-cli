@@ -25,6 +25,7 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Onboarding sign-in recovery** - When GitHits cannot save a refreshed session, the onboarding skill asks before signing in again and keeps the required `--force` flag on retries. It explains how to correct invalid settings without asking for their values.
 - **Codex plugin timeouts** - If Codex takes too long to list plugins, `githits init` skips Codex and shows how to retry. This avoids adding a duplicate MCP connection while allowing other selected tools to finish setup.
 - **Cline CLI setup** - `githits init` and `githits uninstall` honor `CLINE_DATA_DIR` and `CLINE_DIR` when no explicit MCP settings file is set. Setup identifies the CLI and shows how to authorize GitHits with `cline mcp`.
 - **Gemini CLI guidance** - Setup, repair, and removal follow `GEMINI_CLI_HOME` for user skills and `GEMINI.md`. Local MCP startup also checks this profile for installed skill updates. Project guidance stays in the project.

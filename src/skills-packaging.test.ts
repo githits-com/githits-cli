@@ -229,6 +229,7 @@ describe("agent skills packaging", () => {
       "`login --force --no-browser`",
     ]);
     expect(step).toContain("Authenticated (token refreshed).");
+    expect(skill).toContain("report local sign-in as unverified");
     expect(step).toContain("Keep `--force` on every retry");
     const help = await read(troubleshootingPath);
     const section = (heading: string): string =>
