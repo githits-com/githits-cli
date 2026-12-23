@@ -1681,7 +1681,7 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress component componentVersion platform distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
         );
         const compactGuidance = query.includes(
           "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
@@ -2652,7 +2652,7 @@ it("keeps the backend's undecided gap IDs in compact JSON on both surfaces", asy
   expect(queries).toHaveLength(2);
   for (const query of queries)
     expect(query).toContain(
-      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress component componentVersion platform distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
     );
   const counts = [
     {

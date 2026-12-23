@@ -70,6 +70,67 @@ export function compactOriginLabels(
 }
 
 /**
+ * Compact lines for the groups under one component line, which can span
+ * versions and platforms. Each line is qualified by the versions and
+ * platforms it applies to, unless it applies to all of them.
+ */
+export function scopedOriginLabels(
+  groups: readonly (OriginCoordinate & {
+    distributionOrigins?: DistributionOrigin[];
+  })[],
+  platformLabel: (platform: string) => string,
+): string[] {
+  const coordinates = new Map<
+    string,
+    { version: string; platform: string; origins: DistributionOrigin[] }
+  >();
+  for (const group of groups) {
+    const platform = platformLabel(group.platform);
+    const key = JSON.stringify([group.componentVersion, platform]);
+    const entry = coordinates.get(key) ?? {
+      version: group.componentVersion,
+      platform,
+      origins: [],
+    };
+    entry.origins.push(...(group.distributionOrigins ?? []));
+    coordinates.set(key, entry);
+  }
+  const versions = new Set([...coordinates.values()].map((c) => c.version));
+  const labels = new Map<
+    string,
+    { versions: Set<string>; platforms: Set<string> }
+  >();
+  for (const { version, platform, origins } of coordinates.values())
+    for (const label of compactOriginLabels(origins)) {
+      const scope = labels.get(label) ?? {
+        versions: new Set<string>(),
+        platforms: new Set<string>(),
+      };
+      scope.versions.add(version);
+      scope.platforms.add(platform);
+      labels.set(label, scope);
+    }
+  return [...labels].map(([label, scope]) => {
+    // Platforms of the versions this line covers; a line on all of them
+    // needs no platform.
+    const platforms = new Set(
+      [...coordinates.values()]
+        .filter((c) => scope.versions.has(c.version))
+        .map((c) => c.platform),
+    );
+    const parts = [
+      ...(versions.size > 1 ? [[...scope.versions].join(", ")] : []),
+      ...(scope.platforms.size < platforms.size
+        ? [[...scope.platforms].join(", ")]
+        : []),
+    ];
+    return sanitizeTerminalText(
+      parts.length ? `${parts.join(" ")}: ${label}` : label,
+    );
+  });
+}
+
+/**
  * Every origin with its member paths and declaration details. Only exact
  * duplicates collapse. `File:` rows are not wrapped, like other file rows.
  * Where the text already lists the files (`members`), an origin that covers
@@ -136,6 +197,17 @@ function originDetails(
   return lines;
 }
 
+/** Keys of the origins these groups, rows or gaps list in verbose text. */
+export function detailedOrigins(
+  entries: readonly { distributionOrigins?: DistributionOrigin[] }[],
+): Set<string> {
+  return new Set(
+    entries.flatMap((entry) =>
+      (entry.distributionOrigins ?? []).map(originKey),
+    ),
+  );
+}
+
 /** Exact identity of an origin, for collapsing duplicates. */
 export function originKey(origin: DistributionOrigin): string {
   return JSON.stringify([
@@ -155,22 +227,38 @@ export function originKey(origin: DistributionOrigin): string {
 }
 
 /**
- * Whether the backend assessed this group's members against a verified
- * distribution build: every member path has one. Such members are not covered
- * by the generic "vendor patches not checked" caveat; their distribution
- * evidence and remaining uncertainty come from the backend.
+ * Member paths of a group without a verified distribution build: the
+ * members the generic "vendor patches not checked" caveat still covers. The
+ * backend assessed the others against the distribution's fix records; its
+ * reasons say what remains undecided there.
  */
-export function distributionAssessed(group: {
+export function unverifiedMembers(group: {
   memberPaths?: string[];
   distributionOrigins?: DistributionOrigin[];
-}): boolean {
-  const paths = group.memberPaths ?? [];
+}): string[] {
   const verified = new Set(
     (group.distributionOrigins ?? [])
       .filter(isVerifiedBuild)
       .flatMap((origin) => origin.memberPaths),
   );
-  return paths.length > 0 && paths.every((path) => verified.has(path));
+  return (group.memberPaths ?? []).filter((path) => !verified.has(path));
+}
+
+/** Whether every member of the group has a verified distribution build. */
+export function distributionAssessed(group: {
+  memberPaths?: string[];
+  distributionOrigins?: DistributionOrigin[];
+}): boolean {
+  return !!group.memberPaths?.length && !unverifiedMembers(group).length;
+}
+
+/** Whether some, but not all, members of the group have a verified build. */
+export function partlyAssessed(group: {
+  memberPaths?: string[];
+  distributionOrigins?: DistributionOrigin[];
+}): boolean {
+  const unverified = unverifiedMembers(group).length;
+  return unverified > 0 && unverified < (group.memberPaths?.length ?? 0);
 }
 
 /** Component, version and platform: where an origin is shown once. */

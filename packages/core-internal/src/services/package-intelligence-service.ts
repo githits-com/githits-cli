@@ -122,6 +122,7 @@ export {
   countVulnerabilityCoverageGaps,
   type VulnerabilityComponentCount,
   type VulnerabilityComponentCoverage,
+  type VulnerabilityComponentOrigins,
   type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
