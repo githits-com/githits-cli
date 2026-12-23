@@ -99,6 +99,7 @@ import {
 } from "./guidance-assets.js";
 import {
   containsGuidance,
+  guidanceBase,
   partitionGuidance,
   removableSkillFiles,
   resolveGuidanceInstructionPath,
@@ -1055,14 +1056,11 @@ function getGuidanceSkillSetups(
   scope: InitSetupScope,
   skillNames?: readonly string[],
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets = GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
       for (const skill of GITHITS_SKILL_CATALOG.filter((skill) =>
@@ -1099,13 +1097,10 @@ function getHistoricalGuidanceSkillSetups(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets =
       HISTORICAL_GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
@@ -4748,13 +4743,10 @@ function buildGuidanceTargetLabels(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): Map<string, string> {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const labelsByTarget = new Map<string, AgentDefinition[]>();
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeSkillTargets =
       GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeSkillTargets) {

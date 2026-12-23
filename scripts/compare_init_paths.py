@@ -52,10 +52,41 @@ def compare_init_paths(commands):
             (home / "copilot/config.json").write_text("{}")
             for name in ("kiro-cli", "cline", "opencode", "kilo"):
                 stub(name)
-            codex = stub("codex")
             targets = "github-copilot-cli,devin,vscode-insiders,kiro,zed,cline,codex-cli"
             install = ["init", "--install-agents", targets, "--remote", "--no-guidance", "--json"]
             url = "https://mcp.githits.com"
+            # Gemini's home override scopes skills, instructions and MCP together.
+            gemini = stub("gemini")
+            env["GEMINI_CLI_HOME"] = "../gemini-profile"
+            profile = base / "gemini-profile"
+            settings = profile / ".gemini/settings.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(json.dumps({"mcpServers": {"githits": {"httpUrl": url}}}))
+            instruction = settings.with_name("GEMINI.md")
+            instruction.write_text("Personal notes\n")
+            skill = profile / ".agents/skills/githits-mcp/SKILL.md"
+            default = home / ".gemini/GEMINI.md"
+            default.parent.mkdir(parents=True, exist_ok=True)
+            default.write_text("Other profile\n")
+            setup = ["init", "--install-agents", "gemini-cli", "--remote", "--json"]
+            for status in ("success", "already_configured", "success"):
+                guidance = json.loads(run(*setup))["guidance"]
+                assert guidance["status"] == status, guidance
+                assert {Path(change["path"]) for change in guidance["changes"]} == {instruction, skill}
+                assert skill.is_file() and "Personal notes" in instruction.read_text()
+                assert not (home / ".agents/skills/githits-mcp/SKILL.md").exists()
+                assert default.read_text() == "Other profile\n"
+                if status == "already_configured":
+                    skill.unlink()
+            settings.unlink()
+            run("uninstall", "--yes")
+            assert not skill.exists()
+            assert instruction.read_text().strip() == "Personal notes"
+            assert default.read_text() == "Other profile\n"
+            del env["GEMINI_CLI_HOME"]
+            gemini.unlink()
+            codex = stub("codex")
+
             run(*install)
             files = [
                 (home / "copilot/mcp-config.json", "mcpServers", {"type": "http", "url": url}),

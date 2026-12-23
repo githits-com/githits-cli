@@ -21,6 +21,20 @@ export function getAppDataPath(fs: FileSystemService): string {
   }
 }
 
+/** Gemini uses the same home override for settings, skills and instructions. */
+export function getGeminiHome(
+  fs: FileSystemService,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const value = env.GEMINI_CLI_HOME;
+  if (!value) return fs.getHomeDir();
+  const paths = process.platform === "win32" ? win32 : posix;
+  return paths.isAbsolute(value) &&
+    (paths !== win32 || win32.parse(value).root.length > 1)
+    ? paths.normalize(value)
+    : paths.resolve(fs.getCwd(), value);
+}
+
 /** Resolve CLI settings independently of any legacy editor extension storage. */
 export function getClinePath(
   fs: FileSystemService,

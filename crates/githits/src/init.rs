@@ -237,7 +237,25 @@ fn join(base: &Path, tail: &str) -> PathBuf {
     result
 }
 
+/// Gemini resolves its user settings and guidance relative to the same home.
+pub(crate) fn gemini_override(cwd: Option<&Path>, value: Option<&str>) -> Option<PathBuf> {
+    let value = value.filter(|s| !s.is_empty())?;
+    if Path::new(value).is_absolute() {
+        Some(join(Path::new(""), value))
+    } else {
+        Some(join(cwd?, value))
+    }
+}
+
 impl Paths<'_> {
+    fn gemini_home(&self) -> PathBuf {
+        gemini_override(
+            Some(self.cwd),
+            (self.variable)("GEMINI_CLI_HOME").as_deref(),
+        )
+        .unwrap_or_else(|| self.home.to_owned())
+    }
+
     // Match formatConfigPath: prefer the longest directory prefix, cwd on ties.
     fn display(&self, path: &Path) -> String {
         let path = path.to_string_lossy();
@@ -369,9 +387,7 @@ impl Paths<'_> {
                 return join(&base, claude_user_config);
             }
             "codex" => self.codex_home(),
-            "gemini" => var("GEMINI_CLI_HOME")
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| home.to_owned(), |value| self.cwd.join(value)),
+            "gemini" => self.gemini_home(),
             "pi" | "hermes" => {
                 let pi = root == "pi";
                 let value = var(if pi {

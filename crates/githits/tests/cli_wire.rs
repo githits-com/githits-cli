@@ -5037,6 +5037,7 @@ mod research {
         });
         let mut child = command(&url)
             .args(["mcp", "start"])
+            .env("GITHITS_DISABLE_SKILL_UPDATE", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

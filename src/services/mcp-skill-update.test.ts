@@ -270,7 +270,11 @@ describe("installed MCP skill maintenance", () => {
         },
       });
       const warnings: string[] = [];
-      const roots = getMcpSkillRoots(fs, (message) => warnings.push(message));
+      const roots = getMcpSkillRoots(
+        fs,
+        (message) => warnings.push(message),
+        {},
+      );
       expect(roots).toHaveLength(scope === "user" ? 4 : 6);
       expect(roots).toContain(
         `${scope === "user" ? "/current/dir" : "/home/test"}/.agents/skills`,
@@ -280,6 +284,71 @@ describe("installed MCP skill maintenance", () => {
     },
   );
 
+  it("reports a missing working directory for relative Gemini homes only", () => {
+    const fs = createMockFileSystemService({
+      getCwd: () => {
+        throw missing();
+      },
+      joinPath: join,
+    });
+    for (const home of [join(tmpdir(), "profile"), "private-relative-home"]) {
+      const warnings: string[] = [];
+      const roots = getMcpSkillRoots(fs, (message) => warnings.push(message), {
+        GEMINI_CLI_HOME: home,
+      });
+      const expected = [
+        "GitHits MCP skill maintenance skipped an unreadable project skill scope.",
+      ];
+      if (home === "private-relative-home") {
+        expected.push(
+          "GitHits MCP skill maintenance skipped an unreadable Gemini home.",
+        );
+      } else {
+        expect(roots).toContain(join(home, ".agents", "skills"));
+      }
+      expect(warnings).toEqual(expected);
+    }
+  });
+
+  it("adds the active Gemini user root alongside shared and project roots", () => {
+    const home = join(tmpdir(), "home");
+    const cwd = join(tmpdir(), "project");
+    const fs = createMockFileSystemService({
+      getHomeDir: () => home,
+      getCwd: () => cwd,
+      joinPath: join,
+    });
+    const roots = getMcpSkillRoots(fs, mock(), {
+      GEMINI_CLI_HOME: "../profile",
+    });
+    for (const base of [home, cwd, join(tmpdir(), "profile")]) {
+      expect(roots).toContain(join(base, ".agents", "skills"));
+    }
+  });
+
+  it("updates an owned Gemini skill in the active profile and preserves edits", async () => {
+    const home = join(tmpdir(), "gemini-profile");
+    const skills = join(home, ".agents", "skills");
+    const path = join(skills, "githits-mcp", "SKILL.md");
+    const state = setup(undefined, {
+      joinPath: join,
+      realpath: mock(async (file: string) => {
+        if (file === skills || file === path) return file;
+        throw missing();
+      }),
+    });
+    state.files.set(path, old);
+    const env = { GEMINI_CLI_HOME: home };
+    await state.update(env);
+    expect(state.files.get(path)).toBe(
+      renderManagedSkillContent(bundled, "0.26.0"),
+    );
+    state.files.set(path, "Personal notes");
+    await state.update(env);
+    expect(state.files.get(path)).toBe("Personal notes");
+    expect(state.fs.atomicWriteFile).toHaveBeenCalledTimes(1);
+  });
+
   it("uses Windows path semantics for user and project root enumeration", () => {
     const fs = createMockFileSystemService({
       getHomeDir: () => "C:\\Users\\me",
@@ -287,7 +356,7 @@ describe("installed MCP skill maintenance", () => {
       joinPath: win32.join,
     });
     const warn = mock();
-    const roots = getMcpSkillRoots(fs, warn);
+    const roots = getMcpSkillRoots(fs, warn, {});
     expect(roots).toHaveLength(10);
     expect(roots).toContain("C:\\Users\\me\\.agents\\skills");
     expect(roots).toContain("D:\\project\\.claude\\skills");

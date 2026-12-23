@@ -5,9 +5,24 @@ import type {
   ManagedBlockSetup,
   SkillSetup,
 } from "./agent-definitions.js";
-import { getCodexHome, getXdgAgentHome, getZedHome } from "./config-homes.js";
+import {
+  getCodexHome,
+  getGeminiHome,
+  getXdgAgentHome,
+  getZedHome,
+} from "./config-homes.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 import { hasManagedBlock } from "./guidance-block.js";
+
+/** Shared destinations are relative to the selected host's active profile. */
+export function guidanceBase(
+  agentId: string,
+  scope: InitSetupScope,
+  fs: FileSystemService,
+): string {
+  if (scope === "project") return fs.getCwd();
+  return agentId === "gemini-cli" ? getGeminiHome(fs) : fs.getHomeDir();
+}
 
 /** Resolve an agent's instruction file path for the requested scope. */
 export function resolveGuidanceInstructionPath(
@@ -24,7 +39,7 @@ export function resolveGuidanceInstructionPath(
     return fs.joinPath(getXdgAgentHome(fs, agentId), "AGENTS.md");
   if (scope === "user" && agentId === "zed")
     return fs.joinPath(getZedHome(fs), "AGENTS.md");
-  const base = scope === "project" ? fs.getCwd() : fs.getHomeDir();
+  const base = guidanceBase(agentId, scope, fs);
   return fs.joinPath(base, ...relative.split("/"));
 }
 

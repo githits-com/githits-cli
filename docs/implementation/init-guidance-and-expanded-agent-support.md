@@ -477,10 +477,24 @@ structured instruction ends with a new-session/tool-discovery check; human
 completion shows authentication actions and a troubleshooting link. No CLI auth
 result proves remote readiness. Preserve exact host/server-name spelling.
 
-The native settings-home override does not establish exclusive guidance
-discovery. Before changing guidance locations for a custom Gemini home, verify
-whether the native host also reads the standard location; the investigation
-criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
+### Gemini CLI user guidance
+
+`GEMINI_CLI_HOME` selects the directory containing `.gemini/GEMINI.md`,
+`.gemini/settings.json` and `.agents/skills`. An empty or unset value uses the
+OS home. Relative values resolve from the working directory. Both setup
+routes, repair and removal use the active profile. Project guidance remains
+relative to the project. Antigravity keeps its own paths.
+
+Verified on Windows with Gemini CLI 0.74.1 in disposable homes. With distinct
+skills and instructions in each home, `gemini skills list` showed only the
+custom skills and read the custom instructions. Removing the custom files
+did not make the CLI fall back to the standard files. Unsetting the override
+restored standard discovery.
+
+Setup leaves the standard files in place when switching profiles. Other
+hosts can still use them. Local MCP startup checks the active Gemini skill
+directory alongside the usual shared roots and updates only eligible
+existing GitHits skills.
 
 ### Hermes YAML configuration edits
 
@@ -653,12 +667,13 @@ content remains configured across CLI upgrades without a marker-only rewrite.
 Explicit init enrolls an unchanged unmarked installation and keeps its existing
 overwrite policy for differing content.
 
-The TypeScript and Rust local MCP startup updaters inspect only existing
-`githits-mcp/SKILL.md` targets beneath existing active user roots and project
-roots derived from the startup working directory (`cwd`) in the shared init
-map. It does not walk parent directories or discover Git roots, create roots,
-parent directories, or missing files; inspect historical Cline/Junie migration
-paths or plugin caches; or update other skills.
+The TypeScript and Rust local MCP startup updaters inspect existing
+`githits-mcp/SKILL.md` files in the shared init map's user and project
+directories. They also check `$GEMINI_CLI_HOME/.agents/skills` when the
+override is set. They resolve project paths from the startup working
+directory (`cwd`). They skip historical Cline and Junie migration paths,
+plugin caches and other skills. They never walk parent directories, look
+for Git roots or create missing directories or files.
 Symlinked homes and active roots are allowed, including intentionally owned
 dotfiles roots. A directory or file alias is accepted only when its resolved
 skill file equals an expected destination under an active root. Resolved
@@ -680,10 +695,10 @@ Malformed, duplicate, misplaced, unsupported, or checksum-mismatched markers
 are preserved.
 
 Maintenance runs after ordinary startup dependency validation and before the
-local MCP server connects. Failure to discover a user or project base emits a
-sanitized warning while discovery of the other scope continues; a deleted cwd
-can skip project-root maintenance without blocking user-root maintenance or
-startup. Other policy and IO failures also produce sanitized stderr warnings
+local MCP server connects. Each unavailable base produces a warning without
+its path. A deleted working directory skips project maintenance and any
+relative Gemini home. Absolute Gemini homes and other readable user roots
+remain eligible. Other policy and IO failures also produce sanitized stderr warnings
 and do not block startup; stdout remains reserved for MCP protocol output.
 The startup factory also catches unexpected maintenance failures; even a
 maintenance warning failure cannot prevent the server from connecting.

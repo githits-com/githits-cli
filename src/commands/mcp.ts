@@ -150,6 +150,7 @@ export async function createMcpCommandStartup(
       fs,
       version,
       env: {
+        GEMINI_CLI_HOME: process.env.GEMINI_CLI_HOME,
         GITHITS_DISABLE_SKILL_UPDATE: process.env.GITHITS_DISABLE_SKILL_UPDATE,
       },
       warn,
