@@ -176,7 +176,7 @@ impl Printer {
         self.prose("  No cloning or local indexing required.");
         println!();
         self.prose(
-            "  Works with Cursor, Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
+            "  Works with Grok Build (Cursor), Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
         );
         println!();
         self.prose("  More info: https://docs.githits.com");
@@ -238,7 +238,8 @@ impl Printer {
                 self.prose(&format!("    {}", plugin_auth(id)));
             } else if id == "cursor" {
                 self.prose(&format!("    {CURSOR_UI}"));
-                self.prose("    Or, if you use Cursor CLI:");
+                self.prose(&format!("    {GROK_TUI}"));
+                self.prose("    For the legacy Cursor CLI:");
                 println!("      {}", self.command(CURSOR_LOGIN));
             } else if id == "claude-code"
                 && let Some(cmd) = claude_login

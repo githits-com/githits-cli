@@ -61,6 +61,7 @@ import {
   CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS,
   detectAgentAvailability,
   GITHITS_MCP_INVOCATION,
+  GROK_TUI_INSTRUCTION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
   hostPluginReason,
@@ -990,7 +991,7 @@ function printInitIntro(useColors: boolean): void {
   printInitProse("  No cloning or local indexing required.");
   console.log();
   printInitProse(
-    "  Works with Cursor, Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
+    "  Works with Grok Build (Cursor), Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
   );
   console.log();
   printInitProse("  More info: https://docs.githits.com");
@@ -6810,7 +6811,8 @@ function printRemoteInstructions(
       console.log(`  ${colorize(signInHost(agent), "bold", useColors)}`);
     if (agent.id === "cursor") {
       printInitProse(`    ${CURSOR_MCP_UI_INSTRUCTION}`);
-      printInitProse("    Or, if you use Cursor CLI:");
+      printInitProse(`    ${GROK_TUI_INSTRUCTION}`);
+      printInitProse("    For the legacy Cursor CLI:");
       console.log(
         `      ${formatCommand(CURSOR_MCP_LOGIN_COMMAND, useColors)}`,
       );

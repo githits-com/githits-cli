@@ -43,7 +43,7 @@
       "method": "cli"
     },
     "cursor": {
-      "name": "Cursor",
+      "name": "Grok Build (Cursor)",
       "paths": ["home/.cursor"],
       "user": "home/.cursor/mcp.json",
       "project": ".cursor/mcp.json",

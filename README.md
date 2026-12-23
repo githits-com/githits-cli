@@ -86,7 +86,7 @@ canonical MCP transport. Use `--remote` or
 `--local` to choose a profile explicitly; the flags are mutually exclusive and
 an explicit staged install can migrate the selected canonical configuration.
 Init does not switch profiles automatically when setup fails. The `--local`
-profile uses hosted MCP for remote-only tools such as Cursor.
+profile keeps hosted MCP for Grok Build (Cursor).
 
 Remote setup leaves authentication to the coding host. Local OAuth flags such
 as `--no-browser` and `--port` apply only when setting up the local CLI MCP.
@@ -109,7 +109,7 @@ connector as ready. Existing local Desktop configuration remains untouched
 until you choose to remove it with `githits uninstall`; disconnect the hosted
 connector in Claude.
 
-Init supports Claude Code, Cursor (now Grok Build desktop), VS Code, VS Code
+Init supports Claude Code, Grok Build (Cursor), VS Code, VS Code
 Insiders, GitHub Copilot CLI, Devin CLI and Devin Local, Cline CLI, Claude
 Desktop, Codex CLI, Pi, Google Antigravity, OpenCode, Hermes Agent, Zed,
 Junie, Qwen Code, Kiro and Kiro CLI, Kilo Code, and Factory Droid. Existing
@@ -123,6 +123,12 @@ In WSL, setup detects existing Linux editor profiles only. Run setup in
 Windows to configure a Windows editor.
 If you use both installed and portable editions, run setup with
 `VSCODE_PORTABLE` set only when targeting the portable profile.
+
+For **Grok Build (Cursor)**, select `cursor` in staged setup. GitHits uses
+the [desktop MCP file](https://docs.grok.com/build/agents-window/mcp).
+The TUI also reads it when Cursor compatibility is enabled. Run `grok inspect`
+before adding a separate server. [Native TUI settings](https://docs.grok.com/build/features/mcp-servers)
+take precedence.
 
 For **Cline CLI**, use `cline mcp` and choose **Authorize OAuth** for GitHits
 after hosted setup. For the [Cline editor extension](https://docs.cline.bot/mcp/mcp-overview),
@@ -500,12 +506,12 @@ symlinks (`CLAUDE.md` and `GEMINI.md`) to the canonical `AGENTS.md`:
 
 The root skill tree is shared by all supported hosts. Every plugin and extension
 install uses the hosted remote MCP and the four canonical skills, including
-Claude, Codex, Cursor, Gemini CLI, Google Antigravity, and VS Code/GitHub
+Claude, Codex, Grok Build (Cursor), Gemini CLI, Google Antigravity, and VS Code/GitHub
 Copilot OpenPlugin. Direct `githits init` offers separate remote and local
 profiles with a separate guidance selector: guided remote setup installs
 `githits-mcp` with verified host guidance,
 while local-guided setup installs the four canonical skills and configures
-local stdio where supported. Remote-only tools such as Cursor use hosted MCP
+local stdio where supported. Grok Build (Cursor) uses hosted MCP
 even in the local profile. Direct CLI setup installs the code/package skills
 and retains existing MCP settings. The repository root is a native Antigravity plugin
 through `.antigravity-plugin/plugin.json`, `mcp_config.json`, and the shared

@@ -195,7 +195,7 @@ hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
 entry, rename only the YAML key so sibling aliases retain their anchors.
 Preserve mode does not infer installation
-history. Cursor has the same hosted config in both profiles, so no-selector
+history. Grok Build (Cursor) has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.
 
@@ -259,8 +259,14 @@ CLI auth only applies to selected local integrations. Configuration success is
 not an authenticated tool-discovery result; remote next steps also appear on
 configured/guidance-only paths. Interactive setup checks supported native host
 status and offers sequential sign-in commands with individual confirmation;
-unresolved hosts retain their own authentication instructions. Cursor uses
-Customize > MCPs and `agent mcp login GitHits`. Verification and new-session
+unresolved hosts retain their own authentication instructions. The `cursor` ID targets
+[Grok Build desktop](https://docs.grok.com/build/agents-window/mcp), formerly
+Cursor. Keep the existing user and project `.cursor/mcp.json` files and
+the `GitHits` key. Desktop sign-in uses Customize > MCPs. The
+[TUI](https://docs.grok.com/build/features/mcp-servers) can import those files
+and uses `/mcps` for sign-in. Native TOML takes precedence. The setup command
+leaves it untouched and `grok inspect` reports the active source.
+The legacy Cursor CLI uses `agent mcp login GitHits`. Verification and new-session
 discovery are documented in `TROUBLESHOOTING.md`.
 Staged Cursor-only auth keeps `managed_by_cursor`; other hosted-only setup uses
 `managed_by_host`, with additive per-host `remoteAuth` instructions for mixed runs.
@@ -399,7 +405,7 @@ below means the canonical `https://mcp.githits.com`.
 | Agent | Remote entry or native user command |
 | --- | --- |
 | Claude Code | User: `claude mcp add --transport http --scope user githits URL`, retaining existing migration cleanup; project: `{type:"http",url:URL}` |
-| Cursor | Existing `{url:URL}` |
+| Grok Build (Cursor) | Existing `{url:URL}` |
 | Windsurf | `{serverUrl:URL}` at the existing Windsurf path; no successor product detection/path migration |
 | Devin | `{transport:"http",url:URL}` |
 | VS Code / Copilot, VS Code Insiders, GitHub Copilot CLI | `{type:"http",url:URL}` |
@@ -467,7 +473,7 @@ Verified host contracts (2026-10-20):
 
 Remote sign-in actions belong to init host adapters: recent Claude Code user
 setup supports `claude mcp login githits`, with `/mcp` for older/project setups;
-Cursor Customize > MCPs and current CLI login commands, `codex mcp login githits`
+Grok Build desktop Customize > MCPs, TUI `/mcps` and legacy Cursor CLI login, `codex mcp login githits`
 for direct Codex entries, ChatGPT **Connect** for the official plugin,
 `/mcp` in Antigravity CLI (`agy`), Gemini
 `/mcp auth githits`, Pi `/mcp-auth GitHits` with the adapter or
@@ -634,7 +640,7 @@ roots are deduplicated when multiple selected agents use the same directory.
 
 | Agent group | User scope | Project scope |
 |---|---|---|
-| Cursor, Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
+| Grok Build (Cursor), Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | Kiro | `~/.kiro/skills/` | `.kiro/skills/` |
 | Factory Droid | `~/.factory/skills/` | `.factory/skills/` |

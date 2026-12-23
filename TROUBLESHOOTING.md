@@ -26,26 +26,32 @@ The manual examples in `githits mcp` are for new connections. Keep unrelated
 servers and check for an existing GitHits entry before adding another, even
 if the name differs only in capitalization.
 
-## Cursor
+## Grok Build (Cursor)
 
-Open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
-Alternatively, run these commands in the directory where you use Cursor CLI.
-Sign in with:
+The `cursor` setup target writes `~/.cursor/mcp.json` for the user or
+`.cursor/mcp.json` in a project. Sign in where you use GitHits.
+
+- On **desktop**, open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
+- In the **terminal UI**, run `grok inspect` in your shell to check the source.
+  If GitHits comes from `.cursor/mcp.json`, open `/mcps`, select **GitHits**,
+  and press `i` to sign in.
+  The [TUI](https://docs.grok.com/build/features/mcp-servers) gives its own
+  `config.toml` files priority and can disable Cursor compatibility.
+  GitHits setup and removal leave those files alone.
+- For the **legacy Cursor CLI**, run the following commands in your project.
 
 ```sh
 agent mcp login GitHits
-```
-
-Then inspect the connection and available tools:
-
-```sh
 agent mcp list
 agent mcp list-tools GitHits
 ```
 
-Open a new Cursor Agent chat and check that GitHits tools are available.
-Cursor manages its own OAuth session. Signing in to the GitHits CLI does not
-sign Cursor in.
+For a TUI-only setup, check `grok inspect` first. If GitHits is absent,
+run `grok mcp add --transport http GitHits https://mcp.githits.com`.
+Use `grok mcp remove GitHits` to remove that native user entry.
+
+Open a new chat and check that GitHits tools are available. The GitHits CLI
+and Grok Build have separate sign-ins.
 
 ## Other remote MCP connections
 

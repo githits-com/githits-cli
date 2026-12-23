@@ -202,7 +202,7 @@ mod unix {
             );
             if case == "mixed" {
                 assert!(text.contains("GitHits CLI (local integrations)"));
-                assert!(text.contains("Cursor"));
+                assert!(text.contains("Grok Build (Cursor)"));
                 assert!(text.contains("      npx -y githits@latest login\n"));
                 assert!(!text.contains("Complete sign-in in each tool:\n\n  Codex"));
             }

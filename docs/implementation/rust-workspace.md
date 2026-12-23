@@ -902,8 +902,8 @@ override checks as requests. An invalid override returns `not_checked`
 with a reason and no login command. The refresh path owns proxy and
 endpoint validation. An unsaved refresh requires `login --force` so
 the next process can use a saved session. If only hosted changes succeed,
-the hosts handle sign-in. When Cursor is
-the only success, the JSON result includes Cursor verification commands.
+the hosts handle sign-in. When only Grok Build (Cursor) succeeds, the JSON
+result includes desktop and terminal sign-in steps and legacy CLI commands.
 A partial failure exits with status 1.
 
 With terminal stdin and stdout, native `init --yes` (or `-y`) selects
