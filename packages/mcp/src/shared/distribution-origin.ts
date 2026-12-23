@@ -13,10 +13,6 @@ function kind(origin: DistributionOrigin): string {
   return origin.evidenceKind.toUpperCase();
 }
 
-export function isVerifiedBuild(origin: DistributionOrigin): boolean {
-  return kind(origin) === "VERIFIED_BUILD";
-}
-
 /** The distribution package as the evidence names it, release verbatim. */
 function subject(origin: DistributionOrigin): string {
   return `${origin.stream ?? origin.distribution} ${origin.packageName} ${origin.release}`;
@@ -44,29 +40,15 @@ export function originLabel(origin: DistributionOrigin): string {
 }
 
 /**
- * Compact lines for one component, version and platform: each distinct
- * subject once. Compact text omits member paths, so identical subjects of
- * different members read the same. A declaration about members that all have
- * a verified build is left to verbose text and JSON.
+ * Compact lines for one row's effective origins: each distinct label once.
+ * Compact text omits member paths, so identical subjects of different
+ * members read the same. The backend already leaves out declarations a
+ * verified build supersedes.
  */
 export function compactOriginLabels(
   origins: readonly DistributionOrigin[] | undefined,
 ): string[] {
-  const list = origins ?? [];
-  const verified = new Set(
-    list.filter(isVerifiedBuild).flatMap((origin) => origin.memberPaths),
-  );
-  const labels = new Set<string>();
-  for (const origin of list) {
-    if (
-      kind(origin) === "DECLARED_SBOM" &&
-      origin.memberPaths.length &&
-      origin.memberPaths.every((path) => verified.has(path))
-    )
-      continue;
-    labels.add(originLabel(origin));
-  }
-  return [...labels];
+  return [...new Set((origins ?? []).map(originLabel))];
 }
 
 /** One version and platform of a component line. */
@@ -76,25 +58,22 @@ export interface OriginScope {
 }
 
 /**
- * The groups of a component line by exact version and platform, in first
+ * Entries of a component line by exact version and platform, in first
  * appearance order. A line can span several scopes.
  */
-export function groupsByScope<
-  T extends Pick<OriginCoordinate, "componentVersion" | "platform">,
->(
-  groups: readonly T[],
+export function byScope<T extends OriginCoordinate>(
+  entries: readonly T[],
   platformLabel: (platform: string) => string,
-): (OriginScope & { groups: T[] })[] {
-  const scopes = new Map<string, OriginScope & { groups: T[] }>();
-  for (const group of groups) {
-    const platform = platformLabel(group.platform);
-    const key = JSON.stringify([group.componentVersion, platform]);
+): (OriginScope & { entries: T[] })[] {
+  const scopes = new Map<string, OriginScope & { entries: T[] }>();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.componentVersion, entry.platform]);
     const scope = scopes.get(key) ?? {
-      version: group.componentVersion,
-      platform,
-      groups: [],
+      version: entry.componentVersion,
+      platform: platformLabel(entry.platform),
+      entries: [],
     };
-    scope.groups.push(group);
+    scope.entries.push(entry);
     scopes.set(key, scope);
   }
   return [...scopes.values()];
@@ -117,24 +96,22 @@ export function scopeName(
 }
 
 /**
- * Compact lines for the groups under one component line. Each group is one
- * artifact's members, so its labels are worked out alone: another wheel's
- * verified copy of the same path does not stand in for this one. Labels are
- * then shown per exact scope, prefixed with the scope's name when the line
- * spans several; only identical subject and scope pairs merge.
+ * Compact origin lines for one component line, from the component rows of
+ * its coordinates. Each row's labels are prefixed with its scope's name
+ * when the line spans several rows; only identical lines merge.
  */
 export function scopedOriginLabels(
-  groups: readonly (OriginCoordinate & {
+  rows: readonly (OriginCoordinate & {
     distributionOrigins?: DistributionOrigin[];
   })[],
   platformLabel: (platform: string) => string,
 ): string[] {
-  const scopes = groupsByScope(groups, platformLabel);
+  const scopes = byScope(rows, platformLabel);
   const lines = new Set<string>();
   for (const scope of scopes) {
     const name = scopeName(scope, scopes);
-    for (const group of scope.groups)
-      for (const label of compactOriginLabels(group.distributionOrigins))
+    for (const row of scope.entries)
+      for (const label of compactOriginLabels(row.distributionOrigins))
         lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
   }
   return [...lines];
@@ -236,53 +213,7 @@ export function originKey(origin: DistributionOrigin): string {
   ]);
 }
 
-/**
- * Member paths of a group without a verified distribution build: the
- * members the generic "vendor patches not checked" caveat still covers. The
- * backend assessed the others against the distribution's fix records; its
- * reasons say what remains undecided there.
- */
-export function unverifiedMembers(group: {
-  memberPaths?: string[];
-  distributionOrigins?: DistributionOrigin[];
-}): string[] {
-  const verified = new Set(
-    (group.distributionOrigins ?? [])
-      .filter(isVerifiedBuild)
-      .flatMap((origin) => origin.memberPaths),
-  );
-  return (group.memberPaths ?? []).filter((path) => !verified.has(path));
-}
-
-/**
- * The artifact a group's members belong to: wheels for different Python
- * versions on one platform ship the same member paths.
- */
-export function artifactKey(group: {
-  artifactDigest?: string | null;
-  artifactPath?: string | null;
-}): string {
-  return group.artifactDigest ?? group.artifactPath ?? "";
-}
-
-/** Whether every member of the group has a verified distribution build. */
-export function distributionAssessed(group: {
-  memberPaths?: string[];
-  distributionOrigins?: DistributionOrigin[];
-}): boolean {
-  return !!group.memberPaths?.length && !unverifiedMembers(group).length;
-}
-
-/** Whether some, but not all, members of the group have a verified build. */
-export function partlyAssessed(group: {
-  memberPaths?: string[];
-  distributionOrigins?: DistributionOrigin[];
-}): boolean {
-  const unverified = unverifiedMembers(group).length;
-  return unverified > 0 && unverified < (group.memberPaths?.length ?? 0);
-}
-
-/** Component, version and platform: where an origin is shown once. */
+/** Component, version and platform: the coordinate of a row or group. */
 export interface OriginCoordinate {
   component: string;
   componentVersion: string;
@@ -298,44 +229,13 @@ export function coordinateKey(coordinate: OriginCoordinate): string {
 }
 
 /**
- * Origins already shown with affected bundled groups, by coordinate. A
- * component row shows only what its groups did not.
+ * The component rows at the coordinates of these groups: the rows whose
+ * origins and counts a group line shows.
  */
-export type ShownOrigins = ReadonlyMap<string, readonly DistributionOrigin[]>;
-
-export function shownOrigins(
-  groups: readonly (OriginCoordinate & {
-    distributionOrigins?: DistributionOrigin[];
-  })[],
-): ShownOrigins {
-  const shown = new Map<string, DistributionOrigin[]>();
-  for (const group of groups) {
-    if (!group.distributionOrigins) continue;
-    const key = coordinateKey(group);
-    shown.set(key, [...(shown.get(key) ?? []), ...group.distributionOrigins]);
-  }
-  return shown;
-}
-
-/**
- * Compact lines for a component row's origins that its groups did not show.
- * Row origins name no artifact, so among them a verified path still stands
- * for a declaration of the same path.
- */
-export function remainingCompactLabels(
-  row: OriginCoordinate & { distributionOrigins?: DistributionOrigin[] },
-  shown: ShownOrigins | undefined,
-): string[] {
-  return compactOriginLabels(remainingOrigins(row, shown));
-}
-
-/** Verbose origins of a component row, without the ones its groups showed. */
-export function remainingOrigins(
-  row: OriginCoordinate & { distributionOrigins?: DistributionOrigin[] },
-  shown: ShownOrigins | undefined,
-): DistributionOrigin[] {
-  const done = new Set((shown?.get(coordinateKey(row)) ?? []).map(originKey));
-  return (row.distributionOrigins ?? []).filter(
-    (origin) => !done.has(originKey(origin)),
-  );
+export function rowsAt<T extends OriginCoordinate>(
+  groups: readonly OriginCoordinate[],
+  rows: readonly T[] | undefined,
+): T[] {
+  const keys = new Set(groups.map(coordinateKey));
+  return (rows ?? []).filter((row) => keys.has(coordinateKey(row)));
 }

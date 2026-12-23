@@ -12,7 +12,6 @@ import { createMockPackageIntelligenceService } from "../services/test-helpers.j
 import {
   compactOriginLabels,
   detailOriginLines,
-  distributionAssessed,
   gapOriginLines,
   originLabel,
   scopedOriginLabels,
@@ -157,6 +156,44 @@ function report(name: string, scope?: "non_affecting"): VulnerabilityReport {
   };
 }
 
+/**
+ * The backend shape this client targets: component rows carry effective
+ * origins (a declaration a verified build supersedes is left out) and member
+ * counts per coordinate. Every declaration in these captures is superseded.
+ */
+function newShape(
+  value: VulnerabilityReport,
+  counts: Record<string, [unchecked: number, members: number]>,
+): VulnerabilityReport {
+  for (const row of value.security?.componentCoverage ?? []) {
+    const filtered = row.distributionOrigins?.filter(
+      (o) => o.evidenceKind !== "DECLARED_SBOM",
+    );
+    row.distributionOrigins = filtered?.length ? filtered : undefined;
+    const counted = counts[`${row.component} ${row.componentVersion}`];
+    if (counted)
+      [row.uncheckedVendorPatchMemberCount, row.memberCount] = counted;
+  }
+  return value;
+}
+
+/** Group details verbose text requires, which compact captures omit. */
+function verboseGroups(value: VulnerabilityReport): VulnerabilityReport {
+  for (const group of value.security!.bundledAdvisoryGroups ?? []) {
+    group.matchBasis = "VERIFIED_NATIVE_IDENTITY";
+    group.upstreamCommit = null;
+    group.componentSeveritySummary = {
+      highestScore: 5,
+      critical: 0,
+      high: 0,
+      medium: group.advisoryCount,
+      low: 0,
+      unscored: 0,
+    };
+  }
+  return value;
+}
+
 function render(
   value: VulnerabilityReport,
   options: { surface?: "cli" | "mcp"; verbose?: boolean; scope?: string } = {},
@@ -217,23 +254,18 @@ describe("distribution origin labels", () => {
     );
   });
 
-  it("shows a verified subject once and leaves a declaration about the same member to details", () => {
+  it("renders the backend's effective origins as given", () => {
     const declared = origin({
       evidenceKind: "DECLARED_SBOM",
       release: "1.15.1-55.el7_9",
       stream: null,
       architecture: null,
     });
+    // The backend decides which declarations a verified build supersedes.
     expect(compactOriginLabels([origin({}), declared])).toEqual([
       VERIFIED_KERBEROS,
+      DECLARED_KERBEROS,
     ]);
-    // A declaration about another member is not covered by the build.
-    expect(
-      compactOriginLabels([
-        origin({}),
-        { ...declared, memberPaths: ["pkg.libs/libgssapi.so.2"] },
-      ]),
-    ).toEqual([VERIFIED_KERBEROS, DECLARED_KERBEROS]);
     expect(detailOriginLines([origin({}), declared], "")).toEqual([
       VERIFIED_KERBEROS,
       "  File: pkg.libs/libkrb5.so.3",
@@ -295,8 +327,8 @@ describe("distribution origin labels", () => {
     ]);
   });
 
-  it("names each origin's exact scope when a line spans several", () => {
-    const group = (
+  it("names each row's exact scope when a line spans several", () => {
+    const row = (
       componentVersion: string,
       platform: string,
       origins: DistributionOrigin[] = [origin({})],
@@ -307,64 +339,40 @@ describe("distribution origin labels", () => {
       distributionOrigins: origins,
     });
     const same = (p: string) => p;
-    expect(scopedOriginLabels([group("1", "x86")], same)).toEqual([
+    expect(scopedOriginLabels([row("1", "x86")], same)).toEqual([
       VERIFIED_KERBEROS,
     ]);
     // A shared version is not repeated; each platform keeps its line.
     expect(
-      scopedOriginLabels([group("1", "x86"), group("1", "arm")], same),
+      scopedOriginLabels([row("1", "x86"), row("1", "arm")], same),
     ).toEqual([`x86: ${VERIFIED_KERBEROS}`, `arm: ${VERIFIED_KERBEROS}`]);
     // Crossed: the same build on 1/x86 and 2/arm, both versions on both.
     expect(
       scopedOriginLabels(
         [
-          group("1", "x86"),
-          group("1", "arm", []),
-          group("2", "x86", []),
-          group("2", "arm"),
+          row("1", "x86"),
+          row("1", "arm", []),
+          row("2", "x86", []),
+          row("2", "arm"),
         ],
         same,
       ),
     ).toEqual([`1 x86: ${VERIFIED_KERBEROS}`, `2 arm: ${VERIFIED_KERBEROS}`]);
-    // Identical subject and scope pairs merge.
+    // Identical lines merge.
     expect(
-      scopedOriginLabels([group("1", "x86"), group("1", "x86")], same),
+      scopedOriginLabels([row("1", "x86"), row("1", "x86")], same),
     ).toEqual([VERIFIED_KERBEROS]);
-  });
-
-  it("counts a group assessed only when every member has a verified build", () => {
-    const paths = ["a.so", "b.so"];
-    expect(
-      distributionAssessed({
-        memberPaths: paths,
-        distributionOrigins: [origin({ memberPaths: ["a.so"] })],
-      }),
-    ).toBe(false);
-    expect(
-      distributionAssessed({
-        memberPaths: paths,
-        distributionOrigins: [
-          origin({ memberPaths: ["a.so"] }),
-          origin({ memberPaths: ["b.so"], evidenceKind: "verified_build" }),
-        ],
-      }),
-    ).toBe(true);
-    expect(
-      distributionAssessed({
-        memberPaths: paths,
-        distributionOrigins: [
-          origin({ memberPaths: paths, evidenceKind: "DECLARED_SBOM" }),
-        ],
-      }),
-    ).toBe(false);
   });
 });
 
 describe("bundled origins in package vulnerability text (real dev records)", () => {
   it.each(["cli", "mcp"] as const)(
-    "%s: psycopg2-binary names the verified build once with the affected Kerberos group",
+    "%s: psycopg2-binary names its row's verified build once with the affected Kerberos group",
     (surface) => {
-      const text = render(report("psycopg2-binary@2.9.13"), { surface });
+      const value = newShape(report("psycopg2-binary@2.9.13"), {
+        "MIT Kerberos 1.15.1": [0, 1],
+      });
+      const text = render(value, { surface });
       const flat = text.replace(/\s+/g, " ");
       expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
       expect(flat).not.toContain("The SBOM declares");
@@ -379,21 +387,42 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       for (const id of KERBEROS_UNDECIDED) expect(flat).toContain(id);
       // Distribution-fixed advisories are neither affected nor undecided.
       for (const id of Object.keys(RECEIPTS)) expect(flat).not.toContain(id);
+      // The row counts no unchecked member; OpenSSL has no row.
       expect(flat).toContain(
         `Vendor patches not checked for OpenSSL. Use ${surface === "mcp" ? "verbose=true" : "--verbose"}`,
       );
     },
   );
 
+  it("renders today's rows as given: every origin, and the backend's flags", () => {
+    // Without member counts or effective origins, text keeps the generic
+    // caveat and shows the row's declaration too.
+    const flat = render(report("psycopg2-binary@2.9.13")).replace(/\s+/g, " ");
+    expect(flat).toContain(
+      `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} Top:`,
+    );
+    expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
+    expect(flat).toContain("Vendor patches not checked. Use --verbose");
+  });
+
   it("names the verified build on psycopg-binary without a declaration", () => {
-    const flat = render(report("psycopg-binary@3.2.1")).replace(/\s+/g, " ");
+    const flat = render(
+      newShape(report("psycopg-binary@3.2.1"), {
+        "MIT Kerberos 1.15.1": [0, 1],
+      }),
+    ).replace(/\s+/g, " ");
     expect(count(flat, VERIFIED_KERBEROS)).toBe(1);
     expect(flat).not.toContain("SBOM");
     expect(flat).toContain("Vendor patches not checked for OpenSSL.");
   });
 
   it("keeps pysqlite3-binary's two SQLite members separate", () => {
-    const text = render(report("pysqlite3-binary@0.5.4.post2"));
+    const text = render(
+      newShape(report("pysqlite3-binary@0.5.4.post2"), {
+        "SQLite 3.51.1": [1, 1],
+        "SQLite 3.7.17": [0, 1],
+      }),
+    );
     const flat = text.replace(/\s+/g, " ");
     const verified =
       "Verified distribution build: centos:7 sqlite 0:3.7.17-8.el7_7.1 (x86_64)";
@@ -402,13 +431,15 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     const at = lines.findIndex((line) => line.includes(verified));
     expect(lines[at - 1]).toContain("SQLite 3.7.17: 48 advisories");
     expect(flat).toContain("SQLite 3.51.1: 25 advisories");
+    // Every member of 3.51.1 is unchecked, so no file count.
     expect(flat).toContain("Vendor patches not checked for SQLite 3.51.1.");
   });
 
   it("shows origins on the component row when no affected group is shown", () => {
-    const text = render(report("psycopg2-binary@2.9.13", "non_affecting"), {
-      scope: "non_affecting",
-    });
+    const text = render(
+      newShape(report("psycopg2-binary@2.9.13", "non_affecting"), {}),
+      { scope: "non_affecting" },
+    );
     const lines = text.split("\n");
     const at = lines.findIndex((line) =>
       line.includes("Verified distribution"),
@@ -418,8 +449,8 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
     expect(text).not.toContain("The SBOM declares");
   });
 
-  it("shows a declaration-only origin once across the affected group and its row", () => {
-    const value = report("psycopg2-binary@2.9.13");
+  it("names a coordinate's origins with its group, not again on its row", () => {
+    const value = verboseGroups(report("psycopg2-binary@2.9.13"));
     const security = value.security!;
     for (const entry of [
       ...(security.bundledAdvisoryGroups ?? []),
@@ -428,15 +459,19 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
       entry.distributionOrigins = entry.distributionOrigins?.filter(
         (o) => o.evidenceKind === "DECLARED_SBOM",
       );
+    for (const verbose of [false, true]) {
+      const flat = render(value, { verbose }).replace(/\s+/g, " ");
+      expect(count(flat, DECLARED_KERBEROS)).toBe(1);
+    }
+  });
+
+  it("shows no origin line or count caveat for a group without a row", () => {
+    const value = newShape(report("psycopg2-binary@2.9.13"), {});
+    value.security!.componentCoverage = [];
     const flat = render(value).replace(/\s+/g, " ");
-    expect(count(flat, DECLARED_KERBEROS)).toBe(1);
-    // A declaration is not an assessment: the caveat still covers Kerberos.
+    expect(flat).not.toContain("Verified distribution build");
+    // The backend's flags keep the generic caveat.
     expect(flat).toContain("Vendor patches not checked. Use --verbose");
-    // Without the affected group the row carries it.
-    const rowOnly = render(report("psycopg2-binary@2.9.13", "non_affecting"), {
-      scope: "non_affecting",
-    });
-    expect(count(rowOnly.replace(/\s+/g, " "), VERIFIED_KERBEROS)).toBe(1);
   });
 
   it("does not double the declaration a standalone gap message already states", () => {
@@ -522,24 +557,12 @@ describe("bundled origins in package vulnerability text (real dev records)", () 
 });
 
 describe("verbose distribution evidence (real dev records)", () => {
-  it("drops the generic vendor caveat only for groups whose members have a verified build", () => {
-    const value = report("psycopg2-binary@2.9.13");
-    for (const group of value.security!.bundledAdvisoryGroups ?? []) {
-      group.matchBasis = "VERIFIED_NATIVE_IDENTITY";
-      group.upstreamCommit = null;
-      group.componentSeveritySummary = {
-        highestScore: 5,
-        critical: 0,
-        high: 0,
-        medium: group.advisoryCount,
-        low: 0,
-        unscored: 0,
-      };
-    }
+  it("lists each group's own origins under the backend's flags", () => {
+    const value = verboseGroups(report("psycopg2-binary@2.9.13"));
     const text = render(value, { verbose: true });
     const flat = text.replace(/\s+/g, " ");
     expect(flat).toContain(
-      "MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12 advisories: 12 medium (highest 5), 1 matching file | identified from the binary | artifact",
+      "MIT Kerberos 1.15.1 (manylinux_2_17_x86_64) | 12 advisories: 12 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked | artifact",
     );
     expect(flat).toContain(
       "OpenSSL 3.5.8 (manylinux_2_17_x86_64) | 27 advisories: 27 medium (highest 5), 1 matching file | identified from the binary, vendor patches not checked | artifact",
@@ -628,12 +651,11 @@ describe("verbose distribution evidence (real dev records)", () => {
         expect(block.join(" ")).toContain(
           "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
         );
-        // The receipt names the verified build; the declaration about the
-        // same member stays with the component row and in JSON.
+        // The member's origins as the backend lists them: the member-level
+        // list keeps the declaration a verified build supersedes.
         expect(block.join(" ").replace(/\s+/g, " ")).toContain(
-          `File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 (1.15.1) ${VERIFIED_KERBEROS}`,
+          `File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 (1.15.1) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS}`,
         );
-        expect(block.join(" ")).not.toContain("SBOM");
       }
     },
   );
@@ -695,87 +717,65 @@ describe("verbose distribution evidence (real dev records)", () => {
   });
 });
 
-describe("partial verification", () => {
-  const gssapi = "psycopg2_binary.libs/libgssapi_krb5-497db0c6.so.2.2";
+describe("vendor patch counts", () => {
   const x86 = "manylinux_2_17_x86_64";
   const arm = "manylinux_2_17_aarch64";
-  type Group = BundledAdvisoryGroup;
+  type Row = VulnerabilityComponentCoverage;
 
-  /** psycopg2-binary's Kerberos group, varied, beside its OpenSSL group. */
-  function withKerberos(
-    vary: (kerberos: Group) => Group[],
+  /**
+   * psycopg2-binary in the target shape: the Kerberos row's effective
+   * origins and counts, varied; OpenSSL has a group and no row.
+   */
+  function kerberos(
+    vary: (
+      group: BundledAdvisoryGroup,
+      row: Row,
+    ) => [BundledAdvisoryGroup[], Row[]],
   ): VulnerabilityReport {
-    const value = report("psycopg2-binary@2.9.13");
+    const value = verboseGroups(newShape(report("psycopg2-binary@2.9.13"), {}));
     const security = value.security!;
-    const [kerberos, openssl] = security.bundledAdvisoryGroups ?? [];
-    security.bundledAdvisoryGroups = [...vary(kerberos!), openssl!].map(
-      (group) => ({
-        ...group,
-        matchBasis: "VERIFIED_NATIVE_IDENTITY",
-        upstreamCommit: null,
-        componentSeveritySummary: {
-          highestScore: 5,
-          critical: 0,
-          high: 0,
-          medium: group.advisoryCount,
-          low: 0,
-          unscored: 0,
-        },
-      }),
-    );
-    security.componentCoverage = [];
-    security.coverageGaps = [];
+    const [group, openssl] = security.bundledAdvisoryGroups ?? [];
+    const [groups, rows] = vary(group!, security.componentCoverage![0]!);
+    security.bundledAdvisoryGroups = [...groups, openssl!];
+    security.componentCoverage = rows;
     return value;
   }
-  const unverified = (group: Group, overrides: Partial<Group>): Group => ({
-    ...group,
-    distributionOrigins: undefined,
-    memberPaths: [
-      `psycopg2_binary.libs/libkrb5-${overrides.platform ?? group.platform}-${overrides.componentVersion ?? group.componentVersion}.so`,
-    ],
-    ...overrides,
+  const counted = (row: Row, unchecked: number, members: number): Row => ({
+    ...row,
+    uncheckedVendorPatchMemberCount: unchecked,
+    memberCount: members,
   });
   const cases = {
-    member: (k: Group) => [
-      { ...k, memberPaths: [...(k.memberPaths ?? []), gssapi] },
-    ],
-    platform: (k: Group) => [k, unverified(k, { platform: arm })],
-    // The same build on 1.15.1 x86 and 1.16.0 arm; both versions ship on
-    // both platforms.
-    crossed: (k: Group) => [
-      k,
-      unverified(k, { platform: arm }),
-      unverified(k, { componentVersion: "1.16.0" }),
-      {
-        ...k,
-        componentVersion: "1.16.0",
-        platform: arm,
-        artifactPath: "/arm.whl",
-      },
-    ],
-    // A verified artifact group beside an unverified one on the same
-    // version and platform.
-    artifacts: (k: Group) => [k, unverified(k, { artifactPath: "/other.whl" })],
-    // Wheels for two Python versions on one platform ship the same member
-    // path; only the first wheel's copy has a verified build.
-    wheels: (k: Group) => [
-      k,
-      {
-        ...k,
-        artifactPath: "/cp312.whl",
-        artifactDigest: "sha256:cp312",
-        distributionOrigins: k.distributionOrigins?.filter(
-          (o) => o.evidenceKind === "DECLARED_SBOM",
-        ),
-      },
-    ],
+    partial: (g: BundledAdvisoryGroup, r: Row) =>
+      [[g], [counted(r, 1, 2)]] as [BundledAdvisoryGroup[], Row[]],
+    checked: (g: BundledAdvisoryGroup, r: Row) =>
+      [[g], [counted(r, 0, 2)]] as [BundledAdvisoryGroup[], Row[]],
+    unchecked: (g: BundledAdvisoryGroup, r: Row) =>
+      [[g], [counted(r, 2, 2)]] as [BundledAdvisoryGroup[], Row[]],
+    // The x86 members are checked; the arm wheel's member is not and has
+    // no origin.
+    platforms: (g: BundledAdvisoryGroup, r: Row) =>
+      [
+        [g, { ...g, platform: arm }],
+        [
+          counted(r, 0, 1),
+          {
+            ...counted(r, 1, 1),
+            platform: arm,
+            distributionOrigins: undefined,
+          },
+        ],
+      ] as [BundledAdvisoryGroup[], Row[]],
+    // Today's backend: neither counts nor a row for every group.
+    noRow: (g: BundledAdvisoryGroup) =>
+      [[g], []] as [BundledAdvisoryGroup[], Row[]],
   };
 
   async function batch(
     value: VulnerabilityReport,
     surface: "cli" | "mcp",
   ): Promise<string> {
-    const groups = value.security!.bundledAdvisoryGroups ?? [];
+    const security = value.security!;
     const service = createMockPackageIntelligenceService({
       packageVulnerabilitiesBatch: async () =>
         [
@@ -786,28 +786,33 @@ describe("partial verification", () => {
               assessmentComplete: false,
               assessmentReasons: [],
               coverageGaps: [],
+              componentCoverage: (security.componentCoverage ?? []).map(
+                (row) => ({
+                  ...row,
+                  reasons: row.reasons.map((reason) => ({
+                    ...reason,
+                    progress: reason.progress.toLowerCase(),
+                  })),
+                }),
+              ),
               affectedVulnerabilityCount: 39,
               unknownVulnerabilityCount: 0,
               nonAffectingDisagreementCount: 0,
               upgradePaths: [],
               findings: [],
               bundledUpgradeGuidance: null,
-              bundledAdvisoryGroups: groups.map((group) => ({
-                component: group.component,
-                componentVersion: group.componentVersion,
-                platform: group.platform,
-                uncertaintyFlags: group.uncertaintyFlags,
-                advisoryIds: group.componentAdvisories.map((a) => a.advisoryId),
-                memberPaths: group.memberPaths,
-                artifactDigest: group.artifactDigest,
-                componentSeveritySummary: { highestScore: 5 },
-                ...(group.distributionOrigins && {
-                  distributionOrigins: group.distributionOrigins.map((o) => ({
-                    ...o,
-                    evidenceKind: o.evidenceKind.toLowerCase(),
-                  })),
+              bundledAdvisoryGroups: (security.bundledAdvisoryGroups ?? []).map(
+                (group) => ({
+                  component: group.component,
+                  componentVersion: group.componentVersion,
+                  platform: group.platform,
+                  uncertaintyFlags: group.uncertaintyFlags,
+                  advisoryIds: group.componentAdvisories.map(
+                    (a) => a.advisoryId,
+                  ),
+                  componentSeveritySummary: { highestScore: 5 },
                 }),
-              })),
+              ),
             },
           },
         ] as never,
@@ -822,26 +827,38 @@ describe("partial verification", () => {
   const flat = (text: string) => text.replace(/\s+/g, " ");
 
   for (const surface of ["cli", "mcp"] as const) {
-    it(`${surface}: scopes the caveat to the members without a verified build`, async () => {
-      const value = withKerberos(cases.member);
+    it(`${surface}: names the unchecked members the row counts`, async () => {
+      const value = kerberos(cases.partial);
       expect(flat(render(value, { surface }))).toContain(
         "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
-      );
-      const verbose = flat(render(value, { surface, verbose: true }));
-      expect(verbose).toContain(
-        `2 matching files | identified from the binary, vendor patches not checked for ${gssapi} | artifact`,
-      );
-      // The build covers one of the two files, so it names that file.
-      expect(verbose).toContain(
-        `${VERIFIED_KERBEROS} File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 Source package: krb5`,
       );
       expect(await batch(value, surface)).toContain(
         `MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS}`,
       );
     });
 
-    it(`${surface}: names the platform an origin and the caveat apply to`, async () => {
-      const value = withKerberos(cases.platform);
+    it(`${surface}: leaves out a component whose row counts no unchecked member`, async () => {
+      const value = kerberos(cases.checked);
+      expect(flat(render(value, { surface }))).toContain(
+        "Vendor patches not checked for OpenSSL.",
+      );
+      expect(await batch(value, surface)).toContain(
+        `MIT Kerberos 1.15.1: 12 advisories | highest medium 5 ${VERIFIED_KERBEROS}`,
+      );
+    });
+
+    it(`${surface}: names a version without a file count when all its members are unchecked`, async () => {
+      const value = kerberos(cases.unchecked);
+      expect(flat(render(value, { surface }))).toContain(
+        "Vendor patches not checked for MIT Kerberos 1.15.1, OpenSSL.",
+      );
+      expect(await batch(value, surface)).toContain(
+        `MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked ${VERIFIED_KERBEROS}`,
+      );
+    });
+
+    it(`${surface}: names the platform a row's origins and count apply to`, async () => {
+      const value = kerberos(cases.platforms);
       const text = flat(render(value, { surface }));
       expect(text).toContain(
         `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,
@@ -854,56 +871,23 @@ describe("partial verification", () => {
       );
     });
 
-    it(`${surface}: keeps each origin with its exact version and platform`, async () => {
-      const value = withKerberos(cases.crossed);
+    it(`${surface}: keeps the generic caveat and no origin line for a group without a row`, async () => {
+      const value = kerberos(cases.noRow);
       const text = flat(render(value, { surface }));
-      // Single reports list each version on its own line.
-      expect(text).toContain(
-        `MIT Kerberos 1.15.1 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${x86}: ${VERIFIED_KERBEROS} Top:`,
-      );
-      expect(text).toContain(
-        `MIT Kerberos 1.16.0 (${x86}, ${arm}): 12 advisories, 12 medium (highest 5) ${arm}: ${VERIFIED_KERBEROS} Top:`,
-      );
-      expect(text).toContain(
-        `Vendor patches not checked for MIT Kerberos 1.15.1 ${arm}, MIT Kerberos 1.16.0 ${x86}, OpenSSL.`,
-      );
+      expect(text).not.toContain("Verified distribution build");
+      expect(text).toContain("Vendor patches not checked. Use");
       const lines = await batch(value, surface);
       expect(lines).toContain(
-        `Vendor patches not checked for 1.15.1 ${arm}, 1.16.0 ${x86} 1.15.1 ${x86}: ${VERIFIED_KERBEROS} 1.16.0 ${arm}: ${VERIFIED_KERBEROS} OpenSSL`,
+        "MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked",
       );
-    });
-
-    it(`${surface}: counts every artifact group of a version and platform`, async () => {
-      const value = withKerberos(cases.artifacts);
-      expect(flat(render(value, { surface }))).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
-      );
-      expect(await batch(value, surface)).toContain(
-        `| Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS}`,
-      );
-    });
-
-    it(`${surface}: keeps equal member paths of different artifacts apart`, async () => {
-      const value = withKerberos(cases.wheels);
-      const text = flat(render(value, { surface }));
-      // One wheel's verified build neither covers the other's copy of the
-      // path nor hides its declaration.
-      expect(text).toContain(
-        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} Top:`,
-      );
-      expect(text).toContain(
-        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
-      );
-      expect(await batch(value, surface)).toContain(
-        `| Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS}`,
-      );
+      expect(lines).not.toContain("Verified distribution build");
     });
   }
 });
 
 describe("bundled origins in batch text", () => {
   it.each(["cli", "mcp"] as const)(
-    "%s: names verified builds per component and limits the caveat to unchecked versions",
+    "%s: names the rows' verified builds per version and the unchecked versions",
     async (surface) => {
       const capture = real["pysqlite3-binary@0.5.4.post2"]!;
       const lower = (origins: DistributionOrigin[]) =>
@@ -922,11 +906,19 @@ describe("bundled origins in batch text", () => {
                 assessmentComplete: false,
                 assessmentReasons: [],
                 coverageGaps: [],
+                // The target shape: effective origins and member counts.
                 componentCoverage: (capture.componentCoverage ?? []).map(
                   (row) => ({
                     ...row,
+                    ...(row.componentVersion === "3.51.1"
+                      ? { uncheckedVendorPatchMemberCount: 1, memberCount: 1 }
+                      : { uncheckedVendorPatchMemberCount: 0, memberCount: 1 }),
                     distributionOrigins: row.distributionOrigins.length
-                      ? lower(row.distributionOrigins)
+                      ? lower(
+                          row.distributionOrigins.filter(
+                            (o) => o.evidenceKind !== "DECLARED_SBOM",
+                          ),
+                        )
                       : undefined,
                     reasons: row.reasons.map((reason) => ({
                       ...reason,
@@ -945,11 +937,7 @@ describe("bundled origins in batch text", () => {
                     platform: group.platform,
                     uncertaintyFlags: group.uncertaintyFlags,
                     advisoryIds: group.advisoryIds,
-                    memberPaths: group.memberPaths,
                     componentSeveritySummary: { highestScore: 9.8 },
-                    ...(group.distributionOrigins.length && {
-                      distributionOrigins: lower(group.distributionOrigins),
-                    }),
                   }),
                 ),
                 bundledUpgradeGuidance: null,

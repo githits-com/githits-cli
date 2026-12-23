@@ -1710,9 +1710,9 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          // Compact text reads member paths to tell which members a
-          // verified distribution build covers.
-          expect(query.includes(" memberPaths advisoryCount")).toBe(true);
+          expect(query.includes(" memberPaths advisoryCount")).toBe(
+            !compactGuidance,
+          );
           expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
             `upstreamReleases { component advisoryIds newestRelease fixedRelease${compactGuidance ? "" : " checkedAt"} }`,
@@ -1727,10 +1727,12 @@ describe("unified findings parity and exit status", () => {
           }
           // Compact JSON keeps per-band severity; compact text does not.
           expect(detailedSeverity).toBe(!compactGroups || compactGaps);
-          // Every view tells equal member paths of different artifacts apart.
+          // Compact text names origins from component rows, not groups.
           expect(
-            query.split("bundledAdvisoryGroups {")[1]?.split("}")[0],
-          ).toContain(" artifactDigest");
+            /distributionOrigins|artifactDigest/.test(
+              query.split("bundledAdvisoryGroups {")[1]?.split("}")[0] ?? "",
+            ),
+          ).toBe(!compactGuidance);
         }
         const entries = [
           {
@@ -2388,7 +2390,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths } }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths } memberCount uncheckedVendorPatchMemberCount }",
     );
   }
   // Both surfaces share the layout; each spells the IDs its own way.

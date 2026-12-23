@@ -4,11 +4,10 @@ import type {
   VulnerabilityCoverageGap,
 } from "@githits/core-internal";
 import {
+  compactOriginLabels,
+  coordinateKey,
   detailOriginLines,
   gapOriginLines,
-  remainingCompactLabels,
-  remainingOrigins,
-  type ShownOrigins,
 } from "./distribution-origin.js";
 import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
@@ -440,8 +439,11 @@ export function formatComponentCoverage(
   options: {
     verbose: boolean;
     replaced?: readonly GapGuidance[];
-    /** Origins the affected bundled groups already show, by coordinate. */
-    shown?: ShownOrigins;
+    /**
+     * Coordinates shown with affected bundled groups, which name their own
+     * origins; a row there names none.
+     */
+    withGroups?: ReadonlySet<string>;
   },
 ): string[] {
   if (!rows.length) return [];
@@ -471,11 +473,13 @@ export function formatComponentCoverage(
       : "";
     lines.push(
       `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
-      ...(options.verbose
-        ? detailOriginLines(remainingOrigins(row, options.shown), "    ")
-        : remainingCompactLabels(row, options.shown).map(
-            (label) => `    ${label}`,
-          )),
+      ...(options.withGroups?.has(coordinateKey(row))
+        ? []
+        : options.verbose
+          ? detailOriginLines(row.distributionOrigins, "    ")
+          : compactOriginLabels(row.distributionOrigins).map(
+              (label) => `    ${label}`,
+            )),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
@@ -511,7 +515,7 @@ export function formatCompactCoverage(
   gaps: readonly GapGuidance[],
   rows: readonly VulnerabilityComponentCoverage[] | undefined,
   surface: "cli" | "mcp",
-  shown?: ShownOrigins,
+  withGroups?: ReadonlySet<string>,
 ): string[] {
   const all = rows ?? [];
   const replaced = gaps.filter((gap) => replacedByComponentRow(gap, all));
@@ -524,7 +528,7 @@ export function formatCompactCoverage(
     ...formatComponentCoverage(all, surface, {
       verbose: false,
       replaced,
-      shown,
+      withGroups,
     }),
   ];
 }

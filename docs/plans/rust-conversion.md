@@ -128,7 +128,8 @@ fix with a coverage gap.
 **Distribution origins.** Native `pkg vulns` does not show where a bundled
 member came from or distribution fix receipts, because the public API exposes
 neither `distributionOrigins` (groups, component rows, gaps, evidence members)
-nor evidence `supportingReferences`. Once it does, apply the
+nor evidence `supportingReferences`, nor the component rows' `memberCount`
+and `uncheckedVendorPatchMemberCount`. Once it does, apply the
 [TypeScript rendering](../implementation/package-vulnerability-assessments.md)
 and compare both native hosts with it.
 
