@@ -30,13 +30,14 @@ def slow_windows_shim(shim, argument):
     try:
         yield
         # Windows denies deletion while the child holds this file. Require
-        # the child to have started and allow a short wait for termination.
-        for attempt in range(20):
+        # the child to have started. TypeScript lets a slow taskkill finish
+        # independently after bounding the CLI's wait.
+        for attempt in range(100):
             try:
                 marker.unlink()
                 break
             except PermissionError:
-                if attempt == 19:
+                if attempt == 99:
                     raise AssertionError(f"{shim.name} child survived probe timeout")
                 time.sleep(0.05)
     finally:
@@ -45,6 +46,46 @@ def slow_windows_shim(shim, argument):
         # directory does not mask the original assertion.
         if marker.exists():
             time.sleep(0.25)
+
+
+def check_detached_helper(code, editor_ids):
+    """A successful host may leave a background helper with independent pipes."""
+    helper = code.with_suffix(".py")
+    release = code.with_suffix(".release")
+    done = code.with_suffix(".done")
+    helper.write_text(
+        "from pathlib import Path\n"
+        "import time\n"
+        "script = Path(__file__)\n"
+        "for _ in range(200):\n"
+        "    if not script.exists(): break\n"
+        "    if script.with_suffix('.release').exists():\n"
+        "        script.with_suffix('.done').touch()\n"
+        "        break\n"
+        "    time.sleep(0.1)\n"
+    )
+    launcher = code.with_suffix(".launcher.py")
+    launcher.write_text(
+        "from pathlib import Path\n"
+        "from subprocess import DETACHED_PROCESS, DEVNULL, Popen\n"
+        "import sys\n"
+        "Popen([sys.executable, '-I', str(Path(__file__).with_name('code.py'))], "
+        "creationflags=DETACHED_PROCESS, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)\n"
+        "print('Visual Studio Code 1.151.0')\n"
+        "print('--user-data-dir <dir>')\n"
+    )
+    code.write_text(f'@echo off\n"{sys.executable}" -I "{launcher}"\n')
+    try:
+        assert editor_ids(timeout=13) == {"vscode"}
+        release.touch()
+        for _ in range(50):
+            if done.exists():
+                break
+            time.sleep(0.1)
+        assert done.exists(), "successful probe killed an independent helper"
+    finally:
+        helper.unlink()
+        launcher.unlink()
 
 
 def compare_init_paths(commands):
@@ -221,6 +262,7 @@ def compare_init_paths(commands):
             if os.name == "nt":
                 with slow_windows_shim(code, "--help"):
                     assert not editor_ids(timeout=13)
+                check_detached_helper(code, editor_ids)
 
             def editor_stub(binary, version, desktop=True):
                 header = "@echo off" if os.name == "nt" else "#!/bin/sh"

@@ -2,7 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, watch } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   ExecServiceImpl,
   ExecTimeoutError,
@@ -45,14 +46,32 @@ describe("ExecServiceImpl", () => {
             name: stop === "abort" ? "AbortError" : "ExecTimeoutError",
           });
           const pid = Number(await readFile(join(cwd, "pid"), "utf8"));
+          // A slow taskkill can finish after the caller's wait expires.
+          for (let attempt = 0; attempt < 50; attempt++) {
+            try {
+              process.kill(pid, 0);
+            } catch {
+              break;
+            }
+            await delay(100);
+          }
           expect(() => process.kill(pid, 0)).toThrow();
         } finally {
           watcher.close();
           await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
         }
       },
+      15_000,
     );
   }
+
+  it("uses the absolute Windows lookup tool without a command shell", () => {
+    const lookup = normalizeSpawnCommand("where", ["claude"], "win32");
+    expect(win32.isAbsolute(lookup.command)).toBe(true);
+    expect(lookup.command).toEndWith("\\System32\\where.exe");
+    expect(lookup.args).toEqual(["claude"]);
+    expect(lookup.windowsVerbatimArguments).toBeUndefined();
+  });
 
   it("passes child-only environment overrides without changing the parent", async () => {
     const previous = process.env.GITHITS_EXEC_TEST_VALUE;

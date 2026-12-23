@@ -1,9 +1,4 @@
-import {
-  type ChildProcess,
-  execFile,
-  spawn,
-  spawnSync,
-} from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { win32 } from "node:path";
 
 interface SpawnCommand {
@@ -153,20 +148,28 @@ export interface ExecService {
 async function stopWindowsProbe(child: ChildProcess): Promise<void> {
   const { pid } = child;
   if (!pid || child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    await new Promise<void>((resolve) => {
-      execFile(
-        windowsSystemTool("taskkill.exe"),
-        ["/PID", String(pid), "/T", "/F"],
-        { windowsHide: true, timeout: 3_000 },
-        () => resolve(),
-      );
-    });
-  } finally {
-    // A restricted system may not allow taskkill. Still stop our own launcher.
-    if (child.exitCode === null && child.signalCode === null)
-      child.kill("SIGKILL");
-  }
+  const killer = spawn(
+    windowsSystemTool("taskkill.exe"),
+    ["/PID", String(pid), "/T", "/F"],
+    { windowsHide: true, stdio: "ignore" },
+  );
+  await new Promise<void>((resolve) => {
+    // Limit the caller's wait, but let a slow taskkill finish. Killing the
+    // launcher first would strand the children we are trying to stop.
+    const deadline = setTimeout(() => {
+      killer.unref();
+      child.unref();
+      resolve();
+    }, 3_000);
+    const finish = (): void => {
+      clearTimeout(deadline);
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+      resolve();
+    };
+    killer.once("error", finish);
+    killer.once("exit", finish);
+  });
 }
 
 /**
@@ -292,7 +295,8 @@ export class ExecServiceImpl implements ExecService {
             closePipes();
             reject(reason);
           };
-          if (windows) {
+          // Direct where.exe lookups do not spawn a launcher or descendants.
+          if (windows && command !== "where") {
             void stopWindowsProbe(child).then(finish, finish);
           } else {
             child.kill("SIGTERM");

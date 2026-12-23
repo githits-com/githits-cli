@@ -774,15 +774,45 @@ async fn capture_probe(mut cmd: Command) -> std::io::Result<std::process::Output
     cmd.stdin(Stdio::null());
     #[cfg(windows)]
     {
-        // Dropping cmd.exe alone leaves the shim's child holding the output
-        // pipes open. Tokio waits for those blocking reads during shutdown.
-        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+        use process_wrap::tokio::{ChildWrapper, CommandWrap, JobObject};
+        use tokio::io::AsyncReadExt;
+
+        // Only terminate the job if the probe is interrupted. A successful
+        // host may start a background helper with independent stdio.
+        struct ProbeJob {
+            child: Box<dyn ChildWrapper>,
+            finished: bool,
+        }
+
+        impl Drop for ProbeJob {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.child.start_kill();
+                }
+            }
+        }
+
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let child = CommandWrap::from(cmd)
-            .wrap(JobObject)
-            .wrap(KillOnDrop)
-            .spawn()?;
-        Box::into_pin(child.wait_with_output()).await
+        let mut job = ProbeJob {
+            child: CommandWrap::from(cmd).wrap(JobObject).spawn()?,
+            finished: false,
+        };
+        // JobObject.wait() waits for every descendant. Wait for the launcher
+        // and both pipes instead, keeping the job alive until all three finish.
+        let mut out = job.child.stdout().take().expect("piped probe stdout");
+        let mut err = job.child.stderr().take().expect("piped probe stderr");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let (status, _, _) = tokio::try_join!(
+            job.child.inner_mut().wait(),
+            out.read_to_end(&mut stdout),
+            err.read_to_end(&mut stderr)
+        )?;
+        job.finished = true;
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
     }
     #[cfg(not(windows))]
     cmd.kill_on_drop(true).output().await
