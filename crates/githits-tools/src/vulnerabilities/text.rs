@@ -1,8 +1,8 @@
 use crate::publications::{Links, primary, publisher};
 mod bundled;
 use super::project::{
-    advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
-    severity_counts, upgrade_paths,
+    advisory_dates, advisory_order, advisory_summary, bundled_scores, bundled_severity_counts,
+    severity_band, severity_counts, upgrade_paths,
 };
 use super::source_checks::clock;
 use super::{
@@ -296,13 +296,14 @@ impl VulnerabilityOutcome {
                 }
             }
             if inline_details {
-                guidance.push(
-                    match options.syntax {
-                        VulnerabilitySyntax::Cli => "Details: --details",
-                        VulnerabilitySyntax::Mcp => "Details: details=true",
-                    }
-                    .into(),
-                );
+                let flag = match options.syntax {
+                    VulnerabilitySyntax::Cli => "--details",
+                    VulnerabilitySyntax::Mcp => "details=true",
+                };
+                guidance.push(wrap_terminal_prose(
+                    &format!("Full reports: add {flag} for selected package advisories."),
+                    options.width,
+                ));
             }
             if let Some(version) = &package.version {
                 let target = match paths.as_slice() {
@@ -1103,8 +1104,7 @@ fn advisory_list(
         blocks = vec![blocks.join("\n")];
     }
     if let Some(shared) = &layout.shared_evidence {
-        let mut head =
-            vec!["Evidence below shares this repository check unless it names its own:".to_owned()];
+        let mut head = vec!["Repository check referenced below:".to_owned()];
         head.extend(
             shared
                 .iter()
@@ -1147,8 +1147,10 @@ pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
 /// otherwise capped rows joined as one block.
 pub(super) struct BatchFindings {
     pub rows: bool,
-    /// Rendered blocks with the index of the finding each shows.
+    /// Rendered blocks in report order, with the index of the finding each shows.
     pub blocks: Vec<(usize, String)>,
+    /// Indices of the findings the cap leaves to verbose output.
+    pub hidden_indices: Vec<usize>,
     pub hidden: Option<String>,
 }
 
@@ -1157,8 +1159,19 @@ pub(super) fn batch_advisory_blocks(
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
 ) -> BatchFindings {
-    let visible = visible_advisories(rows, options);
-    let labels: Vec<_> = visible.iter().map(severity_label).collect();
+    // The single report's order decides which findings a cap keeps.
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_cached_key(|&index| advisory_order(&rows[index]));
+    let shown = if options.verbose {
+        rows.len()
+    } else {
+        rows.len().min(COMPACT_FINDING_CAP)
+    };
+    let (visible, hidden) = order.split_at(shown);
+    let labels: Vec<_> = visible
+        .iter()
+        .map(|&index| severity_label(&rows[index]))
+        .collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
     let layout = Layout {
         row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
@@ -1167,11 +1180,10 @@ pub(super) fn batch_advisory_blocks(
     let blocks = visible
         .iter()
         .zip(labels)
-        .enumerate()
-        .map(|(index, (row, label))| {
+        .map(|(&index, label)| {
             let text = advisory_text(
                 links,
-                row,
+                &rows[index],
                 &label,
                 label_width,
                 options,
@@ -1181,11 +1193,12 @@ pub(super) fn batch_advisory_blocks(
             (index, text)
         })
         .collect();
-    let hidden = rows.len() - visible.len();
     BatchFindings {
         rows: layout.row,
         blocks,
-        hidden: (hidden > 0).then(|| hidden_findings_line(hidden, rows.len(), options.syntax)),
+        hidden_indices: hidden.to_vec(),
+        hidden: (!hidden.is_empty())
+            .then(|| hidden_findings_line(hidden.len(), rows.len(), options.syntax)),
     }
 }
 
@@ -1465,11 +1478,15 @@ fn advisory_text(
         }
         if let Some(checks) = &row.evidence {
             // Sources can report the same check twice; print each distinct row once.
+            // The key is the full rendering, so hoisting never merges distinct rows.
             let mut printed = BTreeSet::new();
             for e in &checks.entries {
-                let rows = evidence_lines(e, options.width, layout.shared_evidence.as_deref());
-                if printed.insert(rows.clone()) {
-                    lines.extend(rows);
+                if printed.insert(evidence_lines(e, options.width, None)) {
+                    lines.extend(evidence_lines(
+                        e,
+                        options.width,
+                        layout.shared_evidence.as_deref(),
+                    ));
                 }
             }
             if checks.truncated {
@@ -1527,8 +1544,9 @@ fn evidence_context(e: &githits_api::VulnerabilityOriginalCheck) -> Vec<String> 
     lines
 }
 
-/// The repository context most evidence rows in a verbose list share,
-/// printed once above the list so each row keeps only what differs.
+/// The repository context most evidence rows in a verbose list share, printed
+/// once above the list. Rows that share it point back to it; other contexts
+/// stay on their rows, and rows without one carry no pointer.
 fn shared_evidence_context(rows: &[VulnerabilityAdvisory]) -> Option<Vec<String>> {
     let mut counts: BTreeMap<Vec<String>, usize> = BTreeMap::new();
     let mut order = Vec::new();
@@ -1595,13 +1613,21 @@ fn evidence_lines(
         push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
     let context = evidence_context(e);
-    if shared != Some(context.as_slice()) {
+    let shared = shared == Some(context.as_slice());
+    if !shared {
         for line in &context {
             push("      ", line);
         }
     }
     if let Some(time) = &e.evaluated_at {
-        push("      Evaluated:", &clock(time));
+        let marker = if shared {
+            " (repository check above)"
+        } else {
+            ""
+        };
+        push("      Evaluated:", &format!("{}{marker}", clock(time)));
+    } else if shared {
+        push("      ", "Repository check above.");
     }
     if let Some(time) = &e.withdrawn_at {
         push("      Source withdrawn:", &clock(time));

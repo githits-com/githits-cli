@@ -2861,12 +2861,17 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
         {"advisory_id":"GHSA-x","source":"github_project","advisory_url":"https://example.test/GHSA-x"},
         {"advisory_id":"GHSA-x","source":"osv","advisory_url":"https://example.test/GHSA-x"}
     ]);
+    let mut unevaluated = commit("CVE-four", "", "https://github.com/example/mono");
+    unevaluated.as_object_mut().unwrap().remove("evaluated_at");
     // Two source records of one advisory differ only in fields text does not print.
     finding["evidence"] = json!({"truncated":false,"entries":[
         package.clone(), package,
         commit("CVE-one", "2026-12-22T14:33:12.997226Z", "https://github.com/example/mono"),
         commit("CVE-two", "2026-12-16T19:33:35.004382Z", "https://github.com/example/mono"),
         commit("CVE-three", "2026-12-16T19:33:35Z", "https://github.com/example/other"),
+        // Prints like CVE-two once the shared check is hoisted, but is distinct.
+        json!({"kind":"repository_commit","relationship":"related","advisory_id":"CVE-two","source":"osv","assessment_status":"affected","complete":true,"reasons":[],"evaluated_at":"2026-12-16T19:33:35Z"}),
+        unevaluated,
     ]});
     let mut regular = page(&[finding], 1, None, false);
     summary(&mut regular, 1, &[]);
@@ -2892,10 +2897,16 @@ async fn verbose_text_prints_each_evidence_row_and_shared_repository_check_once(
         "{text}"
     );
     assert!(text.contains(
-        "Evidence below shares this repository check unless it names its own:\n  Repository: https://github.com/example/mono @0123456789ab (release)\n  Checked: 2026-12-23 12:18Z; source current.\n"
+        "Repository check referenced below:\n  Repository: https://github.com/example/mono @0123456789ab (release)\n  Checked: 2026-12-23 12:18Z; source current.\n"
     ));
     assert_eq!(text.matches("github.com/example/mono").count(), 1, "{text}");
-    assert!(text.contains("      Evaluated: 2026-12-22 14:33Z"));
+    assert!(text.contains("      Evaluated: 2026-12-22 14:33Z (repository check above)"));
+    // Only rows that share the hoisted check point back to it.
+    assert!(text.contains(
+        "| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z (repository check above)\n"
+    ));
+    assert!(text.contains("| CVE-two | affected\n      Evaluated: 2026-12-16 19:33Z\n"));
+    assert!(text.contains("| CVE-four | affected\n      Repository check above.\n"));
     assert!(text.contains(
         "      Repository: https://github.com/example/other @0123456789ab (release)\n      Checked: 2026-12-23 12:18Z; source current.\n      Evaluated: 2026-12-16 19:33Z"
     ), "{text}");

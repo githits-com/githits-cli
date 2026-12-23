@@ -1626,7 +1626,10 @@ export function formatPackageVulnerabilitiesTerminal(
     const actions = [
       repeated ? undefined : upgradeFooter,
       inlineDetails
-        ? `Details: ${surface === "cli" ? "--details" : "details=true"}`
+        ? wrapTerminalProse(
+            `Full reports: add ${surface === "cli" ? "--details" : "details=true"} for selected package advisories.`,
+            width,
+          ).join("\n")
         : undefined,
       upgradeReviewAction(payload, surface, bundledBlock?.reviewTarget),
     ].filter(Boolean);
@@ -3029,7 +3032,7 @@ function formatAdvisoryList(
     : undefined;
   if (shared)
     lines.push(
-      "Evidence below shares this repository check unless it names its own:",
+      "Repository check referenced below:",
       ...shared.flatMap((line) =>
         wrapTerminalProse(
           `  ${line}`,
@@ -3151,19 +3154,24 @@ export function formatAdvisoryBlocks(
   links: AdvisoryPublicationLinks,
 ): {
   rows: boolean;
+  /** Shown findings in report order, each with its input position. */
   blocks: { index: number; lines: string[] }[];
+  /** Input positions the cap leaves to verbose output. */
+  hiddenIndices: number[];
   hidden?: string;
 } {
   const compactRows = !verbose && rows.length > FULL_FINDING_LIMIT;
+  // The single report's order decides which findings a cap keeps.
+  const sorted = rows
+    .map((row, index) => ({ ...row, index }))
+    .sort((a, b) => compareAdvisories(a.advisory, b.advisory));
   const shown = new Set(
     visibleAdvisories(
-      rows.map(({ advisory }) => advisory),
+      sorted.map(({ advisory }) => advisory),
       verbose,
     ),
   );
-  const visible = rows.flatMap((row, index) =>
-    shown.has(row.advisory) ? [{ ...row, index }] : [],
-  );
+  const visible = sorted.filter((row) => shown.has(row.advisory));
   const labelWidth = Math.max(
     0,
     ...visible.map(({ advisory }) => severityColumnLabel(advisory).length),
@@ -3172,6 +3180,9 @@ export function formatAdvisoryBlocks(
   const hidden = rows.length - visible.length;
   return {
     rows: compactRows,
+    hiddenIndices: sorted
+      .filter((row) => !shown.has(row.advisory))
+      .map(({ index }) => index),
     blocks: visible.map(({ advisory, concise, index }) => ({
       index,
       lines: citedAdvisoryLines(
@@ -3500,14 +3511,16 @@ function formatAdvisoryLines(
   );
   if (verbose) {
     // Sources can report the same check twice; print each distinct row once.
+    // The key is the full rendering, so hoisting never merges distinct rows.
     const printed = new Set<string>();
     for (const evidence of advisory.evidence ?? []) {
       if (evidence.kind === "BUNDLED_COMPONENT") continue;
-      const rows = formatEvidenceLines(evidence, terminalWidth, sharedEvidence);
-      const key = rows.join("\n");
+      const key = formatEvidenceLines(evidence, terminalWidth).join("\n");
       if (printed.has(key)) continue;
       printed.add(key);
-      lines.push(...rows);
+      lines.push(
+        ...formatEvidenceLines(evidence, terminalWidth, sharedEvidence),
+      );
     }
   }
   return lines;
@@ -3549,8 +3562,8 @@ function evidenceContext(evidence: VulnerabilityEvidence): string[] {
 
 /**
  * The repository context most evidence rows in a verbose list share, printed
- * once above the list so each row keeps only what differs. Other contexts
- * stay on their rows.
+ * once above the list. Rows that share it point back to it; other contexts
+ * stay on their rows, and rows without one carry no pointer.
  */
 function sharedEvidenceContext(
   advisories: readonly LeanAdvisory[],
@@ -3589,10 +3602,14 @@ function formatEvidenceLines(
   else if (!evidence.complete && evidence.reasons.length)
     lines.push(`      Reason: ${incompleteAssessment}`);
   const context = evidenceContext(evidence);
-  if (context.join("\n") !== sharedContext?.join("\n"))
-    lines.push(...context.map((line) => `      ${line}`));
+  const shared =
+    !!sharedContext && context.join("\n") === sharedContext.join("\n");
+  if (!shared) lines.push(...context.map((line) => `      ${line}`));
   if (evidence.evaluatedAt)
-    lines.push(`      Evaluated: ${formatClock(evidence.evaluatedAt)}`);
+    lines.push(
+      `      Evaluated: ${formatClock(evidence.evaluatedAt)}${shared ? " (repository check above)" : ""}`,
+    );
+  else if (shared) lines.push("      Repository check above.");
   if (evidence.withdrawnAt)
     lines.push(`      Source withdrawn: ${formatClock(evidence.withdrawnAt)}`);
   if (

@@ -360,6 +360,99 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
     }
 });
 
+it("caps batch findings in report order and keeps a capped disagreement visible", async () => {
+  const finding = (osvId: string, severityScore: number) => ({
+    osvId,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/${osvId}`,
+    severityScore,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [],
+  });
+  // Service order is shuffled; equal severity bands tie on ID.
+  const findings = [
+    finding("GHSA-m-2", 5.0),
+    finding("GHSA-c-2", 9.1),
+    finding("GHSA-h-1", 7.5),
+    finding("GHSA-c-1", 9.8),
+    finding("GHSA-l-1", 2.0),
+    finding("GHSA-m-1", 6.0),
+    finding("GHSA-h-3", 8.0),
+    finding("GHSA-l-2", 3.0),
+    finding("GHSA-h-2", 7.0),
+    finding("GHSA-c-3", 9.0),
+    finding("GHSA-m-3", 4.5),
+    finding("GHSA-l-3", 1.0),
+    // Lowest severity, so the cap hides it, but it disputes the reviewed fix.
+    { ...finding("GHSA-z-low", 0.5), fixedInVersions: ["1.0.0"] },
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: ["REVIEWED_FIX_DISAGREEMENT"],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 13,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const shown = lines.flatMap(
+      (line) => line.match(/^ {2}[a-z]+ +(GHSA-\S+)/)?.[1] ?? [],
+    );
+    expect(shown).toEqual([
+      "GHSA-c-1",
+      "GHSA-c-2",
+      "GHSA-c-3",
+      "GHSA-h-1",
+      "GHSA-h-2",
+      "GHSA-h-3",
+      "GHSA-m-1",
+      "GHSA-m-2",
+      "GHSA-m-3",
+      "GHSA-l-1",
+    ]);
+    const warning = lines.findIndex((line) =>
+      line.startsWith("  GHSA-z-low: GitHub's reviewed advisory"),
+    );
+    expect(warning).toBeGreaterThan(0);
+    expect(warning).toBeLessThan(
+      lines.findIndex((line) => line.includes("GHSA-c-1")),
+    );
+    expect(output).toContain("3 advisories not shown");
+    expect(output).not.toContain("See which");
+  }
+  // JSON keeps the service order.
+  const { output: json } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:lib@1.0.0"], { json: true }),
+    { surface: "cli" },
+  );
+  expect(
+    (
+      JSON.parse(json) as {
+        results: { assessment: { findings: { osvId: string }[] } }[];
+      }
+    ).results[0]!.assessment.findings.map(({ osvId }) => osvId),
+  ).toEqual(findings.map(({ osvId }) => osvId));
+});
+
 it("ties each reviewed fix to an affected exact match only with the package reason", async () => {
   const finding = {
     osvId: "GHSA-right",

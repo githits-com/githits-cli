@@ -1197,9 +1197,7 @@ describe("ordinary package and Related output", () => {
       terminalWidth: 100,
     });
     const lines = verbose.split("\n");
-    const head = lines.indexOf(
-      "Evidence below shares this repository check unless it names its own:",
-    );
+    const head = lines.indexOf("Repository check referenced below:");
     expect(lines.slice(head + 1, head + 3)).toEqual([
       "  Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
       "  Checked: 2026-12-23 12:18Z; source current.",
@@ -1208,13 +1206,54 @@ describe("ordinary package and Related output", () => {
       lines.findIndex((l) => l.includes("GHSA-package")),
     );
     expect(verbose.split("github.com/example/mono")).toHaveLength(2);
-    expect(verbose).toContain("      Evaluated: 2026-12-22 14:33Z");
-    expect(verbose).toContain("      Evaluated: 2026-12-16 19:33Z");
+    expect(verbose).toContain(
+      "      Evaluated: 2026-12-22 14:33Z (repository check above)",
+    );
+    expect(verbose).toContain(
+      "      Evaluated: 2026-12-16 19:33Z (repository check above)",
+    );
     // A finding with another repository keeps its own context.
     expect(verbose).toContain(
       "      Repository: https://github.com/example/other @aaaaaaaaaaaa (release)",
     );
     expect(verbose).not.toMatch(/\d\d:\d\d:\d\d|\.\d{6}Z/);
+  });
+  it("keeps evidence rows distinct when only one shares the hoisted repository check", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const shared = {
+      ...row.evidence![0]!,
+      complete: true,
+      reasons: [],
+      checkedAt: "2026-12-23T12:18:01Z",
+      sourceStale: false,
+      contentDigest: null,
+      evaluatedAt: null,
+    };
+    const contextless = {
+      ...shared,
+      repositoryUrl: null,
+      commitSha: null,
+      checkedAt: null,
+      sourceStale: null,
+    };
+    row.evidence = [
+      { ...shared, sourceId: "CVE-one" },
+      { ...shared, sourceId: "CVE-two" },
+      { ...contextless, sourceId: "CVE-two" },
+    ];
+    r.related = { totalCount: 0, vulnerabilities: [] };
+    const lines = formatPackageVulnerabilitiesTerminal(r, {
+      verbose: true,
+      terminalWidth: 100,
+    }).split("\n");
+    const rows = lines.flatMap((line, index) =>
+      line.includes("| CVE-two |") ? [index] : [],
+    );
+    expect(rows).toHaveLength(2);
+    // Only the row that shares the check points back to it.
+    expect(lines[rows[0]! + 1]).toBe("      Repository check above.");
+    expect(lines[rows[1]! + 1] ?? "").not.toContain("check above");
   });
   it("does not claim a completed clean result when coverage is incomplete or paging churned", () => {
     const r = fixture();

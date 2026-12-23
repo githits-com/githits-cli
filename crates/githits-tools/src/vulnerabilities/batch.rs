@@ -347,6 +347,23 @@ fn target_body(
         .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
         .collect();
     let listed = batch_advisory_blocks(links, &rows, options);
+    // A capped finding's reviewed-fix disagreement stays visible above the list,
+    // as in a single report.
+    let hidden_disputes: Vec<_> = listed
+        .hidden_indices
+        .iter()
+        .map(|&index| &assessment.findings[index])
+        .filter(|finding| matches(finding))
+        .map(|finding| sanitize(&finding.osv_id))
+        .collect();
+    if let Some(notice) = notice
+        && !hidden_disputes.is_empty()
+    {
+        head.insert(
+            summary_end,
+            wrap(&format!("{}: {notice}", hidden_disputes.join(", "))),
+        );
+    }
     // Rows are located by ID; full blocks also name a source without a publication.
     let findings: Vec<String> = if listed.rows {
         let mut blocks = vec![
@@ -938,6 +955,100 @@ mod tests {
             );
             assert!(verbose.contains("GHSA-row-11") && !verbose.contains("not shown"));
         }
+    }
+
+    /// Mirrors the TypeScript test: the cap follows report order, not service order.
+    #[tokio::test]
+    async fn caps_findings_in_report_order_and_keeps_a_capped_disagreement_visible() {
+        let order = [
+            ("GHSA-m-2", 5.0),
+            ("GHSA-c-2", 9.1),
+            ("GHSA-h-1", 7.5),
+            ("GHSA-c-1", 9.8),
+            ("GHSA-l-1", 2.0),
+            ("GHSA-m-1", 6.0),
+            ("GHSA-h-3", 8.0),
+            ("GHSA-l-2", 3.0),
+            ("GHSA-h-2", 7.0),
+            ("GHSA-c-3", 9.0),
+            ("GHSA-m-3", 4.5),
+            ("GHSA-l-3", 1.0),
+            ("GHSA-z-low", 0.5),
+        ];
+        let findings: Vec<_> = order
+            .iter()
+            .map(|(id, score)| {
+                let mut row = finding(id, "Finding", *score);
+                row["fixed_in_versions"] = if *id == "GHSA-z-low" {
+                    json!(["1.0.0"])
+                } else {
+                    json!(["2.0.0"])
+                };
+                row
+            })
+            .collect();
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": ["reviewed_fix_disagreement"], "coverage_gaps": [],
+            "affected_vulnerability_count": 13, "non_affecting_vulnerability_count": 0,
+            "upgrade_guidance": null, "unknown_vulnerability_count": 0,
+            "upgrade_paths": ["2.0.0"], "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(
+                VulnerabilityTextOptions {
+                    syntax,
+                    verbose: false,
+                    color: false,
+                    width: 80,
+                },
+                |_| String::new(),
+            );
+            let lines: Vec<_> = text.lines().collect();
+            let shown: Vec<_> = lines
+                .iter()
+                .filter_map(|line| {
+                    let mut words = line.strip_prefix("  ")?.split_whitespace();
+                    words
+                        .next()
+                        .filter(|word| word.starts_with(char::is_lowercase))?;
+                    words.next().filter(|word| word.starts_with("GHSA-"))
+                })
+                .collect();
+            assert_eq!(
+                shown,
+                [
+                    "GHSA-c-1", "GHSA-c-2", "GHSA-c-3", "GHSA-h-1", "GHSA-h-2", "GHSA-h-3",
+                    "GHSA-m-1", "GHSA-m-2", "GHSA-m-3", "GHSA-l-1",
+                ]
+            );
+            let warning = lines
+                .iter()
+                .position(|line| line.starts_with("  GHSA-z-low: GitHub's reviewed advisory"))
+                .unwrap();
+            let first = lines
+                .iter()
+                .position(|line| line.contains("GHSA-c-1"))
+                .unwrap();
+            assert!(warning < first);
+            assert!(text.contains("3 advisories not shown"));
+            assert!(!text.contains("See which"));
+        }
+        let json = outcome.json(false, |_| String::new());
+        let ids: Vec<_> = json["results"][0]["assessment"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["osvId"].as_str().unwrap())
+            .collect();
+        let expected: Vec<_> = order.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, expected);
     }
 
     #[tokio::test]
