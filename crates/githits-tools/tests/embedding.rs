@@ -941,9 +941,9 @@ async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     let gaps: Vec<_> = ids
         .iter()
         .map(|id| {
-            json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
-                "advisory_id":id,"message":"The fix status is uncertain.",
-                "next_step":"Check affected releases or patch history.","retry_at":null})
+            json!({"check":"shipped_components","reason":"invalid_range",
+                "advisory_id":id,"message":format!("{id} — The range is invalid."),
+                "next_step":"Check the publisher's ranges.","retry_at":null})
         })
         .collect();
     fixture["security"] = json!({
@@ -983,7 +983,7 @@ async fn long_overview_lookup_stays_on_one_line_and_keeps_the_separator() {
     assert_eq!(
         lines[row + 1..row + 3],
         [
-            "Fix status uncertain. Check affected releases or patch history.",
+            "The range is invalid. Check the publisher's ranges.",
             command.as_str(),
         ],
         "{text}"
@@ -1046,7 +1046,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     for (report, details) in [
         (
             &compact,
-            "\nAffected versions unclear. Check the publisher's release ranges.\nDetails: githits vulns A B C D\n",
+            "\nInvalid range. Check the release.\nDetails: githits vulns A B C D\n",
         ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
@@ -1068,7 +1068,11 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         Format::Text,
         TextOptions::default(),
     );
-    assert!(text.contains("4 unresolved advisory checks\nA, B, C, D: Affected versions unclear."));
+    assert!(
+        text.contains(
+            "4 unresolved advisory checks\nA, B, C, D: Invalid range. Check the release."
+        )
+    );
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
     let data = format_json(&detailed);

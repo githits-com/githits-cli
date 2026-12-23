@@ -38,6 +38,7 @@ import {
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
+  advisoryGapMessage,
   advisoryLookupCommand,
   formatCompactCoverageGaps,
   isAdvisoryLookupRow,
@@ -638,11 +639,12 @@ function formatAdvisoryCoverage(
       );
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
-      assessment.coverageGaps.map(({ message, nextStep, retryAt }) =>
-        retryAt
-          ? `${message} ${nextStep} Scheduled retry: ${retryAt}.`
-          : `${message} ${nextStep}`,
-      ),
+      assessment.coverageGaps.map((gap) => {
+        const message = advisoryGapMessage(gap);
+        return gap.retryAt
+          ? `${message} ${gap.nextStep} Scheduled retry: ${gap.retryAt}.`
+          : `${message} ${gap.nextStep}`;
+      }),
     );
     for (const explanation of explanations)
       lines.push(wrapText(explanation, width));

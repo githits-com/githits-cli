@@ -46,12 +46,45 @@ function lookupLines(
   return [`${indent}Details: ${advisoryLookupCommand(ids)}`];
 }
 
+// Alphabetic or numeric, matching Rust's `char::is_alphanumeric`.
+const ID_CHARACTER = /[\p{Alphabetic}\p{N}_-]/u;
+
+/**
+ * Whether `text` names advisory `id` as a whole ID: no letter, digit, `-` or
+ * `_` touches it, so `CVE-2024-1000` is not found inside `CVE-2024-10001`.
+ */
+export function mentionsAdvisoryId(text: string, id: string): boolean {
+  if (!id) return false;
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    // Whole code points, so a supplementary-plane digit still touches the ID.
+    const before = Array.from(text.slice(Math.max(0, at - 2), at)).at(-1) ?? "";
+    const next = text.codePointAt(at + id.length);
+    const after = next === undefined ? "" : String.fromCodePoint(next);
+    if (!ID_CHARACTER.test(before) && !ID_CHARACTER.test(after)) return true;
+  }
+  return false;
+}
+
+/**
+ * Backend messages usually name their advisory. When an advisory-scoped
+ * message does not, the client names it, so every line says which advisory it
+ * explains.
+ */
+export function advisoryGapMessage(gap: {
+  advisoryId?: string | null;
+  message: string;
+}): string {
+  return gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId)
+    ? `${gap.advisoryId} — ${gap.message}`
+    : gap.message;
+}
+
 export function formatVerboseCoverageGaps(
   gaps: readonly GapGuidance[],
   lookup = false,
 ): string[] {
   return gaps.flatMap((gap) => [
-    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !gap.message.includes(gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
+    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
     ...(gap.retryAt ? [`Scheduled retry: ${gap.retryAt}`] : []),
     ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
   ]);
@@ -61,63 +94,6 @@ export function formatVerboseCoverageGaps(
 export function formatAdvisoryIds(ids: readonly string[]): string {
   return ids.map(sanitizeTerminalText).join(", ");
 }
-
-type GapWording = { condition: string } & (
-  | { check: string }
-  | { nextStep: string }
-);
-
-const COMPACT_GAP_WORDING = new Map<string, GapWording>([
-  [
-    "diverged_git_fix_boundary",
-    {
-      condition: "fix status uncertain",
-      check: "affected releases or patch history",
-    },
-  ],
-  [
-    "invalid_range",
-    {
-      condition: "affected versions unclear",
-      check: "the publisher's release ranges",
-    },
-  ],
-  [
-    "exact_publisher_unproved",
-    {
-      condition: "repository identity unverified",
-      nextStep: "Retry when it is available.",
-    },
-  ],
-  [
-    "publisher_coverage_limited",
-    {
-      condition: "only selected port advisories covered",
-      check: "the recipe and patches with the port maintainer",
-    },
-  ],
-  [
-    "missing_recipe_source",
-    {
-      condition: "upstream commit unverified",
-      check: "the publisher's source declaration",
-    },
-  ],
-  [
-    "source_unavailable",
-    {
-      condition: "release source unavailable",
-      check: "the package and maintainer advisories",
-    },
-  ],
-  [
-    "related_component_unproved",
-    {
-      condition: "component inclusion unverified",
-      check: "the shipped files and patches",
-    },
-  ],
-]);
 
 export function formatCompactCoverageGaps(
   gaps: readonly GapGuidance[],
@@ -154,11 +130,16 @@ export function formatCompactCoverageGaps(
   }
   for (const [guidance, ids] of byGuidance) {
     if (lookup) {
-      // The lookup row after the guidance is the only place the IDs appear.
+      // CLI text has no label: the lookup row after the guidance names the IDs.
       lines.push(`  ${guidance}`, ...lookupLines(ids, lookup, "  "));
       continue;
     }
-    lines.push(`  ${formatAdvisoryIds(ids)}: ${guidance}`);
+    // MCP labels the guidance with its IDs unless the guidance names them all.
+    lines.push(
+      ids.every((id) => mentionsAdvisoryId(guidance, id))
+        ? `  ${guidance}`
+        : `  ${formatAdvisoryIds(ids)}: ${guidance}`,
+    );
   }
   return lines.concat([...reportWide].sort());
 }
@@ -192,50 +173,38 @@ function compactRetryTime(value: string): string | undefined {
   return new Date(retry).toISOString().slice(0, 16).replace("T", " ");
 }
 
+/**
+ * Each gap keeps the backend's reason and next step. One advisory's reasons
+ * come first and a shared next step appears once; a scheduled retry stays
+ * with its own gap.
+ */
 function formatGapGuidance(gaps: readonly GapGuidance[]): string {
-  const conditions = new Set<string>();
-  const checks = new Set<string>();
+  const reasons = new Set<string>();
   const steps = new Set<string>();
-  const details = new Set<string>();
-  const ordered = [...gaps].sort((a, b) =>
-    a.reason < b.reason ? -1 : a.reason > b.reason ? 1 : 0,
-  );
+  const retries = new Set<string>();
+  const prose = (text: string): string =>
+    sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
+  // Reason-code, then text order keeps identical guidance identical whatever
+  // the gap order.
+  const compare = (a: string, b: string): number =>
+    a < b ? -1 : a > b ? 1 : 0;
+  const ordered = gaps
+    .map((gap) => ({ gap, text: compactGapMessage(gap) }))
+    .sort(
+      (a, b) => compare(a.gap.reason, b.gap.reason) || compare(a.text, b.text),
+    )
+    .map(({ gap }) => gap);
   for (const gap of ordered) {
-    const known = COMPACT_GAP_WORDING.get(gap.reason.toLowerCase());
     const retry = gap.retryAt && compactRetryTime(gap.retryAt);
-    if (known && !retry) {
-      conditions.add(known.condition);
-      if ("check" in known) checks.add(known.check);
-      else steps.add(known.nextStep);
+    if (!retry) {
+      reasons.add(prose(compactGapMessage(gap)));
+      steps.add(prose(gap.nextStep));
       continue;
     }
-    const guidance = known
-      ? `${coverageConditionSentence(known.condition)} ${"check" in known ? `Check ${known.check}.` : known.nextStep}`
-      : sanitizeTerminalText(
-          `${compactGapMessage(gap)} ${gap.nextStep}`.replace(/\s+/g, " "),
-        ).trim();
-    details.add(
-      retry
-        ? `${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`
-        : guidance,
-    );
+    const guidance = prose(`${compactGapMessage(gap)} ${gap.nextStep}`);
+    retries.add(`${guidance.replace(/\.$/, "")} (retry after ${retry} UTC).`);
   }
-  return [
-    ...(conditions.size
-      ? [coverageConditionSentence(joinGapPhrases(conditions))]
-      : []),
-    ...(checks.size ? [`Check ${joinGapPhrases(checks)}.`] : []),
-    ...steps,
-    ...[...details].sort(),
-  ].join(" ");
-}
-
-function coverageConditionSentence(condition: string): string {
-  return `${condition.charAt(0).toUpperCase()}${condition.slice(1)}.`;
-}
-
-function joinGapPhrases(phrases: ReadonlySet<string>): string {
-  const items = [...phrases];
-  if (items.length < 2) return items.join("");
-  return `${items.slice(0, -1).join(", ")}${items.length > 2 ? "," : ""} and ${items.at(-1)}`;
+  return [...reasons, ...steps, ...[...retries].sort()]
+    .filter(Boolean)
+    .join(" ");
 }

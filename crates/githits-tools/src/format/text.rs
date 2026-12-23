@@ -425,7 +425,11 @@ fn advisory_coverage(
         return lines;
     }
     for gap in gaps {
-        let mut explanation = format!("{} {}", gap.message, gap.next_step);
+        let mut explanation = format!(
+            "{} {}",
+            crate::vulnerabilities::advisory_gap_message(gap),
+            gap.next_step
+        );
         if let Some(retry) = &gap.retry_at {
             explanation.push_str(&format!(" Scheduled retry: {retry}."));
         }

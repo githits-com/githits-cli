@@ -1324,7 +1324,8 @@ it("retains positives and groups repeated release limitations in overviews", () 
     advisoryId: "CVE-A",
     check: "package_applicability",
     reason: "related_component_unproved",
-    message: "Lengthy message",
+    message:
+      "The evidence does not establish that the affected component is included in this package release.",
     nextStep: "Check files",
   };
   fixture.security = {
@@ -1349,8 +1350,10 @@ it("retains positives and groups repeated release limitations in overviews", () 
   expect(formatPackageSummaryTerminal(fixture, { verbose: true })).toContain(
     "GitHub project poll: partial, refresh failed, success 2026-12-12 10:00Z",
   );
-  expect(text.match(/Component inclusion unverified/g)).toHaveLength(1);
-  expect(text).not.toContain("Lengthy message");
+  // Both advisories share the backend's reason, stated once.
+  expect(
+    text.replace(/\s+/g, " ").match(/affected component is included/g),
+  ).toHaveLength(1);
   // CLI readers get the advisory lookup; MCP has no such tool.
   for (const verbose of [false, true]) {
     expect(
@@ -1378,17 +1381,18 @@ it.each([1, 3, 4, 10])(
         advisoryId,
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: "The fix status is uncertain.",
-        nextStep: "Check affected releases or patch history.",
+        message: "GitHits needs release evidence.",
+        nextStep: "Check the publisher's affected releases.",
       })),
     };
+    // Identical messages that do not name an advisory group.
     const guidance =
-      "Fix status uncertain. Check affected releases or patch history.";
+      "GitHits needs release evidence. Check the publisher's affected releases.";
     const render = (surface: "cli" | "mcp", verbose = false) =>
       formatPackageSummaryTerminal(fixture, {
         surface,
         verbose,
-        terminalWidth: 140,
+        terminalWidth: 240,
       }).split("\n");
     const cli = render("cli");
     const row = cli.findIndex((line) => line.trim() === guidance);
@@ -1407,6 +1411,11 @@ it.each([1, 3, 4, 10])(
     expect(render("cli", true)).toContain(
       `Details: githits vulns ${ids.join(" ")}`,
     );
+    // Each verbose line names its advisory beside the cause.
+    for (const surface of ["cli", "mcp"] as const) {
+      const verbose = render(surface, true).join(" ");
+      for (const id of ids) expect(verbose).toContain(`${id} — ${guidance}`);
+    }
   },
 );
 
@@ -1422,9 +1431,9 @@ it("keeps a long overview lookup on one line and keeps the separator", () => {
     ].map((advisoryId) => ({
       advisoryId,
       check: "shipped_components",
-      reason: "diverged_git_fix_boundary",
-      message: "The fix status is uncertain.",
-      nextStep: "Check affected releases or patch history.",
+      reason: "invalid_range",
+      message: `${advisoryId} — The range is invalid.`,
+      nextStep: "Check the publisher's ranges.",
     })),
   };
   const lines = formatPackageSummaryTerminal(fixture, {
@@ -1439,7 +1448,7 @@ it("keeps a long overview lookup on one line and keeps the separator", () => {
   ).join(" ")}`;
   expect(command.length).toBeGreaterThan(80);
   expect(lines.slice(row + 1, row + 3)).toEqual([
-    "Fix status uncertain. Check affected releases or patch history.",
+    "The range is invalid. Check the publisher's ranges.",
     command,
   ]);
   expect(lines.join("\n")).not.toContain("not shown");

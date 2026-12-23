@@ -994,8 +994,8 @@ it.each([1, 3, 4, 10])(
             assessmentReasons: [],
             coverageGaps: ids.map((advisoryId) => ({
               reason: "diverged_git_fix_boundary",
-              message: "The fix status is uncertain.",
-              nextStep: "Check affected releases or patch history.",
+              message: "GitHits needs release evidence.",
+              nextStep: "Check the publisher's affected releases.",
               advisoryId,
             })),
             affectedVulnerabilityCount: 0,
@@ -1011,11 +1011,12 @@ it.each([1, 3, 4, 10])(
         await renderVulnerabilityBatch(
           service,
           prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose }),
-          { surface, width: 100 },
+          { surface, width: 200 },
         )
       ).output.split("\n");
+    // Identical messages that do not name an advisory group.
     const guidance =
-      "Fix status uncertain. Check affected releases or patch history.";
+      "GitHits needs release evidence. Check the publisher's affected releases.";
     const cli = await render("cli");
     const row = cli.indexOf(`    ${guidance}`);
     expect(row).toBeGreaterThan(0);
@@ -1038,6 +1039,90 @@ it.each([1, 3, 4, 10])(
   },
 );
 
+it("leaves verbose batch shipped-code incompleteness to any listed gap", async () => {
+  const assessment = (gaps: boolean) => ({
+    version: "1.19.7",
+    assessmentStatus: "unknown",
+    assessmentComplete: false,
+    assessmentReasons: ["shipped_components_incomplete"],
+    coverageGaps: gaps
+      ? [
+          {
+            reason: "additional_checks",
+            message: "2 more advisory checks are unresolved.",
+            nextStep: "Use the JSON report for every check.",
+          },
+        ]
+      : [],
+    affectedVulnerabilityCount: 0,
+    unknownVulnerabilityCount: 0,
+    upgradePaths: [],
+    findings: [],
+  });
+  for (const gaps of [true, false]) {
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        { assessment: assessment(gaps) },
+      ],
+    });
+    const text = (
+      await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["rubygems:nokogiri@1.19.7"], {
+          verbose: true,
+        }),
+        { surface: "cli", width: 200 },
+      )
+    ).output;
+    expect(text.includes("2 more advisory checks are unresolved.")).toBe(gaps);
+    expect(text.includes("  Bundled-component checks are incomplete.")).toBe(
+      !gaps,
+    );
+  }
+});
+
+it("names each advisory in verbose batch gaps whose message does not name it", async () => {
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.19.7",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: ["CVE-1", "CVE-2"].map((advisoryId) => ({
+            reason: "diverged_git_fix_boundary",
+            advisoryId,
+            message: "The recorded Git boundaries are not settled.",
+            nextStep: "Check the publisher's affected releases.",
+          })),
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+        },
+      },
+    ],
+  });
+  const render = async (verbose: boolean) =>
+    (
+      await renderVulnerabilityBatch(
+        service,
+        prepareVulnerabilityBatch(["rubygems:nokogiri@1.19.7"], { verbose }),
+        { surface: "cli", width: 200 },
+      )
+    ).output;
+  const compact = await render(false);
+  expect(compact).toContain(
+    "    The recorded Git boundaries are not settled. Check the publisher's affected releases.\n    Details: githits vulns CVE-1 CVE-2",
+  );
+  const verbose = await render(true);
+  for (const id of ["CVE-1", "CVE-2"])
+    expect(verbose).toContain(
+      `diverged_git_fix_boundary: ${id}. The recorded Git boundaries are not settled.`,
+    );
+});
+
 it("keeps a long batch lookup on one line and keeps the separator", async () => {
   const ids = [
     "-GHSA-dash",
@@ -1052,9 +1137,9 @@ it("keeps a long batch lookup on one line and keeps the separator", async () => 
           assessmentComplete: false,
           assessmentReasons: [],
           coverageGaps: ids.map((advisoryId) => ({
-            reason: "diverged_git_fix_boundary",
-            message: "The fix status is uncertain.",
-            nextStep: "Check affected releases or patch history.",
+            reason: "invalid_range",
+            message: `${advisoryId} — The range is invalid.`,
+            nextStep: "Check the publisher's ranges.",
             advisoryId,
           })),
           affectedVulnerabilityCount: 0,
@@ -1077,7 +1162,7 @@ it("keeps a long batch lookup on one line and keeps the separator", async () => 
   const command = `    Details: githits vulns -- ${ids.join(" ")}`;
   expect(command.length).toBeGreaterThan(80);
   expect(lines.slice(row + 1)).toEqual([
-    "    Fix status uncertain. Check affected releases or patch history.",
+    "    The range is invalid. Check the publisher's ranges.",
     command,
   ]);
 });

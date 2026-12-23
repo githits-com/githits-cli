@@ -458,7 +458,7 @@ impl VulnerabilityOutcome {
                 !(self.summary.assessment_status == "unsupported"
                     && reason.eq_ignore_ascii_case("UNSUPPORTED_NATIVE_CORPUS"))
             })
-            .filter_map(|reason| assessment_reason(reason))
+            .filter_map(|reason| report_assessment_reason(reason, &self.summary.coverage_gaps))
             .collect::<Vec<_>>();
         if reasons.is_empty()
             && self.summary.assessment_complete == Some(false)
@@ -500,8 +500,8 @@ impl VulnerabilityOutcome {
             let mut lines = vec!["Advisory coverage gaps".into()];
             let mut recovery = Vec::new();
             for gap in &self.summary.coverage_gaps {
-                lines.push(prose(&gap.message));
-                if let Some(id) = gap.advisory_id.as_deref() {
+                lines.push(prose(&advisory_gap_message(gap)));
+                if let Some(id) = gap.advisory_id.as_deref().filter(|id| !id.is_empty()) {
                     lines.extend(lookup_line(
                         &[id],
                         options.syntax == VulnerabilitySyntax::Cli,
@@ -1684,6 +1684,43 @@ pub(crate) fn reviewed_fix_notice(reasons: &[String]) -> Option<&'static str> {
         .then_some(REVIEWED_FIX)
 }
 
+/// A report reason. Listed gaps state why shipped-code checks are incomplete,
+/// including a remainder gap for checks beyond the backend's display limit, so
+/// the summary reason is not repeated above them.
+pub(crate) fn report_assessment_reason(
+    reason: &str,
+    gaps: &[VulnerabilityCoverageGap],
+) -> Option<&'static str> {
+    if reason.eq_ignore_ascii_case("SHIPPED_COMPONENTS_INCOMPLETE") && !gaps.is_empty() {
+        return None;
+    }
+    assessment_reason(reason)
+}
+
+/// Whether `text` names advisory `id` as a whole ID: no letter, digit, `-` or
+/// `_` touches it, so `CVE-2024-1000` is not found inside `CVE-2024-10001`.
+pub(crate) fn mentions_advisory_id(text: &str, id: &str) -> bool {
+    let id_char = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty()
+        && text.char_indices().any(|(at, _)| {
+            text[at..].starts_with(id)
+                && !text[..at].chars().next_back().is_some_and(id_char)
+                && !text[at + id.len()..].chars().next().is_some_and(id_char)
+        })
+}
+
+/// Backend messages usually name their advisory. When an advisory-scoped
+/// message does not, the client names it, so every line says which advisory
+/// it explains.
+pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
+    match gap.advisory_id.as_deref() {
+        Some(id) if !id.is_empty() && !mentions_advisory_id(&gap.message, id) => {
+            format!("{id} — {}", gap.message)
+        }
+        _ => gap.message.clone(),
+    }
+}
+
 pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
     Some(match reason.to_ascii_uppercase().as_str() {
         "SOURCE_NOT_ASSESSED" => "Some advisory assessments are not available for this release",
@@ -1703,7 +1740,7 @@ pub(crate) fn assessment_reason(reason: &str) -> Option<&'static str> {
         "DIVERGED_GIT_FIX_BOUNDARY" => {
             "The fix history diverges on this branch. Check the original fix and branch"
         }
-        "SHIPPED_COMPONENTS_INCOMPLETE" => "A shipped-code check could not finish",
+        "SHIPPED_COMPONENTS_INCOMPLETE" => "Bundled-component checks are incomplete",
         "CVE_ENVIRONMENT_UNPROVED" => "The environment required by the CVE could not be verified",
         "FIX_CATALOGUE_UNAVAILABLE" => "The fix catalogue is unavailable",
         "INVALID_RANGE" => "Advisory range could not be evaluated",
@@ -1859,12 +1896,17 @@ pub(crate) fn compact_coverage_gaps(
     groups.sort_by_key(|(_, ids)| ids[0]);
     for (guidance, ids) in groups {
         if lookup {
-            // The lookup row after the guidance is the only place the IDs appear.
+            // CLI text has no label: the lookup row after the guidance names the IDs.
             lines.push(format!("  {guidance}"));
             lines.extend(lookup_line(&ids, lookup, "  "));
             continue;
         }
-        lines.push(format!("  {}: {guidance}", format_advisory_ids(&ids)));
+        // MCP labels the guidance with its IDs unless the guidance names them all.
+        if ids.iter().all(|id| mentions_advisory_id(&guidance, id)) {
+            lines.push(format!("  {guidance}"));
+        } else {
+            lines.push(format!("  {}: {guidance}", format_advisory_ids(&ids)));
+        }
     }
     lines.extend(report_wide);
     lines
@@ -1879,7 +1921,7 @@ pub(super) fn verbose_coverage_gaps(
         let subject = gap
             .advisory_id
             .as_ref()
-            .filter(|id| !gap.message.contains(id.as_str()))
+            .filter(|id| !id.is_empty() && !mentions_advisory_id(&gap.message, id))
             .map_or_else(String::new, |id| format!("{id}. "));
         lines.push(format!(
             "{}: {subject}{} {}",
@@ -1888,51 +1930,15 @@ pub(super) fn verbose_coverage_gaps(
         if let Some(retry) = &gap.retry_at {
             lines.push(format!("Scheduled retry: {retry}"));
         }
-        let ids: Vec<_> = gap.advisory_id.as_deref().into_iter().collect();
+        let ids: Vec<_> = gap
+            .advisory_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .into_iter()
+            .collect();
         lines.extend(lookup_line(&ids, lookup, ""));
     }
     lines
-}
-
-#[derive(Clone, Copy)]
-enum GapAction {
-    Check(&'static str),
-    NextStep(&'static str),
-}
-
-fn gap_wording(reason: &str) -> Option<(&'static str, GapAction)> {
-    use GapAction::{Check, NextStep};
-    match reason {
-        "diverged_git_fix_boundary" => Some((
-            "fix status uncertain",
-            Check("affected releases or patch history"),
-        )),
-        "invalid_range" => Some((
-            "affected versions unclear",
-            Check("the publisher's release ranges"),
-        )),
-        "related_component_unproved" => Some((
-            "component inclusion unverified",
-            Check("the shipped files and patches"),
-        )),
-        "exact_publisher_unproved" => Some((
-            "repository identity unverified",
-            NextStep("Retry when it is available."),
-        )),
-        "publisher_coverage_limited" => Some((
-            "only selected port advisories covered",
-            Check("the recipe and patches with the port maintainer"),
-        )),
-        "missing_recipe_source" => Some((
-            "upstream commit unverified",
-            Check("the publisher's source declaration"),
-        )),
-        "source_unavailable" => Some((
-            "release source unavailable",
-            Check("the package and maintainer advisories"),
-        )),
-        _ => None,
-    }
 }
 
 fn compact_gap_message(gap: &VulnerabilityCoverageGap) -> String {
@@ -1979,78 +1985,49 @@ fn compact_retry_minute(value: &str) -> Option<OffsetDateTime> {
     })
 }
 
+/// Each gap keeps the backend's reason and next step. One advisory's reasons
+/// come first and a shared next step appears once; a scheduled retry stays with
+/// its own gap. Reason-code, then text order (UTF-16, as in TypeScript) keeps
+/// identical guidance identical whatever the gap order.
 fn compact_gap_guidance(gaps: &mut [&VulnerabilityCoverageGap]) -> String {
-    gaps.sort_by(|left, right| left.reason.cmp(&right.reason));
-    let mut conditions = Vec::new();
-    let mut checks = Vec::new();
+    gaps.sort_by_cached_key(|gap| {
+        (
+            gap.reason.clone(),
+            compact_gap_message(gap).encode_utf16().collect::<Vec<_>>(),
+        )
+    });
+    let mut reasons = Vec::new();
     let mut steps = Vec::new();
-    let mut details = Vec::new();
-    for gap in gaps {
-        let known = gap_wording(&gap.reason);
-        let retry = gap.retry_at.as_deref().and_then(compact_retry_minute);
-        if let (Some((condition, action)), None) = (known, retry) {
-            push_unique(&mut conditions, condition);
-            match action {
-                GapAction::Check(check) => push_unique(&mut checks, check),
-                GapAction::NextStep(step) => push_unique(&mut steps, step),
-            }
+    let mut retries = BTreeSet::new();
+    for gap in gaps.iter() {
+        let Some(utc) = gap.retry_at.as_deref().and_then(compact_retry_minute) else {
+            push_unique(&mut reasons, prose(&compact_gap_message(gap)));
+            push_unique(&mut steps, prose(&gap.next_step));
             continue;
-        }
-
-        let mut guidance = if let Some((condition, action)) = known {
-            let sentence = coverage_condition_sentence(condition);
-            match action {
-                GapAction::Check(check) => format!("{sentence} Check {check}."),
-                GapAction::NextStep(step) => format!("{sentence} {step}"),
-            }
-        } else {
-            prose(&format!("{} {}", compact_gap_message(gap), gap.next_step))
         };
-        if let Some(utc) = retry {
-            if guidance.ends_with('.') {
-                guidance.pop();
-            }
-            guidance.push_str(&format!(
-                " (retry after {} {:02}:{:02} UTC).",
-                utc.date(),
-                utc.hour(),
-                utc.minute()
-            ));
+        let mut guidance = prose(&format!("{} {}", compact_gap_message(gap), gap.next_step));
+        if guidance.ends_with('.') {
+            guidance.pop();
         }
-        push_unique(&mut details, guidance);
+        retries.insert(format!(
+            "{guidance} (retry after {} {:02}:{:02} UTC).",
+            utc.date(),
+            utc.hour(),
+            utc.minute()
+        ));
     }
-
-    let mut sentences = Vec::new();
-    if !conditions.is_empty() {
-        sentences.push(coverage_condition_sentence(&join_gap_phrases(&conditions)));
-    }
-    if !checks.is_empty() {
-        sentences.push(format!("Check {}.", join_gap_phrases(&checks)));
-    }
-    sentences.extend(steps.into_iter().map(str::to_owned));
-    details.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
-    sentences.extend(details);
-    sentences.join(" ")
+    reasons
+        .into_iter()
+        .chain(steps)
+        .chain(retries)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn push_unique<T: PartialEq>(values: &mut Vec<T>, value: T) {
-    if !values.contains(&value) {
-        values.push(value);
-    }
-}
-
-fn coverage_condition_sentence(condition: &str) -> String {
-    let mut chars = condition.chars();
-    let first = chars.next().expect("nonempty coverage condition");
-    format!("{}{}.", first.to_ascii_uppercase(), chars.as_str())
-}
-
-fn join_gap_phrases(phrases: &[&str]) -> String {
-    match phrases {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [first, second] => format!("{first} and {second}"),
-        [head @ .., last] => format!("{}, and {last}", head.join(", ")),
+fn push_unique(texts: &mut Vec<String>, text: String) {
+    if !texts.contains(&text) {
+        texts.push(text);
     }
 }
 
@@ -2132,7 +2109,7 @@ mod tests {
         }
         assert_eq!(
             compact_coverage_gaps(&gaps, false)[1],
-            "  A, B: Bundled code match unresolved (events). Inspect. Bundled code match unresolved (range). Inspect."
+            "  A, B: Bundled code match unresolved (events). Bundled code match unresolved (range). Inspect."
         );
     }
 
@@ -2159,7 +2136,7 @@ mod tests {
 
     #[test]
     fn compact_names_every_grouped_advisory_id_once_in_one_cli_lookup() {
-        let guidance = "Fix status uncertain. Check affected releases or patch history.";
+        let guidance = "GitHits needs release evidence. Check the publisher's affected releases.";
         for count in [1, 2, 3, 4, 10, 50] {
             let ids = (1..=count)
                 .map(|index| format!("CVE-fixture-{index:02}"))
@@ -2169,8 +2146,8 @@ mod tests {
                 .map(|id| VulnerabilityCoverageGap {
                     check: "shipped_components".into(),
                     reason: "diverged_git_fix_boundary".into(),
-                    message: "The fix status is uncertain.".into(),
-                    next_step: "Check affected releases or patch history.".into(),
+                    message: "GitHits needs release evidence.".into(),
+                    next_step: "Check the publisher's affected releases.".into(),
                     retry_at: None,
                     advisory_id: Some(id.clone()),
                 })
@@ -2233,6 +2210,288 @@ mod tests {
         let lines = compact_coverage_gaps(&gaps, false).join(" ");
         assert!(lines.contains("retry after 2026-12-09 22:15 UTC"));
         assert!(lines.contains("retry after 2026-12-10 22:15 UTC"));
+    }
+
+    fn gap(
+        reason: &str,
+        message: &str,
+        next_step: &str,
+        id: Option<&str>,
+    ) -> VulnerabilityCoverageGap {
+        VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: reason.into(),
+            message: message.into(),
+            next_step: next_step.into(),
+            retry_at: None,
+            advisory_id: id.map(Into::into),
+        }
+    }
+
+    /// Mirrors the TypeScript test: each reason that once had generic wording
+    /// states the backend's reason and next step.
+    #[test]
+    fn compact_gaps_state_the_backend_reason_for_every_former_generic_code() {
+        let cases = [
+            (
+                "diverged_git_fix_boundary",
+                "A Git scope for CVE-1 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries.",
+                None,
+            ),
+            (
+                "invalid_range",
+                "CVE-1 — GitHits could not evaluate the advisory's affected range.",
+                Some("GitHits could not evaluate the advisory's affected range."),
+            ),
+            (
+                "exact_publisher_unproved",
+                "GitHits could not verify all GitHub publishers declared for this package and release.",
+                None,
+            ),
+            (
+                "publisher_coverage_limited",
+                "Microsoft's vcpkg advisory feed covers selected known port findings.",
+                None,
+            ),
+            (
+                "missing_recipe_source",
+                "The exact port recipe has no verified upstream source commit.",
+                None,
+            ),
+            (
+                "source_unavailable",
+                "GitHits could not read the CVE product evidence.",
+                None,
+            ),
+            (
+                "related_component_unproved",
+                "The evidence does not establish that the affected component is included in this package release.",
+                None,
+            ),
+        ];
+        for (reason, message, stripped) in cases {
+            for id in [Some("CVE-1"), None] {
+                let text = compact_coverage_gaps(&[gap(reason, message, "Check it.", id)], false)
+                    .join(" ");
+                let expected = match id {
+                    Some(_) => stripped.unwrap_or(message),
+                    None => message,
+                };
+                assert!(
+                    text.contains(&format!("{expected} Check it.")),
+                    "{reason}: {text}"
+                );
+            }
+        }
+    }
+
+    /// Mirrors the TypeScript tests: only verbatim-equal guidance groups.
+    #[test]
+    fn compact_gaps_group_only_identical_backend_guidance() {
+        let diverged = |id: &str, message: &str, step: &str| {
+            gap("diverged_git_fix_boundary", message, step, Some(id))
+        };
+        let step = "Check the publisher's affected releases.";
+        let named = ["CVE-1", "CVE-2"].map(|id| {
+            diverged(
+                id,
+                &format!("A Git scope for {id} remains unresolved. Needs evidence."),
+                step,
+            )
+        });
+        assert_eq!(
+            compact_coverage_gaps(&named, false)[1..],
+            [
+                format!("  A Git scope for CVE-1 remains unresolved. Needs evidence. {step}"),
+                format!("  A Git scope for CVE-2 remains unresolved. Needs evidence. {step}"),
+            ]
+        );
+        let causes = [
+            diverged("CVE-1", "The fix is on another path.", step),
+            diverged("CVE-2", "The tag is unproved.", step),
+        ];
+        assert_eq!(
+            compact_coverage_gaps(&causes, false)[1..],
+            [
+                format!("  CVE-1: The fix is on another path. {step}"),
+                format!("  CVE-2: The tag is unproved. {step}"),
+            ]
+        );
+        let same = [
+            diverged("CVE-1", "Needs  release\nevidence.", step),
+            diverged("CVE-2", "Needs release evidence.", step),
+            diverged("CVE-3", "Needs release evidence.", "Check the fix history."),
+        ];
+        assert_eq!(
+            compact_coverage_gaps(&same, false)[1..],
+            [
+                format!("  CVE-1, CVE-2: Needs release evidence. {step}"),
+                "  CVE-3: Needs release evidence. Check the fix history.".to_owned(),
+            ]
+        );
+    }
+
+    /// Mirrors the TypeScript test: MCP labels guidance only with IDs it does
+    /// not already name.
+    #[test]
+    fn compact_mcp_label_names_only_ids_the_guidance_does_not() {
+        let step = "Check the publisher's affected releases.";
+        let diverged =
+            |id: &str, message: &str| gap("diverged_git_fix_boundary", message, step, Some(id));
+        let mcp =
+            |gaps: &[VulnerabilityCoverageGap]| compact_coverage_gaps(gaps, false)[1..].to_vec();
+        // The message names its advisory, so a label would repeat it.
+        assert_eq!(
+            mcp(&[diverged(
+                "CVE-2020-14212",
+                "A Git scope for CVE-2020-14212 remains unresolved."
+            )]),
+            [format!(
+                "  A Git scope for CVE-2020-14212 remains unresolved. {step}"
+            )]
+        );
+        // A longer ID that merely contains the advisory ID does not name it.
+        assert_eq!(
+            mcp(&[diverged(
+                "CVE-2024-1000",
+                "A Git scope for CVE-2024-10001 remains unresolved."
+            )]),
+            [format!(
+                "  CVE-2024-1000: A Git scope for CVE-2024-10001 remains unresolved. {step}"
+            )]
+        );
+        // A group keeps its label unless the guidance names every ID in it.
+        let shared = "The fix for CVE-1 is on another path.";
+        assert_eq!(
+            mcp(&[diverged("CVE-1", shared), diverged("CVE-2", shared)]),
+            [format!("  CVE-1, CVE-2: {shared} {step}")]
+        );
+        let both = "CVE-1 and CVE-2 share a fix on another path.";
+        assert_eq!(
+            mcp(&[diverged("CVE-1", both), diverged("CVE-2", both)]),
+            [format!("  {both} {step}")]
+        );
+        // The CLI never labels guidance; its lookup row names the IDs.
+        assert_eq!(
+            compact_coverage_gaps(&[diverged("CVE-1", "The fix is on another path.")], true)[1..],
+            [
+                format!("  The fix is on another path. {step}"),
+                "  Details: githits vulns CVE-1".to_owned(),
+            ]
+        );
+    }
+
+    /// Mirrors the TypeScript test: any listed gap, including a display-limit
+    /// remainder, replaces the summary reason.
+    #[test]
+    fn listed_gaps_replace_the_shipped_summary_reason() {
+        let reason = "shipped_components_incomplete";
+        let shipped = gap("diverged_git_fix_boundary", "m", "s", Some("CVE-1"));
+        assert_eq!(report_assessment_reason(reason, &[shipped]), None);
+        let mut gaps: Vec<_> = (0..10)
+            .map(|index| {
+                let mut gap = gap("invalid_range", "m", "s", None);
+                gap.check = "package_version_ranges".into();
+                gap.advisory_id = Some(format!("CVE-{index}"));
+                gap
+            })
+            .collect();
+        let mut remainder = gap(
+            "additional_checks",
+            "2 more advisory checks are unresolved.",
+            "s",
+            None,
+        );
+        remainder.check = "advisory_coverage".into();
+        gaps.push(remainder);
+        assert_eq!(report_assessment_reason(reason, &gaps), None);
+        assert_eq!(
+            report_assessment_reason(reason, &[]),
+            Some("Bundled-component checks are incomplete")
+        );
+    }
+
+    /// Mirrors the TypeScript test: identical messages that do not name their
+    /// advisory group under one lookup, and verbose lines name each advisory.
+    #[test]
+    fn unnamed_advisory_messages_group_and_verbose_names_each_advisory() {
+        let message = "The recorded Git boundaries are not settled.";
+        let step = "Check the publisher's affected releases.";
+        let gaps = ["CVE-2024-25062", "CVE-2024-34459"]
+            .map(|id| gap("diverged_git_fix_boundary", message, step, Some(id)));
+        assert_eq!(
+            compact_coverage_gaps(&gaps, true),
+            [
+                "2 unresolved advisory checks".to_owned(),
+                format!("  {message} {step}"),
+                "  Details: githits vulns CVE-2024-25062 CVE-2024-34459".to_owned(),
+            ]
+        );
+        assert_eq!(
+            compact_coverage_gaps(&gaps, false)[1],
+            format!("  CVE-2024-25062, CVE-2024-34459: {message} {step}")
+        );
+        let verbose = verbose_coverage_gaps(&gaps, false);
+        for id in ["CVE-2024-25062", "CVE-2024-34459"] {
+            assert!(verbose.contains(&format!(
+                "diverged_git_fix_boundary: {id}. {message} {step}"
+            )));
+            assert_eq!(
+                advisory_gap_message(&gaps[0]),
+                format!("CVE-2024-25062 — {message}")
+            );
+        }
+    }
+
+    /// Mirrors the TypeScript test: only a whole ID counts as named.
+    #[test]
+    fn advisory_ids_are_matched_at_id_boundaries() {
+        for (message, named) in [
+            ("The range is invalid.", false),
+            ("CVE-2024-1000 — The range is invalid.", true),
+            ("The range for CVE-2024-1000.", true),
+            ("CVE-2024-10001 — The range is invalid.", false),
+            ("XCVE-2024-1000 and CVE-2024-1000_b.", false),
+            ("CVE-2024-10001 and CVE-2024-1000 differ.", true),
+            ("CVE-2024-1000\u{1D7D9} — The range is invalid.", false),
+            ("\u{1D7D9}CVE-2024-1000 — The range is invalid.", false),
+            ("\u{1F600}CVE-2024-1000 — The range is invalid.", true),
+            ("CVE-2024-1000\u{345} — The range is invalid.", false),
+        ] {
+            assert_eq!(
+                mentions_advisory_id(message, "CVE-2024-1000"),
+                named,
+                "{message}"
+            );
+            let gap = gap("invalid_range", message, "Check it.", Some("CVE-2024-1000"));
+            let expected = if named {
+                message.to_owned()
+            } else {
+                format!("CVE-2024-1000 — {message}")
+            };
+            assert_eq!(advisory_gap_message(&gap), expected);
+            let verbose = verbose_coverage_gaps(&[gap], false);
+            assert_eq!(
+                verbose[0].starts_with("invalid_range: CVE-2024-1000. "),
+                !named
+            );
+        }
+    }
+
+    /// Mirrors TypeScript: an empty advisory ID is treated as absent.
+    #[test]
+    fn empty_advisory_id_adds_no_subject_or_lookup() {
+        let gap = gap(
+            "invalid_range",
+            "The range is invalid.",
+            "Check it.",
+            Some(""),
+        );
+        assert_eq!(advisory_gap_message(&gap), "The range is invalid.");
+        assert_eq!(
+            verbose_coverage_gaps(&[gap], true),
+            ["invalid_range: The range is invalid. Check it."]
+        );
     }
 
     #[test]

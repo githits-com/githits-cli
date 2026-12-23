@@ -880,12 +880,13 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       report.security!.coverageGaps = ids.map((advisoryId) => ({
         check: "shipped_components",
         reason: "diverged_git_fix_boundary",
-        message: "The fix status is uncertain.",
-        nextStep: "Check affected releases or patch history.",
+        message: "GitHits needs release evidence.",
+        nextStep: "Check the publisher's affected releases.",
         advisoryId,
       }));
+      // Identical messages that do not name an advisory group.
       const guidance =
-        "Fix status uncertain. Check affected releases or patch history.";
+        "GitHits needs release evidence. Check the publisher's affected releases.";
 
       const lines = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
@@ -902,7 +903,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       expect(text).not.toContain("not shown");
 
       const mcp = formatPackageVulnerabilitiesTerminal(report, {
-        terminalWidth: 140,
+        terminalWidth: 240,
         surface: "mcp",
       });
       expect(mcp.replace(/\s+/g, " ")).toContain(
@@ -922,6 +923,92 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     },
   );
 
+  it("leaves shipped-code incompleteness to the listed gaps and their remainder", () => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentComplete: false,
+      assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE", "INVALID_RANGE"],
+      coverageGaps: [
+        ...Array.from({ length: 10 }, (_, index) => ({
+          check: "package_version_ranges",
+          reason: "invalid_range",
+          advisoryId: `CVE-${index}`,
+          message: "GitHits could not evaluate the advisory's affected range.",
+          nextStep: "Check the publisher's ranges.",
+        })),
+        {
+          check: "advisory_coverage",
+          reason: "additional_checks",
+          message: "2 more advisory checks are unresolved.",
+          nextStep: "Use the JSON report for every check.",
+        },
+      ],
+    });
+    const text = formatPackageVulnerabilitiesTerminal(report, {
+      verbose: true,
+      terminalWidth: 200,
+    });
+    const lines = text.split("\n");
+    expect(lines[lines.indexOf("Advisory coverage gaps") - 1]).toBe(
+      "Advisory range could not be evaluated.",
+    );
+    expect(text).not.toContain("Bundled-component checks are incomplete");
+    expect(text).toContain("2 more advisory checks are unresolved.");
+  });
+
+  it("keeps shipped-code incompleteness without listed gaps", () => {
+    const report = zeroVulnsFixture();
+    Object.assign(report.security!, {
+      assessmentComplete: false,
+      assessmentReasons: ["SHIPPED_COMPONENTS_INCOMPLETE"],
+      coverageGaps: [],
+    });
+    expect(
+      formatPackageVulnerabilitiesTerminal(report, { verbose: true }),
+    ).toContain("Bundled-component checks are incomplete.");
+  });
+
+  it("names each advisory beside a message that does not name it", () => {
+    const report = zeroVulnsFixture();
+    report.security!.coverageGaps = ["CVE-2024-25062", "CVE-2024-34459"].map(
+      (advisoryId) => ({
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        advisoryId,
+        message: "The recorded Git boundaries are not settled.",
+        nextStep: "Check the publisher's affected releases.",
+      }),
+    );
+    const guidance =
+      "The recorded Git boundaries are not settled. Check the publisher's affected releases.";
+    const compact = (surface: "cli" | "mcp") =>
+      formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        terminalWidth: 200,
+      }).split("\n");
+    const cli = compact("cli");
+    const row = cli.indexOf(`  ${guidance}`);
+    expect(cli[row - 1]).toBe("2 unresolved advisory checks");
+    expect(cli[row + 1]).toBe(
+      "  Details: githits vulns CVE-2024-25062 CVE-2024-34459",
+    );
+    expect(cli.filter((line) => line.includes(guidance))).toHaveLength(1);
+    expect(compact("mcp")).toContain(
+      `  CVE-2024-25062, CVE-2024-34459: ${guidance}`,
+    );
+    for (const surface of ["cli", "mcp"] as const) {
+      const verbose = formatPackageVulnerabilitiesTerminal(report, {
+        surface,
+        verbose: true,
+        terminalWidth: 200,
+      });
+      for (const id of ["CVE-2024-25062", "CVE-2024-34459"])
+        expect(verbose).toContain(
+          `${id} — The recorded Git boundaries are not settled.`,
+        );
+    }
+  });
+
   it("keeps a long lookup on one line and keeps the separator", () => {
     const ids = [
       "-GHSA-dash",
@@ -930,9 +1017,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = ids.map((advisoryId) => ({
       check: "shipped_components",
-      reason: "diverged_git_fix_boundary",
-      message: "The fix status is uncertain.",
-      nextStep: "Check affected releases or patch history.",
+      reason: "invalid_range",
+      message: `${advisoryId} — The range is invalid.`,
+      nextStep: "Check the publisher's ranges.",
       advisoryId,
     }));
     const lines = formatPackageVulnerabilitiesTerminal(report, {
@@ -943,7 +1030,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const command = `  Details: githits vulns -- ${ids.join(" ")}`;
     expect(command.length).toBeGreaterThan(80);
     expect(lines.slice(row + 1, row + 4)).toEqual([
-      "  Fix status uncertain. Check affected releases or patch history.",
+      "  The range is invalid. Check the publisher's ranges.",
       command,
       "Use --verbose for complete evidence.",
     ]);
@@ -3913,11 +4000,19 @@ it("groups only matching bundled source checks and preserves complete evidence",
       /\s+/g,
       " ",
     );
-    // MCP labels each group with its IDs; the CLI names them in the lookup after it.
-    const group = (label: string, guidance: string, lookup: string) =>
-      surface === "mcp"
-        ? `${label}: ${guidance}`
-        : `${guidance} Details${lookup}`;
+    // MCP labels each group with its IDs unless the guidance names them; the
+    // CLI names them in the lookup after it.
+    const group = (
+      label: string,
+      guidance: string,
+      lookup: string,
+      named = false,
+    ) =>
+      surface === "cli"
+        ? `${guidance} Details${lookup}`
+        : named
+          ? guidance
+          : `${label}: ${guidance}`;
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
       group(
@@ -3948,6 +4043,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
         "G",
         `${bundledGap("G").message} ${bundledGap("A").nextStep}`,
         ": githits vulns G",
+        true,
       ),
     );
     expect(text).toContain(
@@ -3955,8 +4051,12 @@ it("groups only matching bundled source checks and preserves complete evidence",
         "H",
         `Other evidence for H. ${bundledGap("A").nextStep}`,
         ": githits vulns H",
+        true,
       ),
     );
+    // G and H name their own IDs, so neither surface adds a label.
+    expect(text).not.toContain("G: ");
+    expect(text).not.toContain("H: ");
     expect(text).toContain(
       group(
         "I",
@@ -4125,8 +4225,15 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
   const gap = {
     check: "package_advisories",
     reason: "publisher_coverage_limited",
-    message: "Long coverage details",
-    nextStep: "Long guidance",
+    message:
+      "Microsoft's vcpkg advisory feed covers selected known port findings.",
+    nextStep: "Consult the port maintainer.",
+  };
+  const recipe = {
+    check: "release_source",
+    reason: "missing_recipe_source",
+    message: "The exact port recipe has no verified upstream source commit.",
+    nextStep: "Check the recipe's source declaration.",
   };
   Object.assign(security, {
     assessmentStatus: "AFFECTED",
@@ -4140,18 +4247,16 @@ it("keeps a confirmed port finding and one actionable limitation per missing che
         lastFullSuccessAt: null,
       },
     ],
-    coverageGaps: [
-      gap,
-      gap,
-      { ...gap, check: "release_source", reason: "missing_recipe_source" },
-    ],
+    coverageGaps: [gap, gap, recipe],
   });
-  const text = formatPackageVulnerabilitiesTerminal(report);
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    terminalWidth: 200,
+  });
   expect(text.split("\n")[1]).toContain("affect");
   expect(text).toContain("Partial: vcpkg ports");
-  expect(text.match(/Only selected port advisories covered/g)).toHaveLength(1);
-  expect(text).toContain("Check the publisher's source declaration.");
-  expect(text).not.toContain("Long coverage details");
+  // Each limitation states its own reason once.
+  expect(text.match(/covers selected known port findings/g)).toHaveLength(1);
+  expect(text).toContain(`${recipe.message} ${recipe.nextStep}`);
 });
 
 describe("selected release security support", () => {

@@ -3076,9 +3076,9 @@ async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     let gaps: Vec<_> = ids
         .iter()
         .map(|id| {
-            json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
-                "message":"The fix status is uncertain.",
-                "next_step":"Check affected releases or patch history.",
+            json!({"check":"shipped_components","reason":"invalid_range",
+                "message":format!("{id} — The range is invalid."),
+                "next_step":"Check the publisher's ranges.",
                 "advisory_id":id,"retry_at":null})
         })
         .collect();
@@ -3107,7 +3107,7 @@ async fn long_lookup_stays_on_one_line_and_keeps_the_separator() {
     assert_eq!(
         lines[row + 1..row + 4],
         [
-            "  Fix status uncertain. Check affected releases or patch history.",
+            "  The range is invalid. Check the publisher's ranges.",
             command.as_str(),
             "Use --verbose for complete evidence.",
         ],
