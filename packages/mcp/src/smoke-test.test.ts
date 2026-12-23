@@ -77,6 +77,29 @@ describe("MCP smoke-test helpers", () => {
     await runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } });
   });
 
+  it("rejects dependency rows omitted behind a verbose hint", async () => {
+    const caller = createCaller(async (name, args) => {
+      if (
+        name === "pkg_vulns" &&
+        args.include_transitive === true &&
+        args.format !== "json"
+      )
+        return textResult(
+          "express vulnerabilities\n" +
+            "    affected <1, <2, ... (+2 more; use verbose=true or format=json)\n\n" +
+            "Resolved dependencies\n" +
+            "6 affected advisory occurrences in 6 dependency packages; " +
+            "6 resolved package versions checked\n" +
+            "  high  body-parser@1.19.0  GHSA-body-parser  fix 2.0.0\n" +
+            "... (+5 more; use verbose=true or format=json)",
+        );
+      return smokeResponse(name, args);
+    });
+    await expect(
+      runMcpSmoke(caller, { logger: { log: () => {}, error: () => {} } }),
+    ).rejects.toThrow("dependency rows omitted behind a verbose hint");
+  });
+
   it("requires completeness in package vulnerability JSON", async () => {
     const caller = createCaller(async (name, args) => {
       if (

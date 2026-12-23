@@ -901,9 +901,9 @@ Lists known CVE / OSV advisories for a package: severity, affected version
 ranges, fix versions, and upgrade targets. CLI text shows every selected direct
 and transitive advisory row. `--verbose` adds aliases, dates where relevant,
 malicious-advisory markers, and complete range/fix evidence without changing row
-completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact text
-retains its five-row cap and MCP-native completion hint; MCP verbose text is
-complete. Malicious-package advisories (supply-chain attacks flagged by OSV)
+completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact and
+verbose text show the same rows; only the service's 500-row dependency-list
+maximum can leave dependency rows out, and the text says so. Malicious-package advisories (supply-chain attacks flagged by OSV)
 surface in a separate `MALWARE` bucket that sorts above all CVE advisories.
 
 `--transitive` is an explicit opt-in for npm-audit-style evidence about

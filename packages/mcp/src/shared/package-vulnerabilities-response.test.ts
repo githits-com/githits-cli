@@ -12,6 +12,7 @@ import {
   formatPackageVulnerabilitiesTerminal,
   vulnSeverityLabel,
 } from "./package-vulnerabilities-response.js";
+import { terminalWidth as measureTerminalWidth } from "./terminal-width.js";
 
 const ESC = "\u001b";
 const ANSI_SGR_PATTERN = new RegExp(`${ESC}\\[[0-9;]*m`, "g");
@@ -1230,6 +1231,105 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       "  MALWARE   body-parser@1.19.0  GHSA-body-mal\n",
     );
     expect(verbose).toContain("            nearest fix     2.0.0");
+  });
+
+  describe("compact transitive headline boundaries", () => {
+    const single = (
+      name: string,
+      summary: string,
+      ranges: string[],
+      nearest?: string,
+    ): VulnerabilityReport => {
+      const fixture = transitiveVulnerabilityFixture();
+      const transitive = fixture.transitive!;
+      const pkg = transitive.packages[1]!;
+      transitive.packages = [
+        {
+          ...pkg,
+          name,
+          affectedCount: 1,
+          totalCount: 1,
+          occurrenceCount: 1,
+          occurrences: [
+            {
+              version: "1.0.0",
+              affectsResolvedVersion: true,
+              matchedAffectedVersionRanges: ranges,
+              fixVersionsAboveResolved: nearest ? [nearest] : [],
+              ...(nearest ? { nearestFixedVersion: nearest } : {}),
+              advisory: {
+                osvId: "GHSA-edge",
+                summary,
+                severityScore: 7.5,
+                publishedAt: "2024-01-01T00:00:00Z",
+                modifiedAt: "2024-01-01T00:00:00Z",
+              },
+            },
+          ],
+        },
+      ];
+      Object.assign(transitive, {
+        affectedCount: 1,
+        totalCount: 1,
+        packageCount: 1,
+        occurrenceCount: 1,
+      });
+      return fixture;
+    };
+    const section = (report: VulnerabilityReport, terminalWidth: number) => {
+      const lines = formatPackageVulnerabilitiesTerminal(report, {
+        useColors: false,
+        surface: "mcp",
+        terminalWidth,
+      }).split("\n");
+      const row = lines.findIndex((line) => line.includes("GHSA-edge"));
+      return lines.slice(row, row + 4);
+    };
+
+    it.each([
+      ["an ASCII package", "edge-pkg", "Edge title"],
+      // Wide characters count by display width, not code units.
+      [
+        "a wide-character package and title",
+        "パッケージ",
+        "解析の問題 Überlauf",
+      ],
+    ])("fits the fix at exactly the width for %s", (_, name, title) => {
+      const report = single(name, title, ["<2.0.0"], "2.0.0");
+      const headline = `  high      ${name}@1.0.0  GHSA-edge  fix 2.0.0`;
+      const width = measureTerminalWidth(headline);
+      expect(section(report, width).slice(0, 2)).toEqual([
+        headline,
+        `            ${title}`,
+      ]);
+      // One column short, the matched and nearest fix rows stay.
+      expect(section(report, width - 1)).toEqual([
+        `  high      ${name}@1.0.0  GHSA-edge`,
+        `            ${title}`,
+        "            matched         <2.0.0",
+        "            nearest fix     2.0.0",
+      ]);
+    });
+
+    it("names every unfixed range on the headline", () => {
+      const report = single("edge-pkg", "Edge title", [
+        ">=1.0.0 <1.2.0",
+        ">=2.0.0 <2.3.0",
+      ]);
+      const headline =
+        "  high      edge-pkg@1.0.0  GHSA-edge  affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix known";
+      const width = measureTerminalWidth(headline);
+      expect(section(report, width).slice(0, 2)).toEqual([
+        headline,
+        "            Edge title",
+      ]);
+      expect(section(report, width - 1)).toEqual([
+        "  high      edge-pkg@1.0.0  GHSA-edge",
+        "            Edge title",
+        "            matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
+        "            nearest fix     no higher fixed version known",
+      ]);
+    });
   });
 
   it("lists every compact transitive row on both surfaces", () => {

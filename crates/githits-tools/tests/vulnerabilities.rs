@@ -1717,6 +1717,104 @@ async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline(
 }
 
 #[tokio::test]
+async fn compact_transitive_headline_fits_at_exactly_the_width() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    // Wide characters count by display width (two columns each).
+    struct Case {
+        name: &'static str,
+        title: &'static str,
+        ranges: &'static [&'static str],
+        nearest: Option<&'static str>,
+        tail: &'static str,
+        fallback: [&'static str; 2],
+    }
+    let fixed = Case {
+        name: "dep",
+        title: "Dependency title",
+        ranges: &["<1.2.0"],
+        nearest: Some("1.2.0"),
+        tail: "fix 1.2.0",
+        fallback: ["matched         <1.2.0", "nearest fix     1.2.0"],
+    };
+    // Wide characters count by display width (two columns each).
+    let wide = Case {
+        name: "パッケージ",
+        title: "解析の問題 Überlauf",
+        ..fixed
+    };
+    let unfixed = Case {
+        name: "dep",
+        title: "Dependency title",
+        ranges: &[">=1.0.0 <1.2.0", ">=2.0.0 <2.3.0"],
+        nearest: None,
+        tail: "affected >=1.0.0 <1.2.0, >=2.0.0 <2.3.0, no fix known",
+        fallback: [
+            "matched         >=1.0.0 <1.2.0, >=2.0.0 <2.3.0",
+            "nearest fix     no higher fixed version known",
+        ],
+    };
+    for Case {
+        name,
+        title,
+        ranges,
+        nearest,
+        tail,
+        fallback,
+    } in [fixed, wide, unfixed]
+    {
+        let mut first = page(&[], 0, None, false);
+        summary(&mut first, 0, &[]);
+        first["vulnerabilities"]["transitive"] = json!({
+            "resolved_version_count":1,"affected_package_count":1,"affected_finding_count":1,
+            "non_affecting_finding_count":0,"unknown_finding_count":0,
+            "advisories":{"total_count":1,"package_count":1,"truncated":false,
+                "by_severity":{"malware":0,"critical":0,"high":1,"medium":0,"low":0,"unrated":0},
+                "entries":[{
+                    "registry":"npm","name":name,"version":"1.0.0","osv_id":"GHSA-edge",
+                    "summary":title,"severity_score":7.5,"severity_type":"CVSS_V3",
+                    "assessment_status":"affected","assessment_reasons":[],
+                    "matched_affected_version_ranges":ranges,"fixed_in_versions":[],
+                    "nearest_fixed_version":nearest,
+                    "higher_fixed_versions":nearest.map_or_else(Vec::new, |fix| vec![fix]),
+                    "advisory_publications":[]
+                }]}
+        });
+        let api = Fixture::new([Ok(first)]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+        let headline = format!("  high      {name}@1.0.0  GHSA-edge  {tail}");
+        let width = unicode_width::UnicodeWidthStr::width(headline.as_str());
+        let section = |width| {
+            let text = outcome.text(VulnerabilityTextOptions {
+                syntax: VulnerabilitySyntax::Mcp,
+                verbose: false,
+                color: false,
+                width,
+            });
+            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            let row = lines
+                .iter()
+                .position(|line| line.contains("GHSA-edge"))
+                .unwrap();
+            lines[row..(row + 4).min(lines.len())].to_vec()
+        };
+        let fits = section(width);
+        assert_eq!(
+            fits[..2],
+            [headline.clone(), format!("            {title}")],
+            "{fits:?}"
+        );
+        let mut expected = vec![
+            format!("  high      {name}@1.0.0  GHSA-edge"),
+            format!("            {title}"),
+        ];
+        expected.extend(fallback.iter().map(|row| format!("            {row}")));
+        assert_eq!(section(width - 1), expected);
+    }
+}
+
+#[tokio::test]
 async fn unavailable_graph_is_distinct_from_unrequested_or_zero_findings() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut first = page(&[], 0, None, false);

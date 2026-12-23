@@ -340,8 +340,9 @@ dependency advisories are always excluded. The initial request selects
 `vulnerabilities.transitive.advisories` (includes counts) and
 `vulnerabilities.evidence` for publication links. The API client also exposes
 `vulnerabilities.transitive` for counts alone. Neither graph selector nor the
-row limit travels with package or Related cursors. Compact MCP text requests
-five findings. CLI, verbose MCP and JSON use the API maximum of 500.
+row limit travels with package or Related cursors. No request sets
+`transitive_advisory_limit`, so CLI, MCP and JSON all receive up to the API
+maximum of 500 findings; text reports when that maximum leaves rows out.
 The graph uses the shared 250-second client deadline. MCP emits a progress
 notice when the caller provides a progress token.
 

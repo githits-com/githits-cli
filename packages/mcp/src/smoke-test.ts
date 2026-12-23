@@ -249,12 +249,16 @@ function assertTransitiveVulnerabilityText(
     !text.includes("use -v"),
     `${context}: CLI-native transitive hint leaked into MCP output`,
   );
-  if (text.includes("... (+")) {
-    assert(
-      text.includes("use verbose=true or format=json"),
-      `${context}: truncated output missing MCP-native hint`,
-    );
-  }
+  // Compact text lists every dependency row, so the section has no
+  // omitted-rows hint; only the service's 500-row maximum is reported.
+  const start = text.indexOf("Resolved dependencies");
+  const end = text.indexOf("\nAdvisory sources", start);
+  const section = text.slice(start, end < 0 ? undefined : end);
+  assert(
+    !/\.\.\. \(\+\d+ more/.test(section) &&
+      !section.includes("use verbose=true or format=json"),
+    `${context}: dependency rows omitted behind a verbose hint`,
+  );
 }
 
 function assertTransitiveVulnerabilityJson(
