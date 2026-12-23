@@ -1850,14 +1850,15 @@ export function batchBundledLines(
       ),
     );
     // The rows' origins per exact version and platform, named when the
-    // line spans several.
-    lines.push(
-      ...scopedOriginLabels(
-        groups,
-        assessment.componentCoverage,
-        bundledPlatform,
-      ).map((label) => `    ${label}`),
-    );
+    // line spans several. Verbose rows list them in full instead.
+    if (!verbose)
+      lines.push(
+        ...scopedOriginLabels(
+          groups,
+          assessment.componentCoverage,
+          bundledPlatform,
+        ).map((label) => `    ${label}`),
+      );
   }
   if (!bundledUpgradeGuidance) return lines;
   const gapLines = verbose

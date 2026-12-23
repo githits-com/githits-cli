@@ -924,6 +924,24 @@ describe("vendor patch counts", () => {
       },
     );
 
+    it(`${surface}: names a row's origins once per batch mode`, async () => {
+      const value = kerberos(cases.partial);
+      const compact = await batch(value, surface);
+      expect(count(compact, VERIFIED_KERBEROS)).toBe(1);
+      expect(compact).toContain(
+        `| Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS}`,
+      );
+      // Verbose rows list the full origin; the summary line adds no label.
+      const verbose = await batch(value, surface, true);
+      expect(count(verbose, VERIFIED_KERBEROS)).toBe(1);
+      expect(verbose).toContain(
+        `MIT Kerberos 1.15.1: 14 advisories ${VERIFIED_KERBEROS} File: psycopg2_binary.libs/libkrb5-fcafa220.so.3.3 Source package: krb5`,
+      );
+      expect(verbose).toContain(
+        "MIT Kerberos 1.15.1: 12 advisories | highest medium 5 | Vendor patches not checked for 1 of 2 files OpenSSL",
+      );
+    });
+
     it(`${surface}: names the unchecked members the row counts`, async () => {
       const value = kerberos(cases.partial);
       expect(flat(render(value, { surface }))).toContain(
