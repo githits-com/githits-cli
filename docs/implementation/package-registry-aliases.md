@@ -9,9 +9,8 @@ This adds no alternate Cargo registry or PURL input syntax.
 
 ## Ownership and canonical identity
 
-The pure `parsePkgseerRegistryArg` in private core registry code owns input
-spelling. Both core entrypoints export it; canonical unions, type guards, registry
-lists and GraphQL enums still contain `crates` / `CRATES`, never `cargo` / `CARGO`.
+The shared registry parser accepts both spellings. Canonical unions, type
+guards, registry lists and GraphQL enums use `crates` / `CRATES`.
 MCP package-spec owns compact address grammar. Shared summary, dependency,
 vulnerability, upgrade-review, package-doc listing and resolver-filter builders
 normalize registry spelling before enum conversion or capability checks. Resolver
@@ -31,25 +30,10 @@ grammar in those request builders or rewrite evidence labels merely for spelling
 
 ## Delivery and rollout
 
-Forwarded alias inputs require a backend build that admits Cargo spelling. A
-backend merge does not establish deployment. Permanent smoke alias cases exercise
-client-normalized metadata; verify forwarded aliases separately against the
-actual selected backend before publication.
-
-Configuration belongs to the client: `GITHITS_ENV=dev` selects dev services and
-the dev credential namespace; `GITHITS_CODE_NAV_URL` independently overrides only
-the package/source endpoint. Use the normal CLI credential store and refresh path,
-never a manually extracted token. A parallel backend can pass while default dev
-rejects the same input; verify the selected endpoint directly. Current rollout
-evidence belongs in the
+The CLI normalizes package metadata requests locally. Verify commands
+that forward the original spelling against each supported service.
+Check the published CLI and hosted MCP separately using the cases in the
 [rollout backlog](../plans/open-backlog.md#cargo-alias-rollout-and-hosted-adoption--2026-10-19).
-
-Hosted MCP receives this behavior only after the public MCP package is released,
-the hosted repository adopts it, and that server is deployed. Those are separate
-approval gates. Revert client/package adoption for rollback; roll back clients
-that forward aliases before removing backend alias admission. Public Agent Skill
-alias notes follow the release lifecycle; this increment leaves their canonical
-examples and stable quick_start unchanged.
 
 ## Verification
 
