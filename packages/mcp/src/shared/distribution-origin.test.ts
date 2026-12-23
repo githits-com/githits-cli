@@ -756,6 +756,19 @@ describe("partial verification", () => {
     // A verified artifact group beside an unverified one on the same
     // version and platform.
     artifacts: (k: Group) => [k, unverified(k, { artifactPath: "/other.whl" })],
+    // Wheels for two Python versions on one platform ship the same member
+    // path; only the first wheel's copy has a verified build.
+    wheels: (k: Group) => [
+      k,
+      {
+        ...k,
+        artifactPath: "/cp312.whl",
+        artifactDigest: "sha256:cp312",
+        distributionOrigins: k.distributionOrigins?.filter(
+          (o) => o.evidenceKind === "DECLARED_SBOM",
+        ),
+      },
+    ],
   };
 
   async function batch(
@@ -786,6 +799,7 @@ describe("partial verification", () => {
                 uncertaintyFlags: group.uncertaintyFlags,
                 advisoryIds: group.componentAdvisories.map((a) => a.advisoryId),
                 memberPaths: group.memberPaths,
+                artifactDigest: group.artifactDigest,
                 componentSeveritySummary: { highestScore: 5 },
                 ...(group.distributionOrigins && {
                   distributionOrigins: group.distributionOrigins.map((o) => ({
@@ -866,6 +880,22 @@ describe("partial verification", () => {
       );
       expect(await batch(value, surface)).toContain(
         `| Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS}`,
+      );
+    });
+
+    it(`${surface}: keeps equal member paths of different artifacts apart`, async () => {
+      const value = withKerberos(cases.wheels);
+      const text = flat(render(value, { surface }));
+      // One wheel's verified build neither covers the other's copy of the
+      // path nor hides its declaration.
+      expect(text).toContain(
+        `MIT Kerberos 1.15.1: 12 advisories, 12 medium (highest 5) ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS} Top:`,
+      );
+      expect(text).toContain(
+        "Vendor patches not checked for MIT Kerberos 1.15.1 (1 of 2 files), OpenSSL.",
+      );
+      expect(await batch(value, surface)).toContain(
+        `| Vendor patches not checked for 1 of 2 files ${VERIFIED_KERBEROS} ${DECLARED_KERBEROS}`,
       );
     });
   }

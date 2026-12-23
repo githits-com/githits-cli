@@ -74,6 +74,7 @@ import {
 } from "./advisory-publication-links.js";
 import { colorize, dim } from "./colors.js";
 import {
+  artifactKey,
   compactOriginLabels,
   detailedOrigins,
   detailOriginLines,
@@ -2750,7 +2751,8 @@ interface UncheckedScope extends OriginScope {
  * backend flagged it and no member has a verified distribution build;
  * otherwise each version and platform with flagged members lacking one,
  * among the scopes of the component line. Every member of every group of
- * the scope counts toward its total.
+ * the scope counts toward its total, identified by its artifact and path;
+ * each group's members are checked against its own origins.
  */
 function uncheckedVendorPatches(
   rows: readonly Pick<
@@ -2760,16 +2762,24 @@ function uncheckedVendorPatches(
     | "uncertaintyFlags"
     | "memberPaths"
     | "distributionOrigins"
+    | "artifactDigest"
+    | "artifactPath"
   >[],
 ): "all" | { scopes: UncheckedScope[]; line: OriginScope[] } | undefined {
   const line = groupsByScope(rows, bundledPlatform);
   const scopes: UncheckedScope[] = [];
+  const members = (group: (typeof rows)[number], paths: string[]) =>
+    paths.map((path) => JSON.stringify([artifactKey(group), path]));
   for (const { version, platform, groups } of line) {
-    const total = new Set(groups.flatMap((group) => group.memberPaths ?? []));
+    const total = new Set(
+      groups.flatMap((group) => members(group, group.memberPaths ?? [])),
+    );
     const flagged = groups.filter((group) =>
       group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
     );
-    const missing = new Set(flagged.flatMap(unverifiedMembers));
+    const missing = new Set(
+      flagged.flatMap((group) => members(group, unverifiedMembers(group))),
+    );
     const unknown = flagged.some((group) => !group.memberPaths?.length);
     if (!missing.size && !unknown) continue;
     scopes.push({

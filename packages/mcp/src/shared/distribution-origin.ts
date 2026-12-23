@@ -117,9 +117,11 @@ export function scopeName(
 }
 
 /**
- * Compact lines for the groups under one component line. Each origin is
- * shown per exact scope, prefixed with the scope's name when the line spans
- * several; only identical subject and scope pairs merge.
+ * Compact lines for the groups under one component line. Each group is one
+ * artifact's members, so its labels are worked out alone: another wheel's
+ * verified copy of the same path does not stand in for this one. Labels are
+ * then shown per exact scope, prefixed with the scope's name when the line
+ * spans several; only identical subject and scope pairs merge.
  */
 export function scopedOriginLabels(
   groups: readonly (OriginCoordinate & {
@@ -131,10 +133,9 @@ export function scopedOriginLabels(
   const lines = new Set<string>();
   for (const scope of scopes) {
     const name = scopeName(scope, scopes);
-    for (const label of compactOriginLabels(
-      scope.groups.flatMap((group) => group.distributionOrigins ?? []),
-    ))
-      lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
+    for (const group of scope.groups)
+      for (const label of compactOriginLabels(group.distributionOrigins))
+        lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
   }
   return [...lines];
 }
@@ -253,6 +254,17 @@ export function unverifiedMembers(group: {
   return (group.memberPaths ?? []).filter((path) => !verified.has(path));
 }
 
+/**
+ * The artifact a group's members belong to: wheels for different Python
+ * versions on one platform ship the same member paths.
+ */
+export function artifactKey(group: {
+  artifactDigest?: string | null;
+  artifactPath?: string | null;
+}): string {
+  return group.artifactDigest ?? group.artifactPath ?? "";
+}
+
 /** Whether every member of the group has a verified distribution build. */
 export function distributionAssessed(group: {
   memberPaths?: string[];
@@ -305,17 +317,16 @@ export function shownOrigins(
   return shown;
 }
 
-/** Compact lines for a component row, without the ones its groups showed. */
+/**
+ * Compact lines for a component row's origins that its groups did not show.
+ * Row origins name no artifact, so among them a verified path still stands
+ * for a declaration of the same path.
+ */
 export function remainingCompactLabels(
   row: OriginCoordinate & { distributionOrigins?: DistributionOrigin[] },
   shown: ShownOrigins | undefined,
 ): string[] {
-  const done = new Set(
-    compactOriginLabels(shown?.get(coordinateKey(row)) ?? []),
-  );
-  return compactOriginLabels(row.distributionOrigins).filter(
-    (label) => !done.has(label),
-  );
+  return compactOriginLabels(remainingOrigins(row, shown));
 }
 
 /** Verbose origins of a component row, without the ones its groups showed. */

@@ -1725,9 +1725,12 @@ describe("unified findings parity and exit status", () => {
               /evidence\(|registryRepository|sourceModifiedNs/,
             );
           }
-          expect(detailedSeverity).toBe(
-            !compactGroups || query.includes("artifactDigest"),
-          );
+          // Compact JSON keeps per-band severity; compact text does not.
+          expect(detailedSeverity).toBe(!compactGroups || compactGaps);
+          // Every view tells equal member paths of different artifacts apart.
+          expect(
+            query.split("bundledAdvisoryGroups {")[1]?.split("}")[0],
+          ).toContain(" artifactDigest");
         }
         const entries = [
           {
