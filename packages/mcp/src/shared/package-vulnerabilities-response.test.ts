@@ -4000,11 +4000,19 @@ it("groups only matching bundled source checks and preserves complete evidence",
       /\s+/g,
       " ",
     );
-    // MCP labels each group with its IDs; the CLI names them in the lookup after it.
-    const group = (label: string, guidance: string, lookup: string) =>
-      surface === "mcp"
-        ? `${label}: ${guidance}`
-        : `${guidance} Details${lookup}`;
+    // MCP labels each group with its IDs unless the guidance names them; the
+    // CLI names them in the lookup after it.
+    const group = (
+      label: string,
+      guidance: string,
+      lookup: string,
+      named = false,
+    ) =>
+      surface === "cli"
+        ? `${guidance} Details${lookup}`
+        : named
+          ? guidance
+          : `${label}: ${guidance}`;
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
       group(
@@ -4035,6 +4043,7 @@ it("groups only matching bundled source checks and preserves complete evidence",
         "G",
         `${bundledGap("G").message} ${bundledGap("A").nextStep}`,
         ": githits vulns G",
+        true,
       ),
     );
     expect(text).toContain(
@@ -4042,8 +4051,12 @@ it("groups only matching bundled source checks and preserves complete evidence",
         "H",
         `Other evidence for H. ${bundledGap("A").nextStep}`,
         ": githits vulns H",
+        true,
       ),
     );
+    // G and H name their own IDs, so neither surface adds a label.
+    expect(text).not.toContain("G: ");
+    expect(text).not.toContain("H: ");
     expect(text).toContain(
       group(
         "I",

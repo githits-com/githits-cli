@@ -130,11 +130,16 @@ export function formatCompactCoverageGaps(
   }
   for (const [guidance, ids] of byGuidance) {
     if (lookup) {
-      // The lookup row after the guidance is the only place the IDs appear.
+      // CLI text has no label: the lookup row after the guidance names the IDs.
       lines.push(`  ${guidance}`, ...lookupLines(ids, lookup, "  "));
       continue;
     }
-    lines.push(`  ${formatAdvisoryIds(ids)}: ${guidance}`);
+    // MCP labels the guidance with its IDs unless the guidance names them all.
+    lines.push(
+      ids.every((id) => mentionsAdvisoryId(guidance, id))
+        ? `  ${guidance}`
+        : `  ${formatAdvisoryIds(ids)}: ${guidance}`,
+    );
   }
   return lines.concat([...reportWide].sort());
 }

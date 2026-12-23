@@ -104,6 +104,51 @@ describe("compact coverage gaps", () => {
     ]);
   });
 
+  it("labels MCP guidance only with IDs it does not already name", () => {
+    const step = "Check the publisher's affected releases.";
+    const mcp = (gaps: ReturnType<typeof diverged>[]): string[] =>
+      formatCompactCoverageGaps(gaps, false).slice(1);
+    // The message names its advisory, so a label would repeat it.
+    expect(
+      mcp([
+        diverged(
+          "CVE-2020-14212",
+          "A Git scope for CVE-2020-14212 remains unresolved.",
+        ),
+      ]),
+    ).toEqual([`  A Git scope for CVE-2020-14212 remains unresolved. ${step}`]);
+    // A longer ID that merely contains the advisory ID does not name it.
+    expect(
+      mcp([
+        diverged(
+          "CVE-2024-1000",
+          "A Git scope for CVE-2024-10001 remains unresolved.",
+        ),
+      ]),
+    ).toEqual([
+      `  CVE-2024-1000: A Git scope for CVE-2024-10001 remains unresolved. ${step}`,
+    ]);
+    // A group keeps its label unless the guidance names every ID in it.
+    const shared = "The fix for CVE-1 is on another path.";
+    expect(mcp([diverged("CVE-1", shared), diverged("CVE-2", shared)])).toEqual(
+      [`  CVE-1, CVE-2: ${shared} ${step}`],
+    );
+    const both = "CVE-1 and CVE-2 share a fix on another path.";
+    expect(mcp([diverged("CVE-1", both), diverged("CVE-2", both)])).toEqual([
+      `  ${both} ${step}`,
+    ]);
+    // The CLI never labels guidance; its lookup row names the IDs.
+    expect(
+      formatCompactCoverageGaps(
+        [diverged("CVE-1", "The fix is on another path.")],
+        true,
+      ).slice(1),
+    ).toEqual([
+      `  The fix is on another path. ${step}`,
+      "  Details: githits vulns CVE-1",
+    ]);
+  });
+
   it("keeps different causes under one reason code separate", () => {
     const lines = formatCompactCoverageGaps(
       [

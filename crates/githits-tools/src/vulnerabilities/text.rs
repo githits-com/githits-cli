@@ -1896,12 +1896,17 @@ pub(crate) fn compact_coverage_gaps(
     groups.sort_by_key(|(_, ids)| ids[0]);
     for (guidance, ids) in groups {
         if lookup {
-            // The lookup row after the guidance is the only place the IDs appear.
+            // CLI text has no label: the lookup row after the guidance names the IDs.
             lines.push(format!("  {guidance}"));
             lines.extend(lookup_line(&ids, lookup, "  "));
             continue;
         }
-        lines.push(format!("  {}: {guidance}", format_advisory_ids(&ids)));
+        // MCP labels the guidance with its IDs unless the guidance names them all.
+        if ids.iter().all(|id| mentions_advisory_id(&guidance, id)) {
+            lines.push(format!("  {guidance}"));
+        } else {
+            lines.push(format!("  {}: {guidance}", format_advisory_ids(&ids)));
+        }
     }
     lines.extend(report_wide);
     lines
@@ -2297,12 +2302,8 @@ mod tests {
         assert_eq!(
             compact_coverage_gaps(&named, false)[1..],
             [
-                format!(
-                    "  CVE-1: A Git scope for CVE-1 remains unresolved. Needs evidence. {step}"
-                ),
-                format!(
-                    "  CVE-2: A Git scope for CVE-2 remains unresolved. Needs evidence. {step}"
-                ),
+                format!("  A Git scope for CVE-1 remains unresolved. Needs evidence. {step}"),
+                format!("  A Git scope for CVE-2 remains unresolved. Needs evidence. {step}"),
             ]
         );
         let causes = [
@@ -2326,6 +2327,56 @@ mod tests {
             [
                 format!("  CVE-1, CVE-2: Needs release evidence. {step}"),
                 "  CVE-3: Needs release evidence. Check the fix history.".to_owned(),
+            ]
+        );
+    }
+
+    /// Mirrors the TypeScript test: MCP labels guidance only with IDs it does
+    /// not already name.
+    #[test]
+    fn compact_mcp_label_names_only_ids_the_guidance_does_not() {
+        let step = "Check the publisher's affected releases.";
+        let diverged =
+            |id: &str, message: &str| gap("diverged_git_fix_boundary", message, step, Some(id));
+        let mcp =
+            |gaps: &[VulnerabilityCoverageGap]| compact_coverage_gaps(gaps, false)[1..].to_vec();
+        // The message names its advisory, so a label would repeat it.
+        assert_eq!(
+            mcp(&[diverged(
+                "CVE-2020-14212",
+                "A Git scope for CVE-2020-14212 remains unresolved."
+            )]),
+            [format!(
+                "  A Git scope for CVE-2020-14212 remains unresolved. {step}"
+            )]
+        );
+        // A longer ID that merely contains the advisory ID does not name it.
+        assert_eq!(
+            mcp(&[diverged(
+                "CVE-2024-1000",
+                "A Git scope for CVE-2024-10001 remains unresolved."
+            )]),
+            [format!(
+                "  CVE-2024-1000: A Git scope for CVE-2024-10001 remains unresolved. {step}"
+            )]
+        );
+        // A group keeps its label unless the guidance names every ID in it.
+        let shared = "The fix for CVE-1 is on another path.";
+        assert_eq!(
+            mcp(&[diverged("CVE-1", shared), diverged("CVE-2", shared)]),
+            [format!("  CVE-1, CVE-2: {shared} {step}")]
+        );
+        let both = "CVE-1 and CVE-2 share a fix on another path.";
+        assert_eq!(
+            mcp(&[diverged("CVE-1", both), diverged("CVE-2", both)]),
+            [format!("  {both} {step}")]
+        );
+        // The CLI never labels guidance; its lookup row names the IDs.
+        assert_eq!(
+            compact_coverage_gaps(&[diverged("CVE-1", "The fix is on another path.")], true)[1..],
+            [
+                format!("  The fix is on another path. {step}"),
+                "  Details: githits vulns CVE-1".to_owned(),
             ]
         );
     }
