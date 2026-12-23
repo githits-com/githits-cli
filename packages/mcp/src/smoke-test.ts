@@ -252,7 +252,7 @@ function assertTransitiveVulnerabilityText(
   if (text.includes("... (+")) {
     assert(
       text.includes("use verbose=true or format=json"),
-      `${context}: capped transitive output missing MCP-native hint`,
+      `${context}: truncated output missing MCP-native hint`,
     );
   }
 }

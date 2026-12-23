@@ -329,8 +329,6 @@ export interface BuildVulnerabilitiesPayloadOptions {
   compactJson?: boolean;
 }
 
-export const DEFAULT_ADVISORY_CAP = 5;
-
 /**
  * Build the lean envelope from a validated {@link VulnerabilityReport}.
  * Pure, deterministic — no clock, no env reads.
@@ -3827,31 +3825,12 @@ function compareTransitiveTextRows(
   );
 }
 
+/** Every surface lists every selected transitive row. */
 function formatTransitiveRows(
   rows: TransitiveTextRow[],
   options: FormatTransitiveAuditOptions,
 ): string[] {
-  const shownRows =
-    options.verbose || options.surface === "cli"
-      ? rows
-      : rows.slice(0, DEFAULT_ADVISORY_CAP);
-  const lines: string[] = [];
-  for (const row of shownRows) {
-    lines.push(...formatTransitiveOccurrence(row, options));
-  }
-
-  const hidden = rows.length - shownRows.length;
-  if (hidden > 0) {
-    const hint =
-      options.surface === "mcp" ? "use verbose=true or format=json" : "use -v";
-    lines.push(
-      ...wrapFreeText(
-        `... (+${hidden} more; ${hint})`,
-        normaliseTerminalWidth(options.terminalWidth),
-      ).map((line) => dim(line, options.useColors)),
-    );
-  }
-  return lines;
+  return rows.flatMap((row) => formatTransitiveOccurrence(row, options));
 }
 
 function formatTransitiveOccurrence(

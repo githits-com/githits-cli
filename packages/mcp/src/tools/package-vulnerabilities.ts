@@ -86,7 +86,7 @@ const schema: ZodRawShape = {
     .boolean()
     .optional()
     .describe(
-      "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding evidence and every transitive row. Use details=true for full OSV source reports.",
+      "Expand bundled evidence and coverage gaps in text or JSON; in text, also show full finding and transitive evidence. Use details=true for full OSV source reports.",
     ),
   format: z
     .enum(["text", "json"])
@@ -105,7 +105,7 @@ export const DESCRIPTION_BASE: string =
   "Supports npm, PyPI, Hex, Crates, NuGet, Maven, vcpkg, Packagist, RubyGems, Go, Swift, and Pub. vcpkg advisory coverage is partial. For vcpkg build checks, use targets without advisory_scope. Compare upstream advisory prerequisites with local build records. A Git match alone cannot establish build exposure. Zig is unsupported. " +
   "Returns identifiers/aliases (CVEs when available), severity, affected ranges and fixes; malicious advisories are separate. " +
   "Use details:true for full advisory text and source metadata from OSV on selected direct advisories. " +
-  "Default text lists every selected finding compactly and caps only transitive rows; `verbose:true` adds full evidence and every transitive row. " +
+  "Default text lists every selected finding and transitive row compactly; `verbose:true` adds full evidence. " +
   "Transitive evidence is opt-in and adds graph-analysis cost; see `include_transitive` for scope and filter limits.";
 
 export const DESCRIPTION: string = `${DESCRIPTION_BASE}\n\n${PKG_VULNS_GUARDRAIL}`;

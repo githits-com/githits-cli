@@ -813,11 +813,9 @@ When a new tool lands with both MCP and CLI surfaces:
 - **Filter boundary and surface text.** `min_severity` / `--severity` applies
   to both direct and transitive evidence, as does `advisory_scope` / `--scope`.
   `include_withdrawn` / `--include-withdrawn` applies only to direct package
-  rows; transitive withdrawn advisories remain excluded. CLI compact text shows
-  every selected direct and transitive row, while MCP compact text shows at most
-  five rows and uses `use verbose=true or format=json` when rows are hidden.
-  Verbose text adds detail without changing CLI row completeness and shows all
-  MCP rows. Both surfaces use "non-affecting" in scope labels, headlines and
+  rows; transitive withdrawn advisories remain excluded. CLI and MCP compact
+  text show every selected direct and transitive row. Verbose text adds detail
+  without changing row completeness. Both surfaces use "non-affecting" in scope labels, headlines and
   occurrence badges, with unchanged JSON field names and scope values. Package
   count lines sort by registry then name, like JSON rows. The parity test
   deep-compares equivalent direct and transitive JSON payloads and checks

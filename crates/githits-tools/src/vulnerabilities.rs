@@ -41,8 +41,6 @@ pub struct VulnerabilityInput {
     pub format: Format,
 }
 
-const MCP_PREVIEW: u16 = 5;
-
 pub struct VulnerabilityQuery {
     target: Target,
     scope: Option<VulnerabilityScope>,
@@ -52,7 +50,6 @@ pub struct VulnerabilityQuery {
     details: bool,
     json_output: bool,
     include_transitive: bool,
-    compact_mcp: bool,
 }
 
 struct RelatedAdvisories {
@@ -128,9 +125,6 @@ impl VulnerabilityInput {
             details: self.details == Some(true),
             verbose: self.verbose == Some(true),
             include_transitive: self.include_transitive == Some(true),
-            compact_mcp: syntax == VulnerabilitySyntax::Mcp
-                && self.format == Format::Text
-                && self.verbose != Some(true),
             json_output: self.format == Format::Json,
         })
     }
@@ -184,8 +178,7 @@ impl VulnerabilityQuery {
             name: &self.target.name,
             version: self.target.version.as_deref(),
             fields: &fields,
-            transitive_advisory_limit: (self.include_transitive && self.compact_mcp)
-                .then_some(MCP_PREVIEW),
+            transitive_advisory_limit: None,
             scope: self.scope,
             min_severity: self.min_severity,
             include_withdrawn: self.include_withdrawn,

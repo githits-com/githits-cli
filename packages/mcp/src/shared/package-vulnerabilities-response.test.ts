@@ -1188,30 +1188,29 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     );
   });
 
-  it("keeps CLI compact transitive rows complete while MCP compact remains capped", () => {
-    const cli = formatPackageVulnerabilitiesTerminal(
-      transitiveVulnerabilityFixture(),
-      { useColors: false, surface: "cli", terminalWidth: 120 },
-    );
-    expect(cli).toContain("GHSA-body-mal");
-    expect(cli).toContain("GHSA-accept-critical");
-    expect(cli).toContain("GHSA-body-high");
-    expect(cli).toContain("GHSA-zeta-medium");
-    expect(cli).toContain("GHSA-accept-low");
-    expect(cli).toContain("GHSA-zeta-low");
-    expect(cli).toContain("No score body-parser issue");
-    expect(cli).not.toContain("... (+2 more; use -v)");
-
-    const mcp = formatPackageVulnerabilitiesTerminal(
-      transitiveVulnerabilityFixture(),
-      { useColors: false, surface: "mcp", terminalWidth: 120 },
-    );
-    expect(mcp).not.toContain("No score body-parser issue");
-    expect(mcp).toContain("... (+2 more; use verbose=true or format=json)");
-    expect(mcp).not.toContain("use -v");
+  it("lists every compact transitive row on both surfaces", () => {
+    const ids = [
+      "GHSA-body-mal",
+      "GHSA-accept-critical",
+      "GHSA-body-high",
+      "GHSA-zeta-medium",
+      "GHSA-accept-low",
+      "GHSA-zeta-low",
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const output = formatPackageVulnerabilitiesTerminal(
+        transitiveVulnerabilityFixture(),
+        { useColors: false, surface, terminalWidth: 120 },
+      );
+      // More than five rows: none is hidden behind a verbose hint.
+      for (const id of ids) expect(output).toContain(id);
+      expect(output).toContain("No score body-parser issue");
+      expect(output).not.toContain("more; use verbose=true or format=json");
+      expect(output).not.toContain("more; use -v");
+    }
   });
 
-  it("wraps mixed-severity breakdowns and capped-row hints at narrow widths", () => {
+  it("wraps mixed-severity breakdowns at narrow widths", () => {
     const output = formatPackageVulnerabilitiesTerminal(
       transitiveVulnerabilityFixture(),
       { useColors: false, surface: "mcp", terminalWidth: 20 },
@@ -1224,20 +1223,6 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     );
     expect(breakdownLines.length).toBeGreaterThan(1);
     expect(breakdownLines.every((line) => line.length <= 20)).toBe(true);
-
-    const hintIndex = sectionLines.findIndex((line) =>
-      line.startsWith("... (+2"),
-    );
-    expect(hintIndex).toBeGreaterThan(-1);
-    const hintLines = sectionLines
-      .slice(hintIndex)
-      .join("\n")
-      .split("\n\n")[0]!
-      .split("\n");
-    expect(hintLines.every((line) => line.length <= 20)).toBe(true);
-    expect(hintLines.join(" ").replace(/\s+/g, " ")).toContain(
-      "... (+2 more; use verbose=true or format=json)",
-    );
   });
 
   it("shows every transitive occurrence and verbose fixes, aliases, and missing-fix evidence", () => {

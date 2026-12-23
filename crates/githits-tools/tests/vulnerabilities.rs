@@ -1498,12 +1498,12 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
     let mut second = page(&[row("other")], 2, None, false);
     second["filters"]["include_bundled_only_findings"] = Value::Null;
     second["vulnerabilities"]["related"] = second["vulnerabilities"]["advisories"].take();
-    for (syntax, format, verbose, limit) in [
-        (Mcp, Format::Text, false, Some(5)),
-        (Mcp, Format::Text, true, None),
-        (Cli, Format::Text, false, None),
-        (Cli, Format::Json, false, None),
-        (Mcp, Format::Json, false, None),
+    for (syntax, format, verbose) in [
+        (Mcp, Format::Text, false),
+        (Mcp, Format::Text, true),
+        (Cli, Format::Text, false),
+        (Cli, Format::Json, false),
+        (Mcp, Format::Json, false),
     ] {
         let api = Fixture::new([Ok(first.clone()), Ok(second.clone())]);
         let mut args = input("npm:fixture", format);
@@ -1526,8 +1526,8 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
                 Evidence
             ]
         );
-        assert_eq!(calls[0].transitive_limit, limit);
-        // Every surface loads every Related page; only transitive rows are capped.
+        // Every surface asks for every transitive row and loads every Related page.
+        assert_eq!(calls[0].transitive_limit, None);
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[1].fields, [Related, VulnerabilityGroup::Evidence]);
         assert_eq!(calls[1].transitive_limit, None);
@@ -1559,12 +1559,9 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         assert!(!text.contains("future_Reason"));
         assert!(text.contains("other"), "{text}");
         assert!(!text.contains("Related advisories. Use"));
-        assert_eq!(text.contains("Showing 5 of 13"), limit.is_none());
-        assert_eq!(
-            text.contains("... (+8 more; use verbose=true or format=json)"),
-            limit.is_some()
-        );
-        assert_eq!(text.contains("verbose=true"), limit.is_some());
+        // Only the service's dependency-list cap can leave rows out.
+        assert!(text.contains("Showing 5 of 13"), "{text}");
+        assert!(!text.contains("more; use verbose=true or format=json"));
         assert!(text.contains("matched         <1.2.0"));
         assert!(text.contains("nearest fix     1.20.3"));
         // Dependency titles take their own row under the coordinate.
@@ -1600,19 +1597,50 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
 }
 
 #[tokio::test]
-async fn source_details_keep_the_dependency_preview_on_mcp() {
+async fn compact_mcp_lists_every_transitive_row() {
+    use githits_tools::{VulnerabilitySyntax::Mcp, VulnerabilityTextOptions};
     let mut first = page(&[], 0, None, false);
     summary(&mut first, 0, &[]);
-    let api = Fixture::new([Ok(first)]);
-    let mut args = input("npm:fixture", Format::Text);
-    args.include_transitive = Some(true);
-    args.details = Some(true);
-    args.prepare_for(githits_tools::VulnerabilitySyntax::Mcp)
-        .unwrap()
-        .run(&api)
-        .await
-        .unwrap();
-    assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, Some(5));
+    let ids: Vec<_> = (0..7).map(|id| format!("GHSA-dep-{id}")).collect();
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":9,"affected_package_count":1,"affected_finding_count":7,
+        "non_affecting_finding_count":0,"unknown_finding_count":0,
+        "advisories":{"total_count":7,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":7,"medium":0,"low":0,"unrated":0},
+            "entries":ids.iter().map(|id|json!({
+                "registry":"npm","name":"dep","version":"1.0.0","osv_id":id,
+                "summary":"Dependency title","severity_score":7.5,"severity_type":"CVSS_V3",
+                "assessment_status":"affected","assessment_reasons":[],
+                "matched_affected_version_ranges":["<1.2.0"],"fixed_in_versions":["1.2.0"],
+                "nearest_fixed_version":"1.2.0","higher_fixed_versions":["1.2.0"],
+                "advisory_publications":[]
+            })).collect::<Vec<_>>()}
+    });
+    for details in [false, true] {
+        let api = Fixture::new([Ok(first.clone())]);
+        let mut args = input("npm:fixture", Format::Text);
+        args.include_transitive = Some(true);
+        args.details = Some(details);
+        let outcome = args.prepare_for(Mcp).unwrap().run(&api).await.unwrap();
+        // The request asks for every row; no display cap hides the sixth and seventh.
+        assert_eq!(api.calls.lock().unwrap()[0].transitive_limit, None);
+        if details {
+            continue;
+        }
+        let text = outcome.text(VulnerabilityTextOptions {
+            syntax: Mcp,
+            verbose: false,
+            color: false,
+            width: 80,
+        });
+        for id in &ids {
+            assert!(text.contains(id.as_str()), "{text}");
+        }
+        assert!(
+            !text.contains("more; use verbose=true or format=json"),
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -941,10 +941,8 @@ Occurrence-specific `matchedAffectedVersionRanges` and
 The service performs one field-minimal query after direct pagination using the
 resolved root version and fails closed on malformed identity/count/fix evidence;
 there is no graph payload, occurrence cap, or partial direct-only fallback.
-CLI compact text renders every selected transitive row and has no advisory-row
-cap. MCP compact text renders at most five selected rows and ends with the
-MCP-native `use verbose=true or format=json` hint when rows are hidden; verbose
-text renders every row. For transitive verbose text, detail labels align beneath
+CLI and MCP compact text render every selected transitive row; there is no
+advisory-row cap, and verbose text adds detail. For transitive verbose text, detail labels align beneath
 the package coordinate. Affected rows show `matched`, `nearest fix`, and only
 non-redundant `higher fixes`, then verbose aliases. Non-affecting verbose rows show
 advisory-wide `advisory ranges`, `advisory fixes`, and aliases without implying

@@ -62,10 +62,11 @@ describe("createPackageVulnerabilitiesTool — metadata", () => {
     expect(tool.description).toContain("vcpkg advisory coverage is partial.");
     expect(tool.description).toContain("Zig is unsupported.");
     expect(tool.description).toContain("source-reported fixes");
-    // Default text lists every finding; only transitive rows are capped.
+    // Default text lists every finding and transitive row; nothing is capped.
     expect(tool.description).toContain(
-      "Default text lists every selected finding compactly and caps only transitive rows",
+      "Default text lists every selected finding and transitive row compactly",
     );
+    expect(tool.description).not.toContain("caps");
     expect(tool.description).not.toContain("Default text is capped");
     expect(tool.description).toContain(
       "Compare upstream advisory prerequisites with local build records.",

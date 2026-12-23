@@ -1842,7 +1842,7 @@ function smokeResponse(
             "  high  qs@6.5.2  GHSA-qs\n" +
             "  high  path-to-regexp@0.1.12  GHSA-path\n" +
             "  high  set-function-length@1.2.2  GHSA-set-length\n" +
-            "... (+1 more; use verbose=true or format=json)",
+            "  high  send@0.18.0  GHSA-send",
         );
       }
       if (args.min_severity === "high") {
