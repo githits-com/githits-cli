@@ -163,6 +163,9 @@ describe("advisory naming", () => {
     ["CVE-2024-10001 — The range is invalid.", false],
     [`X${id} and ${id}_b.`, false],
     [`CVE-2024-10001 and ${id} differ.`, true],
+    [`${id}\u{1D7D9} — The range is invalid.`, false],
+    [`\u{1D7D9}${id} — The range is invalid.`, false],
+    [`\u{1F600}${id} — The range is invalid.`, true],
   ])(
     "names the advisory beside %p unless it is already named",
     (message, named) => {
@@ -181,4 +184,17 @@ describe("advisory naming", () => {
       );
     },
   );
+});
+
+it("treats an empty advisory ID as absent", () => {
+  const gap = {
+    reason: "invalid_range",
+    advisoryId: "",
+    message: "The range is invalid.",
+    nextStep: "Check it.",
+  };
+  expect(advisoryGapMessage(gap)).toBe("The range is invalid.");
+  expect(formatVerboseCoverageGaps([gap], true)).toEqual([
+    "invalid_range: The range is invalid. Check it.",
+  ]);
 });

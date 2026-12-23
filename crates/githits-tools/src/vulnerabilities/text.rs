@@ -509,7 +509,7 @@ impl VulnerabilityOutcome {
             let mut recovery = Vec::new();
             for gap in &self.summary.coverage_gaps {
                 lines.push(prose(&advisory_gap_message(gap)));
-                if let Some(id) = gap.advisory_id.as_deref() {
+                if let Some(id) = gap.advisory_id.as_deref().filter(|id| !id.is_empty()) {
                     lines.extend(lookup_line(
                         &[id],
                         options.syntax == VulnerabilitySyntax::Cli,
@@ -1545,7 +1545,9 @@ pub(crate) fn mentions_advisory_id(text: &str, id: &str) -> bool {
 /// advisory when the message does not.
 pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
     match gap.advisory_id.as_deref() {
-        Some(id) if !mentions_advisory_id(&gap.message, id) => format!("{id} — {}", gap.message),
+        Some(id) if !id.is_empty() && !mentions_advisory_id(&gap.message, id) => {
+            format!("{id} — {}", gap.message)
+        }
         _ => gap.message.clone(),
     }
 }
@@ -1756,7 +1758,7 @@ pub(super) fn verbose_coverage_gaps(
         let subject = gap
             .advisory_id
             .as_ref()
-            .filter(|id| !mentions_advisory_id(&gap.message, id))
+            .filter(|id| !id.is_empty() && !mentions_advisory_id(&gap.message, id))
             .map_or_else(String::new, |id| format!("{id}. "));
         lines.push(format!(
             "{}: {subject}{} {}",
@@ -1765,7 +1767,12 @@ pub(super) fn verbose_coverage_gaps(
         if let Some(retry) = &gap.retry_at {
             lines.push(format!("Scheduled retry: {retry}"));
         }
-        let ids: Vec<_> = gap.advisory_id.as_deref().into_iter().collect();
+        let ids: Vec<_> = gap
+            .advisory_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .into_iter()
+            .collect();
         lines.extend(lookup_line(&ids, lookup, "", usize::MAX));
     }
     lines
@@ -2257,6 +2264,9 @@ mod tests {
             ("CVE-2024-10001 — The range is invalid.", false),
             ("XCVE-2024-1000 and CVE-2024-1000_b.", false),
             ("CVE-2024-10001 and CVE-2024-1000 differ.", true),
+            ("CVE-2024-1000\u{1D7D9} — The range is invalid.", false),
+            ("\u{1D7D9}CVE-2024-1000 — The range is invalid.", false),
+            ("\u{1F600}CVE-2024-1000 — The range is invalid.", true),
         ] {
             assert_eq!(
                 mentions_advisory_id(message, "CVE-2024-1000"),
@@ -2276,6 +2286,22 @@ mod tests {
                 !named
             );
         }
+    }
+
+    /// Mirrors TypeScript: an empty advisory ID is treated as absent.
+    #[test]
+    fn empty_advisory_id_adds_no_subject_or_lookup() {
+        let gap = gap(
+            "invalid_range",
+            "The range is invalid.",
+            "Check it.",
+            Some(""),
+        );
+        assert_eq!(advisory_gap_message(&gap), "The range is invalid.");
+        assert_eq!(
+            verbose_coverage_gaps(&[gap], true),
+            ["invalid_range: The range is invalid. Check it."]
+        );
     }
 
     #[test]

@@ -49,8 +49,10 @@ const ID_CHARACTER = /[\p{L}\p{N}_-]/u;
 export function mentionsAdvisoryId(text: string, id: string): boolean {
   if (!id) return false;
   for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
-    const before = text.slice(0, at).at(-1) ?? "";
-    const after = text.slice(at + id.length).at(0) ?? "";
+    // Whole code points, so a supplementary-plane digit still touches the ID.
+    const before = Array.from(text.slice(Math.max(0, at - 2), at)).at(-1) ?? "";
+    const next = text.codePointAt(at + id.length);
+    const after = next === undefined ? "" : String.fromCodePoint(next);
     if (!ID_CHARACTER.test(before) && !ID_CHARACTER.test(after)) return true;
   }
   return false;
