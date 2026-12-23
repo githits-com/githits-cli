@@ -458,6 +458,51 @@ describe("detection configuration", () => {
     expect(paths).toEqual(["/home/test/.codeium/windsurf"]);
   });
 
+  it("uses Cline and editor overrides with Windows path semantics", async () => {
+    await withTestPlatform("win32", () => {
+      const fs = createPlatformMockFileSystemService("win32");
+      const config = (id: string): string | undefined =>
+        getConfigFileSteps(
+          getAgentSetupConfig(
+            getAgentDefinition(agentDefinitions, id),
+            fs,
+            "user",
+          ),
+        )[0]?.configPath;
+      process.env.CLINE_DIR = "profile";
+      process.env.CLINE_DATA_DIR = " data ";
+      process.env.CLINE_MCP_SETTINGS_PATH = "  ";
+      process.env.VSCODE_CWD = "launcher";
+      process.env.VSCODE_APPDATA = "editors";
+      expect(config("cline")).toBe(
+        win32.join(fs.getCwd(), "data", "settings", "cline_mcp_settings.json"),
+      );
+      expect(config("vscode-insiders")).toBe(
+        win32.join(
+          fs.getCwd(),
+          "launcher",
+          "editors",
+          "Code - Insiders",
+          "User",
+          "mcp.json",
+        ),
+      );
+      process.env.CLINE_MCP_SETTINGS_PATH = "override.json";
+      process.env.VSCODE_PORTABLE = "portable";
+      expect(config("cline")).toBe(win32.join(fs.getCwd(), "override.json"));
+      expect(config("vscode")).toBe(
+        win32.join(
+          fs.getCwd(),
+          "launcher",
+          "portable",
+          "user-data",
+          "User",
+          "mcp.json",
+        ),
+      );
+    });
+  });
+
   it("cline uses ~/.cline/", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
@@ -4811,6 +4856,83 @@ it("keeps unsupported project rows on one 80-column line", () => {
 });
 
 describe("agent availability without MCP probes", () => {
+  it.each([
+    ["Visual Studio Code 1.151.0", "--user-data-dir", true],
+    ["Visual Studio Code 1.151.0", "--folder-uri", false],
+    ["Code - OSS 1.151.0", "--user-data-dir", false],
+    ["Visual Studio Code - Insiders 1.152.0-insider", "--user-data-dir", false],
+  ] as const)(
+    "checks the desktop product and options for %s %s",
+    async (banner, option, expected) => {
+      const exec = createMockExecService({
+        exec: mock(async () => ({
+          exitCode: 0,
+          stdout: `${banner}\r\n  ${option} <dir>\r\n`,
+          stderr: "",
+        })),
+      });
+      const editor = getAgentDefinition(agentDefinitions, "vscode");
+      expect(await editor.detectBinary?.(exec)).toBe(expected);
+      expect(exec.exec).toHaveBeenCalledWith(
+        "code",
+        ["--help"],
+        expect.objectContaining({
+          cwd:
+            process.platform === "win32"
+              ? process.env.SystemRoot || "C:\\Windows"
+              : "/",
+        }),
+      );
+    },
+  );
+  it("recognizes desktop Insiders help", async () => {
+    const exec = createMockExecService({
+      exec: mock(async () => ({
+        exitCode: 0,
+        stdout:
+          "Visual Studio Code - Insiders 1.152.0-insider\n  --user-data-dir <dir>",
+        stderr: "",
+      })),
+    });
+    const editor = getAgentDefinition(agentDefinitions, "vscode-insiders");
+    expect(await editor.detectBinary?.(exec)).toBe(true);
+  });
+
+  it("skips launcher probes for missing portable directories", async () => {
+    process.env.VSCODE_PORTABLE = "missing";
+    const fs = createMockFileSystemService({
+      isDirectory: mock(async () => false),
+    });
+    const exec = createMockExecService();
+    const editor = getAgentDefinition(agentDefinitions, "vscode");
+    expect((await detectAgentAvailability(editor, fs, exec)).detected).toBe(
+      false,
+    );
+    expect(exec.exec).not.toHaveBeenCalled();
+  });
+
+  it.each(["WSL_DISTRO_NAME", "WSL_INTEROP"])(
+    "uses existing profiles only under %s without launching VS Code",
+    async (key) => {
+      await withTestPlatform("linux", async () => {
+        process.env[key] = "present";
+        const exec = createMockExecService();
+        for (const id of ["vscode", "vscode-insiders"]) {
+          const editor = getAgentDefinition(agentDefinitions, id);
+          for (const exists of [true, false]) {
+            const fs = createMockFileSystemService({
+              isDirectory: mock(async () => exists),
+            });
+            expect(
+              (await detectAgentAvailability(editor, fs, exec)).detected,
+            ).toBe(exists);
+          }
+        }
+        expect(exec.exec).not.toHaveBeenCalled();
+      });
+    },
+  );
+
   for (const detectionMethod of ["binary", "path", "hybrid"] as const) {
     it(`detects ${detectionMethod} availability without resolving setup`, async () => {
       const fs = createMockFileSystemService({

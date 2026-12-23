@@ -1094,7 +1094,9 @@ describe("MCP guidance consent", () => {
         (choice) => choice.name,
       );
 
-      expect(labels).toEqual([scope.name === "user" ? "Cline" : "Claude Code"]);
+      expect(labels).toEqual([
+        scope.name === "user" ? "Cline CLI" : "Claude Code",
+      ]);
       expect(JSON.parse(f.files[scope.configPath]!).mcpServers.GitHits).toEqual(
         scope.expectedMcp,
       );
@@ -1114,7 +1116,7 @@ describe("MCP guidance consent", () => {
       expectGuidancePrompt(f, scope.name);
       expect(output).toContain("Nothing to change");
       expect(output).toContain(
-        scope.name === "user" ? "Cline unchanged" : "Claude Code unchanged",
+        scope.name === "user" ? "Cline CLI unchanged" : "Claude Code unchanged",
       );
       expect(output).toContain("TROUBLESHOOTING.md");
       expect(f.files).toEqual({ [scope.configPath]: initial });
@@ -1535,7 +1537,7 @@ describe("remote next-step disclosures", () => {
       "Hosted GitHits MCP: https://mcp.githits.com. Each agent manages its own sign-in.",
     );
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output).not.toContain(
       "Open a new agent session and verify that GitHits tools are available.",
@@ -1566,7 +1568,7 @@ describe("staged mixed host auth disclosures", () => {
 
     expect(output).toContain("TROUBLESHOOTING.md");
     expect(output).toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output.split("TROUBLESHOOTING.md")).toHaveLength(2);
     expect(output).toContain(
@@ -1773,8 +1775,8 @@ describe("manual handoff completion reporting", () => {
           })
         ).replace(/\s+/g, " ");
         expect(output).toContain(CLAUDE_DIRECTORY_URL);
-        expect(output).not.toContain("Open Cline's MCP settings");
-        expect(output).not.toContain("Cline unchanged");
+        expect(output).not.toContain("Run `cline mcp`");
+        expect(output).not.toContain("Cline CLI unchanged");
         expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
         expect(f.createLoginDeps).not.toHaveBeenCalled();
       });
@@ -1788,7 +1790,7 @@ describe("manual handoff completion reporting", () => {
     const output = (await f.run({})).replace(/\s+/g, " ");
     expect(output).toContain(CLAUDE_DIRECTORY_URL);
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(f.fs.writeFile).not.toHaveBeenCalled();
@@ -1816,7 +1818,7 @@ describe("manual handoff completion reporting", () => {
       " ",
     );
     expect(output).not.toContain(
-      "Open Cline's MCP settings and use Authenticate/Authorize for GitHits.",
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     );
     expect(output).not.toContain("OpenCode:");
     expect(f.fs.atomicWriteFile).not.toHaveBeenCalled();
@@ -1842,7 +1844,7 @@ describe("manual handoff completion reporting", () => {
       ),
     ).toHaveLength(1);
     expect(output.split("TROUBLESHOOTING.md")).toHaveLength(2);
-    expect(output).toContain("Open Cline's MCP settings");
+    expect(output).toContain("Run `cline mcp`");
     expect(output).toContain("Open Windsurf's MCP settings");
     expect(output).toContain("opencode mcp auth GitHits");
     await f.run({

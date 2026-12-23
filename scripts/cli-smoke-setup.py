@@ -1342,7 +1342,7 @@ path.write_text(json.dumps({"mcpServers":servers}))
                 if structured and scenario == "blocked":
                     assert json.loads(left[1])["auth"]["status"] == "managed_by_cursor"
                 if scenario == "unchanged-cursor":
-                    failure = "Cline and Kiro were not set up." if "kiro" in ids else "Cline was not set up."
+                    failure = "Cline CLI and Kiro were not set up." if "kiro" in ids else "Cline CLI was not set up."
                     assert failure in left[1]
                     if structured:
                         result = json.loads(left[1])

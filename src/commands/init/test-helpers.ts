@@ -3,6 +3,13 @@ export function isolateInitHomes(): () => void {
   const saved = new Map<string, string | undefined>();
   for (const key of [
     "CLINE_MCP_SETTINGS_PATH",
+    "CLINE_DATA_DIR",
+    "CLINE_DIR",
+    "VSCODE_APPDATA",
+    "VSCODE_PORTABLE",
+    "VSCODE_CWD",
+    "WSL_DISTRO_NAME",
+    "WSL_INTEROP",
     "CODEX_HOME",
     "COPILOT_HOME",
     "GEMINI_CLI_HOME",

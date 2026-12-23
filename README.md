@@ -119,6 +119,16 @@ For native Copilot configuration, choose **GitHub Copilot CLI**. It uses
 the [portable configuration shared with VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 The VS Code and Insiders choices manage their separate editor profiles.
 Select only the route you need to avoid registering GitHits twice.
+In WSL, setup detects existing Linux editor profiles only. Run setup in
+Windows to configure a Windows editor.
+If you use both installed and portable editions, run setup with
+`VSCODE_PORTABLE` set only when targeting the portable profile.
+
+For **Cline CLI**, use `cline mcp` and choose **Authorize OAuth** for GitHits
+after hosted setup. For the [Cline editor extension](https://docs.cline.bot/mcp/mcp-overview),
+open **MCP Servers > Configure > Configure MCP Servers** to find its active
+file. If it differs from the CLI file, set `CLINE_MCP_SETTINGS_PATH` to that
+file for setup and removal. Authenticate in the client you use.
 
 After setup, open your coding agent and work normally. Many agents call GitHits
 when they need source-backed context. If your agent starts guessing, prompt it

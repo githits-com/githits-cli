@@ -12,7 +12,9 @@ import {
 import { hasCodexGitHitsPlugin } from "./codex-plugin.js";
 import {
   getAppDataPath,
+  getClinePath,
   getCodexHome,
+  getVSCodeHome,
   getXdgAgentHome,
   getZedHome,
 } from "./config-homes.js";
@@ -450,19 +452,13 @@ function userPath(fs: FileSystemService, template: string): string {
           )
         : fs.joinPath(fs.getHomeDir(), ".copilot");
       break;
+    case "cline":
     case "clineSettings":
-      root = process.env.CLINE_MCP_SETTINGS_PATH
-        ? (process.platform === "win32" ? win32 : posix).resolve(
-            fs.getCwd(),
-            process.env.CLINE_MCP_SETTINGS_PATH,
-          )
-        : fs.joinPath(
-            fs.getHomeDir(),
-            ".cline",
-            "data",
-            "settings",
-            "cline_mcp_settings.json",
-          );
+      root = getClinePath(fs, base);
+      break;
+    case "vscode":
+    case "vscodeInsiders":
+      root = getVSCodeHome(fs, base === "vscodeInsiders");
       break;
     case "opencode":
     case "kilo":
@@ -1062,6 +1058,18 @@ function piSetup(
   };
 }
 
+// The remote launcher has the same version output but omits --user-data-dir.
+function isVSCodeDesktop(help: string, insiders: boolean): boolean {
+  const [header, ...lines] = help.split(/\r?\n/);
+  const edition = insiders
+    ? /^Visual Studio Code - Insiders \d+\.\d+\.\d+-insider$/
+    : /^Visual Studio Code \d+\.\d+\.\d+$/;
+  return (
+    edition.test(header?.trim() ?? "") &&
+    lines.some((line) => /^\s*--user-data-dir(?:\s|$)/.test(line))
+  );
+}
+
 function availability(
   host: HostSpec,
 ): Pick<
@@ -1077,10 +1085,12 @@ function availability(
   };
   if (paths)
     result.detectPaths = (fs) =>
-      [
-        ...paths,
-        ...(process.platform === "win32" ? (host.windowsPaths ?? []) : []),
-      ].map((path) => userPath(fs, path));
+      host.probe === "vscode" && process.env.VSCODE_PORTABLE
+        ? []
+        : [
+            ...paths,
+            ...(process.platform === "win32" ? (host.windowsPaths ?? []) : []),
+          ].map((path) => userPath(fs, path));
   if (!binary) return result;
   if (host.probe === "global") result.detectCommand = detectPiExecutable;
   else if (alternative && !paths)
@@ -1091,6 +1101,29 @@ function availability(
     };
   else
     result.detectBinary = async (exec) => {
+      if (host.probe === "vscode") {
+        // Under WSL even --help can start installing VS Code Server.
+        if (
+          process.platform === "linux" &&
+          (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP)
+        )
+          return false;
+        // cmd.exe searches the working directory before PATH. Never run
+        // a launcher's help probe from the checkout being configured.
+        const help = await exec
+          .exec(binary, ["--help"], {
+            cwd:
+              process.platform === "win32"
+                ? process.env.SystemRoot || "C:\\Windows"
+                : "/",
+            timeoutMs: BINARY_LOOKUP_TIMEOUT_MS,
+          })
+          .catch(() => undefined);
+        return (
+          help?.exitCode === 0 &&
+          isVSCodeDesktop(help.stdout, binary === "code-insiders")
+        );
+      }
       if (!(await isExecutableAvailable(exec, binary))) {
         if (!alternative || !(await isExecutableAvailable(exec, alternative)))
           return false;
@@ -1296,6 +1329,17 @@ export async function detectAgentAvailability(
       }
     }
   } else if (agent.detectionMethod === "hybrid") {
+    // Avoid starting the editor launcher when its profile already exists.
+    const editor = hosts[agent.id as keyof typeof hosts]?.probe === "vscode";
+    if (editor && agent.detectPaths) {
+      if (process.env.VSCODE_PORTABLE) {
+        const portable = fs.getDirname(getVSCodeHome(fs, false));
+        if (!(await fs.isDirectory(portable))) return { detected: false };
+      }
+      for (const path of agent.detectPaths(fs)) {
+        if (await fs.isDirectory(path)) return { detected: true };
+      }
+    }
     let binaryDetected = false;
     let pathDetected = false;
 
@@ -1321,7 +1365,7 @@ export async function detectAgentAvailability(
       }
     }
 
-    if (!binaryDetected && agent.detectPaths) {
+    if (!editor && !binaryDetected && agent.detectPaths) {
       const paths = agent.detectPaths(fs);
       for (const path of paths) {
         if (await hasHostDirectory(agent, fs, path)) {
@@ -2030,6 +2074,8 @@ function resolveInitAgent(
   const actions: Record<string, string> = {
     "claude-code": "Open /mcp in Claude Code and authenticate githits.",
     cursor: `${CURSOR_MCP_UI_INSTRUCTION} If you use Cursor CLI, run \`${CURSOR_MCP_LOGIN_COMMAND}\`.`,
+    cline:
+      "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
     devin:
       "Run `devin mcp login GitHits` or sign in from Devin Local MCP settings.",
     "github-copilot-cli":

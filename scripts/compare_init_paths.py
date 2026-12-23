@@ -45,7 +45,8 @@ def compare_init_paths(commands):
             zed = (app / "Zed" if os.name == "nt" else
                    home / (".config" if sys.platform == "darwin" else "xdg") / "zed")
             devin = (app if os.name == "nt" else home / ".config") / "devin"
-            insiders = app / "Code - Insiders"
+            code_root = home / "xdg" if sys.platform == "linux" else app
+            insiders = code_root / "Code - Insiders"
             for directory in (zed, devin, insiders, home / "copilot"):
                 directory.mkdir(parents=True)
             (home / "copilot/config.json").write_text("{}")
@@ -100,6 +101,100 @@ def compare_init_paths(commands):
             assert instructions.read_text().startswith("---\nname: GitHits")
             run("uninstall", "--yes")
             assert not instructions.exists() or "GitHits" not in instructions.read_text()
+
+            # Cline's explicit file wins, then its data directory, then its home.
+            cline_file = env["CLINE_MCP_SETTINGS_PATH"]
+            env.update(CLINE_DIR="  ../profile  ", CLINE_DATA_DIR="../cline-data")
+            cline_setup = ["init", "--install-agents", "cline", "--remote", "--no-guidance", "--json"]
+            for key, path in [("CLINE_MCP_SETTINGS_PATH", Path(cline_file)),
+                              ("CLINE_DATA_DIR", base / "cline-data/settings/cline_mcp_settings.json"),
+                              ("CLINE_DIR", base / "profile/data/settings/cline_mcp_settings.json")]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"mcpServers":{"Keep":{}}}')
+                report = json.loads(run(*cline_setup))
+                assert report["outcomes"][0]["name"] == "Cline CLI"
+                instructions = " ".join(report["remoteAuth"][0]["instructions"])
+                assert "cline mcp" in instructions and "Cline extension" in instructions, report
+                assert url in path.read_text()
+                assert json.loads(run(*cline_setup))["outcomes"][0]["status"] == "already_configured"
+                run("uninstall", "--yes", "--keep-guidance")
+                assert json.loads(path.read_text()) == {"mcpServers": {"Keep": {}}}
+                env[key] = "   "
+            assert not (home / ".cline").exists()
+            env["CLINE_MCP_SETTINGS_PATH"] = cline_file
+
+            # Reject an unrelated code binary, then discover the two editor builds
+            # before either has created a settings directory.
+            env["VSCODE_APPDATA"] = "../editors"
+            code = stub("code")
+            def editor_ids():
+                rows = json.loads(run("init", "--detect-agents", "--remote", "--no-guidance", "--json"))["agents"]
+                return {row["id"] for row in rows if row["id"].startswith("vscode") and row["status"] != "not_detected"}
+
+            assert not editor_ids()
+            def editor_stub(binary, version, desktop=True):
+                header = "@echo off" if os.name == "nt" else "#!/bin/sh"
+                edition = " - Insiders" if version.endswith("-insider") else ""
+                option = "--user-data-dir" if desktop else "--folder-uri"
+                binary.write_text(f"{header}\necho Visual Studio Code{edition} {version}\necho {option}\n")
+
+            # Even asking the Windows shim for help can install a server in WSL.
+            if sys.platform == "linux":
+                preview = stub("code-insiders")
+                for launcher in (code, preview):
+                    launcher.write_text("#!/bin/sh\necho called > \"$HOME/probed\"\n")
+                for key in ("WSL_DISTRO_NAME", "WSL_INTEROP"):
+                    env[key] = "present"
+                    assert not editor_ids()
+                    profile = base / "editors/Code"
+                    profile.mkdir(parents=True)
+                    assert editor_ids() == {"vscode"}
+                    profile.rmdir()
+                    assert not (home / "probed").exists()
+                    del env[key]
+                preview.unlink()
+
+            # Remote launchers can have the same product and version as desktop.
+            editor_stub(code, "1.151.0", desktop=False)
+            assert not editor_ids()
+            checkout_launcher = cwd / code.name
+            editor_stub(checkout_launcher, "1.152.0-insider")
+            checkout_launcher.chmod(0o755)
+            editor_stub(code, "1.151.0")
+            preview = stub("code-insiders")
+            editor_stub(preview, "1.152.0-insider")
+            assert editor_ids() == {"vscode", "vscode-insiders"}
+            checkout_launcher.unlink()
+            run("init", "--install-agents", "vscode,vscode-insiders", "--remote", "--no-guidance")
+            code.unlink()
+            preview.unlink()
+            editor_files = [base / "editors" / product / "User/mcp.json" for product in ("Code", "Code - Insiders")]
+            assert all(url in file.read_text() for file in editor_files)
+            run("uninstall", "--yes", "--keep-guidance")
+            assert all(not file.exists() or url not in file.read_text() for file in editor_files)
+            # Portable user data is common to both products. The directory
+            # alone cannot tell us which edition is installed.
+            env["VSCODE_PORTABLE"] = str(home / "portable")
+            portable = home / "portable/user-data/User/mcp.json"
+            code = stub("code")
+            editor_stub(code, "1.151.0")
+            assert not editor_ids()
+            assert not (home / "portable").exists()
+            portable.parent.mkdir(parents=True)
+            code.unlink()
+            assert not editor_ids()
+            code = stub("code")
+            editor_stub(code, "1.152.0-insider")
+            assert not editor_ids()
+            editor_stub(code, "1.151.0")
+            assert editor_ids() == {"vscode"}
+            run("init", "--install-agents", "vscode", "--local", "--no-guidance")
+            assert json.loads(portable.read_text())["servers"]["GitHits"]["type"] == "stdio"
+            code.unlink()
+            removed = run("uninstall", "--yes", "--keep-guidance")
+            assert b"portable" in removed and b"mcp.json" in removed, removed
+            assert not portable.exists() or "GitHits" not in portable.read_text()
+            del env["VSCODE_PORTABLE"], env["VSCODE_APPDATA"]
 
             # User settings and instructions follow XDG. Keep unrelated guidance intact.
             default_rules = home / ".config/opencode/AGENTS.md"
