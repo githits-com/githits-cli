@@ -1,14 +1,5 @@
 # Open backlog
 
-## Native package license evidence
-
-Before native cutover, close the package license evidence gap. The shared
-`pkg_info` descriptor advertises license evidence, while the native REST
-adapter currently models only the release license string. Verify the public
-API can supply [release evidence](../implementation/tools.md#pkg_info-response-shape)
-and add the native projection and parity checks. Preserve unresolved expressions,
-publisher URLs, pinned reads and verbose-only archive retrieval in ordered batches.
-
 ## Preserve rotated OAuth sessions across credential reads
 
 The cold review of PR #683 found that both clients can lose a rotated refresh
@@ -34,11 +25,10 @@ legacy credential that becomes readable later. The same audit should verify
 the interactive `githits init` non-throwing probe and login's existing-token
 check when the companion registration is absent.
 
-## Validation error recovery after PkgSeer phases 3-4
+## Structured validation error recovery
 
-Deferred from the completed version/ref recovery work in PR #485. Start after
-PkgSeer public-error-catalog phases 3-4 ship and their actual validation shapes
-are verified. The current client behavior is documented in
+Follow up on PR #485 once the API returns stable validation details.
+See the current behavior in
 [version and ref error recovery](../implementation/version-ref-error-recovery.md).
 
 Outcome: consume structured `VALIDATION_ERROR` facts, including `input_path` and
@@ -55,23 +45,14 @@ fields, unknown reasons, CLI/MCP JSON preservation and native guidance. Run the
 affected CLI/MCP smoke suites and targeted agent evals. Grep `target_issues` and
 indexing recovery remain separate contracts.
 
-The CLI ergonomics reorientation after #533 confirms a concrete grep boundary:
-the core error retains GraphQL extensions, but `mapGrepError()` currently drops
-validation `input_path`, `reason` and `expected`. Producer source can attribute
-invalid targets by zero-based `input_path: ["targets", index]`; deployed shape
-availability still needs verification. Preserve validated facts before offering
-conditional `--path`/`--path-prefix` guidance for an attributed extra operand.
-Do not infer paths from error prose or reuse preparation `target_issues` for
-input validation. Existing help-only guidance remains the supported behavior
-until this contract is adopted; do not duplicate it in the Research increment.
+Grep currently drops `input_path`, `reason` and `expected` in
+`mapGrepError()`. Verify the response identifies the affected target
+before suggesting `--path` or `--path-prefix` for an extra operand.
+Do not infer a path from error prose or preparation `target_issues`.
 
 ## Optimize overall tool routing and investigation instructions
 
-User deferred this follow-up until after unified MCP grep adoption on
-2026-10-01. Scope is overall search/grep/read strategy, not an unfinished
-unified-grep implementation.
-
-Evidence: [PR #439 Braintrust run](https://github.com/githits-com/githits-cli/actions/runs/36717422684)
+The [public evaluation for PR #439](https://github.com/githits-com/githits-cli/actions/runs/36717422684)
 had seven successful grep calls with reusable read locators. Source investigation
 still made avoidable reads before locating usages, and mixed-docs runs added
 site scopes despite package-selected hosted docs already being included. Adding
@@ -147,7 +128,7 @@ usage inspection and before/after checks by the caller.
 
 ## MCP output size for large upgrade reviews
 
-On dev, 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
+A test with 30 identical Django 3.2 to 5.2.1 reviews with `changes: "all"` and
 dependency issues returned 41,280 statements. JSON occupied 32,189,853 bytes
 on one stdio line. The MCP client SDK rejected it at its 10 MiB limit, although
 the raw response decoded and matched the CLI. The same request used 25,709
@@ -189,10 +170,12 @@ errors for invalid endpoints. See the [current tool arguments](../implementation
 
 ## Packagist v-prefixed versions
 
-The TypeScript package tools reject a `v` prefix on Packagist versions
-(`packages/mcp/src/shared/package-version.ts`), while the native client accepts
-it (`crates/githits-tools/src/pkg_info.rs`). Decide the Packagist rule, apply it
-on both clients, and cover it in parity tests.
+The [Rust parity audit](rust-parity-audit.md#live-cases-and-findings) found
+that both clients accept `packagist:monolog/monolog@v3.8.1` for `pkg_info`.
+For `pkg_deps`, TypeScript rejects that input and Rust resolves it to 3.8.1.
+Decide the rule for the TypeScript callers that enable `rejectLeadingV`
+(dependencies, changelogs, vulnerabilities and upgrade reviews). Align
+the Rust parser and cover both CLI and MCP with prefixed and bare versions.
 
 ## Package guidance in the MCP guide
 
@@ -211,16 +194,13 @@ with several repeats run concurrently.
 The public upgrade review exposes affected-package deltas and aggregate
 transitive coverage from a publisher graph. To reuse the evidence for a
 project lockfile, callers need status and source scope for their exact
-registry, package and version. PkgSeer owns the assessment and has the
-[Harbor findings](https://github.com/githits-com/githits-harbor-benchmark/pull/77#issuecomment-7583445791)
-handoff. Decide the bounded coverage projection with PkgSeer before changing
-client workflows.
+registry, package and version. Define which source and coverage fields
+the public API must return before changing the client workflow.
 
-Acceptance compares the Harbor HTTPX and Starlette lockfile pins with the
-publisher graph. Reuse an exact complete check only for an equivalent source
-scope. A different pin, incomplete or absent result, or broader scope still
-needs a lookup. Measure scoped changed-pin follow-ups separately from full
-runtime inventory because seven pins in both traces are unchanged.
+Compare HTTPX and Starlette lockfile pins with the publisher graph.
+Reuse a complete check only for an exact match with equivalent source scope.
+Look up changed pins and incomplete or absent results separately. Measure
+the cost of these follow-ups separately from a full inventory.
 
 ## Unified MCP grep controls
 
@@ -248,58 +228,12 @@ Client implementation accepts `cargo:` / `cargo` as crates.io aliases; canonical
 identity stays `crates` / `CRATES`. See
 [registry input aliases](../implementation/package-registry-aliases.md).
 
-Authenticated dev verification on 2026-10-19 distinguishes two endpoints and
-their observed acceptance over time:
+On 2026-10-19, paired CLI and local MCP checks with `serde@1.0.228`
+matched on metadata, search and read. List and grep preserved the input
+spelling in request labels. Missing-version checks returned matching
+`VERSION_NOT_FOUND` results and canonical `crates:` retry actions.
 
-- Parallel AKS, `https://oss-aks-dev.githits.dev`, passes alias/canonical identity,
-  package metadata and forwarded inventory/read/grep (separate authenticated backend evidence).
-  Current built CLI and local MCP also passed 20 paired metadata/search/list/read/
-  grep calls using the existing dev credential profile. Metadata/search/read JSON
-  matched exactly; list differed only in requestedTarget, grep only in two raw
-  target labels. All five payloads matched CLI/MCP for each spelling.
-- Canonical dev, `https://oss-dev.githits.dev`, initially passed `crates` but
-  rejected raw `cargo` with `VALIDATION_ERROR` / invalid_format in separate
-  authenticated backend checks. A later same-day backend identity refresh passed
-  both spellings. At 09:48 UTC, current-built CLI and local MCP then passed all
-  20 paired metadata/search/list/read/grep calls and four missing-version calls
-  on default dev services. Metadata/search/read matched exactly; list differed
-  only in requestedTarget, grep only in two raw target labels. All five payloads
-  matched CLI/MCP for each spelling, and identity/evidence fields matched the
-  preserved AKS run. Missing-version errors and canonical retry actions matched
-  per surface. This records earlier rejection and current acceptance; no DNS,
-  routing or deployment mechanism is inferred. No deployment or routing change
-  was made by this client task. Neither endpoint proves production or published/
-  hosted-client availability.
-
-Client source evidence was pinned to `serde@1.0.228`, served SHA
-`a866b336f14aa57a07f0d0be9f8762746e64ecb4`: search had five code hits and hasMore;
-inventory was CURRENT with three entries; Cargo.toml lines 1–12 matched (SHA256
-`2310fd8f3fe22938fa967d07ce5434378cea7d439e7eaf2525a78a99a994e4a2`). Grep was a
-bounded RESUMABLE_LIMIT page: three repository and two hosted-doc hits, no
-unavailable targets in the client run. The earlier direct backend run had five
-repository hits while selected docs were documentation_publishing. Neither page
-is exhaustive. Latest-only metadata returned serde 1.0.229. After the recovery-only client fix,
-a further four paired missing-version CLI/MCP calls returned equal per-surface
-VERSION_NOT_FOUND payloads and canonical crates:serde@1.0.229 retry actions.
-
-The original AKS run used process-local `GITHITS_ENV=dev` plus
-`GITHITS_CODE_NAV_URL=https://oss-aks-dev.githits.dev`; other service/token overrides
-were cleared. The later default-dev run used only `GITHITS_ENV=dev`, with every
-service URL, token and auth-storage override cleared, including
-`GITHITS_CODE_NAV_URL`. Both used the current Node-built CLI/local stdio MCP with
-normal dev keychain credentials and refresh; no tokens were printed, copied or
-handled manually. The default-dev run used client code at `5907c2b` (docs HEAD
-`aadbc1a`); its captures were saved separately from the original AKS evidence.
-Earlier file-storage source smokes had AUTH_REQUIRED and remain auth-only evidence;
-the neutral targeted eval made zero GitHits calls and remains separate evidence.
-
-After separately authorized publication and a full handoff, reorient the hosted
-repository on current main, released artifact version and consumer lockfile. Use
-its existing dependency-bump workflow; update manifest/lockfile without copying
-package-owned alias logic. Acceptance: intended artifact resolves, consumer checks
-pass and, after separate deployment approval, authenticated paired metadata/search
-and forwarded list/read/grep verify alias parity against the intended deployed
-backend. Revert the dependency for rollback; roll back forwarding clients before
-removing backend admission. Exact artifact and future deployed state remain
-unknown. No merge, release, publication, deployment or other repository edit is
-authorized by this client handoff.
+Repeat those checks with the published CLI and hosted MCP. Verify both
+spellings for package metadata and for list, read and grep, which forward
+the original target. Confirm matching package identity, source evidence
+and recovery actions before marking support complete.
