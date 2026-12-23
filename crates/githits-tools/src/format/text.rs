@@ -112,6 +112,10 @@ pub(super) fn format_package_text(
         width,
         result.verbose,
         true,
+        match options.read_syntax {
+            crate::ReadSyntax::Cli => "--verbose",
+            crate::ReadSyntax::Mcp => "verbose=true",
+        },
     );
     if has_support {
         sections.append(&mut notice);
@@ -411,7 +415,12 @@ fn advisory_coverage(
         lines.extend(
             crate::vulnerabilities::compact_coverage_gaps(gaps, cli)
                 .iter()
-                .map(|line| wrap(line, width, true)),
+                // Overview rows are flush left, as wrap leaves them.
+                .map(|line| {
+                    crate::vulnerabilities::keep_lookup_whole(line.trim_start(), |line| {
+                        wrap(line, width, true)
+                    })
+                }),
         );
         return lines;
     }
@@ -518,15 +527,28 @@ fn vulnerability_status(report: &PackageInfo, label: &str) -> String {
     lines.join("\n")
 }
 
+/// `verbose_flag` is the surface's spelling of verbose output, such as
+/// `--verbose` or `verbose=true`, for the pointer after a shortened reason.
 pub(crate) fn format_lifecycle(
     lifecycle: &Lifecycle,
     verbose: bool,
     version: &str,
     width: usize,
     heading: bool,
+    verbose_flag: &str,
 ) -> String {
     let mut lines = Vec::new();
-    let mut truncated = false;
+    let pointer = |text: String, truncated: bool| {
+        if !truncated {
+            return text;
+        }
+        let end = if text.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        format!("{text}{end} Full reason: {verbose_flag}.")
+    };
     if verbose && heading {
         lines.push("Lifecycle".into());
     }
@@ -539,7 +561,6 @@ pub(crate) fn format_lifecycle(
     };
     for finding in &lifecycle.findings {
         let (reason, shortened) = publisher_reason(finding.reason.as_deref(), verbose);
-        truncated |= shortened;
         let replacement = publisher_replacement(reason.as_deref(), finding.replacement.as_deref());
         let kind = match finding.kind.as_str() {
             "deprecated" => Some("Deprecated"),
@@ -598,12 +619,11 @@ pub(crate) fn format_lifecycle(
             } else {
                 format!("{label}: {}", details.join("; "))
             };
-            append(&text, 0);
+            append(&pointer(text, shortened), 0);
         }
     }
     for warning in &lifecycle.retained_warnings {
         let (reason, shortened) = publisher_reason(warning.reason.as_deref(), verbose);
-        truncated |= shortened;
         let classification = match warning.classification.as_str() {
             "legacy_unclassified" => "unclassified".into(),
             value => value.to_ascii_uppercase(),
@@ -614,7 +634,7 @@ pub(crate) fn format_lifecycle(
         } else {
             format!("{label}.")
         };
-        append(&text, 0);
+        append(&pointer(text, shortened), 0);
     }
     if lifecycle.content_safety.filtered {
         if verbose {
@@ -625,13 +645,6 @@ pub(crate) fn format_lifecycle(
         } else {
             lines.push(wrap("Publisher text filtered.", width, true));
         }
-    }
-    if truncated {
-        lines.push(wrap(
-            "Full publisher reason in verbose output.",
-            width,
-            true,
-        ));
     }
     lines.join("\n")
 }
@@ -761,6 +774,113 @@ fn wrap_tokens<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// npm's deprecation reason for tar 7.5.1 (242 characters).
+    const TAR_REASON: &str = "Old versions of tar are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me";
+
+    /// Compact lifecycle text for one deprecation, unwrapped to one line.
+    fn compact_lifecycle(reason: &str, flag: &str, filtered: bool) -> String {
+        let lifecycle: Lifecycle = serde_json::from_value(serde_json::json!({
+            "upstream_support": null, "retained_warnings": [],
+            "content_safety": {"filtered": filtered},
+            "findings": [{"kind": "deprecated", "scope": "release", "source": "npm.deprecated",
+                "source_version": null, "observed_at": null, "reason": reason,
+                "reason_codes": [], "replacement": null}]
+        }))
+        .unwrap();
+        format_lifecycle(&lifecycle, false, "7.5.1", 80, false, flag)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Mirrors the TypeScript boundary cases for shortened publisher reasons.
+    #[test]
+    fn publisher_reason_cuts_only_at_real_sentence_ends_and_whole_words() {
+        let cut = |reason: &str| {
+            let (text, truncated) = publisher_reason(Some(reason), false);
+            (text.unwrap().into_owned(), truncated)
+        };
+        let words = "word ".repeat(50);
+        let abbreviations = format!(
+            "Use maintained alternatives, e.g. alpha or beta (i.e. the forks), Etc. and CF. gamma vs. delta {}",
+            words.trim()
+        );
+        let (fallback, truncated) = cut(&abbreviations);
+        assert!(truncated && fallback.ends_with("word..."), "{fallback}");
+        assert!(fallback.chars().count() <= 243);
+        // A whole word ending in an abbreviation's letters still ends a sentence.
+        assert_eq!(
+            cut(&format!("Ask the devs. {abbreviations}")).0,
+            "Ask the devs."
+        );
+        // A letter number is alphabetic, so "Ⅰe.g." is a word, not an abbreviation.
+        assert_eq!(
+            cut(&format!("Ⅰe.g. {}", "word ".repeat(70).trim())),
+            ("Ⅰe.g.".to_owned(), true)
+        );
+
+        let (dotted, _) = cut(&format!(
+            "Upgrade to uuid@11.1.1 or v2.0.0, see https://example.com/a.b/c.html for notes {}",
+            "word ".repeat(60).trim()
+        ));
+        assert!(dotted.ends_with("word...") && dotted.contains("https://example.com/a.b/c.html"));
+
+        let limit = format!("{}words", "word ".repeat(63));
+        assert_eq!(limit.chars().count(), 320);
+        assert_eq!(cut(&limit), (limit.clone(), false));
+        assert_eq!(
+            cut(&format!("{limit}s")),
+            (format!("{}...", "word ".repeat(48).trim()), true)
+        );
+
+        let token = "a".repeat(400);
+        assert_eq!(cut(&token), (token.clone(), false));
+
+        // Limits count characters, not bytes or UTF-16 units.
+        let emoji = "😀 ".repeat(200);
+        assert_eq!(
+            cut(emoji.trim()),
+            (format!("{}...", "😀 ".repeat(120).trim()), true)
+        );
+        let emoji_limit = "😀".repeat(318) + " 😀";
+        assert_eq!(cut(&emoji_limit), (emoji_limit.clone(), false));
+    }
+
+    /// Mirrors the TypeScript compact lifecycle reason tests.
+    #[test]
+    fn compact_lifecycle_cuts_only_long_reasons_at_a_boundary_with_an_inline_pointer() {
+        assert_eq!(
+            compact_lifecycle("Use ky instead.", "--verbose", false),
+            "Deprecated: Use ky instead."
+        );
+        assert_eq!(
+            compact_lifecycle(TAR_REASON, "--verbose", false),
+            format!("Deprecated: {TAR_REASON}")
+        );
+        let sentences = format!(
+            "{TAR_REASON}. {}",
+            "More context follows here. ".repeat(4).trim()
+        );
+        assert!(sentences.chars().count() > 320);
+        assert_eq!(
+            compact_lifecycle(&sentences, "--verbose", false),
+            "Deprecated: Old versions of tar are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Full reason: --verbose."
+        );
+        let words = "word ".repeat(100);
+        assert_eq!(
+            compact_lifecycle(words.trim(), "--verbose", false),
+            format!(
+                "Deprecated: {}... Full reason: --verbose.",
+                "word ".repeat(48).trim()
+            )
+        );
+        let mcp = compact_lifecycle(words.trim(), "verbose=true", true);
+        assert!(
+            mcp.ends_with("word... Full reason: verbose=true. Publisher text filtered."),
+            "{mcp}"
+        );
+    }
 
     #[test]
     fn diagnostic_prose_preserves_quoted_operands_and_standalone_commands() {

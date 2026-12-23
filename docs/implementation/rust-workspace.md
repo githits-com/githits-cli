@@ -281,10 +281,10 @@ Verbose text and JSON also show the candidate source and upstream fix commits
 when provided. When offering full reports, the CLI links to the first direct
 advisory if it has no publications, or the first Related advisory if no direct
 ID is present.
-Compact MCP text without details validates the entire first Related page before showing
-up to five rows. It reports the full count when rows are omitted and never
-follows a Related cursor. In a combined request, `limit` controls only the package page.
-CLI text, verbose MCP and JSON paginate Related rows independently.
+Every surface paginates Related rows independently of the package page and
+lists every Related row. In a combined request, `limit` controls only the
+package page. Requests never set `transitive_advisory_limit`, so compact MCP
+lists every transitive row, as the CLI does.
 Package advisory pages select coverage for row-level completeness in text and JSON. Compact JSON carries the score buckets
 under `componentSeverity`. It
 includes the relevant advisory record URL and keeps Related rows outside the
@@ -340,8 +340,9 @@ dependency advisories are always excluded. The initial request selects
 `vulnerabilities.transitive.advisories` (includes counts) and
 `vulnerabilities.evidence` for publication links. The API client also exposes
 `vulnerabilities.transitive` for counts alone. Neither graph selector nor the
-row limit travels with package or Related cursors. Compact MCP text requests
-five findings. CLI, verbose MCP and JSON use the API maximum of 500.
+row limit travels with package or Related cursors. No request sets
+`transitive_advisory_limit`, so CLI, MCP and JSON all receive up to the API
+maximum of 500 findings; text reports when that maximum leaves rows out.
 The graph uses the shared 250-second client deadline. MCP emits a progress
 notice when the caller provides a progress token.
 

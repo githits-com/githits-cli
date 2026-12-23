@@ -396,8 +396,8 @@ it("rejects missing advisory publications, report details and artifact evidence"
     ].sort(),
   );
   for (const line of [
-    "Details: --details",
-    "Details: details=true",
+    "Full reports: add --details for selected package advisories.",
+    "Full reports: add details=true for selected package advisories.",
     "    GO GO-1  https://example.test/1",
   ]) {
     expect(
@@ -2251,7 +2251,7 @@ it("requires inline publisher links and exact ranges", () => {
   const native =
     "    matched  >=1\n\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   const reference =
-    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nDetails: --details\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
+    "    matched  >=1\n    GITHUB_PROJECT\n      https://example.org/advisory\n\nFull reports: add --details for selected package advisories.\ngithits pkg upgrade-review 'npm:p@1' --to TARGET";
   expect(compareVulnerabilityText(native, reference).unexpected).toEqual([
     "terminal text",
   ]);

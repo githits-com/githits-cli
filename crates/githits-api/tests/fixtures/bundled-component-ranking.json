@@ -34,5 +34,5 @@
       }
     ]
   },
-  "expected_ranked_line": "    Top advisories: FIX-C, FIX-A, FIX-AA +3 more"
+  "expected_ranked_line": "    IDs: FIX-C, FIX-A, FIX-AA, FIX-B, FIX-D, FIX-0"
 }

@@ -40,6 +40,7 @@ import {
 import {
   advisoryLookupCommand,
   formatCompactCoverageGaps,
+  isAdvisoryLookupRow,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
 import { toIsoDate, toRelativeDate } from "./format-date.js";
@@ -509,7 +510,11 @@ export function formatPackageSummaryTerminal(
   if (support) sections.push(support);
   const lifecycle = options.verbose
     ? formatLifecycle(summary.lifecycle, width, summary.package.version)
-    : formatCompactLifecycle(buildLifecyclePayload(summary.lifecycle), width);
+    : formatCompactLifecycle(
+        buildLifecyclePayload(summary.lifecycle),
+        width,
+        options.surface ?? "cli",
+      );
   if (support && lifecycle) sections.push(lifecycle);
 
   // Description, wrapped.
@@ -625,7 +630,12 @@ function formatAdvisoryCoverage(
       assessment.coverageGaps,
       surface === "cli",
     ))
-      lines.push(wrapText(line, width));
+      lines.push(
+        // Overview rows are flush left, as wrapText leaves them.
+        isAdvisoryLookupRow(line)
+          ? sanitizeTerminalText(line.trim())
+          : wrapText(line, width),
+      );
   } else if (assessment.coverageGaps?.length) {
     const explanations = new Set(
       assessment.coverageGaps.map(({ message, nextStep, retryAt }) =>

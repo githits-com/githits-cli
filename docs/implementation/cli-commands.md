@@ -905,9 +905,9 @@ Lists known CVE / OSV advisories for a package: severity, affected version
 ranges, fix versions, and upgrade targets. CLI text shows every selected direct
 and transitive advisory row. `--verbose` adds aliases, dates where relevant,
 malicious-advisory markers, and complete range/fix evidence without changing row
-completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact text
-retains its five-row cap and MCP-native completion hint; MCP verbose text is
-complete. Malicious-package advisories (supply-chain attacks flagged by OSV)
+completeness. `--json` emits structured assessment data; combine it with `--details` for source reports. MCP compact and
+verbose text show the same rows; only the service's 500-row dependency-list
+maximum can leave dependency rows out, and the text says so. Malicious-package advisories (supply-chain attacks flagged by OSV)
 surface in a separate `MALWARE` bucket that sorts above all CVE advisories.
 
 `--transitive` is an explicit opt-in for npm-audit-style evidence about
@@ -945,10 +945,11 @@ Occurrence-specific `matchedAffectedVersionRanges` and
 The service performs one field-minimal query after direct pagination using the
 resolved root version and fails closed on malformed identity/count/fix evidence;
 there is no graph payload, occurrence cap, or partial direct-only fallback.
-CLI compact text renders every selected transitive row and has no advisory-row
-cap. MCP compact text renders at most five selected rows and ends with the
-MCP-native `use verbose=true or format=json` hint when rows are hidden; verbose
-text renders every row. For transitive verbose text, detail labels align beneath
+CLI and MCP compact text render every selected transitive row; there is no
+advisory-row cap, and verbose text adds detail. A compact affected transitive row is the headline (severity,
+`package@version`, ID, citation marker, then `fix <nearest>` or, without a
+higher fix, `affected <ranges>, no fix reported`) and the title; when that
+headline does not fit, the `matched` and `nearest fix` rows stay. For transitive verbose text, detail labels align beneath
 the package coordinate. Affected rows show `matched`, `nearest fix`, and only
 non-redundant `higher fixes`, then verbose aliases. Non-affecting verbose rows show
 advisory-wide `advisory ranges`, `advisory fixes`, and aliases without implying

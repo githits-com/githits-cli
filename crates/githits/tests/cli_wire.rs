@@ -5329,10 +5329,8 @@ fn resolved_dependency_scope_and_limit_reach_the_wire_from_both_hosts() {
             );
             assert!(path.contains("advisory_scope=all") && path.contains("min_severity=high"));
             assert!(path.contains("include_withdrawn=true"));
-            assert_eq!(
-                path.contains("transitive_advisory_limit=5"),
-                mcp && format == "text" && !verbose
-            );
+            // Every surface asks for every transitive row.
+            assert!(!path.contains("transitive_advisory_limit"));
             let empty = json!({"entries":[],"page_info":{"total_count":0,"has_next_page":false}});
             let report = json!({
                 "package":{"registry":"npm","name":"fixture","version":"1.0.0"},

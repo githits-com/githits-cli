@@ -268,18 +268,23 @@ describe("findingAnalysisRows compact", () => {
     expect(rendered).not.toContain("https://");
   });
 
-  it("ends a conflict at its sources when the backend omits a repeated reason", () => {
+  it("hides a conflict reason the finding's reason already contains", () => {
     const base = containedFixAnalysis();
-    const omitted = (
+    const repeated =
+      "Fix commit aaaaaaaa from CVE-2026-8328 is in it as cherry-pick bbbbbbbb";
+    const withReason = (
       decidedByClaimId: string | null,
+      reason: string,
     ): VulnerabilityFindingAnalysis => ({
       ...base,
       openChecks: [],
-      conflicts: [{ ...base.conflicts[0]!, decidedByClaimId, reason: null }],
+      conflicts: [{ ...base.conflicts[0]!, decidedByClaimId, reason }],
     });
+    const decided = base.conflicts[0]!.decidedByClaimId!;
+    // Compared as a normalised sentence: trimmed, with a final period.
     expect(
       text(
-        findingAnalysisRows(omitted(base.conflicts[0]!.decidedByClaimId!), {
+        findingAnalysisRows(withReason(decided, `  ${repeated} `), {
           verbose: false,
         }),
       ).split("\n")[1],
@@ -289,20 +294,67 @@ describe("findingAnalysisRows compact", () => {
     expect(
       text(
         findingAnalysisRows(
-          { ...omitted(null), conclusion: "UNRESOLVED" },
+          { ...withReason(null, `${repeated}.`), conclusion: "UNRESOLVED" },
           { verbose: false },
         ),
       ),
     ).toEndWith("Not settled.");
+    const verbose = findingAnalysisRows(withReason(decided, repeated), {
+      verbose: true,
+    });
+    expect(verbose.find((row) => row.label === "conflict")?.text).toBe("");
     const lines = findingAnalysisLines(
-      findingAnalysisRows(omitted(base.conflicts[0]!.decidedByClaimId!), {
-        verbose: true,
-      }),
+      verbose,
       (label) => `    ${label.padEnd(12)} `,
       72,
     );
     expect(lines).toContain("    conflict");
     expect(lines.every((line) => line === line.trimEnd())).toBe(true);
+    expect(
+      findingAnalysisRows(
+        { ...withReason(null, repeated), conclusion: "UNRESOLVED" },
+        { verbose: true },
+      ).find((row) => row.label === "conflict")?.text,
+    ).toBe("Not settled.");
+  });
+
+  it("hides a repeated clause that the finding's reason continues", () => {
+    const base = { ...containedFixAnalysis(), openChecks: [] };
+    const analysis: VulnerabilityFindingAnalysis = {
+      ...base,
+      reason:
+        "OSV lists 3.3.18 as patched. GitHits follows the patch and reports 3.3.18 as not affected.",
+      conflicts: [
+        { ...base.conflicts[0]!, reason: "GitHits follows the patch." },
+      ],
+    };
+    expect(text(findingAnalysisRows(analysis, { verbose: false }))).not.toMatch(
+      /\[decided\]\. GitHits/,
+    );
+    // Only whole words count: a reason is not hidden inside a longer word.
+    const partial = {
+      ...analysis,
+      conflicts: [
+        { ...base.conflicts[0]!, reason: "GitHits follows the pat." },
+      ],
+    };
+    expect(text(findingAnalysisRows(partial, { verbose: false }))).toEndWith(
+      "GitHits follows the pat.",
+    );
+  });
+
+  it("keeps a conflict reason the finding's reason does not contain", () => {
+    const analysis = { ...containedFixAnalysis(), openChecks: [] };
+    const distinct =
+      "A verified backport of the fix commit is in the source commit.";
+    expect(
+      text(findingAnalysisRows(analysis, { verbose: false })).split("\n")[1],
+    ).toEndWith(distinct);
+    expect(
+      findingAnalysisRows(analysis, { verbose: true }).find(
+        (row) => row.label === "conflict",
+      )?.text,
+    ).toBe(distinct);
   });
 
   it("shows an unresolved conflict with the checks that could settle it", () => {

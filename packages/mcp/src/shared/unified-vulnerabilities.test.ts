@@ -234,9 +234,7 @@ describe("ordinary package and Related output", () => {
     const output = formatPackageVulnerabilitiesTerminal(report, {
       terminalWidth: 80,
     });
-    expect(output.split("\n")).toContain(
-      bundledRanking.expected_ranked_line.replace("Top advisories:", "Top:"),
-    );
+    expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
     const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
       compactJson: true,
     });
@@ -743,7 +741,7 @@ describe("ordinary package and Related output", () => {
     for (const width of [40, 80]) {
       const text = render(width);
       expect(text).toContain("Upstream: 1 not fixed through 3.55.0, 1 unknown");
-      expect(text).toContain("Top: CVE-a, CVE-b");
+      expect(text).toContain("IDs: CVE-a, CVE-b");
       expect(text).not.toContain("CVE-c");
       expect(text).not.toContain("Tags unavailable");
       expect(text).not.toContain("Catalog unavailable");
@@ -820,12 +818,15 @@ describe("ordinary package and Related output", () => {
     expect(merged).toContain(
       "Upstream: 1 fixed in 3.54.1, 4 not fixed through 3.55.0, 1 unknown",
     );
-    expect(merged).toContain("Top: CVE-a, CVE-c, CVE-d +3 more");
+    const all = "IDs: CVE-a, CVE-c, CVE-d, CVE-e, CVE-f, CVE-other";
+    expect(merged).toContain(all);
     for (const terminalWidth of [40, 50, 51, 52, 53, 54, 80]) {
       const raw = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth,
       });
-      expect(raw).toContain("+3 more");
+      // Every ID stays whole when the list wraps.
+      expect(raw.replace(/\s+/g, " ")).toContain(all);
+      expect(raw).not.toMatch(/CVE-\s/);
     }
     const older = merged.split("SQLite 3.50.0")[1];
     expect(older).toContain("Upstream: 1 fixed in 3.54.1");
@@ -872,7 +873,9 @@ describe("ordinary package and Related output", () => {
     const distinct = render(80);
     expect(distinct).toContain("Linux x64, macOS arm64");
     expect(distinct).toContain("1 high, 5 unscored");
-    expect(distinct).toContain("Top: CVE-f, CVE-a, CVE-c +3 more");
+    expect(distinct).toContain(
+      "IDs: CVE-f, CVE-a, CVE-c, CVE-d, CVE-e, CVE-other",
+    );
     security.bundledAdvisoryGroups = [first, second];
     guidance.upstreamReleases = original;
     guidance.coverageGaps = [];
@@ -937,9 +940,11 @@ describe("ordinary package and Related output", () => {
     security.bundledAdvisoryGroups = [first, overlapping];
     for (const width of [40, 80]) {
       const output = render(width);
-      expect(output.match(/Top: CVE-a, CVE-c, CVE-d \+3 more/g)).toHaveLength(
-        1,
-      );
+      expect(
+        output
+          .replace(/\s+/g, " ")
+          .match(/IDs: CVE-a, CVE-c, CVE-d, CVE-e, CVE-f, CVE-other/g),
+      ).toHaveLength(1);
       expect(output).toContain("1 not fixed through 3.55.0, 5 unknown");
       expect(output).not.toContain("optional feature");
     }
@@ -947,7 +952,7 @@ describe("ordinary package and Related output", () => {
     guidance.upstreamReleases = [];
     guidance.coverageGaps = [];
     const noChecks = render(80);
-    expect(noChecks.match(/Top:/g)).toHaveLength(2);
+    expect(noChecks.match(/IDs:/g)).toHaveLength(2);
     expect(noChecks).not.toContain("Upstream SQLite");
     expect(noChecks).toContain("Linux x64, macOS");
   });
@@ -1089,9 +1094,8 @@ describe("ordinary package and Related output", () => {
       "Evidence: repository commit | related | CVE-original | affected; incomplete",
       "Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
       "Reason: Some advisory results could not be determined",
-      "Evaluated: 2026-11-10T12:00:00Z",
-      "Checked: 2026-11-11T12:00:00Z",
-      "Source check: stale.",
+      "Evaluated: 2026-11-10 12:00Z",
+      "Checked: 2026-11-11 12:00Z; source stale.",
       "Source content changed since assessment.",
     ])
       expect(verbose).toContain(text);
@@ -1126,6 +1130,135 @@ describe("ordinary package and Related output", () => {
       buildPackageVulnerabilitiesSuccessPayload(r).advisories?.[0]
         ?.evidence?.[0]?.sourceStale,
     ).toBeNull();
+  });
+  it("prints evidence rows that differ only in unprinted fields once", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const base = row.evidence![0]!;
+    const packageCheck = {
+      ...base,
+      kind: "PACKAGE_VERSION",
+      relationship: "PACKAGE",
+      sourceId: "GHSA-package",
+      assessmentStatus: "NON_AFFECTING",
+      complete: true,
+      reasons: [],
+      repositoryUrl: null,
+      commitSha: null,
+      proofKind: null,
+      evaluatedAt: null,
+      checkedAt: null,
+      sourceStale: null,
+      contentDigest: null,
+      assessedContentDigest: null,
+    };
+    // Two source records for one advisory: only modification time and digest differ.
+    row.evidence = [
+      { ...packageCheck, sourceModifiedNs: "1", contentDigest: "a" },
+      { ...packageCheck, sourceModifiedNs: "2" },
+    ];
+    const verbose = formatPackageVulnerabilitiesTerminal(r, { verbose: true });
+    expect(
+      verbose.split(
+        "Evidence: package version | package | GHSA-package | non-affecting",
+      ),
+    ).toHaveLength(2);
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(r).advisories?.[0]?.evidence,
+    ).toEqual(row.evidence);
+  });
+  it("prints a repository check shared by verbose evidence once, with minute timestamps", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const base = row.evidence![0]!;
+    const shared = {
+      ...base,
+      complete: true,
+      reasons: [],
+      checkedAt: "2026-12-23T12:18:01Z",
+      sourceStale: false,
+      contentDigest: null,
+    };
+    row.evidence = [
+      {
+        ...shared,
+        sourceId: "CVE-one",
+        evaluatedAt: "2026-12-22T14:33:12.997226Z",
+      },
+      {
+        ...shared,
+        sourceId: "CVE-two",
+        evaluatedAt: "2026-12-16T19:33:35.004382Z",
+      },
+      {
+        ...shared,
+        sourceId: "CVE-three",
+        repositoryUrl: "https://github.com/example/other",
+      },
+    ];
+    r.related = { totalCount: 0, vulnerabilities: [] };
+    const verbose = formatPackageVulnerabilitiesTerminal(r, {
+      verbose: true,
+      terminalWidth: 100,
+    });
+    const lines = verbose.split("\n");
+    const head = lines.indexOf("Repository check referenced below:");
+    expect(lines.slice(head + 1, head + 3)).toEqual([
+      "  Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
+      "  Checked: 2026-12-23 12:18Z; source current.",
+    ]);
+    expect(head).toBeLessThan(
+      lines.findIndex((l) => l.includes("GHSA-package")),
+    );
+    expect(verbose.split("github.com/example/mono")).toHaveLength(2);
+    expect(verbose).toContain(
+      "      Evaluated: 2026-12-22 14:33Z (repository check above)",
+    );
+    expect(verbose).toContain(
+      "      Evaluated: 2026-12-16 19:33Z (repository check above)",
+    );
+    // A finding with another repository keeps its own context.
+    expect(verbose).toContain(
+      "      Repository: https://github.com/example/other @aaaaaaaaaaaa (release)",
+    );
+    expect(verbose).not.toMatch(/\d\d:\d\d:\d\d|\.\d{6}Z/);
+  });
+  it("keeps evidence rows distinct when only one shares the hoisted repository check", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const shared = {
+      ...row.evidence![0]!,
+      complete: true,
+      reasons: [],
+      checkedAt: "2026-12-23T12:18:01Z",
+      sourceStale: false,
+      contentDigest: null,
+      evaluatedAt: null,
+    };
+    const contextless = {
+      ...shared,
+      repositoryUrl: null,
+      commitSha: null,
+      checkedAt: null,
+      sourceStale: null,
+    };
+    row.evidence = [
+      { ...shared, sourceId: "CVE-one" },
+      { ...shared, sourceId: "CVE-two" },
+      { ...contextless, sourceId: "CVE-two" },
+    ];
+    r.related = { totalCount: 0, vulnerabilities: [] };
+    const lines = formatPackageVulnerabilitiesTerminal(r, {
+      verbose: true,
+      terminalWidth: 100,
+    }).split("\n");
+    const rows = lines.flatMap((line, index) =>
+      line.includes("| CVE-two |") ? [index] : [],
+    );
+    expect(rows).toHaveLength(2);
+    // Only the row that shares the check points back to it.
+    expect(lines[rows[0]! + 1]).toBe("      Repository check above.");
+    expect(lines[rows[1]! + 1] ?? "").not.toContain("check above");
   });
   it("does not claim a completed clean result when coverage is incomplete or paging churned", () => {
     const r = fixture();
