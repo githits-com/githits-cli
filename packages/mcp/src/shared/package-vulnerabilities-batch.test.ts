@@ -516,8 +516,8 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "  Assessment incomplete | 0 direct affected, 0 direct",
       "  unknown",
       "  1 unresolved advisory check",
-      "    CVE-gap: The advisory gives no usable commits. Ask the",
-      "    publisher for ranges.",
+      "    The advisory gives no usable commits. Ask the publisher",
+      "    for ranges.",
       "    Details: githits vulns CVE-gap",
       "  Potentially affected bundled components",
       "    tar 6.2.1: 1 advisory | highest critical 9.2",
@@ -791,3 +791,65 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
     );
   }
 });
+
+it.each([
+  [1, ""],
+  [3, ""],
+  [4, "1 advisory not shown; --verbose lists all 4."],
+])(
+  "names a group of %i advisories once with a capped CLI lookup",
+  async (count, note) => {
+    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "1.0.0",
+            assessmentStatus: "unknown",
+            assessmentComplete: false,
+            assessmentReasons: [],
+            coverageGaps: ids.map((advisoryId) => ({
+              reason: "diverged_git_fix_boundary",
+              message: "The fix status is uncertain.",
+              nextStep: "Check affected releases or patch history.",
+              advisoryId,
+            })),
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+          },
+        },
+      ],
+    });
+    const render = async (surface: "cli" | "mcp", verbose = false) =>
+      (
+        await renderVulnerabilityBatch(
+          service,
+          prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose }),
+          { surface, width: 100 },
+        )
+      ).output.split("\n");
+    const guidance =
+      "Fix status uncertain. Check affected releases or patch history.";
+    const cli = await render("cli");
+    const row = cli.indexOf(`    ${guidance}`);
+    expect(row).toBeGreaterThan(0);
+    expect(cli.slice(row + 1)).toEqual([
+      `    Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
+      ...(note ? [`    ${note}`] : []),
+    ]);
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
+    const label =
+      count > 3
+        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
+        : ids.join(", ");
+    const mcp = await render("mcp");
+    expect(mcp).toContain(`    ${label}: ${guidance}`);
+    expect(mcp.join("\n")).not.toContain("Details:");
+    const verbose = await render("cli", true);
+    expect(verbose.filter((line) => line.includes("Details: "))).toEqual(
+      ids.map((id) => `  Details: githits vulns ${id}`),
+    );
+  },
+);

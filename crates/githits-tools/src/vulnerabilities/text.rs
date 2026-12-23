@@ -514,6 +514,7 @@ impl VulnerabilityOutcome {
                         &[id],
                         options.syntax == VulnerabilitySyntax::Cli,
                         "",
+                        usize::MAX,
                     ));
                 }
                 let next_step = gap.retry_at.as_ref().map_or_else(
@@ -1637,10 +1638,27 @@ pub(crate) fn advisory_lookup_command(ids: &[&str]) -> String {
     format!("githits vulns {separator}{ids}")
 }
 
-/// A separate row keeps the command whole on wide terminals.
-fn lookup_line(ids: &[&str], lookup: bool, indent: &str) -> Option<String> {
-    (lookup && !ids.is_empty())
-        .then(|| format!("{indent}Details: {}", advisory_lookup_command(ids)))
+/// A separate row keeps the command whole on wide terminals. Compact rows name at
+/// most `limit` advisories; a note after the command, not inside it, says where the
+/// rest are, so the command stays whole and pastes as typed.
+fn lookup_line(ids: &[&str], lookup: bool, indent: &str, limit: usize) -> Vec<String> {
+    if !lookup || ids.is_empty() {
+        return Vec::new();
+    }
+    let shown = &ids[..ids.len().min(limit)];
+    let mut lines = vec![format!(
+        "{indent}Details: {}",
+        advisory_lookup_command(shown)
+    )];
+    let hidden = ids.len() - shown.len();
+    if hidden > 0 {
+        lines.push(format!(
+            "{indent}{hidden} {} not shown; --verbose lists all {}.",
+            plural(hidden as u64, "advisory", "advisories"),
+            ids.len()
+        ));
+    }
+    lines
 }
 
 pub(crate) fn compact_coverage_gaps(
@@ -1677,6 +1695,12 @@ pub(crate) fn compact_coverage_gaps(
     let mut groups = by_guidance.into_iter().collect::<Vec<_>>();
     groups.sort_by_key(|(_, ids)| ids[0]);
     for (guidance, ids) in groups {
+        if lookup {
+            // The lookup row after the guidance is the only place the IDs appear.
+            lines.push(format!("  {guidance}"));
+            lines.extend(lookup_line(&ids, lookup, "  ", COMPACT_ADVISORY_ID_LIMIT));
+            continue;
+        }
         let list = format_advisory_ids(&ids);
         let label = if ids.len() > COMPACT_ADVISORY_ID_LIMIT {
             format!("{} ({list})", ids.len())
@@ -1684,7 +1708,6 @@ pub(crate) fn compact_coverage_gaps(
             list
         };
         lines.push(format!("  {label}: {guidance}"));
-        lines.extend(lookup_line(&ids, lookup, "  "));
     }
     lines.extend(report_wide);
     lines
@@ -1709,7 +1732,7 @@ pub(super) fn verbose_coverage_gaps(
             lines.push(format!("Scheduled retry: {retry}"));
         }
         let ids: Vec<_> = gap.advisory_id.as_deref().into_iter().collect();
-        lines.extend(lookup_line(&ids, lookup, ""));
+        lines.extend(lookup_line(&ids, lookup, "", usize::MAX));
     }
     lines
 }
@@ -1978,29 +2001,63 @@ mod tests {
     }
 
     #[test]
-    fn compact_labels_count_only_truncated_advisory_id_lists() {
+    fn compact_names_grouped_advisory_ids_once_with_a_capped_cli_lookup() {
+        let guidance = "Fix status uncertain. Check affected releases or patch history.";
         let cases = [
-            (1, "CVE-fixture-1"),
-            (2, "CVE-fixture-1, CVE-fixture-2"),
-            (3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"),
-            (4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"),
+            (1, "CVE-fixture-01", ""),
+            (2, "CVE-fixture-01, CVE-fixture-02", ""),
+            (3, "CVE-fixture-01, CVE-fixture-02, CVE-fixture-03", ""),
+            (
+                4,
+                "4 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +1 more)",
+                "1 advisory not shown; --verbose lists all 4.",
+            ),
+            (
+                50,
+                "50 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +47 more)",
+                "47 advisories not shown; --verbose lists all 50.",
+            ),
         ];
-        for (count, label) in cases {
-            let gaps = (1..=count)
-                .map(|index| VulnerabilityCoverageGap {
+        for (count, label, note) in cases {
+            let ids = (1..=count)
+                .map(|index| format!("CVE-fixture-{index:02}"))
+                .collect::<Vec<_>>();
+            let gaps = ids
+                .iter()
+                .map(|id| VulnerabilityCoverageGap {
                     check: "shipped_components".into(),
                     reason: "diverged_git_fix_boundary".into(),
                     message: "The fix status is uncertain.".into(),
                     next_step: "Check affected releases or patch history.".into(),
                     retry_at: None,
-                    advisory_id: Some(format!("CVE-fixture-{index}")),
+                    advisory_id: Some(id.clone()),
                 })
                 .collect::<Vec<_>>();
+            // MCP has no lookup tool, so its label keeps naming the IDs.
             assert_eq!(
-                compact_coverage_gaps(&gaps, false)[1],
-                format!(
-                    "  {label}: Fix status uncertain. Check affected releases or patch history."
-                )
+                compact_coverage_gaps(&gaps, false)[1..],
+                [format!("  {label}: {guidance}")]
+            );
+            // The CLI lookup row is the only place the IDs appear.
+            let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
+            let mut expected = vec![
+                format!("  {guidance}"),
+                format!("  Details: githits vulns {shown}"),
+            ];
+            if !note.is_empty() {
+                expected.push(format!("  {note}"));
+            }
+            assert_eq!(compact_coverage_gaps(&gaps, true)[1..], expected);
+            // Verbose output gives every advisory its own lookup.
+            let lookups = verbose_coverage_gaps(&gaps, true)
+                .into_iter()
+                .filter(|line| line.starts_with("Details: "))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                lookups,
+                ids.iter()
+                    .map(|id| format!("Details: githits vulns {id}"))
+                    .collect::<Vec<_>>()
             );
         }
     }

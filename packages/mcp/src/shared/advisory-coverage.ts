@@ -16,15 +16,28 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
   return `githits vulns ${separator}${ids.map(quoteCliArg).join(" ")}`;
 }
 
-/** A separate row keeps the command whole on wide terminals. */
+/**
+ * A separate row keeps the command whole on wide terminals. Compact rows name
+ * at most `limit` advisories; a note after the command, not inside it, says
+ * where the rest are, so the command stays whole and pastes as typed.
+ */
 function lookupLines(
   ids: readonly string[],
   lookup: boolean,
   indent: string,
+  limit = Number.POSITIVE_INFINITY,
 ): string[] {
-  return lookup && ids.length
-    ? [`${indent}Details: ${advisoryLookupCommand(ids)}`]
-    : [];
+  if (!lookup || !ids.length) return [];
+  const shown = ids.slice(0, limit);
+  const hidden = ids.length - shown.length;
+  return [
+    `${indent}Details: ${advisoryLookupCommand(shown)}`,
+    ...(hidden > 0
+      ? [
+          `${indent}${hidden} ${hidden === 1 ? "advisory" : "advisories"} not shown; --verbose lists all ${ids.length}.`,
+        ]
+      : []),
+  ];
 }
 
 export function formatVerboseCoverageGaps(
@@ -139,10 +152,18 @@ export function formatCompactCoverageGaps(
     byGuidance.set(guidance, ids);
   }
   for (const [guidance, ids] of byGuidance) {
+    if (lookup) {
+      // The lookup row after the guidance is the only place the IDs appear.
+      lines.push(
+        `  ${guidance}`,
+        ...lookupLines(ids, lookup, "  ", COMPACT_ADVISORY_ID_LIMIT),
+      );
+      continue;
+    }
     const list = formatAdvisoryIds(ids);
     const label =
       ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
-    lines.push(`  ${label}: ${guidance}`, ...lookupLines(ids, lookup, "  "));
+    lines.push(`  ${label}: ${guidance}`);
   }
   return lines.concat([...reportWide].sort());
 }

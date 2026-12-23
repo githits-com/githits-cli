@@ -231,7 +231,8 @@ uses the TypeScript batch layout: an indented body per target and the
 single-report advisory block (`batch_advisory_blocks`) for each finding, which
 states a missing fix on every finding and shares one publication `Links`
 section across the batch. CLI text adds a `githits vulns` lookup
-row to unresolved advisory checks.
+row to unresolved advisory checks, capped like the TypeScript row (see
+`package-vulnerability-assessments.md`).
 Each publication retains its `originalId`,
 `sourcePublisher` and `url`. Compact affected findings name one publication,
 preferring the representative ID and then a non-OSV publication. Other

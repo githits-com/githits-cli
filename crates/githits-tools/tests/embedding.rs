@@ -979,9 +979,13 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
+    // Compact text looks up the first three and replaces the ID label; verbose looks up all.
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for (report, details) in [
-        (&compact, "\nDetails: githits vulns A B C D"),
+        (
+            &compact,
+            "\nAffected versions unclear. Check the publisher's release ranges.\nDetails: githits vulns A B C\n1 advisory not shown; --verbose lists all 4.\n",
+        ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
         let syntax_text = |syntax| {
