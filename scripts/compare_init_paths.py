@@ -245,12 +245,14 @@ def compare_init_paths(commands):
             def project(ids):
                 return run("init", "--project", "--remote", "--install-agents", ids, "--no-guidance", "--json")
 
-            project("claude-code")
+            notice = "Copilot CLI now reads .mcp.json instead of .github/mcp.json"
+            assert notice in " ".join(json.loads(project("claude-code"))["instructions"])
             before = checkout.read_bytes()
-            project("claude-code")
+            assert notice not in " ".join(json.loads(project("claude-code"))["instructions"])
             assert url.encode() in before and before == checkout.read_bytes() and shared.read_text() == foreign
             run("uninstall", "--yes", "--project", "--keep-guidance")
             assert not checkout.exists() or url not in checkout.read_text()
+            checkout.unlink(missing_ok=True)
             hosted = json.dumps({"mcpServers": {"GitHits": {"type": "http", "url": url}}})
             for key in ("GitHits", "githits"):
                 shared.write_text(hosted.replace("GitHits", key))
@@ -262,7 +264,23 @@ def compare_init_paths(commands):
                     checkout.unlink()
             shared.write_text(foreign)
             stub("copilot")
-            project("claude-code,github-copilot-cli")
+            # Copilot CLI uses just one config per folder. Do not mask existing servers.
+            project("github-copilot-cli")
+            assert not checkout.exists() and url in shared.read_text()
+            assert "Other" in json.loads(shared.read_text())["mcpServers"]
+            shared.write_text(hosted)
+            for original in ("{}", foreign):
+                checkout.write_text(original)
+                detected = json.loads(run("init", "--project", "--remote", "--detect-agents", "--json"))
+                row = next(item for item in detected["agents"] if item["id"] == "github-copilot-cli")
+                assert row["status"] == "needs_setup", row
+                result = json.loads(project("github-copilot-cli"))
+                assert result["outcomes"][0]["status"] == "success", result
+                assert url in checkout.read_text() and shared.read_text() == hosted
+                checkout.unlink()
+            shared.write_text(foreign)
+            output = run("init", "--project", "--remote", "--install-agents", "claude-code,github-copilot-cli", "--no-guidance")
+            assert notice in " ".join(output.decode().split()), output
             assert url in checkout.read_text() and shared.read_text() == foreign
             run("uninstall", "--yes", "--project", "--keep-guidance")
             checkout.unlink(missing_ok=True)
@@ -326,7 +344,11 @@ def compare_init_paths(commands):
                 lower.write_text(json.dumps({"mcpServers": {"GitHits": entry, "Other": {}}}))
                 before = lower.read_bytes()
                 project(agent)
-                assert upper.read_text() == foreign and lower.read_bytes() == before
+                assert lower.read_bytes() == before
+                if agent == "github-copilot-cli":
+                    assert url in upper.read_text() and "Other" in upper.read_text()
+                else:
+                    assert upper.read_text() == foreign
                 upper.write_text(json.dumps({"mcpServers": {"GitHits": entry, "Other": {}}}))
                 run("init", "--project", "--local", "--install-agents", agent, "--no-guidance")
                 assert url not in upper.read_text() and lower.read_bytes() == before

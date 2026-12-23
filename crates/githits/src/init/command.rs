@@ -280,7 +280,7 @@ pub(super) fn entry<'a>(
                     .as_ref()
                     .is_none_or(|path| path.ends_with(".mcp.json"))))
         && !scan.pi_native;
-    const SHARED: &str = "Claude Code, GitHub Copilot and Pi with pi-mcp-adapter can share this project's .mcp.json GitHits entry. Changes affect every tool using it.";
+    const SHARED: &str = "Claude Code, GitHub Copilot CLI and Pi with pi-mcp-adapter can share .mcp.json. Changes affect every tool using it. When this file exists, Copilot CLI ignores .github/mcp.json in the same folder.";
     let sign_in = scan.sign_in();
     Entry {
         id,

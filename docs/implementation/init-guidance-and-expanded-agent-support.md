@@ -31,9 +31,11 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   target (`github-copilot-cli`) detects `copilot` or its user configuration files.
   It uses `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`)
   and the `mcpServers` map. [Copilot project settings](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
-  can coexist. An entry in `.mcp.json` takes precedence over one in
-  `.github/mcp.json`. Setup reuses an existing definition and adds new
-  entries to `.mcp.json`. Claude Code and Pi's adapter use only `.mcp.json`.
+  can coexist. Copilot CLI 1.0.129 selects a single file per folder.
+  With `.mcp.json` present, `copilot mcp list` ignores all servers in
+  `.github/mcp.json`, even when `.mcp.json` is empty. Copilot-only setup
+  uses the first existing file in that order and defaults to `.mcp.json`
+  when neither exists. Claude Code and Pi's adapter use only `.mcp.json`.
   When a combined install creates a checkout entry, setup checks Copilot
   against that entry and leaves the shared file unchanged.
   Preserve mode keeps a hosted GitHits entry from the committed file when

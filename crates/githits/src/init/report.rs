@@ -402,6 +402,9 @@ pub(super) fn install_json(result: &Install<'_>) {
     if !blocked && !advice.is_empty() {
         lines.insert(advice.clone());
     }
+    if let Some(notice) = result.copilot_notice() {
+        lines.insert(notice.to_owned());
+    }
     if result.changed() {
         lines.insert(reload(options.scope).to_owned());
     }

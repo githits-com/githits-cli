@@ -318,6 +318,10 @@ pub(in crate::init) fn completion(catalog: &Catalog, paths: &Paths<'_>, result: 
     }
     println!();
     let project = result.options.scope == Scope::Project;
+    if let Some(notice) = result.copilot_notice() {
+        p.prose(&format!("  {notice}"));
+        println!();
+    }
     if result.shared_skills(paths) {
         p.shared_skills(project);
     }

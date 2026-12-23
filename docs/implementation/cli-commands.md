@@ -161,7 +161,10 @@ another tool failed.
 Project configuration may be committed like other tooling files. Unsupported
 project targets are excluded with reasons. Claude Code, GitHub Copilot and Pi with
 `pi-mcp-adapter` can share the same `.mcp.json` entry. Detection and review
-disclose the effects of changing that entry. Pi's built-in MCP client uses `.pi/mcp.json`. Gemini
+disclose the effects of changing that entry. When setup creates `.mcp.json`
+alongside `.github/mcp.json`, Copilot CLI stops reading the latter file.
+Staged setup reports this in text and JSON. Uninstall removes GitHits
+entries but leaves the files in place. Pi's built-in MCP client uses `.pi/mcp.json`. Gemini
 may ignore project settings in untrusted workspaces. See the implementation
 profile document for the complete host/location contract.
 

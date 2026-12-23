@@ -264,6 +264,17 @@ pub(super) struct Install<'a> {
 }
 
 impl Install<'_> {
+    pub fn copilot_notice(&self) -> Option<&'static str> {
+        if self.options.scope == Scope::Project
+            && self.agents.iter().flat_map(|agent| agent.changes.iter().flatten()).any(|change|
+                matches!(change, Change::File { path, change: "created", .. }
+                    if path.ends_with(".mcp.json") && path.with_file_name(".github").join("mcp.json").exists()))
+        {
+            return Some("Copilot CLI now reads .mcp.json instead of .github/mcp.json. Check the shared file for other servers you still need.");
+        }
+        None
+    }
+
     pub fn requested(&self) -> bool {
         self.agents.iter().any(|a| a.requested)
     }

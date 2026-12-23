@@ -2510,6 +2510,7 @@ function buildAgenticGuidanceInstruction(
 }
 
 interface StagedConnections {
+  copilotNotice?: string;
   usable: AgentDefinition[];
   targets: AgentDefinition[];
   requested: boolean;
@@ -2603,6 +2604,8 @@ function printAgenticInstallJson(
             ? [failedSignInAdvice(outcomes)]
             : []),
         ];
+  if (connections.copilotNotice)
+    instructions.unshift(connections.copilotNotice);
   if (canAuthenticate && outcomes.some((o) => o.unconfirmed))
     instructions.unshift(
       failedSignInAdvice(outcomes.filter((o) => o.unconfirmed)),
@@ -2810,6 +2813,26 @@ async function runInstallAgentsMode(
     process.exitCode = 1;
   }
 
+  const copilotNotice =
+    scope === "project" &&
+    outcomes.some((outcome) =>
+      outcome.changes?.some(
+        (change) =>
+          change.kind === "config-file" &&
+          change.change === "created" &&
+          change.path ===
+            fileSystemService.joinPath(fileSystemService.getCwd(), ".mcp.json"),
+      ),
+    ) &&
+    (await fileSystemService.exists(
+      fileSystemService.joinPath(
+        fileSystemService.getCwd(),
+        ".github",
+        "mcp.json",
+      ),
+    ))
+      ? "Copilot CLI now reads .mcp.json instead of .github/mcp.json. Check the shared file for other servers you still need."
+      : undefined;
   if (options.json) {
     printAgenticInstallJson(
       outcomes,
@@ -2819,6 +2842,7 @@ async function runInstallAgentsMode(
       guidanceRequested,
       {
         usable: usableAgents,
+        copilotNotice,
         targets,
         requested: mcpSetupRequested,
         hostedOnly: hostManagedOnly,
@@ -2852,6 +2876,10 @@ async function runInstallAgentsMode(
     console.log("GitHits MCP installation completed with errors.");
   }
   console.log();
+  if (copilotNotice) {
+    printInitProse(`  ${copilotNotice}`);
+    console.log();
+  }
   const sharedGuidanceReady = hasSharedGuidanceOutcome(
     guidance,
     fileSystemService,

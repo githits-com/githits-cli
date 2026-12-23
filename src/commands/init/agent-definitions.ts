@@ -640,7 +640,8 @@ export async function resolveConfigLocation(
         return candidate;
       continue;
     }
-    // Once a layer defines GitHits, lower layers (even broken links) are inactive.
+    // Copilot selects one file. Devin applies overrides per server.
+    if (layer === "fallback") return candidate;
     if (
       layer &&
       (await getConfigUninstallCheckStatus(candidate, fs)).status !==
@@ -649,8 +650,7 @@ export async function resolveConfigLocation(
       return candidate;
     existing.push(candidate);
   }
-  // New Copilot entries belong in .mcp.json, shared with Claude and adapter Pi.
-  const fallback = layer === "fallback" ? primary : (existing[0] ?? primary);
+  const fallback = existing[0] ?? primary;
   if (layer || existing.length < 2) return fallback;
   let found: ConfigFileSetup | undefined;
   for (const candidate of existing) {
@@ -2055,7 +2055,7 @@ function resolveInitAgent(
   };
   if (["claude-code", "github-copilot-cli", "pi"].includes(agent.id))
     result.projectSharedConfigNotice =
-      "Claude Code, GitHub Copilot and Pi with pi-mcp-adapter can share this project's .mcp.json GitHits entry. Changes affect every tool using it.";
+      "Claude Code, GitHub Copilot CLI and Pi with pi-mcp-adapter can share .mcp.json. Changes affect every tool using it. When this file exists, Copilot CLI ignores .github/mcp.json in the same folder.";
   if (host.directoryUrl) result.directoryUrl = host.directoryUrl;
   if (remote && !host.directoryUrl) {
     if (host.remoteMethod) result.setupMethod = host.remoteMethod;

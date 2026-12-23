@@ -1714,6 +1714,9 @@ describe("native hosted route regressions", () => {
     });
     const p = f.json();
     expect(p.instructions.join(" ")).toContain(
+      "Copilot CLI ignores .github/mcp.json",
+    );
+    expect(p.instructions.join(" ")).toContain(
       "Changes affect every tool using it",
     );
     expect(

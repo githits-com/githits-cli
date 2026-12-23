@@ -479,7 +479,11 @@ impl Catalog {
         for candidate in candidates {
             match std::fs::metadata(&candidate) {
                 Ok(_) => {
-                    // A lower layer cannot override an active entry, even with a broken link.
+                    // Copilot selects one file. Devin applies overrides per server.
+                    if matches!(layer, Some(ProjectLayer::Fallback)) {
+                        route.path = candidate;
+                        return Some(route);
+                    }
                     if layer.is_some() {
                         let current = Route {
                             path: candidate.clone(),
@@ -503,11 +507,7 @@ impl Catalog {
                 }
             }
         }
-        // Copilot's committed fallback can provide an existing entry, but
-        // new entries belong in the checkout file shared with Claude and Pi.
-        if !matches!(layer, Some(ProjectLayer::Fallback))
-            && let Some(first) = existing.first()
-        {
+        if let Some(first) = existing.first() {
             route.path.clone_from(first);
         }
         if layer.is_some() || existing.len() < 2 {
