@@ -1,4 +1,10 @@
-import { spawn, spawnSync } from "node:child_process";
+import {
+  type ChildProcess,
+  execFile,
+  spawn,
+  spawnSync,
+} from "node:child_process";
+import { isAbsolute, join } from "node:path";
 
 interface SpawnCommand {
   command: string;
@@ -131,6 +137,29 @@ export interface ExecService {
   ): Promise<ExecResult>;
 }
 
+/** Stop the shim's children while Windows can still identify their parent. */
+async function stopWindowsProbe(child: ChildProcess): Promise<void> {
+  const { pid } = child;
+  if (!pid || child.exitCode !== null || child.signalCode !== null) return;
+  // Avoid resolving taskkill from a project directory or a host's PATH.
+  const root = process.env.SystemRoot;
+  try {
+    if (!root || !isAbsolute(root)) return;
+    await new Promise<void>((resolve) => {
+      execFile(
+        join(root, "System32", "taskkill.exe"),
+        ["/PID", String(pid), "/T", "/F"],
+        { windowsHide: true, timeout: 1500 },
+        () => resolve(),
+      );
+    });
+  } finally {
+    // A restricted system may not allow taskkill. Still stop our own launcher.
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+  }
+}
+
 /**
  * Production implementation using node:child_process.spawn.
  * Collects stdout/stderr and resolves with exit code.
@@ -206,14 +235,17 @@ export class ExecServiceImpl implements ExecService {
     args: string[],
     options: ExecOptions = {},
   ): Promise<ExecResult> {
+    options.signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
+      const windows = process.platform === "win32";
       const spawnCommand = normalizeSpawnCommand(command, args);
       const child = spawn(spawnCommand.command, spawnCommand.args, {
         stdio: ["ignore", "pipe", "pipe"],
-        ...(options.signal && {
-          signal: options.signal,
-          killSignal: "SIGKILL" as const,
-        }),
+        ...(!windows &&
+          options.signal && {
+            signal: options.signal,
+            killSignal: "SIGKILL" as const,
+          }),
         env: { ...process.env, ...options?.env },
         ...(options.cwd !== undefined && { cwd: options.cwd }),
         ...(spawnCommand.shell !== undefined && { shell: spawnCommand.shell }),
@@ -230,9 +262,6 @@ export class ExecServiceImpl implements ExecService {
         child.stdout.destroy();
         child.stderr.destroy();
       };
-      if (options.signal?.aborted) closePipes();
-      else
-        options.signal?.addEventListener("abort", closePipes, { once: true });
       let settled = false;
       let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -241,24 +270,38 @@ export class ExecServiceImpl implements ExecService {
           return;
         }
         settled = true;
-        options.signal?.removeEventListener("abort", closePipes);
+        options.signal?.removeEventListener("abort", onAbort);
         if (timeout) {
           clearTimeout(timeout);
         }
         fn();
       };
 
+      const stop = (reason: unknown): void => {
+        settle(() => {
+          const finish = (): void => {
+            closePipes();
+            reject(reason);
+          };
+          if (windows) {
+            void stopWindowsProbe(child).then(finish, finish);
+          } else {
+            child.kill("SIGTERM");
+            finish();
+          }
+        });
+      };
+      // On Windows spawn's default abort handler would kill cmd.exe first.
+      const onAbort = windows
+        ? (): void => stop(options.signal?.reason)
+        : closePipes;
+      options.signal?.addEventListener("abort", onAbort, { once: true });
       const timeoutMs = options.timeoutMs;
       if (timeoutMs !== undefined) {
-        timeout = setTimeout(() => {
-          settle(() => {
-            child.kill("SIGTERM");
-            // A Windows launcher's descendant can keep the pipes open after
-            // the kill; release them so the caller is not held until it exits.
-            closePipes();
-            reject(new ExecTimeoutError(command, args, timeoutMs));
-          });
-        }, timeoutMs);
+        timeout = setTimeout(
+          () => stop(new ExecTimeoutError(command, args, timeoutMs)),
+          timeoutMs,
+        );
       }
 
       child.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));

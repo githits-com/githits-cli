@@ -6,6 +6,41 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager, nullcontext
+
+
+@contextmanager
+def slow_windows_shim(shim, argument):
+    """Keep both pipes silent and hold a Windows file open until the child exits."""
+    child = shim.with_suffix(".py")
+    marker = shim.with_suffix(".running")
+    child.write_text(
+        "from pathlib import Path\n"
+        "import time\n"
+        "script = Path(__file__)\n"
+        "with script.with_suffix('.running').open('w'):\n"
+        "    for _ in range(200):\n"
+        "        if not script.exists(): break\n"
+        "        time.sleep(0.1)\n"
+    )
+    shim.write_text(
+        f'@echo off\nif "%~1"=="{argument}" (cd /d "%SystemRoot%" & "{sys.executable}" -I "{child}")\n'
+    )
+    try:
+        yield
+        # Windows denies deletion while the child holds this file. Require
+        # the child to have started and allow a short wait for termination.
+        for attempt in range(20):
+            try:
+                marker.unlink()
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise AssertionError(f"{shim.name} child survived probe timeout")
+                time.sleep(0.05)
+    finally:
+        child.unlink()
 
 
 def compare_init_paths(commands):
@@ -90,28 +125,11 @@ def compare_init_paths(commands):
             # A slow marketplace must not turn a missing direct entry into a
             # second GitHits connection. Keep both pipes open past the outer
             # deadline to catch Windows shims whose children stall CLI exit.
-            if os.name == "nt":
-                # Keep the pipes silent. Periodic writes can unblock a pending
-                # read. Stop the fixture once the outer CLI exits, even if Node
-                # cancelled only the command wrapper.
-                slow_child = base / "slow_plugin.py"
-                slow_child.write_text(
-                    "import os, time\n"
-                    "for _ in range(200):\n"
-                    "    if not os.path.exists(__file__): break\n"
-                    "    time.sleep(0.1)\n"
-                )
-                codex.write_text(
-                    f'@echo off\nif "%~1"=="plugin" (cd /d "%SystemRoot%" & "{sys.executable}" -I "{slow_child}")\n'
-                )
-            else:
+            if os.name != "nt":
                 codex.write_text('#!/bin/sh\nif [ "$1" = plugin ]; then exec /bin/sleep 20; fi\n')
-            try:
+            with slow_windows_shim(codex, "plugin") if os.name == "nt" else nullcontext():
                 slow = json.loads(run("init", "--install-agents", "codex-cli", "--remote", "--json",
                                       expected=1, timeout=13))
-            finally:
-                if os.name == "nt":
-                    slow_child.unlink()
             failure = slow["outcomes"][0]
             assert failure["status"] == "failed" and failure["changes"] == [], slow
             assert "Codex plugin check timed out" in failure["message"], slow
@@ -190,11 +208,16 @@ def compare_init_paths(commands):
             # before either has created a settings directory.
             env["VSCODE_APPDATA"] = "../editors"
             code = stub("code")
-            def editor_ids():
-                rows = json.loads(run("init", "--detect-agents", "--remote", "--no-guidance", "--json"))["agents"]
+            def editor_ids(timeout=30):
+                rows = json.loads(run("init", "--detect-agents", "--remote", "--no-guidance", "--json",
+                                      timeout=timeout))["agents"]
                 return {row["id"] for row in rows if row["id"].startswith("vscode") and row["status"] != "not_detected"}
 
             assert not editor_ids()
+            if os.name == "nt":
+                with slow_windows_shim(code, "--help"):
+                    assert not editor_ids(timeout=13)
+
             def editor_stub(binary, version, desktop=True):
                 header = "@echo off" if os.name == "nt" else "#!/bin/sh"
                 edition = " - Insiders" if version.endswith("-insider") else ""

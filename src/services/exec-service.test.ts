@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync, watch } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,50 @@ import {
 } from "./exec-service.js";
 
 describe("ExecServiceImpl", () => {
+  for (const stop of ["abort", "timeout"] as const) {
+    it.skipIf(process.platform !== "win32")(
+      `stops a Windows shim's child on ${stop}`,
+      async () => {
+        const cwd = await mkdtemp(join(tmpdir(), "githits-exec-shim-"));
+        const controller = new AbortController();
+        const watcher = watch(cwd, (_, file) => {
+          if (file === "ready" && stop === "abort") controller.abort();
+        });
+        try {
+          await writeFile(
+            join(cwd, "probe.cmd"),
+            "@echo off\r\nnode probe.cjs\r\n",
+          );
+          await writeFile(
+            join(cwd, "probe.cjs"),
+            `
+            const fs = require("node:fs");
+            fs.writeFileSync("pid", String(process.pid));
+            fs.writeFileSync("ready", "");
+            const timer = setInterval(() => {
+              if (!fs.existsSync("ready")) clearInterval(timer);
+            }, 100);
+            setTimeout(() => clearInterval(timer), 10000).unref();
+          `,
+          );
+          const probe = new ExecServiceImpl().exec(join(cwd, "probe.cmd"), [], {
+            cwd,
+            signal: controller.signal,
+            timeoutMs: 1500,
+          });
+          await expect(probe).rejects.toMatchObject({
+            name: stop === "abort" ? "AbortError" : "ExecTimeoutError",
+          });
+          const pid = Number(await readFile(join(cwd, "pid"), "utf8"));
+          expect(() => process.kill(pid, 0)).toThrow();
+        } finally {
+          watcher.close();
+          await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
+        }
+      },
+    );
+  }
+
   it("passes child-only environment overrides without changing the parent", async () => {
     const previous = process.env.GITHITS_EXEC_TEST_VALUE;
     const result = await new ExecServiceImpl().exec(

@@ -178,11 +178,17 @@ queued SIGINT. After each captured help or status command, the host adapter
 yields to the event loop with its listener still active before deciding
 whether to proceed. Each scope removes its SIGINT listener in a finally
 block before returning control to a prompt or foreground login. On abort
-it kills the captured process and waits for close within the existing
-deadline. The process service closes the capture pipes on abort even if
-the launcher exited first and a descendant inherited its pipes. Neither
-host manages the full process tree. A detached descendant may keep the temporary
-working directory open on Windows, so directory cleanup is best effort.
+it closes the capture pipes even if a descendant inherited them after
+the launcher exited. On Unix it waits for the captured process to close
+within the existing deadline.
+
+On Windows the native CLI runs read-only probes in a job object that stops
+the process tree on timeout or cancellation. TypeScript calls the system
+`taskkill.exe` with `/T /F` while the launcher is still running, allowing
+up to 1.5 seconds for cleanup. If that fails it stops the launcher directly.
+An already exited launcher or a restricted system can leave descendants
+running, so temporary directory cleanup remains best effort. Interactive
+sign-in commands keep their normal foreground process handling.
 Both hosts keep installed configuration and print the remaining sign-in
 instructions.
 A host that consumes Ctrl-C itself and exits with another failure code remains

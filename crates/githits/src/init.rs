@@ -651,7 +651,7 @@ impl Catalog {
             } else {
                 "/".into()
             };
-            cmd.current_dir(root).arg("--help").stderr(Stdio::null());
+            cmd.current_dir(root).arg("--help");
             let help = output(id, "binary", cmd, self.lookup_timeout_ms).await?;
             return (help.status.success()
                 && is_vscode_desktop(
@@ -761,11 +761,10 @@ fn probe_command(command: &str) -> Command {
 async fn output(
     id: &str,
     phase: &str,
-    mut cmd: Command,
+    cmd: Command,
     timeout_ms: u64,
 ) -> Option<std::process::Output> {
-    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
-    probe_output(id, phase, output, timeout_ms).await.ok()
+    probe_output(id, phase, cmd, timeout_ms).await.ok()
 }
 
 enum ProbeError {
@@ -773,15 +772,33 @@ enum ProbeError {
     Unavailable,
 }
 
+async fn capture_probe(mut cmd: Command) -> std::io::Result<std::process::Output> {
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        // Dropping cmd.exe alone leaves the shim's child holding the output
+        // pipes open. Tokio waits for those blocking reads during shutdown.
+        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = CommandWrap::from(cmd)
+            .wrap(JobObject)
+            .wrap(KillOnDrop)
+            .spawn()?;
+        Box::into_pin(child.wait_with_output()).await
+    }
+    #[cfg(not(windows))]
+    cmd.kill_on_drop(true).output().await
+}
+
 async fn probe_output(
     id: &str,
     phase: &str,
-    output: impl Future<Output = std::io::Result<std::process::Output>>,
+    cmd: Command,
     timeout_ms: u64,
 ) -> Result<std::process::Output, ProbeError> {
     let start = std::time::Instant::now();
     trace!("probe:start agent={id} phase={phase}");
-    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output).await;
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), capture_probe(cmd)).await;
     let status = match result {
         Err(_) => "timeout",
         Ok(Err(_)) => "error",
