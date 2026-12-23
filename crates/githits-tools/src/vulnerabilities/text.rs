@@ -887,6 +887,27 @@ impl VulnerabilityOutcome {
                 links.references(row.advisory_publications.iter().flatten(), usize::MAX)
             ));
             let indent = "            ";
+            let affected = row.assessment_status == "affected";
+            // A compact affected row carries its fix, or without one the matched
+            // range, on the headline when it fits; otherwise the detail rows stay.
+            let mut fix_on_headline = false;
+            if !options.verbose && affected {
+                let ranges: Vec<_> = row
+                    .matched_affected_version_ranges
+                    .iter()
+                    .map(|range| sanitize(range))
+                    .collect();
+                let fix = match (&row.nearest_fixed_version, ranges.is_empty()) {
+                    (Some(version), _) => format!("fix {}", sanitize(version)),
+                    (None, false) => format!("affected {}, no fix known", ranges.join(", ")),
+                    (None, true) => "no fix known".to_owned(),
+                };
+                let candidate = format!("{title}  {fix}");
+                if candidate.width() <= width {
+                    title = candidate;
+                    fix_on_headline = true;
+                }
+            }
             lines.push(title);
             // Titles take their own row under the coordinate, like direct advisories.
             if let Some(summary) = super::visible_summary(row.summary.as_deref())
@@ -903,20 +924,22 @@ impl VulnerabilityOutcome {
             if let Some(notice) = notice {
                 lines.push(detail("reason", notice));
             }
-            if row.assessment_status == "affected" {
-                if !row.matched_affected_version_ranges.is_empty() {
+            if affected {
+                if !fix_on_headline && !row.matched_affected_version_ranges.is_empty() {
                     lines.push(dependency_list(
                         "matched",
                         &row.matched_affected_version_ranges,
                         width,
                     ));
                 }
-                lines.push(detail(
-                    "nearest fix",
-                    row.nearest_fixed_version
-                        .as_deref()
-                        .unwrap_or("no higher fixed version known"),
-                ));
+                if !fix_on_headline {
+                    lines.push(detail(
+                        "nearest fix",
+                        row.nearest_fixed_version
+                            .as_deref()
+                            .unwrap_or("no higher fixed version known"),
+                    ));
+                }
                 if options.verbose && row.higher_fixed_versions.len() > 1 {
                     let others = row
                         .higher_fixed_versions

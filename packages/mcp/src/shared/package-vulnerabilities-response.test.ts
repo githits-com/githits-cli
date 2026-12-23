@@ -1018,8 +1018,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     const text = formatPackageVulnerabilitiesTerminal(report);
     expect(text).toContain("GHSA-direct [1,2]");
     expect(text).toContain("fixed in 5.3.0");
-    expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]");
-    expect(text).toMatch(/nearest fix\s+2\.1\.0/);
+    expect(text).toContain("zeta@2.0.0  GHSA-zeta-medium [1]  fix 2.1.0");
     expect(text).toContain(`[1] GHSA-original (OSV) - ${sharedUrl}`);
     expect(text).toMatch(
       /\[2\] RUSTSEC-example \(OSV\) -\s+https:\/\/rustsec\.org/,
@@ -1122,10 +1121,12 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(output).toContain(
       "1 MALWARE | 1 critical | 1 high | 1 medium | 2 low | 1 unrated",
     );
-    expect(output).toContain("MALWARE   body-parser@1.19.0  GHSA-body-mal");
-    expect(output).toContain("critical  accepts@1.3.8  GHSA-accept-critical");
-    expect(output).toContain("            matched         >= 1.0.0, < 2.0.0");
-    expect(output).toContain("            nearest fix     2.0.0");
+    expect(output).toContain(
+      "MALWARE   body-parser@1.19.0  GHSA-body-mal  fix 2.0.0",
+    );
+    expect(output).toContain(
+      "critical  accepts@1.3.8  GHSA-accept-critical  fix 1.3.9",
+    );
     expect(output.indexOf("Resolved dependencies")).toBeGreaterThan(
       output.indexOf("No known direct vulnerabilities found."),
     );
@@ -1186,6 +1187,49 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(singularOutput).toContain(
       "1 affected advisory occurrence in 1 dependency package; 1 resolved package version checked.",
     );
+  });
+
+  it("puts each compact transitive fix or unfixed range on the headline", () => {
+    for (const surface of ["cli", "mcp"] as const) {
+      const lines = formatPackageVulnerabilitiesTerminal(
+        transitiveVulnerabilityFixture(),
+        { useColors: false, surface, terminalWidth: 120 },
+      ).split("\n");
+      const section = lines.slice(lines.indexOf("Resolved dependencies"));
+      const row = section.findIndex((line) => line.includes("GHSA-body-mal"));
+      // One headline and the title; no range or fix rows.
+      expect(section.slice(row, row + 3)).toEqual([
+        "  MALWARE   body-parser@1.19.0  GHSA-body-mal  fix 2.0.0",
+        "            Malware body-parser issue",
+        expect.stringMatching(/^ {2}critical +accepts@1\.3\.8 /),
+      ]);
+      expect(section.join("\n")).not.toMatch(/^ +(matched|nearest fix) /m);
+      const unfixed = section.find(
+        (line) => line.includes("affected") && line.includes("no fix known"),
+      );
+      expect(unfixed).toMatch(/ {2}affected .+, no fix known$/);
+    }
+    // Without room, the matched and nearest fix rows stay.
+    const narrow = formatPackageVulnerabilitiesTerminal(
+      transitiveVulnerabilityFixture(),
+      { useColors: false, terminalWidth: 50 },
+    ).split("\n");
+    const row = narrow.findIndex((line) => line.includes("GHSA-body-mal"));
+    expect(narrow[row]).toBe("  MALWARE   body-parser@1.19.0  GHSA-body-mal");
+    expect(narrow.slice(row + 1, row + 4)).toEqual([
+      "            Malware body-parser issue",
+      "            matched         >= 1.0.0, < 2.0.0",
+      "            nearest fix     2.0.0",
+    ]);
+    // Verbose keeps the full rows.
+    const verbose = formatPackageVulnerabilitiesTerminal(
+      transitiveVulnerabilityFixture(),
+      { useColors: false, verbose: true, terminalWidth: 120 },
+    );
+    expect(verbose).toContain(
+      "  MALWARE   body-parser@1.19.0  GHSA-body-mal\n",
+    );
+    expect(verbose).toContain("            nearest fix     2.0.0");
   });
 
   it("lists every compact transitive row on both surfaces", () => {

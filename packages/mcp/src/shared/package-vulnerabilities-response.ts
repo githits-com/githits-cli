@@ -3856,7 +3856,27 @@ function formatTransitiveOccurrence(
     );
     headlineParts.push(`${identity}${publications}`);
   }
-  const headline = `${TRANSITIVE_ROW_MARGIN}${headlineParts.join(TRANSITIVE_COLUMN_SEPARATOR)}`;
+  let headline = `${TRANSITIVE_ROW_MARGIN}${headlineParts.join(TRANSITIVE_COLUMN_SEPARATOR)}`;
+  // A compact affected row carries its fix, or without one the matched range,
+  // on the headline when it fits; otherwise the detail rows below stay.
+  let fixOnHeadline = false;
+  if (!options.verbose && occurrence.affectsResolvedVersion) {
+    const ranges =
+      occurrence.matchedAffectedVersionRanges.map(sanitizeIdentity);
+    const fix = occurrence.nearestFixedVersion
+      ? `fix ${sanitizeIdentity(occurrence.nearestFixedVersion)}`
+      : ranges.length
+        ? `affected ${ranges.join(", ")}, no fix known`
+        : "no fix known";
+    const candidate = `${headline}${TRANSITIVE_COLUMN_SEPARATOR}${fix}`;
+    if (
+      measureTerminalWidth(candidate) <=
+      normaliseTerminalWidth(options.terminalWidth)
+    ) {
+      headline = candidate;
+      fixOnHeadline = true;
+    }
+  }
   const lines = formatTransitiveHeadline(
     headline,
     occurrence.summary,
@@ -3885,7 +3905,7 @@ function formatTransitiveOccurrence(
     for (const reason of reasons)
       lines.push(...formatFreeDetail("reason", reason, options.terminalWidth));
   }
-  if (occurrence.affectsResolvedVersion) {
+  if (occurrence.affectsResolvedVersion && !fixOnHeadline) {
     lines.push(
       ...formatAtomicDetail(
         "matched",
@@ -3899,6 +3919,8 @@ function formatTransitiveOccurrence(
     lines.push(
       ...formatFreeDetail("nearest fix", nearest, options.terminalWidth),
     );
+  }
+  if (occurrence.affectsResolvedVersion) {
     const higherFixesRepeatNearest =
       occurrence.fixVersionsAboveResolved.length === 1 &&
       occurrence.nearestFixedVersion !== undefined &&

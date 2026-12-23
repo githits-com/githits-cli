@@ -1562,8 +1562,10 @@ async fn dependency_findings_keep_full_scope_counts_and_only_load_on_the_first_p
         // Only the service's dependency-list cap can leave rows out.
         assert!(text.contains("Showing 5 of 13"), "{text}");
         assert!(!text.contains("more; use verbose=true or format=json"));
-        assert!(text.contains("matched         <1.2.0"));
-        assert!(text.contains("nearest fix     1.20.3"));
+        // Compact rows carry the fix on the headline; verbose keeps the full rows.
+        assert_eq!(text.contains("matched         <1.2.0"), verbose, "{text}");
+        assert_eq!(text.contains("nearest fix     1.20.3"), verbose, "{text}");
+        assert_eq!(text.contains("  fix 1.20.3\n"), !verbose, "{text}");
         // Dependency titles take their own row under the coordinate.
         let lines: Vec<_> = text.lines().collect();
         let headline = lines
@@ -1641,6 +1643,77 @@ async fn compact_mcp_lists_every_transitive_row() {
             "{text}"
         );
     }
+}
+
+#[tokio::test]
+async fn compact_transitive_rows_carry_the_fix_or_unfixed_range_on_the_headline() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut first = page(&[], 0, None, false);
+    summary(&mut first, 0, &[]);
+    let entry = |id: &str, nearest: Option<&str>| {
+        json!({
+            "registry":"npm","name":"dep","version":"1.0.0","osv_id":id,
+            "summary":"Dependency title","severity_score":7.5,"severity_type":"CVSS_V3",
+            "assessment_status":"affected","assessment_reasons":[],
+            "matched_affected_version_ranges":["<1.2.0"],"fixed_in_versions":[],
+            "nearest_fixed_version":nearest,
+            "higher_fixed_versions":nearest.map_or_else(Vec::new, |fix| vec![fix]),
+            "advisory_publications":[]
+        })
+    };
+    first["vulnerabilities"]["transitive"] = json!({
+        "resolved_version_count":2,"affected_package_count":1,"affected_finding_count":2,
+        "non_affecting_finding_count":0,"unknown_finding_count":0,
+        "advisories":{"total_count":2,"package_count":1,"truncated":false,
+            "by_severity":{"malware":0,"critical":0,"high":2,"medium":0,"low":0,"unrated":0},
+            "entries":[entry("GHSA-fixed", Some("1.2.0")), entry("GHSA-open", None)]}
+    });
+    let api = Fixture::new([Ok(first)]);
+    let mut args = input("npm:fixture", Format::Text);
+    args.include_transitive = Some(true);
+    let outcome = args.prepare().unwrap().run(&api).await.unwrap();
+    let render = |syntax, verbose, width| {
+        outcome.text(VulnerabilityTextOptions {
+            syntax,
+            verbose,
+            color: false,
+            width,
+        })
+    };
+    for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+        let text = render(syntax, false, 80);
+        assert!(
+            text.contains(concat!(
+                "  high      dep@1.0.0  GHSA-fixed  fix 1.2.0\n",
+                "            Dependency title\n",
+                "  high      dep@1.0.0  GHSA-open  affected <1.2.0, no fix known\n",
+                "            Dependency title"
+            )),
+            "{text}"
+        );
+        assert!(
+            !text.contains("matched") && !text.contains("nearest fix"),
+            "{text}"
+        );
+    }
+    // Without room, the matched and nearest fix rows stay.
+    let narrow = render(VulnerabilitySyntax::Cli, false, 60);
+    assert!(
+        narrow.contains(concat!(
+            "  high      dep@1.0.0  GHSA-open\n",
+            "            Dependency title\n",
+            "            matched         <1.2.0\n",
+            "            nearest fix     no higher fixed version known"
+        )),
+        "{narrow}"
+    );
+    // Verbose keeps the full rows.
+    let verbose = render(VulnerabilitySyntax::Cli, true, 80);
+    assert!(
+        verbose.contains("  high      dep@1.0.0  GHSA-fixed\n"),
+        "{verbose}"
+    );
+    assert!(verbose.contains("nearest fix     1.2.0"), "{verbose}");
 }
 
 #[tokio::test]
