@@ -178,6 +178,28 @@ impl Catalog {
         });
         let mut result = probe(id, host, paths, &route, mode).await;
         let initial = result.inspection.check();
+        // The checkout file shadows Copilot's committed entry for teammates,
+        // even when the host isn't installed on this machine.
+        if action == Action::Install
+            && requested.is_none()
+            && scope == Scope::Project
+            && matches!(id, "claude-code" | "pi")
+            && !scan.pi_native
+            && initial == Check::NotConfigured
+            && result.issue.is_none()
+            && let Some(host) = self.hosts.get("github-copilot-cli")
+            && let Some(copilot) = self.route(host, paths, scope, Profile::Remote)
+            && matches!(
+                inspect_file("github-copilot-cli", &copilot, mode).inspection,
+                Status(Check::Configured)
+                    | Inspection::Alias {
+                        exact_hosted: true,
+                        ..
+                    }
+            )
+        {
+            scan.profile = Profile::Remote;
+        }
         if route.directory_url.is_some() {
             scan.state = State::Manual {
                 legacy_configured: matches!(

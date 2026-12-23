@@ -21,6 +21,26 @@ export function getAppDataPath(fs: FileSystemService): string {
   }
 }
 
+/** OpenCode and Kilo resolve an explicit config directory before the XDG default. */
+export function getXdgAgentHome(
+  fs: FileSystemService,
+  agent: "opencode" | "kilo",
+): string {
+  const paths = process.platform === "win32" ? win32 : posix;
+  const override =
+    agent === "opencode"
+      ? process.env.OPENCODE_CONFIG_DIR
+      : process.env.KILO_CONFIG_DIR;
+  if (override) return paths.resolve(fs.getCwd(), override);
+  const xdg = process.env.XDG_CONFIG_HOME;
+  return fs.joinPath(
+    xdg
+      ? paths.resolve(fs.getCwd(), xdg)
+      : fs.joinPath(fs.getHomeDir(), ".config"),
+    agent,
+  );
+}
+
 /** Use the same user directory for MCP settings and global instructions. */
 export function getZedHome(fs: FileSystemService): string {
   if (process.platform === "win32")

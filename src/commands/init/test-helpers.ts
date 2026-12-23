@@ -6,6 +6,7 @@ export function isolateInitHomes(): () => void {
     "CODEX_HOME",
     "COPILOT_HOME",
     "GEMINI_CLI_HOME",
+    "KILO_CONFIG_DIR",
     "OPENCODE_CONFIG_DIR",
     "XDG_CONFIG_HOME",
   ]) {

@@ -866,6 +866,37 @@ fn unreadable_historical_skill_requires_setup() {
 }
 
 #[test]
+fn opencode_instructions_follow_the_config_directory_only_at_user_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("project");
+    let xdg = dir.path().join("custom");
+    for override_dir in [None, Some("../profile")] {
+        let paths = Paths {
+            home: dir.path(),
+            cwd: &cwd,
+            variable: &|key| match key {
+                "XDG_CONFIG_HOME" => Some(xdg.to_string_lossy().into_owned()),
+                "OPENCODE_CONFIG_DIR" => override_dir.map(str::to_owned),
+                _ => None,
+            },
+        };
+        let expected = if override_dir.is_some() {
+            dir.path().join("profile")
+        } else {
+            xdg.join("opencode")
+        };
+        assert_eq!(
+            instruction_path("opencode", User, &paths),
+            Some(expected.join("AGENTS.md"))
+        );
+        assert_eq!(
+            instruction_path("opencode", Project, &paths),
+            Some(cwd.join("AGENTS.md"))
+        );
+    }
+}
+
+#[test]
 fn codex_user_instructions_follow_absolute_and_relative_codex_home() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

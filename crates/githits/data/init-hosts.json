@@ -244,13 +244,10 @@
     "kilo-code": {
       "name": "Kilo Code",
       "binary": "kilo",
-      "paths": ["home/.config/kilo", "data/kilo"],
-      "user": "home/.config/kilo/kilo.jsonc",
+      "paths": ["kilo", "data/kilo"],
+      "user": "kilo/kilo.jsonc",
       "project": ".kilo/kilo.jsonc",
-      "userAlternatives": [
-        "home/.config/kilo/kilo.json",
-        "home/.config/kilo/config.json"
-      ],
+      "userAlternatives": ["kilo/kilo.json", "kilo/config.json"],
       "projectAlternatives": ["kilo.json", "kilo.jsonc", ".kilo/kilo.json"],
       "key": "mcp",
       "local": "array",

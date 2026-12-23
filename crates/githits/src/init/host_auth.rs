@@ -124,6 +124,7 @@ impl Context {
             "XDG_CACHE_HOME",
             "OPENCODE_CONFIG",
             "OPENCODE_CONFIG_DIR",
+            "KILO_CONFIG_DIR",
         ]
         .into_iter()
         .filter_map(|key| {

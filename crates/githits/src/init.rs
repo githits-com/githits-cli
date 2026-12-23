@@ -277,6 +277,16 @@ impl Paths<'_> {
         }
     }
 
+    fn xdg_agent_home(&self, agent: &str, override_key: &str) -> PathBuf {
+        if let Some(dir) = (self.variable)(override_key).filter(|s| !s.is_empty()) {
+            return join(self.cwd, &dir);
+        }
+        let root = (self.variable)("XDG_CONFIG_HOME")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| self.home.join(".config"), |dir| join(self.cwd, &dir));
+        root.join(agent)
+    }
+
     fn zed_home(&self) -> PathBuf {
         match env::consts::OS {
             "windows" => join(&self.app_data(), "Zed"),
@@ -316,17 +326,8 @@ impl Paths<'_> {
                     || join(home, ".cline/data/settings/cline_mcp_settings.json"),
                     |s| join(self.cwd, &s),
                 ),
-            "opencode" => var("OPENCODE_CONFIG_DIR")
-                .filter(|s| !s.is_empty())
-                .map(|s| join(self.cwd, &s))
-                .unwrap_or_else(|| {
-                    var("XDG_CONFIG_HOME")
-                        .filter(|s| !s.is_empty())
-                        .map_or_else(
-                            || join(home, ".config/opencode"),
-                            |s| join(&join(self.cwd, &s), "opencode"),
-                        )
-                }),
+            "opencode" => self.xdg_agent_home("opencode", "OPENCODE_CONFIG_DIR"),
+            "kilo" => self.xdg_agent_home("kilo", "KILO_CONFIG_DIR"),
             "claude" => {
                 let base = var("CLAUDE_CONFIG_DIR")
                     .filter(|s| !s.is_empty())

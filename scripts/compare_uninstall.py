@@ -75,7 +75,7 @@ def exercise(cli, args, scenario):
                      "copilot": home / ".copilot", "clineSettings": home / ".cline/data/settings/cline_mcp_settings.json",
                      "zed": app / "Zed" if os.name == "nt" else home / (".config/zed" if sys.platform == "darwin" else "zed"),
                      "home": home, "app": app, "pi": home / ".pi/agent",
-                     "hermes": home / ".hermes", "opencode": home / "opencode"}
+                     "hermes": home / ".hermes", "opencode": home / "opencode", "kilo": home / "kilo"}
             catalog = Path(__file__).resolve().parents[1] / "crates/githits/data/init-hosts.json"
             for host in json.loads(catalog.read_text())["hosts"].values():
                 if selected == cwd:

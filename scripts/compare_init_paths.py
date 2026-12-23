@@ -94,11 +94,31 @@ def compare_init_paths(commands):
             for path, _, _ in files:
                 assert not path.exists() or url not in path.read_text(), path
 
+            # User settings and instructions follow XDG. Keep unrelated guidance intact.
+            default_rules = home / ".config/opencode/AGENTS.md"
+            default_rules.parent.mkdir(parents=True, exist_ok=True)
+            default_rules.write_text("default rules")
+            xdg_rules = opencode.parent / "AGENTS.md"
+            xdg_rules.write_text("xdg rules")
+            kilo = home / "xdg/kilo/kilo.jsonc"
+            run("init", "--install-agents", "opencode,kilo-code", "--remote")
+            assert "githits" in xdg_rules.read_text().lower() and url in kilo.read_text()
+            assert default_rules.read_text() == "default rules"
+            run("uninstall", "--yes")
+            assert xdg_rules.read_text().strip() == "xdg rules"
+            assert not kilo.exists() or url not in kilo.read_text()
+
             # A custom OpenCode home overrides XDG without modifying other profiles.
             env["OPENCODE_CONFIG_DIR"] = str(home / "custom-opencode")
             opencode.write_text('{"mcp":{"GitHits":{"enabled":false}}}')
             inactive = opencode.read_bytes()
-            run("init", "--install-agents", "opencode", "--remote", "--no-guidance")
+            env["KILO_CONFIG_DIR"] = str(home / "custom-kilo")
+            custom_kilo = home / "custom-kilo/kilo.jsonc"
+            run("init", "--install-agents", "opencode,kilo-code", "--remote")
+            assert url in custom_kilo.read_text()
+            active_rules = home / "custom-opencode/AGENTS.md"
+            assert "githits" in active_rules.read_text().lower()
+            assert "githits" not in xdg_rules.read_text().lower()
             active = home / "custom-opencode/opencode.json"
             assert url in active.read_text()
             alternate = active.with_suffix(".jsonc")
@@ -107,8 +127,12 @@ def compare_init_paths(commands):
             assert url not in alternate.read_text()
             alternate.write_text('{"mcp":{"Other":{},"GitHits":{"enabled":false}}}')
             run("init", "--install-agents", "opencode", "--remote", "--no-guidance", expected=1)
-            removed = run("uninstall", "--yes", "--keep-guidance")
-            assert b"from 2 tools" not in removed, removed
+            removed = run("uninstall", "--yes")
+            assert b"from 3 tools" not in removed, removed
+            assert not active_rules.exists() or "githits" not in active_rules.read_text().lower()
+            assert not custom_kilo.exists() or url not in custom_kilo.read_text()
+            assert default_rules.read_text() == "default rules"
+            del env["KILO_CONFIG_DIR"]
             assert not active.exists() or url not in active.read_text()
             assert json.loads(alternate.read_text()) == {"mcp": {"Other": {}}}
             assert opencode.read_bytes() == inactive
@@ -195,6 +219,16 @@ def compare_init_paths(commands):
             assert url.encode() in before and before == checkout.read_bytes() and shared.read_text() == foreign
             run("uninstall", "--yes", "--project", "--keep-guidance")
             assert not checkout.exists() or url not in checkout.read_text()
+            hosted = json.dumps({"mcpServers": {"GitHits": {"type": "http", "url": url}}})
+            for key in ("GitHits", "githits"):
+                shared.write_text(hosted.replace("GitHits", key))
+                before = shared.read_bytes()
+                for flags in ([], ["--local"]):
+                    run("init", "--project", "--install-agents", "claude-code", "--no-guidance", *flags)
+                    assert (url in checkout.read_text()) == (not flags)
+                    assert shared.read_bytes() == before
+                    checkout.unlink()
+            shared.write_text(foreign)
             stub("copilot")
             project("claude-code,github-copilot-cli")
             assert url in checkout.read_text() and shared.read_text() == foreign

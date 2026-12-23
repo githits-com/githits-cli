@@ -138,6 +138,12 @@ fn instruction_path(id: &str, scope: Scope, paths: &Paths<'_>) -> Option<PathBuf
     let relative = GUIDANCE.instructions.get(id)?.get(scope.label())?;
     if scope == Scope::User && id == "codex-cli" {
         Some(super::join(&paths.codex_home(), "AGENTS.md"))
+    } else if scope == Scope::User && id == "opencode" {
+        Some(
+            paths
+                .xdg_agent_home(id, "OPENCODE_CONFIG_DIR")
+                .join("AGENTS.md"),
+        )
     } else if scope == Scope::User && id == "zed" {
         Some(super::join(&paths.zed_home(), "AGENTS.md"))
     } else {

@@ -7,6 +7,7 @@ import {
   hasInstructionLink,
   resolveGuidanceInstructionPath,
 } from "./guidance-paths.js";
+import { isolateInitHomes } from "./test-helpers.js";
 
 describe("resolveGuidanceInstructionPath", () => {
   let originalCodexHome: string | undefined;
@@ -21,6 +22,29 @@ describe("resolveGuidanceInstructionPath", () => {
       delete process.env.CODEX_HOME;
     } else {
       process.env.CODEX_HOME = originalCodexHome;
+    }
+  });
+
+  it("keeps OpenCode user instructions in the active config home and project instructions in the checkout", async () => {
+    const restore = isolateInitHomes();
+    try {
+      await withTestPlatform("linux", () => {
+        const fs = createPlatformMockFileSystemService("linux", {
+          getCwd: () => "/work/project",
+        });
+        const user = () =>
+          resolveGuidanceInstructionPath("opencode", "user", fs);
+        expect(user()).toBe("/home/test/.config/opencode/AGENTS.md");
+        process.env.XDG_CONFIG_HOME = "/custom/config";
+        expect(user()).toBe("/custom/config/opencode/AGENTS.md");
+        process.env.OPENCODE_CONFIG_DIR = "../profile";
+        expect(user()).toBe("/work/profile/AGENTS.md");
+        expect(resolveGuidanceInstructionPath("opencode", "project", fs)).toBe(
+          "/work/project/AGENTS.md",
+        );
+      });
+    } finally {
+      restore();
     }
   });
 

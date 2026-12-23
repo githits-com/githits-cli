@@ -5,7 +5,7 @@ import type {
   ManagedBlockSetup,
   SkillSetup,
 } from "./agent-definitions.js";
-import { getCodexHome, getZedHome } from "./config-homes.js";
+import { getCodexHome, getXdgAgentHome, getZedHome } from "./config-homes.js";
 import { GUIDANCE_INSTRUCTIONS, getSkillFilePaths } from "./guidance-assets.js";
 import { hasManagedBlock } from "./guidance-block.js";
 
@@ -20,6 +20,8 @@ export function resolveGuidanceInstructionPath(
   if (scope === "user" && agentId === "codex-cli") {
     return fs.joinPath(getCodexHome(fs), "AGENTS.md");
   }
+  if (scope === "user" && agentId === "opencode")
+    return fs.joinPath(getXdgAgentHome(fs, agentId), "AGENTS.md");
   if (scope === "user" && agentId === "zed")
     return fs.joinPath(getZedHome(fs), "AGENTS.md");
   const base = scope === "project" ? fs.getCwd() : fs.getHomeDir();

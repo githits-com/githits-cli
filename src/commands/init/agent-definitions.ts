@@ -10,7 +10,12 @@ import {
   resolveClaudeUserConfigPath,
 } from "./claude-user-config.js";
 import { hasCodexGitHitsPlugin } from "./codex-plugin.js";
-import { getAppDataPath, getCodexHome, getZedHome } from "./config-homes.js";
+import {
+  getAppDataPath,
+  getCodexHome,
+  getXdgAgentHome,
+  getZedHome,
+} from "./config-homes.js";
 import { traceInit, traceProbeEnd, traceProbeStart } from "./init-trace.js";
 import { supportsNativePiMcp } from "./pi-native.js";
 import { formatPiExecutable } from "./setup-format.js";
@@ -338,19 +343,6 @@ function getUserDataRoot(fs: FileSystemService): string {
   }
 }
 
-function getOpenCodeConfigDir(fs: FileSystemService): string {
-  const paths = process.platform === "win32" ? win32 : posix;
-  const override = process.env.OPENCODE_CONFIG_DIR;
-  if (override) return paths.resolve(fs.getCwd(), override);
-  const xdg = process.env.XDG_CONFIG_HOME;
-  return fs.joinPath(
-    xdg
-      ? paths.resolve(fs.getCwd(), xdg)
-      : fs.joinPath(fs.getHomeDir(), ".config"),
-    "opencode",
-  );
-}
-
 function expandHomePath(fs: FileSystemService, path: string): string {
   if (path === "~") {
     return fs.getHomeDir();
@@ -473,7 +465,8 @@ function userPath(fs: FileSystemService, template: string): string {
           );
       break;
     case "opencode":
-      root = getOpenCodeConfigDir(fs);
+    case "kilo":
+      root = getXdgAgentHome(fs, base);
       break;
     case "codex":
       root = getCodexHome(fs);
@@ -1388,6 +1381,36 @@ async function hasHostedPiEntry(
   );
 }
 
+/** A new .mcp.json entry shadows Copilot's committed entry even for teammates. */
+async function hasHostedCopilotProjectEntry(
+  fs: FileSystemService,
+  exec: ExecService,
+): Promise<boolean> {
+  const id = "github-copilot-cli";
+  const config = await resolveConfigLocation(
+    id,
+    fs,
+    "project",
+    fileConfig(fs, hosts[id], "project", true),
+  );
+  let exactAlias = false;
+  const status = await getSetupCheckStatus(
+    config,
+    fs,
+    exec,
+    undefined,
+    undefined,
+    {
+      preserve: true,
+      onDuplicates: () => {},
+      onAlias: (_key, exact) => {
+        exactAlias = exact;
+      },
+    },
+  );
+  return status === "configured" || (status === "non_canonical" && exactAlias);
+}
+
 async function scanSingleAgent(
   agent: AgentDefinition,
   fs: FileSystemService,
@@ -1570,6 +1593,21 @@ async function scanSingleAgent(
     onProblem,
     selection,
   );
+  if (
+    scope === "project" &&
+    agent.preserveTransport &&
+    !setupContext?.piNative &&
+    (agent.id === "claude-code" || agent.id === "pi") &&
+    checkStatus === "not_configured" &&
+    !scannedAgent.resolvedFileError &&
+    (await hasHostedCopilotProjectEntry(fs, execService))
+  ) {
+    const remote = resolveInitAgent(agent, "remote");
+    Object.assign(scannedAgent, remote, {
+      preserveTransport: true,
+      resolvedSetupConfig: getAgentSetupConfig(remote, fs, scope, setupContext),
+    });
+  }
   // Codex only checks the exact user key. A successful lookup can hide
   // a duplicate, and an absent key can hide a repairable hosted entry.
   const codexLookup =
@@ -1831,40 +1869,6 @@ export async function scanAgents(
     }
   }
 
-  // Creating .mcp.json would shadow Copilot's committed entry. In preserve
-  // mode carry its hosted transport into new consumers of the shared file.
-  if (
-    options.scope === "project" &&
-    [...result.alreadyConfigured, ...result.needsSetup].some(
-      (agent) =>
-        agent.id === "github-copilot-cli" &&
-        agent.preserveTransport &&
-        agent.setupProfile === "remote" &&
-        (agent.resolvedSetupCheckStatus === "configured" ||
-          agent.resolvedSetupCheckStatus === "non_canonical"),
-    )
-  ) {
-    for (const agent of result.needsSetup) {
-      if (
-        !agent.preserveTransport ||
-        agent.resolvedSetupCheckStatus !== "not_configured" ||
-        agent.resolvedFileError ||
-        agent.resolvedSetupContext?.piNative ||
-        (agent.id !== "claude-code" && agent.id !== "pi")
-      )
-        continue;
-      const remote = resolveInitAgent(agent, "remote");
-      Object.assign(agent, remote, {
-        preserveTransport: true,
-        resolvedSetupConfig: getAgentSetupConfig(
-          remote,
-          fs,
-          "project",
-          agent.resolvedSetupContext,
-        ),
-      });
-    }
-  }
   traceInit(`scan:end elapsedMs=${Date.now() - startedAt}`);
   return result;
 }

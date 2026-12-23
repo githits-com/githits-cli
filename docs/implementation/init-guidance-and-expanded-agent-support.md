@@ -34,8 +34,9 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   can coexist. An entry in `.mcp.json` takes precedence over one in
   `.github/mcp.json`. Setup reuses an existing definition and adds new
   entries to `.mcp.json`. Claude Code and Pi's adapter use only `.mcp.json`.
-  Preserve mode carries a detected Copilot entry's hosted transport into
-  that file so the new entry does not silently switch Copilot to stdio.
+  Preserve mode keeps a hosted GitHits entry from the committed file when
+  creating a checkout entry, even on a machine without Copilot. Explicit
+  `--local` still selects stdio.
   The editor-managed `vscode` and `vscode-insiders` targets use
   separate user profiles and share `.vscode/mcp.json`. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
@@ -49,7 +50,10 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
 - OpenCode checks JSON and JSONC in the project root and `.opencode`.
   [OpenCode's user directory](https://github.com/anomalyco/opencode/blob/fafe77b5/packages/cli-rs/crates/local/src/paths.rs#L35-L45)
   is `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`,
-  in that order. Kilo checks both forms at the root and in `.kilo`.
+  in that order. OpenCode reads its global `AGENTS.md` there too.
+  [Kilo's runtime](https://github.com/Kilo-Org/kilocode/blob/fffab441/packages/core/src/global.ts#L77-L82)
+  selects `KILO_CONFIG_DIR`, `$XDG_CONFIG_HOME/kilo` or `~/.config/kilo`.
+  Kilo checks both forms at the project root and in `.kilo`.
   A file containing unrelated servers does not block setup. If several
   OpenCode or Kilo files define GitHits, consolidate the entries before
   retrying. Disabled entries and broken links remain authoritative.
