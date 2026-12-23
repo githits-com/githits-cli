@@ -61,6 +61,7 @@ import {
   formatCompactCoverageGaps,
   formatComponentCoverage,
   formatVerboseCoverageGaps,
+  gapIsAbout,
   groupedGapIds,
   undecidedCoverageGaps,
   verboseRetryNote,
@@ -2344,15 +2345,27 @@ function formatBundledArtifacts(
       // the gap about the same advisory; a complete one is settled.
       if (advisory.assessmentComplete === false) {
         // Every gap counts here, including one left out of the undecided
-        // list because all of its advisories are affected. A gap about this
-        // advisory alone comes before a grouped one.
-        const gap =
-          gaps.find((entry) => entry.advisoryId === id) ??
-          gaps.find((entry) => entry.advisoryIds?.includes(id));
+        // list because all of its advisories are affected. A component gap
+        // explains only the rows of its component, version and platform.
+        // Gaps about this advisory alone come before grouped ones.
+        const applies = (entry: VulnerabilityCoverageGap): boolean =>
+          !entry.component || gapIsAbout(entry, group);
+        const explanations = new Set(
+          [
+            ...gaps.filter((entry) => entry.advisoryId === id),
+            ...gaps.filter(
+              (entry) =>
+                entry.advisoryId !== id && entry.advisoryIds?.includes(id),
+            ),
+          ]
+            .filter(applies)
+            .map(
+              (entry) =>
+                `      Check incomplete: ${sanitizeProse(entry.message)} ${sanitizeProse(entry.nextStep)}`,
+            ),
+        );
         lines.push(
-          gap
-            ? `      Check incomplete: ${sanitizeProse(gap.message)} ${sanitizeProse(gap.nextStep)}`
-            : "      Check incomplete.",
+          ...(explanations.size ? explanations : ["      Check incomplete."]),
         );
       }
       lines.push(

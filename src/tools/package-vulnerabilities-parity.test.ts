@@ -1681,7 +1681,7 @@ describe("unified findings parity and exit status", () => {
         expect(variables).toMatchObject(packageIdentity);
         const drilldown = query.includes("bundledAdvisories: advisories");
         const compactGaps = query.includes(
-          "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt progress }",
+          "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
         );
         const compactGuidance = query.includes(
           "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
@@ -2565,6 +2565,126 @@ it("names the backend's undecided gap IDs on both surfaces", async () => {
   }
 });
 
+it("keeps the backend's undecided gap IDs in compact JSON on both surfaces", async () => {
+  const emptyPage = {
+    entries: [],
+    pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+  };
+  const gap = (
+    check: string,
+    reason: string,
+    advisoryId: string | null,
+    undecidedAdvisoryIds: string[] | null,
+  ) => ({
+    check,
+    reason,
+    advisoryId,
+    undecidedAdvisoryIds,
+    nextStep: "Check the release notes.",
+    retryAt: null,
+    progress: "STOPPED",
+  });
+  const queries: string[] = [];
+  const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+    const { query } = JSON.parse(String(init?.body));
+    queries.push(query);
+    return Response.json({
+      data: {
+        packageVulnerabilities: {
+          package: { registry: "NPM", name: "example", version: "1.0.0" },
+          security: {
+            assessmentStatus: "AFFECTED",
+            assessmentReasons: [],
+            assessmentComplete: false,
+            unknownVulnerabilityCount: 0,
+            affectedVulnerabilityCount: 0,
+            nonAffectingVulnerabilityCount: 0,
+            allVulnerabilityCount: 0,
+            currentVersionAffected: false,
+            upgradePaths: [],
+            corpusChecks: [],
+            compactGaps: [
+              gap("release_source", "release_ref_not_found", null, null),
+              gap("shipped_components", "bundled_git_scope_unresolved", null, [
+                "CVE-2030-0702",
+                "CVE-2030-0701",
+              ]),
+              gap(
+                "shipped_components",
+                "bundled_git_scope_unresolved",
+                "CVE-2030-0701",
+                ["CVE-2030-0701"],
+              ),
+              // Every advisory of this check is confirmed.
+              gap(
+                "repository_release",
+                "disputed_release",
+                "CVE-2030-0700",
+                [],
+              ),
+            ],
+            componentCoverage: [],
+            bundledAdvisoryGroups: [],
+            bundledUpgradeGuidance: null,
+            advisories: emptyPage,
+            related: emptyPage,
+          },
+        },
+      },
+    });
+  });
+  const service = new PackageIntelligenceServiceImpl(
+    "https://example.test/graphql",
+    createMockTokenProvider(),
+    fetchFn as unknown as typeof fetch,
+  );
+  const target = "npm:example@1.0.0";
+  const cli = await cliJson(
+    target,
+    {},
+    cliDeps({ packageIntelligenceService: service }),
+  );
+  const mcp = await createParityMcpTool("pkg_vulns", {
+    packageIntelligenceService: service,
+  }).handler({ target, format: "json" }, {});
+  expect(queries).toHaveLength(2);
+  for (const query of queries)
+    expect(query).toContain(
+      "compactGaps: coverageGaps { check reason advisoryId undecidedAdvisoryIds nextStep retryAt progress }",
+    );
+  const counts = [
+    {
+      check: "release_source",
+      reason: "release_ref_not_found",
+      count: 1,
+      undecidedAdvisoryIds: null,
+    },
+    {
+      check: "repository_release",
+      reason: "disputed_release",
+      count: 1,
+      advisoryIds: ["CVE-2030-0700"],
+      undecidedAdvisoryIds: [],
+    },
+    {
+      check: "shipped_components",
+      reason: "bundled_git_scope_unresolved",
+      count: 2,
+      advisoryIds: ["CVE-2030-0701"],
+      undecidedAdvisoryIds: ["CVE-2030-0702", "CVE-2030-0701"],
+    },
+  ];
+  for (const [surface, json] of [
+    ["cli", cli],
+    ["mcp", JSON.parse(mcp.content[0]?.text ?? "")],
+  ] as const) {
+    const summary = (json as { summary: Record<string, unknown> }).summary;
+    expect(summary.coverageGapCounts, surface).toEqual(counts);
+    // Compact JSON is a summary: every ID of a grouped gap stays verbose.
+    expect(summary.coverageGaps, surface).toBeUndefined();
+  }
+});
+
 it.each([
   ["scope", { scope: "unknown" }, { advisory_scope: "unknown" }],
   ["severity", { severity: "high" }, { min_severity: "high" }],
@@ -2602,7 +2722,7 @@ it.each([
       queries.push(query);
       return Response.json({
         data: {
-          // The filtered listing shows neither settled affected advisory.
+          // The filtered listing shows neither confirmed affected advisory.
           packageVulnerabilities: {
             package: { registry: "NPM", name: "example", version: "1.0.0" },
             security: {

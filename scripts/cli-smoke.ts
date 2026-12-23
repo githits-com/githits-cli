@@ -4363,10 +4363,27 @@ async function runVulnerabilityCliSubset(
         report.results[2].code === "VERSION_NOT_FOUND",
       `${context}: missing ordered batch results`,
     );
+    interface SmokeGap {
+      advisoryId?: string;
+      undecidedAdvisoryIds?: string[] | null;
+      component?: string;
+      componentVersion?: string;
+      platform?: string;
+    }
     for (const { assessment } of report.results.slice(0, 2)) {
+      const rows: SmokeGap[] = assessment.componentCoverage ?? [];
+      // Text drops confirmed checks and lets a component row replace its own.
       if (
         assessment.coverageGaps.some(
-          (gap: { advisoryId?: string }) => gap.advisoryId,
+          (gap: SmokeGap) =>
+            gap.advisoryId &&
+            gap.undecidedAdvisoryIds?.length !== 0 &&
+            !rows.some(
+              (row) =>
+                row.component === gap.component &&
+                row.componentVersion === gap.componentVersion &&
+                row.platform === gap.platform,
+            ),
         )
       )
         assert(

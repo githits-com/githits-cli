@@ -781,13 +781,81 @@ describe("ordinary package and Related output", () => {
     expect(render()).not.toContain("remains unresolved");
     row.assessmentComplete = false;
     const text = render();
+    // The gap is about 1.22.10 only; the 1.23.5 row with the same advisory
+    // has no reason of its own.
     expect(
       text.match(
         /Check incomplete: A Git scope for GHSA-package remains unresolved\. Check the publisher's affected releases\./g,
       ),
-    ).toHaveLength(2);
-    // The reason sits on the rows, not again among the coverage gaps.
-    expect(text.match(/remains unresolved/g)).toHaveLength(2);
+    ).toHaveLength(1);
+    expect(text.match(/ {6}Check incomplete\.\n/g)).toHaveLength(1);
+    expect(text.indexOf("remains unresolved")).toBeLessThan(
+      text.indexOf("1.23.5"),
+    );
+    // The reason sits on the row, not again among the coverage gaps.
+    expect(text.match(/remains unresolved/g)).toHaveLength(1);
+    // A gap for the same version on another platform explains neither row.
+    security.coverageGaps = [
+      { ...security.coverageGaps[0]!, platform: "linux-arm64" },
+    ];
+    expect(render()).not.toContain("Check incomplete:");
+    // Every distinct applicable reason prints: both component gaps for
+    // 1.22.10 and an unscoped package gap, each once.
+    const scoped = {
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      progress: "STOPPED",
+      component: group.component,
+      componentVersion: group.componentVersion,
+      platform: group.platform,
+    };
+    security.coverageGaps = [
+      {
+        ...scoped,
+        message: "Go advisories need release evidence.",
+        nextStep: "Check the Go release notes.",
+        advisoryCount: 2,
+        advisoryIds: ["GHSA-other", "GHSA-package"],
+        undecidedAdvisoryIds: ["GHSA-other"],
+      },
+      {
+        ...scoped,
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        ...scoped,
+        message: "A Git scope for GHSA-package remains unresolved.",
+        nextStep: "Check the publisher's affected releases.",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        check: "package_applicability",
+        reason: "related_component_unproved",
+        message: "The package release may not include the component.",
+        nextStep: "Check the release contents.",
+        progress: "STOPPED",
+        advisoryId: "GHSA-package",
+        advisoryIds: ["GHSA-package"],
+        undecidedAdvisoryIds: ["GHSA-package"],
+      },
+    ];
+    const reasons = render();
+    const older = reasons.slice(0, reasons.indexOf("1.23.5"));
+    const newer = reasons.slice(reasons.indexOf("1.23.5"));
+    expect(older.match(/Check incomplete: .*/g)).toEqual([
+      "Check incomplete: A Git scope for GHSA-package remains unresolved. Check the publisher's affected releases.",
+      "Check incomplete: The package release may not include the component. Check the release contents.",
+      "Check incomplete: Go advisories need release evidence. Check the Go release notes.",
+    ]);
+    expect(newer.match(/Check incomplete: .*/g)).toEqual([
+      "Check incomplete: The package release may not include the component. Check the release contents.",
+    ]);
     security.coverageGaps = [];
     expect(render()).toContain("      Check incomplete.");
     // A grouped gap whose advisories are all affected is left out of the

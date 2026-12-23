@@ -311,18 +311,25 @@ export function groupedGapIds(
     : (gap.advisoryIds ?? []);
 }
 
+/** Whether a component gap is about this bundled component, version and platform. */
+export function gapIsAbout(
+  gap: Pick<GapGuidance, "component" | "componentVersion" | "platform">,
+  component: { component: string; componentVersion: string; platform: string },
+): boolean {
+  return (
+    gap.component === component.component &&
+    gap.componentVersion === component.componentVersion &&
+    gap.platform === component.platform
+  );
+}
+
 /** The component row for a gap's bundled component, version and platform. */
 export function componentRowFor(
   gap: GapGuidance,
   rows: readonly VulnerabilityComponentCoverage[],
 ): VulnerabilityComponentCoverage | undefined {
   if (!gap.component) return undefined;
-  return rows.find(
-    (row) =>
-      row.component === gap.component &&
-      row.componentVersion === gap.componentVersion &&
-      row.platform === gap.platform,
-  );
+  return rows.find((row) => gapIsAbout(gap, row));
 }
 
 /**
