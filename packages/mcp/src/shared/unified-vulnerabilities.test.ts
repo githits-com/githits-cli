@@ -820,6 +820,39 @@ describe("ordinary package and Related output", () => {
       expect(grouped, surface).not.toContain("      Check incomplete.\n");
     }
   });
+  it("keeps every gap and its undecided IDs, including a null list, in JSON", () => {
+    const report = fixture();
+    const base = {
+      check: "release_source",
+      reason: "disputed_release",
+      message: "Advisories dispute this release.",
+      nextStep: "Check the release notes.",
+    };
+    const gaps = [
+      { ...base, undecidedAdvisoryIds: null },
+      {
+        ...base,
+        advisoryCount: 2,
+        advisoryIds: ["A-1", "A-2"],
+        undecidedAdvisoryIds: [],
+      },
+      {
+        ...base,
+        advisoryCount: 2,
+        advisoryIds: ["A-1", "A-2"],
+        undecidedAdvisoryIds: ["A-2"],
+      },
+    ];
+    report.security!.coverageGaps = gaps;
+    for (const verbose of [false, true]) {
+      const json = JSON.parse(
+        JSON.stringify(
+          buildPackageVulnerabilitiesSuccessPayload(report, { verbose }),
+        ),
+      );
+      expect(json.summary.coverageGaps).toEqual(gaps);
+    }
+  });
   it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
     const report = fixture();
     const security = report.security!;
