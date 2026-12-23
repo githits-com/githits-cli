@@ -375,7 +375,7 @@ fn check_failure(
     use super::status::FailedCheck;
     if matches!(
         check,
-        FailedCheck::CodexPluginTimeout
+        FailedCheck::CodexPluginTimeout { .. }
             | FailedCheck::File {
                 detail: Some(file::Diagnostic::Locations(_)),
                 ..
@@ -772,7 +772,7 @@ pub(super) fn apply_guidance(
         guidance.message = if result.agents.iter().any(|a| {
             matches!(
                 scans[a.id].failed_check,
-                Some(super::status::FailedCheck::CodexPluginTimeout)
+                Some(super::status::FailedCheck::CodexPluginTimeout { .. })
             )
         }) {
             report::PLUGIN_TIMEOUT_GUIDANCE

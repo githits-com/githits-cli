@@ -761,10 +761,11 @@ fn probe_command(command: &str) -> Command {
 async fn output(
     id: &str,
     phase: &str,
-    cmd: Command,
+    mut cmd: Command,
     timeout_ms: u64,
 ) -> Option<std::process::Output> {
-    probe_output(id, phase, cmd, timeout_ms).await.ok()
+    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
+    probe_output(id, phase, output, timeout_ms).await.ok()
 }
 
 enum ProbeError {
@@ -775,12 +776,11 @@ enum ProbeError {
 async fn probe_output(
     id: &str,
     phase: &str,
-    mut cmd: Command,
+    output: impl Future<Output = std::io::Result<std::process::Output>>,
     timeout_ms: u64,
 ) -> Result<std::process::Output, ProbeError> {
     let start = std::time::Instant::now();
     trace!("probe:start agent={id} phase={phase}");
-    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
     let result = tokio::time::timeout(Duration::from_millis(timeout_ms), output).await;
     let status = match result {
         Err(_) => "timeout",

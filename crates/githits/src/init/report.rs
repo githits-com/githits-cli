@@ -576,10 +576,13 @@ pub(super) fn check_failure(
         None => format!("Could not check {host}."),
     };
     let (action, purpose) = match check {
-        FailedCheck::CodexPluginTimeout => {
+        FailedCheck::CodexPluginTimeout { marketplace } => {
             return format!(
                 "The Codex plugin check timed out. {} and wait for it to finish",
-                codex_command(paths, "codex plugin list")
+                codex_command(
+                    paths,
+                    &format!("codex plugin list --marketplace {marketplace}")
+                )
             );
         }
         FailedCheck::Codex => (codex_check(paths), "to check the GitHits entry"),
@@ -629,6 +632,23 @@ pub(super) fn disabled(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_timeout_retries_the_same_marketplace_and_profile() {
+        let cwd = std::path::Path::new("workspace");
+        let paths = Paths {
+            home: cwd,
+            cwd,
+            variable: &|key| (key == "CODEX_HOME").then(|| "profile".to_owned()),
+        };
+        let check = super::super::status::FailedCheck::CodexPluginTimeout {
+            marketplace: "example".into(),
+        };
+        let reason = check_failure("Codex CLI", &paths, &check, None);
+        assert!(reason.contains("Codex plugin check timed out"));
+        assert!(reason.contains("codex plugin list --marketplace example"));
+        assert!(reason.contains(&cwd.join("profile").display().to_string()));
+    }
 
     #[test]
     fn only_unsaved_sessions_need_forced_login() {

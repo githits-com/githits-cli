@@ -83,6 +83,7 @@ import {
   userRemovalPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
+import { CODEX_PLUGIN_LIST_COMMAND } from "./codex-plugin.js";
 import { getVSCodeHome, relativeCodexHome } from "./config-homes.js";
 import {
   GITHITS_CLI_GUIDANCE_BLOCK,
@@ -4559,7 +4560,7 @@ export function checkFailure(
         ? `Could not confirm GitHits removal from ${agent.name}.`
         : `Could not check ${agent.name}.`;
   if (check?.kind === "codex-plugin-timeout")
-    return `The Codex plugin check timed out. ${codexCheckCommand(fs, "codex plugin list")} and wait for it to finish`;
+    return `The Codex plugin check timed out. ${codexCheckCommand(fs, CODEX_PLUGIN_LIST_COMMAND)} and wait for it to finish`;
   if (check?.kind === "command") {
     const action =
       agent.id === "codex-cli"

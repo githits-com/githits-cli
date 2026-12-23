@@ -291,7 +291,7 @@ pub(super) fn entry<'a>(
             Some("conflict")
         } else if matches!(
             scan.failed_check,
-            Some(super::status::FailedCheck::CodexPluginTimeout)
+            Some(super::status::FailedCheck::CodexPluginTimeout { .. })
         ) {
             Some("plugin timeout")
         } else {

@@ -61,8 +61,10 @@ checking their status. It shows each command and asks before running it. Run
 keeps the commands below; `--skip-login` and `--yes` also leave sign-in manual.
 
 If the Codex plugin check times out, setup skips Codex to avoid creating
-a duplicate connection. From your home folder, run `codex plugin list` with
-the same Codex profile. Wait for the list to load, then retry setup.
+a duplicate connection. From your home folder, run
+`codex plugin list --marketplace openai-curated-remote` with the same Codex
+profile. Wait for the list to load, then retry setup. If it keeps timing out,
+you can connect the GitHits plugin in ChatGPT and verify it in Codex.
 
 If setup reports that the GitHits plugin is enabled in Codex CLI, open the
 [GitHits plugin in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)

@@ -16,6 +16,13 @@ const official = z.object({
   enabled: z.literal(true),
 });
 const inventory = z.object({ installed: z.array(z.unknown()) });
+const listArgs = [
+  "plugin",
+  "list",
+  "--marketplace",
+  catalog.codexPlugin.marketplace,
+];
+export const CODEX_PLUGIN_LIST_COMMAND = `codex ${listArgs.join(" ")}`;
 
 /** Only positive installation evidence can replace direct setup. */
 function evaluateCodexPluginList(result: ExecResult): SetupCheckStatus {
@@ -45,13 +52,7 @@ export async function checkCodexGitHitsPlugin(
   const status = await probeCliCheck(
     {
       command: catalog.hosts["codex-cli"].binary,
-      args: [
-        "plugin",
-        "list",
-        "--marketplace",
-        catalog.codexPlugin.marketplace,
-        "--json",
-      ],
+      args: [...listArgs, "--json"],
       timeoutMs: 5_000,
       useIsolatedCwd: true,
       ...(codexHome && { env: { CODEX_HOME: codexHome } }),

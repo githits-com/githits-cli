@@ -325,7 +325,9 @@ describe("official ChatGPT plugin in Codex", () => {
       expect(f.json().outcomes[0]).toMatchObject({
         status: "failed",
         changes: [],
-        message: expect.stringContaining("codex plugin list"),
+        message: expect.stringContaining(
+          "codex plugin list --marketplace openai-curated-remote",
+        ),
       });
       expect(f.json().guidance.status).toBe("skipped");
       expect(f.json().remoteAuth).toEqual([]);
