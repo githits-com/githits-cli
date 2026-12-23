@@ -198,18 +198,28 @@ describe("findingAnalysisRows compact", () => {
       ],
     };
     expect(text(findingAnalysisRows(checks, { verbose: false }))).toBe(
-      "check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change; verbose output lists the checks.",
+      "check: Still checking whether package version 7.5.1 at source commit 64728e88 contains a linked change. Read again after 2026-12-23T00:00:00Z. 1 more needs a manual check; verbose output lists the checks.",
+    );
+    expect(
+      text(
+        findingAnalysisRows(
+          { ...checks, openChecks: checks.openChecks.slice(0, 1) },
+          { verbose: false },
+        ),
+      ),
+    ).toBe(
+      "check: Not verified whether package version 7.5.1 at source commit 64728e88 contains a linked change; verbose output lists the checks.",
     );
   });
 
-  it("names both sources and the commit when a contained fix settles the result", () => {
+  it("names both sources and the decider when a contained fix settles the result", () => {
     const rendered = text(
       findingAnalysisRows(containedFixAnalysis(), { verbose: false }),
     );
     expect(rendered).toBe(
       [
         "analysis: Package version 3.14.11 at source commit cccccccc is not affected. Fix commit aaaaaaaa from CVE-2026-8328 is in it as cherry-pick bbbbbbbb.",
-        "conflict: PSF-2026-1 (PSF) says affected: Affects versions <3.14.12. CVE-2026-8328 (OSV) says not affected: Names commit aaaaaaaa as a fix. Consistent with the fix boundary, in source commit cccccccc as cherry-pick bbbbbbbb. Decided by CVE-2026-8328 (OSV). A verified backport of the fix commit is in the source commit.",
+        "conflict: PSF-2026-1 (PSF) says affected; CVE-2026-8328 (OSV) says not affected [decided]. A verified backport of the fix commit is in the source commit.",
       ].join("\n"),
     );
     expect(rendered).not.toContain("https://");
@@ -250,7 +260,7 @@ describe("findingAnalysisRows compact", () => {
     ).toEqual([
       "analysis: Package version 3.14.11 at source commit cccccccc is unresolved. PSF-2026-1 and CVE-2026-8328 disagree.",
       "conflict: PSF-2026-1 (PSF) says affected: Affects versions <3.14.12. CVE-2026-8328 (OSV, derived) says not affected: Names commit aaaaaaaa as a fix. Not settled. The evidence does not settle which source applies.",
-      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z. Not verified whether package version 3.14.11 at source commit cccccccc contains a linked change; verbose output lists the checks.",
+      "check: Still checking whether package version 3.14.11 at source commit cccccccc contains 2 linked changes. Read again after 2026-12-23T12:00:00Z. 1 more needs a manual check; verbose output lists the checks.",
     ]);
   });
 });

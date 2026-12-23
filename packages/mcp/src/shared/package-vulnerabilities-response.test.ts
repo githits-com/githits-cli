@@ -3092,7 +3092,7 @@ it("shows the backend analysis only where it changes the reading, in full when v
     /analysis|conflict|55555555/,
   );
   expect(block("CVE-backport", compact)).toContain(
-    "analysis Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it. conflict PSF-1 (PSF) says affected: Affects versions <1.0.2. CVE-backport (OSV) says not affected: Names commit 77777777 as a fix. Consistent with the fix boundary, in source commit 66666666. Decided by CVE-backport (OSV). The fix commit is in the source commit.",
+    "analysis Package version 1.0.0 at source commit 66666666 is not affected. Fix commit 77777777 is in it. conflict PSF-1 (PSF) says affected; CVE-backport (OSV) says not affected [decided]. The fix commit is in the source commit.",
   );
   expect(compact).not.toContain("https://example.test/commit/");
   const verbose = formatPackageVulnerabilitiesTerminal(report, {

@@ -78,6 +78,30 @@ describe("findingAnalysisSchema", () => {
     };
     expect(findingAnalysisSchema.parse(compact)).toEqual(compact);
     expect(findingAnalysisSchema.parse(null)).toBeNull();
+    // A version claim can cite no specific range, such as a default status.
+    const defaultStatus = {
+      ...compact,
+      conflicts: [
+        {
+          decidedByClaimId: null,
+          reason: "The sources disagree.",
+          claims: [
+            {
+              id: "c",
+              sourcePublisher: "CVE_LIST",
+              sourceId: "CVE-1",
+              origin: "PUBLISHED",
+              kind: "AFFECTED_VERSIONS",
+              statement:
+                "The CVE record lists package version 1 as affected by default.",
+              versionRange: null,
+              implies: "AFFECTED",
+            },
+          ],
+        },
+      ],
+    };
+    expect(findingAnalysisSchema.parse(defaultStatus)).toEqual(defaultStatus);
     expect(
       findingAnalysisSchema.safeParse({ ...compact, conclusion: undefined })
         .success,

@@ -140,36 +140,37 @@ function claimHead(claim: VulnerabilityClaim, verbose: boolean): string {
   return `${claimSource(claim, verbose)}${verdict ? ` says ${verdict}` : ""}`;
 }
 
-/** Compact names the deciding source; verbose marks it in the claim list. */
-function decision(conflict: VulnerabilityConflict, verbose: boolean): string {
+/** The conflict's reason; an undecided conflict says so first. */
+function decision(conflict: VulnerabilityConflict): string {
   const reason = sentence(conflict.reason);
-  if (!conflict.decidedByClaimId) return `Not settled. ${reason}`;
-  const decider = conflict.claims.find(
-    ({ id }) => id === conflict.decidedByClaimId,
-  );
-  return verbose || !decider
-    ? reason
-    : `Decided by ${claimSource(decider, false)}. ${reason}`;
+  return conflict.decidedByClaimId ? reason : `Not settled. ${reason}`;
 }
 
-/** Compact: each source once with what it says, then the decision. */
+/**
+ * Compact: each source once with its verdict, the decider marked, then the
+ * decision. The finding's reason already says what a decided conflict's
+ * sources claim, so only an undecided conflict repeats their statements.
+ */
 function compactConflict(
   conflict: VulnerabilityConflict,
   analysis: ProjectedFindingAnalysis,
 ): FindingAnalysisRow {
+  const decided = !!conflict.decidedByClaimId;
   const groups = new Map<string, Set<string>>();
   for (const claim of conflict.claims) {
-    const head = claimHead(claim, false);
+    const head = `${claimHead(claim, false)}${claim.id === conflict.decidedByClaimId ? " [decided]" : ""}`;
     const said = groups.get(head) ?? new Set<string>();
-    said.add(claimText(claim, analysis));
+    if (!decided) said.add(claimText(claim, analysis));
     groups.set(head, said);
   }
-  const claims = [...groups].map(
-    ([head, said]) => `${head}: ${[...said].join(" ")}`,
+  const claims = [...groups].map(([head, said]) =>
+    said.size ? `${head}: ${[...said].join(" ")}` : head,
   );
   return {
     label: "conflict",
-    text: `${claims.join(" ")} ${decision(conflict, false)}`,
+    text: decided
+      ? `${claims.join("; ")}. ${decision(conflict)}`
+      : `${claims.join(" ")} ${decision(conflict)}`,
     urls: [],
   };
 }
@@ -187,7 +188,7 @@ function verboseConflict(
   };
   return {
     label: "conflict",
-    text: decision(conflict, true),
+    text: decision(conflict),
     urls: [],
     items: conflict.claims.map((claim) => ({
       text: `${claimHead(claim, true)}: ${claimText(claim, analysis)}${claim.id === conflict.decidedByClaimId ? " [decided]" : ""}`,
@@ -292,16 +293,10 @@ function compactChecks(
   return [
     {
       label: "check",
-      text: [
-        pending.length
-          ? `Still checking whether ${about} contains ${changes(pending.length)}. Read again after ${latest(pending)}.`
-          : undefined,
-        manual
-          ? `Not verified whether ${about} contains ${changes(manual)}; verbose output lists the checks.`
-          : undefined,
-      ]
-        .filter(Boolean)
-        .join(" "),
+      // The subject is named once, even when both kinds of check are open.
+      text: !pending.length
+        ? `Not verified whether ${about} contains ${changes(manual)}; verbose output lists the checks.`
+        : `Still checking whether ${about} contains ${changes(pending.length)}. Read again after ${latest(pending)}.${manual ? ` ${manual} more ${manual > 1 ? "need" : "needs"} a manual check; verbose output lists the checks.` : ""}`,
       urls: [],
     },
   ];
