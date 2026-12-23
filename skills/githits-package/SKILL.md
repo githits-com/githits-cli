@@ -42,8 +42,6 @@ When reviewing, look things up to assess the proposed change, not to find other 
 
 For known vulnerabilities in one release, run `githits pkg vulns <registry:name@version>`. If the assessment answers the question, cite its links without separate web verification and stop. Count aliases once. No matches means none known in the checked scope. Investigate only unknown assessments, incomplete coverage or conflicting ranges. Report any remaining gaps.
 
-When a report flags disputed exclusions, use `githits pkg vulns <registry:name@version> --scope disputed` to review those direct advisories. Explain why GitHits excluded each relevant finding and identify any unresolved source disagreement.
-
 For a named advisory, compare its affected ranges and prerequisites with the shipped versions and build settings. Distinguish affected code from runtime reachability. Once the evidence settles each verdict, stop. Investigate fixes only when requested or when a backport could change the verdict.
 
 ## Choose a dependency
