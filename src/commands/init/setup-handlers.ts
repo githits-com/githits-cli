@@ -1214,7 +1214,11 @@ export async function getConfigUninstallCheckStatus(
   } catch (err) {
     if (err instanceof InvalidUtf8Error && (await absentForRemoval(fs, config)))
       return { status: "not_configured" };
-    if (err instanceof Error && "code" in err && err.code === "ENOENT") {
+    if (
+      err instanceof Error &&
+      "code" in err &&
+      (err.code === "ENOENT" || err.code === "ENOTDIR")
+    ) {
       return { status: "not_configured" };
     }
     return {

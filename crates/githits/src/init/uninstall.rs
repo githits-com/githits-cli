@@ -344,10 +344,12 @@ impl<'a> Removal<'a> {
         let selected = if args.yes || plans.is_empty() {
             None
         } else {
-            let mut choices: Vec<_> = plans
+            let mut ids: Vec<_> = plans.iter().map(|plan| plan.id).collect();
+            ids.dedup();
+            let mut choices: Vec<_> = ids
                 .iter()
-                .map(|plan| {
-                    let name = &catalog.hosts[plan.id].name;
+                .map(|id| {
+                    let name = &catalog.hosts[*id].name;
                     Choice {
                         checked: true,
                         short: Some(name.clone()),
@@ -368,9 +370,7 @@ impl<'a> Removal<'a> {
                         .prose("  Uninstall skipped. No tools selected.");
                     return ExitCode::SUCCESS;
                 }
-                Ok(Some(indices)) => {
-                    Some(indices.into_iter().map(|i| plans[i].id).collect::<Vec<_>>())
-                }
+                Ok(Some(indices)) => Some(indices.into_iter().map(|i| ids[i]).collect::<Vec<_>>()),
                 other => return cancelled(&self.printer, other.err()),
             }
         };
@@ -406,17 +406,27 @@ impl<'a> Removal<'a> {
         let mut detected = Vec::new();
         let mut disabled = Vec::new();
         for (id, scan) in scans {
-            if scan.state == State::NotDetected && !matches!(*id, "pi" | "codex-cli") {
+            let files = self.catalog.user_removal_paths(id, self.paths);
+            if scan.state == State::NotDetected
+                && !matches!(*id, "pi" | "codex-cli")
+                && files.len() == 1
+            {
                 continue;
             }
             let previous = self.problems.len();
-            let plan = self.inspect(id, scan);
+            let host_plans = if files.len() > 1 {
+                self.inspect_files(id, files)
+            } else {
+                self.inspect(id, scan).into_iter().collect()
+            };
             // A missing executable only matters if its stale file
             // needs removal or could not be inspected.
-            if scan.state != State::NotDetected || plan.is_some() || self.problems.len() != previous
+            if scan.state != State::NotDetected
+                || !host_plans.is_empty()
+                || self.problems.len() != previous
             {
                 detected.push(*id);
-                if plan.is_none() {
+                if host_plans.is_empty() {
                     let reason = if self.problems.len() == previous {
                         "not configured"
                     } else {
@@ -428,7 +438,7 @@ impl<'a> Removal<'a> {
                     });
                 }
             }
-            plans.extend(plan);
+            plans.extend(host_plans);
         }
         UserPlans {
             plans,
@@ -456,7 +466,7 @@ impl<'a> Removal<'a> {
                     .eq_ignore_ascii_case(plan.route.server_name)
                 && let Some(shared) = self
                     .catalog
-                    .user_config_paths(host, self.paths)
+                    .user_removal_paths(id, self.paths)
                     .into_iter()
                     .find(|candidate| fs::canonicalize(candidate).is_ok_and(|path| path == target))
             {
@@ -488,9 +498,17 @@ impl<'a> Removal<'a> {
         keep_guidance: bool,
     ) {
         let mut removed = Vec::new();
-        for plan in plans {
-            if selected.is_none_or(|ids| ids.contains(&plan.id)) && self.execute(plan).await {
-                removed.push(plan.id);
+        for group in plans.chunk_by(|a, b| a.id == b.id) {
+            let id = group[0].id;
+            if selected.is_some_and(|ids| !ids.contains(&id)) {
+                continue;
+            }
+            let mut success = true;
+            for plan in group {
+                success &= self.execute(plan).await;
+            }
+            if success {
+                removed.push(id);
             }
         }
         let home = self.paths.home;
@@ -509,6 +527,38 @@ impl<'a> Removal<'a> {
                 .collect();
             self.guidance(&removed, Some(&protected), Scope::User, home);
         }
+    }
+
+    fn inspect_files<'b>(
+        &mut self,
+        id: &'b str,
+        files: indexmap::IndexSet<PathBuf>,
+    ) -> Vec<Plan<'b>>
+    where
+        'a: 'b,
+    {
+        let catalog = self.catalog;
+        let paths = self.paths;
+        let route = catalog
+            .route(&catalog.hosts[id], paths, Scope::User, Profile::Local)
+            .expect("user route");
+        let mut plans = Vec::new();
+        for path in files {
+            let candidate = super::Route {
+                path,
+                conflicting_path: None,
+                ..route.clone()
+            };
+            match file::has_entry(&candidate) {
+                Ok(true) => plans.push(catalog.file_removal(id, paths, Scope::User, candidate)),
+                Ok(false) => (),
+                Err(error) => {
+                    self.file_failure(&candidate.path, &error);
+                    return Vec::new();
+                }
+            }
+        }
+        plans
     }
 
     fn inspect<'b>(&mut self, id: &'b str, scan: &'b Scan) -> Option<Plan<'b>>

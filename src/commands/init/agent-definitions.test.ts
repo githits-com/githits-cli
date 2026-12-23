@@ -626,7 +626,7 @@ describe("detection configuration", () => {
           "C:\\Users\\test\\AppData\\Roaming",
           "ai.opencode.desktop.dev",
         ),
-        win32.join("C:\\Users\\test\\AppData\\Roaming", "opencode"),
+        win32.join("C:\\Users\\test", ".config", "opencode"),
       ]);
     } finally {
       Object.defineProperty(process, "platform", {
@@ -1680,7 +1680,7 @@ describe("getSetupConfig", () => {
     });
   });
 
-  it("opencode uses APPDATA on win32 for config path", () => {
+  it("opencode uses the home config directory on win32", () => {
     const originalPlatform = process.platform;
     const originalAppdata = process.env.APPDATA;
     Object.defineProperty(process, "platform", {
@@ -1695,11 +1695,7 @@ describe("getSetupConfig", () => {
       expect(config.method).toBe("config-file");
       if (config.method === "config-file") {
         expect(config.configPath).toBe(
-          win32.join(
-            "C:\\Users\\test\\AppData\\Roaming",
-            "opencode",
-            "opencode.json",
-          ),
+          win32.join("C:\\Users\\test", ".config", "opencode", "opencode.json"),
         );
       }
     } finally {
@@ -4127,10 +4123,7 @@ describe("scanAgents", () => {
     // Platform-dependent detect dirs
     const vscodePath = joinPath(appDataPrefix, "Code");
     const claudeDesktopPath = joinPath(appDataPrefix, "Claude");
-    const opencodePath =
-      platform === "win32"
-        ? joinPath(appDataPrefix, "opencode")
-        : joinPath(homeDir, ".config", "opencode");
+    const opencodePath = joinPath(homeDir, ".config", "opencode");
     const insiders = joinPath(appDataPrefix, "Code - Insiders");
     const devin = isWin32
       ? joinPath(appDataPrefix, "devin")

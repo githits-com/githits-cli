@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Existing MCP configuration** - GitHits reuses alternate OpenCode and Kilo settings files, respects custom Cline settings and uses the platform configuration directory for Zed. Conflicting files stop setup before it writes a duplicate.
+- **Existing MCP configuration** - Setup follows OpenCode, Cline and Zed configuration directories and reuses existing OpenCode and Kilo entries. Unrelated settings files can coexist. Uninstall checks all supported locations in the selected scope, including previous Windows MCP paths for OpenCode and Zed.

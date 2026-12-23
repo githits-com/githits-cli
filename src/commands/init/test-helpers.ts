@@ -6,6 +6,7 @@ export function isolateInitHomes(): () => void {
     "CODEX_HOME",
     "COPILOT_HOME",
     "GEMINI_CLI_HOME",
+    "OPENCODE_CONFIG_DIR",
     "XDG_CONFIG_HOME",
   ]) {
     saved.set(key, process.env[key]);

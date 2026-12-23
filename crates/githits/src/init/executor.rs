@@ -168,42 +168,61 @@ impl Catalog {
         })
     }
 
-    /// One plan per shared entry. Copilot can report a conflict with
-    /// .github/mcp.json even when Claude Code saw only .mcp.json.
+    pub(super) fn file_removal<'a>(
+        &'a self,
+        id: &'a str,
+        paths: &'a Paths<'a>,
+        scope: Scope,
+        route: Route<'a>,
+    ) -> Plan<'a> {
+        Plan {
+            alias: None,
+            catalog: self,
+            paths,
+            id,
+            profile: Profile::Local,
+            scope,
+            route: Route {
+                method: Method::ConfigFile,
+                ..route
+            },
+            action: Action::Remove,
+            steps: vec![Step::File],
+        }
+    }
+
+    /// Inspect every project file, including lower-priority layers, once per entry.
     pub(super) fn project_removals<'a>(&'a self, paths: &'a Paths<'a>) -> Vec<Plan<'a>> {
         let mut plans: IndexMap<_, Plan<'a>> = IndexMap::new();
         for (id, host) in &self.hosts {
-            for native in std::iter::once(false).chain((id == "pi").then_some(true)) {
-                let Some(route) =
-                    self.scanned_route(host, paths, Scope::Project, Profile::Local, native)
-                else {
-                    continue;
-                };
+            let Some(primary) = &host.project else {
+                continue;
+            };
+            let mut files = host.project_config_paths(paths, &super::join(paths.cwd, primary));
+            if id == "pi" {
+                files.push(super::join(paths.cwd, &self.pi_native.project));
+            }
+            let route = self
+                .route(host, paths, Scope::Project, Profile::Local)
+                .expect("project host");
+            for path in files {
                 let key = (
-                    route.path.clone(),
+                    path.clone(),
                     route.key,
                     route.server_name.to_ascii_lowercase(),
                 );
-                if let Some(existing) = plans.get_mut(&key) {
-                    if existing.route.conflicting_path.is_none() {
-                        existing.route.conflicting_path = route.conflicting_path;
-                    }
-                    continue;
-                }
-                plans.insert(
-                    key,
-                    Plan {
-                        alias: None,
-                        catalog: self,
-                        paths,
+                plans.entry(key).or_insert_with(|| {
+                    self.file_removal(
                         id,
-                        profile: Profile::Local,
-                        scope: Scope::Project,
-                        route,
-                        action: Action::Remove,
-                        steps: vec![Step::File],
-                    },
-                );
+                        paths,
+                        Scope::Project,
+                        Route {
+                            path,
+                            conflicting_path: None,
+                            ..route.clone()
+                        },
+                    )
+                });
             }
         }
         plans.into_values().collect()

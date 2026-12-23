@@ -84,6 +84,7 @@
       "user": "copilot/mcp-config.json",
       "project": ".mcp.json",
       "projectAlternatives": [".github/mcp.json"],
+      "projectLayer": "fallback",
       "local": "typed",
       "projectLocal": "stdio",
       "remote": "http"
@@ -95,6 +96,7 @@
       "user": "devin/mcp_config.json",
       "project": ".devin/mcp_config.json",
       "projectAlternatives": [".devin/mcp_config.local.json"],
+      "projectLayer": "override",
       "local": "stdio",
       "remote": "devinHttp"
     },
@@ -173,10 +175,10 @@
       ],
       "user": "opencode/opencode.json",
       "project": "opencode.json",
-      "userAlternatives": [
-        "opencode/opencode.jsonc",
-        "home/.config/opencode/opencode.json",
-        "home/.config/opencode/opencode.jsonc"
+      "userAlternatives": ["opencode/opencode.jsonc"],
+      "windowsLegacy": [
+        "app/opencode/opencode.json",
+        "app/opencode/opencode.jsonc"
       ],
       "projectAlternatives": [
         "opencode.jsonc",
@@ -205,6 +207,7 @@
       "binary": "zed",
       "paths": ["zed", "home/.zed"],
       "user": "zed/settings.json",
+      "windowsLegacy": ["home/.config/zed/settings.json"],
       "project": ".zed/settings.json",
       "key": "context_servers",
       "local": "zed",

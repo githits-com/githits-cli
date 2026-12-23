@@ -68,6 +68,7 @@ import {
   type InitSetupScope,
   type ManagedBlockSetup,
   piNativeConfig,
+  projectConfigFiles,
   REMOTE_MCP_VERIFICATION_INSTRUCTION,
   resolveConfigLocation,
   type ScanProgress,
@@ -77,7 +78,7 @@ import {
   type SkillSetup,
   scanAgents,
   userConfigFile,
-  userConfigPaths,
+  userRemovalPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
 import { relativeCodexHome } from "./config-homes.js";
@@ -3449,7 +3450,7 @@ async function sharedUninstallEntry(
   const users = await Promise.all(
     retained.flatMap((agent) => {
       const setup = userConfigFile(agent, fs);
-      return Array.from(userConfigPaths(agent, fs), async (configPath) => ({
+      return Array.from(userRemovalPaths(agent, fs), async (configPath) => ({
         name: agent.name,
         setup,
         configPath,
@@ -3493,7 +3494,7 @@ function rejectUninstall(
 async function getProjectUninstallPlan(
   fileSystemService: FileSystemService,
 ): Promise<ProjectUninstallPlan> {
-  const seenConfig = new Map<string, ConfigFileSetup>();
+  const seenConfig = new Set<string>();
   const plan: ProjectUninstallPlan = {
     configRemovals: [],
   };
@@ -3504,21 +3505,12 @@ async function getProjectUninstallPlan(
     // Pi's file depends on whether it used pi-mcp-adapter at setup time.
     if (agent.id === "pi")
       files.push(piNativeConfig(fileSystemService, "project"));
-    for (const file of files) {
-      const configSetup = await resolveConfigLocation(
-        agent.id,
-        fileSystemService,
-        "project",
-        file,
-      );
+    for (const configSetup of files.flatMap((file) =>
+      projectConfigFiles(agent.id, fileSystemService, file),
+    )) {
       const key = `${configSetup.configPath}\0${configSetup.serversKey}\0${configSetup.serverName.toLowerCase()}`;
-      // A later consumer of the same entry may know about a conflicting file.
-      const existing = seenConfig.get(key);
-      if (existing) {
-        existing.conflictingPath ??= configSetup.conflictingPath;
-        continue;
-      }
-      seenConfig.set(key, configSetup);
+      if (seenConfig.has(key)) continue;
+      seenConfig.add(key);
       plan.configRemovals.push({ name: agent.name, setup: configSetup });
     }
   }
@@ -4241,8 +4233,17 @@ async function removeUserMcp(
   }
 
   const selectedIds = new Set(toRemove.map((agent) => agent.id));
+  // One choice per host, one transaction and verification per file.
+  const removals = toRemove.flatMap(
+    (agent) =>
+      agent.removalFiles?.map((file) => ({
+        ...agent,
+        resolvedSetupConfig: file,
+        resolvedUninstallConfig: file,
+      })) ?? [agent],
+  );
   const shared = await sharedUninstallEntry(
-    toRemove.map((agent) => ({
+    removals.map((agent) => ({
       name: agent.name,
       setup:
         agent.resolvedSetupConfig?.method === "config-file"
@@ -4268,7 +4269,7 @@ async function removeUserMcp(
     options.keepGuidance ? 0 : "GitHits guidance".length,
   );
   const selectedOutcomes = await uninstallSelectedAgents(
-    toRemove,
+    removals,
     fileSystemService,
     execService,
     useColors,
@@ -4313,8 +4314,16 @@ async function removeUserMcp(
     }
   }
 
-  const removed = outcomes.filter((o) => o.status === "removed").length;
-  const failed = outcomes.filter((o) => o.status === "failed").length;
+  // Multiple files can belong to one selected tool. A partial failure counts once.
+  const failedIds = new Set(
+    outcomes.filter((o) => o.status === "failed").map((o) => o.id),
+  );
+  const failed = failedIds.size;
+  const removed = new Set(
+    outcomes
+      .filter((o) => o.status === "removed" && !failedIds.has(o.id))
+      .map((o) => o.id),
+  ).size;
   const guidanceRemoved = guidanceOutcome?.status === "removed";
   const guidanceFailed = guidanceOutcome?.status === "failed";
   const manualRepair = guidanceOutcome?.failures?.some(
@@ -4894,7 +4903,24 @@ async function installSelectedAgents(
     }
   };
 
-  for (const agent of agents) {
+  for (const selected of agents) {
+    // A previous host may have added a higher-priority entry since the scan.
+    // Re-resolve from the host default so a stale fallback is never migrated.
+    const configAtScan = selected.resolvedSetupConfig;
+    const agent =
+      scope === "project" &&
+      !selected.resolvedFileError &&
+      configAtScan?.method === "config-file"
+        ? {
+            ...selected,
+            resolvedSetupConfig: await resolveConfigLocation(
+              selected.id,
+              fileSystemService,
+              scope,
+              configAtScan,
+            ),
+          }
+        : selected;
     if (alreadyConfiguredIds.has(agent.id)) {
       const config = getResolvedSetupConfig(agent, fileSystemService);
       const outcome: AgentOutcome = {
@@ -5473,9 +5499,12 @@ async function verifyAgentUnconfigured(
   message?: string;
   checkRecovery?: AgentUninstallOutcome["checkRecovery"];
 }> {
-  // Removal only edits Pi's file, so confirming it needs no Pi command.
-  if (agent.id === "pi") {
-    const config = userConfigFile(agent, fileSystemService);
+  // Verify the exact file just edited, even if another layer still has GitHits.
+  if (agent.id === "pi" || agent.removalFiles) {
+    const config =
+      agent.resolvedUninstallConfig?.method === "config-file"
+        ? agent.resolvedUninstallConfig
+        : userConfigFile(agent, fileSystemService);
     const check = await getConfigUninstallCheckStatus(
       config,
       fileSystemService,
@@ -5485,8 +5514,8 @@ async function verifyAgentUnconfigured(
       ok: false,
       message:
         check.status === "failed"
-          ? `Could not confirm GitHits removal from Pi. ${check.message}`
-          : "Pi still lists GitHits after removal.",
+          ? `Could not confirm GitHits removal from ${agent.name}. ${check.message}`
+          : `${agent.name} still lists GitHits after removal.`,
       checkRecovery: {
         check: `Check ${setupConfigPaths(config, fileSystemService).join(", ")} for the GitHits entry`,
       },
@@ -5600,7 +5629,33 @@ async function scanAgentsForUninstall(
   for (const agent of [
     ...setupScan.alreadyConfigured,
     ...setupScan.needsSetup,
+    ...setupScan.notDetected,
   ]) {
+    const missing = setupScan.notDetected.includes(agent);
+    const paths = userRemovalPaths(agent, fileSystemService);
+    if (paths.size > 1) {
+      const removalFiles: ConfigFileSetup[] = [];
+      const config = userConfigFile(agent, fileSystemService);
+      for (const configPath of paths) {
+        const file = { ...config, configPath };
+        const check = await getConfigUninstallCheckStatus(
+          file,
+          fileSystemService,
+        );
+        if (check.status === "configured") removalFiles.push(file);
+        if (check.status === "failed") {
+          result.failed.push({ id: agent.id, name: agent.name, ...check });
+          break;
+        }
+      }
+      if (!result.failed.some((item) => item.id === agent.id)) {
+        if (removalFiles.length)
+          result.configured.push({ ...agent, removalFiles });
+        else if (!missing) result.notConfigured.push(agent);
+      }
+      continue;
+    }
+    if (missing) continue;
     const config = getResolvedSetupConfig(agent, fileSystemService);
     const knownStatus = await uninstallCheckStatus(
       agent,

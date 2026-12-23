@@ -21,6 +21,7 @@ import {
   type FailedCheck,
   type FileProblem,
   type FileSetupCheck,
+  getConfigUninstallCheckStatus,
   getSetupCheckStatus,
   type HostedAlias,
   type SetupCheck,
@@ -313,6 +314,8 @@ export interface AgentDefinition {
   resolvedSetupContext?: AgentSetupContext;
   /** Uninstall config resolved during uninstall scan for special cases. */
   resolvedUninstallConfig?: UninstallConfig;
+  /** A single host selection covers all inspected settings files. */
+  removalFiles?: ConfigFileSetup[];
   /** Skip generic scan-based verification when uninstall scan used config-only fallback cleanup. */
   skipUninstallVerification?: boolean;
 }
@@ -336,10 +339,16 @@ function getUserDataRoot(fs: FileSystemService): string {
 }
 
 function getOpenCodeConfigDir(fs: FileSystemService): string {
-  if (process.platform === "win32") {
-    return fs.joinPath(getUserDataRoot(fs), "opencode");
-  }
-  return fs.joinPath(fs.getHomeDir(), ".config", "opencode");
+  const paths = process.platform === "win32" ? win32 : posix;
+  const override = process.env.OPENCODE_CONFIG_DIR;
+  if (override) return paths.resolve(fs.getCwd(), override);
+  const xdg = process.env.XDG_CONFIG_HOME;
+  return fs.joinPath(
+    xdg
+      ? paths.resolve(fs.getCwd(), xdg)
+      : fs.joinPath(fs.getHomeDir(), ".config"),
+    "opencode",
+  );
 }
 
 function expandHomePath(fs: FileSystemService, path: string): string {
@@ -386,7 +395,9 @@ interface HostFields {
   alternativeVersionPrefix?: string;
   user: string;
   userAlternatives?: string[];
+  windowsLegacy?: string[];
   projectAlternatives?: string[];
+  projectLayer?: "fallback" | "override";
 
   local: string;
   remote: string;
@@ -560,7 +571,7 @@ export function userConfigFile(
 
 /** All potential user files, including those hidden by a location conflict. */
 export function userConfigPaths(
-  agent: AgentDefinition,
+  agent: Pick<AgentDefinition, "id">,
   fs: FileSystemService,
 ): Set<string> {
   const host = hosts[agent.id as keyof typeof hosts];
@@ -571,8 +582,40 @@ export function userConfigPaths(
   );
 }
 
-/** Resolve an existing alternative once per scan, including dangling file links.
- * Multiple files can contain conflicting settings, so do not guess precedence. */
+/** Old Windows paths are removal-only. Never treat them as active setup. */
+export function userRemovalPaths(
+  agent: AgentDefinition,
+  fs: FileSystemService,
+): Set<string> {
+  const paths = userConfigPaths(agent, fs);
+  if (
+    process.platform === "win32" &&
+    !(agent.id === "opencode" && process.env.OPENCODE_CONFIG_DIR)
+  ) {
+    for (const legacy of hosts[agent.id as keyof typeof hosts].windowsLegacy ??
+      [])
+      paths.add(userPath(fs, legacy));
+  }
+  return paths;
+}
+
+/** Include every project location for removal, independent of setup precedence. */
+export function projectConfigFiles(
+  id: string,
+  fs: FileSystemService,
+  config: ConfigFileSetup,
+): ConfigFileSetup[] {
+  const host = hosts[id as keyof typeof hosts];
+  const alternatives = (host?.projectAlternatives ?? []).map((path) => ({
+    ...config,
+    configPath: fs.joinPath(fs.getCwd(), ...path.split("/")),
+  }));
+  return host?.projectLayer === "override"
+    ? [...alternatives, config]
+    : [config, ...alternatives];
+}
+
+/** Reuse the file defining GitHits. Unrelated settings may coexist in other files. */
 export async function resolveConfigLocation(
   id: string,
   fs: FileSystemService,
@@ -580,29 +623,42 @@ export async function resolveConfigLocation(
   config: ConfigFileSetup,
 ): Promise<ConfigFileSetup> {
   const host = hosts[id as keyof typeof hosts];
-  const alternatives =
-    scope === "user" ? host?.userAlternatives : host?.projectAlternatives;
-  if (!alternatives) return config;
-  const candidates = new Set([
-    config.configPath,
-    ...alternatives.map((path) =>
-      scope === "user"
-        ? userPath(fs, path)
-        : fs.joinPath(fs.getCwd(), ...path.split("/")),
-    ),
-  ]);
-  let found: string | undefined;
-  for (const path of candidates) {
-    // Surface inaccessible candidates through the normal read diagnostic.
-    if (
-      !(await fs.exists(path)) &&
-      !(await fs.isSymbolicLink(path).catch(() => true))
-    )
-      continue;
-    if (found) return { ...config, configPath: found, conflictingPath: path };
-    found = path;
+  const project = scope === "project";
+  if (!(project ? host?.projectAlternatives : host?.userAlternatives))
+    return config;
+  const layer = project && host.projectLayer;
+  const primary =
+    project && host.project
+      ? {
+          ...config,
+          configPath: fs.joinPath(fs.getCwd(), ...host.project.split("/")),
+        }
+      : config;
+  const candidates = project
+    ? projectConfigFiles(id, fs, primary)
+    : Array.from(userConfigPaths({ id }, fs), (configPath) => ({
+        ...config,
+        configPath,
+      }));
+  const existing: ConfigFileSetup[] = [];
+  for (const candidate of candidates) {
+    if (await fs.exists(candidate.configPath)) existing.push(candidate);
+    else if (await fs.isSymbolicLink(candidate.configPath).catch(() => true))
+      return candidate;
   }
-  return found ? { ...config, configPath: found } : config;
+  // New Copilot entries belong in .mcp.json, shared with Claude and adapter Pi.
+  const fallback = layer === "fallback" ? primary : (existing[0] ?? primary);
+  if (existing.length < 2 && layer !== "fallback") return fallback;
+  let found: ConfigFileSetup | undefined;
+  for (const candidate of existing) {
+    const { status } = await getConfigUninstallCheckStatus(candidate, fs);
+    if (status === "failed") return candidate;
+    if (status !== "configured") continue;
+    if (layer) return candidate;
+    if (found) return { ...found, conflictingPath: candidate.configPath };
+    found = candidate;
+  }
+  return found ?? fallback;
 }
 
 function fileConfig(
@@ -1447,35 +1503,6 @@ async function scanSingleAgent(
     scannedAgent.resolvedSetupConfig = config;
     scannedAgent.resolvedSetupContext = setupContext;
   }
-  // Creating .mcp.json beside Copilot's existing alternate would leave both
-  // clients unable to choose a file on the next setup or uninstall.
-  if (
-    scope === "project" &&
-    (agent.id === "claude-code" ||
-      (agent.id === "pi" && !setupContext?.piNative))
-  ) {
-    const shared =
-      config.method === "composite"
-        ? config.steps.find((step) => step.method === "config-file")
-        : config;
-    if (shared?.method === "config-file") {
-      const copilot = await resolveConfigLocation(
-        "github-copilot-cli",
-        fs,
-        scope,
-        shared,
-      );
-      if (copilot.configPath !== shared.configPath || copilot.conflictingPath) {
-        scannedAgent.resolvedFileError = {
-          kind: "locations",
-          path: shared.configPath,
-          other: copilot.conflictingPath ?? copilot.configPath,
-        };
-        scannedAgent.resolvedSetupCheckStatus = "probe_failed";
-        return { status: "needs_setup", agent: scannedAgent };
-      }
-    }
-  }
   const transport = (setup: SetupConfig): SetupConfig =>
     adapter && setup.method === "composite"
       ? { ...setup, steps: setup.steps.filter((step) => step.method !== "cli") }
@@ -1804,6 +1831,40 @@ export async function scanAgents(
     }
   }
 
+  // Creating .mcp.json would shadow Copilot's committed entry. In preserve
+  // mode carry its hosted transport into new consumers of the shared file.
+  if (
+    options.scope === "project" &&
+    [...result.alreadyConfigured, ...result.needsSetup].some(
+      (agent) =>
+        agent.id === "github-copilot-cli" &&
+        agent.preserveTransport &&
+        agent.setupProfile === "remote" &&
+        (agent.resolvedSetupCheckStatus === "configured" ||
+          agent.resolvedSetupCheckStatus === "non_canonical"),
+    )
+  ) {
+    for (const agent of result.needsSetup) {
+      if (
+        !agent.preserveTransport ||
+        agent.resolvedSetupCheckStatus !== "not_configured" ||
+        agent.resolvedFileError ||
+        agent.resolvedSetupContext?.piNative ||
+        (agent.id !== "claude-code" && agent.id !== "pi")
+      )
+        continue;
+      const remote = resolveInitAgent(agent, "remote");
+      Object.assign(agent, remote, {
+        preserveTransport: true,
+        resolvedSetupConfig: getAgentSetupConfig(
+          remote,
+          fs,
+          "project",
+          agent.resolvedSetupContext,
+        ),
+      });
+    }
+  }
   traceInit(`scan:end elapsedMs=${Date.now() - startedAt}`);
   return result;
 }

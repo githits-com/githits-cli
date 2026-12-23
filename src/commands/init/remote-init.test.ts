@@ -32,6 +32,8 @@ import {
 } from "./guidance-assets.js";
 import { type InitOptions, initAction, initUninstallAction } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
 const MCP_URL = "https://mcp.githits.com";
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/githits";
 const LOCAL = {
@@ -44,7 +46,9 @@ let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
+let restoreHomes: () => void;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
     configurable: true,
@@ -56,6 +60,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   process.exitCode = oldExit;
   log.mockRestore();
   error.mockRestore();

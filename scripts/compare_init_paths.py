@@ -75,15 +75,45 @@ def compare_init_paths(commands):
             suffix = ".cmd" if os.name == "nt" else ""
             (binaries / ("cline" + suffix)).unlink()
             (binaries / ("opencode" + suffix)).unlink()
-            opencode = home / ".config/opencode/opencode.jsonc"
+            opencode = home / "xdg/opencode/opencode.jsonc"
             opencode.parent.mkdir(parents=True, exist_ok=True)
             opencode.write_text('{"mcp":{"GitHits":{"type":"remote","url":"https://mcp.githits.com"}}}')
+            legacy = []
+            if os.name == "nt":
+                legacy = [(app / "opencode/opencode.json", "mcp"),
+                          (home / ".config/zed/settings.json", "context_servers")]
+                for path, key in legacy:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps({key: {"GitHits": {}, "Keep": {}}}))
             run("uninstall", "--yes", "--keep-guidance")
+            for path, key in legacy:
+                assert json.loads(path.read_text()) == {key: {"Keep": {}}}, path
             assert not opencode.exists() or url not in opencode.read_text()
             stub("opencode")
             assert not toml.exists() or url not in toml.read_text()
             for path, _, _ in files:
                 assert not path.exists() or url not in path.read_text(), path
+
+            # A custom OpenCode home overrides XDG without modifying other profiles.
+            env["OPENCODE_CONFIG_DIR"] = str(home / "custom-opencode")
+            opencode.write_text('{"mcp":{"GitHits":{"enabled":false}}}')
+            inactive = opencode.read_bytes()
+            run("init", "--install-agents", "opencode", "--remote", "--no-guidance")
+            active = home / "custom-opencode/opencode.json"
+            assert url in active.read_text()
+            alternate = active.with_suffix(".jsonc")
+            alternate.write_text('{"mcp":{"Other":{}}}')
+            run("init", "--install-agents", "opencode", "--remote", "--no-guidance")
+            assert url not in alternate.read_text()
+            alternate.write_text('{"mcp":{"Other":{},"GitHits":{"enabled":false}}}')
+            run("init", "--install-agents", "opencode", "--remote", "--no-guidance", expected=1)
+            removed = run("uninstall", "--yes", "--keep-guidance")
+            assert b"from 2 tools" not in removed, removed
+            assert not active.exists() or url not in active.read_text()
+            assert json.loads(alternate.read_text()) == {"mcp": {"Other": {}}}
+            assert opencode.read_bytes() == inactive
+            del env["OPENCODE_CONFIG_DIR"]
+            opencode.unlink()
 
             for agent, original, alternate in [
                 ("opencode", "opencode.jsonc", "opencode.json"),
@@ -103,11 +133,15 @@ def compare_init_paths(commands):
                 assert installed == path.read_bytes()
                 other.parent.mkdir(parents=True, exist_ok=True)
                 other.write_text("{}")
+                run(*setup, "--remote")
+                assert installed == path.read_bytes() and other.read_text() == "{}"
+                other.write_text(disabled)
                 error = run(*setup, "--local", expected=1)
                 assert b"configuration conflict" in error and installed == path.read_bytes(), error
-                other.unlink()
+                assert other.read_text() == disabled
                 run("uninstall", "--yes", "--project", "--keep-guidance")
                 assert "Other" in path.read_text() and url not in path.read_text()
+                assert not other.exists() or "GitHits" not in other.read_text()
 
             # A non-directory parent means its children cannot exist.
             marker = cwd / ".opencode"
@@ -129,6 +163,7 @@ def compare_init_paths(commands):
             except OSError as error:
                 if getattr(error, "winerror", None) != 1314:
                     raise
+                print("SKIP secondary config symlink (Windows privilege unavailable)")
             else:
                 message = run("uninstall", "--project", "--yes", "--keep-guidance", expected=1)
                 assert b"same file" in b" ".join(message.split()) and opencode.read_text() == user_entry, message
@@ -144,30 +179,70 @@ def compare_init_paths(commands):
             detected = json.loads(run("init", "--detect-agents", "--json", "--no-guidance"))
             copilot = next(row for row in detected["agents"] if row["id"] == "github-copilot-cli")
             assert copilot["status"] == "not_detected", copilot
+            # A shared Copilot config must never block Claude, even without Copilot.
+            shared = cwd / ".github/mcp.json"
+            shared.parent.mkdir(exist_ok=True)
+            checkout = cwd / ".mcp.json"
+            foreign = '{"mcpServers":{"Other":{}}}'
+            shared.write_text(foreign)
+            claude = stub("claude")
+            def project(ids):
+                return run("init", "--project", "--remote", "--install-agents", ids, "--no-guidance", "--json")
+
+            project("claude-code")
+            before = checkout.read_bytes()
+            project("claude-code")
+            assert url.encode() in before and before == checkout.read_bytes() and shared.read_text() == foreign
+            run("uninstall", "--yes", "--project", "--keep-guidance")
+            assert not checkout.exists() or url not in checkout.read_text()
             stub("copilot")
-            for agent, original, fallback in [
-                ("github-copilot-cli", ".github/mcp.json", ".mcp.json"),
-                ("devin", ".devin/mcp_config.local.json", ".devin/mcp_config.json"),
+            project("claude-code,github-copilot-cli")
+            assert url in checkout.read_text() and shared.read_text() == foreign
+            run("uninstall", "--yes", "--project", "--keep-guidance")
+            checkout.unlink(missing_ok=True)
+            shared.write_text('{"mcpServers":{"GitHits":{"command":"npx","args":["-y","githits@latest","mcp","start"]}}}')
+            before = shared.read_bytes()
+            project("claude-code,github-copilot-cli")
+            assert url in checkout.read_text() and shared.read_bytes() == before
+            checkout.unlink()
+            for key in ("GitHits", "githits"):
+                for ids in ("claude-code,github-copilot-cli", "github-copilot-cli,claude-code"):
+                    shared.write_text(json.dumps({"mcpServers": {key: {"type": "http", "url": url}}}))
+                    before = shared.read_bytes()
+                    run("init", "--project", "--install-agents", ids, "--no-guidance", "--json")
+                    assert url in checkout.read_text() and url in shared.read_text()
+                    if key == "GitHits" or ids.startswith("claude-code"):
+                        assert shared.read_bytes() == before
+                    checkout.unlink()
+            claude.unlink()
+            run("uninstall", "--yes", "--project", "--keep-guidance")
+
+            # Independent layers can coexist. Reuse a single existing entry,
+            # honor the host's precedence and remove GitHits from both files.
+            for agent, upper, lower, entry in [
+                ("github-copilot-cli", checkout, shared, {"type": "http", "url": url}),
+                ("devin", cwd / ".devin/mcp_config.local.json", cwd / ".devin/mcp_config.json",
+                 {"transport": "http", "url": url}),
             ]:
-                path = cwd / original
-                path.parent.mkdir(exist_ok=True)
-                path.write_text('{"mcpServers":{"Other":{}}}')
-                run("init", "--project", "--remote", "--install-agents", agent, "--no-guidance")
-                assert url in path.read_text() and not (cwd / fallback).exists()
-                if agent == "github-copilot-cli":
-                    claude = stub("claude")
-                    error = run("init", "--project", "--remote", "--install-agents",
-                                "claude-code,github-copilot-cli", "--no-guidance", "--json", expected=1)
-                    assert b"configuration conflict" in error and not (cwd / fallback).exists(), error
-                    claude.unlink()
-                    # Claude sees the shared entry first. Keep Copilot's conflict diagnostic.
-                    shared = cwd / fallback
-                    shared.write_bytes(path.read_bytes())
-                    run("uninstall", "--yes", "--project", "--keep-guidance", expected=1)
-                    assert url in path.read_text() and shared.read_bytes() == path.read_bytes()
-                    shared.unlink()
+                upper.parent.mkdir(exist_ok=True)
+                upper.write_text(foreign)
+                lower.write_text(foreign)
                 run("uninstall", "--yes", "--project", "--keep-guidance")
-                assert json.loads(path.read_text()) == {"mcpServers": {"Other": {}}}
+                assert upper.read_text() == lower.read_text() == foreign
+                project(agent)
+                assert url in upper.read_text() and lower.read_text() == foreign
+                upper.write_text(foreign)
+                lower.write_text(json.dumps({"mcpServers": {"GitHits": entry, "Other": {}}}))
+                before = lower.read_bytes()
+                project(agent)
+                assert upper.read_text() == foreign and lower.read_bytes() == before
+                upper.write_text(json.dumps({"mcpServers": {"GitHits": entry, "Other": {}}}))
+                run("init", "--project", "--local", "--install-agents", agent, "--no-guidance")
+                assert url not in upper.read_text() and lower.read_bytes() == before
+                run("uninstall", "--yes", "--project", "--keep-guidance")
+                for path in (upper, lower):
+                    assert json.loads(path.read_text()) == json.loads(foreign)
+                    path.unlink()
 
             # A modern Pi must never install or remove the shared adapter.
             pi = stub("pi")

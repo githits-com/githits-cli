@@ -122,7 +122,14 @@ pub fn has_entry(route: &Route<'_>) -> Result<bool, Error> {
     }
     let bytes = match fs::read(&route.path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false);
+        }
         Err(e) => return Err(Error::Read(e)),
     };
     let text = String::from_utf8_lossy(&bytes);

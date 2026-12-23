@@ -116,7 +116,10 @@ pub struct Host {
     #[serde(default)]
     user_alternatives: Vec<String>,
     #[serde(default)]
+    windows_legacy: Vec<String>,
+    #[serde(default)]
     project_alternatives: Vec<String>,
+    project_layer: Option<ProjectLayer>,
     project: Option<String>,
     pub unsupported: Option<String>,
     pub directory_url: Option<String>,
@@ -131,6 +134,13 @@ pub struct Host {
     remote: Shape,
     project_local: Option<Shape>,
     project_remote: Option<Shape>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ProjectLayer {
+    Fallback,
+    Override,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +201,7 @@ pub enum Profile {
 }
 
 /// Directory hosts keep a legacy config for inspection and uninstall only.
+#[derive(Clone)]
 pub struct Route<'a> {
     pub method: Method,
     pub path: PathBuf,
@@ -305,8 +316,17 @@ impl Paths<'_> {
                     || join(home, ".cline/data/settings/cline_mcp_settings.json"),
                     |s| join(self.cwd, &s),
                 ),
-            "opencode" if cfg!(windows) => join(&self.app_data(), "opencode"),
-            "opencode" => join(home, ".config/opencode"),
+            "opencode" => var("OPENCODE_CONFIG_DIR")
+                .filter(|s| !s.is_empty())
+                .map(|s| join(self.cwd, &s))
+                .unwrap_or_else(|| {
+                    var("XDG_CONFIG_HOME")
+                        .filter(|s| !s.is_empty())
+                        .map_or_else(
+                            || join(home, ".config/opencode"),
+                            |s| join(&join(self.cwd, &s), "opencode"),
+                        )
+                }),
             "claude" => {
                 let base = var("CLAUDE_CONFIG_DIR")
                     .filter(|s| !s.is_empty())
@@ -342,6 +362,20 @@ impl Paths<'_> {
 }
 
 impl Host {
+    fn project_config_paths(&self, paths: &Paths<'_>, primary: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<_> = self
+            .project_alternatives
+            .iter()
+            .map(|name| join(paths.cwd, name))
+            .collect();
+        if matches!(self.project_layer, Some(ProjectLayer::Override)) {
+            files.push(primary.to_owned());
+        } else {
+            files.insert(0, primary.to_owned());
+        }
+        files
+    }
+
     fn server_name(&self, scope: Scope) -> &str {
         match scope {
             Scope::User => self.user_server_name.as_deref(),
@@ -368,6 +402,22 @@ impl Catalog {
             .chain(&host.user_alternatives)
             .map(|name| paths.resolve(name, &self.claude_user_config))
             .collect()
+    }
+
+    fn user_removal_paths(&self, id: &str, paths: &Paths<'_>) -> indexmap::IndexSet<PathBuf> {
+        let host = &self.hosts[id];
+        let mut files = self.user_config_paths(host, paths);
+        if cfg!(windows)
+            && !(id == "opencode"
+                && (paths.variable)("OPENCODE_CONFIG_DIR").is_some_and(|s| !s.is_empty()))
+        {
+            files.extend(
+                host.windows_legacy
+                    .iter()
+                    .map(|name| paths.resolve(name, &self.claude_user_config)),
+            );
+        }
+        files
     }
 
     pub fn route<'a>(
@@ -405,32 +455,9 @@ impl Catalog {
                 None,
             )
         };
-        // Preserve the host's existing file. Never silently choose between
-        // competing configurations, even if a candidate is a dangling link.
-        let alternatives = if project {
-            &host.project_alternatives
-        } else {
-            &host.user_alternatives
-        };
-        let mut existing = indexmap::IndexSet::new();
-        if !alternatives.is_empty() {
-            for candidate in std::iter::once(path.clone()).chain(alternatives.iter().map(|name| {
-                if project {
-                    join(paths.cwd, name)
-                } else {
-                    paths.resolve(name, &self.claude_user_config)
-                }
-            })) {
-                if !matches!(std::fs::symlink_metadata(&candidate), Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory))
-                {
-                    existing.insert(candidate);
-                }
-            }
-        }
-        let mut existing = existing.into_iter();
-        Some(Route {
-            path: existing.next().unwrap_or(path),
-            conflicting_path: existing.next(),
+        let mut route = Route {
+            path,
+            conflicting_path: None,
             method,
             key: host.key.as_deref().unwrap_or("mcpServers"),
             format: host.format,
@@ -438,7 +465,62 @@ impl Catalog {
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
             http: host.http(profile),
             directory_url: host.directory_url.as_deref(),
-        })
+        };
+        let candidates = if project && !host.project_alternatives.is_empty() {
+            host.project_config_paths(paths, &route.path)
+        } else if !project && !host.user_alternatives.is_empty() {
+            self.user_config_paths(host, paths).into_iter().collect()
+        } else {
+            return Some(route);
+        };
+        let layer = host.project_layer.as_ref().filter(|_| project);
+        let mut existing = Vec::new();
+        for candidate in candidates {
+            match std::fs::metadata(&candidate) {
+                Ok(_) => existing.push(candidate),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) && std::fs::symlink_metadata(&candidate).is_err() => {}
+                // Let the normal probe diagnose inaccessible files and dangling links.
+                Err(_) => {
+                    route.path = candidate;
+                    return Some(route);
+                }
+            }
+        }
+        // Copilot's committed fallback can provide an existing entry, but
+        // new entries belong in the checkout file shared with Claude and Pi.
+        if !matches!(layer, Some(ProjectLayer::Fallback)) {
+            if let Some(first) = existing.first() {
+                route.path.clone_from(first);
+            }
+            if existing.len() < 2 {
+                return Some(route);
+            }
+        }
+        let mut found = None;
+        for path in existing {
+            let candidate = Route {
+                path,
+                ..route.clone()
+            };
+            match config::file::has_entry(&candidate) {
+                Ok(false) => continue,
+                Err(_) => return Some(candidate),
+                Ok(true) if layer.is_some() => return Some(candidate),
+                Ok(true) if found.is_some() => {
+                    route.conflicting_path = Some(candidate.path);
+                    break;
+                }
+                Ok(true) => found = Some(candidate.path),
+            }
+        }
+        if let Some(path) = found {
+            route.path = path;
+        }
+        Some(route)
     }
 
     /// The route for a scanned host. `pi_native` selects Pi's built-in MCP client.

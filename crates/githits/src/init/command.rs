@@ -221,9 +221,31 @@ pub(super) async fn scan<'a>(
         progress(&catalog.hosts[id].name);
         (id.as_str(), scan)
     });
-    let entries = join_all(checks).await;
+    let mut scans: IndexMap<_, _> = join_all(checks).await.into_iter().collect();
+    // A new .mcp.json overrides Copilot's committed definition. Preserve
+    // its transport before setup chooses auth or writes the shared file.
+    if options.scope == Scope::Project
+        && options.profile.is_none()
+        && scans.get("github-copilot-cli").is_some_and(|scan| {
+            scan.profile == Profile::Remote
+                && matches!(
+                    scan.state,
+                    State::Checked(Check::Configured | Check::NonCanonical)
+                )
+        })
+    {
+        for id in ["claude-code", "pi"] {
+            if let Some(scan) = scans.get_mut(id)
+                && !scan.pi_native
+                && scan.file_error.is_none()
+                && scan.state == State::Checked(Check::NotConfigured)
+            {
+                scan.profile = Profile::Remote;
+            }
+        }
+    }
     trace!("scan:end elapsedMs={}", started.elapsed().as_millis());
-    entries.into_iter().collect()
+    scans
 }
 
 fn status(scan: &Scan) -> &'static str {

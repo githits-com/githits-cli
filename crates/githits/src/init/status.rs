@@ -171,23 +171,6 @@ impl Catalog {
                 adapter = Some(check);
             }
         }
-        // Claude and the Pi adapter share Copilot's default project file.
-        // Do not create a second candidate beside an existing alternate.
-        if action == Action::Install
-            && scope == Scope::Project
-            && matches!(id, "claude-code" | "pi")
-            && !scan.pi_native
-            && let Some(copilot) =
-                self.route(&self.hosts["github-copilot-cli"], paths, scope, profile)
-            && (copilot.path != route.path || copilot.conflicting_path.is_some())
-        {
-            scan.config_path = Some(route.path);
-            scan.file_error = Some(FileError::Locations(
-                copilot.conflicting_path.unwrap_or(copilot.path),
-            ));
-            scan.state = State::Checked(Check::ProbeFailed);
-            return scan;
-        }
         let mode = (action == Action::Install).then_some(if requested.is_none() {
             Selection::Preserve
         } else {

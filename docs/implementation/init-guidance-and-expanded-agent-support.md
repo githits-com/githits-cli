@@ -30,23 +30,35 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
 - The native [GitHub Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
   target (`github-copilot-cli`) detects `copilot` or its user configuration files.
   It uses `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`)
-  and the `mcpServers` map. Projects reuse an existing `.github/mcp.json`
-  or default to `.mcp.json`, which can be shared with Claude Code and Pi's
-  adapter. If `.github/mcp.json` exists, setup will not create a competing
-  `.mcp.json` for Claude Code or the Pi adapter. Consolidate the settings
-  in `.mcp.json` to share them. The editor-managed `vscode` and `vscode-insiders` targets use
+  and the `mcpServers` map. [Copilot project settings](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+  can coexist. An entry in `.mcp.json` takes precedence over one in
+  `.github/mcp.json`. Setup reuses an existing definition and adds new
+  entries to `.mcp.json`. Claude Code and Pi's adapter use only `.mcp.json`.
+  Preserve mode carries a detected Copilot entry's hosted transport into
+  that file so the new entry does not silently switch Copilot to stdio.
+  The editor-managed `vscode` and `vscode-insiders` targets use
   separate user profiles and share `.vscode/mcp.json`. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
 - [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
   uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
   Target the dedicated `mcp_config.json` layout from v3000.3 onwards.
-  Project setup respects an existing `.devin/mcp_config.local.json` and
-  otherwise uses `.devin/mcp_config.json`. Legacy Windsurf files stay separate.
+  Project setup reuses the file defining GitHits. The personal override
+  `.devin/mcp_config.local.json` takes precedence over `.devin/mcp_config.json`.
+  For a new entry, use the personal file if present and the shared project
+  file otherwise. Legacy Windsurf files stay separate.
 - OpenCode checks JSON and JSONC in the project root and `.opencode`.
-  Kilo checks both forms at the root and in `.kilo`. User setup also checks
-  existing alternate files. If several candidate files exist, inspect them
-  and consolidate before retrying. Detection, setup and removal should use
-  the same file. Disabled entries and broken links remain authoritative.
+  [OpenCode's user directory](https://github.com/anomalyco/opencode/blob/fafe77b5/packages/cli-rs/crates/local/src/paths.rs#L35-L45)
+  is `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`,
+  in that order. Kilo checks both forms at the root and in `.kilo`.
+  A file containing unrelated servers does not block setup. If several
+  OpenCode or Kilo files define GitHits, consolidate the entries before
+  retrying. Disabled entries and broken links remain authoritative.
+- Uninstall checks each supported file in the selected scope, including lower
+  layers. It removes GitHits once per shared entry and keeps other servers.
+  Windows user removal also checks the previous Zed settings under
+  `~/.config/zed` and OpenCode settings under `%APPDATA%/opencode` (unless
+  `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
+  new entry to these legacy locations. Guidance follows the active home.
 - On Windows, Zed settings and instructions use `%APPDATA%/Zed`. Linux
   respects `XDG_CONFIG_HOME`. Cline CLI honors `CLINE_MCP_SETTINGS_PATH`.
   Kiro accepts `kiro-cli` and Hermes Agent verifies the version banner for
