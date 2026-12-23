@@ -1529,11 +1529,23 @@ pub(crate) fn report_assessment_reason(
     assessment_reason(reason)
 }
 
+/// Whether `text` names advisory `id` as a whole ID: no letter, digit, `-` or
+/// `_` touches it, so `CVE-2024-1000` is not found inside `CVE-2024-10001`.
+pub(crate) fn mentions_advisory_id(text: &str, id: &str) -> bool {
+    let id_char = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+    !id.is_empty()
+        && text.char_indices().any(|(at, _)| {
+            text[at..].starts_with(id)
+                && !text[..at].chars().next_back().is_some_and(id_char)
+                && !text[at + id.len()..].chars().next().is_some_and(id_char)
+        })
+}
+
 /// An advisory-scoped gap's message states the cause; the client names the
 /// advisory when the message does not.
 pub(crate) fn advisory_gap_message(gap: &VulnerabilityCoverageGap) -> String {
     match gap.advisory_id.as_deref() {
-        Some(id) if !gap.message.contains(id) => format!("{id} — {}", gap.message),
+        Some(id) if !mentions_advisory_id(&gap.message, id) => format!("{id} — {}", gap.message),
         _ => gap.message.clone(),
     }
 }
@@ -1744,7 +1756,7 @@ pub(super) fn verbose_coverage_gaps(
         let subject = gap
             .advisory_id
             .as_ref()
-            .filter(|id| !gap.message.contains(id.as_str()))
+            .filter(|id| !mentions_advisory_id(&gap.message, id))
             .map_or_else(String::new, |id| format!("{id}. "));
         lines.push(format!(
             "{}: {subject}{} {}",
@@ -2231,6 +2243,37 @@ mod tests {
             assert_eq!(
                 advisory_gap_message(&gaps[0]),
                 format!("CVE-2024-25062 — {message}")
+            );
+        }
+    }
+
+    /// Mirrors the TypeScript test: only a whole ID counts as named.
+    #[test]
+    fn advisory_ids_are_matched_at_id_boundaries() {
+        for (message, named) in [
+            ("The range is invalid.", false),
+            ("CVE-2024-1000 — The range is invalid.", true),
+            ("The range for CVE-2024-1000.", true),
+            ("CVE-2024-10001 — The range is invalid.", false),
+            ("XCVE-2024-1000 and CVE-2024-1000_b.", false),
+            ("CVE-2024-10001 and CVE-2024-1000 differ.", true),
+        ] {
+            assert_eq!(
+                mentions_advisory_id(message, "CVE-2024-1000"),
+                named,
+                "{message}"
+            );
+            let gap = gap("invalid_range", message, "Check it.", Some("CVE-2024-1000"));
+            let expected = if named {
+                message.to_owned()
+            } else {
+                format!("CVE-2024-1000 — {message}")
+            };
+            assert_eq!(advisory_gap_message(&gap), expected);
+            let verbose = verbose_coverage_gaps(&[gap], false);
+            assert_eq!(
+                verbose[0].starts_with("invalid_range: CVE-2024-1000. "),
+                !named
             );
         }
     }

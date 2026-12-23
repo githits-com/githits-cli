@@ -40,6 +40,22 @@ function lookupLines(
   ];
 }
 
+const ID_CHARACTER = /[\p{L}\p{N}_-]/u;
+
+/**
+ * Whether `text` names advisory `id` as a whole ID: no letter, digit, `-` or
+ * `_` touches it, so `CVE-2024-1000` is not found inside `CVE-2024-10001`.
+ */
+export function mentionsAdvisoryId(text: string, id: string): boolean {
+  if (!id) return false;
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    const before = text.slice(0, at).at(-1) ?? "";
+    const after = text.slice(at + id.length).at(0) ?? "";
+    if (!ID_CHARACTER.test(before) && !ID_CHARACTER.test(after)) return true;
+  }
+  return false;
+}
+
 /**
  * An advisory-scoped gap's message states the cause; the client names the
  * advisory when the message does not.
@@ -48,7 +64,7 @@ export function advisoryGapMessage(gap: {
   advisoryId?: string | null;
   message: string;
 }): string {
-  return gap.advisoryId && !gap.message.includes(gap.advisoryId)
+  return gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId)
     ? `${gap.advisoryId} — ${gap.message}`
     : gap.message;
 }
@@ -58,7 +74,7 @@ export function formatVerboseCoverageGaps(
   lookup = false,
 ): string[] {
   return gaps.flatMap((gap) => [
-    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !gap.message.includes(gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
+    `${gap.reason.toLowerCase()}: ${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
     ...(gap.retryAt ? [`Scheduled retry: ${gap.retryAt}`] : []),
     ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
   ]);

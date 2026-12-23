@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { formatCompactCoverageGaps } from "./advisory-coverage.js";
+import {
+  advisoryGapMessage,
+  formatCompactCoverageGaps,
+  formatVerboseCoverageGaps,
+  mentionsAdvisoryId,
+} from "./advisory-coverage.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
 const reasons = [
@@ -147,4 +152,33 @@ describe("compact coverage gaps", () => {
       "  CVE-1: The range is invalid. The component is not proved to ship. Check the publisher's releases.",
     );
   });
+});
+
+describe("advisory naming", () => {
+  const id = "CVE-2024-1000";
+  it.each([
+    ["The range is invalid.", false],
+    [`${id} — The range is invalid.`, true],
+    [`The range for ${id}.`, true],
+    ["CVE-2024-10001 — The range is invalid.", false],
+    [`X${id} and ${id}_b.`, false],
+    [`CVE-2024-10001 and ${id} differ.`, true],
+  ])(
+    "names the advisory beside %p unless it is already named",
+    (message, named) => {
+      expect(mentionsAdvisoryId(message, id)).toBe(named);
+      const gap = {
+        reason: "invalid_range",
+        advisoryId: id,
+        message,
+        nextStep: "Check it.",
+      };
+      expect(advisoryGapMessage(gap)).toBe(
+        named ? message : `${id} — ${message}`,
+      );
+      expect(formatVerboseCoverageGaps([gap])[0]).toBe(
+        `invalid_range: ${named ? "" : `${id}. `}${message} Check it.`,
+      );
+    },
+  );
 });
