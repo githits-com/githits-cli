@@ -930,6 +930,69 @@ async fn default_selection_explains_registry_latest_without_reselecting_a_versio
 }
 
 #[tokio::test]
+async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
+    let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
+    let gaps: Vec<_> = [
+        "-GHSA-dash",
+        "CVE-2026-100001",
+        "CVE-2026-100002",
+        "CVE-2026-100003",
+    ]
+    .into_iter()
+    .map(|id| {
+        json!({"check":"shipped_components","reason":"diverged_git_fix_boundary",
+                "advisory_id":id,"message":"The fix status is uncertain.",
+                "next_step":"Check affected releases or patch history.","retry_at":null})
+    })
+    .collect();
+    fixture["security"] = json!({
+        "selected_version_affected":false,"affected_vulnerability_count":0,
+        "assessment_status":"unknown","unknown_vulnerability_count":0,
+        "assessment_complete":false,"assessment_reasons":[],"coverage_gaps":gaps
+    });
+    let wire = fixture.to_string();
+    let report = Target::parse("npm:tiny")
+        .unwrap()
+        .run(
+            &TestApi {
+                groups: COMPACT,
+                fixture: &wire,
+            },
+            Format::Text,
+            false,
+        )
+        .await
+        .unwrap();
+    let text = format_text(
+        &report,
+        TextOptions {
+            width: 40,
+            vulnerability_syntax: Some(githits_tools::VulnerabilitySyntax::Cli),
+            ..Default::default()
+        },
+    );
+    let lines: Vec<_> = text.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| *line == "4 unresolved advisory checks")
+        .unwrap_or_else(|| panic!("{text}"));
+    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    assert_eq!(
+        lines[row + 1..row + 7],
+        [
+            "Fix status uncertain. Check affected",
+            "releases or patch history.",
+            "Details: githits vulns -- -GHSA-dash",
+            "CVE-2026-100001 CVE-2026-100002",
+            "1 advisory not shown; --verbose lists",
+            "all 4.",
+        ],
+        "{text}"
+    );
+    assert!(!text.contains("CVE-2026-100003"));
+}
+
+#[tokio::test]
 async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed_output() {
     let mut fixture: Value = serde_json::from_str(MINIMAL).unwrap();
     let gaps: Vec<_> = ["A","B","C","D"].into_iter().map(|id| json!({
@@ -979,9 +1042,13 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
+    // Compact text looks up the first three and replaces the ID label; verbose looks up all.
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for (report, details) in [
-        (&compact, "\nDetails: githits vulns A B C D"),
+        (
+            &compact,
+            "\nAffected versions unclear. Check the publisher's release ranges.\nDetails: githits vulns A B C\n1 advisory not shown; --verbose lists all 4.\n",
+        ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
         let syntax_text = |syntax| {

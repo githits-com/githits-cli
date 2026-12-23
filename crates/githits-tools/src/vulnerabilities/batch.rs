@@ -664,6 +664,139 @@ mod tests {
         })
     }
 
+    /// Mirrors the TypeScript test: compact CLI names a group's IDs once, in a capped lookup.
+    #[tokio::test]
+    async fn names_grouped_advisories_once_with_a_capped_cli_lookup() {
+        let guidance = "Fix status uncertain. Check affected releases or patch history.";
+        for (count, note) in [
+            (1, ""),
+            (3, ""),
+            (4, "\n    1 advisory not shown; --verbose lists all 4."),
+        ] {
+            let ids = (1..=count)
+                .map(|index| format!("CVE-{index}"))
+                .collect::<Vec<_>>();
+            let gaps = ids
+                .iter()
+                .map(|id| {
+                    json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
+                        "message": "The fix status is uncertain.",
+                        "next_step": "Check affected releases or patch history.",
+                        "retry_at": null, "advisory_id": id})
+                })
+                .collect::<Vec<_>>();
+            let row = json!({
+                "version": "1.0.0", "assessment_status": "unknown", "assessment_reasons": [],
+                "assessment_complete": false, "coverage_gaps": gaps,
+                "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+                "non_affecting_vulnerability_count": 0, "upgrade_paths": [], "findings": [],
+                "upgrade_guidance": null, "bundled": {"groups": []}
+            });
+            let api = Fixture(json!({"results": [row]}));
+            let specs = ["npm:demo@1.0.0".to_owned()];
+            let outcome = VulnerabilityBatchQuery::prepare(&specs)
+                .unwrap()
+                .run(&api)
+                .await
+                .unwrap();
+            let render = |syntax, verbose| {
+                let options = VulnerabilityTextOptions {
+                    syntax,
+                    verbose,
+                    color: false,
+                    width: 100,
+                };
+                outcome.text(options, |_| String::new())
+            };
+            let cli = render(VulnerabilitySyntax::Cli, false);
+            let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
+            assert!(
+                cli.contains(&format!(
+                    "\n    {guidance}\n    Details: githits vulns {shown}{note}"
+                )),
+                "{cli}"
+            );
+            assert_eq!(cli.matches("CVE-").count(), count.min(3));
+            let label = if count > 3 {
+                format!("{count} (CVE-1, CVE-2, CVE-3 +{} more)", count - 3)
+            } else {
+                ids.join(", ")
+            };
+            let mcp = render(VulnerabilitySyntax::Mcp, false);
+            assert!(mcp.contains(&format!("\n    {label}: {guidance}")), "{mcp}");
+            assert!(!mcp.contains("Details:"));
+            let verbose = render(VulnerabilitySyntax::Cli, true);
+            let lookups = verbose
+                .lines()
+                .filter(|line| line.contains("Details: "))
+                .collect::<Vec<_>>();
+            let expected = ids
+                .iter()
+                .map(|id| format!("  Details: githits vulns {id}"))
+                .collect::<Vec<_>>();
+            assert_eq!(lookups, expected);
+        }
+    }
+
+    /// Mirrors the TypeScript test: a narrow capped lookup wraps between IDs.
+    #[tokio::test]
+    async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+        let ids = [
+            "-GHSA-dash",
+            "CVE-2026-100001",
+            "CVE-2026-100002",
+            "CVE-2026-100003",
+        ];
+        let gaps = ids
+            .iter()
+            .map(|id| {
+                json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
+                    "message": "The fix status is uncertain.",
+                    "next_step": "Check affected releases or patch history.",
+                    "retry_at": null, "advisory_id": id})
+            })
+            .collect::<Vec<_>>();
+        let row = json!({
+            "version": "1.0.0", "assessment_status": "unknown", "assessment_reasons": [],
+            "assessment_complete": false, "coverage_gaps": gaps,
+            "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+            "non_affecting_vulnerability_count": 0, "upgrade_paths": [], "findings": [],
+            "upgrade_guidance": null, "bundled": {"groups": []}
+        });
+        let api = Fixture(json!({"results": [row]}));
+        let specs = ["npm:demo@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let options = VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width: 40,
+        };
+        let text = outcome.text(options, |_| String::new());
+        let lines: Vec<_> = text.lines().collect();
+        let row = lines
+            .iter()
+            .position(|line| *line == "  4 unresolved advisory checks")
+            .unwrap_or_else(|| panic!("{text}"));
+        // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+        assert_eq!(
+            lines[row + 1..],
+            [
+                "    Fix status uncertain. Check affected",
+                "    releases or patch history.",
+                "    Details: githits vulns -- -GHSA-dash",
+                "    CVE-2026-100001 CVE-2026-100002",
+                "    1 advisory not shown; --verbose",
+                "    lists all 4.",
+            ],
+            "{text}"
+        );
+    }
+
     /// Mirrors the TypeScript test: only a single qualifying candidate names the review target.
     #[tokio::test]
     async fn keeps_the_bundled_review_target_open_unless_exactly_one_candidate_qualifies() {
@@ -798,8 +931,8 @@ mod tests {
                 "  Assessment incomplete | 0 direct affected, 0 direct",
                 "  unknown",
                 "  1 unresolved advisory check",
-                "    CVE-gap: The advisory gives no usable commits. Ask the",
-                "    publisher for ranges.",
+                "    The advisory gives no usable commits. Ask the publisher",
+                "    for ranges.",
                 "    Details: githits vulns CVE-gap",
                 "  Potentially affected bundled components",
                 "    tar 6.2.1: 1 advisory | highest critical 9.2",

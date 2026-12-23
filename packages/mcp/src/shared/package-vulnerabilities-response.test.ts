@@ -841,51 +841,99 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
   it.each([
-    [1, "CVE-fixture-1"],
-    [2, "CVE-fixture-1, CVE-fixture-2"],
-    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3"],
-    [4, "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)"],
+    [1, "CVE-fixture-1", ""],
+    [2, "CVE-fixture-1, CVE-fixture-2", ""],
+    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3", ""],
+    [
+      4,
+      "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)",
+      "1 advisory not shown; --verbose lists all 4.",
+    ],
+    [
+      50,
+      "50 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +47 more)",
+      "47 advisories not shown; --verbose lists all 50.",
+    ],
   ])(
-    "labels %i advisory IDs and shows a count only if truncated",
-    (count, label) => {
-      const report = zeroVulnsFixture();
-      report.security!.coverageGaps = Array.from(
-        { length: count },
-        (_, index) => ({
-          check: "shipped_components",
-          reason: "diverged_git_fix_boundary",
-          message: "The fix status is uncertain.",
-          nextStep: "Check affected releases or patch history.",
-          advisoryId: `CVE-fixture-${index + 1}`,
-        }),
-      );
-
-      const output = formatPackageVulnerabilitiesTerminal(report, {
-        terminalWidth: 140,
-      });
+    "names %i grouped advisory IDs once, with a capped CLI lookup",
+    (count, mcpLabel, note) => {
       const ids = Array.from(
         { length: count },
-        (_, index) => `CVE-fixture-${index + 1}`,
+        (_, index) =>
+          `CVE-fixture-${String(index + 1).padStart(count > 9 ? 2 : 1, "0")}`,
       );
-      const lines = output.split("\n");
-      const row = lines.indexOf(
-        `  ${label}: Fix status uncertain. Check affected releases or patch history.`,
-      );
+      const report = zeroVulnsFixture();
+      report.security!.coverageGaps = ids.map((advisoryId) => ({
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "The fix status is uncertain.",
+        nextStep: "Check affected releases or patch history.",
+        advisoryId,
+      }));
+      const guidance =
+        "Fix status uncertain. Check affected releases or patch history.";
+
+      const lines = formatPackageVulnerabilitiesTerminal(report, {
+        terminalWidth: 140,
+      }).split("\n");
+      const row = lines.indexOf(`  ${guidance}`);
       expect(row).toBeGreaterThan(0);
-      // The CLI names every grouped advisory in one lookup on its own row.
-      expect(lines[row + 1]).toBe(`  Details: githits vulns ${ids.join(" ")}`);
+      // The lookup row is the only place compact CLI text names the IDs.
+      expect(lines.slice(row + 1, row + 3)).toEqual([
+        `  Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
+        note ? `  ${note}` : "Use --verbose for complete evidence.",
+      ]);
+      expect(lines.join("\n").match(/CVE-fixture-/g)).toHaveLength(
+        Math.min(count, 3),
+      );
+
       const mcp = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
         surface: "mcp",
-      });
-      expect(mcp).not.toContain("Details:");
+      }).split("\n");
+      expect(mcp).toContain(`  ${mcpLabel}: ${guidance}`);
+      expect(mcp.join("\n")).not.toContain("Details:");
+
+      // Verbose output gives every advisory its own usable lookup.
       const verbose = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
         verbose: true,
       }).split("\n");
-      expect(verbose).toContain("Details: githits vulns CVE-fixture-1");
+      const lookups = verbose.filter((line) => line.startsWith("Details: "));
+      expect(lookups).toEqual(ids.map((id) => `Details: githits vulns ${id}`));
     },
   );
+
+  it("wraps a capped lookup and its note without splitting IDs", () => {
+    const ids = [
+      "-GHSA-dash",
+      "CVE-2026-100001",
+      "CVE-2026-100002",
+      "CVE-2026-100003",
+    ];
+    const report = zeroVulnsFixture();
+    report.security!.coverageGaps = ids.map((advisoryId) => ({
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      message: "The fix status is uncertain.",
+      nextStep: "Check affected releases or patch history.",
+      advisoryId,
+    }));
+    const lines = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 40,
+    }).split("\n");
+    const row = lines.indexOf("4 unresolved advisory checks");
+    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    expect(lines.slice(row + 1, row + 7)).toEqual([
+      "  Fix status uncertain. Check affected",
+      "  releases or patch history.",
+      "  Details: githits vulns -- -GHSA-dash",
+      "  CVE-2026-100001 CVE-2026-100002",
+      "  1 advisory not shown; --verbose lists",
+      "  all 4.",
+    ]);
+    expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+  });
 
   it("shows a report-wide gap without an advisory-check heading", () => {
     const report = zeroVulnsFixture();
@@ -3511,12 +3559,21 @@ it("groups current bundled Git explanations only for matching advisory IDs", () 
     { ...current("D"), advisoryId: "C" },
   ];
   report.security!.coverageGaps = gaps;
-  const text = formatPackageVulnerabilitiesTerminal(report).replace(
-    /\s+/g,
-    " ",
-  );
+  const render = (surface: "cli" | "mcp") =>
+    formatPackageVulnerabilitiesTerminal(report, { surface }).replace(
+      /\s+/g,
+      " ",
+    );
+  const text = render("mcp");
   expect(text).toContain(`A, B: Bundled code match unresolved. ${cause}`);
   expect(text).toContain(`C: ${current("D").message}`);
+  const cli = render("cli");
+  expect(cli).toContain(
+    `Bundled code match unresolved. ${cause} ${bundledGap("A").nextStep} Details: githits vulns A B`,
+  );
+  expect(cli).toContain(
+    `${current("D").message} ${bundledGap("A").nextStep} Details: githits vulns C`,
+  );
   expect(
     buildPackageVulnerabilitiesSuccessPayload(report).summary.coverageGaps,
   ).toEqual(gaps);
@@ -3530,9 +3587,12 @@ it("groups identical bundled checks regardless of their arrival order", () => {
     bundledGap("B", "invalid range"),
     bundledGap("B"),
   ];
-  const text = formatPackageVulnerabilitiesTerminal(report);
+  const text = formatPackageVulnerabilitiesTerminal(report, { surface: "mcp" });
   expect(text).toContain("4 unresolved advisory checks");
   expect(text).toContain("A, B: Bundled code match unresolved");
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "\n  Details: githits vulns A B\n",
+  );
   expect(text.match(/invalid events/g)).toHaveLength(1);
   expect(text.match(/invalid range/g)).toHaveLength(1);
 });
@@ -3545,12 +3605,14 @@ it("groups bundled retries by the first UTC minute at or after each retry", () =
     { ...bundledGap("C"), retryAt: "2026-12-11T00:00:00.000000Z" },
   ];
   report.security!.coverageGaps = gaps;
-  const text = formatPackageVulnerabilitiesTerminal(report).replace(
-    /\s+/g,
-    " ",
-  );
+  const text = formatPackageVulnerabilitiesTerminal(report, {
+    surface: "mcp",
+  }).replace(/\s+/g, " ");
   expect(text).toContain("A, B, C: Bundled code match unresolved");
   expect(text).toContain("retry after 2026-12-11 00:00 UTC");
+  expect(formatPackageVulnerabilitiesTerminal(report)).toContain(
+    "2026-12-11 00:00 UTC).\n  Details: githits vulns A B C\n",
+  );
   const verbose = formatPackageVulnerabilitiesTerminal(report, {
     verbose: true,
   });
@@ -3583,21 +3645,57 @@ it("groups only matching bundled source checks and preserves complete evidence",
       /\s+/g,
       " ",
     );
+    // MCP labels each group with its IDs; the CLI names them in the lookup after it.
+    const group = (label: string, guidance: string, lookup: string) =>
+      surface === "mcp"
+        ? `${label}: ${guidance}`
+        : `${guidance} Details${lookup}`;
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
-      `4 (A, B, B1 +1 more): Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
+      group(
+        "4 (A, B, B1 +1 more)",
+        `Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
+        ": githits vulns A B B1 1 advisory not shown; --verbose lists all 4.",
+      ),
+    );
+    expect(text).not.toContain("githits vulns A B B1 B2");
+    expect(text).toContain(
+      group(
+        "C",
+        `Bundled code match unresolved (invalid range, invalid events). ${bundledGap("A").nextStep}`,
+        ": githits vulns C",
+      ),
     );
     expect(text).toContain(
-      "C: Bundled code match unresolved (invalid range, invalid events).",
-    );
-    expect(text).toContain(
-      "D: Bundled code match unresolved (invalid events). Inspect the build.",
+      group(
+        "D",
+        "Bundled code match unresolved (invalid events). Inspect the build.",
+        ": githits vulns D",
+      ),
     );
     expect(text).toContain("retry after 2026-12-10 10:15 UTC");
     expect(text).toContain("retry after 2026-12-10 10:16 UTC");
-    expect(text).toContain(`G: ${bundledGap("G").message}`);
-    expect(text).toContain("H: Other evidence for H.");
-    expect(text).toContain(`I: ${bundledGap("other").message}`);
+    expect(text).toContain(
+      group(
+        "G",
+        `${bundledGap("G").message} ${bundledGap("A").nextStep}`,
+        ": githits vulns G",
+      ),
+    );
+    expect(text).toContain(
+      group(
+        "H",
+        `Other evidence for H. ${bundledGap("A").nextStep}`,
+        ": githits vulns H",
+      ),
+    );
+    expect(text).toContain(
+      group(
+        "I",
+        `${bundledGap("other").message} ${bundledGap("A").nextStep}`,
+        ": githits vulns I",
+      ),
+    );
     const verbose = formatPackageVulnerabilitiesTerminal(report, {
       ...options,
       verbose: true,
