@@ -222,7 +222,7 @@ pub(super) struct Agent<'a> {
     pub unconfirmed: bool,
     #[serde(skip)]
     pub checked: Option<String>,
-    /// Claude Code plugin that provides the server; sign-in happens in /mcp.
+    /// Host plugin that provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -442,7 +442,7 @@ pub(super) async fn install_agent<'a>(
     // The plugin owns the server: nothing to run, check or report as unchanged.
     if let Some(plugin) = &scan.plugin {
         agent.changes = Some(vec![]);
-        agent.reason = Some(report::plugin_reason(plugin));
+        agent.reason = Some(report::plugin_reason(id, plugin));
         return agent;
     }
     if let State::Manual { legacy_configured } = scan.state {

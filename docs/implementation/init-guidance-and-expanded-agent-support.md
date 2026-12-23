@@ -20,6 +20,11 @@ a platform or agent root. A directory link keeps a legacy file descriptor
 for inspection and uninstall. Skill locations remain in
 `crates/githits/data/installed-mcp-skill.json`.
 
+Google Antigravity is one target (`google-antigravity`) for the app and CLI.
+Setup checks for `agy` on PATH, then falls back to `~/.gemini/antigravity`
+or [`~/.gemini/antigravity-cli`](https://antigravity.google/docs/cli/reference/).
+The shared `~/.gemini` directory alone does not identify Antigravity.
+
 With workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
 to compare the TypeScript factories and native host definitions in isolated
@@ -196,6 +201,26 @@ separate `codex mcp login githits` step. User checks/writes honor `CODEX_HOME`
 Local Codex accepts enabled custom/pinned stdio commands and detects the CLI
 with bounded PATH/version probes.
 
+The [ChatGPT GitHits plugin](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+is an account-level option. User-level remote and preserve modes check for
+an existing direct entry first. Explicit `--remote` reads the TOML file and
+surfaces file errors, including broken links. Preserve mode uses
+`codex mcp get` for the exact key. Its secondary TOML check catches duplicate
+or differently cased keys, while unrelated file errors leave the command's
+result intact. If the direct entry is absent, setup runs
+[`codex plugin list --marketplace openai-curated-remote --json`](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
+outside the project with the same resolved `CODEX_HOME`. Codex may contact
+its marketplace. Only an installed, enabled remote entry with the official
+marketplace and `source.id` from the listing URL qualifies. The CLI's
+`pluginId` and name are different identifiers. Setup skips direct registration
+and points to ChatGPT for sign-in. Guidance remains a separate choice.
+
+An unsupported command, malformed result or five-second timeout falls back
+to direct setup, so a plugin that Codex cannot report may coexist with a direct
+entry. Project setup, explicit `--local`, staged installs for other agents,
+post-write verification and uninstall skip this lookup. GitHits never installs,
+enables or removes the plugin.
+
 The shared TOML editor patches only GitHits entries, including case variants
 and descendant tables. It preserves unrelated source, comments, formatting,
 BOM and line endings for user and project setup/removal. The existing parser
@@ -350,7 +375,9 @@ Verified host contracts (2026-10-20):
 
 Remote sign-in actions belong to init host adapters: recent Claude Code user
 setup supports `claude mcp login githits`, with `/mcp` for older/project setups;
-Cursor Customize > MCPs and current CLI login commands, Codex `codex mcp login githits`, Gemini
+Cursor Customize > MCPs and current CLI login commands, `codex mcp login githits`
+for direct Codex entries, ChatGPT **Connect** for the official plugin,
+`/mcp` in Antigravity CLI (`agy`), Gemini
 `/mcp auth githits`, Pi `/mcp-auth GitHits`, OpenCode/Kilo native MCP auth,
 and the other hosts' documented MCP Authenticate/Authorize action. Every remote
 structured instruction ends with a new-session/tool-discovery check; human

@@ -13,6 +13,10 @@ import { stripVTControlCharacters } from "node:util";
 import { ExitPromptError } from "@inquirer/core";
 import { parse as parseToml } from "smol-toml";
 import { version } from "../../../package.json";
+import {
+  type ExecResult,
+  ExecTimeoutError,
+} from "../../services/exec-service.js";
 import { InvalidUtf8Error } from "../../services/filesystem-service.js";
 import { renderManagedSkillContent } from "../../services/mcp-skill-content.js";
 import {
@@ -118,6 +122,7 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
           "amazon-q-cli": "q",
           "codex-cli": "codex",
           "claude-code": "claude",
+          "google-antigravity": "agy",
           pi: "pi",
         };
         if (
@@ -203,6 +208,249 @@ function fixture(ids: string[], seed: Record<string, string> = {}) {
     json: () => JSON.parse(String(log.mock.calls[0]?.[0] ?? "{}")),
   };
 }
+
+it("offers agy without any Gemini directories and installs only the selected project server", async () => {
+  const f = fixture(["claude-code", "google-antigravity"]);
+  f.fs.isDirectory = mock(async (path: string) => path === "/repo");
+  let offered: string[] = [];
+  f.deps.promptService.checkbox = mock(
+    async (_message: string, choices: Array<{ value: string }>) => {
+      offered = choices.map((choice) => choice.value);
+      return ["google-antigravity"];
+    },
+  ) as typeof f.deps.promptService.checkbox;
+
+  await f.run({ project: true, remote: true, guidance: false });
+
+  expect(offered).toContain("claude-code");
+  expect(offered).toContain("google-antigravity");
+  const path = "/repo/.agents/mcp_config.json";
+  expect(Object.keys(f.files)).toEqual([path]);
+  expect(JSON.parse(f.files[path]!)).toEqual({
+    mcpServers: { GitHits: { serverUrl: MCP_URL } },
+  });
+});
+
+describe("official ChatGPT plugin in Codex", () => {
+  const plugin = {
+    name: "app-6a50ae4d69148191a8be900e47c6163b",
+    marketplaceName: "openai-curated-remote",
+    source: {
+      source: "remote",
+      id: "plugin_asdk_app_6ae059be511481918e3573fb5885dbb8",
+    },
+    installed: true,
+    enabled: true,
+  };
+  const list = [
+    "plugin",
+    "list",
+    "--marketplace",
+    "openai-curated-remote",
+    "--json",
+  ];
+  function withPlugin(
+    entry: unknown = plugin,
+    seed: Record<string, string> = {},
+  ): ReturnType<typeof fixture> {
+    return withInventory(
+      {
+        exitCode: 0,
+        stdout: JSON.stringify({ installed: [entry] }),
+        stderr: "",
+      },
+      seed,
+    );
+  }
+  function withInventory(
+    result: ExecResult | Error,
+    seed: Record<string, string> = {},
+  ): ReturnType<typeof fixture> {
+    const f = fixture(["codex-cli"], seed);
+    const exec = f.deps.execService.exec;
+    f.deps.execService.exec = mock(async (command, args, options) => {
+      if (command === "codex" && args.join(" ") === list.join(" ")) {
+        if (result instanceof Error) throw result;
+        return result;
+      }
+      return exec(command, args, options);
+    });
+    return f;
+  }
+
+  for (const [label, result] of [
+    ["invalid JSON", { exitCode: 0, stdout: "{", stderr: "" }],
+    [
+      "failed command",
+      {
+        exitCode: 1,
+        stdout: JSON.stringify({ installed: [plugin] }),
+        stderr: "",
+      },
+    ],
+    ["timeout", new ExecTimeoutError("codex", list, 5_000)],
+  ] as const) {
+    it(`offers direct setup after a plugin inventory ${label}`, async () => {
+      const f = withInventory(result);
+      await f.run({
+        remote: true,
+        guidance: false,
+        detectAgents: true,
+        json: true,
+      });
+      expect(f.json().installableIds).toContain("codex-cli");
+    });
+  }
+
+  for (const remote of [true, undefined]) {
+    it(`reuses the enabled plugin for ${remote ? "remote" : "preserving"} user setup`, async () => {
+      const f = withPlugin();
+      const options = { remote, guidance: false, json: true };
+      await f.run({ ...options, detectAgents: true });
+      expect(
+        f.json().agents.find((a: { id: string }) => a.id === "codex-cli"),
+      ).toMatchObject({
+        status: "already_configured",
+        setupProfile: "remote",
+        transport: "http",
+        reason: expect.stringContaining("GitHits plugin"),
+      });
+      const output = await f.run({ ...options, installAgents: "codex-cli" });
+      expect(f.json().outcomes[0]).toMatchObject({
+        status: "already_configured",
+        changes: [],
+        reason: expect.stringContaining("GitHits plugin"),
+      });
+      expect(output).toContain("ChatGPT");
+      expect(output).not.toContain("codex mcp login");
+      expect(output).not.toContain("Claude Code");
+      expect(f.files).toEqual({});
+      expect(f.createLoginDeps).not.toHaveBeenCalled();
+    });
+  }
+
+  it("uses plugin sign-in on an interactive rerun", async () => {
+    const f = withPlugin();
+    const output = await f.run({ remote: true, guidance: false });
+    expect(output).toContain("The GitHits plugin is enabled in Codex CLI.");
+    expect(output).toContain("Complete sign-in in ChatGPT:");
+    expect(output).not.toContain("remote MCP at");
+    expect(output).not.toContain("Complete sign-in in Codex CLI:");
+    expect(output).not.toContain("codex mcp login");
+    expect(f.deps.execService.execInteractive).not.toHaveBeenCalled();
+    expect(f.files).toEqual({});
+  });
+
+  it("keeps a direct entry authoritative and resolves a relative Codex home outside the project", async () => {
+    const previous = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = ".test-codex";
+    try {
+      const path = "/repo/.test-codex/config.toml";
+      const seed = { [path]: `[mcp_servers.githits]\nurl = "${MCP_URL}"\n` };
+      const f = withPlugin(plugin, seed);
+      const options = {
+        remote: true,
+        guidance: false,
+        installAgents: "codex-cli",
+        json: true,
+      };
+      expect(await f.run(options)).toContain("codex mcp login githits");
+      expect(f.files).toEqual(seed);
+      expect(f.deps.execService.exec).not.toHaveBeenCalledWith(
+        "codex",
+        list,
+        expect.anything(),
+      );
+      delete f.files[path];
+      expect(await f.run(options)).toContain("ChatGPT");
+      expect(f.deps.execService.exec).toHaveBeenCalledWith("codex", list, {
+        cwd: expect.stringContaining("githits-init-probe-"),
+        env: { CODEX_HOME: "/repo/.test-codex" },
+        timeoutMs: 5000,
+      });
+    } finally {
+      if (previous === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previous;
+    }
+  });
+
+  it("keeps the recovery for a broken user config link even with an enabled plugin", async () => {
+    const f = withPlugin();
+    f.fs.danglingLink = mock(async (link: string) => ({
+      link,
+      target: "/home/remote-test/missing.toml",
+    }));
+    await f.run({
+      remote: true,
+      detectAgents: true,
+      guidance: false,
+      json: true,
+    });
+    const entry = f
+      .json()
+      .agents.find((a: { id: string }) => a.id === "codex-cli");
+    expect(entry.status).toBe("probe_failed");
+    expect(entry.reason).toContain("missing.toml");
+    expect(f.deps.execService.exec).not.toHaveBeenCalledWith(
+      "codex",
+      list,
+      expect.anything(),
+    );
+  });
+
+  it("does not query the Codex marketplace when installing for another agent", async () => {
+    const f = fixture(["codex-cli", "cursor"]);
+    await f.run({
+      remote: true,
+      guidance: false,
+      installAgents: "cursor",
+      json: true,
+    });
+    expect(f.deps.execService.exec).not.toHaveBeenCalledWith(
+      "codex",
+      list,
+      expect.anything(),
+    );
+  });
+
+  for (const change of [
+    { enabled: false },
+    { installed: false },
+    { enabled: "true" },
+    { marketplaceName: "workspace-directory" },
+    { source: { ...plugin.source, source: "local" } },
+    { source: { ...plugin.source, id: "other" }, name: "githits" },
+  ]) {
+    it(`keeps direct setup for ${JSON.stringify(change)}`, async () => {
+      const f = withPlugin({ ...plugin, ...change });
+      await f.run({
+        remote: true,
+        guidance: false,
+        detectAgents: true,
+        json: true,
+      });
+      expect(f.json().installableIds).toContain("codex-cli");
+    });
+  }
+
+  for (const options of [{ project: true, remote: true }, { local: true }]) {
+    it(`skips plugin lookup for ${JSON.stringify(options)}`, async () => {
+      const f = withPlugin();
+      await f.run({
+        ...options,
+        guidance: false,
+        detectAgents: true,
+        json: true,
+      });
+      expect(f.json().installableIds).toContain("codex-cli");
+      expect(f.deps.execService.exec).not.toHaveBeenCalledWith(
+        "codex",
+        list,
+        expect.anything(),
+      );
+    });
+  }
+});
 
 describe("disabled project setup", () => {
   const path = "/repo/.codex/config.toml";

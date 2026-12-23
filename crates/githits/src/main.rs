@@ -196,6 +196,19 @@ async fn main() -> ExitCode {
 }
 
 async fn run_cli(argv: &[OsString]) -> ExitCode {
+    // Commander handles version before dispatching setup or removal, even
+    // after another option. A literal "--" ends option processing.
+    if argv
+        .get(1)
+        .is_some_and(|arg| arg == "init" || arg == "uninstall")
+        && argv[2..]
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--version" || arg.as_encoded_bytes().starts_with(b"-V"))
+    {
+        println!("{CLIENT_VERSION}");
+        return ExitCode::SUCCESS;
+    }
     let (cli, auto_login) = match parse_cli(argv) {
         Ok(parsed) => parsed,
         Err(exit) => return exit,
@@ -203,8 +216,11 @@ async fn run_cli(argv: &[OsString]) -> ExitCode {
     match cli.command {
         Command::Auth { command } => command.run().await,
         Command::Login(args) => args.run().await,
-        Command::Init(args) => args.run().await,
-        Command::Uninstall(args) => args.run().await,
+        Command::Init(args) => args.run(&argv[2..]).await,
+        Command::Uninstall(args) => match args.operand_error(&argv[2..]) {
+            Some(exit) => exit,
+            None => args.run().await,
+        },
         Command::Logout => auth::logout().await,
         Command::Code {
             command: CodeCommand::Diff(args),

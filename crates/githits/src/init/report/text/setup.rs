@@ -538,6 +538,7 @@ impl<'a> Terminal<'a> {
                 .into_iter()
                 .map(|(id, h)| (id, h.name.as_str(), hosts.plugins.contains(&id))),
             hosts.claude_login.as_deref(),
+            true,
         );
         if let Some(outcome) = correction {
             if hosted {

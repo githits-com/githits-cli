@@ -54,12 +54,18 @@ checking their status. It shows each command and asks before running it. Run
 `npx githits@latest init` again to finish a previously skipped sign-in. Declining
 keeps the commands below; `--skip-login` and `--yes` also leave sign-in manual.
 
-Use the sign-in action in the selected agent. Recent Claude Code uses
-`claude mcp login githits`; older versions and project-level connections use
-`/mcp`. Codex CLI uses `codex mcp login githits`; Gemini CLI uses
-`/mcp auth githits`; OpenCode uses `opencode mcp auth GitHits`; Pi uses
-`/mcp-auth GitHits`; Kilo Code uses `kilo mcp auth GitHits`. Other supported
-editors expose GitHits authentication in their MCP settings.
+If setup reports that the GitHits plugin is enabled in Codex CLI, open the
+[GitHits plugin in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6ae059be511481918e3573fb5885dbb8)
+and choose **Connect** if prompted. For direct MCP setup, use the sign-in
+action in the selected agent.
+
+- Codex CLI uses `codex mcp login githits`.
+- Antigravity CLI users can open `/mcp` in `agy` and sign in to GitHits.
+- Recent Claude Code uses `claude mcp login githits`. Older versions and
+  project-level connections use `/mcp`.
+- Gemini CLI uses `/mcp auth githits`, and Pi uses `/mcp-auth GitHits`.
+- OpenCode uses `opencode mcp auth GitHits`, and Kilo Code uses `kilo mcp auth GitHits`.
+- Other supported editors expose GitHits authentication in their MCP settings.
 
 Codex saves sign-in under the server name. If setup changes `GitHits` to
 `githits`, the earlier sign-in stays under the old name. Sign in again with

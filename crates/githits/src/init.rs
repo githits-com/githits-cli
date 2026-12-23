@@ -46,11 +46,19 @@ enum Action {
 pub struct Catalog {
     pub hosts: IndexMap<String, Host>,
     claude_user_config: String,
+    codex_plugin: CodexPlugin,
     lookup_timeout_ms: u64,
     global_timeout_ms: u64,
     global_bins: Vec<GlobalBin>,
     windows_pi: Vec<String>,
     pi_adapter: PiAdapter,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CodexPlugin {
+    marketplace: String,
+    source_id: String,
 }
 
 /// The third-party Pi MCP adapter. Setup installs the pinned version; removal

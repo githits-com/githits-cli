@@ -177,6 +177,12 @@ def compare_uninstall(commands):
         ("init --guidance uninstall --yes", "rejection"),
         ("init uninstall --detect-agents --yes", "rejection"),
         ("init uninstall extra", "rejection"),
+        ("uninstall extra", "rejection"),
+        ("uninstall --yes extra more", "rejection"),
+        ("uninstall extra --project --project", "rejection"),
+        ("uninstall --unknown", "rejection"),
+        ("uninstall -- --version", "rejection"),
+        ("uninstall -- --json extra", "rejection"),
         ("uninstall", "files"), ("init uninstall --project", "files"),
         ("uninstall --project", "empty"), ("uninstall --yes", "empty"),
         ("init --yes uninstall", "files"), ("init uninstall --yes", "cli"),
@@ -215,6 +221,8 @@ def compare_uninstall(commands):
                 assert check in output and "then run this again:" in " ".join(output.split())
                 assert output.count("npx -y githits@latest uninstall --yes") == 1, output
         assert before == control[3]
+        if scenario.startswith("command-codex"):
+            assert b"plugin" not in after[Path("home/calls")]
         assert after == control[4], (flags, scenario, {
             str(k): (control[4].get(k), after.get(k))
             for k in after.keys() | control[4].keys() if after.get(k) != control[4].get(k)

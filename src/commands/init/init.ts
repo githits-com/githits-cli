@@ -59,12 +59,12 @@ import {
   CURSOR_MCP_UI_INSTRUCTION,
   CURSOR_MCP_VERIFICATION_COMMANDS,
   CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS,
-  claudePluginReason,
   detectAgentAvailability,
   GITHITS_MCP_INVOCATION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
   getPiAgentDir,
+  hostPluginReason,
   type InitSetupMode,
   type InitSetupScope,
   type ManagedBlockSetup,
@@ -1721,7 +1721,7 @@ async function buildStagedDetection(
       agent.mcpPlugin
         ? {
             status: "already_configured",
-            reason: claudePluginReason(agent.mcpPlugin),
+            reason: hostPluginReason(agent.id, agent.mcpPlugin),
           }
         : { status: "already_configured" },
     );
@@ -2714,7 +2714,7 @@ async function runInstallAgentsMode(
     getInitAgentDefinitions(initSetupMode(options)),
     fileSystemService,
     execService,
-    { scope },
+    { scope, reusePlugins: requestedIds },
   );
   const validation = validateInstallAgentIds(scan, requestedIds);
   if (!validation.ok) {
@@ -2855,6 +2855,10 @@ async function runInstallAgentsMode(
   if (agents.length === 0) return;
   const installedAny = outcomes.some((outcome) => outcome.status === "success");
   const changesMade = setupChanged(outcomes, guidance);
+  const pluginOnly =
+    targets.length === 1 &&
+    targets[0]?.id === "codex-cli" &&
+    targets[0].mcpPlugin;
   console.log();
   if (failed.length === 0) {
     console.log(
@@ -2862,9 +2866,10 @@ async function runInstallAgentsMode(
         ? "GitHits MCP installation complete."
         : "GitHits MCP was already configured.",
     );
-    console.log();
-    if (targets.length)
+    if (targets.length && !pluginOnly) {
+      console.log();
       printMcpServerSummary(useColors, installedAny, targets, scope);
+    }
   } else {
     console.log("GitHits MCP installation completed with errors.");
   }
@@ -2901,7 +2906,8 @@ async function runInstallAgentsMode(
         printAgenticLoginInstructions(useColors, authStatus);
       } else printAgenticAuthNotChecked(useColors);
     }
-    printRemoteInstructions(usableAgents);
+    // Plugin-only setup already separates the banner and guidance from sign-in.
+    printRemoteInstructions(usableAgents, !pluginOnly);
     if (!mcpSetupRequested)
       printInitProse("No MCP changes were needed; sign-in was not checked.");
     printInitProse("  Verify the setup without running init again:");
@@ -4870,6 +4876,8 @@ function printMcpServerSummary(
   // A plugin names its own server; describe it by the plugin instead.
   const groups = new Map<string, AgentDefinition[]>();
   for (const agent of agents) {
+    // The outcome already reports plugin enablement. Codex exposes no endpoint.
+    if (agent.id === "codex-cli" && agent.mcpPlugin) continue;
     const key = agent.mcpPlugin
       ? `plugin:${agent.mcpPlugin}`
       : agentServerName(agent.id, scope);
@@ -5107,7 +5115,9 @@ function describeAlreadyConfiguredAgents(
 
 /** Why init left an already configured tool to its plugin. */
 function pluginReason(agent: AgentDefinition): { reason?: string } {
-  return agent.mcpPlugin ? { reason: claudePluginReason(agent.mcpPlugin) } : {};
+  return agent.mcpPlugin
+    ? { reason: hostPluginReason(agent.id, agent.mcpPlugin) }
+    : {};
 }
 
 /** A plugin-provided server has no direct setup commands to report. */
@@ -6625,8 +6635,9 @@ const INIT_UNINSTALL_DESCRIPTION = `Remove GitHits MCP server configuration from
 
 In interactive mode, asks whether to remove user-level coding-agent config or
 project-level MCP config. Removes only GitHits MCP entries with your
-confirmation and never removes Claude Code plugins. Interactive uninstall removes guidance only for the tools you
-select and keeps guidance that other detected tools still use. With --yes,
+confirmation. Claude Code and Codex plugins stay installed.
+Interactive uninstall removes guidance only for the tools you select
+and keeps guidance that other detected tools still use. With --yes,
 it covers the whole chosen scope.
 Project uninstall leaves your user-level tool config and guidance unchanged.
 Cleanup includes all four canonical skills even after remote setup.
@@ -6772,17 +6783,22 @@ function remoteInstructions(agents: AgentDefinition[]): string[] {
       agents.filter(usesHostedMcp).map((agent) => [agent.id, agent]),
     ).values(),
   ];
-  return remote.flatMap((agent) =>
-    agent.id === "cursor"
-      ? [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS]
-      : [
-          `${agent.name} connects to ${CURSOR_REMOTE_MCP_URL} and handles GitHits sign-in itself.`,
-          ...(agent.remoteInstructions ?? []),
-        ],
-  );
+  return remote.flatMap((agent) => {
+    if (agent.id === "cursor")
+      return [...CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS];
+    const steps = agent.remoteInstructions ?? [];
+    if (agent.id === "codex-cli" && agent.mcpPlugin) return steps;
+    return [
+      `${agent.name} connects to ${CURSOR_REMOTE_MCP_URL} and handles GitHits sign-in itself.`,
+      ...steps,
+    ];
+  });
 }
 /** Human completion focuses on sign-in; structured instructions retain verification. */
-function printRemoteInstructions(agents: AgentDefinition[]): boolean {
+function printRemoteInstructions(
+  agents: AgentDefinition[],
+  leadingBlank = true,
+): boolean {
   const remote = [
     ...new Map(
       agents.filter(usesHostedMcp).map((agent) => [agent.id, agent]),
@@ -6790,11 +6806,14 @@ function printRemoteInstructions(agents: AgentDefinition[]): boolean {
   ];
   if (!remote.length) return false;
   const useColors = shouldUseColors();
-  const target = remote.length === 1 ? remote[0]!.name : "each tool";
-  printInitProse(`\n  Complete sign-in in ${target}:\n`);
+  const signInHost = (agent: AgentDefinition): string =>
+    agent.id === "codex-cli" && agent.mcpPlugin ? "ChatGPT" : agent.name;
+  const target = remote.length === 1 ? signInHost(remote[0]!) : "each tool";
+  if (leadingBlank) console.log();
+  printInitProse(`  Complete sign-in in ${target}:\n`);
   for (const agent of remote) {
     if (remote.length > 1)
-      console.log(`  ${colorize(agent.name, "bold", useColors)}`);
+      console.log(`  ${colorize(signInHost(agent), "bold", useColors)}`);
     if (agent.id === "cursor") {
       printInitProse(`    ${CURSOR_MCP_UI_INSTRUCTION}`);
       printInitProse("    Or, if you use Cursor CLI:");

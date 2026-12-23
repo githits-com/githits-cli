@@ -1,5 +1,9 @@
 {
   "claudeUserConfig": ".claude.json",
+  "codexPlugin": {
+    "marketplace": "openai-curated-remote",
+    "sourceId": "plugin_asdk_app_6ae059be511481918e3573fb5885dbb8"
+  },
   "lookupTimeoutMs": 2000,
   "globalTimeoutMs": 3000,
   "globalBins": [
@@ -113,7 +117,8 @@
     },
     "google-antigravity": {
       "name": "Google Antigravity",
-      "paths": ["home/.gemini/antigravity"],
+      "binary": "agy",
+      "paths": ["home/.gemini/antigravity", "home/.gemini/antigravity-cli"],
       "user": "home/.gemini/config/mcp_config.json",
       "project": ".agents/mcp_config.json",
       "local": "stdio",

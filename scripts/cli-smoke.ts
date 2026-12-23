@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -5543,6 +5544,9 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         ),
       "non-interactive init should retain project scope through detection, installation and verification",
     );
+    await mkdir(join(isolated.root, ".gemini", "antigravity-cli"), {
+      recursive: true,
+    });
     const remoteDetection = await runCliWithEnv(
       ["init", "--remote", "--no-guidance", "--detect-agents", "--json"],
       initEnv,
@@ -5563,6 +5567,10 @@ async function assertUnauthenticatedBehavior(): Promise<void> {
         Array.isArray(detected.installableIds) &&
         Array.isArray(detected.actionableIds),
       "remote init should separate manual and automatic targets",
+    );
+    assert(
+      detected.installableIds.includes("google-antigravity"),
+      "Antigravity CLI should be selectable without the desktop app",
     );
     assert(
       !detected.installableIds.includes("claude-desktop") &&
