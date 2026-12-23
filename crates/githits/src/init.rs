@@ -651,7 +651,7 @@ impl Catalog {
             } else {
                 "/".into()
             };
-            cmd.current_dir(root).arg("--help").stderr(Stdio::null());
+            cmd.current_dir(root).arg("--help");
             let help = output(id, "binary", cmd, self.lookup_timeout_ms).await?;
             return (help.status.success()
                 && is_vscode_desktop(
@@ -662,11 +662,7 @@ impl Catalog {
         }
         if let Some(binary) = host.binary.as_deref() {
             for name in std::iter::once(binary).chain(host.alternative.as_deref()) {
-                let lookup = if cfg!(windows) { "where" } else { "which" };
-                if run(id, lookup, &[name], self.lookup_timeout_ms)
-                    .await
-                    .is_some()
-                {
+                if binary_on_path(id, name, self.lookup_timeout_ms).await {
                     if name != binary
                         && let Some(prefix) = &host.alternative_version_prefix
                         && !run(id, name, &["--version"], self.lookup_timeout_ms)
@@ -761,16 +757,65 @@ fn probe_command(command: &str) -> Command {
 async fn output(
     id: &str,
     phase: &str,
-    mut cmd: Command,
+    cmd: Command,
     timeout_ms: u64,
 ) -> Option<std::process::Output> {
-    let output = cmd.kill_on_drop(true).stdin(Stdio::null()).output();
-    probe_output(id, phase, output, timeout_ms).await.ok()
+    probe_output(id, phase, capture_probe(cmd), timeout_ms)
+        .await
+        .ok()
 }
 
 enum ProbeError {
     Timeout,
     Unavailable,
+}
+
+async fn capture_probe(mut cmd: Command) -> std::io::Result<std::process::Output> {
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use process_wrap::tokio::{ChildWrapper, CommandWrap, JobObject};
+        use tokio::io::AsyncReadExt;
+
+        // Only terminate the job if the probe is interrupted. A successful
+        // host may start a background helper with independent stdio.
+        struct ProbeJob {
+            child: Box<dyn ChildWrapper>,
+            finished: bool,
+        }
+
+        impl Drop for ProbeJob {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.child.start_kill();
+                }
+            }
+        }
+
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut job = ProbeJob {
+            child: CommandWrap::from(cmd).wrap(JobObject).spawn()?,
+            finished: false,
+        };
+        // JobObject.wait() waits for every descendant. Wait for the launcher
+        // and both pipes instead, keeping the job alive until all three finish.
+        let mut out = job.child.stdout().take().expect("piped probe stdout");
+        let mut err = job.child.stderr().take().expect("piped probe stderr");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let (status, _, _) = tokio::try_join!(
+            job.child.inner_mut().wait(),
+            out.read_to_end(&mut stdout),
+            err.read_to_end(&mut stderr)
+        )?;
+        job.finished = true;
+        Ok(std::process::Output {
+            status,
+            stdout,
+            stderr,
+        })
+    }
+    #[cfg(not(windows))]
+    cmd.kill_on_drop(true).output().await
 }
 
 async fn probe_output(
@@ -815,6 +860,25 @@ fn is_vscode_desktop(help: &str, insiders: bool) -> bool {
     header.get(1).is_some() == insiders
         && header.get(2).is_some() == insiders
         && lines.any(|line| line.split_whitespace().next() == Some("--user-data-dir"))
+}
+
+async fn binary_on_path(id: &str, name: &str, timeout_ms: u64) -> bool {
+    #[cfg(windows)]
+    {
+        // where.exe only checks paths. Avoid starting a shell and creating
+        // a job for every catalog entry before any host command runs.
+        let root = env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|root| root.is_absolute())
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut lookup = Command::new(root.join("System32").join("where.exe"));
+        lookup.arg(name).stdin(Stdio::null()).kill_on_drop(true);
+        probe_output(id, "binary", lookup.output(), timeout_ms)
+            .await
+            .is_ok_and(|result| result.status.success())
+    }
+    #[cfg(not(windows))]
+    run(id, "which", &[name], timeout_ms).await.is_some()
 }
 
 async fn run(id: &str, command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {

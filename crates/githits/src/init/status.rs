@@ -587,29 +587,11 @@ async fn codex_probe(
             },
         );
     }
-    let output = super::probe_output("codex-cli", phase, codex_output(cmd), timeout_ms).await;
+    let output =
+        super::probe_output("codex-cli", phase, super::capture_probe(cmd), timeout_ms).await;
     // The host may have put files in its working directory. Remove only an empty directory.
     let _ = std::fs::remove_dir(cwd.keep());
     output
-}
-
-async fn codex_output(mut cmd: Command) -> io::Result<Output> {
-    use std::process::Stdio;
-    cmd.stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        // Dropping cmd.exe alone leaves the shim's child holding the output
-        // pipes open. Tokio waits for those blocking reads during shutdown.
-        use process_wrap::tokio::{CommandWrap, JobObject, KillOnDrop};
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let child = CommandWrap::from(cmd)
-            .wrap(JobObject)
-            .wrap(KillOnDrop)
-            .spawn()?;
-        Box::into_pin(child.wait_with_output()).await
-    }
-    #[cfg(not(windows))]
-    cmd.kill_on_drop(true).output().await
 }
 
 fn codex_status(output: &Output) -> Check {
