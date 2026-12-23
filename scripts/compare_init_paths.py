@@ -87,6 +87,21 @@ def compare_init_paths(commands):
             gemini.unlink()
             codex = stub("codex")
 
+            # A slow marketplace must not turn a missing direct entry into a
+            # second GitHits connection. Exercise the real child-process deadline.
+            codex.write_text(
+                '@echo off\nif "%~1"=="plugin" (cd /d "%SystemRoot%" & ping -n 8 127.0.0.1 >nul)\n'
+                if os.name == "nt" else
+                '#!/bin/sh\nif [ "$1" = plugin ]; then exec /bin/sleep 8; fi\n'
+            )
+            slow = json.loads(run("init", "--install-agents", "codex-cli", "--remote", "--json", expected=1))
+            failure = slow["outcomes"][0]
+            assert failure["status"] == "failed" and failure["changes"] == [], slow
+            assert "Codex plugin check timed out" in failure["message"], slow
+            assert "--install-agents codex-cli" in failure["message"], slow
+            assert slow["guidance"]["status"] == "skipped" and not slow["remoteAuth"], slow
+            assert not (home / "codex/config.toml").exists() and not (home / "codex/AGENTS.md").exists()
+            stub("codex")
             run(*install)
             files = [
                 (home / "copilot/mcp-config.json", "mcpServers", {"type": "http", "url": url}),

@@ -2,7 +2,7 @@ import { z } from "zod";
 import catalog from "../../../crates/githits/data/init-hosts.json";
 import type { ExecResult, ExecService } from "../../services/exec-service.js";
 import type { FileSystemService } from "../../services/filesystem-service.js";
-import { getCliCheckStatus, type SetupCheckStatus } from "./setup-handlers.js";
+import { probeCliCheck, type SetupCheckStatus } from "./setup-handlers.js";
 
 // The marketplace name of an app is opaque. The remote source ID matches
 // the public ChatGPT listing even when the CLI's pluginId differs.
@@ -35,14 +35,14 @@ function evaluateCodexPluginList(result: ExecResult): SetupCheckStatus {
     : "not_configured";
 }
 
-/** Check the installed inventory outside the project. Older clients, invalid
- * output and unavailable accounts fall back to ordinary direct setup. */
-export async function hasCodexGitHitsPlugin(
+/** Older clients can lack plugin support. A timeout may instead mean that
+ * Codex is still fetching the inventory, so defer direct setup in that case. */
+export async function checkCodexGitHitsPlugin(
   exec: ExecService,
   fs: FileSystemService,
   codexHome: string | undefined,
-): Promise<boolean> {
-  const status = await getCliCheckStatus(
+): Promise<"configured" | "not_configured" | "timeout"> {
+  const status = await probeCliCheck(
     {
       command: catalog.hosts["codex-cli"].binary,
       args: [
@@ -61,5 +61,7 @@ export async function hasCodexGitHitsPlugin(
     fs,
     { agentId: "codex-cli", phase: "plugin" },
   );
-  return status === "configured";
+  return status === "configured" || status === "timeout"
+    ? status
+    : "not_configured";
 }

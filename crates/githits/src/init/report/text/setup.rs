@@ -153,12 +153,11 @@ impl<'a> Terminal<'a> {
             self.task(
                 "⚠",
                 e.name,
-                match e.status {
+                e.blocker.unwrap_or(match e.status {
                     "disabled" => "disabled",
-                    _ if e.conflict => "conflict",
                     "probe_failed" => "unreadable",
                     _ => "needs setup",
-                },
+                }),
             );
             supported += 1;
         }

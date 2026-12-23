@@ -156,7 +156,8 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub status: &'static str,
     #[serde(skip)]
-    pub conflict: bool,
+    /// Short status for setup problems that also block guidance writes.
+    pub blocker: Option<&'static str>,
     /// An enabled host plugin provides GitHits and owns sign-in.
     #[serde(skip)]
     pub plugin: bool,
@@ -286,7 +287,16 @@ pub(super) fn entry<'a>(
         id,
         name: &host.name,
         status,
-        conflict,
+        blocker: if conflict {
+            Some("conflict")
+        } else if matches!(
+            scan.failed_check,
+            Some(super::status::FailedCheck::CodexPluginTimeout)
+        ) {
+            Some("plugin timeout")
+        } else {
+            None
+        },
         plugin: scan.plugin.is_some(),
         guidance_status,
         setup_profile: scan.profile.label(),
