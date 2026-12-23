@@ -809,6 +809,11 @@ mod tests {
             cut(&format!("Ask the devs. {abbreviations}")).0,
             "Ask the devs."
         );
+        // A letter number is alphabetic, so "Ⅰe.g." is a word, not an abbreviation.
+        assert_eq!(
+            cut(&format!("Ⅰe.g. {}", "word ".repeat(70).trim())),
+            ("Ⅰe.g.".to_owned(), true)
+        );
 
         let (dotted, _) = cut(&format!(
             "Upgrade to uuid@11.1.1 or v2.0.0, see https://example.com/a.b/c.html for notes {}",

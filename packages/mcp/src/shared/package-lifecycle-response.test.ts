@@ -91,6 +91,8 @@ describe("compact lifecycle reasons", () => {
     // A whole word ending in an abbreviation's letters still ends a sentence.
     const sentence = compact(`Ask the devs. ${abbreviations}`);
     expect(sentence.reason).toBe("Ask the devs.");
+    // A letter number is alphabetic, so "Ⅰe.g." is a word, not an abbreviation.
+    expect(compact(`Ⅰe.g. ${"word ".repeat(70).trim()}`).reason).toBe("Ⅰe.g.");
   });
 
   it("does not treat dots inside versions or URLs as sentence ends", () => {

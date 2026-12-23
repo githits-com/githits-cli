@@ -172,7 +172,8 @@ function endsSentence(head: string): boolean {
   if (!/[.!?]$/.test(head)) return false;
   const word = head
     .slice(head.lastIndexOf(" ") + 1)
-    .replace(/^[^\p{L}]+/u, "")
+    // Alphabetic, as in Rust, so letter numbers such as "Ⅰ" stay in the word.
+    .replace(/^[^\p{Alphabetic}]+/u, "")
     .toLowerCase();
   return !ABBREVIATIONS.has(word);
 }
