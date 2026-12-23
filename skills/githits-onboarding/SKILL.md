@@ -244,8 +244,8 @@ Handle these staged results before checking local auth.
 - For `not_checked` with `auth.reason` and no `auth.command`, skip login.
   Relay the recovery steps. For an invalid override, explain how to fix it
   without asking for its value. Wait for the fix before retrying setup.
-  If the reason recommends `auth status`, correct any reported setting first,
-  then use the check below.
+  If the reason recommends `auth status`, wait for the user to correct any
+  reported setting privately, then use the check below.
 - If `required` returns `login --force`, the refreshed session could not be
   saved. An authenticated status can be stale. Once credential storage is writable,
   ask for approval to run `npx -y githits@latest login --force`.

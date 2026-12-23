@@ -238,6 +238,9 @@ describe("agent skills packaging", () => {
       "login --force --no-browser",
     );
     expect(section("Authentication Timeout")).toContain("login --force");
+    expect(section("Keychain Or Storage Failure")).toContain(
+      "preserving `--force`",
+    );
   });
 
   it("uses project-vs-user setup scope and structured choices instead of freeform IDs", async () => {
