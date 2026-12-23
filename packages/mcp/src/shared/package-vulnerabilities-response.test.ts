@@ -2015,6 +2015,27 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     expect(review).toBeLessThan(output.indexOf("GHSA-mmmm-mmmm-mmmm"));
   });
 
+  it("offers full source reports with the surface's own details option", () => {
+    for (const [surface, option] of [
+      ["cli", "--details"],
+      ["mcp", "details=true"],
+    ] as const) {
+      const lines = formatPackageVulnerabilitiesTerminal(cloneFixture(), {
+        useColors: false,
+        requestedVersion: "4.18.0",
+        surface,
+      }).split("\n");
+      const hint = lines.indexOf(
+        `Full reports: add ${option} for selected package advisories.`,
+      );
+      expect(hint).toBeGreaterThan(
+        lines.findIndex((line) => line.startsWith("Candidate fix version")),
+      );
+      expect(lines[hint + 1]).toMatch(/upgrade-review|pkg_upgrade_review/);
+      expect(lines.join("\n")).not.toContain("Details: ");
+    }
+  });
+
   it("caps compact rows and says where the rest are, on both surfaces", () => {
     const fixture = manyFindings(14);
     const cli = formatPackageVulnerabilitiesTerminal(fixture, {

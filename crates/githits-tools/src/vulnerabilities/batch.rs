@@ -957,6 +957,74 @@ mod tests {
         }
     }
 
+    /// Mirrors the TypeScript test: reordering keeps each block's own source link.
+    #[tokio::test]
+    async fn keeps_each_reordered_full_block_with_its_own_source_link() {
+        let mut critical = finding("GHSA-critical", "Title of GHSA-critical", 9.8);
+        critical["advisory_publications"] = json!([{"original_id": "GHSA-critical",
+            "source_publisher": "github_project", "url": "https://project.example/GHSA-critical"}]);
+        // Service order is the reverse of report order; one finding has a publication.
+        let findings = vec![
+            finding("GHSA-low", "Title of GHSA-low", 2.0),
+            finding("GHSA-medium", "Title of GHSA-medium", 5.0),
+            critical,
+        ];
+        let links = [
+            ("GHSA-critical", "https://project.example/GHSA-critical"),
+            ("GHSA-medium", "https://osv.example/GHSA-medium"),
+            ("GHSA-low", "https://osv.example/GHSA-low"),
+        ];
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 3,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": ["2.0.0"],
+            "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(
+                VulnerabilityTextOptions {
+                    syntax,
+                    verbose: false,
+                    color: false,
+                    width: 80,
+                },
+                |_| String::new(),
+            );
+            let lines: Vec<_> = text.lines().collect();
+            let mut previous = 0;
+            for (id, link) in links {
+                let start = lines
+                    .iter()
+                    .position(|line| {
+                        line.strip_prefix("  ")
+                            .is_some_and(|rest| rest.split_whitespace().nth(1) == Some(id))
+                    })
+                    .unwrap_or_else(|| panic!("{text}"));
+                assert!(start > previous, "{text}");
+                previous = start;
+                let end = lines[start..]
+                    .iter()
+                    .position(|line| line.is_empty())
+                    .map_or(lines.len(), |offset| start + offset);
+                let block = lines[start..end].join("\n");
+                assert!(block.contains(&format!("Title of {id}")), "{block}");
+                assert!(block.contains(link), "{block}");
+                for (other, url) in links {
+                    if other != id {
+                        assert!(!block.contains(url), "{block}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Mirrors the TypeScript test: the cap follows report order, not service order.
     #[tokio::test]
     async fn caps_findings_in_report_order_and_keeps_a_capped_disagreement_visible() {

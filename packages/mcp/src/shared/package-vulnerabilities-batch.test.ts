@@ -453,6 +453,90 @@ it("caps batch findings in report order and keeps a capped disagreement visible"
   ).toEqual(findings.map(({ osvId }) => osvId));
 });
 
+it("keeps each reordered full block with its own source link", async () => {
+  const finding = (osvId: string, severityScore: number) => ({
+    osvId,
+    summary: `Title of ${osvId}`,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/${osvId}`,
+    severityScore,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [] as {
+      originalId: string;
+      sourcePublisher: string;
+      url: string;
+    }[],
+  });
+  // Service order is the reverse of report order; one finding has a publication.
+  const findings = [
+    finding("GHSA-low", 2.0),
+    finding("GHSA-medium", 5.0),
+    {
+      ...finding("GHSA-critical", 9.8),
+      advisoryPublications: [
+        {
+          originalId: "GHSA-critical",
+          sourcePublisher: "github_project",
+          url: "https://project.example/GHSA-critical",
+        },
+      ],
+    },
+  ];
+  const links: Record<string, string> = {
+    "GHSA-low": "https://osv.example/GHSA-low",
+    "GHSA-medium": "https://osv.example/GHSA-medium",
+    "GHSA-critical": "https://project.example/GHSA-critical",
+  };
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 3,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const starts = ["GHSA-critical", "GHSA-medium", "GHSA-low"].map((id) =>
+      lines.findIndex((line) => new RegExp(`^ {2}[a-z]+ +${id}\\b`).test(line)),
+    );
+    expect(starts.every((start, i) => i === 0 || start > starts[i - 1]!)).toBe(
+      true,
+    );
+    for (const [i, id] of [
+      "GHSA-critical",
+      "GHSA-medium",
+      "GHSA-low",
+    ].entries()) {
+      const end = lines.indexOf("", starts[i]!);
+      const block = lines
+        .slice(starts[i], end === -1 ? undefined : end)
+        .join("\n");
+      expect(block).toContain(`Title of ${id}`);
+      expect(block).toContain(links[id]!);
+      for (const other of Object.keys(links))
+        if (other !== id) expect(block).not.toContain(links[other]!);
+    }
+  }
+});
+
 it("ties each reviewed fix to an affected exact match only with the package reason", async () => {
   const finding = {
     osvId: "GHSA-right",

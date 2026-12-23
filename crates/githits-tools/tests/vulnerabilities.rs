@@ -1882,6 +1882,45 @@ async fn upgrade_review_prefills_only_a_single_distinct_report_candidate() {
     }
 }
 
+#[tokio::test]
+async fn compact_text_offers_full_source_reports_with_the_surface_option() {
+    use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
+    let mut regular = page(&[row("affected")], 1, None, false);
+    summary(&mut regular, 1, &[]);
+    regular["vulnerabilities"]["upgrade_paths"] = json!(["3.3.10"]);
+    let api = Fixture::new([Ok(regular)]);
+    let report = input("npm:fixture@2.0.0", Format::Text)
+        .prepare()
+        .unwrap()
+        .run(&api)
+        .await
+        .unwrap();
+    for (syntax, option) in [
+        (VulnerabilitySyntax::Cli, "--details"),
+        (VulnerabilitySyntax::Mcp, "details=true"),
+    ] {
+        let text = report.text(VulnerabilityTextOptions {
+            syntax,
+            verbose: false,
+            color: false,
+            width: 100,
+        });
+        let lines: Vec<_> = text.lines().collect();
+        let hint = lines
+            .iter()
+            .position(|line| {
+                *line == format!("Full reports: add {option} for selected package advisories.")
+            })
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            lines[hint - 1].starts_with("Candidate fix version"),
+            "{text}"
+        );
+        assert!(lines[hint + 1].contains("upgrade"), "{text}");
+        assert!(!text.contains("Details: "), "{text}");
+    }
+}
+
 fn guidance_report() -> Value {
     let mut regular = page(&[], 0, None, false);
     summary(&mut regular, 0, &["A", "B", "C", "D"]);
