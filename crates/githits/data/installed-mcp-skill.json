@@ -16,6 +16,18 @@
       "user": [[".agents", "skills"]],
       "project": [[".agents", "skills"]]
     },
+    "vscode-insiders": {
+      "user": [[".agents", "skills"]],
+      "project": [[".agents", "skills"]]
+    },
+    "github-copilot-cli": {
+      "user": [[".agents", "skills"]],
+      "project": [[".agents", "skills"]]
+    },
+    "devin": {
+      "user": [[".agents", "skills"]],
+      "project": [[".agents", "skills"]]
+    },
     "cline": {
       "user": [[".agents", "skills"]],
       "project": [[".agents", "skills"]]

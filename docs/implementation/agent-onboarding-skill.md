@@ -51,7 +51,9 @@ User setup checks only user packages. Project setup can use a listed
 adapter from either scope. A warning about project settings does not block
 a user check. If the adapter is absent from the returned list and Pi could
 not read a relevant scope, detection excludes Pi from installation suggestions
-until the settings are readable.
+until the settings are readable. When the adapter is confirmed absent,
+`pi --version` selects the built-in MCP client for Pi 0.99 and later. Older or
+unknown versions use the adapter.
 
 Gemini detection likewise checks for the user-scoped stdio MCP entry installed
 by the CLI. Direct setup removes a legacy GitHits extension and any existing

@@ -248,7 +248,10 @@ async fn isolated_factory_comparison() {
         let command = available
             .as_ref()
             .and_then(|a| a.command.as_ref())
-            .filter(|_| matches!(host.probe, Some(Probe::Global)) || host.alternative.is_some());
+            .filter(|_| {
+                matches!(host.probe, Some(Probe::Global))
+                    || (host.paths.is_empty() && host.alternative.is_some())
+            });
         let mut scans = vec![];
         for requested in [Some(Profile::Local), Some(Profile::Remote), None] {
             for scope in [Scope::User, Scope::Project] {

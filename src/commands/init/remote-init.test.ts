@@ -32,6 +32,8 @@ import {
 } from "./guidance-assets.js";
 import { type InitOptions, initAction, initUninstallAction } from "./init.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
 const MCP_URL = "https://mcp.githits.com";
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/githits";
 const LOCAL = {
@@ -44,7 +46,9 @@ let log: ReturnType<typeof spyOn>;
 let error: ReturnType<typeof spyOn>;
 let oldExit: typeof process.exitCode;
 let oldPlatform: NodeJS.Platform;
+let restoreHomes: () => void;
 beforeEach(() => {
+  restoreHomes = isolateInitHomes();
   oldPlatform = process.platform;
   Object.defineProperty(process, "platform", {
     configurable: true,
@@ -56,6 +60,7 @@ beforeEach(() => {
   error = spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
+  restoreHomes();
   process.exitCode = oldExit;
   log.mockRestore();
   error.mockRestore();
@@ -1709,7 +1714,10 @@ describe("native hosted route regressions", () => {
     });
     const p = f.json();
     expect(p.instructions.join(" ")).toContain(
-      "changing it affects both tools",
+      "Copilot CLI ignores .github/mcp.json",
+    );
+    expect(p.instructions.join(" ")).toContain(
+      "Changes affect every tool using it",
     );
     expect(
       p.agents.find((agent: { id: string }) => agent.id === "claude-code")
@@ -1725,7 +1733,7 @@ describe("native hosted route regressions", () => {
     });
     await f.run({ remote: true, project: true, guidance: false });
     expect(review.replace(/\s+/g, " ")).toContain(
-      "changing it affects both tools",
+      "Changes affect every tool using it",
     );
     expect(f.createLoginDeps).not.toHaveBeenCalled();
     expect(JSON.parse(f.files["/repo/.mcp.json"]!).mcpServers.GitHits).toEqual({

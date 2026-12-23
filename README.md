@@ -109,10 +109,16 @@ connector as ready. Existing local Desktop configuration remains untouched
 until you choose to remove it with `githits uninstall`; disconnect the hosted
 connector in Claude.
 
-Init can configure or direct you to manual setup for Claude Code, Cursor,
-Windsurf, VS Code / Copilot, Cline, Claude Desktop, Codex CLI, Pi, Gemini CLI,
-Google Antigravity, OpenCode, Hermes Agent, Zed, Junie, Qwen Code, Kiro,
-Kilo Code, Factory Droid, and Amazon Q CLI.
+Init supports Claude Code, Cursor (now Grok Build desktop), VS Code, VS Code
+Insiders, GitHub Copilot CLI, Devin CLI and Devin Local, Cline CLI, Claude
+Desktop, Codex CLI, Pi, Google Antigravity, OpenCode, Hermes Agent, Zed,
+Junie, Qwen Code, Kiro and Kiro CLI, Kilo Code, and Factory Droid. Existing
+Windsurf, Gemini CLI and Amazon Q CLI installations remain supported.
+
+For native Copilot configuration, choose **GitHub Copilot CLI**. It uses
+the [portable configuration shared with VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
+The VS Code and Insiders choices manage their separate editor profiles.
+Select only the route you need to avoid registering GitHits twice.
 
 After setup, open your coding agent and work normally. Many agents call GitHits
 when they need source-backed context. If your agent starts guessing, prompt it

@@ -63,7 +63,9 @@ action in the selected agent.
 - Antigravity CLI users can open `/mcp` in `agy` and sign in to GitHits.
 - Recent Claude Code uses `claude mcp login githits`. Older versions and
   project-level connections use `/mcp`.
-- Gemini CLI uses `/mcp auth githits`, and Pi uses `/mcp-auth GitHits`.
+- Gemini CLI uses `/mcp auth githits`.
+- Pi uses `/mcp-auth GitHits` with `pi-mcp-adapter`, or `pi mcp login GitHits`
+  with its built-in MCP support.
 - OpenCode uses `opencode mcp auth GitHits`, and Kilo Code uses `kilo mcp auth GitHits`.
 - Other supported editors expose GitHits authentication in their MCP settings.
 

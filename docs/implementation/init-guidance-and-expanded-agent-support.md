@@ -25,6 +25,61 @@ Setup checks for `agy` on PATH, then falls back to `~/.gemini/antigravity`
 or [`~/.gemini/antigravity-cli`](https://antigravity.google/docs/cli/reference/).
 The shared `~/.gemini` directory alone does not identify Antigravity.
 
+### Host discovery and configuration files
+
+- The native [GitHub Copilot](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+  target (`github-copilot-cli`) detects `copilot` or its user configuration files.
+  It uses `$COPILOT_HOME/mcp-config.json` (default `~/.copilot/mcp-config.json`)
+  and the `mcpServers` map. [Copilot project settings](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
+  can coexist. Copilot CLI 1.0.129 selects a single file per folder.
+  With `.mcp.json` present, `copilot mcp list` ignores all servers in
+  `.github/mcp.json`, even when `.mcp.json` is empty. Copilot-only setup
+  uses the first existing file in that order and defaults to `.mcp.json`
+  when neither exists. Claude Code and Pi's adapter use only `.mcp.json`.
+  When a combined install creates a checkout entry, setup checks Copilot
+  against that entry and leaves the shared file unchanged.
+  Preserve mode keeps a hosted GitHits entry from the committed file when
+  creating a checkout entry, even on a machine without Copilot. Explicit
+  `--local` still selects stdio.
+  The editor-managed `vscode` and `vscode-insiders` targets use
+  separate user profiles and share `.vscode/mcp.json`, project `AGENTS.md`
+  and [personal instructions](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/workbench/contrib/chat/common/promptSyntax/config/promptFileLocations.ts#L187)
+  in `~/.copilot/instructions`. Copilot CLI and Devin receive skills without
+  additional instruction blocks. Existing editor
+  settings stay in place. Check for forwarded definitions when switching.
+- [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
+  uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
+  Target the dedicated `mcp_config.json` layout from v3000.3 onwards.
+  Project setup reuses the file defining GitHits. The personal override
+  `.devin/mcp_config.local.json` takes precedence over `.devin/mcp_config.json`.
+  For a new entry, use the personal file if present and the shared project
+  file otherwise. Legacy Windsurf files stay separate.
+- OpenCode checks JSON and JSONC in the project root and `.opencode`.
+  [OpenCode's user directory](https://github.com/anomalyco/opencode/blob/fafe77b5/packages/cli-rs/crates/local/src/paths.rs#L35-L45)
+  is `OPENCODE_CONFIG_DIR`, `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`,
+  in that order. OpenCode reads its global `AGENTS.md` there too.
+  [Kilo's runtime](https://github.com/Kilo-Org/kilocode/blob/fffab441/packages/core/src/global.ts#L77-L82)
+  selects `KILO_CONFIG_DIR`, `$XDG_CONFIG_HOME/kilo` or `~/.config/kilo`.
+  Kilo checks both forms at the project root and in `.kilo`.
+  A file containing unrelated servers does not block setup. If several
+  OpenCode or Kilo files define GitHits, consolidate the entries before
+  retrying. Disabled entries and broken links remain authoritative.
+- Uninstall checks each supported file in the selected scope, including lower
+  layers. It removes GitHits once per shared entry and keeps other servers.
+  An unreadable file is reported as a failure. Removal still proceeds in
+  readable files, and interactive cleanup retains the affected tool's guidance.
+  Windows user removal also checks the previous Zed settings under
+  `~/.config/zed` and OpenCode settings under `%APPDATA%/opencode` (unless
+  `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
+  new entry to these legacy locations. Guidance follows the active home.
+- On Windows, Zed settings and instructions use `%APPDATA%/Zed`. Linux
+  respects `XDG_CONFIG_HOME`. Cline CLI honors `CLINE_MCP_SETTINGS_PATH`.
+  Kiro accepts `kiro-cli` and Hermes Agent verifies the version banner for
+  the ambiguous `hermes` executable. Codex and Pi direct user file cleanup
+  works even after their executable disappears.
+- Prefer [Antigravity](https://geminicli.com/) and [Kiro](https://github.com/aws/amazon-q-developer-cli#readme)
+  for new installs. Retain the old Gemini and Q identifiers and removal paths.
+
 With workspace dependencies installed, run
 `cargo test --locked --release -p githits --bin githits compare_init_hosts -- --ignored`
 to compare the TypeScript factories and native host definitions in isolated
@@ -108,7 +163,7 @@ entry. The update row names the old key and the JSON change includes
 separately. Setup leaves repeated identical names alone in every mode.
 Distinct case variants require an explicit migration or manual cleanup.
 The file writer repeats the duplicate check on the source it edits so a
-change during confirmation cannot silently merge entries. A host blocked by a server name conflict
+change during confirmation cannot silently merge entries. A host blocked by a server name or file location conflict
 gets no guidance writes. The completion summary groups
 hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
@@ -242,27 +297,37 @@ leave invalid text and dangling links untouched. File recovery messages give
 the repair step and a retry command. Atomic writes retain existing Unix
 permission bits even under a restrictive umask. New configs use mode 0600.
 
-Pi keeps its adapter installation and user `lifecycle: eager` / `directTools:
-true`; project `.mcp.json` uses the shared native shape. Setup installs the
-third-party adapter at the version pinned in `piAdapter` of
-`crates/githits/data/init-hosts.json`, which both clients read; removal matches
-the package by name, as Pi does. `pi update` skips pinned packages, so bump the
-pin when a newer adapter is verified. Claude Code and Pi read
-the same project GitHits entry; review/detection disclose that changing it
-affects both tools. Other scopes and unrelated server entries are preserved.
+Pi setup picks one of two routes:
+
+| Condition | User file | Project file | Entry options |
+| --- | --- | --- | --- |
+| `pi-mcp-adapter` installed, or Pi older than 0.99 or of unknown version | `mcp.json` in the Pi agent directory | `.mcp.json`, shared with Claude Code | User `lifecycle: eager`, `directTools: true`; project uses the shared shape |
+| No adapter and Pi 0.99 or later | Same file | `.pi/mcp.json` | `exposure: direct` |
+
+The agent directory is `PI_CODING_AGENT_DIR` or `~/.pi/agent`. The version
+comes from `pi --version`, checked only after `pi list` confirms the adapter
+is absent. Both clients read the version threshold, the project path and the
+pinned adapter version from `piNative` and `piAdapter` in
+`crates/githits/data/init-hosts.json`. `pi update` skips pinned packages, so
+bump the pin when a newer adapter is verified. With the adapter, review and
+detection disclose that changing the project entry also affects Claude Code.
+Other scopes and unrelated server entries are preserved.
 
 In preserve mode, Pi selects the transport from the MCP file independently
-of adapter availability. A missing adapter still requires setup. Installing
-it leaves a canonical hosted or local entry intact. A failed package check
-blocks installation even when the file is already configured.
+of adapter availability. If neither route is ready, setup is still required.
+Installing the adapter leaves a canonical hosted or local entry intact. A
+hosted user entry written for the other route stays hosted and gets the
+options of the current one. A failed package check blocks installation even
+when the file is already configured.
 
 Pi user checks ignore the project section of `pi list` and diagnostics
 about project settings. Project setup can use an adapter in either scope.
 A positive package listing establishes presence. A failed list or a
-settings warning for a relevant scope cannot establish absence. User
-uninstall checks both the file and adapter after the removal steps,
-including when Pi reports the package is already absent. Missing Pi and
-project removal use file-only cleanup.
+settings warning for a relevant scope cannot establish absence.
+
+Uninstall edits only the MCP files and never runs Pi. Other servers may use
+the adapter, so neither client removes it or suggests removing it, even when
+GitHits installed it. Project removal checks both project files.
 
 ## Configuration diagnostics
 
@@ -310,10 +375,11 @@ below means the canonical `https://mcp.githits.com`.
 | Claude Code | User: `claude mcp add --transport http --scope user githits URL`, retaining existing migration cleanup; project: `{type:"http",url:URL}` |
 | Cursor | Existing `{url:URL}` |
 | Windsurf | `{serverUrl:URL}` at the existing Windsurf path; no successor product detection/path migration |
-| VS Code / Copilot | `{type:"http",url:URL}` |
+| Devin | `{transport:"http",url:URL}` |
+| VS Code / Copilot, VS Code Insiders, GitHub Copilot CLI | `{type:"http",url:URL}` |
 | Cline | `{type:"streamableHttp",url:URL}` at the existing user path |
 | Codex CLI | User/project TOML: `url = "URL"`; user path honors `CODEX_HOME` |
-| Pi | Retain existing adapter composite; user: `{url:URL,lifecycle:"eager",directTools:true}`; shared project `.mcp.json`: `{type:"http",url:URL}` |
+| Pi | With the adapter, user: `{url:URL,lifecycle:"eager",directTools:true}`; shared project `.mcp.json`: `{type:"http",url:URL}`. Built-in client, either scope: `{url:URL,exposure:"direct"}` |
 | Gemini CLI | User: `gemini mcp add --transport http --scope user githits URL`, retaining cleanup and honoring `GEMINI_CLI_HOME` for the settings base; accept native `{type:"http",url:URL}` and legacy `{httpUrl:URL}`; project writes `{httpUrl:URL}` |
 | Google Antigravity | `{serverUrl:URL}` |
 | OpenCode and Kilo Code CLI | `{type:"remote",url:URL,enabled:true}` |
@@ -378,7 +444,8 @@ setup supports `claude mcp login githits`, with `/mcp` for older/project setups;
 Cursor Customize > MCPs and current CLI login commands, `codex mcp login githits`
 for direct Codex entries, ChatGPT **Connect** for the official plugin,
 `/mcp` in Antigravity CLI (`agy`), Gemini
-`/mcp auth githits`, Pi `/mcp-auth GitHits`, OpenCode/Kilo native MCP auth,
+`/mcp auth githits`, Pi `/mcp-auth GitHits` with the adapter or
+`pi mcp login GitHits` with the built-in client, OpenCode/Kilo native MCP auth,
 and the other hosts' documented MCP Authenticate/Authorize action. Every remote
 structured instruction ends with a new-session/tool-discovery check; human
 completion shows authentication actions and a troubleshooting link. No CLI auth
@@ -527,7 +594,7 @@ roots are deduplicated when multiple selected agents use the same directory.
 
 | Agent group | User scope | Project scope |
 |---|---|---|
-| Cursor, Windsurf, VS Code/Copilot, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
+| Cursor, Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | Kiro | `~/.kiro/skills/` | `.kiro/skills/` |
 | Factory Droid | `~/.factory/skills/` | `.factory/skills/` |

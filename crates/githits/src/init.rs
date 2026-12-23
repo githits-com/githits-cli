@@ -52,6 +52,7 @@ pub struct Catalog {
     global_bins: Vec<GlobalBin>,
     windows_pi: Vec<String>,
     pi_adapter: PiAdapter,
+    pi_native: PiNative,
 }
 
 #[derive(Deserialize)]
@@ -61,13 +62,25 @@ struct CodexPlugin {
     source_id: String,
 }
 
-/// The third-party Pi MCP adapter. Setup installs the pinned version; removal
-/// matches by package name, as Pi does.
+/// The third-party Pi MCP adapter. Setup installs the pinned version for Pi
+/// releases without built-in MCP. Uninstall leaves it: other servers may use it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PiAdapter {
     package: String,
     version: String,
+}
+
+/// Pi's built-in MCP client, used when the adapter is not installed. The user
+/// config path is the one the adapter reads.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PiNative {
+    /// First `(major, minor)` release with MCP support.
+    since: (u64, u64),
+    project: String,
+    local: Shape,
+    remote: Shape,
 }
 
 #[derive(Deserialize)]
@@ -91,12 +104,22 @@ pub struct Host {
     pub name: String,
     pub binary: Option<String>,
     alternative: Option<String>,
+    alternative_version_prefix: Option<String>,
     probe: Option<Probe>,
     #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
+    marker_files: Vec<String>,
+    #[serde(default)]
     windows_paths: Vec<String>,
     user: String,
+    #[serde(default)]
+    user_alternatives: Vec<String>,
+    #[serde(default)]
+    windows_legacy: Vec<String>,
+    #[serde(default)]
+    project_alternatives: Vec<String>,
+    project_layer: Option<ProjectLayer>,
     project: Option<String>,
     pub unsupported: Option<String>,
     pub directory_url: Option<String>,
@@ -111,6 +134,13 @@ pub struct Host {
     remote: Shape,
     project_local: Option<Shape>,
     project_remote: Option<Shape>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ProjectLayer {
+    Fallback,
+    Override,
 }
 
 #[derive(Deserialize)]
@@ -148,11 +178,14 @@ pub enum Shape {
     Url,
     Http,
     StreamableHttp,
+    DevinHttp,
     ServerUrl,
     HttpUrl,
     Remote,
     Oauth,
     PiHttp,
+    PiNative,
+    PiNativeHttp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,9 +201,11 @@ pub enum Profile {
 }
 
 /// Directory hosts keep a legacy config for inspection and uninstall only.
+#[derive(Clone)]
 pub struct Route<'a> {
     pub method: Method,
     pub path: PathBuf,
+    pub conflicting_path: Option<PathBuf>,
     pub format: ConfigFormat,
     pub key: &'a str,
     pub server_name: &'a str,
@@ -226,49 +261,83 @@ impl Paths<'_> {
         path.into_owned()
     }
 
+    fn codex_home(&self) -> PathBuf {
+        (self.variable)("CODEX_HOME")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| self.home.join(".codex"), |value| self.cwd.join(value))
+    }
+
+    fn app_data(&self) -> PathBuf {
+        let home = self.home;
+        match env::consts::OS {
+            "windows" => (self.variable)("APPDATA")
+                .map_or_else(|| join(home, "AppData/Roaming"), PathBuf::from),
+            "macos" => join(home, "Library/Application Support"),
+            _ => home.join(".config"),
+        }
+    }
+
+    fn xdg_agent_home(&self, agent: &str, override_key: &str) -> PathBuf {
+        if let Some(dir) = (self.variable)(override_key).filter(|s| !s.is_empty()) {
+            return join(self.cwd, &dir);
+        }
+        let root = (self.variable)("XDG_CONFIG_HOME")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| self.home.join(".config"), |dir| join(self.cwd, &dir));
+        root.join(agent)
+    }
+
+    fn zed_home(&self) -> PathBuf {
+        match env::consts::OS {
+            "windows" => join(&self.app_data(), "Zed"),
+            "macos" => join(self.home, ".config/zed"),
+            _ => (self.variable)("XDG_CONFIG_HOME")
+                .filter(|s| !s.is_empty())
+                .map_or_else(
+                    || join(self.home, ".config/zed"),
+                    |xdg| join(self.cwd, &xdg).join("zed"),
+                ),
+        }
+    }
+
     fn resolve(&self, template: &str, claude_user_config: &str) -> PathBuf {
         let (root, tail) = template.split_once('/').unwrap_or((template, ""));
         let home = self.home;
         let var = self.variable;
-        let app = || match env::consts::OS {
-            "windows" => {
-                var("APPDATA").map_or_else(|| join(home, "AppData/Roaming"), PathBuf::from)
-            }
-            "macos" => join(home, "Library/Application Support"),
-            _ => home.join(".config"),
-        };
         let base = match root {
             "home" => home.into(),
-            "app" => app(),
+            "app" => self.app_data(),
             "local" => {
                 var("LOCALAPPDATA").map_or_else(|| join(home, "AppData/Local"), PathBuf::from)
             }
-            "data" if cfg!(any(windows, target_os = "macos")) => app(),
+            "data" if cfg!(any(windows, target_os = "macos")) => self.app_data(),
             "data" => {
                 var("XDG_DATA_HOME").map_or_else(|| join(home, ".local/share"), PathBuf::from)
             }
-            "opencode" if cfg!(windows) => join(&app(), "opencode"),
-            "opencode" => join(home, ".config/opencode"),
+            "zed" => self.zed_home(),
+            "devin" if cfg!(windows) => join(&self.app_data(), "devin"),
+            "devin" => join(home, ".config/devin"),
+            "copilot" => var("COPILOT_HOME")
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| join(home, ".copilot"), |s| join(self.cwd, &s)),
+            "clineSettings" => var("CLINE_MCP_SETTINGS_PATH")
+                .filter(|s| !s.is_empty())
+                .map_or_else(
+                    || join(home, ".cline/data/settings/cline_mcp_settings.json"),
+                    |s| join(self.cwd, &s),
+                ),
+            "opencode" => self.xdg_agent_home("opencode", "OPENCODE_CONFIG_DIR"),
+            "kilo" => self.xdg_agent_home("kilo", "KILO_CONFIG_DIR"),
             "claude" => {
                 let base = var("CLAUDE_CONFIG_DIR")
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| home.to_owned(), PathBuf::from);
                 return join(&base, claude_user_config);
             }
-            "codex" | "gemini" => {
-                let codex = root == "codex";
-                match var(if codex {
-                    "CODEX_HOME"
-                } else {
-                    "GEMINI_CLI_HOME"
-                })
+            "codex" => self.codex_home(),
+            "gemini" => var("GEMINI_CLI_HOME")
                 .filter(|s| !s.is_empty())
-                {
-                    Some(value) => self.cwd.join(value),
-                    None if codex => home.join(".codex"),
-                    None => home.to_owned(),
-                }
-            }
+                .map_or_else(|| home.to_owned(), |value| self.cwd.join(value)),
             "pi" | "hermes" => {
                 let pi = root == "pi";
                 let value = var(if pi {
@@ -294,6 +363,20 @@ impl Paths<'_> {
 }
 
 impl Host {
+    fn project_config_paths(&self, paths: &Paths<'_>, primary: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<_> = self
+            .project_alternatives
+            .iter()
+            .map(|name| join(paths.cwd, name))
+            .collect();
+        if matches!(self.project_layer, Some(ProjectLayer::Override)) {
+            files.push(primary.to_owned());
+        } else {
+            files.insert(0, primary.to_owned());
+        }
+        files
+    }
+
     fn server_name(&self, scope: Scope) -> &str {
         match scope {
             Scope::User => self.user_server_name.as_deref(),
@@ -312,6 +395,30 @@ impl Catalog {
     pub fn load() -> Self {
         serde_json::from_str(include_str!("../data/init-hosts.json"))
             .expect("checked-in init host catalog")
+    }
+
+    // Shared-file protection must also consider files hidden by a conflict.
+    fn user_config_paths(&self, host: &Host, paths: &Paths<'_>) -> indexmap::IndexSet<PathBuf> {
+        std::iter::once(&host.user)
+            .chain(&host.user_alternatives)
+            .map(|name| paths.resolve(name, &self.claude_user_config))
+            .collect()
+    }
+
+    fn user_removal_paths(&self, id: &str, paths: &Paths<'_>) -> indexmap::IndexSet<PathBuf> {
+        let host = &self.hosts[id];
+        let mut files = self.user_config_paths(host, paths);
+        if cfg!(windows)
+            && !(id == "opencode"
+                && (paths.variable)("OPENCODE_CONFIG_DIR").is_some_and(|s| !s.is_empty()))
+        {
+            files.extend(
+                host.windows_legacy
+                    .iter()
+                    .map(|name| paths.resolve(name, &self.claude_user_config)),
+            );
+        }
+        files
     }
 
     pub fn route<'a>(
@@ -349,8 +456,9 @@ impl Catalog {
                 None,
             )
         };
-        Some(Route {
+        let mut route = Route {
             path,
+            conflicting_path: None,
             method,
             key: host.key.as_deref().unwrap_or("mcpServers"),
             format: host.format,
@@ -358,7 +466,96 @@ impl Catalog {
             shape: shape.unwrap_or(if remote { host.remote } else { host.local }),
             http: host.http(profile),
             directory_url: host.directory_url.as_deref(),
-        })
+        };
+        let candidates = if project && !host.project_alternatives.is_empty() {
+            host.project_config_paths(paths, &route.path)
+        } else if !project && !host.user_alternatives.is_empty() {
+            self.user_config_paths(host, paths).into_iter().collect()
+        } else {
+            return Some(route);
+        };
+        let layer = host.project_layer.as_ref().filter(|_| project);
+        let mut existing = Vec::new();
+        for candidate in candidates {
+            match std::fs::metadata(&candidate) {
+                Ok(_) => {
+                    // Copilot selects one file. Devin applies overrides per server.
+                    if matches!(layer, Some(ProjectLayer::Fallback)) {
+                        route.path = candidate;
+                        return Some(route);
+                    }
+                    if layer.is_some() {
+                        let current = Route {
+                            path: candidate.clone(),
+                            ..route.clone()
+                        };
+                        if !matches!(config::file::has_entry(&current), Ok(false)) {
+                            return Some(current);
+                        }
+                    }
+                    existing.push(candidate);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) && std::fs::symlink_metadata(&candidate).is_err() => {}
+                // Let the normal probe diagnose inaccessible files and dangling links.
+                Err(_) => {
+                    route.path = candidate;
+                    return Some(route);
+                }
+            }
+        }
+        if let Some(first) = existing.first() {
+            route.path.clone_from(first);
+        }
+        if layer.is_some() || existing.len() < 2 {
+            return Some(route);
+        }
+        let mut found = None;
+        for path in existing {
+            let candidate = Route {
+                path,
+                ..route.clone()
+            };
+            match config::file::has_entry(&candidate) {
+                Ok(false) => continue,
+                Err(_) => return Some(candidate),
+                Ok(true) if found.is_some() => {
+                    route.conflicting_path = Some(candidate.path);
+                    break;
+                }
+                Ok(true) => found = Some(candidate.path),
+            }
+        }
+        if let Some(path) = found {
+            route.path = path;
+        }
+        Some(route)
+    }
+
+    /// The route for a scanned host. `pi_native` selects Pi's built-in MCP client.
+    fn scanned_route<'a>(
+        &self,
+        host: &'a Host,
+        paths: &Paths<'_>,
+        scope: Scope,
+        profile: Profile,
+        pi_native: bool,
+    ) -> Option<Route<'a>> {
+        let mut route = self.route(host, paths, scope, profile)?;
+        if pi_native {
+            route.method = Method::ConfigFile;
+            route.shape = match profile {
+                Profile::Local => self.pi_native.local,
+                Profile::Remote => self.pi_native.remote,
+            };
+            if scope == Scope::Project {
+                route.path = join(paths.cwd, &self.pi_native.project);
+            }
+        }
+        Some(route)
     }
 
     pub fn detection_paths(&self, host: &Host, paths: &Paths<'_>) -> Vec<PathBuf> {
@@ -378,6 +575,14 @@ impl Catalog {
                     .await
                     .is_some()
                 {
+                    if name != binary
+                        && let Some(prefix) = &host.alternative_version_prefix
+                        && !run(id, name, &["--version"], self.lookup_timeout_ms)
+                            .await
+                            .is_some_and(|text| text.lines().any(|line| line.starts_with(prefix)))
+                    {
+                        continue;
+                    }
                     if matches!(host.probe, Some(Probe::Version)) {
                         run(id, name, &["--version"], self.lookup_timeout_ms).await?;
                     }
@@ -392,9 +597,24 @@ impl Catalog {
                 });
             }
         }
+        if matches!(id, "cline" | "opencode")
+            && self
+                .user_config_paths(host, paths)
+                .iter()
+                .any(|path| path.exists())
+        {
+            return Some(Available { command: None });
+        }
         self.detection_paths(host, paths)
             .iter()
-            .any(|p| p.is_dir())
+            .any(|p| {
+                p.is_dir()
+                    && (host.marker_files.is_empty()
+                        || host
+                            .marker_files
+                            .iter()
+                            .any(|marker| p.join(marker).exists()))
+            })
             .then_some(Available { command: None })
     }
 
@@ -429,6 +649,7 @@ impl Catalog {
     }
 }
 
+#[derive(Clone)]
 pub struct Available {
     pub command: Option<PathBuf>,
 }

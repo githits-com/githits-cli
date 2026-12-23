@@ -29,12 +29,15 @@ impl Shape {
             }
             Self::Url => json!({"url":URL}),
             Self::Http => json!({"type":"http","url":URL}),
+            Self::DevinHttp => json!({"transport":"http","url":URL}),
             Self::StreamableHttp => json!({"type":"streamableHttp","url":URL}),
             Self::ServerUrl => json!({"serverUrl":URL}),
             Self::HttpUrl => json!({"httpUrl":URL}),
             Self::Remote => json!({"type":"remote","url":URL,"enabled":true}),
             Self::Oauth => json!({"url":URL,"auth":"oauth"}),
             Self::PiHttp => json!({"url":URL,"lifecycle":"eager","directTools":true}),
+            Self::PiNative => json!({"command":command,"args":args,"exposure":"direct"}),
+            Self::PiNativeHttp => json!({"url":URL,"exposure":"direct"}),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Shared target selection for guidance detection, enrollment and removal.
 
-use super::{Profile, Scope};
+use super::{Paths, Profile, Scope};
 use crate::mcp_skill::{self, SkillRoots};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
@@ -126,6 +126,31 @@ fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &
     }
 }
 
+fn base<'a>(scope: Scope, paths: &'a Paths<'_>) -> &'a Path {
+    if scope == Scope::Project {
+        paths.cwd
+    } else {
+        paths.home
+    }
+}
+
+fn instruction_path(id: &str, scope: Scope, paths: &Paths<'_>) -> Option<PathBuf> {
+    let relative = GUIDANCE.instructions.get(id)?.get(scope.label())?;
+    if scope == Scope::User && id == "codex-cli" {
+        Some(super::join(&paths.codex_home(), "AGENTS.md"))
+    } else if scope == Scope::User && id == "opencode" {
+        Some(
+            paths
+                .xdg_agent_home(id, "OPENCODE_CONFIG_DIR")
+                .join("AGENTS.md"),
+        )
+    } else if scope == Scope::User && id == "zed" {
+        Some(super::join(&paths.zed_home(), "AGENTS.md"))
+    } else {
+        Some(base(scope, paths).join(catalog_path(relative)))
+    }
+}
+
 pub(super) struct Plan {
     active: Vec<Target>,
     historical: Vec<Target>,
@@ -164,7 +189,13 @@ impl Plan {
         !self.active.is_empty()
     }
 
-    pub(super) fn new(agents: &[(&str, Profile)], scope: Scope, base: &Path, direct: bool) -> Self {
+    pub(super) fn new(
+        agents: &[(&str, Profile)],
+        scope: Scope,
+        paths: &Paths<'_>,
+        direct: bool,
+    ) -> Self {
+        let base = base(scope, paths);
         let mut active = vec![];
         let mut blocks = vec![];
         let mut historical = vec![];
@@ -190,21 +221,16 @@ impl Plan {
                     }
                 }
             }
-            if let Some(relative) = GUIDANCE
-                .instructions
-                .get(id)
-                .and_then(|paths| paths.get(scope.label()))
+            if let Some(path) = instruction_path(id, scope, paths)
+                && seen.insert(path.clone())
             {
-                let path = base.join(catalog_path(relative));
-                if seen.insert(path.clone()) {
-                    blocks.push(Target {
-                        path,
-                        kind: Kind::Block {
-                            vscode: id == "vscode" && scope == Scope::User,
-                            cli: direct,
-                        },
-                    });
-                }
+                blocks.push(Target {
+                    path,
+                    kind: Kind::Block {
+                        vscode: matches!(id, "vscode" | "vscode-insiders") && scope == Scope::User,
+                        cli: direct,
+                    },
+                });
             }
             if direct {
                 continue;
@@ -227,8 +253,8 @@ impl Plan {
     }
 }
 
-pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &'static str {
-    let plan = Plan::new(&[(id, profile)], scope, base, false);
+pub(super) fn status(id: &str, scope: Scope, profile: Profile, paths: &Paths<'_>) -> &'static str {
+    let plan = Plan::new(&[(id, profile)], scope, paths, false);
     if !plan.has_targets() {
         "not_supported"
     } else if plan.current()
@@ -249,11 +275,11 @@ pub(super) fn status(id: &str, scope: Scope, profile: Profile, base: &Path) -> &
 pub(super) fn owners<'a>(
     agents: &[(&'a str, Profile)],
     scope: Scope,
-    base: &Path,
+    paths: &Paths<'_>,
 ) -> BTreeMap<PathBuf, Vec<&'a str>> {
     let mut owners = BTreeMap::<_, Vec<_>>::new();
     for &agent in agents {
-        for target in Plan::new(&[agent], scope, base, false).active {
+        for target in Plan::new(&[agent], scope, paths, false).active {
             match target.kind {
                 Kind::Skill(_, files) => {
                     for (name, _) in files {
