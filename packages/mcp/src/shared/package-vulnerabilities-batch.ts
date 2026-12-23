@@ -341,27 +341,9 @@ function assessmentLines(
     width,
     links,
   );
-  // A capped finding's reviewed-fix disagreement stays visible above the list,
-  // as in a single report.
-  const hiddenDisputes = listed.hiddenIndices
-    .map((index) => a.findings[index] as BatchFinding)
-    .filter(matches)
-    .map((f) => sanitizeTerminalText(f.osvId));
-  if (disagreement && hiddenDisputes.length)
-    head.splice(
-      summaryEnd,
-      0,
-      wrapTerminalProse(
-        `${hiddenDisputes.join(", ")}: ${disagreement}`,
-        bodyWidth,
-      ).join("\n"),
-    );
   // Rows are located by ID; full blocks also name a source without a publication.
   const findings = listed.rows
-    ? [
-        listed.blocks.flatMap(({ lines }) => lines),
-        ...(listed.hidden ? [indent(listed.hidden)] : []),
-      ]
+    ? [listed.blocks.flatMap(({ lines }) => lines)]
     : listed.blocks.map(({ lines, index }) => [
         ...lines,
         ...sourceLines(a.findings[index] as BatchFinding),

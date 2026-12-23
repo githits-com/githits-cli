@@ -360,7 +360,7 @@ it("keeps a confirmed disagreement complete and hides unknown reason codes", asy
     }
 });
 
-it("caps batch findings in report order and keeps a capped disagreement visible", async () => {
+it("lists every batch finding in report order, each disputed one with its warning", async () => {
   const finding = (osvId: string, severityScore: number) => ({
     osvId,
     assessmentStatus: "affected" as const,
@@ -386,7 +386,7 @@ it("caps batch findings in report order and keeps a capped disagreement visible"
     finding("GHSA-c-3", 9.0),
     finding("GHSA-m-3", 4.5),
     finding("GHSA-l-3", 1.0),
-    // Lowest severity, so the cap hides it, but it disputes the reviewed fix.
+    // Lowest severity, so it comes last, and it disputes the reviewed fix.
     { ...finding("GHSA-z-low", 0.5), fixedInVersions: ["1.0.0"] },
   ];
   const service = createMockPackageIntelligenceService({
@@ -427,15 +427,19 @@ it("caps batch findings in report order and keeps a capped disagreement visible"
       "GHSA-m-2",
       "GHSA-m-3",
       "GHSA-l-1",
+      "GHSA-l-2",
+      "GHSA-l-3",
+      "GHSA-z-low",
     ]);
-    const warning = lines.findIndex((line) =>
-      line.startsWith("  GHSA-z-low: GitHub's reviewed advisory"),
-    );
-    expect(warning).toBeGreaterThan(0);
-    expect(warning).toBeLessThan(
-      lines.findIndex((line) => line.includes("GHSA-c-1")),
-    );
-    expect(output).toContain("3 advisories not shown");
+    const disputed = lines.findIndex((line) => line.includes("GHSA-z-low"));
+    expect(
+      lines
+        .slice(disputed + 1)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    ).toStartWith("GitHub's reviewed advisory");
+    expect(output).not.toContain("not shown");
     expect(output).not.toContain("See which");
   }
   // JSON keeps the service order.
@@ -973,14 +977,13 @@ it("keeps the bundled review target open unless exactly one candidate qualifies"
   }
 });
 
-it.each([
-  [1, ""],
-  [3, ""],
-  [4, "1 advisory not shown; --verbose lists all 4."],
-])(
-  "names a group of %i advisories once with a capped CLI lookup",
-  async (count, note) => {
-    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+it.each([1, 3, 4, 10])(
+  "names all %i advisories of a group once, in one CLI lookup",
+  async (count) => {
+    const ids = Array.from(
+      { length: count },
+      (_, index) => `CVE-${String(index + 1).padStart(2, "0")}`,
+    );
     const service = createMockPackageIntelligenceService({
       packageVulnerabilitiesBatch: async () => [
         {
@@ -1017,17 +1020,16 @@ it.each([
     const row = cli.indexOf(`    ${guidance}`);
     expect(row).toBeGreaterThan(0);
     expect(cli.slice(row + 1)).toEqual([
-      `    Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
-      ...(note ? [`    ${note}`] : []),
+      `    Details: githits vulns ${ids.join(" ")}`,
     ]);
-    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
-    const label =
-      count > 3
-        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
-        : ids.join(", ");
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
+    expect(cli.join("\n")).not.toContain("not shown");
     const mcp = await render("mcp");
-    expect(mcp).toContain(`    ${label}: ${guidance}`);
+    expect(mcp.join(" ").replace(/\s+/g, " ")).toContain(
+      ` ${ids.join(", ")}: ${guidance}`,
+    );
     expect(mcp.join("\n")).not.toContain("Details:");
+    expect(mcp.join("\n")).not.toContain("not shown");
     const verbose = await render("cli", true);
     expect(verbose.filter((line) => line.includes("Details: "))).toEqual(
       ids.map((id) => `  Details: githits vulns ${id}`),
@@ -1035,7 +1037,7 @@ it.each([
   },
 );
 
-it("wraps a capped batch lookup and its note without splitting IDs", async () => {
+it("wraps a batch lookup between IDs and keeps the separator", async () => {
   const ids = [
     "-GHSA-dash",
     "CVE-2026-100001",
@@ -1078,8 +1080,7 @@ it("wraps a capped batch lookup and its note without splitting IDs", async () =>
     "    releases or patch history.",
     "    Details: githits vulns -- -GHSA-dash",
     "    CVE-2026-100001 CVE-2026-100002",
-    "    1 advisory not shown; --verbose",
-    "    lists all 4.",
+    "    CVE-2026-100003",
   ]);
 });
 
@@ -1298,7 +1299,7 @@ it("points a batch target to its disputed exclusions with a runnable call", asyn
   ).toBe(1);
 });
 
-it("lists many findings as capped rows, as a single report does", async () => {
+it("lists every batch finding as a row, as a single report does", async () => {
   const finding = (i: number) => ({
     osvId: `GHSA-row-${String(i).padStart(2, "0")}`,
     summary: `Finding ${i}`,
@@ -1312,7 +1313,7 @@ it("lists many findings as capped rows, as a single report does", async () => {
     advisoryPublications: [],
   });
   const findings = Array.from({ length: 13 }, (_, i) => finding(i));
-  // The last finding explains its outcome, so the cap never hides it.
+  // The last finding explains its outcome; its row keeps the explanation.
   Object.assign(findings[12]!, {
     analysis: {
       packageVersion: "1.0.0",
@@ -1356,15 +1357,13 @@ it("lists many findings as capped rows, as a single report does", async () => {
     );
     expect(lines[first + 1]).toBe("    Finding 0");
     expect(lines[first + 2]).toStartWith("  critical  GHSA-row-01");
-    expect(output).toContain("GHSA-row-09");
-    expect(output).not.toMatch(/GHSA-row-1[01]/);
+    for (let i = 0; i < 13; i++)
+      expect(output).toContain(`GHSA-row-${String(i).padStart(2, "0")}`);
     const kept = lines.findIndex((line) => line.includes("GHSA-row-12"));
     expect(lines[kept + 2]).toBe(
       "    analysis The fix commit is in this package version.",
     );
-    expect(output).toContain(
-      `  2 advisories not shown; ${surface === "cli" ? "--verbose" : "verbose=true"} lists all 13.`,
-    );
+    expect(output).not.toContain("not shown");
     // Rows are located by ID; source links stay in verbose output.
     expect(output).not.toContain("https://osv.example");
   }
@@ -1374,5 +1373,4 @@ it("lists many findings as capped rows, as a single report does", async () => {
     { surface: "cli", width: 80 },
   );
   expect(verbose).toContain("GHSA-row-11");
-  expect(verbose).not.toContain("not shown");
 });

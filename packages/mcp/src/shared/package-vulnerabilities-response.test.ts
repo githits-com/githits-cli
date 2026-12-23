@@ -6,7 +6,6 @@ import type {
 import { defaultVulnerabilityReport } from "../services/test-helpers.js";
 import {
   buildPackageVulnerabilitiesSuccessPayload,
-  COMPACT_FINDING_CAP,
   compareVersionsAscending,
   computeBySeverity,
   FULL_FINDING_LIMIT,
@@ -53,7 +52,7 @@ function manyFindings(count: number): VulnerabilityReport {
   fixture.security.vulnerabilities = Array.from({ length: count }, (_, i) => ({
     ...structuredClone(template),
     osvId: `GHSA-many-${String(i).padStart(4, "0")}`,
-    severityScore: 9.9 - i * 0.1,
+    severityScore: 9.9 - (i % 99) * 0.1,
   }));
   fixture.security.affectedVulnerabilityCount = count;
   return fixture;
@@ -868,23 +867,9 @@ describe("buildPackageVulnerabilitiesSuccessPayload — requestedVersion echo", 
 });
 
 describe("formatPackageVulnerabilitiesTerminal", () => {
-  it.each([
-    [1, "CVE-fixture-1", ""],
-    [2, "CVE-fixture-1, CVE-fixture-2", ""],
-    [3, "CVE-fixture-1, CVE-fixture-2, CVE-fixture-3", ""],
-    [
-      4,
-      "4 (CVE-fixture-1, CVE-fixture-2, CVE-fixture-3 +1 more)",
-      "1 advisory not shown; --verbose lists all 4.",
-    ],
-    [
-      50,
-      "50 (CVE-fixture-01, CVE-fixture-02, CVE-fixture-03 +47 more)",
-      "47 advisories not shown; --verbose lists all 50.",
-    ],
-  ])(
-    "names %i grouped advisory IDs once, with a capped CLI lookup",
-    (count, mcpLabel, note) => {
+  it.each([1, 3, 4, 10, 50])(
+    "names all %i grouped advisory IDs once, in one lookup per check",
+    (count) => {
       const ids = Array.from(
         { length: count },
         (_, index) =>
@@ -906,21 +891,30 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       }).split("\n");
       const row = lines.indexOf(`  ${guidance}`);
       expect(row).toBeGreaterThan(0);
-      // The lookup row is the only place compact CLI text names the IDs.
-      expect(lines.slice(row + 1, row + 3)).toEqual([
-        `  Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
-        note ? `  ${note}` : "Use --verbose for complete evidence.",
-      ]);
-      expect(lines.join("\n").match(/CVE-fixture-/g)).toHaveLength(
-        Math.min(count, 3),
+      // The lookup names every ID; wrapped rows hang under it without a label.
+      const end = lines.indexOf("Use --verbose for complete evidence.", row);
+      const command = lines.slice(row + 1, end);
+      expect(command[0]).toStartWith("  Details: githits vulns ");
+      expect(command.slice(1).every((line) => /^ {2}CVE-/.test(line))).toBe(
+        true,
       );
+      expect(command.map((line) => line.trim()).join(" ")).toBe(
+        `Details: githits vulns ${ids.join(" ")}`,
+      );
+      const text = lines.join("\n");
+      expect(text.match(/CVE-fixture-/g)).toHaveLength(count);
+      expect(text).not.toContain("not shown");
 
       const mcp = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth: 140,
         surface: "mcp",
-      }).split("\n");
-      expect(mcp).toContain(`  ${mcpLabel}: ${guidance}`);
-      expect(mcp.join("\n")).not.toContain("Details:");
+      });
+      expect(mcp.replace(/\s+/g, " ")).toContain(
+        ` ${ids.join(", ")}: ${guidance}`,
+      );
+      expect(mcp.match(/CVE-fixture-/g)).toHaveLength(count);
+      expect(mcp).not.toContain("Details:");
+      expect(mcp).not.toContain("not shown");
 
       // Verbose output gives every advisory its own usable lookup.
       const verbose = formatPackageVulnerabilitiesTerminal(report, {
@@ -932,7 +926,7 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     },
   );
 
-  it("wraps a capped lookup and its note without splitting IDs", () => {
+  it("wraps a lookup between IDs and keeps the separator", () => {
     const ids = [
       "-GHSA-dash",
       "CVE-2026-100001",
@@ -952,15 +946,14 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }).split("\n");
     const row = lines.indexOf("4 unresolved advisory checks");
     // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-    expect(lines.slice(row + 1, row + 7)).toEqual([
+    expect(lines.slice(row + 1, row + 6)).toEqual([
       "  Fix status uncertain. Check affected",
       "  releases or patch history.",
       "  Details: githits vulns -- -GHSA-dash",
       "  CVE-2026-100001 CVE-2026-100002",
-      "  1 advisory not shown; --verbose lists",
-      "  all 4.",
+      "  CVE-2026-100003",
     ]);
-    expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+    expect(lines.join("\n")).not.toContain("not shown");
   });
 
   it("shows a report-wide gap without an advisory-check heading", () => {
@@ -2036,35 +2029,48 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("caps compact rows and says where the rest are, on both surfaces", () => {
-    const fixture = manyFindings(14);
-    const cli = formatPackageVulnerabilitiesTerminal(fixture, {
-      useColors: false,
-      requestedVersion: "4.18.0",
-    });
-    const shown = cli.match(/^ {2}critical +GHSA-many-\d+/gm) ?? [];
-    expect(shown).toHaveLength(COMPACT_FINDING_CAP);
-    expect(cli).toContain("GHSA-many-0009");
-    expect(cli).not.toContain("GHSA-many-0010");
-    expect(cli).toContain("4 advisories not shown; --verbose lists all 14.");
-
-    const mcp = formatPackageVulnerabilitiesTerminal(fixture, {
-      useColors: false,
-      surface: "mcp",
-      requestedVersion: "4.18.0",
-    });
-    expect(mcp).toContain("4 advisories not shown; verbose=true lists all 14.");
-    expect(mcp).not.toContain("--verbose");
-
-    const verbose = formatPackageVulnerabilitiesTerminal(fixture, {
-      useColors: false,
-      verbose: true,
-    });
-    expect(verbose).toContain("GHSA-many-0013");
-    expect(verbose).not.toContain("not shown");
+  it("lists every affecting finding as a row, on both surfaces", () => {
+    for (const count of [39, 258]) {
+      const fixture = manyFindings(count);
+      for (const surface of ["cli", "mcp"] as const) {
+        const text = formatPackageVulnerabilitiesTerminal(fixture, {
+          useColors: false,
+          surface,
+          requestedVersion: "4.18.0",
+        });
+        const rows = text.match(/^ {2}\S+ +GHSA-many-\d+/gm) ?? [];
+        expect(rows).toHaveLength(count);
+        expect(new Set(rows.map((row) => row.split(/ +/)[2]))).toHaveProperty(
+          "size",
+          count,
+        );
+        expect(text).not.toContain("not shown");
+        expect(text).not.toMatch(/--verbose lists|verbose=true lists/);
+      }
+    }
   });
 
-  it("never hides a finding whose analysis changes the outcome behind the cap", () => {
+  it("shows the matched range on a row without a fix", () => {
+    const lines = formatPackageVulnerabilitiesTerminal(cloneFixture(), {
+      useColors: false,
+      requestedVersion: "4.18.0",
+    }).split("\n");
+    const row = lines.findIndex((line) => line.includes("GHSA-mmmm-mmmm-mmmm"));
+    expect(lines[row]).toEndWith("  affected >= 4.17.0, < 4.18.1");
+    expect(lines[row + 1]).toBe(
+      "    Malicious package impersonating express helper",
+    );
+    expect(lines[row]).not.toContain("no fix");
+    // A row with a fix names it, without ranges or publisher links.
+    const fixed = lines.findIndex((line) =>
+      line.includes("GHSA-cccc-cccc-cccc"),
+    );
+    expect(lines[fixed]).toEndWith("fixed in 4.18.2");
+    expect(lines.join("\n")).not.toMatch(/^ +(matched|affected) /m);
+    expect(lines.join("\n")).not.toContain("https://");
+  });
+
+  it("keeps a finding's analysis rows attached in a long list", () => {
     const fixture = manyFindings(14);
     const last = fixture.security?.vulnerabilities?.at(-1);
     if (!last) throw new Error("fixture finding");
@@ -2085,14 +2091,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }).split("\n");
     const row = lines.findIndex((line) => line.includes("GHSA-many-0013"));
     expect(row).toBeGreaterThan(0);
-    // Its explanation stays attached to its row.
     expect(lines.slice(row + 1, row + 3)).toContain(
       "    analysis The fix commit is in this package version.",
     );
-    expect(lines.join("\n")).toContain(
-      "3 advisories not shown; --verbose lists all 14.",
-    );
-    expect(lines.join("\n")).not.toContain("GHSA-many-0012");
   });
 
   it("keeps full blocks for up to three findings", () => {
@@ -3777,12 +3778,12 @@ it("groups only matching bundled source checks and preserves complete evidence",
     expect(text).toContain("11 unresolved advisory checks");
     expect(text).toContain(
       group(
-        "4 (A, B, B1 +1 more)",
+        "A, B, B1, B2",
         `Bundled code match unresolved (invalid events). ${bundledGap("A").nextStep}`,
-        ": githits vulns A B B1 1 advisory not shown; --verbose lists all 4.",
+        ": githits vulns A B B1 B2",
       ),
     );
-    expect(text).not.toContain("githits vulns A B B1 B2");
+    expect(text).not.toContain("not shown");
     expect(text).toContain(
       group(
         "C",
@@ -4281,7 +4282,7 @@ describe("selected release security support", () => {
   });
 });
 
-it("explains reviewed fixes at the visible finding or once above capped results", () => {
+it("explains reviewed fixes at the disputed finding in short and long lists", () => {
   const sentence =
     "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
   const reasons = ["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"];
@@ -4295,12 +4296,12 @@ it("explains reviewed fixes at the visible finding or once above capped results"
       const rows = report.security!.vulnerabilities!;
       const last = rows[rows.length - 1]!;
       if (!hidden) rows.splice(0, rows.length - 1);
-      // Fill the compact list past its cap so the last finding is hidden.
+      // A long list renders the disputed finding as a row.
       else
         rows.splice(
           1,
           0,
-          ...Array.from({ length: COMPACT_FINDING_CAP }, (_, i) => ({
+          ...Array.from({ length: 10 }, (_, i) => ({
             ...structuredClone(rows[1]!),
             osvId: `GHSA-fill-${i}`,
           })),
@@ -4343,15 +4344,9 @@ it("explains reviewed fixes at the visible finding or once above capped results"
             /FUTURE_REASON|incomplete|could not be determined/,
           );
           expect(text.includes("Tags unavailable.")).toBe(gap);
-          if (hidden) {
-            expect(text).toContain(`${last.osvId}: ${sentence}`);
-            expect(text.indexOf(sentence)).toBeLessThan(
-              text.indexOf(rows[0]!.osvId!),
-            );
-          } else
-            expect(text.lastIndexOf(sentence)).toBeGreaterThan(
-              text.indexOf(last.osvId!),
-            );
+          expect(text.lastIndexOf(sentence)).toBeGreaterThan(
+            text.indexOf(last.osvId!),
+          );
         }
       expect(
         buildPackageVulnerabilitiesSuccessPayload(report).summary,

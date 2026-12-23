@@ -1362,14 +1362,13 @@ it("retains positives and groups repeated release limitations in overviews", () 
   }
 });
 
-it.each([
-  [1, ""],
-  [3, ""],
-  [4, "1 advisory not shown; --verbose lists all 4."],
-])(
-  "names a group of %i unresolved advisories once in overviews",
-  (count, note) => {
-    const ids = Array.from({ length: count }, (_, index) => `CVE-${index + 1}`);
+it.each([1, 3, 4, 10])(
+  "names all %i unresolved advisories of a group once in overviews",
+  (count) => {
+    const ids = Array.from(
+      { length: count },
+      (_, index) => `CVE-${String(index + 1).padStart(2, "0")}`,
+    );
     const fixture = happyFixture();
     fixture.security = {
       vulnerabilityCount: 0,
@@ -1394,19 +1393,18 @@ it.each([
     const cli = render("cli");
     const row = cli.findIndex((line) => line.trim() === guidance);
     expect(row).toBeGreaterThan(0);
-    expect(cli[row + 1]?.trim()).toBe(
-      `Details: githits vulns ${ids.slice(0, 3).join(" ")}`,
+    expect(cli[row + 1]).toStartWith("Details: githits vulns CVE-01");
+    expect(cli.join(" ").replace(/\s+/g, " ")).toContain(
+      `${guidance} Details: githits vulns ${ids.join(" ")}`,
     );
-    if (note) expect(cli[row + 2]?.trim()).toBe(note);
-    else expect(cli[row + 2]).not.toContain("not shown");
-    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(Math.min(count, 3));
-    const label =
-      count > 3
-        ? `${count} (CVE-1, CVE-2, CVE-3 +${count - 3} more)`
-        : ids.join(", ");
+    expect(cli.join("\n").match(/CVE-\d/g)).toHaveLength(count);
+    expect(cli.join("\n")).not.toContain("not shown");
     const mcp = render("mcp").join("\n");
-    expect(mcp.replace(/\s+/g, " ")).toContain(`${label}: ${guidance}`);
+    expect(mcp.replace(/\s+/g, " ")).toContain(
+      `${ids.join(", ")}: ${guidance}`,
+    );
     expect(mcp).not.toContain("Details:");
+    expect(mcp).not.toContain("not shown");
     // Verbose overviews look up every unresolved advisory in one command.
     expect(render("cli", true)).toContain(
       `Details: githits vulns ${ids.join(" ")}`,
@@ -1414,7 +1412,7 @@ it.each([
   },
 );
 
-it("wraps a capped overview lookup and its note without splitting IDs", () => {
+it("wraps an overview lookup between IDs and keeps the separator", () => {
   const fixture = happyFixture();
   fixture.security = {
     vulnerabilityCount: 0,
@@ -1439,15 +1437,14 @@ it("wraps a capped overview lookup and its note without splitting IDs", () => {
   }).split("\n");
   const row = lines.indexOf("4 unresolved advisory checks");
   // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-  expect(lines.slice(row + 1, row + 7)).toEqual([
+  expect(lines.slice(row + 1, row + 6)).toEqual([
     "Fix status uncertain. Check affected",
     "releases or patch history.",
     "Details: githits vulns -- -GHSA-dash",
     "CVE-2026-100001 CVE-2026-100002",
-    "1 advisory not shown; --verbose lists",
-    "all 4.",
+    "CVE-2026-100003",
   ]);
-  expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+  expect(lines.join("\n")).not.toContain("not shown");
 });
 
 it("shows security support near the selected identity even for a supported release", () => {

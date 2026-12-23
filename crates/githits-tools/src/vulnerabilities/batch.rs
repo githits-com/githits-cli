@@ -348,35 +348,16 @@ fn target_body(
         .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
         .collect();
     let listed = batch_advisory_blocks(links, &rows, options);
-    // A capped finding's reviewed-fix disagreement stays visible above the list,
-    // as in a single report.
-    let hidden_disputes: Vec<_> = listed
-        .hidden_indices
-        .iter()
-        .map(|&index| &assessment.findings[index])
-        .filter(|finding| matches(finding))
-        .map(|finding| sanitize(&finding.osv_id))
-        .collect();
-    if let Some(notice) = notice
-        && !hidden_disputes.is_empty()
-    {
-        head.insert(
-            summary_end,
-            wrap(&format!("{}: {notice}", hidden_disputes.join(", "))),
-        );
-    }
     // Rows are located by ID; full blocks also name a source without a publication.
     let findings: Vec<String> = if listed.rows {
-        let mut blocks = vec![
+        vec![
             listed
                 .blocks
                 .into_iter()
                 .map(|(_, block)| block)
                 .collect::<Vec<_>>()
                 .join("\n"),
-        ];
-        blocks.extend(listed.hidden.map(|line| indent(&line).join("\n")));
-        blocks
+        ]
     } else {
         listed
             .blocks
@@ -707,17 +688,13 @@ mod tests {
         })
     }
 
-    /// Mirrors the TypeScript test: compact CLI names a group's IDs once, in a capped lookup.
+    /// Mirrors the TypeScript test: compact CLI names every grouped ID once, in one lookup.
     #[tokio::test]
-    async fn names_grouped_advisories_once_with_a_capped_cli_lookup() {
+    async fn names_every_grouped_advisory_once_in_one_cli_lookup() {
         let guidance = "Fix status uncertain. Check affected releases or patch history.";
-        for (count, note) in [
-            (1, ""),
-            (3, ""),
-            (4, "\n    1 advisory not shown; --verbose lists all 4."),
-        ] {
+        for count in [1, 3, 4, 10] {
             let ids = (1..=count)
-                .map(|index| format!("CVE-{index}"))
+                .map(|index| format!("CVE-{index:02}"))
                 .collect::<Vec<_>>();
             let gaps = ids
                 .iter()
@@ -752,22 +729,24 @@ mod tests {
                 outcome.text(options, |_| String::new())
             };
             let cli = render(VulnerabilitySyntax::Cli, false);
-            let shown = ids.iter().take(3).cloned().collect::<Vec<_>>().join(" ");
             assert!(
-                cli.contains(&format!(
-                    "\n    {guidance}\n    Details: githits vulns {shown}{note}"
+                cli.ends_with(&format!(
+                    "\n    {guidance}\n    Details: githits vulns {}",
+                    ids.join(" ")
                 )),
                 "{cli}"
             );
-            assert_eq!(cli.matches("CVE-").count(), count.min(3));
-            let label = if count > 3 {
-                format!("{count} (CVE-1, CVE-2, CVE-3 +{} more)", count - 3)
-            } else {
-                ids.join(", ")
-            };
+            assert_eq!(cli.matches("CVE-").count(), count);
+            assert!(!cli.contains("not shown"), "{cli}");
             let mcp = render(VulnerabilitySyntax::Mcp, false);
-            assert!(mcp.contains(&format!("\n    {label}: {guidance}")), "{mcp}");
+            let flat = mcp.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                flat.contains(&format!(" {}: {guidance}", ids.join(", "))),
+                "{mcp}"
+            );
+            assert_eq!(mcp.matches("CVE-").count(), count);
             assert!(!mcp.contains("Details:"));
+            assert!(!mcp.contains("not shown"));
             let verbose = render(VulnerabilitySyntax::Cli, true);
             let lookups = verbose
                 .lines()
@@ -781,9 +760,9 @@ mod tests {
         }
     }
 
-    /// Mirrors the TypeScript test: a narrow capped lookup wraps between IDs.
+    /// Mirrors the TypeScript test: a narrow lookup wraps between IDs.
     #[tokio::test]
-    async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+    async fn narrow_lookup_wraps_between_ids_and_keeps_the_separator() {
         let ids = [
             "-GHSA-dash",
             "CVE-2026-100001",
@@ -833,8 +812,7 @@ mod tests {
                 "    releases or patch history.",
                 "    Details: githits vulns -- -GHSA-dash",
                 "    CVE-2026-100001 CVE-2026-100002",
-                "    1 advisory not shown; --verbose",
-                "    lists all 4.",
+                "    CVE-2026-100003",
             ],
             "{text}"
         );
@@ -904,7 +882,7 @@ mod tests {
 
     /// Mirrors the TypeScript batch layout test so both hosts render the same text.
     #[tokio::test]
-    async fn many_findings_render_as_capped_rows_after_the_upgrade() {
+    async fn every_finding_renders_as_a_row_after_the_upgrade() {
         let findings: Vec<_> = (0..12)
             .map(|i| {
                 let mut row = finding(&format!("GHSA-row-{i:02}"), &format!("Finding {i}"), 9.9);
@@ -925,10 +903,7 @@ mod tests {
             .run(&api)
             .await
             .unwrap();
-        for (syntax, flag) in [
-            (VulnerabilitySyntax::Cli, "--verbose"),
-            (VulnerabilitySyntax::Mcp, "verbose=true"),
-        ] {
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
             let options = VulnerabilityTextOptions {
                 syntax,
                 verbose: false,
@@ -944,8 +919,10 @@ mod tests {
             assert!(lines[..first].iter().any(|line| line.contains("upgrade")));
             assert_eq!(lines[first + 1], "    Finding 0");
             assert!(lines[first + 2].starts_with("  critical  GHSA-row-01"));
-            assert!(text.contains("GHSA-row-09") && !text.contains("GHSA-row-10"));
-            assert!(text.contains(&format!("  2 advisories not shown; {flag} lists all 12.")));
+            for i in 0..12 {
+                assert!(text.contains(&format!("GHSA-row-{i:02}")), "{text}");
+            }
+            assert!(!text.contains("not shown"));
             assert!(!text.contains("https://osv.example"));
             let verbose = outcome.text(
                 VulnerabilityTextOptions {
@@ -954,7 +931,7 @@ mod tests {
                 },
                 |_| String::new(),
             );
-            assert!(verbose.contains("GHSA-row-11") && !verbose.contains("not shown"));
+            assert!(verbose.contains("GHSA-row-11"));
         }
     }
 
@@ -1026,9 +1003,9 @@ mod tests {
         }
     }
 
-    /// Mirrors the TypeScript test: the cap follows report order, not service order.
+    /// Mirrors the TypeScript test: findings follow report order, not service order.
     #[tokio::test]
-    async fn caps_findings_in_report_order_and_keeps_a_capped_disagreement_visible() {
+    async fn lists_every_finding_in_report_order_each_disputed_one_with_its_warning() {
         let order = [
             ("GHSA-m-2", 5.0),
             ("GHSA-c-2", 9.1),
@@ -1093,20 +1070,33 @@ mod tests {
             assert_eq!(
                 shown,
                 [
-                    "GHSA-c-1", "GHSA-c-2", "GHSA-c-3", "GHSA-h-1", "GHSA-h-2", "GHSA-h-3",
-                    "GHSA-m-1", "GHSA-m-2", "GHSA-m-3", "GHSA-l-1",
+                    "GHSA-c-1",
+                    "GHSA-c-2",
+                    "GHSA-c-3",
+                    "GHSA-h-1",
+                    "GHSA-h-2",
+                    "GHSA-h-3",
+                    "GHSA-m-1",
+                    "GHSA-m-2",
+                    "GHSA-m-3",
+                    "GHSA-l-1",
+                    "GHSA-l-2",
+                    "GHSA-l-3",
+                    "GHSA-z-low",
                 ]
             );
-            let warning = lines
+            let disputed = lines
                 .iter()
-                .position(|line| line.starts_with("  GHSA-z-low: GitHub's reviewed advisory"))
+                .position(|line| line.contains("GHSA-z-low"))
                 .unwrap();
-            let first = lines
-                .iter()
-                .position(|line| line.contains("GHSA-c-1"))
-                .unwrap();
-            assert!(warning < first);
-            assert!(text.contains("3 advisories not shown"));
+            // The warning follows the disputed row's title.
+            assert!(
+                lines[disputed + 1..disputed + 3]
+                    .iter()
+                    .any(|line| line.starts_with("    GitHub's reviewed advisory")),
+                "{text}"
+            );
+            assert!(!text.contains("not shown"));
             assert!(!text.contains("See which"));
         }
         let json = outcome.json(false, |_| String::new());

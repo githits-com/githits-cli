@@ -16,28 +16,14 @@ export function advisoryLookupCommand(ids: readonly string[]): string {
   return `githits vulns ${separator}${ids.map(quoteCliArg).join(" ")}`;
 }
 
-/**
- * A separate row keeps the command whole on wide terminals. Compact rows name
- * at most `limit` advisories; a note after the command, not inside it, says
- * where the rest are, so the command stays whole and pastes as typed.
- */
+/** A separate row keeps the command whole on wide terminals; it names every ID. */
 function lookupLines(
   ids: readonly string[],
   lookup: boolean,
   indent: string,
-  limit = Number.POSITIVE_INFINITY,
 ): string[] {
   if (!lookup || !ids.length) return [];
-  const shown = ids.slice(0, limit);
-  const hidden = ids.length - shown.length;
-  return [
-    `${indent}Details: ${advisoryLookupCommand(shown)}`,
-    ...(hidden > 0
-      ? [
-          `${indent}${hidden} ${hidden === 1 ? "advisory" : "advisories"} not shown; --verbose lists all ${ids.length}.`,
-        ]
-      : []),
-  ];
+  return [`${indent}Details: ${advisoryLookupCommand(ids)}`];
 }
 
 export function formatVerboseCoverageGaps(
@@ -51,14 +37,9 @@ export function formatVerboseCoverageGaps(
   ]);
 }
 
-export const COMPACT_ADVISORY_ID_LIMIT = 3;
+/** Every advisory ID, for display where no lookup command names them. */
 export function formatAdvisoryIds(ids: readonly string[]): string {
-  const list = ids
-    .slice(0, COMPACT_ADVISORY_ID_LIMIT)
-    .map(sanitizeTerminalText)
-    .join(", ");
-  const hidden = ids.length - COMPACT_ADVISORY_ID_LIMIT;
-  return hidden > 0 ? `${list} +${hidden} more` : list;
+  return ids.map(sanitizeTerminalText).join(", ");
 }
 
 type GapWording = { condition: string } & (
@@ -154,16 +135,10 @@ export function formatCompactCoverageGaps(
   for (const [guidance, ids] of byGuidance) {
     if (lookup) {
       // The lookup row after the guidance is the only place the IDs appear.
-      lines.push(
-        `  ${guidance}`,
-        ...lookupLines(ids, lookup, "  ", COMPACT_ADVISORY_ID_LIMIT),
-      );
+      lines.push(`  ${guidance}`, ...lookupLines(ids, lookup, "  "));
       continue;
     }
-    const list = formatAdvisoryIds(ids);
-    const label =
-      ids.length > COMPACT_ADVISORY_ID_LIMIT ? `${ids.length} (${list})` : list;
-    lines.push(`  ${label}: ${guidance}`);
+    lines.push(`  ${formatAdvisoryIds(ids)}: ${guidance}`);
   }
   return lines.concat([...reportWide].sort());
 }

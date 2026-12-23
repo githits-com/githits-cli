@@ -234,9 +234,7 @@ describe("ordinary package and Related output", () => {
     const output = formatPackageVulnerabilitiesTerminal(report, {
       terminalWidth: 80,
     });
-    expect(output.split("\n")).toContain(
-      bundledRanking.expected_ranked_line.replace("Top advisories:", "Top:"),
-    );
+    expect(output.split("\n")).toContain(bundledRanking.expected_ranked_line);
     const compact = buildPackageVulnerabilitiesSuccessPayload(report, {
       compactJson: true,
     });
@@ -743,7 +741,7 @@ describe("ordinary package and Related output", () => {
     for (const width of [40, 80]) {
       const text = render(width);
       expect(text).toContain("Upstream: 1 not fixed through 3.55.0, 1 unknown");
-      expect(text).toContain("Top: CVE-a, CVE-b");
+      expect(text).toContain("IDs: CVE-a, CVE-b");
       expect(text).not.toContain("CVE-c");
       expect(text).not.toContain("Tags unavailable");
       expect(text).not.toContain("Catalog unavailable");
@@ -820,12 +818,15 @@ describe("ordinary package and Related output", () => {
     expect(merged).toContain(
       "Upstream: 1 fixed in 3.54.1, 4 not fixed through 3.55.0, 1 unknown",
     );
-    expect(merged).toContain("Top: CVE-a, CVE-c, CVE-d +3 more");
+    const all = "IDs: CVE-a, CVE-c, CVE-d, CVE-e, CVE-f, CVE-other";
+    expect(merged).toContain(all);
     for (const terminalWidth of [40, 50, 51, 52, 53, 54, 80]) {
       const raw = formatPackageVulnerabilitiesTerminal(report, {
         terminalWidth,
       });
-      expect(raw).toContain("+3 more");
+      // Every ID stays whole when the list wraps.
+      expect(raw.replace(/\s+/g, " ")).toContain(all);
+      expect(raw).not.toMatch(/CVE-\s/);
     }
     const older = merged.split("SQLite 3.50.0")[1];
     expect(older).toContain("Upstream: 1 fixed in 3.54.1");
@@ -872,7 +873,9 @@ describe("ordinary package and Related output", () => {
     const distinct = render(80);
     expect(distinct).toContain("Linux x64, macOS arm64");
     expect(distinct).toContain("1 high, 5 unscored");
-    expect(distinct).toContain("Top: CVE-f, CVE-a, CVE-c +3 more");
+    expect(distinct).toContain(
+      "IDs: CVE-f, CVE-a, CVE-c, CVE-d, CVE-e, CVE-other",
+    );
     security.bundledAdvisoryGroups = [first, second];
     guidance.upstreamReleases = original;
     guidance.coverageGaps = [];
@@ -937,9 +940,11 @@ describe("ordinary package and Related output", () => {
     security.bundledAdvisoryGroups = [first, overlapping];
     for (const width of [40, 80]) {
       const output = render(width);
-      expect(output.match(/Top: CVE-a, CVE-c, CVE-d \+3 more/g)).toHaveLength(
-        1,
-      );
+      expect(
+        output
+          .replace(/\s+/g, " ")
+          .match(/IDs: CVE-a, CVE-c, CVE-d, CVE-e, CVE-f, CVE-other/g),
+      ).toHaveLength(1);
       expect(output).toContain("1 not fixed through 3.55.0, 5 unknown");
       expect(output).not.toContain("optional feature");
     }
@@ -947,7 +952,7 @@ describe("ordinary package and Related output", () => {
     guidance.upstreamReleases = [];
     guidance.coverageGaps = [];
     const noChecks = render(80);
-    expect(noChecks.match(/Top:/g)).toHaveLength(2);
+    expect(noChecks.match(/IDs:/g)).toHaveLength(2);
     expect(noChecks).not.toContain("Upstream SQLite");
     expect(noChecks).toContain("Linux x64, macOS");
   });

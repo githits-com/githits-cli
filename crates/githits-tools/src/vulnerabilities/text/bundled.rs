@@ -378,7 +378,7 @@ impl VulnerabilityOutcome {
             VulnerabilitySyntax::Cli => "--verbose",
             VulnerabilitySyntax::Mcp => "verbose=true",
         };
-        lines.push(format!("{vendor}Use {flag} for files, IDs and evidence."));
+        lines.push(format!("{vendor}Use {flag} for files and evidence."));
         lines
             .iter()
             .map(|line| wrap_indented(line, options.width))
@@ -598,7 +598,7 @@ fn summary(
         lines.push(format!("    Upstream: {summary}"));
     }
     if !ids.is_empty() {
-        lines.push(format!("    Top: {}", format_advisory_ids(&ids)));
+        lines.push(format!("    IDs: {}", format_advisory_ids(&ids)));
     }
     let mut caveats = Vec::new();
     if rows

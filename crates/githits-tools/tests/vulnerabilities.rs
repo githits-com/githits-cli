@@ -803,8 +803,8 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
             "0 regular package advisories affect this version (direct package)\n\n",
             "Potentially affected bundled components (Linux x64)\n",
             "  Go standard library 1.22.10: 1 advisory, 1 unscored\n",
-            "    Top: bundled\n",
-            "Use --verbose for files, IDs and evidence.\n",
+            "    IDs: bundled\n",
+            "Use --verbose for files and evidence.\n",
         )
     );
     assert!(
@@ -813,7 +813,7 @@ async fn compact_text_separates_bundled_advisories_from_regular_findings() {
                 syntax: VulnerabilitySyntax::Mcp,
                 ..options
             })
-            .ends_with("Use verbose=true for files, IDs and evidence.\n")
+            .ends_with("Use verbose=true for files and evidence.\n")
     );
 }
 
@@ -979,12 +979,11 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
         color: false,
         width: 80,
     });
-    assert!(output.lines().any(|line| {
-        line == ranking["expected_ranked_line"]
-            .as_str()
-            .unwrap()
-            .replace("Top advisories:", "Top:")
-    }));
+    assert!(
+        output
+            .lines()
+            .any(|line| { line == ranking["expected_ranked_line"].as_str().unwrap() })
+    );
     assert!(
         output
             .split_whitespace()
@@ -1009,12 +1008,12 @@ async fn compact_text_ranks_bundled_advisories_by_score_then_identity() {
 }
 
 #[tokio::test]
-async fn compact_text_lists_many_findings_as_capped_rows_on_both_surfaces() {
+async fn compact_text_lists_every_finding_as_a_row_on_both_surfaces() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
 
     let report = |count: usize| {
         let mut rows: Vec<_> = (0..count)
-            .map(|i| row(&format!("advisory-{i:02}")))
+            .map(|i| row(&format!("advisory-{i:03}")))
             .collect();
         rows[0]["fixed_in_versions"] = json!([]);
         let mut regular = page(&rows, count as u64, None, false);
@@ -1037,28 +1036,27 @@ async fn compact_text_lists_many_findings_as_capped_rows_on_both_surfaces() {
     };
     let mcp = report12.text(options);
     assert!(mcp.contains("12 vulnerabilities affect this version"));
-    // Each row: headline with its fix, then the title; ranges stay in verbose output.
+    // Each row: headline with its fix, or without one the matched range, then
+    // the title; other ranges stay in verbose output.
     assert!(mcp.contains(
-        "  high  advisory-00  legacy-alias  no fix reported (upper bound only)\n    Finding summary\n  high  advisory-01"
+        "  high  advisory-000  legacy-alias  affected <2.1.0\n    Finding summary\n  high  advisory-001"
     ));
-    assert!(mcp.contains("  high  advisory-01  legacy-alias  fixed in 2.1.0\n"));
+    assert!(mcp.contains("  high  advisory-001  legacy-alias  fixed in 2.1.0\n"));
     assert!(!mcp.contains("matched") && !mcp.contains("(source-reported)"));
+    assert!(!mcp.contains("no fix reported"));
     assert!(!mcp.contains("Range bounds do not verify a fix or target"));
     assert_eq!(
         report12.json()["advisories"][0]["fixEvidence"],
         "not_reported"
     );
-    assert!(mcp.contains("advisory-09"));
-    assert!(!mcp.contains("advisory-10") && !mcp.contains("advisory-11"));
-    assert!(mcp.contains("2 advisories not shown; verbose=true lists all 12."));
+    assert!(mcp.contains("advisory-011") && !mcp.contains("not shown"));
     // The upgrade review leads the findings.
-    assert!(mcp.find("pkg_upgrade_review") < mcp.find("advisory-00"));
+    assert!(mcp.find("pkg_upgrade_review") < mcp.find("advisory-000"));
     let cli = report12.text(VulnerabilityTextOptions {
         syntax: VulnerabilitySyntax::Cli,
         ..options
     });
-    assert!(!cli.contains("advisory-11"));
-    assert!(cli.contains("2 advisories not shown; --verbose lists all 12."));
+    assert!(cli.contains("advisory-011") && !cli.contains("not shown"));
     assert!(cli.contains("githits pkg upgrade-review 'npm:fixture@2.0.0' --to TARGET"));
     let narrow = report12.text(VulnerabilityTextOptions {
         width: 40,
@@ -1072,7 +1070,27 @@ async fn compact_text_lists_many_findings_as_capped_rows_on_both_surfaces() {
         verbose: true,
         ..options
     });
-    assert!(verbose.contains("advisory-11") && !verbose.contains("not shown"));
+    assert!(verbose.contains("advisory-011") && !verbose.contains("not shown"));
+
+    // Every affecting finding is listed, however many there are.
+    for count in [39, 258] {
+        let api = report(count);
+        let outcome = input("npm:fixture@2.0.0", Format::Text)
+            .prepare()
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for syntax in [VulnerabilitySyntax::Cli, VulnerabilitySyntax::Mcp] {
+            let text = outcome.text(VulnerabilityTextOptions { syntax, ..options });
+            let rows = text
+                .lines()
+                .filter(|line| line.starts_with("  high  advisory-"))
+                .count();
+            assert_eq!(rows, count, "{text}");
+            assert!(!text.contains("not shown") && !text.contains(" lists all "));
+        }
+    }
 
     // Up to three findings keep their full blocks.
     let api = report(3);
@@ -1988,7 +2006,7 @@ async fn package_decisions_deduplicate_across_components_and_preserve_pending_ch
     assert!(text.contains("SQLite 1.22.10 (Linux x64): 4 advisories"));
     assert!(text.contains("Other 1.22.10 (macOS): 2 advisories"));
     assert!(text.contains("Vendor patches not checked for Other."));
-    assert!(text.contains("Top: A, B, C +1 more"));
+    assert!(text.contains("IDs: A, B, C, D"));
 }
 
 #[tokio::test]
@@ -2605,20 +2623,20 @@ async fn source_checks_keep_empty_and_partial_independent_of_findings() {
 }
 
 #[tokio::test]
-async fn disagreement_follows_visible_row_or_precedes_capped_results() {
+async fn disagreement_follows_the_disputed_row_in_short_and_long_lists() {
     use githits_tools::{
         VulnerabilitySyntax::{Cli, Mcp},
         VulnerabilityTextOptions,
     };
     let sentence = "GitHub's reviewed advisory lists this version as fixed, but the project's own advisory still lists it as affected.";
     let reasons = json!(["REVIEWED_FIX_DISAGREEMENT", "FUTURE_REASON"]);
-    for (hidden, mixed) in [(false, false), (true, false), (true, true)] {
-        let id = if hidden {
+    for (long, mixed) in [(false, false), (true, false), (true, true)] {
+        let id = if long {
             "GHSA-42h9-826w-cgv3"
         } else {
             "GHSA-3g3m-2fjr-6pw4"
         };
-        let mut rows: Vec<_> = (0..if hidden { 10 } else { 0 })
+        let mut rows: Vec<_> = (0..if long { 10 } else { 0 })
             .map(|i| row(&format!("EXAMPLE-{i}")))
             .collect();
         if mixed {
@@ -2669,12 +2687,7 @@ async fn disagreement_follows_visible_row_or_precedes_capped_results() {
                             && !text.contains("could not be determined")
                     );
                     assert_eq!(text.contains("Tags unavailable."), gap, "{text}");
-                    if hidden {
-                        assert!(text.contains(&format!("{id}: {sentence}")), "{text}");
-                        assert!(text.find(sentence) < text.find("EXAMPLE-0"));
-                    } else {
-                        assert!(text.rfind(sentence) > text.find(id));
-                    }
+                    assert!(text.rfind(sentence) > text.find(id), "{text}");
                 }
             }
         }
@@ -2837,7 +2850,7 @@ async fn disagreement_names_only_filters_excluding_affected_rows() {
 }
 
 #[tokio::test]
-async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+async fn narrow_lookup_wraps_between_ids_and_keeps_the_separator() {
     use githits_tools::{VulnerabilitySyntax, VulnerabilityTextOptions};
     let mut report = page(&[], 0, None, false);
     summary(&mut report, 0, &[]);
@@ -2876,18 +2889,17 @@ async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
         .unwrap_or_else(|| panic!("{text}"));
     // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
     assert_eq!(
-        lines[row + 1..row + 7],
+        lines[row + 1..row + 6],
         [
             "  Fix status uncertain. Check affected",
             "  releases or patch history.",
             "  Details: githits vulns -- -GHSA-dash",
             "  CVE-2026-100001 CVE-2026-100002",
-            "  1 advisory not shown; --verbose lists",
-            "  all 4.",
+            "  CVE-2026-100003",
         ],
         "{text}"
     );
-    assert!(!text.contains("CVE-2026-100003"));
+    assert!(!text.contains("not shown"));
 }
 
 #[tokio::test]

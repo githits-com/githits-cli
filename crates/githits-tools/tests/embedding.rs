@@ -981,18 +981,17 @@ async fn narrow_overview_lookup_wraps_between_ids_and_keeps_the_separator() {
         .unwrap_or_else(|| panic!("{text}"));
     // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
     assert_eq!(
-        lines[row + 1..row + 7],
+        lines[row + 1..row + 6],
         [
             "Fix status uncertain. Check affected",
             "releases or patch history.",
             "Details: githits vulns -- -GHSA-dash",
             "CVE-2026-100001 CVE-2026-100002",
-            "1 advisory not shown; --verbose lists",
-            "all 4.",
+            "CVE-2026-100003",
         ],
         "{text}"
     );
-    assert!(!text.contains("CVE-2026-100003"));
+    assert!(!text.contains("not shown"));
 }
 
 #[tokio::test]
@@ -1045,12 +1044,12 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
     );
     assert!(!single.contains("Check current maintainer"));
     // CLI readers get the advisory lookup; MCP and embedded text have no such command.
-    // Compact text looks up the first three and replaces the ID label; verbose looks up all.
+    // Compact text looks up every ID in place of the ID label; verbose does too.
     use githits_tools::VulnerabilitySyntax::{Cli, Mcp};
     for (report, details) in [
         (
             &compact,
-            "\nAffected versions unclear. Check the publisher's release ranges.\nDetails: githits vulns A B C\n1 advisory not shown; --verbose lists all 4.\n",
+            "\nAffected versions unclear. Check the publisher's release ranges.\nDetails: githits vulns A B C D\n",
         ),
         (&detailed, "\nDetails: githits vulns A B C D"),
     ] {
@@ -1072,11 +1071,7 @@ async fn overview_groups_gap_guidance_and_preserves_each_explanation_in_detailed
         Format::Text,
         TextOptions::default(),
     );
-    assert!(
-        text.contains(
-            "4 unresolved advisory checks\n4 (A, B, C +1 more): Affected versions unclear."
-        )
-    );
+    assert!(text.contains("4 unresolved advisory checks\nA, B, C, D: Affected versions unclear."));
     let verbose = format_text(&detailed, TextOptions::default());
     assert!(verbose.contains("D — Invalid range. Check the release."));
     let data = format_json(&detailed);

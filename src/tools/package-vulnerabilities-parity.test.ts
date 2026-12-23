@@ -1882,7 +1882,7 @@ describe("unified findings parity and exit status", () => {
           } else {
             expect(text).not.toContain("GitHits could not check release tags.");
             expect(text).not.toContain("Request this report again.");
-            expect(text).toContain(`Top: ${evidence.sourceId}`);
+            expect(text).toContain(`IDs: ${evidence.sourceId}`);
             expect(text.includes("(incomplete check)")).toBe(
               guidance.upstreamReleases.length > 0,
             );
