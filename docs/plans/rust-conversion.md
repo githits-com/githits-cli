@@ -125,6 +125,13 @@ native hosts with the TypeScript CLI and MCP. Cover fixed releases, no fix
 through the newest checked release and incomplete checks, including a known
 fix with a coverage gap.
 
+**Distribution origins.** Native `pkg vulns` does not show where a bundled
+member came from or distribution fix receipts, because the public API exposes
+neither `distributionOrigins` (groups, component rows, gaps, evidence members)
+nor evidence `supportingReferences`. Once it does, apply the
+[TypeScript rendering](../implementation/package-vulnerability-assessments.md)
+and compare both native hosts with it.
+
 **Bundled component coverage.** Native `pkg vulns` still prints every
 component-scoped coverage gap in compact text and keeps the scheduled-retry
 wording, because the public API exposes neither component rows nor gap

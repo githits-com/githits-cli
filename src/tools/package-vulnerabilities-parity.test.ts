@@ -1693,10 +1693,12 @@ describe("unified findings parity and exit status", () => {
         expect(query.includes("includeBundledOnly: false")).toBe(!drilldown);
         expect(query.includes("coverageGaps {")).toBe(!drilldown);
         if (drilldown) {
-          expect(query).not.toContain("memberPaths");
+          // Group member paths come with the first page; a member's origins
+          // name their own paths.
+          expect(query).not.toMatch(/memberPaths(?! packageType)/);
           expect(query).toContain("artifactDigest matchBasis uncertaintyFlags");
           expect(query).toContain(
-            "members { path version symbols upstreamCommit }",
+            "members { path version symbols upstreamCommit distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths packageType sourcePackage purl declarationPath originalPath } }",
           );
           expect(query).toContain("replacement { version path sha512 }");
         } else {
@@ -1708,9 +1710,9 @@ describe("unified findings parity and exit status", () => {
           expect(query.split("related: advisories")[1]).not.toContain(
             "bundledArtifact",
           );
-          expect(query.includes(" memberPaths advisoryCount")).toBe(
-            !compactGuidance,
-          );
+          // Compact text reads member paths to tell which members a
+          // verified distribution build covers.
+          expect(query.includes(" memberPaths advisoryCount")).toBe(true);
           expect(query.includes("members {")).toBe(!compactGroups);
           expect(query).toContain(
             `upstreamReleases { component advisoryIds newestRelease fixedRelease${compactGuidance ? "" : " checkedAt"} }`,
@@ -2383,7 +2385,7 @@ it("replaces component gaps with the same reason layout on both surfaces, with s
       "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount undecidedAdvisoryIds component componentVersion platform }",
     );
     expect(query).toContain(
-      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } }",
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } distributionOrigins { evidenceKind distribution packageName release stream architecture memberPaths } }",
     );
   }
   // Both surfaces share the layout; each spells the IDs its own way.

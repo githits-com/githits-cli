@@ -3,6 +3,13 @@ import type {
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
 } from "@githits/core-internal";
+import {
+  detailOriginLines,
+  gapOriginLines,
+  remainingCompactLabels,
+  remainingOrigins,
+  type ShownOrigins,
+} from "./distribution-origin.js";
 import { quoteCliArg } from "./shell-quote.js";
 import { sanitizeTerminalText } from "./terminal-text.js";
 
@@ -149,6 +156,7 @@ export function formatVerboseCoverageGaps(
       ...(retry ? [retry] : []),
       ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
       ...advisoryIdLines(groupedGapIds(gap, rows), lookup ? "cli" : "mcp", ""),
+      ...gapOriginLines(gap.distributionOrigins, "  "),
     ];
   });
 }
@@ -364,6 +372,11 @@ export function isAdvisoryLookupRow(line: string): boolean {
   return line.trimStart().startsWith("Details: githits vulns ");
 }
 
+/** File rows keep each escaped path intact, including embedded spaces. */
+export function isFileRow(line: string): boolean {
+  return line.trimStart().startsWith("File: ");
+}
+
 /**
  * Wrap coverage text but keep every lookup row whole. A component reason's
  * summary continues under a hanging indent, beside its IDs.
@@ -373,7 +386,8 @@ export function wrapCoverageLines(
   wrap: (line: string, continuationIndent?: string) => string[],
 ): string[] {
   return text.split("\n").flatMap((line) => {
-    if (isAdvisoryLookupRow(line)) return [sanitizeTerminalText(line)];
+    if (isAdvisoryLookupRow(line) || isFileRow(line))
+      return [sanitizeTerminalText(line)];
     const reason = /^(\s+)\d+(?:, still being checked)?: /.exec(line);
     return wrap(line, reason ? `${reason[1]}  ` : undefined);
   });
@@ -423,7 +437,12 @@ function coverageProse(text: string): string {
 export function formatComponentCoverage(
   rows: readonly VulnerabilityComponentCoverage[],
   surface: "cli" | "mcp",
-  options: { verbose: boolean; replaced?: readonly GapGuidance[] },
+  options: {
+    verbose: boolean;
+    replaced?: readonly GapGuidance[];
+    /** Origins the affected bundled groups already show, by coordinate. */
+    shown?: ShownOrigins;
+  },
 ): string[] {
   if (!rows.length) return [];
   const pointer = surface === "mcp" ? "verbose=true" : "--verbose";
@@ -452,6 +471,11 @@ export function formatComponentCoverage(
       : "";
     lines.push(
       `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
+      ...(options.verbose
+        ? detailOriginLines(remainingOrigins(row, options.shown), "    ")
+        : remainingCompactLabels(row, options.shown).map(
+            (label) => `    ${label}`,
+          )),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {
@@ -487,6 +511,7 @@ export function formatCompactCoverage(
   gaps: readonly GapGuidance[],
   rows: readonly VulnerabilityComponentCoverage[] | undefined,
   surface: "cli" | "mcp",
+  shown?: ShownOrigins,
 ): string[] {
   const all = rows ?? [];
   const replaced = gaps.filter((gap) => replacedByComponentRow(gap, all));
@@ -499,6 +524,7 @@ export function formatCompactCoverage(
     ...formatComponentCoverage(all, surface, {
       verbose: false,
       replaced,
+      shown,
     }),
   ];
 }

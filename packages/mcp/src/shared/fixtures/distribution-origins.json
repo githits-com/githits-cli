@@ -1,0 +1,1599 @@
+{
+  "psycopg-binary@3.2.1": {
+    "bundledAdvisoryGroups": [
+      {
+        "advisoryCount": 12,
+        "advisoryIds": [
+          "CVE-2026-107364",
+          "CVE-2026-107708",
+          "CVE-2026-107778",
+          "CVE-2026-107884",
+          "CVE-2026-118380",
+          "CVE-2026-131917",
+          "CVE-2026-131918",
+          "CVE-2026-137717",
+          "CVE-2026-138338",
+          "CVE-2026-144713",
+          "CVE-2026-144716",
+          "CVE-2026-71199"
+        ],
+        "artifactDigest": "sha256:aa3931f308ab4a479d0ee22dc04bea867a6365cac0172e5ddcba359da043854b",
+        "artifactPath": "/packages/1d/00/685055d15f70e57d24cffe59021d53d428cdd7126b87442b5b07c9ffd222/psycopg_binary-3.2.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": ["psycopg_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": null,
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:1.15.1-55.el7_9",
+            "sourcePackage": "krb5",
+            "stream": "centos:7"
+          }
+        ],
+        "memberPaths": ["psycopg_binary.libs/libkrb5-fcafa220.so.3.3"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      },
+      {
+        "advisoryCount": 22,
+        "advisoryIds": [
+          "CVE-2024-12797",
+          "CVE-2024-13176",
+          "CVE-2024-5535",
+          "CVE-2024-6119",
+          "CVE-2024-9143",
+          "CVE-2025-15467",
+          "CVE-2025-15468",
+          "CVE-2025-66199",
+          "CVE-2025-68160",
+          "CVE-2025-69418",
+          "CVE-2025-69419",
+          "CVE-2025-69420",
+          "CVE-2025-69421",
+          "CVE-2025-9230",
+          "CVE-2026-22795",
+          "CVE-2026-22796",
+          "CVE-2026-28387",
+          "CVE-2026-28388",
+          "CVE-2026-28389",
+          "CVE-2026-28390",
+          "CVE-2026-31789",
+          "CVE-2026-31790"
+        ],
+        "artifactDigest": "sha256:aa3931f308ab4a479d0ee22dc04bea867a6365cac0172e5ddcba359da043854b",
+        "artifactPath": "/packages/1d/00/685055d15f70e57d24cffe59021d53d428cdd7126b87442b5b07c9ffd222/psycopg_binary-3.2.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "component": "OpenSSL",
+        "componentVersion": "3.3.1",
+        "distributionOrigins": [],
+        "memberPaths": ["psycopg_binary.libs/libcrypto-44501b6e.so.3"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      }
+    ],
+    "componentCoverage": [
+      {
+        "advisoryIds": [
+          "CVE-2026-155441",
+          "CVE-2017-11462",
+          "CVE-2017-15088",
+          "CVE-2024-37371",
+          "CVE-2018-5709",
+          "CVE-2020-28196",
+          "CVE-2021-36222",
+          "CVE-2024-26461",
+          "CVE-2024-37370",
+          "CVE-2018-5710",
+          "CVE-2024-26462",
+          "CVE-2024-26458",
+          "CVE-2022-39028",
+          "CVE-2023-36054"
+        ],
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "continuingAdvisoryCount": 0,
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": ["psycopg_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": null,
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:1.15.1-55.el7_9",
+            "sourcePackage": "krb5",
+            "stream": "centos:7"
+          }
+        ],
+        "platform": "manylinux_2_17_x86_64",
+        "reasons": [
+          {
+            "advisoryCount": 14,
+            "advisoryIds": [
+              "CVE-2026-155441",
+              "CVE-2017-11462",
+              "CVE-2017-15088",
+              "CVE-2024-37371",
+              "CVE-2018-5709",
+              "CVE-2020-28196",
+              "CVE-2021-36222",
+              "CVE-2024-26461",
+              "CVE-2024-37370",
+              "CVE-2018-5710",
+              "CVE-2024-26462",
+              "CVE-2024-26458",
+              "CVE-2022-39028",
+              "CVE-2023-36054"
+            ],
+            "nextStep": "Check the distribution advisories for this release.",
+            "progress": "STOPPED",
+            "reasonCode": "distribution_fix_unresolved",
+            "summary": "Verified build centos:7 krb5-libs 0:1.15.1-55.el7_9: Advisory applicability remains unresolved because GitHits has no stored distribution fix record for the listed IDs."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": [
+              "CVE-2026-155441",
+              "CVE-2020-28196",
+              "CVE-2021-36222"
+            ],
+            "nextStep": "Check whether this release contains the fix, for example in its source or release notes.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The advisory's fix commits are on another branch, and it gives no affected release range GitHits can use. GitHits cannot tell whether this release has an equivalent fix."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": ["CVE-2018-5709", "CVE-2018-5710", "CVE-2022-39028"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The last affected commits in the advisory are on another branch. Git history cannot show whether this release is affected."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": [
+              "CVE-2024-26461",
+              "CVE-2024-26462",
+              "CVE-2024-26458"
+            ],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The commit range names just one affected commit. Git history does not show that this release includes it."
+          },
+          {
+            "advisoryCount": 2,
+            "advisoryIds": ["CVE-2024-37371", "CVE-2024-37370"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The bundled code's commit has no release tag that GitHits can match to the affected releases in the advisory."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2017-11462"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The advisory does not give a usable range of commits."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2017-15088"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The advisory names a last affected commit and a fix. Git history does not show whether this release is affected."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2023-36054"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The advisory lists affected releases, but that list does not resolve its commit rules. The list alone cannot decide this release."
+          }
+        ],
+        "unresolvedAdvisoryCount": 14
+      }
+    ],
+    "counts": {
+      "affectedVulnerabilityCount": 34,
+      "nonAffectingVulnerabilityCount": 6,
+      "unknownVulnerabilityCount": 0
+    }
+  },
+  "psycopg2-binary@2.9.13": {
+    "bundledAdvisoryGroups": [
+      {
+        "advisoryCount": 12,
+        "advisoryIds": [
+          "CVE-2026-107364",
+          "CVE-2026-107708",
+          "CVE-2026-107778",
+          "CVE-2026-107884",
+          "CVE-2026-118380",
+          "CVE-2026-131917",
+          "CVE-2026-131918",
+          "CVE-2026-137717",
+          "CVE-2026-138338",
+          "CVE-2026-144713",
+          "CVE-2026-144716",
+          "CVE-2026-71199"
+        ],
+        "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+        "artifactPath": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": null,
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:1.15.1-55.el7_9",
+            "sourcePackage": "krb5",
+            "stream": "centos:7"
+          },
+          {
+            "architecture": null,
+            "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": "/lib64/libkrb5.so.3.3",
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+            "release": "1.15.1-55.el7_9",
+            "sourcePackage": null,
+            "stream": null
+          }
+        ],
+        "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      },
+      {
+        "advisoryCount": 27,
+        "advisoryIds": [
+          "CVE-2026-107493",
+          "CVE-2026-107494",
+          "CVE-2026-107496",
+          "CVE-2026-120664",
+          "CVE-2026-120666",
+          "CVE-2026-121482",
+          "CVE-2026-124709",
+          "CVE-2026-35189",
+          "CVE-2026-35190",
+          "CVE-2026-35191",
+          "CVE-2026-42772",
+          "CVE-2026-54872",
+          "CVE-2026-54873",
+          "CVE-2026-72897",
+          "CVE-2026-75804",
+          "CVE-2026-75805",
+          "CVE-2026-75806",
+          "CVE-2026-77696",
+          "CVE-2026-84782",
+          "CVE-2026-84784",
+          "CVE-2026-84785",
+          "CVE-2026-84786",
+          "CVE-2026-88822",
+          "CVE-2026-88823",
+          "CVE-2026-95690",
+          "CVE-2026-95691",
+          "CVE-2026-95692"
+        ],
+        "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+        "artifactPath": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "OpenSSL",
+        "componentVersion": "3.5.8",
+        "distributionOrigins": [],
+        "memberPaths": ["psycopg2_binary.libs/libcrypto-fb8d5b21.so.3"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      }
+    ],
+    "componentCoverage": [
+      {
+        "advisoryIds": [
+          "CVE-2026-155441",
+          "CVE-2017-11462",
+          "CVE-2017-15088",
+          "CVE-2024-37371",
+          "CVE-2018-5709",
+          "CVE-2020-28196",
+          "CVE-2021-36222",
+          "CVE-2024-26461",
+          "CVE-2024-37370",
+          "CVE-2018-5710",
+          "CVE-2024-26462",
+          "CVE-2024-26458",
+          "CVE-2022-39028",
+          "CVE-2023-36054"
+        ],
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "continuingAdvisoryCount": 0,
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": null,
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:1.15.1-55.el7_9",
+            "sourcePackage": "krb5",
+            "stream": "centos:7"
+          },
+          {
+            "architecture": null,
+            "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "originalPath": "/lib64/libkrb5.so.3.3",
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+            "release": "1.15.1-55.el7_9",
+            "sourcePackage": null,
+            "stream": null
+          }
+        ],
+        "platform": "manylinux_2_17_x86_64",
+        "reasons": [
+          {
+            "advisoryCount": 14,
+            "advisoryIds": [
+              "CVE-2026-155441",
+              "CVE-2017-11462",
+              "CVE-2017-15088",
+              "CVE-2024-37371",
+              "CVE-2018-5709",
+              "CVE-2020-28196",
+              "CVE-2021-36222",
+              "CVE-2024-26461",
+              "CVE-2024-37370",
+              "CVE-2018-5710",
+              "CVE-2024-26462",
+              "CVE-2024-26458",
+              "CVE-2022-39028",
+              "CVE-2023-36054"
+            ],
+            "nextStep": "Check the distribution advisories for this release.",
+            "progress": "STOPPED",
+            "reasonCode": "distribution_fix_unresolved",
+            "summary": "Verified build centos:7 krb5-libs 0:1.15.1-55.el7_9: Advisory applicability remains unresolved because GitHits has no stored distribution fix record for the listed IDs."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": [
+              "CVE-2026-155441",
+              "CVE-2020-28196",
+              "CVE-2021-36222"
+            ],
+            "nextStep": "Check whether this release contains the fix, for example in its source or release notes.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The advisory's fix commits are on another branch, and it gives no affected release range GitHits can use. GitHits cannot tell whether this release has an equivalent fix."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": ["CVE-2018-5709", "CVE-2018-5710", "CVE-2022-39028"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The last affected commits in the advisory are on another branch. Git history cannot show whether this release is affected."
+          },
+          {
+            "advisoryCount": 3,
+            "advisoryIds": [
+              "CVE-2024-26461",
+              "CVE-2024-26462",
+              "CVE-2024-26458"
+            ],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The commit range names just one affected commit. Git history does not show that this release includes it."
+          },
+          {
+            "advisoryCount": 2,
+            "advisoryIds": ["CVE-2024-37371", "CVE-2024-37370"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The bundled code's commit has no release tag that GitHits can match to the affected releases in the advisory."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2017-11462"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The advisory does not give a usable range of commits."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2017-15088"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The advisory names a last affected commit and a fix. Git history does not show whether this release is affected."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2023-36054"],
+            "nextStep": "Check which releases the publisher lists as affected.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The advisory lists affected releases, but that list does not resolve its commit rules. The list alone cannot decide this release."
+          }
+        ],
+        "unresolvedAdvisoryCount": 14
+      }
+    ],
+    "counts": {
+      "affectedVulnerabilityCount": 39,
+      "nonAffectingVulnerabilityCount": 6,
+      "unknownVulnerabilityCount": 0
+    },
+    "coverageGaps": [
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2017-11462",
+        "advisoryIds": ["CVE-2017-11462"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "CVE-2017-11462 — GitHits could not tell whether the bundled code is affected. The advisory does not give a usable range of commits.",
+        "nextStep": "Check the publisher's affected releases for this component version.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "bundled_git_scope_unresolved",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2017-11462"]
+      },
+      {
+        "advisoryCount": 14,
+        "advisoryId": null,
+        "advisoryIds": [
+          "CVE-2026-155441",
+          "CVE-2017-11462",
+          "CVE-2017-15088",
+          "CVE-2024-37371",
+          "CVE-2018-5709",
+          "CVE-2020-28196",
+          "CVE-2021-36222",
+          "CVE-2024-26461",
+          "CVE-2024-37370",
+          "CVE-2018-5710",
+          "CVE-2024-26462",
+          "CVE-2024-26458",
+          "CVE-2022-39028",
+          "CVE-2023-36054"
+        ],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "14 MIT Kerberos advisories (CVE-2017-11462, CVE-2017-15088, CVE-2018-5709 +11 more). Verified build centos:7 krb5-libs 0:1.15.1-55.el7_9: Advisory applicability remains unresolved because GitHits has no stored distribution fix record for the listed IDs.",
+        "nextStep": "Check the distribution advisories for this release.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "distribution_fix_unresolved",
+        "retryAt": null,
+        "sampleAdvisoryIds": [
+          "CVE-2017-11462",
+          "CVE-2017-15088",
+          "CVE-2018-5709"
+        ],
+        "undecidedAdvisoryIds": [
+          "CVE-2026-155441",
+          "CVE-2017-11462",
+          "CVE-2017-15088",
+          "CVE-2024-37371",
+          "CVE-2018-5709",
+          "CVE-2020-28196",
+          "CVE-2021-36222",
+          "CVE-2024-26461",
+          "CVE-2024-37370",
+          "CVE-2018-5710",
+          "CVE-2024-26462",
+          "CVE-2024-26458",
+          "CVE-2022-39028",
+          "CVE-2023-36054"
+        ]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2017-15088",
+        "advisoryIds": ["CVE-2017-15088"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "CVE-2017-15088 — GitHits could not tell whether the bundled code is affected. The advisory gives both a last-affected commit and a fix. The branch history does not show whether this release is affected.",
+        "nextStep": "Check the publisher's affected releases for this component version.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "bundled_git_scope_unresolved",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2017-15088"]
+      },
+      {
+        "advisoryCount": 3,
+        "advisoryId": null,
+        "advisoryIds": ["CVE-2018-5709", "CVE-2018-5710", "CVE-2022-39028"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "3 MIT Kerberos advisories (CVE-2018-5709, CVE-2018-5710, CVE-2022-39028). GitHits could not tell whether the bundled code is affected. This commit and the last affected commits are on separate branches. Git history cannot show whether this release is affected.",
+        "nextStep": "Check the publisher's affected releases for this component version.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "bundled_git_scope_unresolved",
+        "retryAt": null,
+        "sampleAdvisoryIds": [
+          "CVE-2018-5709",
+          "CVE-2018-5710",
+          "CVE-2022-39028"
+        ],
+        "undecidedAdvisoryIds": [
+          "CVE-2018-5709",
+          "CVE-2018-5710",
+          "CVE-2022-39028"
+        ]
+      },
+      {
+        "advisoryCount": 3,
+        "advisoryId": null,
+        "advisoryIds": ["CVE-2024-26461", "CVE-2024-26462", "CVE-2024-26458"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "3 MIT Kerberos advisories (CVE-2024-26458, CVE-2024-26461, CVE-2024-26462). GitHits could not tell whether the bundled code is affected. This Git range lists only one affected commit. Git history does not show that this release follows it.",
+        "nextStep": "Check the publisher's affected releases for this component version.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "bundled_git_scope_unresolved",
+        "retryAt": null,
+        "sampleAdvisoryIds": [
+          "CVE-2024-26458",
+          "CVE-2024-26461",
+          "CVE-2024-26462"
+        ],
+        "undecidedAdvisoryIds": [
+          "CVE-2024-26461",
+          "CVE-2024-26462",
+          "CVE-2024-26458"
+        ]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2020-28196",
+        "advisoryIds": ["CVE-2020-28196"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2020-28196 remains unresolved. The advisory's Git fixes are on other paths, and it supplies no single machine-readable affected release range for this check.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2020-28196"]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2021-36222",
+        "advisoryIds": ["CVE-2021-36222"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2021-36222 remains unresolved. The advisory's Git fixes are on other paths, and it supplies no single machine-readable affected release range for this check.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2021-36222"]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2023-36054",
+        "advisoryIds": ["CVE-2023-36054"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2023-36054 remains unresolved. The advisory supplies a release range, but it does not settle all recorded Git boundaries. GitHits needs release evidence that accounts for those boundaries.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2023-36054"]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2024-37370",
+        "advisoryIds": ["CVE-2024-37370"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2024-37370 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2024-37370"]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2024-37371",
+        "advisoryIds": ["CVE-2024-37371"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2024-37371 remains unresolved. GitHits could not match a release tag at this commit to the advisory’s affected release range.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2024-37371"]
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": "CVE-2026-155441",
+        "advisoryIds": ["CVE-2026-155441"],
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [],
+        "message": "A Git scope for CVE-2026-155441 remains unresolved. The advisory's Git fixes are on other paths, and it supplies no single machine-readable affected release range for this check.",
+        "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+        "platform": "manylinux_2_17_x86_64",
+        "progress": "STOPPED",
+        "reason": "diverged_git_fix_boundary",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": ["CVE-2026-155441"]
+      }
+    ]
+  },
+  "psycopg2-binary@2.9.13 unmatched": {
+    "coverageGaps": [
+      {
+        "advisoryCount": null,
+        "advisoryId": null,
+        "check": "shipped_components",
+        "component": "OpenSSL",
+        "componentVersion": "3.5.8",
+        "distributionOrigins": [],
+        "message": "OpenSSL 3.5.8 — No imported advisory gives a usable comparison for this bundled library.",
+        "nextStep": "Check the maintainer's affected and fixed versions for this release.",
+        "platform": "manylinux_2_17_x86_64",
+        "reason": "artifact_native_advisories_unmatched",
+        "retryAt": null
+      },
+      {
+        "advisoryCount": null,
+        "advisoryId": null,
+        "check": "shipped_components",
+        "component": "MIT Kerberos",
+        "componentVersion": "1.15.1",
+        "distributionOrigins": [
+          {
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": ["psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"],
+            "packageName": "krb5-libs",
+            "packageType": "RPM",
+            "release": "1.15.1-55.el7_9",
+            "stream": null
+          }
+        ],
+        "message": "MIT Kerberos 1.15.1 — No imported advisory gives a usable comparison for this bundled library. The wheel SBOM declares a member from centos package krb5-libs 1.15.1-55.el7_9. GitHits has not checked whether that package includes the fix.",
+        "nextStep": "Check the maintainer's affected and fixed versions for this release.",
+        "platform": "manylinux_2_17_x86_64",
+        "reason": "artifact_native_advisories_unmatched",
+        "retryAt": null
+      }
+    ]
+  },
+  "pysqlite3-binary@0.5.4.post2": {
+    "bundledAdvisoryGroups": [
+      {
+        "advisoryCount": 24,
+        "advisoryIds": [
+          "CVE-2026-11822",
+          "CVE-2026-11824",
+          "CVE-2026-119371",
+          "CVE-2026-119372",
+          "CVE-2026-119373",
+          "CVE-2026-119374",
+          "CVE-2026-119375",
+          "CVE-2026-119376",
+          "CVE-2026-119377",
+          "CVE-2026-119378",
+          "CVE-2026-119591",
+          "CVE-2026-145577",
+          "CVE-2026-152923",
+          "CVE-2026-154739",
+          "CVE-2026-154740",
+          "CVE-2026-154741",
+          "CVE-2026-154742",
+          "CVE-2026-156327",
+          "CVE-2026-156328",
+          "CVE-2026-156329",
+          "CVE-2026-156330",
+          "CVE-2026-156333",
+          "CVE-2026-156334",
+          "CVE-2026-156335"
+        ],
+        "artifactDigest": "sha256:3060a56666ede382c9af3e4b086e30c9ffb65133b3fa606c2d1b9fbff512f241",
+        "artifactPath": "/packages/6b/40/abd5dc39b7c4a9961f831efb5b8c2f68d6c39499f3b23ea014a592fe8a59/pysqlite3_binary-0.5.4.post2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "SQLite",
+        "componentVersion": "3.51.1",
+        "distributionOrigins": [],
+        "memberPaths": ["pysqlite3/_sqlite3.cpython-311-x86_64-linux-gnu.so"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      },
+      {
+        "advisoryCount": 1,
+        "advisoryIds": ["CVE-2026-145576"],
+        "artifactDigest": "sha256:3060a56666ede382c9af3e4b086e30c9ffb65133b3fa606c2d1b9fbff512f241",
+        "artifactPath": "/packages/6b/40/abd5dc39b7c4a9961f831efb5b8c2f68d6c39499f3b23ea014a592fe8a59/pysqlite3_binary-0.5.4.post2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "SQLite",
+        "componentVersion": "3.51.1",
+        "distributionOrigins": [],
+        "memberPaths": ["pysqlite3/_sqlite3.cpython-311-x86_64-linux-gnu.so"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": [
+          "DOWNSTREAM_PATCH_STATE",
+          "OPTIONAL_FEATURE_APPLICABILITY"
+        ]
+      },
+      {
+        "advisoryCount": 35,
+        "advisoryIds": [
+          "CVE-2016-6153",
+          "CVE-2017-10989",
+          "CVE-2018-20346",
+          "CVE-2018-20505",
+          "CVE-2018-20506",
+          "CVE-2018-8740",
+          "CVE-2019-19645",
+          "CVE-2019-19646",
+          "CVE-2019-8457",
+          "CVE-2020-11655",
+          "CVE-2020-11656",
+          "CVE-2020-13434",
+          "CVE-2020-13435",
+          "CVE-2020-13630",
+          "CVE-2020-13631",
+          "CVE-2020-13632",
+          "CVE-2020-15358",
+          "CVE-2022-35737",
+          "CVE-2025-6965",
+          "CVE-2026-11822",
+          "CVE-2026-11824",
+          "CVE-2026-119376",
+          "CVE-2026-119377",
+          "CVE-2026-119591",
+          "CVE-2026-154739",
+          "CVE-2026-154740",
+          "CVE-2026-154741",
+          "CVE-2026-154742",
+          "CVE-2026-156327",
+          "CVE-2026-156328",
+          "CVE-2026-156330",
+          "CVE-2026-156333",
+          "CVE-2026-156334",
+          "CVE-2026-156335",
+          "CVE-2026-39113"
+        ],
+        "artifactDigest": "sha256:3060a56666ede382c9af3e4b086e30c9ffb65133b3fa606c2d1b9fbff512f241",
+        "artifactPath": "/packages/6b/40/abd5dc39b7c4a9961f831efb5b8c2f68d6c39499f3b23ea014a592fe8a59/pysqlite3_binary-0.5.4.post2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "SQLite",
+        "componentVersion": "3.7.17",
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": null,
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:3.7.17-8.el7_7.1",
+            "sourcePackage": "sqlite",
+            "stream": "centos:7"
+          },
+          {
+            "architecture": null,
+            "declarationPath": "pysqlite3_binary-0.5.4.post2.dist-info/sboms/auditwheel.cdx.json",
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": "/lib64/libsqlite3.so.0.8.6",
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": "pkg:rpm/centos/sqlite@3.7.17-8.el7_7.1",
+            "release": "3.7.17-8.el7_7.1",
+            "sourcePackage": null,
+            "stream": null
+          }
+        ],
+        "memberPaths": ["pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": ["DOWNSTREAM_PATCH_STATE"]
+      },
+      {
+        "advisoryCount": 13,
+        "advisoryIds": [
+          "CVE-2023-7104",
+          "CVE-2025-70873",
+          "CVE-2026-119371",
+          "CVE-2026-119372",
+          "CVE-2026-119373",
+          "CVE-2026-119374",
+          "CVE-2026-119375",
+          "CVE-2026-119378",
+          "CVE-2026-119379",
+          "CVE-2026-145577",
+          "CVE-2026-152923",
+          "CVE-2026-50812",
+          "CVE-2026-50813"
+        ],
+        "artifactDigest": "sha256:3060a56666ede382c9af3e4b086e30c9ffb65133b3fa606c2d1b9fbff512f241",
+        "artifactPath": "/packages/6b/40/abd5dc39b7c4a9961f831efb5b8c2f68d6c39499f3b23ea014a592fe8a59/pysqlite3_binary-0.5.4.post2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "component": "SQLite",
+        "componentVersion": "3.7.17",
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": null,
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:3.7.17-8.el7_7.1",
+            "sourcePackage": "sqlite",
+            "stream": "centos:7"
+          },
+          {
+            "architecture": null,
+            "declarationPath": "pysqlite3_binary-0.5.4.post2.dist-info/sboms/auditwheel.cdx.json",
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": "/lib64/libsqlite3.so.0.8.6",
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": "pkg:rpm/centos/sqlite@3.7.17-8.el7_7.1",
+            "release": "3.7.17-8.el7_7.1",
+            "sourcePackage": null,
+            "stream": null
+          }
+        ],
+        "memberPaths": ["pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"],
+        "platform": "manylinux_2_17_x86_64",
+        "uncertaintyFlags": [
+          "DOWNSTREAM_PATCH_STATE",
+          "OPTIONAL_FEATURE_APPLICABILITY"
+        ]
+      }
+    ],
+    "componentCoverage": [
+      {
+        "advisoryIds": ["CVE-2025-70873", "CVE-2026-39113"],
+        "component": "SQLite",
+        "componentVersion": "3.51.1",
+        "continuingAdvisoryCount": 0,
+        "distributionOrigins": [],
+        "platform": "manylinux_2_17_x86_64",
+        "reasons": [
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2025-70873"],
+            "nextStep": "Check the maintainer's affected release ranges and fixed versions for this release line.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_maintainer_scope_unresolved",
+            "summary": "The maintainer statement does not establish whether the shipped release is affected."
+          },
+          {
+            "advisoryCount": 1,
+            "advisoryIds": ["CVE-2026-39113"],
+            "nextStep": "Check the publisher's affected releases or confirm whether an equivalent fix reached this Git path.",
+            "progress": "STOPPED",
+            "reasonCode": "diverged_git_fix_boundary",
+            "summary": "The CVE record identifies the referenced commit as introducing the issue, but the OSV conversion lists it as the fix. A corrected Git range or a published affected range for this release would settle the check."
+          }
+        ],
+        "unresolvedAdvisoryCount": 2
+      },
+      {
+        "advisoryIds": [
+          "CVE-2019-19317",
+          "CVE-2020-35527",
+          "CVE-2019-5018",
+          "CVE-2017-15286",
+          "CVE-2019-19244",
+          "CVE-2019-19603",
+          "CVE-2019-19880",
+          "CVE-2019-19923",
+          "CVE-2019-19925",
+          "CVE-2019-19926",
+          "CVE-2019-19959",
+          "CVE-2019-20218",
+          "CVE-2019-9936",
+          "CVE-2019-9937",
+          "CVE-2020-13871",
+          "CVE-2020-35525",
+          "CVE-2020-9327",
+          "CVE-2021-36690",
+          "CVE-2025-3277",
+          "CVE-2025-7458",
+          "CVE-2025-7709",
+          "CVE-2019-19242",
+          "CVE-2025-29088",
+          "CVE-2017-13685",
+          "CVE-2019-19924",
+          "CVE-2026-145576",
+          "CVE-2024-0232",
+          "CVE-2025-29087",
+          "CVE-2020-6405",
+          "CVE-2021-0646",
+          "CVE-2021-20227"
+        ],
+        "component": "SQLite",
+        "componentVersion": "3.7.17",
+        "continuingAdvisoryCount": 0,
+        "distributionOrigins": [
+          {
+            "architecture": "x86_64",
+            "declarationPath": null,
+            "distribution": "centos",
+            "evidenceKind": "VERIFIED_BUILD",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": null,
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": null,
+            "release": "0:3.7.17-8.el7_7.1",
+            "sourcePackage": "sqlite",
+            "stream": "centos:7"
+          },
+          {
+            "architecture": null,
+            "declarationPath": "pysqlite3_binary-0.5.4.post2.dist-info/sboms/auditwheel.cdx.json",
+            "distribution": "centos",
+            "evidenceKind": "DECLARED_SBOM",
+            "memberPaths": [
+              "pysqlite3_binary.libs/libsqlite3-e9f4411a.so.0.8.6"
+            ],
+            "originalPath": "/lib64/libsqlite3.so.0.8.6",
+            "packageName": "sqlite",
+            "packageType": "RPM",
+            "purl": "pkg:rpm/centos/sqlite@3.7.17-8.el7_7.1",
+            "release": "3.7.17-8.el7_7.1",
+            "sourcePackage": null,
+            "stream": null
+          }
+        ],
+        "platform": "manylinux_2_17_x86_64",
+        "reasons": [
+          {
+            "advisoryCount": 31,
+            "advisoryIds": [
+              "CVE-2019-19317",
+              "CVE-2020-35527",
+              "CVE-2019-5018",
+              "CVE-2017-15286",
+              "CVE-2019-19244",
+              "CVE-2019-19603",
+              "CVE-2019-19880",
+              "CVE-2019-19923",
+              "CVE-2019-19925",
+              "CVE-2019-19926",
+              "CVE-2019-19959",
+              "CVE-2019-20218",
+              "CVE-2019-9936",
+              "CVE-2019-9937",
+              "CVE-2020-13871",
+              "CVE-2020-35525",
+              "CVE-2020-9327",
+              "CVE-2021-36690",
+              "CVE-2025-3277",
+              "CVE-2025-7458",
+              "CVE-2025-7709",
+              "CVE-2019-19242",
+              "CVE-2025-29088",
+              "CVE-2017-13685",
+              "CVE-2019-19924",
+              "CVE-2026-145576",
+              "CVE-2024-0232",
+              "CVE-2025-29087",
+              "CVE-2020-6405",
+              "CVE-2021-0646",
+              "CVE-2021-20227"
+            ],
+            "nextStep": "Check the distribution advisories for this release.",
+            "progress": "STOPPED",
+            "reasonCode": "distribution_fix_unresolved",
+            "summary": "Verified build centos:7 sqlite 0:3.7.17-8.el7_7.1: Advisory applicability remains unresolved because GitHits has no stored distribution fix record for the listed IDs."
+          },
+          {
+            "advisoryCount": 23,
+            "advisoryIds": [
+              "CVE-2019-19317",
+              "CVE-2019-19244",
+              "CVE-2019-19603",
+              "CVE-2019-19880",
+              "CVE-2019-19923",
+              "CVE-2019-19925",
+              "CVE-2019-19926",
+              "CVE-2019-19959",
+              "CVE-2019-20218",
+              "CVE-2020-13871",
+              "CVE-2020-9327",
+              "CVE-2025-3277",
+              "CVE-2025-7458",
+              "CVE-2025-7709",
+              "CVE-2019-19242",
+              "CVE-2025-29088",
+              "CVE-2019-19924",
+              "CVE-2026-145576",
+              "CVE-2024-0232",
+              "CVE-2025-29087",
+              "CVE-2020-6405",
+              "CVE-2021-0646",
+              "CVE-2021-20227"
+            ],
+            "nextStep": "Check the maintainer's affected release ranges and fixed versions for this release line.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_maintainer_scope_unresolved",
+            "summary": "The maintainer statement does not establish whether the shipped release is affected."
+          },
+          {
+            "advisoryCount": 11,
+            "advisoryIds": [
+              "CVE-2019-19317",
+              "CVE-2019-19244",
+              "CVE-2019-19603",
+              "CVE-2019-19880",
+              "CVE-2019-19923",
+              "CVE-2019-19925",
+              "CVE-2019-19926",
+              "CVE-2019-19959",
+              "CVE-2019-20218",
+              "CVE-2019-19242",
+              "CVE-2019-19924"
+            ],
+            "nextStep": "Check the publisher's affected releases for this component version.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "The advisory lists a later affected release but does not say when the issue was introduced."
+          },
+          {
+            "advisoryCount": 10,
+            "advisoryIds": [
+              "CVE-2020-35527",
+              "CVE-2019-5018",
+              "CVE-2017-15286",
+              "CVE-2019-9936",
+              "CVE-2019-9937",
+              "CVE-2020-13871",
+              "CVE-2020-35525",
+              "CVE-2020-9327",
+              "CVE-2021-36690",
+              "CVE-2017-13685"
+            ],
+            "nextStep": "Check the publisher's affected releases for this component version.",
+            "progress": "STOPPED",
+            "reasonCode": "bundled_git_scope_unresolved",
+            "summary": "This version is older than the only affected version listed in this range. The source does not say when the issue began."
+          }
+        ],
+        "unresolvedAdvisoryCount": 31
+      }
+    ],
+    "counts": {
+      "affectedVulnerabilityCount": 50,
+      "nonAffectingVulnerabilityCount": 0,
+      "unknownVulnerabilityCount": 0
+    },
+    "coverageGaps": [
+      {
+        "advisoryCount": null,
+        "advisoryId": null,
+        "advisoryIds": null,
+        "check": "release_source",
+        "component": null,
+        "componentVersion": null,
+        "distributionOrigins": [],
+        "message": "GitHits could not match this release to an eligible public source ref.",
+        "nextStep": "Check the publisher's source declaration for this release or ask for its exact commit.",
+        "platform": null,
+        "progress": "STOPPED",
+        "reason": "release_ref_not_found",
+        "retryAt": null,
+        "sampleAdvisoryIds": null,
+        "undecidedAdvisoryIds": null
+      }
+    ]
+  },
+  "receipts": {
+    "psycopg-binary@3.2.1": {
+      "CVE-2021-37750": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:aa3931f308ab4a479d0ee22dc04bea867a6365cac0172e5ddcba359da043854b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                }
+              ],
+              "path": "psycopg_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/1d/00/685055d15f70e57d24cffe59021d53d428cdd7126b87442b5b07c9ffd222/psycopg_binary-3.2.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-51.el7_9. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2021-37750",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2021:4788",
+          "https://lists.centos.org/pipermail/centos-announce/2021-December/086213.html"
+        ]
+      }
+    },
+    "psycopg2-binary@2.9.13": {
+      "CVE-2016-3119": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.14.1-26.el7. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2016-3119",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2016:2591",
+          "https://lists.centos.org/pipermail/centos-cr-announce/2016-November/029541.html"
+        ]
+      },
+      "CVE-2017-11368": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-18.el7. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2017-11368",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2018:0666",
+          "https://lists.centos.org/pipermail/centos-cr-announce/2018-April/031153.html"
+        ]
+      },
+      "CVE-2018-20217": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-37.el7_7.2. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2018-20217",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHBA-2019:2599",
+          "https://lists.centos.org/pipermail/centos-announce/2019-September/085582.html"
+        ]
+      },
+      "CVE-2018-5729": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-34.el7. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2018-5729",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2018:3071",
+          "https://lists.centos.org/pipermail/centos-cr-announce/2018-November/031757.html"
+        ]
+      },
+      "CVE-2018-5730": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-34.el7. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2018-5730",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2018:3071",
+          "https://lists.centos.org/pipermail/centos-cr-announce/2018-November/031757.html"
+        ]
+      },
+      "CVE-2021-37750": {
+        "assessmentStatus": "NON_AFFECTING",
+        "bundledArtifact": {
+          "artifactDigest": "sha256:930e7e58b33a4f9c39e7532d7a40147925cf3372baed4229cbebe0cf3ba9ce6b",
+          "component": "MIT Kerberos",
+          "members": [
+            {
+              "distributionOrigins": [
+                {
+                  "architecture": "x86_64",
+                  "declarationPath": null,
+                  "distribution": "centos",
+                  "evidenceKind": "VERIFIED_BUILD",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": null,
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": null,
+                  "release": "0:1.15.1-55.el7_9",
+                  "sourcePackage": "krb5",
+                  "stream": "centos:7"
+                },
+                {
+                  "architecture": null,
+                  "declarationPath": "psycopg2_binary-2.9.13.dist-info/sboms/auditwheel.cdx.json",
+                  "distribution": "centos",
+                  "evidenceKind": "DECLARED_SBOM",
+                  "memberPaths": [
+                    "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3"
+                  ],
+                  "originalPath": "/lib64/libkrb5.so.3.3",
+                  "packageName": "krb5-libs",
+                  "packageType": "RPM",
+                  "purl": "pkg:rpm/centos/krb5-libs@1.15.1-55.el7_9",
+                  "release": "1.15.1-55.el7_9",
+                  "sourcePackage": null,
+                  "stream": null
+                }
+              ],
+              "path": "psycopg2_binary.libs/libkrb5-fcafa220.so.3.3",
+              "version": "1.15.1"
+            }
+          ],
+          "path": "/packages/97/63/057c65532bd12cdf9d4f568e59c2a078a38e9ba8f7f251292968dc781905/psycopg2_binary-2.9.13-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+          "platform": "manylinux_2_17_x86_64"
+        },
+        "complete": true,
+        "kind": "BUNDLED_COMPONENT",
+        "reasons": [
+          "centos:7 krb5-libs fixed in 0:1.15.1-51.el7_9. Publisher: Red Hat."
+        ],
+        "relationship": "PACKAGE",
+        "sourceId": "CVE-2021-37750",
+        "sourcePublisher": "OSV",
+        "supportingReferences": [
+          "https://access.redhat.com/errata/RHSA-2021:4788",
+          "https://lists.centos.org/pipermail/centos-announce/2021-December/086213.html"
+        ]
+      }
+    }
+  },
+  "source": "Backend dev responses (distribution origin captures), trimmed to the fields these tests read."
+}

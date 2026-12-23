@@ -19,6 +19,7 @@ import {
   AdvisoryPublicationLinks,
   primaryPublication,
 } from "./advisory-publication-links.js";
+import { shownOrigins } from "./distribution-origin.js";
 import { normaliseFindingAnalysis } from "./finding-analysis.js";
 import type { MappedError } from "./mapped-error.js";
 import { formatMappedErrorText } from "./mapped-error-text.js";
@@ -292,13 +293,15 @@ function assessmentLines(
     )
       lines.push(incompleteAssessment + ".");
   }
+  // A component row names only origins its bundled group lines did not.
+  const shown = shownOrigins(a.bundledAdvisoryGroups ?? []);
   lines.push(
     ...(verbose
       ? [
-          ...formatComponentCoverage(rows, surface, { verbose }),
+          ...formatComponentCoverage(rows, surface, { verbose, shown }),
           ...formatVerboseCoverageGaps(gaps, surface === "cli", rows),
         ]
-      : formatCompactCoverage(gaps, rows, surface)),
+      : formatCompactCoverage(gaps, rows, surface, shown)),
   );
   const wrap = (line: string): string[] =>
     wrapCoverageLines(line, (part, hang) =>
