@@ -116,6 +116,7 @@ import {
 export {
   countVulnerabilityCoverageGaps,
   type VulnerabilityComponentCoverage,
+  type VulnerabilityComponentReason,
   type VulnerabilityCoverageGap,
   type VulnerabilityCoverageGapCount,
   type VulnerabilityRecoveryStep,

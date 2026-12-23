@@ -1684,7 +1684,7 @@ describe("unified findings parity and exit status", () => {
           "compactGaps: coverageGaps { check reason advisoryId nextStep retryAt progress }",
         );
         const compactGuidance = query.includes(
-          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component }",
+          "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount advisoryIds component }",
         );
         const compactGroups = compactGaps || compactGuidance;
         const detailedSeverity = query.includes(
@@ -2282,7 +2282,7 @@ it("keeps a reviewed fix disagreement affected and successful across CLI and MCP
   }
 });
 
-it("replaces component gaps in compact text with source details on both surfaces", async () => {
+it("replaces component gaps with the same reason layout on both surfaces, with source details", async () => {
   const queries: string[] = [];
   const emptyPage = {
     entries: [],
@@ -2328,9 +2328,17 @@ it("replaces component gaps in compact text with source details on both surfaces
                 component: "MIT Kerberos",
                 componentVersion: "1.15.1",
                 platform: "manylinux_2_17_x86_64",
-                unresolvedAdvisoryCount: 20,
+                unresolvedAdvisoryCount: 2,
                 continuingAdvisoryCount: 0,
-                sampleAdvisoryIds: ["CVE-2026-155441"],
+                reasons: [
+                  {
+                    summary: "The fix is on another branch.",
+                    nextStep: "Check the publisher's affected releases.",
+                    progress: "STOPPED",
+                    advisoryCount: 2,
+                    advisoryIds: ["CVE-2030-0001", "CVE-2030-0002"],
+                  },
+                ],
               },
             ],
             bundledAdvisoryGroups: [],
@@ -2368,16 +2376,32 @@ it("replaces component gaps in compact text with source details on both surfaces
     packageIntelligenceService: service,
   }).handler({ target, details: true }, {});
   expect(queries).toHaveLength(2);
-  for (const query of queries)
+  for (const query of queries) {
     expect(query).toContain(
-      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount component }",
+      "coverageGaps { check reason message nextStep retryAt progress advisoryId advisoryCount advisoryIds component }",
     );
-  for (const [surface, output] of [
-    ["cli", writes.join("")],
-    ["mcp", mcp.content[0]?.text ?? ""],
+    expect(query).toContain(
+      "componentCoverage { component componentVersion platform unresolvedAdvisoryCount continuingAdvisoryCount reasons { summary nextStep progress advisoryCount advisoryIds } }",
+    );
+  }
+  // Both surfaces share the layout; each spells the IDs its own way.
+  const layout = (ids: string) =>
+    [
+      "MIT Kerberos 1.15.1: 2 advisories",
+      "    Check the publisher's affected releases.",
+      "      2: The fix is on another branch.",
+      `        ${ids}`,
+    ].join("\n");
+  for (const [surface, output, ids] of [
+    [
+      "cli",
+      writes.join(""),
+      "Details: githits vulns CVE-2030-0001 CVE-2030-0002",
+    ],
+    ["mcp", mcp.content[0]?.text ?? "", "CVE-2030-0001, CVE-2030-0002"],
   ] as const) {
     const text = stripVTControlCharacters(output);
-    expect(text, surface).toContain("MIT Kerberos 1.15.1: 20 advisories");
+    expect(text, surface).toContain(layout(ids));
     expect(text, surface).not.toContain("CVE-2018-5729");
   }
 });

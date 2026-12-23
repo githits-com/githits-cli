@@ -991,8 +991,9 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("replaces component-scoped gaps with one row per bundled component", () => {
+  it("replaces component-scoped gaps with every reason and ID per bundled component", () => {
     const report = zeroVulnsFixture();
+    const ids = Array.from({ length: 100 }, (_, at) => `CVE-2030-${1000 + at}`);
     Object.assign(report.security!, {
       assessmentComplete: false,
       coverageGaps: [
@@ -1006,30 +1007,42 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
         {
           check: "shipped_components",
           reason: "bundled_git_scope_unresolved",
-          message: "10 FFmpeg advisories. The branches diverge.",
+          message: "10 libfoo advisories. The branches diverge.",
           nextStep: "Check the publisher's affected releases.",
           progress: "STOPPED",
           advisoryCount: 10,
-          component: "FFmpeg",
+          advisoryIds: ids.slice(0, 10),
+          component: "libfoo",
         },
         {
           check: "advisory_coverage",
           reason: "additional_advisory_gaps",
-          message: "255 more advisories have incomplete checks for FFmpeg.",
+          message: "90 more advisories have incomplete checks for libfoo.",
           nextStep: "Check the publisher's affected releases.",
           progress: "STOPPED",
-          advisoryCount: 255,
-          component: "FFmpeg",
+          advisoryCount: 90,
+          advisoryIds: ids.slice(10),
+          component: "libfoo",
         },
       ],
       componentCoverage: [
         {
-          component: "FFmpeg",
-          componentVersion: "9.0.2",
+          component: "libfoo",
+          componentVersion: "2.1.0",
           platform: "manylinux_2_28_x86_64",
-          unresolvedAdvisoryCount: 167,
+          unresolvedAdvisoryCount: 100,
           continuingAdvisoryCount: 0,
-          sampleAdvisoryIds: ["CVE-2017-16840", "CVE-2017-7859"],
+          reasons: [
+            {
+              reasonCode: "bundled_git_scope_unresolved",
+              summary:
+                "The last affected commits in the advisory are on another branch, so Git history cannot show whether this release is affected.",
+              nextStep: "Check which releases the publisher lists as affected.",
+              progress: "STOPPED",
+              advisoryCount: 100,
+              advisoryIds: ids,
+            },
+          ],
         },
       ],
     });
@@ -1037,30 +1050,38 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       formatPackageVulnerabilitiesTerminal(report, {
         surface,
         verbose,
-        terminalWidth: 200,
+        terminalWidth: 80,
       });
     const cli = render("cli");
     expect(cli).toContain(
       [
-        "GitHits could not match this release to a public ref. Check the publisher's source declaration.",
-        "Unresolved bundled advisories; --verbose shows why",
-        "  FFmpeg 9.0.2: 167 advisories",
-        "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859",
+        "Unresolved bundled advisories; --verbose shows evidence",
+        "  libfoo 2.1.0: 100 advisories",
+        "    Check which releases the publisher lists as affected.",
+        "      100: The last affected commits in the advisory are on another branch, so",
+        "        Git history cannot show whether this release is affected.",
+        // The lookup names all 100 IDs on one unwrapped line.
+        `        Details: githits vulns ${ids.join(" ")}`,
       ].join("\n"),
     );
-    expect(cli).not.toContain("255 more advisories");
-    expect(cli).not.toContain("10 FFmpeg advisories");
-    expect(render("mcp")).toContain(
-      "Unresolved bundled advisories; verbose=true shows why\n  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859 +165 more)",
+    expect(cli).not.toContain("90 more advisories");
+    expect(cli).not.toContain("10 libfoo advisories");
+    const mcp = render("mcp");
+    expect(mcp).toContain(
+      "Unresolved bundled advisories; verbose=true shows evidence\n  libfoo 2.1.0: 100 advisories\n    Check which releases the publisher lists as affected.\n      100: The last affected commits",
     );
+    for (const id of ids) expect(mcp).toContain(id);
+    expect(mcp).not.toContain("githits vulns");
     for (const surface of ["cli", "mcp"] as const) {
       const verbose = render(surface, true);
       expect(verbose).toContain(
-        "Unresolved bundled advisories\n  FFmpeg 9.0.2: 167 advisories",
+        "Unresolved bundled advisories\n  libfoo 2.1.0: 100 advisories",
       );
-      expect(verbose).toContain("10 FFmpeg advisories. The branches diverge.");
-      expect(verbose).toContain("255 more advisories have incomplete checks");
-      expect(verbose).not.toContain("shows why");
+      expect(verbose).toContain("10 libfoo advisories. The branches diverge.");
+      expect(verbose).toContain("90 more advisories have incomplete checks");
+      expect(verbose).not.toContain("shows evidence");
+      // The rows list the IDs, so the grouped gaps do not repeat them.
+      expect(verbose.match(/CVE-2030-1050\b/g)).toHaveLength(1);
     }
     for (const compactJson of [false, true]) {
       const payload = buildPackageVulnerabilitiesSuccessPayload(report, {
@@ -1072,7 +1093,37 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
-  it("wraps a capped lookup and its note without splitting IDs", () => {
+  it("names every ID of a grouped package gap on both surfaces", () => {
+    const report = zeroVulnsFixture();
+    const ids = [
+      "CVE-2030-3001",
+      "CVE-2030-3002",
+      "CVE-2030-3003",
+      "CVE-2030-3004",
+    ];
+    report.security!.assessmentComplete = false;
+    report.security!.coverageGaps = [
+      {
+        check: "repository_release",
+        reason: "disputed_release",
+        message: "4 advisories dispute this release.",
+        nextStep: "Check the release notes.",
+        advisoryCount: 4,
+        advisoryIds: ids,
+      },
+    ];
+    for (const verbose of [false, true]) {
+      const cli = formatPackageVulnerabilitiesTerminal(report, { verbose });
+      expect(cli).toContain(`Details: githits vulns ${ids.join(" ")}`);
+      const mcp = formatPackageVulnerabilitiesTerminal(report, {
+        surface: "mcp",
+        verbose,
+      });
+      expect(mcp).toContain(ids.join(", "));
+    }
+  });
+
+  it("keeps a capped lookup whole and wraps its note", () => {
     const ids = [
       "-GHSA-dash",
       "CVE-2026-100001",
@@ -1091,12 +1142,11 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
       terminalWidth: 40,
     }).split("\n");
     const row = lines.indexOf("4 unresolved advisory checks");
-    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
-    expect(lines.slice(row + 1, row + 7)).toEqual([
+    // A leading-dash ID keeps the `--` separator; the lookup never wraps.
+    expect(lines.slice(row + 1, row + 6)).toEqual([
       "  The range is invalid. Check the",
       "  publisher's ranges.",
-      "  Details: githits vulns -- -GHSA-dash",
-      "  CVE-2026-100001 CVE-2026-100002",
+      "  Details: githits vulns -- -GHSA-dash CVE-2026-100001 CVE-2026-100002",
       "  1 advisory not shown; --verbose lists",
       "  all 4.",
     ]);

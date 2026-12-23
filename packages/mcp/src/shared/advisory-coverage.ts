@@ -1,5 +1,6 @@
 import type {
   VulnerabilityComponentCoverage,
+  VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
 } from "@githits/core-internal";
 import { quoteCliArg } from "./shell-quote.js";
@@ -146,6 +147,7 @@ export function formatVerboseCoverageGaps(
       `${gap.reason.toLowerCase()}: ${gap.advisoryId && !mentionsAdvisoryId(gap.message, gap.advisoryId) ? `${gap.advisoryId}. ` : ""}${gap.message} ${gap.nextStep}`,
       ...(retry ? [retry] : []),
       ...lookupLines(gap.advisoryId ? [gap.advisoryId] : [], lookup, ""),
+      ...advisoryIdLines(groupedGapIds(gap), lookup ? "cli" : "mcp", ""),
     ];
   });
 }
@@ -169,7 +171,12 @@ export function formatCompactCoverageGaps(
   let advisoryChecks = 0;
   for (const gap of gaps) {
     if (!gap.advisoryId) {
-      reportWide.add(formatGapGuidance([gap]));
+      const ids = advisoryIdLines(
+        groupedGapIds(gap),
+        lookup ? "cli" : "mcp",
+        "  ",
+      );
+      reportWide.add([formatGapGuidance([gap]), ...ids].join("\n"));
       continue;
     }
     advisoryChecks += 1;
@@ -288,6 +295,39 @@ function formatGapGuidance(gaps: readonly GapGuidance[]): string {
 }
 
 /**
+ * Every ID of a grouped gap that no component row lists. Empty for
+ * single-advisory gaps, report-wide checks and views without the IDs.
+ */
+export function groupedGapIds(gap: GapGuidance): readonly string[] {
+  return gap.advisoryId || replacedByComponentRow(gap)
+    ? []
+    : (gap.advisoryIds ?? []);
+}
+
+/**
+ * Lookup rows stay whole, as `File:` rows do, so a command pastes as one line
+ * however many IDs it names.
+ */
+export function isAdvisoryLookupRow(line: string): boolean {
+  return line.trimStart().startsWith("Details: githits vulns ");
+}
+
+/**
+ * Wrap coverage text but keep every lookup row whole. A component reason's
+ * summary continues under a hanging indent, beside its IDs.
+ */
+export function wrapCoverageLines(
+  text: string,
+  wrap: (line: string, continuationIndent?: string) => string[],
+): string[] {
+  return text.split("\n").flatMap((line) => {
+    if (isAdvisoryLookupRow(line)) return [sanitizeTerminalText(line)];
+    const reason = /^(\s+)\d+(?:, still being checked)?: /.exec(line);
+    return wrap(line, reason ? `${reason[1]}  ` : undefined);
+  });
+}
+
+/**
  * Compact text gaps a component row replaces: gaps about a bundled component
  * that name an advisory or count a group of them.
  */
@@ -296,11 +336,31 @@ export function replacedByComponentRow(gap: GapGuidance): boolean {
 }
 
 /**
+ * Every ID on one row: the CLI as a `githits vulns` lookup, which callers
+ * never wrap, and MCP, which has no lookup tool, as a list.
+ */
+export function advisoryIdLines(
+  ids: readonly string[],
+  surface: "cli" | "mcp",
+  indent: string,
+): string[] {
+  if (!ids.length) return [];
+  return surface === "cli"
+    ? lookupLines(ids, true, indent)
+    : [`${indent}${ids.map(sanitizeTerminalText).join(", ")}`];
+}
+
+function coverageProse(text: string): string {
+  return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
+}
+
+/**
  * One entry per bundled component, version and platform with unresolved
- * advisories. The backend's unresolved count stays independent of the gaps:
- * they can also cover advisories already reported as affected. The rows carry
- * no reason or time, so compact text states the backend counts, points to
- * verbose output for reasons and times, and gives a lookup for the sample IDs.
+ * advisories, then each backend reason with every advisory it covers.
+ * Reasons sharing a next step sit under it once, in the order the step first
+ * appears; within a step they keep backend order. The row's unresolved count
+ * stays independent of the reason counts, which can overlap, and of the gaps,
+ * which can also cover advisories already reported as affected.
  */
 export function formatComponentCoverage(
   rows: readonly VulnerabilityComponentCoverage[],
@@ -312,8 +372,11 @@ export function formatComponentCoverage(
   const lines = [
     options.verbose
       ? "Unresolved bundled advisories"
-      : `Unresolved bundled advisories; ${pointer} shows why`,
+      : `Unresolved bundled advisories; ${pointer} shows evidence`,
   ];
+  let requestAgain = !!options.replaced?.some(
+    (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
+  );
   for (const row of rows) {
     // The platform names a row only when it tells two rows apart.
     const shared = rows.some(
@@ -326,35 +389,33 @@ export function formatComponentCoverage(
       `${row.component} ${row.componentVersion}${shared ? ` (${row.platform})` : ""}`,
     );
     const total = row.unresolvedAdvisoryCount;
-    const ids = row.sampleAdvisoryIds;
     const continuing = row.continuingAdvisoryCount
       ? `, ${row.continuingAdvisoryCount} still being checked`
       : "";
-    const count = `${total} ${total === 1 ? "advisory" : "advisories"}`;
-    if (surface === "mcp") {
-      const hidden = total - ids.length;
-      const list = ids.map(sanitizeTerminalText).join(", ");
-      const sample = ids.length
-        ? ` (${list}${hidden > 0 ? ` +${hidden} more` : ""})`
-        : "";
-      lines.push(`  ${identity}: ${count}${sample}${continuing}`);
-      continue;
+    lines.push(
+      `  ${identity}: ${total} ${total === 1 ? "advisory" : "advisories"}${continuing}`,
+    );
+    const bySteps = new Map<string, VulnerabilityComponentReason[]>();
+    for (const reason of row.reasons) {
+      const step = coverageProse(reason.nextStep);
+      bySteps.set(step, [...(bySteps.get(step) ?? []), reason]);
     }
-    lines.push(`  ${identity}: ${count}${continuing}`);
-    if (ids.length)
-      lines.push(
-        `    ${ids.length < total ? "Sample" : "Details"}: ${advisoryLookupCommand(ids)}`,
-      );
+    for (const [step, reasons] of bySteps) {
+      if (step) lines.push(`    ${step}`);
+      for (const reason of reasons) {
+        const progress = coverageProgress(reason.progress);
+        if (progress === "REQUEST_AGAIN") requestAgain = true;
+        const still = progress === "CONTINUING" ? ", still being checked" : "";
+        lines.push(
+          `      ${reason.advisoryCount}${still}: ${coverageProse(reason.summary)}`,
+          ...advisoryIdLines(reason.advisoryIds, surface, "        "),
+        );
+      }
+    }
   }
-  if (options.verbose) return lines;
-  // Verbose text lists each replaced gap with its own progress and time.
-  // Choosing one time for several checks is the backend's judgment, so
-  // compact text names none.
-  if (
-    options.replaced?.some(
-      (gap) => coverageProgress(gap.progress) === "REQUEST_AGAIN",
-    )
-  )
+  // Verbose text gives each gap its own progress and time. Choosing one time
+  // for several checks is the backend's judgment, so compact text names none.
+  if (requestAgain && !options.verbose)
     lines.push(`  Some checks can be requested again; ${pointer} shows when.`);
   return lines;
 }

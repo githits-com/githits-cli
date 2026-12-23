@@ -54,13 +54,16 @@ import {
 } from "./advisory-corpus.js";
 import {
   advisoryGapMessage,
+  advisoryIdLines,
   advisoryLookupCommand,
   formatAdvisoryIds,
   formatCompactCoverage,
   formatCompactCoverageGaps,
   formatComponentCoverage,
   formatVerboseCoverageGaps,
+  groupedGapIds,
   verboseRetryNote,
+  wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -1417,9 +1420,14 @@ export function formatPackageVulnerabilitiesTerminal(
       ? [
           "Advisory coverage gaps",
           ...new Set(
-            gaps.map(
-              (gap) =>
-                `${sanitizeProse(advisoryGapMessage(gap))}${surface === "cli" && gap.advisoryId ? `\nDetails: ${advisoryLookupCommand([gap.advisoryId])}` : ""}`,
+            gaps.map((gap) =>
+              [
+                sanitizeProse(advisoryGapMessage(gap)),
+                ...(surface === "cli" && gap.advisoryId
+                  ? [`Details: ${advisoryLookupCommand([gap.advisoryId])}`]
+                  : []),
+                ...advisoryIdLines(groupedGapIds(gap), surface, ""),
+              ].join("\n"),
             ),
           ),
           ...new Set(
@@ -1432,7 +1440,11 @@ export function formatPackageVulnerabilitiesTerminal(
         ]
       : []),
   ]
-    .flatMap((line) => wrapTerminalProse(line, width))
+    .flatMap((line) =>
+      wrapCoverageLines(line, (part, hang) =>
+        wrapTerminalProse(part, width, hang),
+      ),
+    )
     .join("\n");
   const corpus = formatCorpusChecks(
     report.security?.corpusChecks,

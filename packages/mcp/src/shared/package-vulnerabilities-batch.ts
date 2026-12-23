@@ -12,6 +12,7 @@ import {
   formatCompactCoverage,
   formatComponentCoverage,
   formatVerboseCoverageGaps,
+  wrapCoverageLines,
 } from "./advisory-coverage.js";
 import {
   AdvisoryPublicationLinks,
@@ -298,7 +299,9 @@ function assessmentLines(
       : formatCompactCoverage(a.coverageGaps, rows, surface)),
   );
   const wrap = (line: string): string[] =>
-    wrapTerminalProse(sanitizeTerminalText(line), bodyWidth);
+    wrapCoverageLines(line, (part, hang) =>
+      wrapTerminalProse(sanitizeTerminalText(part), bodyWidth, hang),
+    );
   const head = lines.map((line) => wrap(line).join("\n"));
   if (disagreement && !a.findings.some(matches)) {
     head.splice(

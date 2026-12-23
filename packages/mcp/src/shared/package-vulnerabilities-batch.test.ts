@@ -952,7 +952,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
             {
               reason: "diverged_git_fix_boundary",
               advisoryId: "CVE-2018-5729",
-              component: "MIT Kerberos",
+              component: "libfoo",
               progress: "stopped",
               message: "A Git scope for CVE-2018-5729 remains unresolved.",
               nextStep: "Check the publisher's affected releases.",
@@ -960,7 +960,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
             {
               reason: "additional_advisory_gaps",
               advisoryCount: 10,
-              component: "MIT Kerberos",
+              component: "libfoo",
               progress: "request_again",
               retryAt: "2026-12-24T08:00:00Z",
               message: "10 more advisories have incomplete checks.",
@@ -976,12 +976,27 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
           ],
           componentCoverage: [
             {
-              component: "MIT Kerberos",
+              component: "libfoo",
               componentVersion: "1.15.1",
               platform: "manylinux_2_17_x86_64",
-              unresolvedAdvisoryCount: 20,
-              continuingAdvisoryCount: 0,
-              sampleAdvisoryIds: ["CVE-2026-155441", "CVE-2017-11462"],
+              unresolvedAdvisoryCount: 3,
+              continuingAdvisoryCount: 1,
+              reasons: [
+                {
+                  summary: "The fix is on another branch.",
+                  nextStep: "Check whether this release contains the fix.",
+                  progress: "continuing",
+                  advisoryCount: 2,
+                  advisoryIds: ["CVE-2030-0002", "CVE-2030-0001"],
+                },
+                {
+                  summary: "The range is unusable.",
+                  nextStep: "Check whether this release contains the fix.",
+                  progress: "stopped",
+                  advisoryCount: 2,
+                  advisoryIds: ["CVE-2030-0001", "CVE-2030-0003"],
+                },
+              ],
             },
           ],
           affectedVulnerabilityCount: 0,
@@ -1008,20 +1023,34 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
       "  1 unresolved advisory check",
       "    The publisher limits the affected versions to JRuby. Check whether you run JRuby.",
       "    Details: githits vulns GHSA-jruby",
-      "  Unresolved bundled advisories; --verbose shows why",
-      "    MIT Kerberos 1.15.1: 20 advisories",
-      "      Sample: githits vulns CVE-2026-155441 CVE-2017-11462",
+      "  Unresolved bundled advisories; --verbose shows evidence",
+      "    libfoo 1.15.1: 3 advisories, 1 still being checked",
+      "      Check whether this release contains the fix.",
+      "        2, still being checked: The fix is on another branch.",
+      "          Details: githits vulns CVE-2030-0002 CVE-2030-0001",
+      "        2: The range is unusable.",
+      "          Details: githits vulns CVE-2030-0001 CVE-2030-0003",
       "    Some checks can be requested again; --verbose shows when.",
     ].join("\n"),
   );
   expect(cli).not.toContain("CVE-2018-5729");
   expect(cli).not.toContain("10 more advisories");
+  // MCP has the same layout with plain ID lists.
   expect(await render("mcp", false)).toContain(
-    "    MIT Kerberos 1.15.1: 20 advisories (CVE-2026-155441, CVE-2017-11462 +18 more)",
+    [
+      "  Unresolved bundled advisories; verbose=true shows evidence",
+      "    libfoo 1.15.1: 3 advisories, 1 still being checked",
+      "      Check whether this release contains the fix.",
+      "        2, still being checked: The fix is on another branch.",
+      "          CVE-2030-0002, CVE-2030-0001",
+      "        2: The range is unusable.",
+      "          CVE-2030-0001, CVE-2030-0003",
+      "    Some checks can be requested again; verbose=true shows when.",
+    ].join("\n"),
   );
   const verbose = await render("cli", true);
   expect(verbose).toContain(
-    "  Unresolved bundled advisories\n    MIT Kerberos 1.15.1: 20 advisories",
+    "  Unresolved bundled advisories\n    libfoo 1.15.1: 3 advisories, 1 still being checked",
   );
   expect(verbose).toContain(
     "diverged_git_fix_boundary: A Git scope for CVE-2018-5729 remains unresolved.",
@@ -1031,7 +1060,7 @@ it("replaces component-scoped batch gaps with component rows and keeps the rest"
   );
 });
 
-it("wraps a capped batch lookup and its note without splitting IDs", async () => {
+it("keeps a capped batch lookup whole and wraps its note", async () => {
   const ids = [
     "-GHSA-dash",
     "CVE-2026-100001",
@@ -1068,12 +1097,11 @@ it("wraps a capped batch lookup and its note without splitting IDs", async () =>
     )
   ).output.split("\n");
   const row = lines.indexOf("  4 unresolved advisory checks");
-  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+  // A leading-dash ID keeps the `--` separator; the lookup never wraps.
   expect(lines.slice(row + 1)).toEqual([
     "    The range is invalid. Check the",
     "    publisher's ranges.",
-    "    Details: githits vulns -- -GHSA-dash",
-    "    CVE-2026-100001 CVE-2026-100002",
+    "    Details: githits vulns -- -GHSA-dash CVE-2026-100001 CVE-2026-100002",
     "    1 advisory not shown; --verbose",
     "    lists all 4.",
   ]);

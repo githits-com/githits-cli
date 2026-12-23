@@ -7,7 +7,9 @@ import {
   formatVerboseCoverageGaps,
   mentionsAdvisoryId,
   verboseRetryNote,
+  wrapCoverageLines,
 } from "./advisory-coverage.js";
+import { wrapTerminalProse } from "./terminal-text.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
 const reasons = [
@@ -203,47 +205,80 @@ it("treats an empty advisory ID as absent", () => {
   ]);
 });
 
-/** The opencv-python-headless 5.1.0.95 shape: 167 unresolved FFmpeg advisories, 265 in the detailed gaps. */
-const ffmpeg = {
-  component: "FFmpeg",
-  componentVersion: "9.0.2",
+const ids = (from: number, count: number): string[] =>
+  Array.from({ length: count }, (_, at) => `CVE-2030-${from + at}`);
+const fixStep = "Check whether this release contains the fix.";
+const listStep = "Check which releases the publisher lists as affected.";
+const reason = (
+  summary: string,
+  nextStep: string,
+  advisoryIds: string[],
+  progress = "STOPPED",
+) => ({
+  reasonCode: "bundled_git_scope_unresolved",
+  summary,
+  nextStep,
+  progress,
+  advisoryCount: advisoryIds.length,
+  advisoryIds,
+});
+/**
+ * Synthetic shape: reasons share a code with different summaries, one
+ * advisory has two causes, and next steps interleave.
+ */
+const libfoo = {
+  component: "libfoo",
+  componentVersion: "2.1.0",
   platform: "manylinux_2_28_x86_64",
-  unresolvedAdvisoryCount: 167,
+  unresolvedAdvisoryCount: 6,
   continuingAdvisoryCount: 0,
-  sampleAdvisoryIds: ["CVE-2017-16840", "CVE-2017-7859", "CVE-2019-12730"],
+  reasons: [
+    reason("The fix is on another branch.", fixStep, ids(1001, 3)),
+    reason("The last affected commit is on another branch.", listStep, [
+      "CVE-2030-1003",
+      "CVE-2030-1004",
+    ]),
+    reason("The range names one commit.", fixStep, ["CVE-2030-1005"]),
+    reason("GitHits does not support the Git host.", listStep, [
+      "CVE-2030-1006",
+    ]),
+  ],
 };
-const libpng = {
-  ...ffmpeg,
-  component: "libpng",
-  componentVersion: "1.6.59",
-  unresolvedAdvisoryCount: 2,
-  sampleAdvisoryIds: ["CVE-2026-22695", "CVE-2026-40930"],
+const libbar = {
+  ...libfoo,
+  component: "libbar",
+  componentVersion: "1.0.4",
+  unresolvedAdvisoryCount: 1,
+  reasons: [reason("The range is unusable.", listStep, ["CVE-2030-2001"])],
 };
-const ffmpegGroupGap = {
+const libfooGroupGap = {
   reason: "bundled_git_scope_unresolved",
-  message: "10 FFmpeg advisories (CVE-2016-2213 +9 more). Branches diverge.",
-  nextStep: "Check the publisher's affected releases.",
+  message: "3 libfoo advisories (CVE-2030-1001 +2 more). Branches diverge.",
+  nextStep: fixStep,
   progress: "STOPPED",
-  component: "FFmpeg",
-  advisoryCount: 10,
+  component: "libfoo",
+  advisoryCount: 3,
+  advisoryIds: ids(1001, 3),
 };
-const ffmpegRemainderGap = {
+const libfooRemainderGap = {
   reason: "additional_advisory_gaps",
-  message: "255 more advisories have incomplete checks for FFmpeg 9.0.2.",
-  nextStep: "Check the publisher's affected releases.",
+  message: "9 more advisories have incomplete checks for libfoo 2.1.0.",
+  nextStep: listStep,
   progress: "STOPPED",
-  component: "FFmpeg",
-  advisoryCount: 255,
+  component: "libfoo",
+  advisoryCount: 9,
+  advisoryIds: ids(1001, 9),
 };
-const libpngGap = {
+const libbarGap = {
   reason: "diverged_git_fix_boundary",
-  message: "A Git scope for CVE-2026-22695 remains unresolved.",
+  message: "A Git scope for CVE-2030-2001 remains unresolved.",
   nextStep: "Confirm the fix reached this Git path.",
   progress: "STOPPED",
-  component: "libpng",
-  advisoryId: "CVE-2026-22695",
+  component: "libbar",
+  advisoryId: "CVE-2030-2001",
+  advisoryIds: ["CVE-2030-2001"],
 };
-const componentGaps = [ffmpegGroupGap, ffmpegRemainderGap, libpngGap];
+const componentGaps = [libfooGroupGap, libfooRemainderGap, libbarGap];
 const releaseGap = {
   reason: "release_ref_not_found",
   message: "GitHits could not match this release to a public source ref.",
@@ -259,19 +294,43 @@ const jrubyGap = {
 };
 const componentArchiveGap = {
   reason: "archive_unreadable",
-  message: "GitHits could not read the FFmpeg archive.",
+  message: "GitHits could not read the libfoo archive.",
   nextStep: "Retry later.",
   progress: "STOPPED",
-  component: "FFmpeg",
+  component: "libfoo",
+};
+/** A grouped package gap that no component row lists. */
+const packageGroupGap = {
+  reason: "disputed_release",
+  message: "120 advisories dispute this release.",
+  nextStep: "Check the publisher's release notes.",
+  progress: "STOPPED",
+  advisoryCount: 120,
+  advisoryIds: ids(3001, 120),
 };
 
+const libfooCli = [
+  "  libfoo 2.1.0: 6 advisories",
+  `    ${fixStep}`,
+  "      3: The fix is on another branch.",
+  "        Details: githits vulns CVE-2030-1001 CVE-2030-1002 CVE-2030-1003",
+  "      1: The range names one commit.",
+  "        Details: githits vulns CVE-2030-1005",
+  `    ${listStep}`,
+  "      2: The last affected commit is on another branch.",
+  "        Details: githits vulns CVE-2030-1003 CVE-2030-1004",
+  "      1: GitHits does not support the Git host.",
+  "        Details: githits vulns CVE-2030-1006",
+];
+
 describe("bundled component rows", () => {
-  it("replaces component-scoped advisory gaps with one entry per component", () => {
-    const text = formatCompactCoverage(
+  it("replaces component-scoped advisory gaps with every reason and ID per component", () => {
+    const lines = formatCompactCoverage(
       [...componentGaps, releaseGap, jrubyGap, componentArchiveGap],
-      [ffmpeg, libpng],
+      [libfoo, libbar],
       "cli",
-    ).join("\n");
+    );
+    const text = lines.join("\n");
     for (const gap of componentGaps) expect(text).not.toContain(gap.message);
     // Package advisories, report-wide gaps and component gaps without an
     // advisory stay.
@@ -279,110 +338,186 @@ describe("bundled component rows", () => {
     expect(text).toContain(jrubyGap.message);
     expect(text).toContain("Details: githits vulns GHSA-qwq9-89rg-ww72");
     expect(text).toContain(componentArchiveGap.message);
-    expect(text.split("\n").slice(-5)).toEqual([
-      "Unresolved bundled advisories; --verbose shows why",
-      "  FFmpeg 9.0.2: 167 advisories",
-      "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859 CVE-2019-12730",
-      "  libpng 1.6.59: 2 advisories",
-      "    Details: githits vulns CVE-2026-22695 CVE-2026-40930",
+    expect(text).not.toContain("Sample:");
+    expect(lines.slice(-16)).toEqual([
+      "Unresolved bundled advisories; --verbose shows evidence",
+      ...libfooCli,
+      "  libbar 1.0.4: 1 advisory",
+      `    ${listStep}`,
+      "      1: The range is unusable.",
+      "        Details: githits vulns CVE-2030-2001",
     ]);
   });
 
-  it("never adds the unresolved count to the detailed gap counts", () => {
-    const text = formatCompactCoverage(componentGaps, [ffmpeg], "mcp").join(
+  it("groups reasons by next step, never by reason code, in first-appearance order", () => {
+    const lines = formatComponentCoverage([libfoo], "cli", { verbose: false });
+    // All four reasons share one code, yet each keeps its own summary.
+    expect(lines.filter((line) => /^ {6}\d+: /.test(line))).toHaveLength(4);
+    expect(lines.filter((line) => line.trim() === fixStep)).toHaveLength(1);
+    expect(lines.indexOf(`    ${fixStep}`)).toBeLessThan(
+      lines.indexOf(`    ${listStep}`),
+    );
+  });
+
+  it("lists an advisory under each of its reasons and never sums reason counts", () => {
+    const text = formatCompactCoverage(componentGaps, [libfoo], "mcp").join(
       "\n",
     );
-    expect(text).toContain("FFmpeg 9.0.2: 167 advisories");
-    expect(text).not.toMatch(/\b(265|432|177)\b/);
+    expect(text.match(/CVE-2030-1003\b/g)).toHaveLength(2);
+    expect(text).toContain("libfoo 2.1.0: 6 advisories");
+    // 3+2+1+1 reasons, 3+9 gaps.
+    expect(text).not.toMatch(/\b(7|12|13)\b/);
   });
 
-  it("names the IDs on the row in MCP, which has no lookup tool", () => {
-    expect(formatCompactCoverage([], [ffmpeg, libpng], "mcp")).toEqual([
-      "Unresolved bundled advisories; verbose=true shows why",
-      "  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859, CVE-2019-12730 +164 more)",
-      "  libpng 1.6.59: 2 advisories (CVE-2026-22695, CVE-2026-40930)",
+  it("names every ID as a list in MCP, which has no lookup tool", () => {
+    expect(formatCompactCoverage([], [libbar], "mcp")).toEqual([
+      "Unresolved bundled advisories; verbose=true shows evidence",
+      "  libbar 1.0.4: 1 advisory",
+      `    ${listStep}`,
+      "      1: The range is unusable.",
+      "        CVE-2030-2001",
     ]);
+    expect(
+      formatComponentCoverage([libfoo], "mcp", { verbose: false })[4],
+    ).toBe("        CVE-2030-1001, CVE-2030-1002, CVE-2030-1003");
   });
 
   it("names the platform only when it tells two rows apart", () => {
-    const mac = { ...libpng, platform: "macosx_11_0_arm64" };
-    const lines = formatCompactCoverage([], [ffmpeg, libpng, mac], "mcp");
-    expect(lines[1]).toStartWith("  FFmpeg 9.0.2: ");
-    expect(lines[2]).toStartWith("  libpng 1.6.59 (manylinux_2_28_x86_64): ");
-    expect(lines[3]).toStartWith("  libpng 1.6.59 (macosx_11_0_arm64): ");
+    const mac = { ...libbar, platform: "macosx_11_0_arm64" };
+    const lines = formatComponentCoverage([libfoo, libbar, mac], "mcp", {
+      verbose: false,
+    }).filter((line) => /^ {2}\S/.test(line));
+    expect(lines).toEqual([
+      "  libfoo 2.1.0: 6 advisories",
+      "  libbar 1.0.4 (manylinux_2_28_x86_64): 1 advisory",
+      "  libbar 1.0.4 (macosx_11_0_arm64): 1 advisory",
+    ]);
   });
 
   it("verbose text keeps the rows without the pointer", () => {
-    expect(formatComponentCoverage([libpng], "cli", { verbose: true })).toEqual(
-      [
-        "Unresolved bundled advisories",
-        "  libpng 1.6.59: 2 advisories",
-        "    Details: githits vulns CVE-2026-22695 CVE-2026-40930",
-      ],
+    expect(formatComponentCoverage([libfoo], "cli", { verbose: true })).toEqual(
+      ["Unresolved bundled advisories", ...libfooCli],
     );
   });
 
-  it("states the row's continuing count and no time aggregated from hidden gaps", () => {
-    const continuing = { ...ffmpeg, continuingAdvisoryCount: 12 };
-    // Mixed states and times across the replaced gaps.
+  it("marks a continuing reason and states counts, never a time", () => {
+    const continuing = {
+      ...libfoo,
+      continuingAdvisoryCount: 2,
+      reasons: [
+        reason(
+          "The fix is on another branch.",
+          fixStep,
+          ids(1001, 2),
+          "CONTINUING",
+        ),
+        reason(
+          "The range is unusable.",
+          listStep,
+          ids(1003, 1),
+          "REQUEST_AGAIN",
+        ),
+        reason("The host is unsupported.", listStep, ids(1004, 1), "PAUSED"),
+      ],
+    };
     const replaced = [
       {
-        ...ffmpegGroupGap,
+        ...libfooGroupGap,
         progress: "CONTINUING",
         retryAt: "2026-12-24T10:00:00Z",
       },
-      {
-        ...ffmpegRemainderGap,
-        progress: "REQUEST_AGAIN",
-        retryAt: "2026-12-24T09:30:20Z",
-      },
-      {
-        ...libpngGap,
-        progress: "REQUEST_AGAIN",
-        retryAt: "2026-12-25T08:00:00Z",
-      },
+      { ...libbarGap, progress: "STOPPED", retryAt: "2026-12-25T08:00:00Z" },
     ];
-    const mcp = formatCompactCoverage(replaced, [continuing, libpng], "mcp");
-    expect(mcp).toEqual([
-      "Unresolved bundled advisories; verbose=true shows why",
-      "  FFmpeg 9.0.2: 167 advisories (CVE-2017-16840, CVE-2017-7859, CVE-2019-12730 +164 more), 12 still being checked",
-      "  libpng 1.6.59: 2 advisories (CVE-2026-22695, CVE-2026-40930)",
-      "  Some checks can be requested again; verbose=true shows when.",
-    ]);
-    const cli = formatCompactCoverage(replaced, [continuing], "cli");
-    expect(cli[1]).toBe(
-      "  FFmpeg 9.0.2: 167 advisories, 12 still being checked",
-    );
-    expect(cli.at(-1)).toBe(
+    for (const surface of ["cli", "mcp"] as const) {
+      const pointer = surface === "cli" ? "--verbose" : "verbose=true";
+      const lines = formatCompactCoverage(replaced, [continuing], surface);
+      expect(lines[1]).toBe(
+        "  libfoo 2.1.0: 6 advisories, 2 still being checked",
+      );
+      expect(lines).toContain(
+        "      2, still being checked: The fix is on another branch.",
+      );
+      // REQUEST_AGAIN uses the timeless line; STOPPED and unknown add nothing.
+      expect(lines).toContain("      1: The range is unusable.");
+      expect(lines).toContain("      1: The host is unsupported.");
+      expect(lines.at(-1)).toBe(
+        `  Some checks can be requested again; ${pointer} shows when.`,
+      );
+      expect(lines.join("\n")).not.toMatch(/2026-12-2|UTC|later/);
+    }
+    // Verbose text leaves times to each gap.
+    expect(
+      formatComponentCoverage([continuing], "cli", { verbose: true }).join(
+        "\n",
+      ),
+    ).not.toContain("requested again");
+  });
+
+  it("adds the action line for a hidden gap that can be requested again", () => {
+    const replaced = [{ ...libbarGap, progress: "REQUEST_AGAIN" }];
+    expect(formatCompactCoverage(replaced, [libbar], "cli").at(-1)).toBe(
       "  Some checks can be requested again; --verbose shows when.",
     );
-    expect([...mcp, ...cli].join("\n")).not.toMatch(/2026-12-2|UTC|later/);
+    expect(formatCompactCoverage([], [libbar], "cli").at(-1)).toBe(
+      "        Details: githits vulns CVE-2030-2001",
+    );
   });
 
-  it("adds no action line when no hidden gap can be requested again", () => {
-    const replaced = [
-      {
-        ...ffmpegGroupGap,
-        progress: "CONTINUING",
-        retryAt: "2026-12-24T10:00:00Z",
-      },
-    ];
-    expect(formatCompactCoverage(replaced, [ffmpeg], "cli")).toEqual([
-      "Unresolved bundled advisories; --verbose shows why",
-      "  FFmpeg 9.0.2: 167 advisories",
-      "    Sample: githits vulns CVE-2017-16840 CVE-2017-7859 CVE-2019-12730",
+  it("names every ID of a grouped gap no row lists, or keeps the gap's text without them", () => {
+    const cli = formatCompactCoverage([packageGroupGap], [], "cli");
+    expect(cli).toEqual([
+      "120 advisories dispute this release. Check the publisher's release notes.\n" +
+        `  Details: githits vulns ${ids(3001, 120).join(" ")}`,
+    ]);
+    const mcp = formatCompactCoverage([packageGroupGap], [], "mcp");
+    expect(mcp[0]).toEndWith(`\n  ${ids(3001, 120).join(", ")}`);
+    // A report-wide check has no IDs and keeps its current text.
+    const reportWide = { ...packageGroupGap, advisoryIds: undefined };
+    expect(formatCompactCoverage([reportWide], [], "cli")).toEqual([
+      "120 advisories dispute this release. Check the publisher's release notes.",
+    ]);
+    // Verbose output names them too, except where a component row does.
+    expect(formatVerboseCoverageGaps([packageGroupGap], true).at(-1)).toBe(
+      `Details: githits vulns ${ids(3001, 120).join(" ")}`,
+    );
+    expect(formatVerboseCoverageGaps([libfooGroupGap], true)).toHaveLength(1);
+  });
+
+  it("keeps a 100-ID lookup whole while summaries wrap under a hanging indent", () => {
+    const wide = {
+      ...libbar,
+      unresolvedAdvisoryCount: 100,
+      reasons: [
+        reason(
+          "The advisory's fix commits are on another branch, and it gives no affected release range.",
+          listStep,
+          ids(4001, 100),
+        ),
+      ],
+    };
+    const lines = formatComponentCoverage([wide], "cli", {
+      verbose: false,
+    }).flatMap((line) =>
+      wrapCoverageLines(line, (part, hang) =>
+        wrapTerminalProse(part, 60, hang),
+      ),
+    );
+    expect(lines.slice(3)).toEqual([
+      "      100: The advisory's fix commits are on another branch,",
+      "        and it gives no affected release range.",
+      `        Details: githits vulns ${ids(4001, 100).join(" ")}`,
     ]);
   });
 
   it("keeps each replaced gap's own progress and time in verbose text", () => {
     const lines = formatVerboseCoverageGaps([
       {
-        ...ffmpegGroupGap,
+        ...libfooGroupGap,
         progress: "CONTINUING",
         retryAt: "2026-12-24T10:00:00Z",
       },
       {
-        ...libpngGap,
+        ...libbarGap,
         progress: "REQUEST_AGAIN",
         retryAt: "2026-12-25T08:00:00Z",
       },

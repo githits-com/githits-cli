@@ -130,9 +130,11 @@ component-scoped coverage gap in compact text and keeps the scheduled-retry
 wording, because the public API exposes neither component rows nor gap
 progress. Closing it needs `component_coverage` rows (`component`,
 `component_version`, `platform`, `unresolved_advisory_count`,
-`continuing_advisory_count`, `sample_advisory_ids`) on the single report
-summary and on each batch assessment, and `component`, `component_version`,
-`platform` and `progress` on `PackageInfoCoverageGap`. Then apply the
+`continuing_advisory_count` and `reasons` with `reason_code`, `summary`,
+`next_step`, `progress`, `advisory_count` and `advisory_ids`) on the single
+report summary and on each batch assessment, and `component`,
+`component_version`, `platform`, `progress` and `advisory_ids` on
+`PackageInfoCoverageGap`. Then apply the
 [TypeScript layout](../implementation/package-vulnerability-assessments.md)
 and compare both native hosts with it.
 
