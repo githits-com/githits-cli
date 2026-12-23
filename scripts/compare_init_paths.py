@@ -132,16 +132,21 @@ def compare_init_paths(commands):
                 return {row["id"] for row in rows if row["id"].startswith("vscode") and row["status"] != "not_detected"}
 
             assert not editor_ids()
-            def version_stub(binary, version):
+            def editor_stub(binary, version, desktop=True):
                 header = "@echo off" if os.name == "nt" else "#!/bin/sh"
-                binary.write_text(f"{header}\necho {version}\necho {'a' * 40}\necho x64\n")
+                edition = " - Insiders" if version.endswith("-insider") else ""
+                option = "--user-data-dir" if desktop else "--folder-uri"
+                binary.write_text(f"{header}\necho Visual Studio Code{edition} {version}\necho {option}\n")
 
+            # Remote launchers can have the same product and version as desktop.
+            editor_stub(code, "1.151.0", desktop=False)
+            assert not editor_ids()
             checkout_launcher = cwd / code.name
-            version_stub(checkout_launcher, "1.152.0-insider")
+            editor_stub(checkout_launcher, "1.152.0-insider")
             checkout_launcher.chmod(0o755)
-            version_stub(code, "1.151.0")
+            editor_stub(code, "1.151.0")
             preview = stub("code-insiders")
-            version_stub(preview, "1.152.0-insider")
+            editor_stub(preview, "1.152.0-insider")
             assert editor_ids() == {"vscode", "vscode-insiders"}
             checkout_launcher.unlink()
             run("init", "--install-agents", "vscode,vscode-insiders", "--remote", "--no-guidance")
@@ -155,12 +160,17 @@ def compare_init_paths(commands):
             # alone cannot tell us which edition is installed.
             env["VSCODE_PORTABLE"] = str(home / "portable")
             portable = home / "portable/user-data/User/mcp.json"
+            code = stub("code")
+            editor_stub(code, "1.151.0")
+            assert not editor_ids()
+            assert not (home / "portable").exists()
             portable.parent.mkdir(parents=True)
+            code.unlink()
             assert not editor_ids()
             code = stub("code")
-            version_stub(code, "1.152.0-insider")
+            editor_stub(code, "1.152.0-insider")
             assert not editor_ids()
-            version_stub(code, "1.151.0")
+            editor_stub(code, "1.151.0")
             assert editor_ids() == {"vscode"}
             run("init", "--install-agents", "vscode", "--local", "--no-guidance")
             assert json.loads(portable.read_text())["servers"]["GitHits"]["type"] == "stdio"

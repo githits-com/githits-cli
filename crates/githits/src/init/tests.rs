@@ -5,6 +5,68 @@ use std::fs;
 use std::process::Command as Process;
 
 #[test]
+fn editor_help_distinguishes_desktop_from_remote_and_forks() {
+    let banner = "Visual Studio Code 1.151.0";
+    let desktop = format!("{banner}\r\n  --user-data-dir <dir>\r\n");
+    assert!(is_vscode_desktop(&desktop, false));
+    assert!(!is_vscode_desktop(&desktop, true));
+    assert!(!is_vscode_desktop(
+        &format!("{banner}\n  --folder-uri <uri>"),
+        false
+    ));
+    assert!(!is_vscode_desktop(
+        "Code - OSS 1.151.0\n  --user-data-dir <dir>",
+        false
+    ));
+    assert!(is_vscode_desktop(
+        "Visual Studio Code - Insiders 1.152.0-insider\n  --user-data-dir <dir>",
+        true
+    ));
+}
+
+#[test]
+fn cline_and_editor_overrides_use_native_path_separators() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path();
+    let paths = Paths {
+        home: cwd,
+        cwd,
+        variable: &|key| match key {
+            "CLINE_DIR" => Some("profile".into()),
+            "CLINE_DATA_DIR" => Some(" data ".into()),
+            "CLINE_MCP_SETTINGS_PATH" => Some("  ".into()),
+            "VSCODE_APPDATA" => Some("editors".into()),
+            "XDG_CONFIG_HOME" => Some("xdg".into()),
+            _ => None,
+        },
+    };
+    // Path equality alone tolerates mixed separators on Windows.
+    assert_eq!(
+        paths.cline_path(true).as_os_str(),
+        cwd.join("data")
+            .join("settings")
+            .join("cline_mcp_settings.json")
+            .as_os_str()
+    );
+    assert_eq!(
+        paths.vscode_home(true),
+        cwd.join("editors").join("Code - Insiders")
+    );
+    let defaults = Paths {
+        variable: &|_| None,
+        ..paths
+    };
+    assert_eq!(
+        defaults.cline_path(true).as_os_str(),
+        cwd.join(".cline")
+            .join("data")
+            .join("settings")
+            .join("cline_mcp_settings.json")
+            .as_os_str()
+    );
+}
+
+#[test]
 fn rejects_unknown_global_probe_fields() {
     let mut catalog: Value =
         serde_json::from_str(include_str!("../../data/init-hosts.json")).unwrap();

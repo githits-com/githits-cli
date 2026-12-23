@@ -302,7 +302,8 @@ impl Paths<'_> {
         }
         custom("CLINE_MCP_SETTINGS_PATH").unwrap_or_else(|| {
             data.unwrap_or_else(|| home.join("data"))
-                .join("settings/cline_mcp_settings.json")
+                .join("settings")
+                .join("cline_mcp_settings.json")
         })
     }
 
@@ -608,6 +609,11 @@ impl Catalog {
     pub async fn availability(&self, id: &str, paths: &Paths<'_>) -> Option<Available> {
         let host = &self.hosts[id];
         if matches!(host.probe, Some(Probe::Vscode)) {
+            if (paths.variable)("VSCODE_PORTABLE").is_some_and(|s| !s.is_empty())
+                && !paths.vscode_home(false).parent()?.is_dir()
+            {
+                return None;
+            }
             if self.detection_paths(host, paths).iter().any(|p| p.is_dir()) {
                 return Some(Available { command: None });
             }
@@ -621,11 +627,11 @@ impl Catalog {
             } else {
                 "/".into()
             };
-            cmd.current_dir(root).arg("--version").stderr(Stdio::null());
-            let version = output(id, "binary", cmd, self.lookup_timeout_ms).await?;
-            return (version.status.success()
-                && is_vscode_version(
-                    &String::from_utf8_lossy(&version.stdout),
+            cmd.current_dir(root).arg("--help").stderr(Stdio::null());
+            let help = output(id, "binary", cmd, self.lookup_timeout_ms).await?;
+            return (help.status.success()
+                && is_vscode_desktop(
+                    &String::from_utf8_lossy(&help.stdout),
                     binary == "code-insiders",
                 ))
             .then_some(Available { command: None });
@@ -755,16 +761,19 @@ async fn output(
     output
 }
 
-fn is_vscode_version(output: &str, insiders: bool) -> bool {
-    static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"^[0-9]+\.[0-9]+\.[0-9]+(-insider)?\r?\n[0-9a-fA-F]{40}\r?\n(x64|arm64|arm|ia32)$",
-        )
-        .unwrap()
+// The remote launcher has the same version output but omits --user-data-dir.
+fn is_vscode_desktop(help: &str, insiders: bool) -> bool {
+    static HEADER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^Visual Studio Code( - Insiders)? [0-9]+\.[0-9]+\.[0-9]+(-insider)?$")
+            .unwrap()
     });
-    VERSION
-        .captures(output.trim())
-        .is_some_and(|parts| parts.get(1).is_some() == insiders)
+    let mut lines = help.lines();
+    let Some(header) = lines.next().and_then(|line| HEADER.captures(line.trim())) else {
+        return false;
+    };
+    header.get(1).is_some() == insiders
+        && header.get(2).is_some() == insiders
+        && lines.any(|line| line.split_whitespace().next() == Some("--user-data-dir"))
 }
 
 async fn run(id: &str, command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {

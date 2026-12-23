@@ -1058,16 +1058,15 @@ function piSetup(
   };
 }
 
-// Both launchers print the version, commit and architecture. A generic
-// executable named "code" is insufficient evidence for creating a new profile.
-function isVSCodeVersion(output: string, insiders: boolean): boolean {
-  const [version, commit, arch, extra] = output.trim().split(/\r?\n/);
-  const pattern = insiders ? /^\d+\.\d+\.\d+-insider$/ : /^\d+\.\d+\.\d+$/;
+// The remote launcher has the same version output but omits --user-data-dir.
+function isVSCodeDesktop(help: string, insiders: boolean): boolean {
+  const [header, ...lines] = help.split(/\r?\n/);
+  const edition = insiders
+    ? /^Visual Studio Code - Insiders \d+\.\d+\.\d+-insider$/
+    : /^Visual Studio Code \d+\.\d+\.\d+$/;
   return (
-    extra === undefined &&
-    pattern.test(version ?? "") &&
-    /^[a-f0-9]{40}$/i.test(commit ?? "") &&
-    /^(x64|arm64|arm|ia32)$/.test(arch ?? "")
+    edition.test(header?.trim() ?? "") &&
+    lines.some((line) => /^\s*--user-data-dir(?:\s|$)/.test(line))
   );
 }
 
@@ -1104,9 +1103,9 @@ function availability(
     result.detectBinary = async (exec) => {
       if (host.probe === "vscode") {
         // cmd.exe searches the working directory before PATH. Never run
-        // a launcher's version probe from the checkout being configured.
-        const version = await exec
-          .exec(binary, ["--version"], {
+        // a launcher's help probe from the checkout being configured.
+        const help = await exec
+          .exec(binary, ["--help"], {
             cwd:
               process.platform === "win32"
                 ? process.env.SystemRoot || "C:\\Windows"
@@ -1115,8 +1114,8 @@ function availability(
           })
           .catch(() => undefined);
         return (
-          version?.exitCode === 0 &&
-          isVSCodeVersion(version.stdout, binary === "code-insiders")
+          help?.exitCode === 0 &&
+          isVSCodeDesktop(help.stdout, binary === "code-insiders")
         );
       }
       if (!(await isExecutableAvailable(exec, binary))) {
@@ -1327,6 +1326,10 @@ export async function detectAgentAvailability(
     // Avoid starting the editor launcher when its profile already exists.
     const editor = hosts[agent.id as keyof typeof hosts]?.probe === "vscode";
     if (editor && agent.detectPaths) {
+      if (process.env.VSCODE_PORTABLE) {
+        const portable = fs.getDirname(getVSCodeHome(fs, false));
+        if (!(await fs.isDirectory(portable))) return { detected: false };
+      }
       for (const path of agent.detectPaths(fs)) {
         if (await fs.isDirectory(path)) return { detected: true };
       }

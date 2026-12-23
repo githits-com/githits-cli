@@ -5810,13 +5810,13 @@ describe("initAction", () => {
       },
     );
 
-    // PATH lookups, Pi fallback probes and two direct editor version checks.
+    // PATH lookups, Pi fallback probes and two direct editor help checks.
     expect(execService.exec).toHaveBeenCalledTimes(25);
     for (const binary of ["code", "code-insiders"]) {
       expect(execService.exec).toHaveBeenCalledWith(
         binary,
-        ["--version"],
-        expect.objectContaining({ cwd: expect.any(String) }),
+        ["--help"],
+        expect.objectContaining({ cwd: "/" }),
       );
     }
     expect(execService.exec).toHaveBeenCalledWith(

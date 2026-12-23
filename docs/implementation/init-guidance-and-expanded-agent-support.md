@@ -48,15 +48,20 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   additional instruction blocks. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
 - VS Code detection checks the editor directory first. If absent, the
-  `code` or `code-insiders` launcher must return the expected edition,
-  commit and architecture in its [version output](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/argv.ts#L559-L561).
+  `code` or `code-insiders` launcher must report the expected desktop edition
+  and list `--user-data-dir` in its help. [Remote launchers](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/server/node/server.cli.ts#L40-L84)
+  omit that option but can print identical version information.
   Follow the [editor's user data resolver](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/userDataPath.ts#L27-L106)
   for `VSCODE_PORTABLE/user-data`, `VSCODE_APPDATA` and Linux
   `XDG_CONFIG_HOME` before platform defaults. The portable directory does
   not identify the edition, so portable setup requires a verified launcher.
   Both editions share one portable removal choice, even without the launcher.
-  Run version probes from outside the checkout to avoid resolving local launchers.
-  Per-launch `--user-data-dir` overrides and named profiles are outside this lookup.
+  Run help probes outside the checkout to avoid resolving local launchers.
+  Skip discovery if the specified portable directory is missing. In mixed
+  installations, [installer builds can ignore the portable variable](https://github.com/microsoft/vscode/blob/25119fd2/src/bootstrap-node.ts#L238-L247).
+  Setup cannot infer that distinction from launcher help. Run setup with
+  `VSCODE_PORTABLE` unset for an installed edition. Per-launch
+  `--user-data-dir` overrides and named profiles are outside this lookup.
 - [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
   uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
   Target the dedicated `mcp_config.json` layout from v3000.3 onwards.

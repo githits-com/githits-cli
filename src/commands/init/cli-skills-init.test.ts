@@ -168,8 +168,8 @@ function assertNoMcpCalls(f: ReturnType<typeof fixture>): void {
     "pnpm bin -g",
     "bun pm bin -g",
     "codex --version",
-    "code --version",
-    "code-insiders --version",
+    "code --help",
+    "code-insiders --help",
   ];
   expect(
     calls.filter(

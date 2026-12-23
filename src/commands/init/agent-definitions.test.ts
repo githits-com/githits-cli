@@ -458,6 +458,42 @@ describe("detection configuration", () => {
     expect(paths).toEqual(["/home/test/.codeium/windsurf"]);
   });
 
+  it("uses Cline and editor overrides with Windows path semantics", async () => {
+    await withTestPlatform("win32", () => {
+      const fs = createPlatformMockFileSystemService("win32");
+      const config = (id: string): string | undefined =>
+        getConfigFileSteps(
+          getAgentSetupConfig(
+            getAgentDefinition(agentDefinitions, id),
+            fs,
+            "user",
+          ),
+        )[0]?.configPath;
+      process.env.CLINE_DIR = "profile";
+      process.env.CLINE_DATA_DIR = " data ";
+      process.env.CLINE_MCP_SETTINGS_PATH = "  ";
+      process.env.VSCODE_APPDATA = "editors";
+      expect(config("cline")).toBe(
+        win32.join(fs.getCwd(), "data", "settings", "cline_mcp_settings.json"),
+      );
+      expect(config("vscode-insiders")).toBe(
+        win32.join(
+          fs.getCwd(),
+          "editors",
+          "Code - Insiders",
+          "User",
+          "mcp.json",
+        ),
+      );
+      process.env.CLINE_MCP_SETTINGS_PATH = "override.json";
+      process.env.VSCODE_PORTABLE = "portable";
+      expect(config("cline")).toBe(win32.join(fs.getCwd(), "override.json"));
+      expect(config("vscode")).toBe(
+        win32.join(fs.getCwd(), "portable", "user-data", "User", "mcp.json"),
+      );
+    });
+  });
+
   it("cline uses ~/.cline/", () => {
     const fs = createMockFileSystemService({
       getHomeDir: mock(() => "/home/test"),
@@ -4811,6 +4847,35 @@ it("keeps unsupported project rows on one 80-column line", () => {
 });
 
 describe("agent availability without MCP probes", () => {
+  it.each([
+    ["Visual Studio Code 1.151.0", "--user-data-dir", true],
+    ["Visual Studio Code 1.151.0", "--folder-uri", false],
+    ["Code - OSS 1.151.0", "--user-data-dir", false],
+    ["Visual Studio Code - Insiders 1.152.0-insider", "--user-data-dir", false],
+  ] as const)(
+    "checks the desktop product and options for %s %s",
+    async (banner, option, expected) => {
+      const exec = createMockExecService({
+        exec: mock(async () => ({
+          exitCode: 0,
+          stdout: `${banner}\r\n  ${option} <dir>\r\n`,
+          stderr: "",
+        })),
+      });
+      const editor = getAgentDefinition(agentDefinitions, "vscode");
+      expect(await editor.detectBinary?.(exec)).toBe(expected);
+      expect(exec.exec).toHaveBeenCalledWith(
+        "code",
+        ["--help"],
+        expect.objectContaining({
+          cwd:
+            process.platform === "win32"
+              ? process.env.SystemRoot || "C:\\Windows"
+              : "/",
+        }),
+      );
+    },
+  );
   for (const detectionMethod of ["binary", "path", "hybrid"] as const) {
     it(`detects ${detectionMethod} availability without resolving setup`, async () => {
       const fs = createMockFileSystemService({
