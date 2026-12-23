@@ -378,9 +378,9 @@ def compare_init(commands):
         app = home if os.name == "nt" else (home / "Library/Application Support"
                                             if sys.platform == "darwin" else home / ".config")
         cursor = home / ".cursor/mcp.json"
-        if os.name != "nt":
-            write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
-            unchanged = compare("--install-agents cursor --no-guidance", tty=True)
+        write(cursor, '{"mcpServers":{"GitHits":{"url":"https://mcp.githits.com"}}}')
+        for tty in ([False] if os.name == "nt" else [False, True]):
+            unchanged = compare("--install-agents cursor --no-guidance", tty=tty)
             assert b"No MCP changes were needed" in unchanged
             assert b"Grok Build (Cursor)" in unchanged and b"/mcps" in unchanged, unchanged
             assert b"grok inspect" in unchanged, unchanged

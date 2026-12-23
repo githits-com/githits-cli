@@ -31,14 +31,14 @@ if the name differs only in capitalization.
 The `cursor` setup target writes `~/.cursor/mcp.json` for the user or
 `.cursor/mcp.json` in a project. Sign in where you use GitHits.
 
-- **Desktop** — Open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
-- **Terminal UI** — Run `grok inspect` in your shell to check the source.
+- On **desktop**, open **Customize > MCPs**, select **GitHits**, and follow the sign-in prompts.
+- In the **terminal UI**, run `grok inspect` in your shell to check the source.
   If GitHits comes from `.cursor/mcp.json`, open `/mcps`, select **GitHits**,
   and press `i` to sign in.
   The [TUI](https://docs.grok.com/build/features/mcp-servers) gives its own
   `config.toml` files priority and can disable Cursor compatibility.
   GitHits setup and removal leave those files alone.
-- **Legacy Cursor CLI** — Run the following commands in your project.
+- For the **legacy Cursor CLI**, run the following commands in your project.
 
 ```sh
 agent mcp login GitHits
