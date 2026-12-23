@@ -80,6 +80,45 @@ describe("compact lifecycle reasons", () => {
     expect(result.text).toEndWith("word... Full reason: --verbose.");
   });
 
+  it("does not treat abbreviations as sentence ends", () => {
+    const words = "word ".repeat(50).trim();
+    const abbreviations = `Use maintained alternatives, e.g. alpha or beta (i.e. the forks), Etc. and CF. gamma vs. delta ${words}`;
+    const fallback = compact(abbreviations);
+    expect(fallback.reason).toEndWith("word...");
+    expect(Array.from(fallback.reason ?? "").length).toBeLessThanOrEqual(
+      CUT_REASON_LIMIT + 3,
+    );
+    // A whole word ending in an abbreviation's letters still ends a sentence.
+    const sentence = compact(`Ask the devs. ${abbreviations}`);
+    expect(sentence.reason).toBe("Ask the devs.");
+  });
+
+  it("does not treat dots inside versions or URLs as sentence ends", () => {
+    const result = compact(
+      `Upgrade to uuid@11.1.1 or v2.0.0, see https://example.com/a.b/c.html for notes ${"word ".repeat(60).trim()}`,
+    );
+    expect(result.reason).toEndWith("word...");
+    expect(result.reason).toContain("https://example.com/a.b/c.html");
+  });
+
+  it("prints exactly the full limit and cuts one character more", () => {
+    const limit = `${"word ".repeat(63)}words`;
+    expect(Array.from(limit).length).toBe(FULL_REASON_LIMIT);
+    expect(compact(limit).truncated).toBeUndefined();
+    expect(compact(limit).reason).toBe(limit);
+    const over = compact(`${limit}s`);
+    expect(over.truncated).toBe(true);
+    expect(over.reason).toBe(`${"word ".repeat(48).trim()}...`);
+  });
+
+  it("prints a long reason without a space in full", () => {
+    const token = "a".repeat(400);
+    const result = compact(token);
+    expect(result.reason).toBe(token);
+    expect(result.truncated).toBeUndefined();
+    expect(result.text).not.toContain("Full reason");
+  });
+
   it("spells the pointer for MCP and keeps the filtered notice", () => {
     const result = compact("word ".repeat(100).trim(), "mcp", true);
     expect(result.text).toEndWith(

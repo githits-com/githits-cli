@@ -789,6 +789,54 @@ mod tests {
             .join(" ")
     }
 
+    /// Mirrors the TypeScript boundary cases for shortened publisher reasons.
+    #[test]
+    fn publisher_reason_cuts_only_at_real_sentence_ends_and_whole_words() {
+        let cut = |reason: &str| {
+            let (text, truncated) = publisher_reason(Some(reason), false);
+            (text.unwrap().into_owned(), truncated)
+        };
+        let words = "word ".repeat(50);
+        let abbreviations = format!(
+            "Use maintained alternatives, e.g. alpha or beta (i.e. the forks), Etc. and CF. gamma vs. delta {}",
+            words.trim()
+        );
+        let (fallback, truncated) = cut(&abbreviations);
+        assert!(truncated && fallback.ends_with("word..."), "{fallback}");
+        assert!(fallback.chars().count() <= 243);
+        // A whole word ending in an abbreviation's letters still ends a sentence.
+        assert_eq!(
+            cut(&format!("Ask the devs. {abbreviations}")).0,
+            "Ask the devs."
+        );
+
+        let (dotted, _) = cut(&format!(
+            "Upgrade to uuid@11.1.1 or v2.0.0, see https://example.com/a.b/c.html for notes {}",
+            "word ".repeat(60).trim()
+        ));
+        assert!(dotted.ends_with("word...") && dotted.contains("https://example.com/a.b/c.html"));
+
+        let limit = format!("{}words", "word ".repeat(63));
+        assert_eq!(limit.chars().count(), 320);
+        assert_eq!(cut(&limit), (limit.clone(), false));
+        assert_eq!(
+            cut(&format!("{limit}s")),
+            (format!("{}...", "word ".repeat(48).trim()), true)
+        );
+
+        let token = "a".repeat(400);
+        assert_eq!(cut(&token), (token.clone(), false));
+
+        // Limits count characters, not bytes or UTF-16 units.
+        let emoji = "😀 ".repeat(200);
+        assert_eq!(
+            cut(emoji.trim()),
+            (format!("{}...", "😀 ".repeat(120).trim()), true)
+        );
+        let emoji_limit = "😀".repeat(318) + " 😀";
+        assert_eq!(cut(&emoji_limit), (emoji_limit.clone(), false));
+    }
+
     /// Mirrors the TypeScript compact lifecycle reason tests.
     #[test]
     fn compact_lifecycle_cuts_only_long_reasons_at_a_boundary_with_an_inline_pointer() {

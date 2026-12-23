@@ -686,8 +686,10 @@ When a new tool lands with both MCP and CLI surfaces:
   characters (`FULL_REASON_LIMIT`, about four wrapped lines) is kept whole; most
   registry deprecation reasons are shorter, and npm's longest common ones (tar,
   glob) are about 240. A longer reason is cut within 240 characters
-  (`CUT_REASON_LIMIT`) at its last sentence end, or else at its last word
-  boundary with `...`, and carries `reasonTruncated: true`; a reason with no
+  (`CUT_REASON_LIMIT`) at its last sentence end (`.`, `!` or `?` before a
+  space, except after the whole words `e.g.`, `i.e.`, `etc.`, `vs.` and `cf.`
+  in any case), or else at its last word boundary with `...`, and carries
+  `reasonTruncated: true`; a reason with no
   space to cut at stays whole. Compact text ends a shortened reason's line with
   `Full reason: --verbose.` (MCP `verbose=true`). Retained warnings keep
   their classification and reason once, without guessed native kinds or a second

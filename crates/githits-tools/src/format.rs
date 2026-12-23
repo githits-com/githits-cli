@@ -354,7 +354,7 @@ fn shorten_reason(normalized: &str) -> Option<String> {
     let (mut sentence, mut word) = (None, None);
     for index in boundaries {
         word = Some(index);
-        if matches!(characters[index - 1], '.' | '!' | '?') {
+        if ends_sentence(&characters[..index]) {
             sentence = Some(index);
         }
     }
@@ -364,6 +364,26 @@ fn shorten_reason(normalized: &str) -> Option<String> {
     let head: String = characters[..word?].iter().collect();
     let head = head.trim_end_matches([' ', ',', ';', ':', '-']);
     Some(format!("{head}..."))
+}
+
+/// Abbreviations whose final period does not end a sentence.
+const ABBREVIATIONS: [&str; 5] = ["e.g.", "i.e.", "etc.", "vs.", "cf."];
+
+/// Whether `head`, the text before a space, ends a sentence.
+fn ends_sentence(head: &[char]) -> bool {
+    if !matches!(head.last(), Some('.' | '!' | '?')) {
+        return false;
+    }
+    let start = head
+        .iter()
+        .rposition(|&c| c == ' ')
+        .map_or(0, |space| space + 1);
+    let word: String = head[start..]
+        .iter()
+        .skip_while(|c| !c.is_alphabetic())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    !ABBREVIATIONS.contains(&word.as_str())
 }
 
 fn publisher_replacement<'a>(

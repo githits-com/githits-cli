@@ -153,7 +153,7 @@ export function shortenReason(normalized: string): string | undefined {
   for (let index = 1; index <= CUT_REASON_LIMIT; index++) {
     if (characters[index] !== " ") continue;
     word = index;
-    if (/[.!?]/.test(characters[index - 1] ?? "")) sentence = index;
+    if (endsSentence(characters.slice(0, index).join(""))) sentence = index;
   }
   if (sentence > 0) return characters.slice(0, sentence).join("");
   if (word < 0) return undefined;
@@ -162,6 +162,19 @@ export function shortenReason(normalized: string): string | undefined {
     .join("")
     .replace(/[\s,;:-]+$/u, "");
   return `${head}...`;
+}
+
+/** Abbreviations whose final period does not end a sentence. */
+const ABBREVIATIONS = new Set(["e.g.", "i.e.", "etc.", "vs.", "cf."]);
+
+/** Whether `head`, the text before a space, ends a sentence. */
+function endsSentence(head: string): boolean {
+  if (!/[.!?]$/.test(head)) return false;
+  const word = head
+    .slice(head.lastIndexOf(" ") + 1)
+    .replace(/^[^\p{L}]+/u, "")
+    .toLowerCase();
+  return !ABBREVIATIONS.has(word);
 }
 
 /** Inline pointer after a shortened reason, in the surface's own spelling. */
