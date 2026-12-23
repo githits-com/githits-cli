@@ -166,7 +166,7 @@ def compare_init_paths(commands):
             assert json.loads(portable.read_text())["servers"]["GitHits"]["type"] == "stdio"
             code.unlink()
             removed = run("uninstall", "--yes", "--keep-guidance")
-            assert b"VS Code portable" in removed, removed
+            assert b"portable" in removed and b"mcp.json" in removed, removed
             assert not portable.exists() or "GitHits" not in portable.read_text()
             del env["VSCODE_PORTABLE"], env["VSCODE_APPDATA"]
 
