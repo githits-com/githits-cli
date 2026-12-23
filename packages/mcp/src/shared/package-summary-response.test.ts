@@ -1414,6 +1414,42 @@ it.each([
   },
 );
 
+it("wraps a capped overview lookup and its note without splitting IDs", () => {
+  const fixture = happyFixture();
+  fixture.security = {
+    vulnerabilityCount: 0,
+    assessmentComplete: false,
+    assessmentStatus: "UNKNOWN",
+    coverageGaps: [
+      "-GHSA-dash",
+      "CVE-2026-100001",
+      "CVE-2026-100002",
+      "CVE-2026-100003",
+    ].map((advisoryId) => ({
+      advisoryId,
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      message: "The fix status is uncertain.",
+      nextStep: "Check affected releases or patch history.",
+    })),
+  };
+  const lines = formatPackageSummaryTerminal(fixture, {
+    surface: "cli",
+    terminalWidth: 40,
+  }).split("\n");
+  const row = lines.indexOf("4 unresolved advisory checks");
+  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+  expect(lines.slice(row + 1, row + 7)).toEqual([
+    "Fix status uncertain. Check affected",
+    "releases or patch history.",
+    "Details: githits vulns -- -GHSA-dash",
+    "CVE-2026-100001 CVE-2026-100002",
+    "1 advisory not shown; --verbose lists",
+    "all 4.",
+  ]);
+  expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+});
+
 it("shows security support near the selected identity even for a supported release", () => {
   const summary = happyFixture();
   const upstreamSupport = {

@@ -904,6 +904,37 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     },
   );
 
+  it("wraps a capped lookup and its note without splitting IDs", () => {
+    const ids = [
+      "-GHSA-dash",
+      "CVE-2026-100001",
+      "CVE-2026-100002",
+      "CVE-2026-100003",
+    ];
+    const report = zeroVulnsFixture();
+    report.security!.coverageGaps = ids.map((advisoryId) => ({
+      check: "shipped_components",
+      reason: "diverged_git_fix_boundary",
+      message: "The fix status is uncertain.",
+      nextStep: "Check affected releases or patch history.",
+      advisoryId,
+    }));
+    const lines = formatPackageVulnerabilitiesTerminal(report, {
+      terminalWidth: 40,
+    }).split("\n");
+    const row = lines.indexOf("4 unresolved advisory checks");
+    // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+    expect(lines.slice(row + 1, row + 7)).toEqual([
+      "  Fix status uncertain. Check affected",
+      "  releases or patch history.",
+      "  Details: githits vulns -- -GHSA-dash",
+      "  CVE-2026-100001 CVE-2026-100002",
+      "  1 advisory not shown; --verbose lists",
+      "  all 4.",
+    ]);
+    expect(lines.join("\n")).not.toContain("CVE-2026-100003");
+  });
+
   it("shows a report-wide gap without an advisory-check heading", () => {
     const report = zeroVulnsFixture();
     report.security!.coverageGaps = [

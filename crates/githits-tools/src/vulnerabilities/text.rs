@@ -2063,6 +2063,25 @@ mod tests {
     }
 
     #[test]
+    fn capped_lookup_keeps_the_separator_for_a_leading_dash_id() {
+        let gaps = ["-GHSA-dash", "CVE-1", "CVE-2", "CVE-3"].map(|id| VulnerabilityCoverageGap {
+            check: "shipped_components".into(),
+            reason: "diverged_git_fix_boundary".into(),
+            message: "The fix status is uncertain.".into(),
+            next_step: "Check affected releases or patch history.".into(),
+            retry_at: None,
+            advisory_id: Some(id.into()),
+        });
+        assert_eq!(
+            compact_coverage_gaps(&gaps, true)[2..],
+            [
+                "  Details: githits vulns -- -GHSA-dash CVE-1 CVE-2",
+                "  1 advisory not shown; --verbose lists all 4.",
+            ]
+        );
+    }
+
+    #[test]
     fn compact_retry_guidance_distinguishes_different_utc_dates() {
         let gaps = ["2026-12-10T00:15:00+02:00", "2026-12-11T00:15:00+02:00"].map(|retry_at| {
             VulnerabilityCoverageGap {

@@ -853,3 +853,51 @@ it.each([
     );
   },
 );
+
+it("wraps a capped batch lookup and its note without splitting IDs", async () => {
+  const ids = [
+    "-GHSA-dash",
+    "CVE-2026-100001",
+    "CVE-2026-100002",
+    "CVE-2026-100003",
+  ];
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "unknown",
+          assessmentComplete: false,
+          assessmentReasons: [],
+          coverageGaps: ids.map((advisoryId) => ({
+            reason: "diverged_git_fix_boundary",
+            message: "The fix status is uncertain.",
+            nextStep: "Check affected releases or patch history.",
+            advisoryId,
+          })),
+          affectedVulnerabilityCount: 0,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: [],
+          findings: [],
+        },
+      },
+    ],
+  });
+  const lines = (
+    await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:demo@1.0.0"], { verbose: false }),
+      { surface: "cli", width: 40 },
+    )
+  ).output.split("\n");
+  const row = lines.indexOf("  4 unresolved advisory checks");
+  // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+  expect(lines.slice(row + 1)).toEqual([
+    "    Fix status uncertain. Check affected",
+    "    releases or patch history.",
+    "    Details: githits vulns -- -GHSA-dash",
+    "    CVE-2026-100001 CVE-2026-100002",
+    "    1 advisory not shown; --verbose",
+    "    lists all 4.",
+  ]);
+});

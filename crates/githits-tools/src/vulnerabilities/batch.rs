@@ -738,6 +738,65 @@ mod tests {
         }
     }
 
+    /// Mirrors the TypeScript test: a narrow capped lookup wraps between IDs.
+    #[tokio::test]
+    async fn narrow_capped_lookup_wraps_between_ids_and_keeps_the_separator() {
+        let ids = [
+            "-GHSA-dash",
+            "CVE-2026-100001",
+            "CVE-2026-100002",
+            "CVE-2026-100003",
+        ];
+        let gaps = ids
+            .iter()
+            .map(|id| {
+                json!({"check": "shipped_components", "reason": "diverged_git_fix_boundary",
+                    "message": "The fix status is uncertain.",
+                    "next_step": "Check affected releases or patch history.",
+                    "retry_at": null, "advisory_id": id})
+            })
+            .collect::<Vec<_>>();
+        let row = json!({
+            "version": "1.0.0", "assessment_status": "unknown", "assessment_reasons": [],
+            "assessment_complete": false, "coverage_gaps": gaps,
+            "affected_vulnerability_count": 0, "unknown_vulnerability_count": 0,
+            "non_affecting_vulnerability_count": 0, "upgrade_paths": [], "findings": [],
+            "upgrade_guidance": null, "bundled": {"groups": []}
+        });
+        let api = Fixture(json!({"results": [row]}));
+        let specs = ["npm:demo@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        let options = VulnerabilityTextOptions {
+            syntax: VulnerabilitySyntax::Cli,
+            verbose: false,
+            color: false,
+            width: 40,
+        };
+        let text = outcome.text(options, |_| String::new());
+        let lines: Vec<_> = text.lines().collect();
+        let row = lines
+            .iter()
+            .position(|line| *line == "  4 unresolved advisory checks")
+            .unwrap_or_else(|| panic!("{text}"));
+        // A leading-dash ID keeps the `--` separator; wrapping breaks only between words.
+        assert_eq!(
+            lines[row + 1..],
+            [
+                "    Fix status uncertain. Check affected",
+                "    releases or patch history.",
+                "    Details: githits vulns -- -GHSA-dash",
+                "    CVE-2026-100001 CVE-2026-100002",
+                "    1 advisory not shown; --verbose",
+                "    lists all 4.",
+            ],
+            "{text}"
+        );
+    }
+
     /// Mirrors the TypeScript test: only a single qualifying candidate names the review target.
     #[tokio::test]
     async fn keeps_the_bundled_review_target_open_unless_exactly_one_candidate_qualifies() {
