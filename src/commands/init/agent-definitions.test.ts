@@ -32,6 +32,14 @@ import {
 
 import { getCliCheckStatus } from "./setup-handlers.js";
 
+import { isolateInitHomes } from "./test-helpers.js";
+
+let restoreHomes: () => void;
+beforeEach(() => {
+  restoreHomes = isolateInitHomes();
+});
+afterEach(() => restoreHomes());
+
 const REMOTE_MCP_URL = "https://mcp.githits.com";
 
 interface RemoteConfigCase {
@@ -2284,16 +2292,6 @@ describe("detectAgents", () => {
 });
 
 describe("scanAgents", () => {
-  let originalCodexHome: string | undefined;
-  beforeEach(() => {
-    originalCodexHome = process.env.CODEX_HOME;
-    delete process.env.CODEX_HOME;
-  });
-  afterEach(() => {
-    if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
-    else process.env.CODEX_HOME = originalCodexHome;
-  });
-
   function createPathOnlyAgent(id: string): AgentDefinition {
     return {
       id,

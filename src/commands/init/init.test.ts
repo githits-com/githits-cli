@@ -68,6 +68,7 @@ import {
   initUninstallAction,
   registerInitCommand,
 } from "./init.js";
+import { isolateInitHomes } from "./test-helpers.js";
 
 const CLAUDE_USER_CONFIG_PATH = "/home/test/.claude.json";
 const CLAUDE_USER_CONFIG = JSON.stringify({
@@ -98,14 +99,10 @@ let logSpy: ReturnType<typeof spyOn>;
 let errorSpy: ReturnType<typeof spyOn>;
 let originalExitCode: string | number | null | undefined;
 let originalPlatform: NodeJS.Platform;
-let originalGeminiCliHome: string | undefined;
-let inheritedCodexHome: string | undefined;
+let restoreHomes: () => void;
 
 beforeEach(() => {
-  inheritedCodexHome = process.env.CODEX_HOME;
-  delete process.env.CODEX_HOME;
-  originalGeminiCliHome = process.env.GEMINI_CLI_HOME;
-  delete process.env.GEMINI_CLI_HOME;
+  restoreHomes = isolateInitHomes();
   originalExitCode = process.exitCode;
   process.exitCode = 0;
   originalPlatform = process.platform;
@@ -120,13 +117,7 @@ beforeEach(() => {
 afterEach(() => {
   logSpy.mockRestore();
   errorSpy.mockRestore();
-  if (inheritedCodexHome === undefined) delete process.env.CODEX_HOME;
-  else process.env.CODEX_HOME = inheritedCodexHome;
-  if (originalGeminiCliHome === undefined) {
-    delete process.env.GEMINI_CLI_HOME;
-  } else {
-    process.env.GEMINI_CLI_HOME = originalGeminiCliHome;
-  }
+  restoreHomes();
   process.exitCode = originalExitCode;
   Object.defineProperty(process, "platform", {
     configurable: true,
