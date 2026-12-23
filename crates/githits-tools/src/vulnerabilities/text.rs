@@ -2267,6 +2267,7 @@ mod tests {
             ("CVE-2024-1000\u{1D7D9} — The range is invalid.", false),
             ("\u{1D7D9}CVE-2024-1000 — The range is invalid.", false),
             ("\u{1F600}CVE-2024-1000 — The range is invalid.", true),
+            ("CVE-2024-1000\u{345} — The range is invalid.", false),
         ] {
             assert_eq!(
                 mentions_advisory_id(message, "CVE-2024-1000"),

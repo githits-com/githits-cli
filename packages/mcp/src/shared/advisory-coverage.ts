@@ -40,7 +40,8 @@ function lookupLines(
   ];
 }
 
-const ID_CHARACTER = /[\p{L}\p{N}_-]/u;
+// Alphabetic or numeric, matching Rust's `char::is_alphanumeric`.
+const ID_CHARACTER = /[\p{Alphabetic}\p{N}_-]/u;
 
 /**
  * Whether `text` names advisory `id` as a whole ID: no letter, digit, `-` or

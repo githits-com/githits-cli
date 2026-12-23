@@ -166,6 +166,7 @@ describe("advisory naming", () => {
     [`${id}\u{1D7D9} — The range is invalid.`, false],
     [`\u{1D7D9}${id} — The range is invalid.`, false],
     [`\u{1F600}${id} — The range is invalid.`, true],
+    [`${id}\u0345 — The range is invalid.`, false],
   ])(
     "names the advisory beside %p unless it is already named",
     (message, named) => {
