@@ -788,6 +788,34 @@ describe("ordinary package and Related output", () => {
     expect(text.match(/remains unresolved/g)).toHaveLength(2);
     security.coverageGaps = [];
     expect(render()).toContain("      Check incomplete.");
+    // A grouped gap whose advisories are all affected is left out of the
+    // undecided checks but still explains the incomplete row.
+    security.coverageGaps = [
+      {
+        check: "shipped_components",
+        reason: "diverged_git_fix_boundary",
+        message: "Go advisories need release evidence.",
+        nextStep: "Check the Go release notes.",
+        progress: "STOPPED",
+        advisoryCount: 1,
+        advisoryIds: ["GHSA-package"],
+      },
+    ];
+    for (const surface of ["cli", "mcp"] as const) {
+      const grouped = formatPackageVulnerabilitiesTerminal(report, {
+        verbose: true,
+        terminalWidth: 200,
+        surface,
+      });
+      expect(
+        grouped.match(
+          /Check incomplete: Go advisories need release evidence\. Check the Go release notes\./g,
+        ),
+        surface,
+      ).toHaveLength(2);
+      expect(grouped.match(/need release evidence/g), surface).toHaveLength(2);
+      expect(grouped, surface).not.toContain("      Check incomplete.\n");
+    }
   });
   it("groups upstream outcomes across artifacts and keeps dates, gaps and package checks distinct", () => {
     const report = fixture();

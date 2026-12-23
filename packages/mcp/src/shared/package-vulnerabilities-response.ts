@@ -1235,12 +1235,13 @@ export interface FormatVulnerabilitiesTerminalOptions {
 /**
  * Advisories the report already gives as affected: settled direct findings
  * and bundled advisory groups. The service reads every page before
- * formatting. A direct finding whose check is incomplete keeps its gap,
+ * formatting, and for a scope or severity filter also the unfiltered
+ * settled IDs. A direct finding whose check is incomplete keeps its gap,
  * which carries the reason. A bundled row shows its own gap's reason in
  * verbose text.
  */
 function affectedAdvisoryIds(report: VulnerabilityReport): Set<string> {
-  const ids = new Set<string>();
+  const ids = new Set<string>(report.security?.settledAffectedIds);
   for (const row of report.security?.vulnerabilities ?? []) {
     const affected =
       row.relationship !== "RELATED" &&
@@ -2375,7 +2376,12 @@ function formatBundledArtifacts(
       // An affected advisory whose check is incomplete takes its reason from
       // the gap about the same advisory; a complete one is settled.
       if (advisory.assessmentComplete === false) {
-        const gap = gaps.find((entry) => entry.advisoryId === id);
+        // Every gap counts here, including one left out of the undecided
+        // list because all of its advisories are affected. A gap about this
+        // advisory alone comes before a grouped one.
+        const gap =
+          gaps.find((entry) => entry.advisoryId === id) ??
+          gaps.find((entry) => entry.advisoryIds?.includes(id));
         lines.push(
           gap
             ? `      Check incomplete: ${sanitizeProse(gap.message)} ${sanitizeProse(gap.nextStep)}`

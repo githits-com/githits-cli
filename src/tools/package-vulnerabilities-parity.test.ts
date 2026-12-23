@@ -2562,3 +2562,149 @@ it("names only undecided gap IDs, after every page of findings, on both surfaces
     }
   }
 });
+
+it.each([
+  ["scope", { scope: "unknown" }, { advisory_scope: "unknown" }],
+  ["severity", { severity: "high" }, { min_severity: "high" }],
+] as const)(
+  "leaves settled affected IDs out of undecided checks behind a %s filter on both surfaces",
+  async (_filter, cliFilter, mcpFilter) => {
+    const emptyPage = {
+      entries: [],
+      pageInfo: { hasNextPage: false, endCursor: null, totalCount: 0 },
+    };
+    const gap = (
+      message: string,
+      advisoryIds: string[],
+      advisoryId: string | null = null,
+    ) => ({
+      check: "repository_release",
+      reason: "disputed_release",
+      message,
+      nextStep: "Check the release notes.",
+      retryAt: null,
+      progress: "STOPPED",
+      advisoryId,
+      advisoryCount: advisoryId ? null : advisoryIds.length,
+      advisoryIds,
+      component: null,
+      componentVersion: null,
+      platform: null,
+      divergedFixBoundary: null,
+    });
+    const queries: string[] = [];
+    const fetchFn = mock(async (_input: unknown, init?: RequestInit) => {
+      const { query } = JSON.parse(String(init?.body));
+      queries.push(query);
+      return Response.json({
+        data: {
+          // The filtered listing shows neither settled affected advisory.
+          packageVulnerabilities: {
+            package: { registry: "NPM", name: "example", version: "1.0.0" },
+            security: {
+              assessmentStatus: "AFFECTED",
+              assessmentReasons: [],
+              assessmentComplete: false,
+              unknownVulnerabilityCount: 1,
+              affectedVulnerabilityCount: 2,
+              nonAffectingVulnerabilityCount: 0,
+              allVulnerabilityCount: 3,
+              currentVersionAffected: true,
+              upgradePaths: [],
+              corpusChecks: [],
+              coverageGaps: [
+                gap("3 advisories dispute this release.", [
+                  "CVE-2030-0600",
+                  "CVE-2030-0601",
+                  "CVE-2030-0602",
+                ]),
+                gap(
+                  "1 advisory disputes this release.",
+                  ["CVE-2030-0600"],
+                  "CVE-2030-0600",
+                ),
+              ],
+              componentCoverage: [],
+              bundledAdvisoryGroups: [],
+              bundledUpgradeGuidance: null,
+              regularAffected: { pageInfo: { totalCount: 1 } },
+              advisories: emptyPage,
+              related: emptyPage,
+            },
+          },
+          ...(query.includes("settled:")
+            ? {
+                settled: {
+                  security: {
+                    bundledAdvisoryGroups: [
+                      {
+                        componentAdvisories: [{ advisoryId: "CVE-2030-0601" }],
+                      },
+                    ],
+                    settledAffected: {
+                      entries: [
+                        {
+                          osvId: "GHSA-0600",
+                          aliases: ["CVE-2030-0600"],
+                          duplicateIds: [],
+                          assessmentComplete: true,
+                        },
+                      ],
+                      pageInfo: {
+                        hasNextPage: false,
+                        endCursor: null,
+                        totalCount: 1,
+                      },
+                    },
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+    });
+    const service = new PackageIntelligenceServiceImpl(
+      "https://example.test/graphql",
+      createMockTokenProvider(),
+      fetchFn as unknown as typeof fetch,
+    );
+    const target = "npm:example@1.0.0";
+    for (const verbose of [false, true]) {
+      const writes: string[] = [];
+      const spy = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+        writes.push(String(chunk));
+        return true;
+      });
+      const previousExitCode = process.exitCode ?? 0;
+      try {
+        await pkgVulnsAction(
+          target,
+          { verbose, ...cliFilter },
+          cliDeps({ packageIntelligenceService: service }),
+        );
+      } finally {
+        spy.mockRestore();
+        process.exitCode = previousExitCode;
+      }
+      const mcp = await createParityMcpTool("pkg_vulns", {
+        packageIntelligenceService: service,
+      }).handler({ target, verbose, ...mcpFilter }, {});
+      for (const [surface, output] of [
+        ["cli", writes.join("")],
+        ["mcp", mcp.content[0]?.text ?? ""],
+      ] as const) {
+        const text = stripVTControlCharacters(output);
+        const label = `${surface} verbose=${verbose}`;
+        expect(text, label).toContain("3 advisories dispute this release.");
+        expect(text, label).toContain("CVE-2030-0602");
+        expect(text, label).not.toMatch(/CVE-2030-060[01]/);
+        expect(text, label).not.toContain("1 advisory disputes this release.");
+      }
+    }
+    expect(queries.length).toBeGreaterThan(0);
+    for (const query of queries)
+      expect(query).toContain(
+        "settled: packageVulnerabilities(registry: $registry, name: $name, version: $version, deduplicate: true)",
+      );
+  },
+);
