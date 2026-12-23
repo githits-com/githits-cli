@@ -48,6 +48,7 @@ import { toPkgseerRegistryLowercase } from "@githits/core-internal";
 import {
   type CorpusEvidence,
   corpusEvidence,
+  formatClock,
   formatCorpusChecks,
 } from "./advisory-corpus.js";
 import {
@@ -1333,10 +1334,10 @@ export function formatPackageVulnerabilitiesTerminal(
         .join("\n")
     : undefined;
   const directRows = payload.advisories ?? [];
-  const visible = visibleAdvisories(directRows, verbose, surface);
+  const visible = visibleAdvisories(directRows, verbose);
   const notices: string[] = [];
   const hidden = directRows
-    .slice(visible.length)
+    .filter((row) => !visible.includes(row))
     .filter((row) => reviewedFixNotice(row.assessmentReasons));
   if (
     hidden.length ||
@@ -1599,9 +1600,7 @@ export function formatPackageVulnerabilitiesTerminal(
   if (upstream) blocks.push(upstream);
   if (assessmentNotice) blocks.push(assessmentNotice);
 
-  if (directBlock) blocks.push(directBlock);
-  if (bundledBlock) blocks.push(bundledBlock.text);
-
+  let actionBlock: string | undefined;
   const upgradeFooter = formatUpgradeFooter(payload.upgradePaths);
   if (
     upgradeFooter ||
@@ -1631,8 +1630,14 @@ export function formatPackageVulnerabilitiesTerminal(
         : undefined,
       upgradeReviewAction(payload, surface, bundledBlock?.reviewTarget),
     ].filter(Boolean);
-    if (actions.length) blocks.push(actions.join("\n"));
+    if (actions.length) actionBlock = actions.join("\n");
   }
+  // The fix and its review lead the findings; bundled guidance keeps them
+  // after the bundled block that names their target.
+  if (actionBlock && !bundledBlock) blocks.push(actionBlock);
+  if (directBlock) blocks.push(directBlock);
+  if (bundledBlock) blocks.push(bundledBlock.text);
+  if (actionBlock && bundledBlock) blocks.push(actionBlock);
   if (relatedBlock) blocks.push(relatedBlock);
   if (transitiveBlock) blocks.push(transitiveBlock);
   if (publicationsBlock) blocks.push(publicationsBlock);
@@ -2965,14 +2970,41 @@ function formatBreakdownParts(
 // Advisory rendering
 // --------------------------------------------------------------------
 
-function visibleAdvisories(
-  advisories: LeanAdvisory[],
+/** Compact text keeps full finding blocks for up to this many findings. */
+export const FULL_FINDING_LIMIT = 3;
+/** Compact finding rows shown before the rest move to verbose output. */
+export const COMPACT_FINDING_CAP = 10;
+
+/** Whether compact text attaches analysis rows that change the outcome. */
+function explainsOutcome(advisory: LeanAdvisory): boolean {
+  return findingAnalysisRows(advisory.analysis, { verbose: false }).length > 0;
+}
+
+/**
+ * Findings compact text shows, in their sorted order: the first
+ * {@link COMPACT_FINDING_CAP} plus every finding whose analysis changes the
+ * outcome, which a cap never hides. Verbose shows every finding.
+ */
+function visibleAdvisories<T extends LeanAdvisory>(
+  advisories: readonly T[],
   verbose: boolean,
+): T[] {
+  return verbose || advisories.length <= COMPACT_FINDING_CAP
+    ? [...advisories]
+    : advisories.filter(
+        (advisory, index) =>
+          index < COMPACT_FINDING_CAP || explainsOutcome(advisory),
+      );
+}
+
+/** Says how many findings a compact list leaves to verbose output. */
+function hiddenFindingsLine(
+  hidden: number,
+  total: number,
   surface: VulnerabilitiesTextSurface,
-): LeanAdvisory[] {
-  return verbose || surface === "cli"
-    ? advisories
-    : advisories.slice(0, DEFAULT_ADVISORY_CAP);
+): string {
+  const flag = surface === "mcp" ? "verbose=true" : "--verbose";
+  return `${hidden} ${hidden === 1 ? "advisory" : "advisories"} not shown; ${flag} lists all ${total}.`;
 }
 
 function formatAdvisoryList(
@@ -2985,11 +3017,28 @@ function formatAdvisoryList(
   publicationLinks: AdvisoryPublicationLinks,
   releaseCheck = false,
 ): string {
-  const renderedAdvisories = visibleAdvisories(advisories, verbose, surface);
+  // Many findings become one row each: headline with fix, then title.
+  const rows = !verbose && advisories.length > FULL_FINDING_LIMIT;
+  const renderedAdvisories = visibleAdvisories(advisories, verbose);
   const labelWidth = Math.max(
     ...renderedAdvisories.map((a) => severityColumnLabel(a).length),
   );
   const lines: string[] = [];
+  const shared = verbose
+    ? sharedEvidenceContext(renderedAdvisories)
+    : undefined;
+  if (shared)
+    lines.push(
+      "Evidence below shares this repository check unless it names its own:",
+      ...shared.flatMap((line) =>
+        wrapTerminalProse(
+          `  ${line}`,
+          normaliseTerminalWidth(terminalWidth),
+          "    ",
+        ),
+      ),
+      "",
+    );
   for (const advisory of renderedAdvisories) {
     const concise =
       releaseCheck &&
@@ -3006,15 +3055,18 @@ function formatAdvisoryList(
         terminalWidth,
         publicationLinks,
         concise,
+        rows,
+        shared,
       ),
     );
-    lines.push("");
+    if (!rows) lines.push("");
   }
   const hidden = advisories.length - renderedAdvisories.length;
   if (hidden > 0) {
+    if (rows) lines.push("");
     lines.push(
       ...wrapFreeText(
-        formatAdvisoryCapHint(hidden, surface),
+        hiddenFindingsLine(hidden, advisories.length, surface),
         normaliseTerminalWidth(terminalWidth),
       ).map((line) => dim(line, useColors)),
     );
@@ -3036,7 +3088,23 @@ function citedAdvisoryLines(
   terminalWidth: number | undefined,
   links: AdvisoryPublicationLinks,
   concise: boolean,
+  row = false,
+  sharedEvidence?: readonly string[],
 ): string[] {
+  // A row is located by its ID; its publications stay in verbose output.
+  if (row)
+    return formatAdvisoryLines(
+      advisory,
+      labelWidth,
+      verbose,
+      useColors,
+      rangeLimit,
+      surface,
+      terminalWidth,
+      "",
+      concise,
+      true,
+    );
   const primary =
     concise && !verbose && advisory.id
       ? primaryPublication(advisory.id, advisory.advisoryPublications)
@@ -3051,6 +3119,8 @@ function citedAdvisoryLines(
     terminalWidth,
     primary ? "" : links.references(advisory.id, advisory.advisoryPublications),
     concise,
+    false,
+    sharedEvidence,
   );
   if (primary) {
     const alias =
@@ -3069,40 +3139,58 @@ function citedAdvisoryLines(
   return lines;
 }
 
-/** Batch findings reuse the report's advisory blocks and publication links. */
+/**
+ * Batch findings reuse the report's layout: full blocks for a few findings,
+ * otherwise capped rows, with a line naming how many stay in verbose output.
+ */
 export function formatAdvisoryBlocks(
   rows: readonly { advisory: LeanAdvisory; concise: boolean }[],
   verbose: boolean,
   surface: VulnerabilitiesTextSurface,
   terminalWidth: number,
   links: AdvisoryPublicationLinks,
-): string[][] {
-  const labelWidth = Math.max(
-    0,
-    ...rows.map(({ advisory }) => severityColumnLabel(advisory).length),
-  );
-  const rangeLimit = resolveAffectedRangesLimit(terminalWidth);
-  return rows.map(({ advisory, concise }) =>
-    citedAdvisoryLines(
-      advisory,
-      labelWidth,
+): {
+  rows: boolean;
+  blocks: { index: number; lines: string[] }[];
+  hidden?: string;
+} {
+  const compactRows = !verbose && rows.length > FULL_FINDING_LIMIT;
+  const shown = new Set(
+    visibleAdvisories(
+      rows.map(({ advisory }) => advisory),
       verbose,
-      false,
-      rangeLimit,
-      surface,
-      terminalWidth,
-      links,
-      concise,
     ),
   );
-}
-
-function formatAdvisoryCapHint(
-  hidden: number,
-  surface: VulnerabilitiesTextSurface,
-): string {
-  const hint = surface === "mcp" ? "use verbose=true or format=json" : "use -v";
-  return `... (+${hidden} more; ${hint})`;
+  const visible = rows.flatMap((row, index) =>
+    shown.has(row.advisory) ? [{ ...row, index }] : [],
+  );
+  const labelWidth = Math.max(
+    0,
+    ...visible.map(({ advisory }) => severityColumnLabel(advisory).length),
+  );
+  const rangeLimit = resolveAffectedRangesLimit(terminalWidth);
+  const hidden = rows.length - visible.length;
+  return {
+    rows: compactRows,
+    blocks: visible.map(({ advisory, concise, index }) => ({
+      index,
+      lines: citedAdvisoryLines(
+        advisory,
+        labelWidth,
+        verbose,
+        false,
+        rangeLimit,
+        surface,
+        terminalWidth,
+        links,
+        concise,
+        compactRows,
+      ),
+    })),
+    ...(hidden > 0
+      ? { hidden: hiddenFindingsLine(hidden, rows.length, surface) }
+      : {}),
+  };
 }
 
 function severityColumnLabel(advisory: LeanAdvisory): string {
@@ -3166,6 +3254,8 @@ function formatAdvisoryLines(
   terminalWidth: number | undefined,
   publications: string,
   concise: boolean,
+  row = false,
+  sharedEvidence?: readonly string[],
 ): string[] {
   const rawLabel = severityColumnLabel(advisory);
   const padded = rawLabel.padEnd(labelWidth);
@@ -3189,13 +3279,38 @@ function formatAdvisoryLines(
     }
     parts.push(aliases.join(", "));
   }
-  if (!concise && assessment !== undefined)
+  // Rows mark only findings that do not affect this version.
+  if (
+    !concise &&
+    assessment !== undefined &&
+    !(row && assessment === "affects this version")
+  )
     parts.push(`[${sanitizeIdentity(assessment)}]`);
   if (advisory.withdrawnAt) parts.push("[withdrawn]");
-  if (!concise && advisory.publishedAt)
+  if (!concise && !row && advisory.publishedAt)
     parts.push(sanitizeIdentity(advisory.publishedAt));
+  const fixedIn = advisory.fixedIn?.map(sanitizeIdentity) ?? [];
+  const width = normaliseTerminalWidth(terminalWidth);
+  let headline = `  ${parts.join("  ")}`;
+  // A row carries its fix on the headline when it fits.
+  let rowFix = false;
+  if (row) {
+    const fix = fixedIn.length
+      ? `fixed in ${fixedIn.join(", ")}`
+      : advisory.fixEvidence === "not_reported"
+        ? advisory.matchedAffectedVersionRanges?.some((range) =>
+            /<\s*\d/.test(range),
+          )
+          ? "no fix reported (upper bound only)"
+          : "no fix reported"
+        : undefined;
+    if (fix && measureTerminalWidth(`${headline}  ${fix}`) <= width) {
+      headline += `  ${fix}`;
+      rowFix = true;
+    }
+  }
 
-  const lines = [`  ${parts.join("  ")}`];
+  const lines = [headline];
   // Titles always get their own row so a list scans the same at any width.
   const summary = sanitizeProse(advisory.summary ?? "");
   if (summary)
@@ -3235,7 +3350,6 @@ function formatAdvisoryLines(
   // Detail rows hang under the headline; wrapped values align with the
   // value column. Lists keep each item whole; free text wraps by word.
   const detailWidth = verbose ? 12 : 8;
-  const width = normaliseTerminalWidth(terminalWidth);
   const prefix = (label: string) => `    ${label.padEnd(detailWidth)} `;
   const pushRow = (label: string, value: string) => {
     lines.push(
@@ -3262,10 +3376,12 @@ function formatAdvisoryLines(
     pushRow("reason", reasons);
   }
   const showMatch =
+    !row &&
     concise &&
     !!advisory.matchedAffectedVersionRanges?.length &&
     !advisory.affectedVersionRangesTruncated;
   if (
+    !row &&
     !showMatch &&
     advisory.affectedRanges &&
     advisory.affectedRanges.length > 0
@@ -3289,6 +3405,7 @@ function formatAdvisoryLines(
   }
   const matched = advisory.matchedAffectedVersionRanges;
   if (
+    !row &&
     formatAdvisoryAssessment(
       advisory.assessmentStatus,
       advisory.affectsInspectedVersion,
@@ -3316,9 +3433,11 @@ function formatAdvisoryLines(
       ),
     );
   }
-  if (advisory.fixedIn && advisory.fixedIn.length > 0) {
-    const fixes = advisory.fixedIn.map(sanitizeIdentity);
-    fixes.push(`${fixes.pop()} (source-reported)`);
+  if (rowFix) {
+    // The headline already names the fix.
+  } else if (fixedIn.length > 0) {
+    const fixes = [...fixedIn];
+    if (!row) fixes.push(`${fixes.pop()} (source-reported)`);
     pushList("fixed in", fixes);
   } else if (advisory.fixEvidence === "not_reported") {
     pushRow(
@@ -3351,7 +3470,8 @@ function formatAdvisoryLines(
     if (typeof advisory.severity === "number") {
       pushRow("severity", `${advisory.severity} (CVSS)`);
     }
-    if (advisory.publishedAt) {
+    // A non-concise headline already shows the publication date.
+    if (concise && advisory.publishedAt) {
       pushRow("published", sanitizeIdentity(advisory.publishedAt));
     }
     if (advisory.modifiedAt) {
@@ -3378,19 +3498,84 @@ function formatAdvisoryLines(
       width,
     ),
   );
-  if (verbose)
-    lines.push(
-      ...(advisory.evidence ?? [])
-        .filter((evidence) => evidence.kind !== "BUNDLED_COMPONENT")
-        .flatMap((evidence) => formatEvidenceLines(evidence, terminalWidth)),
-    );
+  if (verbose) {
+    // Sources can report the same check twice; print each distinct row once.
+    const printed = new Set<string>();
+    for (const evidence of advisory.evidence ?? []) {
+      if (evidence.kind === "BUNDLED_COMPONENT") continue;
+      const rows = formatEvidenceLines(evidence, terminalWidth, sharedEvidence);
+      const key = rows.join("\n");
+      if (printed.has(key)) continue;
+      printed.add(key);
+      lines.push(...rows);
+    }
+  }
   return lines;
+}
+
+/**
+ * Where and when an evidence row was checked: `Repository: ...` when it names
+ * a repository, then `Checked: <time>; source <state>.` Either may be absent.
+ */
+function evidenceContext(evidence: VulnerabilityEvidence): string[] {
+  const location = [
+    evidence.repositoryUrl
+      ? sanitizeIdentity(evidence.repositoryUrl)
+      : undefined,
+    evidence.commitSha
+      ? `@${sanitizeIdentity(evidence.commitSha.slice(0, 12))}`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const proof =
+    location && evidence.proofKind
+      ? ` (${sanitizeProse(evidence.proofKind.replaceAll("_", " ").toLowerCase())})`
+      : "";
+  const state =
+    evidence.sourceStale === null
+      ? undefined
+      : `source ${evidence.sourceStale ? "stale" : "current"}`;
+  const check = evidence.checkedAt
+    ? `Checked: ${formatClock(evidence.checkedAt)}${state ? `; ${state}` : ""}.`
+    : state
+      ? `Source check: ${state.slice("source ".length)}.`
+      : undefined;
+  return [
+    ...(location ? [`Repository: ${location}${proof}`] : []),
+    ...(check ? [check] : []),
+  ];
+}
+
+/**
+ * The repository context most evidence rows in a verbose list share, printed
+ * once above the list so each row keeps only what differs. Other contexts
+ * stay on their rows.
+ */
+function sharedEvidenceContext(
+  advisories: readonly LeanAdvisory[],
+): string[] | undefined {
+  const counts = new Map<string, number>();
+  for (const advisory of advisories)
+    for (const evidence of advisory.evidence ?? []) {
+      if (evidence.kind === "BUNDLED_COMPONENT") continue;
+      const context = evidenceContext(evidence);
+      // Only a repository location is worth hoisting.
+      if (context[0]?.startsWith("Repository: ")) {
+        const key = context.join("\n");
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  let shared: [string, number] | undefined;
+  for (const entry of counts) if (entry[1] > (shared?.[1] ?? 1)) shared = entry;
+  return shared?.[0].split("\n");
 }
 
 /** Human provenance stays concise; JSON retains exact revisions and digests. */
 function formatEvidenceLines(
   evidence: VulnerabilityEvidence,
   terminalWidth: number | undefined,
+  sharedContext?: readonly string[],
 ): string[] {
   const human = (value: string): string =>
     value === "NON_AFFECTING"
@@ -3403,32 +3588,13 @@ function formatEvidenceLines(
   if (reasons.length) lines.push(`      Reason: ${reasons.join("; ")}`);
   else if (!evidence.complete && evidence.reasons.length)
     lines.push(`      Reason: ${incompleteAssessment}`);
-  const location = [
-    evidence.repositoryUrl
-      ? sanitizeIdentity(evidence.repositoryUrl)
-      : undefined,
-    evidence.commitSha
-      ? `@${sanitizeIdentity(evidence.commitSha.slice(0, 12))}`
-      : undefined,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  if (location)
-    lines.push(
-      `      Repository: ${location}${evidence.proofKind ? ` (${human(evidence.proofKind)})` : ""}`,
-    );
+  const context = evidenceContext(evidence);
+  if (context.join("\n") !== sharedContext?.join("\n"))
+    lines.push(...context.map((line) => `      ${line}`));
   if (evidence.evaluatedAt)
-    lines.push(`      Evaluated: ${sanitizeProse(evidence.evaluatedAt)}`);
-  if (evidence.checkedAt)
-    lines.push(`      Checked: ${sanitizeProse(evidence.checkedAt)}`);
-  if (evidence.sourceStale !== null)
-    lines.push(
-      `      Source check: ${evidence.sourceStale ? "stale" : "current"}.`,
-    );
+    lines.push(`      Evaluated: ${formatClock(evidence.evaluatedAt)}`);
   if (evidence.withdrawnAt)
-    lines.push(
-      `      Source withdrawn: ${sanitizeProse(evidence.withdrawnAt)}`,
-    );
+    lines.push(`      Source withdrawn: ${formatClock(evidence.withdrawnAt)}`);
   if (
     evidence.contentDigest !== null &&
     evidence.assessedContentDigest !== null &&

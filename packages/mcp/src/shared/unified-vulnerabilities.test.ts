@@ -1089,9 +1089,8 @@ describe("ordinary package and Related output", () => {
       "Evidence: repository commit | related | CVE-original | affected; incomplete",
       "Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
       "Reason: Some advisory results could not be determined",
-      "Evaluated: 2026-11-10T12:00:00Z",
-      "Checked: 2026-11-11T12:00:00Z",
-      "Source check: stale.",
+      "Evaluated: 2026-11-10 12:00Z",
+      "Checked: 2026-11-11 12:00Z; source stale.",
       "Source content changed since assessment.",
     ])
       expect(verbose).toContain(text);
@@ -1126,6 +1125,96 @@ describe("ordinary package and Related output", () => {
       buildPackageVulnerabilitiesSuccessPayload(r).advisories?.[0]
         ?.evidence?.[0]?.sourceStale,
     ).toBeNull();
+  });
+  it("prints evidence rows that differ only in unprinted fields once", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const base = row.evidence![0]!;
+    const packageCheck = {
+      ...base,
+      kind: "PACKAGE_VERSION",
+      relationship: "PACKAGE",
+      sourceId: "GHSA-package",
+      assessmentStatus: "NON_AFFECTING",
+      complete: true,
+      reasons: [],
+      repositoryUrl: null,
+      commitSha: null,
+      proofKind: null,
+      evaluatedAt: null,
+      checkedAt: null,
+      sourceStale: null,
+      contentDigest: null,
+      assessedContentDigest: null,
+    };
+    // Two source records for one advisory: only modification time and digest differ.
+    row.evidence = [
+      { ...packageCheck, sourceModifiedNs: "1", contentDigest: "a" },
+      { ...packageCheck, sourceModifiedNs: "2" },
+    ];
+    const verbose = formatPackageVulnerabilitiesTerminal(r, { verbose: true });
+    expect(
+      verbose.split(
+        "Evidence: package version | package | GHSA-package | non-affecting",
+      ),
+    ).toHaveLength(2);
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(r).advisories?.[0]?.evidence,
+    ).toEqual(row.evidence);
+  });
+  it("prints a repository check shared by verbose evidence once, with minute timestamps", () => {
+    const r = fixture();
+    const row = r.security!.vulnerabilities![0]!;
+    const base = row.evidence![0]!;
+    const shared = {
+      ...base,
+      complete: true,
+      reasons: [],
+      checkedAt: "2026-12-23T12:18:01Z",
+      sourceStale: false,
+      contentDigest: null,
+    };
+    row.evidence = [
+      {
+        ...shared,
+        sourceId: "CVE-one",
+        evaluatedAt: "2026-12-22T14:33:12.997226Z",
+      },
+      {
+        ...shared,
+        sourceId: "CVE-two",
+        evaluatedAt: "2026-12-16T19:33:35.004382Z",
+      },
+      {
+        ...shared,
+        sourceId: "CVE-three",
+        repositoryUrl: "https://github.com/example/other",
+      },
+    ];
+    r.related = { totalCount: 0, vulnerabilities: [] };
+    const verbose = formatPackageVulnerabilitiesTerminal(r, {
+      verbose: true,
+      terminalWidth: 100,
+    });
+    const lines = verbose.split("\n");
+    const head = lines.indexOf(
+      "Evidence below shares this repository check unless it names its own:",
+    );
+    expect(lines.slice(head + 1, head + 3)).toEqual([
+      "  Repository: https://github.com/example/mono @aaaaaaaaaaaa (release)",
+      "  Checked: 2026-12-23 12:18Z; source current.",
+    ]);
+    expect(head).toBeLessThan(
+      lines.findIndex((l) => l.includes("GHSA-package")),
+    );
+    expect(verbose.split("github.com/example/mono")).toHaveLength(2);
+    expect(verbose).toContain("      Evaluated: 2026-12-22 14:33Z");
+    expect(verbose).toContain("      Evaluated: 2026-12-16 19:33Z");
+    // A finding with another repository keeps its own context.
+    expect(verbose).toContain(
+      "      Repository: https://github.com/example/other @aaaaaaaaaaaa (release)",
+    );
+    expect(verbose).not.toMatch(/\d\d:\d\d:\d\d|\.\d{6}Z/);
   });
   it("does not claim a completed clean result when coverage is incomplete or paging churned", () => {
     const r = fixture();

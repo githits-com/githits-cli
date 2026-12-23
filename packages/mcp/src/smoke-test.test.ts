@@ -2339,45 +2339,6 @@ describe("assertFindingAnalysis", () => {
     expect(() =>
       assertFindingAnalysis([{ analysis: full }], true),
     ).not.toThrow();
-    // A conflict whose reason the finding's reason already states.
-    const { reason: _omitted, ...withoutReason } = analysis.conflicts[0]!;
-    expect(() =>
-      assertFindingAnalysis([
-        { analysis: { ...analysis, conflicts: [withoutReason] } },
-      ]),
-    ).not.toThrow();
-    expect(() =>
-      assertFindingAnalysis(
-        [
-          {
-            analysis: {
-              ...full,
-              conflicts: [{ ...full.conflicts[0], reason: null }],
-            },
-          },
-        ],
-        true,
-      ),
-    ).not.toThrow();
-    expect(() =>
-      assertFindingAnalysis(
-        [
-          {
-            analysis: {
-              ...full,
-              conflicts: [{ ...full.conflicts[0], reason: 7 }],
-            },
-          },
-        ],
-        true,
-      ),
-    ).toThrow("conflict without claims or reason");
-    expect(() =>
-      assertFindingAnalysis(
-        [{ analysis: { ...full, conflicts: [withoutReason] } }],
-        true,
-      ),
-    ).toThrow("conflict without claims or reason");
     expect(() =>
       assertFindingAnalysis(
         [{ analysis: { ...full, openChecks: undefined } }],

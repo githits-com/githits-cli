@@ -217,12 +217,12 @@ it("keeps an unknown finding distinct from package upgrades and prefers the orig
   );
   expect(output).toContain(
     [
+      "  Verified upgrade: 3",
+      "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
+      "",
       "  unrated  GHSA-example [1]  [unknown]",
       "    Some advisory results could not be determined.",
       "    fix      none reported",
-      "",
-      "  Verified upgrade: 3",
-      "  githits pkg upgrade-review 'npm:demo@1' --to '3'",
       "",
       "Advisory sources",
       "  [1] GHSA-example (GITHUB_PROJECT) - https://example.org/original",
@@ -412,7 +412,11 @@ it("ties each reviewed fix to an affected exact match only with the package reas
       const text = output.replace(/\s+/g, " ");
       expect(text.match(/GitHub's reviewed advisory/g)).toHaveLength(2);
       for (const id of ["GHSA-right", "GHSA-other"])
-        expect(text).toContain(`unrated ${id} GitHub's reviewed advisory`);
+        expect(text).toMatch(
+          new RegExp(
+            `unrated ${id} (fixed in 1\\.0, 13\\.0\\.7 )?GitHub's reviewed advisory`,
+          ),
+        );
       expect(text).not.toContain("See which");
     }
 });
@@ -526,6 +530,9 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "[2] npm:lib@1.0.0",
       "  2 affected | 1 high, 1 medium",
       "",
+      "  Verified upgrade: 2.0.1",
+      "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+      "",
       "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
       "    Code injection through templates in a deliberately long",
       "    advisory title",
@@ -536,9 +543,6 @@ it("indents each target and renders direct findings as advisory blocks", async (
       "    ReDoS",
       "    fix      none reported",
       "    https://osv.example/GHSA-medium",
-      "",
-      "  Verified upgrade: 2.0.1",
-      "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
     ].join("\n"),
   );
   const mcp = await render("mcp");
@@ -637,12 +641,12 @@ it("names every verified upgrade and leaves the review target open", async () =>
     [
       "  1 affected",
       "",
+      "  Verified upgrades: 1.5, 2",
+      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
+      "",
       "  MALWARE  MAL-1",
       "    fix      none reported",
       "    https://osv.example/MAL-1",
-      "",
-      "  Verified upgrades: 1.5, 2",
-      "  githits pkg upgrade-review 'npm:demo@1' --to TARGET",
     ].join("\n"),
   );
 });
@@ -1115,4 +1119,83 @@ it("points a batch target to its disputed exclusions with a runnable call", asyn
   expect(
     JSON.parse(json.output).results[0].assessment.nonAffectingDisagreementCount,
   ).toBe(1);
+});
+
+it("lists many findings as capped rows, as a single report does", async () => {
+  const finding = (i: number) => ({
+    osvId: `GHSA-row-${String(i).padStart(2, "0")}`,
+    summary: `Finding ${i}`,
+    assessmentStatus: "affected" as const,
+    assessmentComplete: true,
+    fixedInVersions: ["2.0.0"],
+    sourceUrl: `https://osv.example/GHSA-row-${i}`,
+    severityScore: 9.9 - i * 0.1,
+    severityType: "CVSS_V3",
+    isMalicious: false,
+    advisoryPublications: [],
+  });
+  const findings = Array.from({ length: 13 }, (_, i) => finding(i));
+  // The last finding explains its outcome, so the cap never hides it.
+  Object.assign(findings[12]!, {
+    analysis: {
+      packageVersion: "1.0.0",
+      sourceCommitSha: null,
+      sourceCommitUrl: null,
+      conclusion: "NOT_AFFECTED",
+      reasonCode: "FIX_COMMIT_CONTAINED",
+      reason: "The fix commit is in this package version.",
+      claims: [],
+      conflicts: [],
+      openChecks: [],
+    },
+  });
+  const service = createMockPackageIntelligenceService({
+    packageVulnerabilitiesBatch: async () => [
+      {
+        assessment: {
+          version: "1.0.0",
+          assessmentStatus: "affected",
+          assessmentComplete: true,
+          assessmentReasons: [],
+          coverageGaps: [],
+          affectedVulnerabilityCount: 13,
+          unknownVulnerabilityCount: 0,
+          upgradePaths: ["2.0.0"],
+          findings,
+        },
+      },
+    ],
+  });
+  for (const surface of ["cli", "mcp"] as const) {
+    const { output } = await renderVulnerabilityBatch(
+      service,
+      prepareVulnerabilityBatch(["npm:lib@1.0.0"], {}),
+      { surface, width: 80 },
+    );
+    const lines = output.split("\n");
+    const first = lines.indexOf("  critical  GHSA-row-00  fixed in 2.0.0");
+    expect(first).toBeGreaterThan(
+      lines.findIndex((line) => line.includes("upgrade")),
+    );
+    expect(lines[first + 1]).toBe("    Finding 0");
+    expect(lines[first + 2]).toStartWith("  critical  GHSA-row-01");
+    expect(output).toContain("GHSA-row-09");
+    expect(output).not.toMatch(/GHSA-row-1[01]/);
+    const kept = lines.findIndex((line) => line.includes("GHSA-row-12"));
+    expect(lines[kept + 2]).toBe(
+      "    analysis The fix commit is in this package version.",
+    );
+    expect(output).toContain(
+      `  2 advisories not shown; ${surface === "cli" ? "--verbose" : "verbose=true"} lists all 13.`,
+    );
+    // Rows are located by ID; source links stay in verbose output.
+    expect(output).not.toContain("https://osv.example");
+  }
+  const { output: verbose } = await renderVulnerabilityBatch(
+    service,
+    prepareVulnerabilityBatch(["npm:lib@1.0.0"], { verbose: true }),
+    { surface: "cli", width: 80 },
+  );
+  expect(verbose).toContain("GHSA-row-11");
+  expect(verbose).not.toContain("not shown");
 });

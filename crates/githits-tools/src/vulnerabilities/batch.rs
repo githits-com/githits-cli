@@ -346,19 +346,35 @@ fn target_body(
         .iter()
         .map(|finding| batch_advisory(finding, notice.is_some() && matches(finding)))
         .collect();
-    let findings: Vec<_> = batch_advisory_blocks(links, &rows, options)
-        .into_iter()
-        .zip(&rows)
-        .zip(&assessment.findings)
-        .map(|((block, row), finding)| {
-            // The shared block cites every publication; the source URL covers the rest.
-            if primary(&row.osv_id, &row.advisory_publications).is_some() {
-                block
-            } else {
-                format!("{block}\n    {}", sanitize(&finding.source_url))
-            }
-        })
-        .collect();
+    let listed = batch_advisory_blocks(links, &rows, options);
+    // Rows are located by ID; full blocks also name a source without a publication.
+    let findings: Vec<String> = if listed.rows {
+        let mut blocks = vec![
+            listed
+                .blocks
+                .into_iter()
+                .map(|(_, block)| block)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ];
+        blocks.extend(listed.hidden.map(|line| indent(&line).join("\n")));
+        blocks
+    } else {
+        listed
+            .blocks
+            .into_iter()
+            .map(|(index, block)| {
+                let row = &rows[index];
+                // The shared block cites every publication; the source URL covers the rest.
+                if primary(&row.osv_id, &row.advisory_publications).is_some() {
+                    block
+                } else {
+                    let url = &assessment.findings[index].source_url;
+                    format!("{block}\n    {}", sanitize(url))
+                }
+            })
+            .collect()
+    };
     let mut tail: Vec<_> = batch_bundled_lines(
         package_name,
         assessment,
@@ -416,14 +432,23 @@ fn target_body(
         ));
     }
     let mut body: Vec<String> = head.iter().flat_map(|text| indent(text)).collect();
+    // Upgrades lead the findings, as in a single report, unless bundled
+    // guidance names their target after the findings.
+    let lead = assessment.bundled_advisory_groups.is_empty() && !tail.is_empty();
+    if lead {
+        body.push(String::new());
+        body.extend(tail.iter().flat_map(|text| indent(text)));
+    }
     for block in &findings {
         body.push(String::new());
         body.push(block.clone());
     }
-    if !findings.is_empty() && !tail.is_empty() {
-        body.push(String::new());
+    if !lead {
+        if !findings.is_empty() && !tail.is_empty() {
+            body.push(String::new());
+        }
+        body.extend(tail.iter().flat_map(|text| indent(text)));
     }
-    body.extend(tail.iter().flat_map(|text| indent(text)));
     body
 }
 
@@ -861,6 +886,61 @@ mod tests {
 
     /// Mirrors the TypeScript batch layout test so both hosts render the same text.
     #[tokio::test]
+    async fn many_findings_render_as_capped_rows_after_the_upgrade() {
+        let findings: Vec<_> = (0..12)
+            .map(|i| {
+                let mut row = finding(&format!("GHSA-row-{i:02}"), &format!("Finding {i}"), 9.9);
+                row["fixed_in_versions"] = json!(["2.0.0"]);
+                row
+            })
+            .collect();
+        let api = Fixture(json!({"results": [{
+            "version": "1.0.0", "assessment_status": "affected", "assessment_complete": true,
+            "assessment_reasons": [], "coverage_gaps": [], "affected_vulnerability_count": 12,
+            "non_affecting_vulnerability_count": 0, "upgrade_guidance": null,
+            "unknown_vulnerability_count": 0, "upgrade_paths": ["2.0.0"],
+            "findings": findings, "bundled": {"groups": []}
+        }]}));
+        let specs = ["npm:lib@1.0.0".to_owned()];
+        let outcome = VulnerabilityBatchQuery::prepare(&specs)
+            .unwrap()
+            .run(&api)
+            .await
+            .unwrap();
+        for (syntax, flag) in [
+            (VulnerabilitySyntax::Cli, "--verbose"),
+            (VulnerabilitySyntax::Mcp, "verbose=true"),
+        ] {
+            let options = VulnerabilityTextOptions {
+                syntax,
+                verbose: false,
+                color: false,
+                width: 80,
+            };
+            let text = outcome.text(options, |_| String::new());
+            let lines: Vec<_> = text.lines().collect();
+            let first = lines
+                .iter()
+                .position(|line| *line == "  critical  GHSA-row-00  fixed in 2.0.0")
+                .unwrap();
+            assert!(lines[..first].iter().any(|line| line.contains("upgrade")));
+            assert_eq!(lines[first + 1], "    Finding 0");
+            assert!(lines[first + 2].starts_with("  critical  GHSA-row-01"));
+            assert!(text.contains("GHSA-row-09") && !text.contains("GHSA-row-10"));
+            assert!(text.contains(&format!("  2 advisories not shown; {flag} lists all 12.")));
+            assert!(!text.contains("https://osv.example"));
+            let verbose = outcome.text(
+                VulnerabilityTextOptions {
+                    verbose: true,
+                    ..options
+                },
+                |_| String::new(),
+            );
+            assert!(verbose.contains("GHSA-row-11") && !verbose.contains("not shown"));
+        }
+    }
+
+    #[tokio::test]
     async fn indents_each_target_and_renders_direct_findings_as_advisory_blocks() {
         let mut high = finding(
             "GHSA-high",
@@ -941,6 +1021,9 @@ mod tests {
                 "[2] npm:lib@1.0.0",
                 "  2 affected | 1 high, 1 medium",
                 "",
+                "  Verified upgrade: 2.0.1",
+                "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
+                "",
                 "  high    GHSA-high  CVE-high, CVE-high-2, +1 alias",
                 "    Code injection through templates in a deliberately long",
                 "    advisory title",
@@ -951,9 +1034,6 @@ mod tests {
                 "    ReDoS",
                 "    fix      none reported",
                 "    https://osv.example/GHSA-medium",
-                "",
-                "  Verified upgrade: 2.0.1",
-                "  githits pkg upgrade-review 'npm:lib@1.0.0' --to '2.0.1'",
             ]
             .join("\n"),
         );

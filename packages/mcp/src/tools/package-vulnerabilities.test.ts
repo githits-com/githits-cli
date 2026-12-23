@@ -513,14 +513,16 @@ describe("createPackageVulnerabilitiesTool — happy path", () => {
     });
   });
 
-  it("uses MCP-native cap hint in default text", async () => {
+  it("uses MCP-native follow-ups in default text", async () => {
     const tool = createPackageVulnerabilitiesTool(
       createMockPackageIntelligenceService(),
     );
     const result = await tool.handler({ target: "npm:express" }, {});
     const text = result.content[0]?.text ?? "";
-    expect(text).toContain("... (+1 more; use verbose=true or format=json)");
-    expect(text).not.toContain("use -v");
+    // Six findings list as rows, all named, with MCP follow-ups only.
+    expect(text).toMatch(/^ {2}unrated +GHSA-nnnn-nnnn-nnnn/m);
+    expect(text).toContain("pkg_upgrade_review");
+    expect(text).not.toMatch(/use -v|--verbose|githits /);
   });
 
   it("returns JSON-stringified lean envelope when format=json", async () => {

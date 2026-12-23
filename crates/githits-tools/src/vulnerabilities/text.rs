@@ -4,6 +4,7 @@ use super::project::{
     advisory_dates, advisory_summary, bundled_scores, bundled_severity_counts, severity_band,
     severity_counts, upgrade_paths,
 };
+use super::source_checks::clock;
 use super::{
     VulnerabilityAdvisory, VulnerabilityOutcome, VulnerabilityScope, VulnerabilitySeverity,
 };
@@ -226,6 +227,8 @@ impl VulnerabilityOutcome {
         if !notice.is_empty() {
             blocks.push(notice);
         }
+        // The fix and its review lead the findings unless bundled guidance names their target.
+        let findings_at = blocks.len();
         if !self.advisories.is_empty() {
             blocks.push(advisory_list(
                 &mut links,
@@ -316,7 +319,12 @@ impl VulnerabilityOutcome {
                 ));
             }
             if !guidance.is_empty() {
-                blocks.push(guidance.join("\n"));
+                let guidance = guidance.join("\n");
+                if show_bundled {
+                    blocks.push(guidance);
+                } else {
+                    blocks.insert(findings_at, guidance);
+                }
             }
         }
         if let Some(related) = &self.related
@@ -1033,15 +1041,41 @@ enum AdvisoryStyle {
     Batch,
 }
 
+/// Compact text keeps full finding blocks for up to this many findings.
+const FULL_FINDING_LIMIT: usize = 3;
+/// Compact finding rows shown before the rest move to verbose output.
+const COMPACT_FINDING_CAP: usize = 10;
+
+/// How one finding renders inside its list.
+#[derive(Default)]
+struct Layout {
+    /// One row: headline with its fix, then the title; ranges and links stay in verbose output.
+    row: bool,
+    /// Repository check printed once above a verbose list.
+    shared_evidence: Option<Vec<String>>,
+}
+
 fn visible_advisories(
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
 ) -> &[VulnerabilityAdvisory] {
-    if options.verbose || options.syntax == VulnerabilitySyntax::Cli {
+    if options.verbose {
         rows
     } else {
-        &rows[..rows.len().min(usize::from(super::MCP_PREVIEW))]
+        &rows[..rows.len().min(COMPACT_FINDING_CAP)]
     }
+}
+
+/// Says how many findings a compact list leaves to verbose output.
+fn hidden_findings_line(hidden: usize, total: usize, syntax: VulnerabilitySyntax) -> String {
+    let flag = match syntax {
+        VulnerabilitySyntax::Cli => "--verbose",
+        VulnerabilitySyntax::Mcp => "verbose=true",
+    };
+    format!(
+        "{hidden} {} not shown; {flag} lists all {total}.",
+        plural(hidden as u64, "advisory", "advisories")
+    )
 }
 
 fn advisory_list(
@@ -1053,14 +1087,34 @@ fn advisory_list(
     let visible = visible_advisories(rows, options);
     let labels: Vec<_> = visible.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
+    let layout = Layout {
+        row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
+        shared_evidence: options
+            .verbose
+            .then(|| shared_evidence_context(visible))
+            .flatten(),
+    };
     let mut blocks: Vec<_> = visible
         .iter()
         .zip(labels)
-        .map(|(row, label)| advisory_text(links, row, &label, label_width, options, style))
+        .map(|(row, label)| advisory_text(links, row, &label, label_width, options, style, &layout))
         .collect();
+    if layout.row {
+        blocks = vec![blocks.join("\n")];
+    }
+    if let Some(shared) = &layout.shared_evidence {
+        let mut head =
+            vec!["Evidence below shares this repository check unless it names its own:".to_owned()];
+        head.extend(
+            shared
+                .iter()
+                .map(|line| wrap_words(line, options.width, "  ", "    ")),
+        );
+        blocks.insert(0, head.join("\n"));
+    }
     let hidden = rows.len() - visible.len();
     if hidden > 0 {
-        let hint = format!("... (+{hidden} more; use verbose=true or format=json)");
+        let hint = hidden_findings_line(hidden, rows.len(), options.syntax);
         blocks.push(
             wrap_prose(&hint, options.width)
                 .lines()
@@ -1080,7 +1134,7 @@ pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
     let mut sources = vec!["Advisory sources".to_owned()];
     for (i, link) in links.0.iter().enumerate() {
         sources.push(wrap_words(
-            &format!("{} - {}", link.originals.join(", "), link.url),
+            &format!("{} - {}", link.label(), link.url),
             width,
             &format!("  [{}]", i + 1),
             "      ",
@@ -1089,27 +1143,50 @@ pub(super) fn advisory_sources(links: &Links, width: usize) -> Option<String> {
     Some(sources.join("\n"))
 }
 
-/// Batch findings reuse the report's advisory blocks and publication links.
+/// Batch findings reuse the report's layout: full blocks for a few findings,
+/// otherwise capped rows joined as one block.
+pub(super) struct BatchFindings {
+    pub rows: bool,
+    /// Rendered blocks with the index of the finding each shows.
+    pub blocks: Vec<(usize, String)>,
+    pub hidden: Option<String>,
+}
+
 pub(super) fn batch_advisory_blocks(
     links: &mut Links,
     rows: &[VulnerabilityAdvisory],
     options: VulnerabilityTextOptions,
-) -> Vec<String> {
-    let labels: Vec<_> = rows.iter().map(severity_label).collect();
+) -> BatchFindings {
+    let visible = visible_advisories(rows, options);
+    let labels: Vec<_> = visible.iter().map(severity_label).collect();
     let label_width = labels.iter().map(String::len).max().unwrap_or_default();
-    rows.iter()
+    let layout = Layout {
+        row: !options.verbose && rows.len() > FULL_FINDING_LIMIT,
+        shared_evidence: None,
+    };
+    let blocks = visible
+        .iter()
         .zip(labels)
-        .map(|(row, label)| {
-            advisory_text(
+        .enumerate()
+        .map(|(index, (row, label))| {
+            let text = advisory_text(
                 links,
                 row,
                 &label,
                 label_width,
                 options,
                 AdvisoryStyle::Batch,
-            )
+                &layout,
+            );
+            (index, text)
         })
-        .collect()
+        .collect();
+    let hidden = rows.len() - visible.len();
+    BatchFindings {
+        rows: layout.row,
+        blocks,
+        hidden: (hidden > 0).then(|| hidden_findings_line(hidden, rows.len(), options.syntax)),
+    }
 }
 
 /// Package upgrade review follow-up shared by single and batch reports.
@@ -1143,6 +1220,7 @@ fn advisory_text(
     label_width: usize,
     options: VulnerabilityTextOptions,
     style: AdvisoryStyle,
+    layout: &Layout,
 ) -> String {
     let (published, modified, withdrawn) = advisory_dates(row);
     let color = match (
@@ -1164,15 +1242,20 @@ fn advisory_text(
     let concise = matches!(style, AdvisoryStyle::Release | AdvisoryStyle::Batch)
         && row.assessment_status == "affected";
     // Compact concise blocks name their primary publication; others cite the sources section.
-    let citation = (concise && !options.verbose)
+    // Rows are located by ID; their publications stay in verbose output.
+    let citation = (concise && !options.verbose && !layout.row)
         .then(|| primary(&row.osv_id, &row.advisory_publications))
         .flatten();
     let mut id = sanitize(&row.osv_id);
-    if citation.is_none() {
+    if citation.is_none() && !layout.row {
         id.push_str(&links.references(row.advisory_publications.iter(), usize::MAX));
     }
     let mut metadata = vec![id];
-    if !concise && style != AdvisoryStyle::Related {
+    // Rows mark only findings that do not affect this version.
+    if !concise
+        && style != AdvisoryStyle::Related
+        && !(layout.row && assessment == "affects this version")
+    {
         metadata.push(format!("[{}]", sanitize(assessment)));
     } else if concise && !row.aliases.is_empty() {
         let mut aliases = list(&row.aliases[..row.aliases.len().min(2)]);
@@ -1188,11 +1271,46 @@ fn advisory_text(
     if withdrawn.is_some() {
         metadata.push("[withdrawn]".into());
     }
-    if !concise {
+    if !concise && !layout.row {
         metadata.extend(published.iter().cloned());
     }
-    let metadata = metadata.join("  ");
+    let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
+    let matched = &row.matched_affected_version_ranges;
+    let bound = matched.iter().any(|range| {
+        range
+            .split('<')
+            .skip(1)
+            .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+    });
+    let no_fix = if bound {
+        "none reported (upper bound only)"
+    } else {
+        "none reported"
+    };
+    let fixes: Vec<_> = row.fixed_in_versions.iter().map(|v| sanitize(v)).collect();
     let label = format!("{label:<label_width$}");
+    let plain = format!("  {label}  {}", metadata.join("  "));
+    // A row carries its fix on the headline when it fits.
+    let row_fix = layout
+        .row
+        .then(|| {
+            if !fixes.is_empty() {
+                Some(format!("fixed in {}", fixes.join(", ")))
+            } else if affecting || style == AdvisoryStyle::Batch {
+                Some(format!(
+                    "no fix reported{}",
+                    &no_fix["none reported".len()..]
+                ))
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .filter(|fix| plain.width() + 2 + fix.width() <= options.width);
+    if let Some(fix) = &row_fix {
+        metadata.push(fix.clone());
+    }
+    let metadata = metadata.join("  ");
     let mut lines = vec![format!(
         "  {}  {metadata}",
         paint(&label, color, options.color)
@@ -1248,11 +1366,13 @@ fn advisory_text(
     let detail_list = |lines: &mut Vec<String>, name: &str, items: Vec<String>| {
         lines.push(detail_items(&prefix(name), &items, ", ", options.width));
     };
-    let affecting = style != AdvisoryStyle::Related && assessment == "affects this version";
     if !reasons.is_empty() && !affecting && !incomplete {
         detail(&mut lines, "reason", reasons);
     }
-    let ranges = row.affected_version_display.as_ref();
+    let ranges = row
+        .affected_version_display
+        .as_ref()
+        .filter(|_| !layout.row);
     let show_match = concise
         && !row.matched_affected_version_ranges.is_empty()
         && ranges.is_none_or(|r| !r.truncated);
@@ -1273,8 +1393,8 @@ fn advisory_text(
             range_list(&ranges.ranges, hidden, options),
         );
     }
-    let matched = &row.matched_affected_version_ranges;
     if affecting
+        && !layout.row
         && !matched.is_empty()
         && ranges.is_none_or(|ranges| {
             show_match
@@ -1285,29 +1405,18 @@ fn advisory_text(
     {
         detail_list(&mut lines, "matched", range_list(matched, 0, options));
     }
-    if !row.fixed_in_versions.is_empty() {
-        let mut fixes: Vec<_> = row.fixed_in_versions.iter().map(|v| sanitize(v)).collect();
-        if let Some(last) = fixes.last_mut() {
+    if row_fix.is_some() {
+        // The headline already names the fix.
+    } else if !fixes.is_empty() {
+        let mut fixes = fixes;
+        if !layout.row
+            && let Some(last) = fixes.last_mut()
+        {
             last.push_str(" (source-reported)");
         }
         detail_list(&mut lines, "fixed in", fixes);
     } else if affecting || style == AdvisoryStyle::Batch {
-        let bound = matched.iter().any(|range| {
-            range
-                .split('<')
-                .skip(1)
-                .any(|s| s.trim_start().starts_with(|c: char| c.is_ascii_digit()))
-        });
-        detail(
-            &mut lines,
-            "fix",
-            if bound {
-                "none reported (upper bound only)"
-            } else {
-                "none reported"
-            }
-            .into(),
-        );
+        detail(&mut lines, "fix", no_fix.into());
     }
     if style == AdvisoryStyle::Related
         && let Some(fix) = &row.verified_source_fix
@@ -1340,6 +1449,8 @@ fn advisory_text(
         if let Some(score) = row.severity_score.filter(|score| *score > 0.0) {
             detail(&mut lines, "severity", format!("{score} (CVSS)"));
         }
+        // A non-concise headline already shows the publication date.
+        let published = published.filter(|_| concise);
         for (label, value) in [
             ("published", published),
             ("modified", modified),
@@ -1353,8 +1464,13 @@ fn advisory_text(
             detail(&mut lines, "malicious", "yes".into());
         }
         if let Some(checks) = &row.evidence {
+            // Sources can report the same check twice; print each distinct row once.
+            let mut printed = BTreeSet::new();
             for e in &checks.entries {
-                evidence_lines(&mut lines, e, options.width);
+                let rows = evidence_lines(e, options.width, layout.shared_evidence.as_deref());
+                if printed.insert(rows.clone()) {
+                    lines.extend(rows);
+                }
             }
             if checks.truncated {
                 lines.push("    Further evidence checks omitted by the source.".into());
@@ -1376,11 +1492,78 @@ fn advisory_text(
     lines.join("\n")
 }
 
+/// Where and when an evidence row was checked: `Repository: ...` when it
+/// names a repository, then `Checked: <time>; source <state>.`
+fn evidence_context(e: &githits_api::VulnerabilityOriginalCheck) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut location = Vec::new();
+    if let Some(url) = &e.repository_url {
+        location.push(sanitize(url));
+    }
+    if let Some(sha) = &e.commit_sha {
+        location.push(format!(
+            "@{}",
+            sanitize(&sha.chars().take(12).collect::<String>())
+        ));
+    }
+    if !location.is_empty() {
+        if let Some(kind) = &e.proof_kind {
+            location.push(format!("({})", sanitize(&kind.replace('_', " "))));
+        }
+        lines.push(format!("Repository: {}", location.join(" ")));
+    }
+    let state = e
+        .source_stale
+        .map(|stale| if stale { "stale" } else { "current" });
+    match (&e.checked_at, state) {
+        (Some(time), Some(state)) => lines.push(format!(
+            "Checked: {}; source {state}.",
+            clock(&sanitize(time))
+        )),
+        (Some(time), None) => lines.push(format!("Checked: {}.", clock(&sanitize(time)))),
+        (None, Some(state)) => lines.push(format!("Source check: {state}.")),
+        (None, None) => {}
+    }
+    lines
+}
+
+/// The repository context most evidence rows in a verbose list share,
+/// printed once above the list so each row keeps only what differs.
+fn shared_evidence_context(rows: &[VulnerabilityAdvisory]) -> Option<Vec<String>> {
+    let mut counts: BTreeMap<Vec<String>, usize> = BTreeMap::new();
+    let mut order = Vec::new();
+    for e in rows
+        .iter()
+        .filter_map(|row| row.evidence.as_ref())
+        .flat_map(|checks| &checks.entries)
+    {
+        let context = evidence_context(e);
+        if context
+            .first()
+            .is_some_and(|line| line.starts_with("Repository: "))
+        {
+            let count = counts.entry(context.clone()).or_default();
+            if *count == 0 {
+                order.push(context);
+            }
+            *count += 1;
+        }
+    }
+    let mut shared: Option<(Vec<String>, usize)> = None;
+    for context in order {
+        let count = counts[&context];
+        if count > shared.as_ref().map_or(1, |(_, best)| *best) {
+            shared = Some((context, count));
+        }
+    }
+    shared.map(|(context, _)| context)
+}
+
 fn evidence_lines(
-    lines: &mut Vec<String>,
     e: &githits_api::VulnerabilityOriginalCheck,
     width: usize,
-) {
+    shared: Option<&[String]>,
+) -> Vec<String> {
     let human = |s: &str| {
         if s == "non_affecting" {
             "non-affecting".to_owned()
@@ -1388,6 +1571,7 @@ fn evidence_lines(
             s.replace('_', " ")
         }
     };
+    let mut lines = Vec::new();
     let mut push = |prefix: &str, value: &str| lines.push(wrap_words(value, width, prefix, "  "));
     push(
         "    Evidence:",
@@ -1410,37 +1594,22 @@ fn evidence_lines(
     } else if !e.complete && !e.reasons.is_empty() {
         push("      Reason:", INCOMPLETE_ASSESSMENT);
     }
-    let mut location = Vec::new();
-    if let Some(url) = &e.repository_url {
-        location.push(url.clone());
-    }
-    if let Some(sha) = &e.commit_sha {
-        location.push(format!("@{}", sha.chars().take(12).collect::<String>()));
-    }
-    if !location.is_empty() {
-        if let Some(kind) = &e.proof_kind {
-            location.push(format!("({})", human(kind)));
+    let context = evidence_context(e);
+    if shared != Some(context.as_slice()) {
+        for line in &context {
+            push("      ", line);
         }
-        push("      Repository:", &location.join(" "));
     }
     if let Some(time) = &e.evaluated_at {
-        push("      Evaluated:", time);
-    }
-    if let Some(time) = &e.checked_at {
-        push("      Checked:", time);
-    }
-    if let Some(stale) = e.source_stale {
-        push(
-            "      Source check:",
-            if stale { "stale." } else { "current." },
-        );
+        push("      Evaluated:", &clock(time));
     }
     if let Some(time) = &e.withdrawn_at {
-        push("      Source withdrawn:", time);
+        push("      Source withdrawn:", &clock(time));
     }
     if e.source_content_changed == Some(true) {
         push("      ", "Source content changed since assessment.");
     }
+    lines
 }
 
 fn range_list(

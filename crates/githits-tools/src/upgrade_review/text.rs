@@ -1204,7 +1204,7 @@ impl Text {
         for (index, link) in links.into_iter().enumerate() {
             self.wrapped(
                 &format!("  [{}] ", index + 1),
-                &format!("{} - {}", link.originals.join(", "), link.url),
+                &format!("{} - {}", link.label(), link.url),
                 "      ",
                 "",
             );
