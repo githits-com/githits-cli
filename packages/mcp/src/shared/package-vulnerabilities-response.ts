@@ -79,9 +79,12 @@ import {
   detailOriginLines,
   distributionAssessed,
   gapOriginLines,
+  groupsByScope,
+  type OriginScope,
   originKey,
   partlyAssessed,
   scopedOriginLabels,
+  scopeName,
   shownOrigins,
   unverifiedMembers,
 } from "./distribution-origin.js";
@@ -1833,28 +1836,28 @@ export function batchBundledLines(
         : `highest ${band ? `${band} ` : ""}${highest}`;
     const caveats = bundledComponentCaveats(flags, allOptional);
     // Members assessed against a verified distribution build are not
-    // covered by the generic caveat; name the unchecked versions if mixed.
-    const [unchecked] = uncheckedVendorPatches(new Map([[component, groups]]));
+    // covered by the generic caveat; name the unchecked scopes if mixed.
+    const unchecked = uncheckedVendorPatches(groups);
     if (unchecked)
       caveats.push(
-        unchecked.versions
-          ? `Vendor patches not checked for ${unchecked.versions
-              .map((version) => {
-                const files = uncheckedPart(version);
-                if (versions.size === 1)
-                  return files || sanitizeIdentity(version.version);
-                return `${sanitizeIdentity(version.version)}${files ? ` (${files})` : ""}`;
+        unchecked === "all"
+          ? "Vendor patches not checked"
+          : `Vendor patches not checked for ${unchecked.scopes
+              .map((scope) => {
+                const name = sanitizeIdentity(scopeName(scope, unchecked.line));
+                if (!name)
+                  return scope.files ?? sanitizeIdentity(scope.version);
+                return `${name}${scope.files ? ` (${scope.files})` : ""}`;
               })
-              .join(", ")}`
-          : "Vendor patches not checked",
+              .join(", ")}`,
       );
     lines.push(
       [bundledComponentHeader(identity, ids.size), severity, ...caveats].join(
         " | ",
       ),
     );
-    // Origins per version and platform, qualified where the component line
-    // lists several and the origin is not on all of them.
+    // Origins per exact version and platform, named when the line spans
+    // several.
     lines.push(
       ...scopedOriginLabels(groups, bundledPlatform).map(
         (label) => `    ${label}`,
@@ -2687,18 +2690,26 @@ function formatBundledGroups(
   )
     lines.push(`  ${bundledChecksPending}`);
   if (!verbose) {
-    const unchecked = uncheckedVendorPatches(byComponent);
-    const names = unchecked.flatMap(({ component, versions }) =>
-      versions
-        ? versions.map((version) => {
-            const files = uncheckedPart(version);
-            return `${sanitizeProse(component)} ${sanitizeIdentity(version.version)}${files ? ` (${files})` : ""}`;
-          })
-        : [sanitizeProse(component)],
+    const unchecked = [...byComponent].flatMap(([component, rows]) => {
+      const scopes = uncheckedVendorPatches(rows);
+      return scopes ? [{ component, scopes }] : [];
+    });
+    // The footer names each component and version; the platform only when
+    // the component spans several.
+    const names = unchecked.flatMap(({ component, scopes }) =>
+      scopes === "all"
+        ? [sanitizeProse(component)]
+        : scopes.scopes.map((scope) => {
+            const platform =
+              new Set(scopes.line.map((s) => s.platform)).size > 1
+                ? ` ${scope.platform}`
+                : "";
+            return `${sanitizeProse(component)} ${sanitizeIdentity(`${scope.version}${platform}`)}${scope.files ? ` (${scope.files})` : ""}`;
+          }),
     );
     const everywhere =
       unchecked.length === byComponent.size &&
-      unchecked.every(({ versions }) => !versions);
+      unchecked.every(({ scopes }) => scopes === "all");
     const vendor = unchecked.length
       ? `Vendor patches not checked${everywhere ? "" : ` for ${names.join(", ")}`}. `
       : "";
@@ -2728,107 +2739,52 @@ function formatBundledGroups(
   };
 }
 
-/** A version whose vendor patches were not checked, in part when counted. */
-interface UncheckedVersion {
-  version: string;
-  /** The unchecked platforms, when another platform of the version is verified. */
-  platforms?: string[];
-  /** Files without a verified build, of the flagged files, when some have one. */
-  files?: { unverified: number; total: number };
+/** A version and platform of a component whose vendor patches were not checked. */
+interface UncheckedScope extends OriginScope {
+  /** `1 of 2 files`, when other files of the scope have a verified build. */
+  files?: string;
 }
 
 /**
- * Components whose vendor patches were not checked: the backend flagged them
- * and some member has no verified distribution build. A component touched by
- * a verified build names its unchecked versions, and a version only partly
- * verified counts its unchecked files.
+ * Where a component's vendor patches were not checked: `all` when the
+ * backend flagged it and no member has a verified distribution build;
+ * otherwise each version and platform with flagged members lacking one,
+ * among the scopes of the component line. Every member of every group of
+ * the scope counts toward its total.
  */
 function uncheckedVendorPatches(
-  byComponent: ReadonlyMap<
-    string,
-    readonly Pick<
-      LeanBundledAdvisoryGroup,
-      | "componentVersion"
-      | "platform"
-      | "uncertaintyFlags"
-      | "memberPaths"
-      | "distributionOrigins"
-    >[]
-  >,
-): { component: string; versions?: UncheckedVersion[] }[] {
-  const unchecked: { component: string; versions?: UncheckedVersion[] }[] = [];
-  for (const [component, rows] of byComponent) {
-    const byVersion = new Map<
-      string,
-      {
-        unverified: Set<string>;
-        total: Set<string>;
-        unknown: boolean;
-        platforms: Set<string>;
-      }
-    >();
-    for (const row of rows) {
-      if (
-        !row.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE") ||
-        distributionAssessed(row)
-      )
-        continue;
-      const entry = byVersion.get(row.componentVersion) ?? {
-        unverified: new Set<string>(),
-        total: new Set<string>(),
-        unknown: false,
-        platforms: new Set<string>(),
-      };
-      entry.platforms.add(bundledPlatform(row.platform));
-      if (!row.memberPaths?.length) entry.unknown = true;
-      for (const path of row.memberPaths ?? []) entry.total.add(path);
-      for (const path of unverifiedMembers(row)) entry.unverified.add(path);
-      byVersion.set(row.componentVersion, entry);
-    }
-    if (!byVersion.size) continue;
-    if (!rows.some((row) => distributionAssessed(row) || partlyAssessed(row))) {
-      unchecked.push({ component });
-      continue;
-    }
-    unchecked.push({
-      component,
-      versions: [...byVersion].map(([version, entry]) => {
-        const platforms = new Set(
-          rows
-            .filter((row) => row.componentVersion === version)
-            .map((row) => bundledPlatform(row.platform)),
-        );
-        return {
-          version,
-          ...(entry.platforms.size < platforms.size
-            ? { platforms: [...entry.platforms] }
-            : {}),
-          ...(!entry.unknown && entry.unverified.size < entry.total.size
-            ? {
-                files: {
-                  unverified: entry.unverified.size,
-                  total: entry.total.size,
-                },
-              }
-            : {}),
-        };
-      }),
+  rows: readonly Pick<
+    LeanBundledAdvisoryGroup,
+    | "componentVersion"
+    | "platform"
+    | "uncertaintyFlags"
+    | "memberPaths"
+    | "distributionOrigins"
+  >[],
+): "all" | { scopes: UncheckedScope[]; line: OriginScope[] } | undefined {
+  const line = groupsByScope(rows, bundledPlatform);
+  const scopes: UncheckedScope[] = [];
+  for (const { version, platform, groups } of line) {
+    const total = new Set(groups.flatMap((group) => group.memberPaths ?? []));
+    const flagged = groups.filter((group) =>
+      group.uncertaintyFlags.includes("DOWNSTREAM_PATCH_STATE"),
+    );
+    const missing = new Set(flagged.flatMap(unverifiedMembers));
+    const unknown = flagged.some((group) => !group.memberPaths?.length);
+    if (!missing.size && !unknown) continue;
+    scopes.push({
+      version,
+      platform,
+      ...(!unknown && missing.size < total.size
+        ? { files: `${missing.size} of ${total.size} files` }
+        : {}),
     });
   }
-  return unchecked;
-}
-
-/**
- * What of a version is unchecked when part of it is verified: its platforms,
- * then `1 of 2 files`; empty when the whole version is unchecked.
- */
-function uncheckedPart(version: UncheckedVersion): string {
-  return [
-    ...(version.platforms ?? []).map(sanitizeIdentity),
-    ...(version.files
-      ? [`${version.files.unverified} of ${version.files.total} files`]
-      : []),
-  ].join("; ");
+  if (!scopes.length) return undefined;
+  const verified = rows.some(
+    (row) => unverifiedMembers(row).length < (row.memberPaths?.length ?? 0),
+  );
+  return verified ? { scopes, line } : "all";
 }
 
 const BUNDLED_MATCH_WORDING = new Map([

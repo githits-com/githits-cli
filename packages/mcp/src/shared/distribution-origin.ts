@@ -69,10 +69,57 @@ export function compactOriginLabels(
   return [...labels];
 }
 
+/** One version and platform of a component line. */
+export interface OriginScope {
+  version: string;
+  platform: string;
+}
+
 /**
- * Compact lines for the groups under one component line, which can span
- * versions and platforms. Each line is qualified by the versions and
- * platforms it applies to, unless it applies to all of them.
+ * The groups of a component line by exact version and platform, in first
+ * appearance order. A line can span several scopes.
+ */
+export function groupsByScope<
+  T extends Pick<OriginCoordinate, "componentVersion" | "platform">,
+>(
+  groups: readonly T[],
+  platformLabel: (platform: string) => string,
+): (OriginScope & { groups: T[] })[] {
+  const scopes = new Map<string, OriginScope & { groups: T[] }>();
+  for (const group of groups) {
+    const platform = platformLabel(group.platform);
+    const key = JSON.stringify([group.componentVersion, platform]);
+    const scope = scopes.get(key) ?? {
+      version: group.componentVersion,
+      platform,
+      groups: [],
+    };
+    scope.groups.push(group);
+    scopes.set(key, scope);
+  }
+  return [...scopes.values()];
+}
+
+/**
+ * Names a scope on its line: the version and the platform, each only when
+ * the line spans more than one; empty when the line has a single scope.
+ */
+export function scopeName(
+  scope: OriginScope,
+  line: readonly OriginScope[],
+): string {
+  return [
+    new Set(line.map((s) => s.version)).size > 1 ? scope.version : "",
+    new Set(line.map((s) => s.platform)).size > 1 ? scope.platform : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * Compact lines for the groups under one component line. Each origin is
+ * shown per exact scope, prefixed with the scope's name when the line spans
+ * several; only identical subject and scope pairs merge.
  */
 export function scopedOriginLabels(
   groups: readonly (OriginCoordinate & {
@@ -80,54 +127,16 @@ export function scopedOriginLabels(
   })[],
   platformLabel: (platform: string) => string,
 ): string[] {
-  const coordinates = new Map<
-    string,
-    { version: string; platform: string; origins: DistributionOrigin[] }
-  >();
-  for (const group of groups) {
-    const platform = platformLabel(group.platform);
-    const key = JSON.stringify([group.componentVersion, platform]);
-    const entry = coordinates.get(key) ?? {
-      version: group.componentVersion,
-      platform,
-      origins: [],
-    };
-    entry.origins.push(...(group.distributionOrigins ?? []));
-    coordinates.set(key, entry);
+  const scopes = groupsByScope(groups, platformLabel);
+  const lines = new Set<string>();
+  for (const scope of scopes) {
+    const name = scopeName(scope, scopes);
+    for (const label of compactOriginLabels(
+      scope.groups.flatMap((group) => group.distributionOrigins ?? []),
+    ))
+      lines.add(sanitizeTerminalText(name ? `${name}: ${label}` : label));
   }
-  const versions = new Set([...coordinates.values()].map((c) => c.version));
-  const labels = new Map<
-    string,
-    { versions: Set<string>; platforms: Set<string> }
-  >();
-  for (const { version, platform, origins } of coordinates.values())
-    for (const label of compactOriginLabels(origins)) {
-      const scope = labels.get(label) ?? {
-        versions: new Set<string>(),
-        platforms: new Set<string>(),
-      };
-      scope.versions.add(version);
-      scope.platforms.add(platform);
-      labels.set(label, scope);
-    }
-  return [...labels].map(([label, scope]) => {
-    // Platforms of the versions this line covers; a line on all of them
-    // needs no platform.
-    const platforms = new Set(
-      [...coordinates.values()]
-        .filter((c) => scope.versions.has(c.version))
-        .map((c) => c.platform),
-    );
-    const parts = [
-      ...(versions.size > 1 ? [[...scope.versions].join(", ")] : []),
-      ...(scope.platforms.size < platforms.size
-        ? [[...scope.platforms].join(", ")]
-        : []),
-    ];
-    return sanitizeTerminalText(
-      parts.length ? `${parts.join(" ")}: ${label}` : label,
-    );
-  });
+  return [...lines];
 }
 
 /**
