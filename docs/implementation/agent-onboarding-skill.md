@@ -25,7 +25,7 @@ GitHits setup is currently split across existing CLI commands:
 - `npx -y githits@latest login` starts OAuth PKCE sign-in/signup, opens a browser when possible, waits for the local callback, exchanges the authorization code, and stores credentials through the existing auth storage layer.
 - `npx -y githits@latest auth status` reports whether local auth is active, expired, missing, or provided by `GITHITS_API_TOKEN`.
 
-Hosted connections use host-managed OAuth. Cursor stays hosted even with `--local`. Its user and project config entries point to `https://mcp.githits.com`, and existing local stdio entries are migrated. Cursor manages OAuth separately, so local CLI auth does not establish Cursor readiness. Onboarding verifies Cursor with `agent mcp list` and `agent mcp list-tools GitHits` when available, uses `agent mcp login GitHits` when needed, and always requires a new Cursor Agent chat plus confirmation that GitHits tools were discovered.
+Hosted connections use host-managed OAuth. Grok Build (Cursor) stays hosted even with `--local`. Setup migrates legacy stdio entries in `.cursor/mcp.json` to `https://mcp.githits.com`. Verify tool discovery in a new session. Desktop users sign in under Customize > MCPs. Terminal users check `grok inspect` for the active configuration before using `/mcps`. Legacy Cursor CLI users can check `agent mcp list` and `agent mcp list-tools GitHits` and sign in with `agent mcp login GitHits`.
 
 The onboarding skill uses `npx -y githits@latest` for normal onboarding so new users get the latest published CLI behavior. Installed global `githits` binaries may be stale and are only used when the user explicitly asks to test a local, dev, or pinned CLI build. This may be slower or require network access, but the latest published onboarding behavior is the product requirement.
 
@@ -59,6 +59,8 @@ Gemini detection likewise checks for the user-scoped stdio MCP entry installed
 by the CLI. Direct setup removes a legacy GitHits extension and any existing
 user-scoped GitHits MCP entry before adding `npx -y githits@latest mcp start`.
 Gemini extension installs remain a separate remote-MCP path.
+User guidance follows the active `GEMINI_CLI_HOME` for both skills and
+`GEMINI.md`. Project guidance stays in the project.
 
 ## User Experience Contract
 
@@ -92,7 +94,7 @@ The preferred setup path is:
 7. Follow staged authentication eligibility. Hosted setup, guidance repair and unchanged local connections alongside hosted setup do not trigger CLI login. Obtain consent for each host sign-in.
 8. Verify automatic configuration by detection. Verify hosted OAuth and tool discovery in each host, including Claude Desktop. Verify local sessions with `auth status`.
 
-The skill classifies staged detection before review or authentication: no detected tools stop with installation guidance, unsupported-only project results offer user-level detection, and already-configured supported tools may continue to review and auth. Treat the emitted `suggestedCommand` as a suggestion: validate it against the documented command, detected IDs, and approved scope instead of executing returned shell strings verbatim. Staged commands include `--json` for structured outcomes; setup and verification preserve `guidanceRequested`, including `--no-guidance` for plain MCP. Structured install instructions distinguish intentional guidance opt-out, installed, already configured, unsupported/skipped, and failed outcomes. The selection model keeps MCP targets, guidance-repair targets, and reporting-only configured agents separate, so unselected agents are never retargeted. Guidance-only or historical-skill cleanup changes no MCP configuration and does not authenticate; an empty selection is a no-op. The skill still requires review acknowledgment before writing MCP config or launching browser OAuth. The review states that GitHits queries and public package, repository, and documentation targets are sent to GitHits services, explains local-workspace behavior, and says that only a new coding-agent session is needed after changes; the terminal and machine do not need restarting. Local login is not offered as a Cursor readiness check because Cursor owns the remote MCP OAuth session.
+The skill classifies staged detection before review or authentication: no detected tools stop with installation guidance, unsupported-only project results offer user-level detection, and already-configured supported tools may continue to review and auth. Treat the emitted `suggestedCommand` as a suggestion: validate it against the documented command, detected IDs, and approved scope instead of executing returned shell strings verbatim. Staged commands include `--json` for structured outcomes; setup and verification preserve `guidanceRequested`, including `--no-guidance` for plain MCP. Structured install instructions distinguish intentional guidance opt-out, installed, already configured, unsupported/skipped, and failed outcomes. The selection model keeps MCP targets, guidance-repair targets, and reporting-only configured agents separate, so unselected agents are never retargeted. Guidance-only or historical-skill cleanup changes no MCP configuration and does not authenticate; an empty selection is a no-op. The skill still requires review acknowledgment before writing MCP config or launching browser OAuth. The review states that GitHits queries and public package, repository, and documentation targets are sent to GitHits services, explains local-workspace behavior, and says that only a new coding-agent session is needed after changes; the terminal and machine do not need restarting. Local login is not offered as a Grok Build readiness check because Grok Build owns the remote MCP OAuth session.
 
 ## Project And User Setup Scope
 
@@ -132,7 +134,7 @@ The MCP routes ask for guidance through a descriptive selector; direct CLI skill
 are integral to that route. Public onboarding skill updates follow the release
 branch lifecycle recorded in the backlog. The
 shared `.agents/skills` root is used at `~/.agents/skills/` for user scope and
-`.agents/skills/` for project scope by Cursor, Windsurf, VS Code/Copilot, Cline,
+`.agents/skills/` for project scope by Grok Build (Cursor), Windsurf, VS Code/Copilot, Cline,
 Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, and Kilo Code.
 Claude Code, Kiro, Factory Droid, Antigravity user scope, and Hermes user scope
 use their verified native roots. Antigravity project scope uses the shared root;

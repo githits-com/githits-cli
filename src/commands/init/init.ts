@@ -61,6 +61,7 @@ import {
   CURSOR_REMOTE_VERIFICATION_INSTRUCTIONS,
   detectAgentAvailability,
   GITHITS_MCP_INVOCATION,
+  GROK_TUI_INSTRUCTION,
   getAgentSetupConfig,
   getInitAgentDefinitions,
   hostPluginReason,
@@ -82,7 +83,7 @@ import {
   userRemovalPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
-import { relativeCodexHome } from "./config-homes.js";
+import { getVSCodeHome, relativeCodexHome } from "./config-homes.js";
 import {
   GITHITS_CLI_GUIDANCE_BLOCK,
   GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
@@ -100,6 +101,7 @@ import {
 import {
   codexOverrideNotice,
   containsGuidance,
+  guidanceBase,
   partitionGuidance,
   removableSkillFiles,
   resolveGuidanceInstructionPath,
@@ -991,7 +993,7 @@ function printInitIntro(useColors: boolean): void {
   printInitProse("  No cloning or local indexing required.");
   console.log();
   printInitProse(
-    "  Works with Cursor, Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
+    "  Works with Grok Build (Cursor), Claude Code, Codex, OpenCode, Pi, VS Code, Windsurf, and more.",
   );
   console.log();
   printInitProse("  More info: https://docs.githits.com");
@@ -1057,14 +1059,11 @@ function getGuidanceSkillSetups(
   scope: InitSetupScope,
   skillNames?: readonly string[],
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets = GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
       for (const skill of GITHITS_SKILL_CATALOG.filter((skill) =>
@@ -1101,13 +1100,10 @@ function getHistoricalGuidanceSkillSetups(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): SkillSetup[] {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const seen = new Set<string>();
   const setups: SkillSetup[] = [];
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeTargets =
       HISTORICAL_GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeTargets) {
@@ -4222,7 +4218,12 @@ async function removeUserMcp(
 ): Promise<"stopped" | undefined> {
   const { fileSystemService, promptService, execService } = deps;
 
-  const scan = await scanAgentsForUninstall(fileSystemService, execService);
+  const userAgents = userRemovalAgents();
+  const scan = await scanAgentsForUninstall(
+    userAgents,
+    fileSystemService,
+    execService,
+  );
   if (!scan.configured.length && !scan.failed.length && options.keepGuidance) {
     printInitProse("  Nothing to uninstall.");
     return;
@@ -4284,9 +4285,7 @@ async function removeUserMcp(
           ? agent.resolvedSetupConfig
           : userConfigFile(agent, fileSystemService),
     })),
-    options.yes
-      ? []
-      : agentDefinitions.filter((agent) => !selectedIds.has(agent.id)),
+    options.yes ? [] : userAgents.filter((agent) => !selectedIds.has(agent.id)),
     fileSystemService,
   );
   if (shared) {
@@ -4750,13 +4749,10 @@ function buildGuidanceTargetLabels(
   fileSystemService: FileSystemService,
   scope: InitSetupScope,
 ): Map<string, string> {
-  const basePath =
-    scope === "project"
-      ? fileSystemService.getCwd()
-      : fileSystemService.getHomeDir();
   const labelsByTarget = new Map<string, AgentDefinition[]>();
 
   for (const agent of agents) {
+    const basePath = guidanceBase(agent.id, scope, fileSystemService);
     const relativeSkillTargets =
       GUIDANCE_SKILL_TARGETS[agent.id]?.[scope] ?? [];
     for (const relativeTarget of relativeSkillTargets) {
@@ -5681,12 +5677,31 @@ async function inspectSetupForUninstall(
   };
 }
 
+/** Portable VS Code shares a single settings file and guidance across editions. */
+function userRemovalAgents(): AgentDefinition[] {
+  if (!process.env.VSCODE_PORTABLE) return agentDefinitions;
+  return agentDefinitions
+    .filter((agent) => agent.id !== "vscode-insiders")
+    .map(
+      (agent): AgentDefinition =>
+        agent.id === "vscode"
+          ? {
+              ...agent,
+              name: "VS Code portable (shared profile)",
+              detectionMethod: "path",
+              detectPaths: (fs) => [getVSCodeHome(fs, false)],
+            }
+          : agent,
+    );
+}
+
 async function scanAgentsForUninstall(
+  userAgents: AgentDefinition[],
   fileSystemService: FileSystemService,
   execService: ExecService,
 ): Promise<UninstallScanResult> {
   const setupScan = await scanAgents(
-    agentDefinitions,
+    userAgents,
     fileSystemService,
     execService,
   );
@@ -6806,7 +6821,8 @@ function printRemoteInstructions(
       console.log(`  ${colorize(signInHost(agent), "bold", useColors)}`);
     if (agent.id === "cursor") {
       printInitProse(`    ${CURSOR_MCP_UI_INSTRUCTION}`);
-      printInitProse("    Or, if you use Cursor CLI:");
+      printInitProse(`    ${GROK_TUI_INSTRUCTION}`);
+      printInitProse("    For the legacy Cursor CLI:");
       console.log(
         `      ${formatCommand(CURSOR_MCP_LOGIN_COMMAND, useColors)}`,
       );

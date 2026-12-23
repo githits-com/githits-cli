@@ -304,7 +304,10 @@ function expectCursorRemoteNextSteps(logCalls: string[]): void {
   expect(logCalls.some((msg) => msg.includes("Next Steps"))).toBe(true);
   expect(
     logCalls.some((msg) =>
-      ["Cursor", "Complete sign-in in Cursor:"].includes(msg.trim()),
+      [
+        "Grok Build (Cursor)",
+        "Complete sign-in in Grok Build (Cursor):",
+      ].includes(msg.trim()),
     ),
   ).toBe(true);
   expect(output).toContain(
@@ -761,7 +764,7 @@ describe("initAction", () => {
     const payload = JSON.parse(getLogOutput()[0] ?? "{}");
     expect(payload.actionableIds).toContain("cursor");
     expect(JSON.stringify(payload.instructions)).not.toContain(
-      "Cursor manages sign-in for hosted GitHits",
+      "Grok Build manages sign-in for hosted GitHits",
     );
     expect(JSON.stringify(payload.instructions)).not.toContain("agent mcp");
   });
@@ -854,7 +857,7 @@ describe("initAction", () => {
       "Do not ask the user to choose actionable IDs.",
     );
     expect(payload.instructions).toContain(
-      "Cursor manages sign-in for hosted GitHits at https://mcp.githits.com.",
+      "Grok Build manages sign-in for hosted GitHits at https://mcp.githits.com.",
     );
     expect(
       payload.instructions.some((instruction: string) =>
@@ -1336,7 +1339,7 @@ describe("initAction", () => {
     ).toBe(false);
     expect(
       getLogOutput().some((msg) =>
-        msg.includes("In Cursor, open Customize > MCPs"),
+        msg.includes("On desktop, open Customize > MCPs"),
       ),
     ).toBe(true);
     expect(normalizeHumanOutput()).toContain(
@@ -1870,11 +1873,13 @@ describe("initAction", () => {
         expect.objectContaining({
           value: "cursor",
           checked: false,
-          name: "Cursor (settings unreadable)",
+          name: "Grok Build (Cursor) (settings unreadable)",
         }),
       ]),
     );
-    expect(normalizeHumanOutput()).toMatch(/Cursor\s+unreadable/);
+    expect(normalizeHumanOutput()).toMatch(
+      /Grok Build \(Cursor\)\s+unreadable/,
+    );
   });
   it("does not preselect Pi on a failed package probe", async () => {
     const checkbox = mock(async () => []);
@@ -2255,7 +2260,7 @@ describe("initAction", () => {
     expect(payload.auth.status).toBe("managed_by_cursor");
     expect(payload.auth.loginCommand).toBe("agent mcp login GitHits");
     expect(payload.instructions).toContain(
-      "Cursor manages sign-in for hosted GitHits at https://mcp.githits.com.",
+      "Grok Build manages sign-in for hosted GitHits at https://mcp.githits.com.",
     );
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
   });
@@ -2505,9 +2510,11 @@ describe("initAction", () => {
     expect(logCalls.some((msg) => msg.includes("completed with errors"))).toBe(
       true,
     );
-    expect(logCalls.some((msg) => msg.includes("Cursor was not set up."))).toBe(
-      true,
-    );
+    expect(
+      logCalls.some((msg) =>
+        msg.includes("Grok Build (Cursor) was not set up."),
+      ),
+    ).toBe(true);
     expect(logCalls.some((msg) => msg.includes("githits@latest login"))).toBe(
       false,
     );
@@ -2535,7 +2542,7 @@ describe("initAction", () => {
     expect(payload.auth.required).toBe(false);
     expect(JSON.stringify(payload)).not.toContain("githits@latest login");
     expect(payload.instructions).toContain(
-      "Cursor was not set up. Fix the error above and retry, then sign in.",
+      "Grok Build (Cursor) was not set up. Fix the error above and retry, then sign in.",
     );
     expect(
       payload.instructions.some((instruction: string) =>
@@ -2634,7 +2641,7 @@ describe("initAction", () => {
             instruction.includes("Open a new coding agent session"),
         );
         const fixIndex = payload.instructions.indexOf(
-          "Cursor was not set up. Fix the error above and retry, then sign in.",
+          "Grok Build (Cursor) was not set up. Fix the error above and retry, then sign in.",
         );
         expect(reloadIndex).toBeGreaterThanOrEqual(0);
         expect(fixIndex).toBeGreaterThan(reloadIndex);
@@ -2647,7 +2654,7 @@ describe("initAction", () => {
 
       const output = getLogOutput().join("\n");
       const reloadIndex = output.indexOf("Open a new coding agent session");
-      const fixIndex = output.indexOf("Cursor was not set up.");
+      const fixIndex = output.indexOf("Grok Build (Cursor) was not set up.");
       expect(reloadIndex).toBeGreaterThanOrEqual(0);
       expect(fixIndex).toBeGreaterThan(reloadIndex);
       expect(output).not.toContain("githits@latest login");
@@ -2686,7 +2693,7 @@ describe("initAction", () => {
     // Trailing MCP server confirmation on the human text path names Cursor's
     // remote transport rather than the local stdio command.
     expect(normalizeHumanOutput(logCalls)).toContain(
-      'Configured MCP server "GitHits": remote MCP at https://mcp.githits.com for Cursor',
+      'Configured MCP server "GitHits": remote MCP at https://mcp.githits.com for Grok Build (Cursor)',
     );
     expect(normalizeHumanOutput(logCalls)).toContain(
       "open Customize > MCPs, select GitHits and follow the sign-in prompts",
@@ -3060,7 +3067,7 @@ describe("initAction", () => {
     expect(
       getLogOutput().some(
         (msg) =>
-          msg.includes("Cline skill") &&
+          msg.includes("Cline CLI skill") &&
           msg.includes("~/.agents/skills/githits-mcp/SKILL.md"),
       ),
     ).toBe(true);
@@ -3068,7 +3075,7 @@ describe("initAction", () => {
       "GitHits skills in ~/.agents/skills/ are discovered by every compatible agent",
     );
     expect(normalizeHumanOutput()).toContain(
-      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI',
     );
   });
 
@@ -3094,12 +3101,12 @@ describe("initAction", () => {
 
     const output = normalizeHumanOutput();
     expect(output).toContain(
-      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI; remote MCP at https://mcp.githits.com for Grok Build (Cursor)',
     );
     expect(output).toContain("Local GitHits CLI authentication is active.");
     expect(output).not.toContain("you are already signed in");
     expect(output).toContain(
-      "In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
+      "On desktop, open Customize > MCPs, select GitHits and follow the sign-in prompts.",
     );
     expect(output).toContain("agent mcp login GitHits");
   });
@@ -4012,7 +4019,7 @@ describe("initAction", () => {
         summaryLines.slice(1).every((line) => line.startsWith("    ")),
       ).toBe(true);
       expect(normalizeHumanOutput(summaryLines)).toContain(
-        'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+        'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI',
       );
 
       logSpy.mockClear();
@@ -4028,15 +4035,19 @@ describe("initAction", () => {
       );
       const cursorLines = getLogOutput();
       const cursorProseStart = cursorLines.findIndex((line) =>
-        line.includes("In Cursor, open"),
+        line.includes("On desktop, open"),
       );
       const cursorProseEnd = cursorLines.findIndex(
-        (line, index) => index > cursorProseStart && line.includes("Or, if"),
+        (line, index) =>
+          index > cursorProseStart && line.includes("For the legacy"),
       );
       const cursorProseLines = cursorLines.slice(
         cursorProseStart,
         cursorProseEnd,
       );
+      expect(cursorProseStart).toBeGreaterThanOrEqual(0);
+      expect(cursorProseEnd).toBeGreaterThan(cursorProseStart);
+      expect(cursorProseLines.join(" ")).toContain("/mcps");
       expect(cursorProseLines.length).toBeGreaterThan(1);
       expect(cursorProseLines.every((line) => line.length <= 40)).toBe(true);
       expect(cursorLines).toContain("      agent mcp login GitHits");
@@ -4078,9 +4089,11 @@ describe("initAction", () => {
         ),
       ).toBe(true);
       expect(normalizedOutput.includes("Scope: User")).toBe(true);
-      expect(normalizedOutput.includes("MCP tools to configure: Cursor")).toBe(
-        true,
-      );
+      expect(
+        normalizedOutput.includes(
+          "MCP tools to configure: Grok Build (Cursor)",
+        ),
+      ).toBe(true);
       expect(normalizedOutput.includes("Skills and instructions: none")).toBe(
         true,
       );
@@ -4119,7 +4132,7 @@ describe("initAction", () => {
       if (message.includes("Continue with GitHits setup")) {
         const output = getLogOutput().join("\n");
         expect(output.replace(/\s+/g, " ")).toContain(
-          "MCP transport: local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor",
+          "MCP transport: local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI; remote MCP at https://mcp.githits.com for Grok Build (Cursor)",
         );
         return Promise.resolve(false);
       }
@@ -4351,7 +4364,9 @@ describe("initAction", () => {
       logCalls.some((msg) => msg.includes("MCP tools to configure: Windsurf")),
     ).toBe(true);
     expect(
-      logCalls.some((msg) => msg.includes("MCP tools to configure: Cursor")),
+      logCalls.some((msg) =>
+        msg.includes("MCP tools to configure: Grok Build (Cursor)"),
+      ),
     ).toBe(false);
   });
 
@@ -4437,8 +4452,8 @@ describe("initAction", () => {
     );
     const output = getLogOutput().join("\n");
     expect(output).toContain("MCP tools to configure: none");
-    expect(output).toContain("Skills and instructions: Cursor");
-    expect(output).toContain("Cursor skill");
+    expect(output).toContain("Skills and instructions: Grok Build (Cursor)");
+    expect(output).toContain("Grok Build (Cursor) skill");
   });
 
   it("does not suggest local login after user-level guidance-only repair", async () => {
@@ -5810,8 +5825,15 @@ describe("initAction", () => {
       },
     );
 
-    // One PATH lookup is attempted for each binary-detected agent, plus Pi fallback probes.
-    expect(execService.exec).toHaveBeenCalledTimes(23);
+    // PATH lookups, Pi fallback probes and two direct editor help checks.
+    expect(execService.exec).toHaveBeenCalledTimes(25);
+    for (const binary of ["code", "code-insiders"]) {
+      expect(execService.exec).toHaveBeenCalledWith(
+        binary,
+        ["--help"],
+        expect.objectContaining({ cwd: "/" }),
+      );
+    }
     expect(execService.exec).toHaveBeenCalledWith(
       lookupCommandFor(),
       ["agy"],
@@ -7091,7 +7113,7 @@ describe("initAction", () => {
       );
       expect(output).not.toContain("private-path");
       expect(output).not.toContain("Continuing without authentication");
-      expect(output).toContain("Complete sign-in in Cursor:");
+      expect(output).toContain("Complete sign-in in Grok Build (Cursor):");
       expect(output).toContain(
         "GitHits CLI (local integrations) Once credential storage works",
       );
@@ -8851,7 +8873,9 @@ describe("initUninstallAction", () => {
     expect(
       logCalls.some((msg) => msg.includes("Uninstall completed with errors")),
     ).toBe(true);
-    expect(logCalls.some((msg) => msg.includes("- Cursor:"))).toBe(true);
+    expect(logCalls.some((msg) => msg.includes("- Grok Build (Cursor):"))).toBe(
+      true,
+    );
     expect(
       logCalls.some((msg) => msg.includes("is not valid JSON or JSONC")),
     ).toBe(true);
@@ -8910,6 +8934,33 @@ describe("initUninstallAction", () => {
     );
   });
 
+  it("offers a single shared portable profile for removal without either launcher", async () => {
+    process.env.VSCODE_PORTABLE = "/portable";
+    const path = "/portable/user-data/User/mcp.json";
+    const files = {
+      [path]: JSON.stringify({
+        servers: { GitHits: { command: "npx" }, Keep: {} },
+      }),
+    };
+    const fs = createFsWithDetection(["/portable/user-data"], files);
+    const promptService = createAgentSelectionPromptService("vscode");
+    await initUninstallAction(
+      { keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService,
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(0);
+    expect(promptService.checkbox).toHaveBeenCalledWith(expect.any(String), [
+      expect.objectContaining({
+        name: expect.stringContaining("portable (shared profile)"),
+      }),
+    ]);
+    expect(JSON.parse(files[path])).toEqual({ servers: { Keep: {} } });
+  });
+
   it("rejects a partial selection sharing an MCP entry before removing anything", async () => {
     const cursor = "/home/test/.cursor/mcp.json";
     const windsurf = "/home/test/.codeium/windsurf/mcp_config.json";
@@ -8933,7 +8984,7 @@ describe("initUninstallAction", () => {
     expect(fs.deleteFile).not.toHaveBeenCalled();
     const text = normalizeHumanOutput();
     expect(text).toContain(
-      "Windsurf and Cursor share the GitHits entry in `~/shared.json`.",
+      "Windsurf and Grok Build (Cursor) share the GitHits entry in `~/shared.json`.",
     );
     expect(text).toContain(
       "To choose again, run: npx -y githits@latest uninstall No changes made.",
@@ -8997,7 +9048,7 @@ describe("initUninstallAction", () => {
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(normalizeHumanOutput()).toContain(
-      "Cursor and Gemini CLI share the GitHits entry",
+      "Grok Build (Cursor) and Gemini CLI share the GitHits entry",
     );
     expect(normalizeHumanOutput()).toContain(
       "uninstall --keep-guidance No changes made.",
@@ -9030,7 +9081,7 @@ describe("initUninstallAction", () => {
     );
     expect(fs.atomicWriteFile).not.toHaveBeenCalled();
     expect(normalizeHumanOutput()).toContain(
-      "Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
+      "Grok Build (Cursor) config is the same file as your user Grok Build (Cursor) config (`~/.cursor/mcp.json`)",
     );
   });
 
@@ -9060,7 +9111,7 @@ describe("initUninstallAction", () => {
       expect(fs.deleteFile).not.toHaveBeenCalled();
       expect(promptService.confirm).not.toHaveBeenCalled();
       expect(normalizeHumanOutput()).toContain(
-        "This project's Cursor config is the same file as your user Cursor config (`~/.cursor/mcp.json`)",
+        "This project's Grok Build (Cursor) config is the same file as your user Grok Build (Cursor) config (`~/.cursor/mcp.json`)",
       );
       expect(normalizeHumanOutput()).toContain(
         "npx -y githits@latest uninstall --project No changes made.",

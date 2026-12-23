@@ -15,7 +15,10 @@ import {
   GUIDANCE_SKILL_TARGETS,
   HISTORICAL_GUIDANCE_SKILL_TARGETS,
 } from "../src/commands/init/guidance-assets.js";
-import { resolveGuidanceInstructionPath } from "../src/commands/init/guidance-paths.js";
+import {
+  guidanceBase,
+  resolveGuidanceInstructionPath,
+} from "../src/commands/init/guidance-paths.js";
 import {
   executeCompositeSetup,
   executeManagedBlockUninstall,
@@ -57,7 +60,12 @@ for (const [id, profile] of JSON.parse(selection) as [string, string][]) {
           name !== "githits-package"
         )
           continue;
-        const targetPath = join(base, ...root, name, "SKILL.md");
+        const targetPath = join(
+          guidanceBase(id, scope, fs),
+          ...root,
+          name,
+          "SKILL.md",
+        );
         map.set(targetPath, {
           method: "skill",
           skillName: name,

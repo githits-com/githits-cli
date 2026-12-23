@@ -20,7 +20,8 @@ pub(super) const REVIEW: [&str; 3] = [
 ];
 const WARNING: &str = "Do not run `githits init -y` or `githits init --yes` unless the user explicitly asks to configure every detected tool.";
 const CURSOR_UI: &str =
-    "In Cursor, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+    "On desktop, open Customize > MCPs, select GitHits and follow the sign-in prompts.";
+const GROK_TUI: &str = "For the TUI, run `grok inspect` in your shell. If GitHits comes from .cursor/mcp.json, open /mcps, select GitHits and press i to sign in.";
 const CURSOR_LOGIN: &str = "agent mcp login GitHits";
 const NO_TOOLS: &str =
     "Tell the user to install a supported coding tool, then run detection again.";
@@ -40,6 +41,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
 fn action(id: &str, name: &str) -> String {
     match id {
         "claude-code" => "Open /mcp in Claude Code and authenticate githits.",
+        "cline" => "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
         "devin" => "Run `devin mcp login GitHits` or sign in from Devin Local MCP settings.",
         "github-copilot-cli" => "Open `/mcp` in GitHub Copilot CLI and sign in to GitHits.",
         "codex-cli" => "Run `codex mcp login githits`.",
@@ -85,10 +87,13 @@ pub(super) fn verification(
 ) -> Vec<String> {
     if id == "cursor" {
         return vec![
-            format!("Cursor manages sign-in for hosted GitHits at {DEFAULT_MCP_URL}."),
+            format!("Grok Build manages sign-in for hosted GitHits at {DEFAULT_MCP_URL}."),
             CURSOR_UI.into(),
-            format!("If you use Cursor CLI, sign in with `{CURSOR_LOGIN}`."),
-            "Verify with `agent mcp list` and `agent mcp list-tools GitHits`, then open a new Cursor Agent chat and check that GitHits tools are available.".into(),
+            GROK_TUI.into(),
+            format!(
+                "For the legacy Cursor CLI, sign in with `{CURSOR_LOGIN}` and verify with `agent mcp list` and `agent mcp list-tools GitHits`."
+            ),
+            "Open a new agent session and verify that GitHits tools are available.".into(),
         ];
     }
     let mut steps = vec![];
@@ -413,7 +418,7 @@ pub(super) fn install_json(result: &Install<'_>) {
     }
     let local = matches!(result.auth, Auth::Local(_));
     if local && result.remote().any(|a| a.id == "cursor") {
-        lines.extend(verification("cursor", "Cursor", false, None));
+        lines.extend(verification("cursor", "Grok Build (Cursor)", false, None));
     }
     if let Auth::Local(status @ (StagedStatus::Required | StagedStatus::Unsaved(_))) = &result.auth
     {

@@ -67,7 +67,7 @@ tool selection, choose recommended skills and instructions or MCP only.
 `--guidance`, `--no-guidance` and `--yes` bypass that guidance question.
 
 For staged setup, offer `--remote` for hosted MCP or `--local` for local stdio
-where supported (Cursor stays hosted). An explicit profile can migrate
+where supported (Grok Build, formerly Cursor, stays hosted). An explicit profile can migrate
 existing connections. Obtain approval for any migration. Without a selector,
 staged setup and `--yes` preserve canonical connections and use local-first
 for new ones.
@@ -218,7 +218,9 @@ MCP connection. If setup reports that `AGENTS.override.md` takes precedence,
 explain that Codex skips the adjacent `AGENTS.md`. Leave the override file
 alone unless the user asks to copy the GitHits block into it.
 
-Cursor is configured with the remote MCP at `https://mcp.githits.com`, not a local stdio command. An existing Cursor entry that runs `npx ... githits ... mcp start` is legacy and should become `needs_setup`; installing it migrates the entry to the remote URL.
+Grok Build (Cursor) uses the `cursor` ID and hosted MCP at `https://mcp.githits.com`. Setup migrates legacy local stdio entries in `.cursor/mcp.json` to the hosted URL. Leave native Grok TOML settings alone.
+
+For Gemini CLI, user guidance follows the active `GEMINI_CLI_HOME` when set. Keep the same profile for detection, setup and verification. Project guidance stays in the project.
 
 6. Start GitHits sign-in/signup during onboarding.
 
@@ -282,18 +284,13 @@ Follow the CLI-emitted verification instruction for the selected setup scope, pr
 
 If MCP configuration or supporting guidance changed, tell the user to open a new coding-agent session in the project or user environment so the tool reloads its MCP configuration and any supporting instructions. The terminal and machine do not need to be restarted.
 
-For Cursor, `already_configured` verifies only that the remote URL is present. It does not verify Cursor-managed OAuth or tool discovery. Do not report Cursor as ready based on `npx -y githits@latest auth status` or init detection alone.
+For Grok Build (Cursor), `already_configured` confirms the hosted URL only. Verify sign-in and tool discovery in the client the user runs. Local GitHits CLI authentication cannot verify this connection.
 
-If the Cursor `agent` CLI is available, verify Cursor directly:
+- On desktop, open Customize > MCPs, select GitHits and follow the sign-in prompts.
+- In the terminal UI, first check `grok inspect` in the shell. If GitHits comes from `.cursor/mcp.json`, open `/mcps`, select GitHits and press `i` to sign in. If the entry is missing or comes from native settings, report what is active and avoid adding a duplicate.
+- For the legacy Cursor CLI, run `agent mcp list` and `agent mcp list-tools GitHits`. If authentication is required, ask before running `agent mcp login GitHits`. Let the user complete browser OAuth, then repeat both checks.
 
-```bash
-agent mcp list
-agent mcp list-tools GitHits
-```
-
-If Cursor reports that authentication is required, ask before running `agent mcp login GitHits`. Let the user complete browser OAuth, then rerun both verification commands. Do not ask the user to paste OAuth data into chat.
-
-Whether or not the Cursor `agent` CLI is available, tell the user to open a new Cursor Agent chat after installation. Under Customize > MCPs, confirm that GitHits is enabled, complete its OAuth prompt if shown, and confirm that GitHits tools are listed. If the CLI checks cannot run, require the user's confirmation from that new chat before reporting Cursor ready.
+Confirm GitHits tools are available in a new agent session. If you cannot verify discovery directly, ask the user to confirm it before reporting readiness. Never ask the user to paste OAuth data into chat.
 
 ## Completion Response
 

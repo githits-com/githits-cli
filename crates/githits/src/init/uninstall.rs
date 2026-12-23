@@ -97,7 +97,7 @@ impl UninstallArgs {
     }
 
     pub(crate) async fn run(mut self) -> ExitCode {
-        let catalog = Catalog::load();
+        let mut catalog = Catalog::load();
         let printer = Printer::new(&catalog, self.no_color);
         let interactive = !self.yes && terminal::can_prompt();
         if !self.yes && !self.project && !interactive {
@@ -159,6 +159,15 @@ impl UninstallArgs {
             cwd: &cwd,
             variable: &|key| env::var(key).ok(),
         };
+        // The two editions use one portable settings file and the same guidance.
+        // Offer one removal even after the launcher has been removed.
+        if !self.project && (paths.variable)("VSCODE_PORTABLE").is_some_and(|s| !s.is_empty()) {
+            catalog.hosts.shift_remove("vscode-insiders");
+            let editor = &mut catalog.hosts["vscode"];
+            editor.name = "VS Code portable (shared profile)".into();
+            editor.binary = None;
+            editor.probe = None;
+        }
         let mut removal = Removal {
             catalog: &catalog,
             paths: &paths,

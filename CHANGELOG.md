@@ -16,6 +16,7 @@ are historical records and change only to correct blatant factual errors.
 
 ### Changed
 
+- **Grok Build (Cursor)** - Setup uses the new desktop name and shows separate sign-in steps for the desktop app, terminal UI and legacy Cursor CLI. Existing `cursor` IDs and MCP configuration paths stay the same.
 - **Vulnerability report layout** - Batch reports group each package's findings and upgrade guidance under its heading. Advisory titles use their own lines in single and batch reports, and long fix, range and alias lists wrap in narrow terminals. Batch reports show advisory sources next to the finding or in a numbered source list. Unresolved checks in `githits pkg vulns` and `githits pkg info` end with a `githits vulns` command for their advisories. Compact output names up to three advisories in that command and says how many it leaves out; `--verbose` gives a command for every advisory.
 - **Pinned CLI in the Claude plugin** - The Claude Code plugin's CLI skills run the GitHits CLI at the plugin's own version (`npx -y githits@<version>`) instead of the latest release. The plugin ships a lockfile, so Claude Code installs that exact CLI and its dependencies, with install scripts disabled, when the plugin is installed or updated. Other agents' skills are unchanged.
 - **Claude plugin lock check in CI** - CI checks the Claude plugin's lockfile against the published CLI or the tarball prepared for release. If the lock is stale, the build fails and attaches the corrected lockfile with instructions for applying it.
@@ -24,6 +25,9 @@ are historical records and change only to correct blatant factual errors.
 
 ### Fixed
 
+- **Cline CLI setup** - `githits init` and `githits uninstall` honor `CLINE_DATA_DIR` and `CLINE_DIR` when no explicit MCP settings file is set. Setup identifies the CLI and shows how to authorize GitHits with `cline mcp`.
+- **Gemini CLI guidance** - Setup, repair, and removal follow `GEMINI_CLI_HOME` for user skills and `GEMINI.md`. Local MCP startup also checks this profile for installed skill updates. Project guidance stays in the project.
+- **VS Code discovery** - Setup recognizes VS Code and Insiders desktop launchers before first use. In WSL, setup only checks existing Linux profiles to avoid installing VS Code Server. Setup and removal follow the editor data directory, including `VSCODE_APPDATA`, portable mode and Linux `XDG_CONFIG_HOME`.
 - **Bundled vulnerabilities in batch results** - `githits pkg vulns` shows bundled component findings separately from direct findings for each pinned release, along with candidate upgrades and any remaining checks.
 - **Unsupported repository hosts** - When GitHits cannot use a repository's host, `list`, `read`, `grep`, `search` and `code diff` explain why and suggest a public mirror on a supported host or contacting support@githits.com to request support for the host. If a repository URL is malformed, GitHits asks you to check its public HTTPS clone URL.
 - **Antigravity CLI detection** - `githits init` now offers Google Antigravity when it finds `agy` on PATH or the CLI settings directory, even without the desktop app.

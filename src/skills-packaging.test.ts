@@ -262,7 +262,8 @@ describe("agent skills packaging", () => {
       "Preserve `--project`",
       "`--no-guidance`",
       "Skip local CLI authentication for hosted-only setup",
-      "Cursor-managed OAuth and tool discovery",
+      "host-managed OAuth and tool discovery",
+      "grok inspect",
     ]);
   });
 
@@ -300,7 +301,11 @@ describe("agent skills packaging", () => {
       "acknowledges the install review",
       "stop onboarding without installing or starting authentication",
       "https://mcp.githits.com",
-      "Cursor-managed OAuth",
+      "Grok Build (Cursor)",
+      "GEMINI_CLI_HOME",
+      "grok inspect",
+      "/mcps",
+      "agent mcp login GitHits",
       "agent mcp list-tools GitHits",
       "Customize > MCPs",
       "direct CLI with skills, or Exit",
@@ -317,7 +322,7 @@ describe("agent skills packaging", () => {
       "https://claude.ai/directory/githits",
       "managed_by_host",
       "remoteAuth",
-      "new Cursor Agent chat",
+      "new agent session",
     ]);
     const reviewIndex = content.indexOf("show the install review before");
     const classificationIndex = content.indexOf(

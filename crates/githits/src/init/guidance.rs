@@ -126,11 +126,13 @@ fn roots<'a>(map: &'a BTreeMap<String, SkillRoots>, id: &str, scope: Scope) -> &
     }
 }
 
-fn base<'a>(scope: Scope, paths: &'a Paths<'_>) -> &'a Path {
+fn base(id: &str, scope: Scope, paths: &Paths<'_>) -> PathBuf {
     if scope == Scope::Project {
-        paths.cwd
+        paths.cwd.to_owned()
+    } else if id == "gemini-cli" {
+        paths.gemini_home()
     } else {
-        paths.home
+        paths.home.to_owned()
     }
 }
 
@@ -147,7 +149,7 @@ fn instruction_path(id: &str, scope: Scope, paths: &Paths<'_>) -> Option<PathBuf
     } else if scope == Scope::User && id == "zed" {
         Some(super::join(&paths.zed_home(), "AGENTS.md"))
     } else {
-        Some(base(scope, paths).join(catalog_path(relative)))
+        Some(base(id, scope, paths).join(catalog_path(relative)))
     }
 }
 
@@ -216,12 +218,12 @@ impl Plan {
         paths: &Paths<'_>,
         direct: bool,
     ) -> Self {
-        let base = base(scope, paths);
         let mut active = vec![];
         let mut blocks = vec![];
         let mut historical = vec![];
         let mut seen = HashSet::new();
         for &(id, profile) in agents {
+            let base = base(id, scope, paths);
             for root in roots(&SKILLS.roots, id, scope) {
                 let root = base.join(root.iter().collect::<PathBuf>());
                 for &(name, files) in CATALOG {

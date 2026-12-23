@@ -63,11 +63,12 @@ For multiple tools, group the actions under bold tool names. Indent
 instructions and show CLI commands on their own lines. Mixed hosted and local runs group local
 authentication under GitHits CLI. The troubleshooting link follows all sign-in
 actions. Blank lines separate tools, and the layout also works without color.
-Cursor shows its UI sign-in route and the CLI login alternative. A single link
-points to the root `TROUBLESHOOTING.md` for verification and recovery,
-including Cursor list and list-tools commands. Structured agent output retains
-its complete verification instructions and command fields; this presentation
-change does not alter them. Configuration is never presented as proof of
+Grok Build (Cursor) shows separate sign-in steps for the desktop app,
+terminal UI and legacy Cursor CLI. Terminal users first run `grok inspect`
+to confirm GitHits comes from `.cursor/mcp.json` before using `/mcps`.
+The root `TROUBLESHOOTING.md` covers native terminal configuration and
+legacy CLI verification. Structured output keeps the legacy command fields
+alongside the sign-in instructions. Configuration is never presented as proof of
 hosted readiness. Shared skill-root visibility belongs in the installation
 report before Next Steps.
 
@@ -104,8 +105,8 @@ signing in. The JSON `auth.reason` uses the same advice.
 
 Staged output reports top-level setupProfile (`remote`, `local`, `preserve`)
 and per-agent effective profile/transport. Explicit selectors survive every
-suggested install/verification command. Cursor-only staged auth keeps its
-existing `managed_by_cursor` shape; other hosted-only targets report
+suggested install/verification command. When only Grok Build succeeds,
+staged auth keeps `managed_by_cursor`. Other hosted-only targets report
 `managed_by_host`, and mixed runs include per-host `remoteAuth` steps. When MCP
 setup is needed, the top-level `auth` describes only usable requested setup targets.
 If all requested changes failed, `auth` is `not_applicable`. Unchanged hosted

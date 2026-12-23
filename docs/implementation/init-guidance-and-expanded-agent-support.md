@@ -39,7 +39,7 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   When a combined install creates a checkout entry, setup checks Copilot
   against that entry and leaves the shared file unchanged.
   Preserve mode keeps a hosted GitHits entry from the committed file when
-  creating a checkout entry, even on a machine without Copilot. Explicit
+  creating `.mcp.json`, even on a machine without Copilot. Explicit
   `--local` still selects stdio.
   The editor-managed `vscode` and `vscode-insiders` targets use
   separate user profiles and share `.vscode/mcp.json`, project `AGENTS.md`
@@ -47,6 +47,24 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   in `~/.copilot/instructions`. Copilot CLI and Devin receive skills without
   additional instruction blocks. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
+- VS Code detection checks the editor directory first. If absent, the
+  `code` or `code-insiders` launcher must report the expected desktop edition
+  and list `--user-data-dir` in its help. [Remote launchers](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/server/node/server.cli.ts#L40-L84)
+  omit that option but can print identical version information.
+  On Linux with `WSL_DISTRO_NAME` or `WSL_INTEROP` set, check existing
+  profiles only. Calling the Windows launcher even with `--help` can
+  install VS Code Server inside WSL.
+  Follow the [editor's user data resolver](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/userDataPath.ts#L27-L106)
+  for `VSCODE_PORTABLE/user-data`, `VSCODE_APPDATA` and Linux
+  `XDG_CONFIG_HOME` before platform defaults. The portable directory does
+  not identify the edition, so portable setup requires a verified launcher.
+  Both editions share one portable removal choice, even without the launcher.
+  Run help probes outside the checkout to avoid resolving local launchers.
+  Skip discovery if the specified portable directory is missing. In mixed
+  installations, [installer builds can ignore the portable variable](https://github.com/microsoft/vscode/blob/25119fd2/src/bootstrap-node.ts#L238-L247).
+  Setup cannot infer that distinction from launcher help. Run setup with
+  `VSCODE_PORTABLE` unset for an installed edition. Per-launch
+  `--user-data-dir` overrides and named profiles are outside this lookup.
 - [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
   uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
   Target the dedicated `mcp_config.json` layout from v3000.3 onwards.
@@ -73,7 +91,15 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
   new entry to these legacy locations. Guidance follows the active home.
 - On Windows, Zed settings and instructions use `%APPDATA%/Zed`. Linux
-  respects `XDG_CONFIG_HOME`. Cline CLI honors `CLINE_MCP_SETTINGS_PATH`.
+  respects `XDG_CONFIG_HOME`.
+- Cline CLI follows [the SDK's settings resolver](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L447-L453).
+  `CLINE_MCP_SETTINGS_PATH` selects the exact file. Otherwise use
+  `settings/cline_mcp_settings.json` in [the active data directory](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L186-L192),
+  in order of precedence `CLINE_DATA_DIR`, `CLINE_DIR/data`, `~/.cline/data`.
+  Ignore whitespace-only overrides. Hosted sign-in uses [the CLI OAuth menu](https://github.com/cline/cline/blob/9989d143/apps/cli/src/commands/plugin.ts#L127-L135).
+  The [VS Code extension rollout](https://github.com/cline/cline/blob/9989d143/apps/vscode-rollout/README.md)
+  can use a different backend. Its [old profile files](https://github.com/cline/cline/blob/9989d143/apps/vscode/src/hosts/vscode/mcp-settings-legacy-migration.ts#L237-L265)
+  can be migration inputs. Do not infer the active extension settings from their presence.
   Kiro accepts `kiro-cli` and Hermes Agent verifies the version banner for
   the ambiguous `hermes` executable. Codex and Pi direct user file cleanup
   works even after their executable disappears.
@@ -169,7 +195,7 @@ hosts by the actual server name for the selected scope.
 For an exact hosted Hermes
 entry, rename only the YAML key so sibling aliases retain their anchors.
 Preserve mode does not infer installation
-history. Cursor has the same hosted config in both profiles, so no-selector
+history. Grok Build (Cursor) has the same hosted config in both profiles, so no-selector
 setup retains its existing four-skill policy; explicit remote requests the
 MCP-only subset. There is no fallback to another transport after a failure.
 
@@ -233,8 +259,14 @@ CLI auth only applies to selected local integrations. Configuration success is
 not an authenticated tool-discovery result; remote next steps also appear on
 configured/guidance-only paths. Interactive setup checks supported native host
 status and offers sequential sign-in commands with individual confirmation;
-unresolved hosts retain their own authentication instructions. Cursor uses
-Customize > MCPs and `agent mcp login GitHits`. Verification and new-session
+unresolved hosts retain their own authentication instructions. The `cursor` ID targets
+[Grok Build desktop](https://docs.grok.com/build/agents-window/mcp), formerly
+Cursor. Keep the existing user and project `.cursor/mcp.json` files and
+the `GitHits` key. Desktop sign-in uses Customize > MCPs. The
+[TUI](https://docs.grok.com/build/features/mcp-servers) can import those files
+and uses `/mcps` for sign-in. Native TOML takes precedence. The setup command
+leaves it untouched and `grok inspect` reports the active source.
+The legacy Cursor CLI uses `agent mcp login GitHits`. Verification and new-session
 discovery are documented in `TROUBLESHOOTING.md`.
 Staged Cursor-only auth keeps `managed_by_cursor`; other hosted-only setup uses
 `managed_by_host`, with additive per-host `remoteAuth` instructions for mixed runs.
@@ -380,7 +412,7 @@ below means the canonical `https://mcp.githits.com`.
 | Agent | Remote entry or native user command |
 | --- | --- |
 | Claude Code | User: `claude mcp add --transport http --scope user githits URL`, retaining existing migration cleanup; project: `{type:"http",url:URL}` |
-| Cursor | Existing `{url:URL}` |
+| Grok Build (Cursor) | Existing `{url:URL}` |
 | Windsurf | `{serverUrl:URL}` at the existing Windsurf path; no successor product detection/path migration |
 | Devin | `{transport:"http",url:URL}` |
 | VS Code / Copilot, VS Code Insiders, GitHub Copilot CLI | `{type:"http",url:URL}` |
@@ -448,7 +480,7 @@ Verified host contracts (2026-10-20):
 
 Remote sign-in actions belong to init host adapters: recent Claude Code user
 setup supports `claude mcp login githits`, with `/mcp` for older/project setups;
-Cursor Customize > MCPs and current CLI login commands, `codex mcp login githits`
+Grok Build desktop Customize > MCPs, TUI `/mcps` and legacy Cursor CLI login, `codex mcp login githits`
 for direct Codex entries, ChatGPT **Connect** for the official plugin,
 `/mcp` in Antigravity CLI (`agy`), Gemini
 `/mcp auth githits`, Pi `/mcp-auth GitHits` with the adapter or
@@ -458,10 +490,24 @@ structured instruction ends with a new-session/tool-discovery check; human
 completion shows authentication actions and a troubleshooting link. No CLI auth
 result proves remote readiness. Preserve exact host/server-name spelling.
 
-The native settings-home override does not establish exclusive guidance
-discovery. Before changing guidance locations for a custom Gemini home, verify
-whether the native host also reads the standard location; the investigation
-criteria are recorded in [the backlog](../plans/open-backlog.md#verify-gemini-custom-home-guidance-discovery).
+### Gemini CLI user guidance
+
+`GEMINI_CLI_HOME` selects the directory containing `.gemini/GEMINI.md`,
+`.gemini/settings.json` and `.agents/skills`. An empty or unset value uses the
+OS home. Relative values resolve from the working directory. Both setup
+routes, repair and removal use the active profile. Project guidance remains
+relative to the project. Antigravity keeps its own paths.
+
+Verified on Windows with Gemini CLI 0.74.1 in disposable homes. With distinct
+skills and instructions in each home, `gemini skills list` showed only the
+custom skills and read the custom instructions. Removing the custom files
+did not make the CLI fall back to the standard files. Unsetting the override
+restored standard discovery.
+
+Setup leaves the standard files in place when switching profiles. Other
+hosts can still use them. Local MCP startup checks the active Gemini skill
+directory alongside the usual shared roots and updates only eligible
+existing GitHits skills.
 
 ### Hermes YAML configuration edits
 
@@ -601,7 +647,7 @@ roots are deduplicated when multiple selected agents use the same directory.
 
 | Agent group | User scope | Project scope |
 |---|---|---|
-| Cursor, Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
+| Grok Build (Cursor), Windsurf, VS Code/Copilot, VS Code Insiders, GitHub Copilot CLI, Devin, Codex CLI, Pi, Gemini CLI, OpenCode, Zed, Junie, Qwen Code, Kilo Code, Cline | `~/.agents/skills/` | `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | Kiro | `~/.kiro/skills/` | `.kiro/skills/` |
 | Factory Droid | `~/.factory/skills/` | `.factory/skills/` |
@@ -634,12 +680,13 @@ content remains configured across CLI upgrades without a marker-only rewrite.
 Explicit init enrolls an unchanged unmarked installation and keeps its existing
 overwrite policy for differing content.
 
-The TypeScript and Rust local MCP startup updaters inspect only existing
-`githits-mcp/SKILL.md` targets beneath existing active user roots and project
-roots derived from the startup working directory (`cwd`) in the shared init
-map. It does not walk parent directories or discover Git roots, create roots,
-parent directories, or missing files; inspect historical Cline/Junie migration
-paths or plugin caches; or update other skills.
+The TypeScript and Rust local MCP startup updaters inspect existing
+`githits-mcp/SKILL.md` files in the shared init map's user and project
+directories. They also check `$GEMINI_CLI_HOME/.agents/skills` when the
+override is set. They resolve project paths from the startup working
+directory (`cwd`). They skip historical Cline and Junie migration paths,
+plugin caches and other skills. They never walk parent directories, look
+for Git roots or create missing directories or files.
 Symlinked homes and active roots are allowed, including intentionally owned
 dotfiles roots. A directory or file alias is accepted only when its resolved
 skill file equals an expected destination under an active root. Resolved
@@ -661,10 +708,10 @@ Malformed, duplicate, misplaced, unsupported, or checksum-mismatched markers
 are preserved.
 
 Maintenance runs after ordinary startup dependency validation and before the
-local MCP server connects. Failure to discover a user or project base emits a
-sanitized warning while discovery of the other scope continues; a deleted cwd
-can skip project-root maintenance without blocking user-root maintenance or
-startup. Other policy and IO failures also produce sanitized stderr warnings
+local MCP server connects. Each unavailable base produces a warning without
+its path. A deleted working directory skips project maintenance and any
+relative Gemini home. Absolute Gemini homes and other readable user roots
+remain eligible. Other policy and IO failures also produce sanitized stderr warnings
 and do not block startup; stdout remains reserved for MCP protocol output.
 The startup factory also catches unexpected maintenance failures; even a
 maintenance warning failure cannot prevent the server from connecting.

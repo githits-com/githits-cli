@@ -71,7 +71,9 @@ def exercise(cli, args, scenario):
         if scenario == "catalog":
             app = home if os.name == "nt" else home / (
                 "Library/Application Support" if sys.platform == "darwin" else ".config")
-            roots = {"devin": app / "devin" if os.name == "nt" else home / ".config/devin",
+            code_root = home if sys.platform == "linux" else app
+            roots = {"vscode": code_root / "Code", "vscodeInsiders": code_root / "Code - Insiders",
+                     "devin": app / "devin" if os.name == "nt" else home / ".config/devin",
                      "copilot": home / ".copilot", "clineSettings": home / ".cline/data/settings/cline_mcp_settings.json",
                      "zed": app / "Zed" if os.name == "nt" else home / (".config/zed" if sys.platform == "darwin" else "zed"),
                      "home": home, "app": app, "pi": home / ".pi/agent",
