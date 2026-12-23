@@ -160,19 +160,31 @@ fn doctor_distinguishes_empty_ca_directory_lists_from_an_empty_ca_file() {
 #[test]
 fn doctor_uses_the_home_config_for_blank_overrides() {
     let home = tempfile::tempdir().unwrap();
-    let (key, fallback) = if cfg!(windows) {
-        ("APPDATA", "AppData/Roaming")
+    let (key, field, fallback) = if cfg!(windows) {
+        ("APPDATA", "appData", "AppData/Roaming")
     } else {
-        ("XDG_CONFIG_HOME", ".config")
+        ("XDG_CONFIG_HOME", "xdgConfigHome", ".config")
     };
     let config_dir = home.path().join(fallback).join("githits");
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(config_dir.join("config.toml"), "[auth]\nstorage = \"file\"").unwrap();
-    for value in ["", "   ", "\t", "\u{feff}"] {
+    for value in ["", "   ", "\t", "\u{feff}", "\u{a0}\u{3000}"] {
         let mut cli = command(home.path());
         cli.current_dir(home.path()).env(key, value).arg("--json");
         let report: Value = serde_json::from_str(&output(&mut cli)).unwrap();
+        assert_eq!(report["environment"][field]["status"], "missing");
         assert_eq!(report["config"]["configFile"]["status"], "present");
+    }
+    // JavaScript treats NEXT LINE as a nonblank character.
+    for value in ["\u{85}", "config "] {
+        let mut cli = command(home.path());
+        cli.current_dir(home.path()).env(key, value).arg("--json");
+        let report: Value = serde_json::from_str(&output(&mut cli)).unwrap();
+        assert_eq!(report["environment"][field]["status"], "present");
+        assert_eq!(
+            Path::new(report["config"]["appConfigDir"].as_str().unwrap()),
+            Path::new(value).join("githits")
+        );
     }
 }
 

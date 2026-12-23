@@ -104,7 +104,7 @@ impl Probe {
     }
 
     fn env(value: Option<&str>) -> Self {
-        match value.map(str::trim).filter(|value| !value.is_empty()) {
+        match value.map(crate::trim_js).filter(|value| !value.is_empty()) {
             Some(value) => Self::present(value, Some("env")),
             None => Self::new("missing", Some("env")),
         }

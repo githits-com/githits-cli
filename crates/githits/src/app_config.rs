@@ -27,17 +27,11 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
         ("XDG_CONFIG_HOME", ".config")
     };
     let root = env::var_os(key)
-        .filter(|value| !value.to_str().is_some_and(is_blank))
+        // Check for a blank override without rewriting the original OS path.
+        .filter(|value| value.to_str().is_none_or(|s| !crate::trim_js(s).is_empty()))
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|home| home.join(fallback)))?;
     Some(root.join("githits"))
-}
-
-// Match JavaScript trim for the blank check only. Never rewrite a path.
-fn is_blank(value: &str) -> bool {
-    value
-        .chars()
-        .all(|c| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 pub(crate) fn mac_legacy_config_dir() -> Option<PathBuf> {

@@ -3,4 +3,4 @@
 "@githits/mcp": none
 ---
 
-- **Config and sign-in files** - When `XDG_CONFIG_HOME` or `APPDATA` is empty or contains only whitespace, GitHits uses the default per-user directory. If you previously signed in with file storage under a blank override, you may need to run `githits login` again.
+- **Config and sign-in files** - Empty or whitespace-only `XDG_CONFIG_HOME` and `APPDATA` now use the default per-user directory. If you used file storage with a blank override, check previous working directories for misplaced GitHits credentials under `githits/auth`. Remove those files manually, as logout no longer finds them. You may need to run `githits login` again.
