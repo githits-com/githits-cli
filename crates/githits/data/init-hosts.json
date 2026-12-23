@@ -60,8 +60,10 @@
     },
     "vscode": {
       "name": "VS Code / Copilot",
-      "paths": ["app/Code"],
-      "user": "app/Code/User/mcp.json",
+      "binary": "code",
+      "probe": "vscode",
+      "paths": ["vscode"],
+      "user": "vscode/User/mcp.json",
       "project": ".vscode/mcp.json",
       "key": "servers",
       "local": "typed",
@@ -69,8 +71,10 @@
     },
     "vscode-insiders": {
       "name": "VS Code Insiders",
-      "paths": ["app/Code - Insiders"],
-      "user": "app/Code - Insiders/User/mcp.json",
+      "binary": "code-insiders",
+      "probe": "vscode",
+      "paths": ["vscodeInsiders"],
+      "user": "vscodeInsiders/User/mcp.json",
       "project": ".vscode/mcp.json",
       "key": "servers",
       "local": "typed",
@@ -101,9 +105,9 @@
       "remote": "devinHttp"
     },
     "cline": {
-      "name": "Cline",
+      "name": "Cline CLI",
       "binary": "cline",
-      "paths": ["home/.cline"],
+      "paths": ["cline"],
       "user": "clineSettings",
       "unsupported": "Project-level MCP config not verified",
       "local": "stdio",

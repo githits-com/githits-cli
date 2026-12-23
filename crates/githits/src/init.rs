@@ -147,6 +147,7 @@ enum ProjectLayer {
 #[serde(rename_all = "camelCase")]
 enum Probe {
     Version,
+    Vscode,
     Global,
 }
 
@@ -287,6 +288,42 @@ impl Paths<'_> {
         root.join(agent)
     }
 
+    fn cline_path(&self, settings: bool) -> PathBuf {
+        let custom = |key| {
+            (self.variable)(key).and_then(|value| {
+                let value = value.trim();
+                (!value.is_empty()).then(|| join(self.cwd, value))
+            })
+        };
+        let home = custom("CLINE_DIR").unwrap_or_else(|| self.home.join(".cline"));
+        let data = custom("CLINE_DATA_DIR");
+        if !settings {
+            return data.unwrap_or(home);
+        }
+        custom("CLINE_MCP_SETTINGS_PATH").unwrap_or_else(|| {
+            data.unwrap_or_else(|| home.join("data"))
+                .join("settings/cline_mcp_settings.json")
+        })
+    }
+
+    fn vscode_home(&self, insiders: bool) -> PathBuf {
+        let env = |key| (self.variable)(key).filter(|s| !s.is_empty());
+        let cwd = env("VSCODE_CWD").map_or_else(|| self.cwd.to_owned(), |s| join(self.cwd, &s));
+        if let Some(portable) = env("VSCODE_PORTABLE") {
+            return join(&cwd, &portable).join("user-data");
+        }
+        let custom = env("VSCODE_APPDATA").or_else(|| {
+            if cfg!(target_os = "linux") {
+                env("XDG_CONFIG_HOME")
+            } else {
+                None
+            }
+        });
+        custom
+            .map_or_else(|| self.app_data(), |s| join(&cwd, &s))
+            .join(if insiders { "Code - Insiders" } else { "Code" })
+    }
+
     fn zed_home(&self) -> PathBuf {
         match env::consts::OS {
             "windows" => join(&self.app_data(), "Zed"),
@@ -320,12 +357,8 @@ impl Paths<'_> {
             "copilot" => var("COPILOT_HOME")
                 .filter(|s| !s.is_empty())
                 .map_or_else(|| join(home, ".copilot"), |s| join(self.cwd, &s)),
-            "clineSettings" => var("CLINE_MCP_SETTINGS_PATH")
-                .filter(|s| !s.is_empty())
-                .map_or_else(
-                    || join(home, ".cline/data/settings/cline_mcp_settings.json"),
-                    |s| join(self.cwd, &s),
-                ),
+            "cline" | "clineSettings" => self.cline_path(root == "clineSettings"),
+            "vscode" | "vscodeInsiders" => self.vscode_home(root == "vscodeInsiders"),
             "opencode" => self.xdg_agent_home("opencode", "OPENCODE_CONFIG_DIR"),
             "kilo" => self.xdg_agent_home("kilo", "KILO_CONFIG_DIR"),
             "claude" => {
@@ -559,6 +592,12 @@ impl Catalog {
     }
 
     pub fn detection_paths(&self, host: &Host, paths: &Paths<'_>) -> Vec<PathBuf> {
+        // The portable directory is shared. Only a verified launcher identifies the edition.
+        if matches!(host.probe, Some(Probe::Vscode))
+            && (paths.variable)("VSCODE_PORTABLE").is_some_and(|s| !s.is_empty())
+        {
+            return vec![];
+        }
         host.paths
             .iter()
             .chain(host.windows_paths.iter().filter(|_| cfg!(windows)))
@@ -568,6 +607,29 @@ impl Catalog {
 
     pub async fn availability(&self, id: &str, paths: &Paths<'_>) -> Option<Available> {
         let host = &self.hosts[id];
+        if matches!(host.probe, Some(Probe::Vscode)) {
+            if self.detection_paths(host, paths).iter().any(|p| p.is_dir()) {
+                return Some(Available { command: None });
+            }
+            // cmd.exe searches the current directory first. Probe outside the checkout.
+            let binary = host.binary.as_deref()?;
+            let mut cmd = probe_command(binary);
+            let root = if cfg!(windows) {
+                (paths.variable)("SystemRoot")
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| r"C:\Windows".into())
+            } else {
+                "/".into()
+            };
+            cmd.current_dir(root).arg("--version").stderr(Stdio::null());
+            let version = output(id, "binary", cmd, self.lookup_timeout_ms).await?;
+            return (version.status.success()
+                && is_vscode_version(
+                    &String::from_utf8_lossy(&version.stdout),
+                    binary == "code-insiders",
+                ))
+            .then_some(Available { command: None });
+        }
         if let Some(binary) = host.binary.as_deref() {
             for name in std::iter::once(binary).chain(host.alternative.as_deref()) {
                 let lookup = if cfg!(windows) { "where" } else { "which" };
@@ -691,6 +753,18 @@ async fn output(
             .map_or_else(String::new, |code| format!(" exitCode={code}"))
     );
     output
+}
+
+fn is_vscode_version(output: &str, insiders: bool) -> bool {
+    static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"^[0-9]+\.[0-9]+\.[0-9]+(-insider)?\r?\n[0-9a-fA-F]{40}\r?\n(x64|arm64|arm|ia32)$",
+        )
+        .unwrap()
+    });
+    VERSION
+        .captures(output.trim())
+        .is_some_and(|parts| parts.get(1).is_some() == insiders)
 }
 
 async fn run(id: &str, command: &str, args: &[&str], timeout_ms: u64) -> Option<String> {

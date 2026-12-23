@@ -82,7 +82,7 @@ import {
   userRemovalPaths,
 } from "./agent-definitions.js";
 import { findClaudeGitHitsPlugin } from "./claude-plugin.js";
-import { relativeCodexHome } from "./config-homes.js";
+import { getVSCodeHome, relativeCodexHome } from "./config-homes.js";
 import {
   GITHITS_CLI_GUIDANCE_BLOCK,
   GITHITS_CLI_VSCODE_INSTRUCTIONS_HEADER,
@@ -4217,7 +4217,12 @@ async function removeUserMcp(
 ): Promise<"stopped" | undefined> {
   const { fileSystemService, promptService, execService } = deps;
 
-  const scan = await scanAgentsForUninstall(fileSystemService, execService);
+  const userAgents = userRemovalAgents();
+  const scan = await scanAgentsForUninstall(
+    userAgents,
+    fileSystemService,
+    execService,
+  );
   if (!scan.configured.length && !scan.failed.length && options.keepGuidance) {
     printInitProse("  Nothing to uninstall.");
     return;
@@ -4279,9 +4284,7 @@ async function removeUserMcp(
           ? agent.resolvedSetupConfig
           : userConfigFile(agent, fileSystemService),
     })),
-    options.yes
-      ? []
-      : agentDefinitions.filter((agent) => !selectedIds.has(agent.id)),
+    options.yes ? [] : userAgents.filter((agent) => !selectedIds.has(agent.id)),
     fileSystemService,
   );
   if (shared) {
@@ -5674,12 +5677,31 @@ async function inspectSetupForUninstall(
   };
 }
 
+/** Portable VS Code shares a single settings file and guidance across editions. */
+function userRemovalAgents(): AgentDefinition[] {
+  if (!process.env.VSCODE_PORTABLE) return agentDefinitions;
+  return agentDefinitions
+    .filter((agent) => agent.id !== "vscode-insiders")
+    .map(
+      (agent): AgentDefinition =>
+        agent.id === "vscode"
+          ? {
+              ...agent,
+              name: "VS Code portable (shared profile)",
+              detectionMethod: "path",
+              detectPaths: (fs) => [getVSCodeHome(fs, false)],
+            }
+          : agent,
+    );
+}
+
 async function scanAgentsForUninstall(
+  userAgents: AgentDefinition[],
   fileSystemService: FileSystemService,
   execService: ExecService,
 ): Promise<UninstallScanResult> {
   const setupScan = await scanAgents(
-    agentDefinitions,
+    userAgents,
     fileSystemService,
     execService,
   );

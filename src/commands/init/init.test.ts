@@ -3060,7 +3060,7 @@ describe("initAction", () => {
     expect(
       getLogOutput().some(
         (msg) =>
-          msg.includes("Cline skill") &&
+          msg.includes("Cline CLI skill") &&
           msg.includes("~/.agents/skills/githits-mcp/SKILL.md"),
       ),
     ).toBe(true);
@@ -3068,7 +3068,7 @@ describe("initAction", () => {
       "GitHits skills in ~/.agents/skills/ are discovered by every compatible agent",
     );
     expect(normalizeHumanOutput()).toContain(
-      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI',
     );
   });
 
@@ -3094,7 +3094,7 @@ describe("initAction", () => {
 
     const output = normalizeHumanOutput();
     expect(output).toContain(
-      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor',
+      'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI; remote MCP at https://mcp.githits.com for Cursor',
     );
     expect(output).toContain("Local GitHits CLI authentication is active.");
     expect(output).not.toContain("you are already signed in");
@@ -4012,7 +4012,7 @@ describe("initAction", () => {
         summaryLines.slice(1).every((line) => line.startsWith("    ")),
       ).toBe(true);
       expect(normalizeHumanOutput(summaryLines)).toContain(
-        'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline',
+        'Configured MCP server "GitHits": local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI',
       );
 
       logSpy.mockClear();
@@ -4119,7 +4119,7 @@ describe("initAction", () => {
       if (message.includes("Continue with GitHits setup")) {
         const output = getLogOutput().join("\n");
         expect(output.replace(/\s+/g, " ")).toContain(
-          "MCP transport: local stdio MCP command `npx -y githits@latest mcp start` for Cline; remote MCP at https://mcp.githits.com for Cursor",
+          "MCP transport: local stdio MCP command `npx -y githits@latest mcp start` for Cline CLI; remote MCP at https://mcp.githits.com for Cursor",
         );
         return Promise.resolve(false);
       }
@@ -5810,8 +5810,15 @@ describe("initAction", () => {
       },
     );
 
-    // One PATH lookup is attempted for each binary-detected agent, plus Pi fallback probes.
-    expect(execService.exec).toHaveBeenCalledTimes(23);
+    // PATH lookups, Pi fallback probes and two direct editor version checks.
+    expect(execService.exec).toHaveBeenCalledTimes(25);
+    for (const binary of ["code", "code-insiders"]) {
+      expect(execService.exec).toHaveBeenCalledWith(
+        binary,
+        ["--version"],
+        expect.objectContaining({ cwd: expect.any(String) }),
+      );
+    }
     expect(execService.exec).toHaveBeenCalledWith(
       lookupCommandFor(),
       ["agy"],
@@ -8908,6 +8915,33 @@ describe("initUninstallAction", () => {
     expect(logCalls.some((msg) => msg.includes("Uninstall skipped"))).toBe(
       true,
     );
+  });
+
+  it("offers a single shared portable profile for removal without either launcher", async () => {
+    process.env.VSCODE_PORTABLE = "/portable";
+    const path = "/portable/user-data/User/mcp.json";
+    const files = {
+      [path]: JSON.stringify({
+        servers: { GitHits: { command: "npx" }, Keep: {} },
+      }),
+    };
+    const fs = createFsWithDetection(["/portable/user-data"], files);
+    const promptService = createAgentSelectionPromptService("vscode");
+    await initUninstallAction(
+      { keepGuidance: true },
+      {
+        fileSystemService: fs,
+        promptService,
+        execService: createMockExecService(),
+      },
+    );
+    expect(process.exitCode).toBe(0);
+    expect(promptService.checkbox).toHaveBeenCalledWith(expect.any(String), [
+      expect.objectContaining({
+        name: expect.stringContaining("portable (shared profile)"),
+      }),
+    ]);
+    expect(JSON.parse(files[path])).toEqual({ servers: { Keep: {} } });
   });
 
   it("rejects a partial selection sharing an MCP entry before removing anything", async () => {

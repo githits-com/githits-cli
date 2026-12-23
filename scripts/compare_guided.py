@@ -222,7 +222,7 @@ def compare_guided(commands):
         return right[-1]
 
     compare("basic", skip, [default, default[:2]],
-            [["Skills and instructions: Cursor, Cline", "2 tools configured"],
+            [["Skills and instructions: Cursor, Cline CLI", "2 tools configured"],
              ["MCP tools to configure: none", "Skills and instructions: none", "Nothing to change", "verification only"]])
     mcp_only = [*default[:3], (GUIDANCE, DOWN + ENTER), default[-1]]
     _, summary, _, _ = compare("shared", skip, [default, mcp_only],
@@ -245,7 +245,7 @@ def compare_guided(commands):
     for cli in commands:
         code, text, tree, original = exercise(cli, "all-blocked", remote + skip, [tools[:2]])[0]
         assert code == 0 and tree == original
-        assert "--skip-login\n\n  Skipped Cline:" in text
+        assert "--skip-login\n\n  Skipped Cline CLI:" in text
         assert "--skip-login\n\n  Nothing selected, no changes made." in text
     _, narrow, _, _ = compare("antigravity", remote + skip, [tools],
                                  [["Complete sign-in in Google Antigravity:"]], width=40)

@@ -21,6 +21,47 @@ export function getAppDataPath(fs: FileSystemService): string {
   }
 }
 
+/** Resolve CLI settings independently of any legacy editor extension storage. */
+export function getClinePath(
+  fs: FileSystemService,
+  target: "cline" | "clineSettings",
+): string {
+  const paths = process.platform === "win32" ? win32 : posix;
+  const override = (key: string): string | undefined => {
+    const value = process.env[key]?.trim();
+    return value ? paths.resolve(fs.getCwd(), value) : undefined;
+  };
+  const home = override("CLINE_DIR") ?? fs.joinPath(fs.getHomeDir(), ".cline");
+  const data = override("CLINE_DATA_DIR");
+  if (target === "cline") return data ?? home;
+  return (
+    override("CLINE_MCP_SETTINGS_PATH") ??
+    fs.joinPath(
+      data ?? fs.joinPath(home, "data"),
+      "settings",
+      "cline_mcp_settings.json",
+    )
+  );
+}
+
+/** Follow the editor's user data resolver without redirecting other app profiles. */
+export function getVSCodeHome(
+  fs: FileSystemService,
+  insiders: boolean,
+): string {
+  const paths = process.platform === "win32" ? win32 : posix;
+  const cwd = process.env.VSCODE_CWD || fs.getCwd();
+  const portable = process.env.VSCODE_PORTABLE;
+  if (portable) return paths.resolve(cwd, portable, "user-data");
+  const custom =
+    process.env.VSCODE_APPDATA ||
+    (process.platform === "linux" && process.env.XDG_CONFIG_HOME);
+  return fs.joinPath(
+    custom ? paths.resolve(cwd, custom) : getAppDataPath(fs),
+    insiders ? "Code - Insiders" : "Code",
+  );
+}
+
 /** OpenCode and Kilo resolve an explicit config directory before the XDG default. */
 export function getXdgAgentHome(
   fs: FileSystemService,

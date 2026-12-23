@@ -40,6 +40,7 @@ pub(super) fn manual<'a>(url: &'a str, name: &str, legacy: bool) -> Manual<'a> {
 fn action(id: &str, name: &str) -> String {
     match id {
         "claude-code" => "Open /mcp in Claude Code and authenticate githits.",
+        "cline" => "Run `cline mcp` and choose Authorize OAuth for GitHits, or authorize GitHits in the Cline extension under MCP Servers.",
         "devin" => "Run `devin mcp login GitHits` or sign in from Devin Local MCP settings.",
         "github-copilot-cli" => "Open `/mcp` in GitHub Copilot CLI and sign in to GitHits.",
         "codex-cli" => "Run `codex mcp login githits`.",

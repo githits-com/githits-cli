@@ -39,7 +39,7 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   When a combined install creates a checkout entry, setup checks Copilot
   against that entry and leaves the shared file unchanged.
   Preserve mode keeps a hosted GitHits entry from the committed file when
-  creating a checkout entry, even on a machine without Copilot. Explicit
+  creating `.mcp.json`, even on a machine without Copilot. Explicit
   `--local` still selects stdio.
   The editor-managed `vscode` and `vscode-insiders` targets use
   separate user profiles and share `.vscode/mcp.json`, project `AGENTS.md`
@@ -47,6 +47,16 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   in `~/.copilot/instructions`. Copilot CLI and Devin receive skills without
   additional instruction blocks. Existing editor
   settings stay in place. Check for forwarded definitions when switching.
+- VS Code detection checks the editor directory first. If absent, the
+  `code` or `code-insiders` launcher must return the expected edition,
+  commit and architecture in its [version output](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/argv.ts#L559-L561).
+  Follow the [editor's user data resolver](https://github.com/microsoft/vscode/blob/25119fd2/src/vs/platform/environment/node/userDataPath.ts#L27-L106)
+  for `VSCODE_PORTABLE/user-data`, `VSCODE_APPDATA` and Linux
+  `XDG_CONFIG_HOME` before platform defaults. The portable directory does
+  not identify the edition, so portable setup requires a verified launcher.
+  Both editions share one portable removal choice, even without the launcher.
+  Run version probes from outside the checkout to avoid resolving local launchers.
+  Per-launch `--user-data-dir` overrides and named profiles are outside this lookup.
 - [Devin](https://docs.devin.ai/cli/extensibility/mcp/configuration)
   uses `devin` or its user directory, `~/.config/devin` or `%APPDATA%/devin`.
   Target the dedicated `mcp_config.json` layout from v3000.3 onwards.
@@ -73,7 +83,15 @@ The shared `~/.gemini` directory alone does not identify Antigravity.
   `OPENCODE_CONFIG_DIR` selects a separate profile). Setup never writes a
   new entry to these legacy locations. Guidance follows the active home.
 - On Windows, Zed settings and instructions use `%APPDATA%/Zed`. Linux
-  respects `XDG_CONFIG_HOME`. Cline CLI honors `CLINE_MCP_SETTINGS_PATH`.
+  respects `XDG_CONFIG_HOME`.
+- Cline CLI follows [the SDK's settings resolver](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L447-L453).
+  `CLINE_MCP_SETTINGS_PATH` selects the exact file. Otherwise use
+  `settings/cline_mcp_settings.json` in [the active data directory](https://github.com/cline/cline/blob/9989d143/sdk/packages/shared/src/storage/paths.ts#L186-L192),
+  in order of precedence `CLINE_DATA_DIR`, `CLINE_DIR/data`, `~/.cline/data`.
+  Ignore whitespace-only overrides. Hosted sign-in uses [the CLI OAuth menu](https://github.com/cline/cline/blob/9989d143/apps/cli/src/commands/plugin.ts#L127-L135).
+  The [VS Code extension rollout](https://github.com/cline/cline/blob/9989d143/apps/vscode-rollout/README.md)
+  can use a different backend. Its [old profile files](https://github.com/cline/cline/blob/9989d143/apps/vscode/src/hosts/vscode/mcp-settings-legacy-migration.ts#L237-L265)
+  can be migration inputs. Do not infer the active extension settings from their presence.
   Kiro accepts `kiro-cli` and Hermes Agent verifies the version banner for
   the ambiguous `hermes` executable. Codex and Pi direct user file cleanup
   works even after their executable disappears.
