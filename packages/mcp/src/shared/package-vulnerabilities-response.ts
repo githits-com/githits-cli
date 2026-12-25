@@ -65,8 +65,8 @@ import {
   formatVerboseCoverageGaps,
   gapIsAbout,
   groupedGapIds,
-  hasUnresolvedAdvisories,
   isFileRow,
+  undecidedComponentRows,
   undecidedCoverageGaps,
   verboseRetryNote,
   wrapCoverageLines,
@@ -1430,7 +1430,7 @@ export function formatPackageVulnerabilitiesTerminal(
       (gapCount === 0 && payload.summary.assessmentStatus !== "UNSUPPORTED"))
       ? [reasons.length ? reasons.join(". ") + "." : incompleteAssessment + "."]
       : []),
-    ...((gapCount || componentRows.some(hasUnresolvedAdvisories)) && !verbose
+    ...((gapCount || undecidedComponentRows(componentRows).length) && !verbose
       ? [
           ...formatCompactCoverage(gaps, componentRows, surface, withGroups),
           ...(bundledBlock

@@ -2047,6 +2047,130 @@ it("lists the unresolved candidate IDs that no component reason names", async ()
   );
 });
 
+it("lists no candidate row without unresolved advisories, but its component's IDs", async () => {
+  const { candidates } = opencvCandidates();
+  const [row] = candidates[0]?.componentCoverage ?? [];
+  const candidate = {
+    ...candidates[0],
+    componentCoverage: [
+      row,
+      ...["OpenSSL", "libpng"].map((component) => ({
+        ...row,
+        component,
+        unresolvedAdvisoryCount: 0,
+        reasons: [],
+      })),
+    ],
+    components: [
+      {
+        component: "OpenSSL",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: [],
+      },
+      {
+        component: "libpng",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: ["CVE-2030-0001"],
+        unresolvedCandidateAdvisoryIds: ["CVE-2030-0002"],
+      },
+    ],
+  };
+  for (const verbose of [false, true]) {
+    const cli = await renderCandidates([candidate], "cli", verbose);
+    expect(cli).toContain("        FFmpeg 9.0.2: 5 advisories\n");
+    expect(cli).not.toMatch(/OpenSSL|: 0 advisories|libpng 9/);
+    expect(cli).toContain(
+      "        libpng: 2 advisories without a per-advisory check\n          Details: githits vulns CVE-2030-0001 CVE-2030-0002\n",
+    );
+    const mcp = await renderCandidates([candidate], "mcp", verbose);
+    expect(mcp).toContain(
+      "        libpng: 2 advisories without a per-advisory check\n          CVE-2030-0001, CVE-2030-0002\n",
+    );
+    expect(mcp).not.toMatch(/OpenSSL|: 0 advisories/);
+  }
+});
+
+it("prints no batch section for report rows without unresolved advisories", async () => {
+  const row = (component: string, unresolvedAdvisoryCount: number) => ({
+    component,
+    componentVersion: "1.1.1w",
+    platform: "any",
+    unresolvedAdvisoryCount,
+    continuingAdvisoryCount: 0,
+    reasons: unresolvedAdvisoryCount
+      ? [
+          {
+            summary: "The advisory gives no usable range.",
+            nextStep: "Check the release notes.",
+            progress: "stopped",
+            advisoryCount: 1,
+            advisoryIds: ["CVE-2030-0001"],
+          },
+        ]
+      : [],
+  });
+  const render = async (
+    componentCoverage: (ReturnType<typeof row> & {
+      memberCount?: number;
+      uncheckedVendorPatchMemberCount?: number;
+    })[],
+  ) => {
+    const service = createMockPackageIntelligenceService({
+      packageVulnerabilitiesBatch: async () => [
+        {
+          assessment: {
+            version: "1",
+            assessmentStatus: "non_affecting",
+            assessmentComplete: true,
+            assessmentReasons: [],
+            coverageGaps: [],
+            componentCoverage,
+            affectedVulnerabilityCount: 0,
+            unknownVulnerabilityCount: 0,
+            upgradePaths: [],
+            findings: [],
+          },
+        },
+      ],
+    });
+    return Promise.all(
+      [false, true].map(
+        async (verbose) =>
+          (
+            await renderVulnerabilityBatch(
+              service,
+              prepareVulnerabilityBatch(["npm:demo@1"], { verbose }),
+              { surface: "cli", width: 100 },
+            )
+          ).output,
+      ),
+    );
+  };
+  for (const text of await render([row("OpenSSL", 0)]))
+    expect(text).not.toMatch(/Unresolved bundled|OpenSSL/);
+  // Verbose text keeps such a row's own facts, apart from the unresolved ones.
+  const [compact, verbose] = await render([
+    {
+      ...row("OpenSSL", 0),
+      memberCount: 2,
+      uncheckedVendorPatchMemberCount: 1,
+    },
+  ]);
+  expect(compact).not.toContain("OpenSSL");
+  expect(verbose).toContain(
+    "Bundled components without identified unresolved advisories",
+  );
+  expect(verbose).toContain(
+    "Vendor patches not checked for OpenSSL 1.1.1w (1 of 2 files).",
+  );
+  expect(verbose).not.toContain("Unresolved bundled advisories");
+  for (const text of await render([row("OpenSSL", 0), row("libfoo", 1)])) {
+    expect(text).toContain("libfoo 1.1.1w: 1 advisory");
+    expect(text).not.toContain("OpenSSL");
+  }
+});
+
 it("pairs a candidate's rows and components whatever their name case", async () => {
   const { candidates, ids } = opencvCandidates();
   const candidate = {

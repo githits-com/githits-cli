@@ -1,5 +1,6 @@
 import type {
   VulnerabilityBatchAssessment,
+  VulnerabilityComponentCount,
   VulnerabilityComponentCoverage,
   VulnerabilityComponentReason,
   VulnerabilityCoverageGap,
@@ -345,6 +346,16 @@ export function undecidedCoverageGaps<T extends GapGuidance>(
 }
 
 /**
+ * The component rows undecided views list. The backend can also send a row
+ * with nothing unresolved, for the component's other facts; JSON keeps it.
+ */
+export function undecidedComponentRows<T extends VulnerabilityComponentCount>(
+  rows: readonly T[],
+): T[] {
+  return rows.filter((row) => row.unresolvedAdvisoryCount > 0);
+}
+
+/**
  * A check about the release as a whole: it names no advisory and counts none.
  * Package overviews print these verbatim and point to the vulnerability
  * report for the rest.
@@ -428,13 +439,6 @@ function coverageProse(text: string): string {
   return sanitizeTerminalText(text.replace(/\s+/g, " ")).trim();
 }
 
-/** False for a row the backend sends only for its origins and member counts. */
-export function hasUnresolvedAdvisories(
-  row: Pick<VulnerabilityComponentCoverage, "unresolvedAdvisoryCount">,
-): boolean {
-  return row.unresolvedAdvisoryCount > 0;
-}
-
 /**
  * One entry per bundled component, version and platform with unresolved
  * advisories, then each backend reason with every advisory it covers.
@@ -470,7 +474,7 @@ export function formatComponentCoverage(
   },
 ): string[] {
   const { unlisted = [] } = options;
-  const rows = all.filter(hasUnresolvedAdvisories);
+  const rows = undecidedComponentRows(all);
   const listed = options.verbose ? all : rows;
   // The platform names a row only when it tells two rows apart.
   const rowIdentity = (row: VulnerabilityComponentCoverage): string => {
@@ -486,7 +490,7 @@ export function formatComponentCoverage(
   };
   const settled = options.verbose
     ? all
-        .filter((row) => !hasUnresolvedAdvisories(row))
+        .filter((row) => !rows.includes(row))
         .flatMap((row) => {
           const identity = rowIdentity(row);
           const facts = [
@@ -654,9 +658,9 @@ export function formatCandidateCoverage(
   surface: "cli" | "mcp",
   verbose: boolean,
 ): string[] {
-  const { coverageGaps: gaps, componentCoverage: rows } = candidate;
+  const { coverageGaps: gaps, componentCoverage } = candidate;
   const lookup = surface === "cli";
-  if (!rows) {
+  if (!componentCoverage) {
     // A gap can name an alias of a listed ID, which then appears twice:
     // repeating an advisory is better than hiding one.
     const gapIds = gaps.flatMap((gap) => gap.advisoryId ?? []);
@@ -671,6 +675,7 @@ export function formatCandidateCoverage(
       ]),
     ];
   }
+  const rows = undecidedComponentRows(componentCoverage);
   const coverage = formatComponentCoverage(rows, surface, {
     verbose,
     // Reasons and lists use the same backend IDs, so exact strings compare.

@@ -41,9 +41,9 @@ import {
   advisoryGapMessage,
   advisoryLookupCommand,
   formatCompactCoverageGaps,
-  hasUnresolvedAdvisories,
   isAdvisoryLookupRow,
   isReportWideGap,
+  undecidedComponentRows,
   verboseRetryNote,
 } from "./advisory-coverage.js";
 import { colorize, highlight } from "./colors.js";
@@ -926,7 +926,7 @@ function undecidedLines(
 ): string[] {
   const counts = undecidedCounts(security);
   if (!counts) return [];
-  const rows = counts.componentCoverage.filter(hasUnresolvedAdvisories);
+  const rows = undecidedComponentRows(counts.componentCoverage);
   const items = rows.map((row) => {
     const platform =
       rows.filter((other) => other.component === row.component).length > 1
