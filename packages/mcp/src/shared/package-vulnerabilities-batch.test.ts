@@ -1897,14 +1897,48 @@ it("groups a candidate's component advisories by reason and keeps its other gaps
   }
 });
 
-it("keeps every candidate gap when the response has no component rows field", async () => {
+it("keeps every candidate gap and unresolved ID when the response has no component rows field", async () => {
   const { candidates, ids, confirmedId } = opencvCandidates();
   const [first] = candidates;
   if (!first) throw new Error("missing candidate");
   const { componentCoverage: _rows, ...older } = first;
-  const output = await renderCandidates([older], "cli");
-  for (const id of [...ids, confirmedId]) expect(output).toContain(id);
-  expect(output).not.toContain("Unresolved bundled advisories");
+  const candidate = {
+    ...older,
+    components: [
+      {
+        component: "FFmpeg",
+        fixesComponent: false,
+        // A gap already names the first ID of each list.
+        unresolvedAdvisoryIds: [ids[0], "GHSA-installed-only"],
+        unresolvedCandidateAdvisoryIds: [ids[1], "GHSA-candidate-only"],
+      },
+      {
+        component: "libpng",
+        fixesComponent: false,
+        unresolvedAdvisoryIds: [],
+        unresolvedCandidateAdvisoryIds: ["GHSA-libpng-only"],
+      },
+    ],
+  };
+  for (const verbose of [false, true]) {
+    for (const surface of ["cli", "mcp"] as const) {
+      const output = await renderCandidates([candidate], surface, verbose);
+      for (const id of [...ids, confirmedId]) expect(output).toContain(id);
+      const lookup = surface === "cli" ? "Details: githits vulns " : "";
+      const separator = surface === "cli" ? " " : ", ";
+      expect(output).toContain(
+        [
+          "      FFmpeg: 2 unresolved advisories",
+          `        ${lookup}GHSA-installed-only${separator}GHSA-candidate-only`,
+          "      libpng: 1 unresolved advisory",
+          `        ${lookup}GHSA-libpng-only`,
+        ].join("\n"),
+      );
+      // Without reason data, text cannot say that no check covers them.
+      expect(output).not.toContain("per-advisory check");
+      expect(output).not.toContain("Unresolved bundled advisories");
+    }
+  }
 });
 
 it("lists the unresolved candidate IDs that no component reason names", async () => {

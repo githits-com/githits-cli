@@ -515,22 +515,14 @@ type CandidateComponent = NonNullable<
   VulnerabilityBatchAssessment["bundledUpgradeGuidance"]
 >["candidates"][number]["components"][number];
 
-/**
- * A suggested upgrade's unresolved advisories that no reason of the component
- * names. The backend builds both lists from the same advisory set, so exact ID
- * strings compare safely here. Gap IDs can be aliases and are never compared.
- */
+/** A suggested upgrade's unresolved advisories per component, less the named ones. */
 function unlistedAdvisoryIds(
   components: readonly CandidateComponent[],
-  rows: readonly VulnerabilityComponentCoverage[],
+  named: (component: string) => Iterable<string>,
 ): Map<string, string[]> {
   const unlisted = new Map<string, string[]>();
   for (const { component, ...lists } of components) {
-    const listed = new Set(
-      rows
-        .filter((row) => row.component === component)
-        .flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
-    );
+    const listed = new Set(named(component));
     const ids = new Set([
       ...(lists.unresolvedAdvisoryIds ?? []),
       ...(lists.unresolvedCandidateAdvisoryIds ?? []),
@@ -545,7 +537,8 @@ function unlistedAdvisoryIds(
  * Coverage of one suggested upgrade, as for a package report. Its component
  * advisory gaps are either in the backend's rows or about advisories already
  * confirmed for the candidate, so compact text prints only the other gaps.
- * Without the rows every gap stays. `undecidedAdvisoryIds` is always null
+ * Without the rows every gap stays, followed by the unresolved IDs no gap
+ * names. `undecidedAdvisoryIds` is always null
  * here, so it neither drops nor narrows a gap.
  */
 export function formatCandidateCoverage(
@@ -559,13 +552,29 @@ export function formatCandidateCoverage(
 ): string[] {
   const { coverageGaps: gaps, componentCoverage: rows } = candidate;
   const lookup = surface === "cli";
-  if (!rows)
-    return verbose
-      ? formatVerboseCoverageGaps(gaps, lookup)
-      : formatCompactCoverageGaps(gaps, lookup);
+  if (!rows) {
+    // A gap can name an alias of a listed ID, which then appears twice:
+    // repeating an advisory is better than hiding one.
+    const gapIds = gaps.flatMap((gap) => gap.advisoryId ?? []);
+    const unlisted = unlistedAdvisoryIds(candidate.components, () => gapIds);
+    return [
+      ...(verbose
+        ? formatVerboseCoverageGaps(gaps, lookup)
+        : formatCompactCoverageGaps(gaps, lookup)),
+      ...[...unlisted].flatMap(([component, ids]) => [
+        `${sanitizeTerminalText(component)}: ${ids.length} unresolved ${ids.length === 1 ? "advisory" : "advisories"}`,
+        ...advisoryIdLines(ids, surface, "  "),
+      ]),
+    ];
+  }
   const coverage = formatComponentCoverage(rows, surface, {
     verbose,
-    unlisted: unlistedAdvisoryIds(candidate.components, rows),
+    // Reasons and lists use the same backend IDs, so exact strings compare.
+    unlisted: unlistedAdvisoryIds(candidate.components, (component) =>
+      rows
+        .filter((row) => row.component === component)
+        .flatMap((row) => row.reasons.flatMap((reason) => reason.advisoryIds)),
+    ),
   });
   return verbose
     ? [...coverage, ...formatVerboseCoverageGaps(gaps, lookup, rows)]
