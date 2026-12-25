@@ -457,7 +457,8 @@ export function formatComponentCoverage(
     replaced?: readonly GapGuidance[];
     /**
      * Coordinates shown with affected bundled groups, whose compact lines
-     * name the row's origins; a compact row there names none.
+     * name the row's origins and unchecked vendor patches; a compact row
+     * there names neither. A suggested upgrade has no such groups.
      */
     withGroups?: ReadonlySet<string>;
     /**
@@ -533,7 +534,9 @@ export function formatComponentCoverage(
           : compactOriginLabels(row.distributionOrigins).map(
               (label) => `    ${label}`,
             )),
-      ...(options.verbose ? vendorPatchLines(row, identity) : []),
+      ...(options.verbose || !options.withGroups?.has(coordinateKey(row))
+        ? vendorPatchLines(row, identity)
+        : []),
     );
     const bySteps = new Map<string, VulnerabilityComponentReason[]>();
     for (const reason of row.reasons) {

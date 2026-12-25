@@ -10,7 +10,7 @@ import {
   verboseRetryNote,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
-import { detailedOrigins } from "./distribution-origin.js";
+import { coordinateKey, detailedOrigins } from "./distribution-origin.js";
 import { wrapTerminalProse } from "./terminal-text.js";
 
 /** Backend messages and next steps for the reasons that once had generic wording. */
@@ -517,6 +517,25 @@ describe("bundled component rows", () => {
       "  libbaz: 1 advisory without a per-advisory check",
       "    CVE-2030-3001",
     ]);
+  });
+
+  it("names unchecked vendor patches on a compact row no group covers", () => {
+    const counted = {
+      ...libbar,
+      memberCount: 2,
+      uncheckedVendorPatchMemberCount: 2,
+    };
+    const caveat = "    Vendor patches not checked for libbar 1.0.4.";
+    expect(formatCompactCoverage([], [counted], "cli")[2]).toBe(caveat);
+    // The group footer names them for a grouped row.
+    expect(
+      formatCompactCoverage(
+        [],
+        [counted],
+        "cli",
+        new Set([coordinateKey(counted)]),
+      ),
+    ).not.toContain(caveat);
   });
 
   it("marks a continuing reason and states counts, never a time", () => {

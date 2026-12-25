@@ -1897,6 +1897,51 @@ it("groups a candidate's component advisories by reason and keeps its other gaps
   }
 });
 
+it("names a candidate row's own origins and unchecked vendor patches", async () => {
+  const { candidates } = opencvCandidates();
+  const row = candidates[0]!.componentCoverage[0]!;
+  const origin = {
+    evidenceKind: "verified_build",
+    distribution: "almalinux",
+    stream: "almalinux:8",
+    packageName: "ffmpeg-libs",
+    release: "0:9.0.2-1.el8",
+    architecture: "x86_64",
+    memberPaths: ["cv2.libs/libavcodec.so"],
+  };
+  const render = (unchecked: number, verbose: boolean) =>
+    renderCandidates(
+      [
+        {
+          ...candidates[0]!,
+          componentCoverage: [
+            {
+              ...row,
+              distributionOrigins: [origin],
+              memberCount: 4,
+              uncheckedVendorPatchMemberCount: unchecked,
+            },
+          ],
+        },
+      ],
+      "cli",
+      verbose,
+    );
+  const label =
+    "          Verified distribution build: almalinux:8 ffmpeg-libs 0:9.0.2-1.el8";
+  const compact = (await render(1, false)).split("\n");
+  const at = compact.indexOf("        FFmpeg 9.0.2: 5 advisories");
+  expect(compact.slice(at + 1, at + 4)).toEqual([
+    label,
+    "          (x86_64)",
+    "          Vendor patches not checked for FFmpeg 9.0.2 (1 of 4 files).",
+  ]);
+  expect(await render(0, false)).not.toContain("Vendor patches");
+  const verbose = await render(4, true);
+  expect(verbose).toContain("File: cv2.libs/libavcodec.so");
+  expect(verbose).toContain("Vendor patches not checked for FFmpeg 9.0.2.");
+});
+
 it("keeps every candidate gap and unresolved ID when the response has no component rows field", async () => {
   const { candidates, ids, confirmedId } = opencvCandidates();
   const [first] = candidates;
