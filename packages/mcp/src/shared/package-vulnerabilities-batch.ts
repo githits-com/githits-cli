@@ -12,6 +12,7 @@ import {
   formatCompactCoverage,
   formatComponentCoverage,
   formatVerboseCoverageGaps,
+  undecidedComponentRows,
   undecidedCoverageGaps,
   wrapCoverageLines,
 } from "./advisory-coverage.js";
@@ -279,7 +280,7 @@ function assessmentLines(
     finding.assessmentStatus === "affected" &&
     a.version !== null &&
     !!finding.fixedInVersions?.includes(a.version);
-  const rows = a.componentCoverage ?? [];
+  const rows = undecidedComponentRows(a.componentCoverage ?? []);
   const gaps = undecidedCoverageGaps(a.coverageGaps);
   if (verbose || !gaps.length) {
     const reasons = assessmentExplanations(a.assessmentReasons, gaps);

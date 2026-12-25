@@ -1115,6 +1115,33 @@ describe("formatPackageVulnerabilitiesTerminal", () => {
     }
   });
 
+  it("prints no section for component rows without unresolved advisories, but keeps them in JSON", () => {
+    const plain = zeroVulnsFixture();
+    const report = zeroVulnsFixture();
+    const rows = [
+      {
+        component: "OpenSSL",
+        componentVersion: "1.1.1w",
+        platform: "any",
+        unresolvedAdvisoryCount: 0,
+        continuingAdvisoryCount: 0,
+        reasons: [],
+      },
+    ];
+    report.security!.componentCoverage = rows;
+    for (const surface of ["cli", "mcp"] as const)
+      for (const verbose of [false, true])
+        expect(
+          formatPackageVulnerabilitiesTerminal(report, { surface, verbose }),
+        ).toBe(
+          formatPackageVulnerabilitiesTerminal(plain, { surface, verbose }),
+        );
+    expect(
+      buildPackageVulnerabilitiesSuccessPayload(report).summary
+        .componentCoverage,
+    ).toEqual(rows);
+  });
+
   it("names every ID of a grouped package gap on both surfaces", () => {
     const report = zeroVulnsFixture();
     const ids = [

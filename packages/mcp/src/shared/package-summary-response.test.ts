@@ -1644,6 +1644,18 @@ describe("undecided advisory counts in overviews", () => {
       "Undecided: libfoo 2.1.0 8, package 1",
     ],
     [{ undecidedOutsideComponentsCount: 2 }, "Undecided: package 2"],
+    [
+      // A row with nothing undecided is no item and tells no platforms apart.
+      {
+        componentCoverage: [
+          row("libfoo", "linux_x86_64", 8),
+          row("libfoo", "win_amd64", 0),
+          row("libbar", "any", 0),
+        ],
+        undecidedOutsideComponentsCount: 0,
+      },
+      "Undecided: libfoo 2.1.0 8",
+    ],
   ] satisfies [Parameters<typeof fixture>[0], string][])(
     "states component and package counts as separate items: %o",
     (counts, line) => {
@@ -1679,7 +1691,7 @@ describe("undecided advisory counts in overviews", () => {
 
   it("prints no Undecided line or pointer when nothing is undecided", () => {
     const summary = fixture({
-      componentCoverage: [],
+      componentCoverage: [row("libfoo", "any", 0)],
       undecidedOutsideComponentsCount: 0,
     });
     for (const surface of ["cli", "mcp"] as const) {

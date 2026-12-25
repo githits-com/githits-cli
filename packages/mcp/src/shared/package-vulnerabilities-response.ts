@@ -65,6 +65,7 @@ import {
   formatVerboseCoverageGaps,
   gapIsAbout,
   groupedGapIds,
+  undecidedComponentRows,
   undecidedCoverageGaps,
   verboseRetryNote,
   wrapCoverageLines,
@@ -1372,7 +1373,9 @@ export function formatPackageVulnerabilitiesTerminal(
         : notice,
     );
   }
-  const componentRows = payload.summary.componentCoverage ?? [];
+  const componentRows = undecidedComponentRows(
+    payload.summary.componentCoverage ?? [],
+  );
   const gaps = undecidedCoverageGaps(payload.summary.coverageGaps ?? []);
   const reasons = assessmentExplanations(
     (payload.summary.assessmentReasons ?? []).filter(
